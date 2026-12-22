@@ -63,7 +63,11 @@ impl Frame {
                 &self.body_contact_centers[..],
             )
         } else {
-            (&self.contact_centers[..], &[][..], &[][..])
+            (
+                &self.contact_centers[..],
+                self.positions.get(..3).unwrap_or_default(),
+                &[][..],
+            )
         };
         [first, pelvis, rest]
             .into_iter()

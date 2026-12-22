@@ -1610,6 +1610,10 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  }
  const encodeHeight=h=>Math.round(65535*Math.max(0,Math.min(1,(h+8)/16)));
  let firstTile=true;
+ function readIncidentWaveFrame(){
+   return {tile:firstTile?null:tile,blend:U.blend.value,swell:U.swell.value,center:U.swellCenter.value,
+     shortModes:U.shortModes.value,bearing:U.bearing.value,wind:U.referenceWind.value};
+ }
  function update(old,f){
    if(!f.tile || f.tile.length!==1024)throw Error('Missing Modelica spectral tile');
    for(let i=0;i<1024;i++){
@@ -1909,7 +1913,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    for(const mesh of [water,dome,skyPass.children[0]]){mesh.geometry.dispose();mesh.material.dispose();}
    U.vaporField.value.dispose();spray?.dispose();whitecaps.dispose();U.foamTexture.value.dispose();swimmerFoam.dispose();sternField.dispose();
  }
- return {U,dome,water,updateWhalers,lightField,shortWaves,foamPatchGLSL,breakerShader:oceanSurface.sunShadow+field+shortWaves,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
+ return {U,dome,water,readIncidentWaveFrame,updateWhalers,lightField,shortWaves,foamPatchGLSL,breakerShader:oceanSurface.sunShadow+field+shortWaves,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
 }
 
 // Low maritime cloud banks in world coordinates. Soft particles scatter light

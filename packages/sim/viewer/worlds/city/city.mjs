@@ -1,3 +1,6 @@
+import {mountBrowserBevyHud} from '../../browser-bevy-hud.mjs';
+import {cycleCameraOption} from '../../presentation-system.mjs';
+import {browserModelicaViewport} from '../../browser-modelica-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
@@ -140,7 +143,7 @@ function mountHud(system) {
   harborHud(lifetime.signal, 'car');
   const musicRadio = createMusicRadio($('theme'));
   musicRadio.mount(lifetime.signal);
-  const state = {paused: false, musicRadio, mountKeys};
+  const state = {paused: false, musicRadio, mountKeys, signal: lifetime.signal};
   const pause = () => { state.paused = !state.paused; $('play').textContent = state.paused ? 'Resume' : 'Pause'; };
   $('play').onclick = pause;
   addEventListener('keydown', event => event.code === 'KeyP' && !event.repeat && !event.target.closest?.('input, textarea') && pause());
@@ -150,32 +153,23 @@ function mountHud(system) {
   return state;
 }
 
-async function createRenderer(canvas, address, controls) {
-  const nativeAvailable = document.body.dataset.modelicaRenderer === 'true';
-  const native = nativeAvailable && address.searchParams.get('renderer') !== 'three';
-  if (nativeAvailable) {
-    const label = Object.assign(document.createElement('label'), {className: 'control-select'});
-    const options = document.createElement('select');
-    options.append(new Option('Modelica (WebGPU)', 'modelica'), new Option('Three.js', 'three'));
-    options.value = native ? 'modelica' : 'three';
-    options.onchange = () => {
-      address.searchParams.set('renderer', options.value);
-      location.assign(address);
-    };
-    label.append(Object.assign(document.createElement('span'), {textContent: 'Renderer'}), options);
-    controls.append(label);
-  }
-  if (native) {
-    const {createModelicaRaster} = await import('../../modelica-raster.mjs');
-    const renderer = await createModelicaRaster(canvas);
-    document.body.dataset.renderer = 'modelica-webgpu';
-    return renderer;
-  }
+function createRenderer(canvas, address, controls, signal) {
   const renderer = new T.WebGLRenderer({canvas, antialias: true});
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   document.body.dataset.renderer = 'three';
-  return renderer;
+  if (document.body.dataset.modelicaRenderer !== 'true') return renderer;
+
+  controls.append($('rendererControl'));
+  const native = browserModelicaViewport(canvas, $('sceneRenderer'), address, signal);
+  return {
+    render(scene, camera) {
+      if (native?.selected) native.draw(scene, camera);
+      else renderer.render(scene, camera);
+    },
+    setSize(width, height, updateStyle) { renderer.setSize(width, height, updateStyle); },
+    setPixelRatio(ratio) { renderer.setPixelRatio(ratio); },
+  };
 }
 
 async function run() {
@@ -184,8 +178,15 @@ async function run() {
   const requested = address.searchParams.get('system') ?? 'defender';
   if (!Object.hasOwn(worlds.city.systems, requested)) throw new Error('This system is unavailable in City.');
   const hud = mountHud(requested);
+  if (document.body.dataset.bevyHud === 'true') $('vehicleControls').append($('guiControl'));
+  const cameraMenu = $('cameraDepth');
+  mountBrowserBevyHud({select: $('guiManager'), address, signal: hud.signal,
+    onAction: [() => $('play').click(), () => {
+      if (requested === 'agibot') cycleCameraOption(cameraMenu, [...cameraMenu.options].map(option => option.value));
+    }, () => $('resetSimulation').click()],
+  });
 
-  const renderer = await createRenderer($('view'), address, $('vehicleControls'));
+  const renderer = createRenderer($('view'), address, $('vehicleControls'), hud.signal);
   const scene = new T.Scene();
   scene.background = new T.Color(0x9fc4e8);
   scene.add(new T.HemisphereLight(0xdfeaff, 0x4a4a42, 1.6));

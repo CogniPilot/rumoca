@@ -3,7 +3,12 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod fmu;
+#[cfg(feature = "hud")]
+pub mod hud;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

@@ -1,14 +1,21 @@
 // Three.js supplies asset objects and transforms. WebGPU owns the draw and
 // Rumoca's generated Modelica function evaluates each shaded sample.
-import {Color, Frustum, Matrix3, Matrix4, SRGBColorSpace} from './vendor/three.module.mjs';
+import {Color, Frustum, Matrix3, Matrix4, SRGBColorSpace, Vector3} from './vendor/three.module.mjs';
 import {modelicaDiagnostics} from './modelica-diagnostics.mjs';
 import {modelicaColorTextures} from './modelica-textures.mjs';
 
 const raster = `
 struct Frame {
     view_projection: mat4x4<f32>,
-    up_and_tide: vec4<f32>,
-    sun: vec3<f32>,
+    up: vec4<f32>,
+    sun_and_tide: vec4<f32>,
+    eye_and_depth: vec4<f32>,
+    lamps: array<Lamp, 2>,
+    optics: vec4<f32>,
+};
+struct Lamp {
+    position_and_power: vec4<f32>,
+    axis_and_cone: vec4<f32>,
 };
 struct Object {
     world: mat4x4<f32>,
@@ -17,11 +24,13 @@ struct Object {
     emission: f32,
     alpha_cutoff: f32,
     vertex_color_weight: f32,
+    terrain: f32,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> objects: array<Object>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
+@group(1) @binding(2) var relief_image: texture_2d<f32>;
 
 struct SurfaceVertex {
     @builtin(position) position: vec4<f32>,
@@ -30,6 +39,7 @@ struct SurfaceVertex {
     @location(2) height: f32,
     @location(3) @interpolate(flat) object_index: u32,
     @location(4) vertex_color: vec3<f32>,
+    @location(5) world_position: vec3<f32>,
 };
 
 @vertex fn vertex(
@@ -43,17 +53,81 @@ struct SurfaceVertex {
     let world_position = object.world * vec4<f32>(position, 1.0);
     var clip = frame.view_projection * world_position;
     clip.z = 0.5 * (clip.z + clip.w);
-    return SurfaceVertex(clip, object.normal_transform * normal, uv, dot(world_position.xyz, frame.up_and_tide.xyz), object_index, vertex_color);
+    return SurfaceVertex(clip, object.normal_transform * normal, uv, dot(world_position.xyz, frame.up.xyz), object_index, vertex_color, world_position.xyz);
+}
+
+fn shade_surface(color: vec3<f32>, normal_up: f32, facing: f32, object: Object,
+    shore_elevation: f32, water_path: f32, object_depth: f32, water_light: f32, lamp_light: f32, point: vec2<f32>) -> vec3<f32> {
+    var p: array<f32, rumoca_p_count>;
+    p[rumoca_p_red] = color.r;
+    p[rumoca_p_green] = color.g;
+    p[rumoca_p_blue] = color.b;
+    p[rumoca_p_normalUp] = normal_up;
+    p[rumoca_p_facing] = facing;
+    p[rumoca_p_emission] = object.emission;
+    p[rumoca_p_sandWeight] = object.terrain;
+    p[rumoca_p_shoreElevation] = shore_elevation;
+    p[rumoca_p_waterPath] = water_path;
+    p[rumoca_p_objectDepth] = object_depth;
+    p[rumoca_p_waterLight] = water_light;
+    p[rumoca_p_lampLight] = lamp_light;
+    p[rumoca_p_east] = point.x;
+    p[rumoca_p_north] = point.y;
+    p[rumoca_p_waveTime] = frame.optics.x;
+    let y = rumoca_evaluate(p, 0.0);
+    return vec3<f32>(y[rumoca_y_outRed], y[rumoca_y_outGreen], y[rumoca_y_outBlue]);
 }
 
 @fragment fn fragment(in: SurfaceVertex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let object = objects[in.object_index];
     let vertex_color = mix(vec3<f32>(1.0), in.vertex_color, object.vertex_color_weight);
-    let base = textureSample(image, image_sampler, in.uv) * object.tint * vec4<f32>(vertex_color, 1.0);
-    if (base.a < object.alpha_cutoff || in.height < frame.up_and_tide.w) { discard; }
+    let p = in.world_position;
     let normal = normalize(in.normal) * select(-1.0, 1.0, front);
-    return vec4<f32>(rumoca_surface(base.rgb, dot(normal, frame.up_and_tide.xyz),
-        dot(normal, normalize(frame.sun)), object.emission), base.a);
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    var base = textureSampleGrad(image, image_sampler, in.uv, uv_dx, uv_dy) * object.tint * vec4<f32>(vertex_color, 1.0);
+    var shading_normal = normal;
+    if (object.terrain > 0.5) {
+        let transform = mat2x2<f32>(vec2<f32>(0.78, -0.626), vec2<f32>(0.626, 0.78));
+        let coarse = 0.094 * p.xy + vec2<f32>(0.74, 0.23);
+        let fine = 0.19 * (transform * p.xy) + vec2<f32>(0.38, 0.77);
+        let coarse_sample = textureSampleGrad(image, image_sampler, coarse, 0.094 * dx.xy, 0.094 * dy.xy).rgb;
+        let fine_sample = textureSampleGrad(image, image_sampler, fine, 0.19 * (transform * dx.xy), 0.19 * (transform * dy.xy)).rgb;
+        let blend = smoothstep(-0.6, 0.6, sin(0.29 * p.x) * sin(0.34 * p.y));
+        base = vec4<f32>(mix(coarse_sample, fine_sample, blend), 1.0);
+        let du = 0.002;
+        let ddx = textureSampleGrad(relief_image, image_sampler, fine + vec2<f32>(du, 0.0),
+            0.19 * (transform * dx.xy), 0.19 * (transform * dy.xy)).r -
+            textureSampleGrad(relief_image, image_sampler, fine - vec2<f32>(du, 0.0),
+            0.19 * (transform * dx.xy), 0.19 * (transform * dy.xy)).r;
+        let ddy = textureSampleGrad(relief_image, image_sampler, fine + vec2<f32>(0.0, du),
+            0.19 * (transform * dx.xy), 0.19 * (transform * dy.xy)).r -
+            textureSampleGrad(relief_image, image_sampler, fine - vec2<f32>(0.0, du),
+            0.19 * (transform * dx.xy), 0.19 * (transform * dy.xy)).r;
+        let slope = transpose(transform) * vec2<f32>(ddx, ddy);
+        shading_normal = normalize(normal - vec3<f32>(0.26 * slope, 0.0));
+    }
+    if (base.a < object.alpha_cutoff) { discard; }
+    let depth = frame.up.w * max(0.0, frame.sun_and_tide.w - in.height);
+    let water_fraction = clamp(frame.eye_and_depth.w / max(0.0001, in.height - dot(frame.eye_and_depth.xyz, frame.up.xyz)), 0.0, 1.0);
+    let water_path = select(water_fraction, 1.0, depth > 0.0) * distance(p, frame.eye_and_depth.xyz);
+    let daylight = mix(0.15, 1.0, smoothstep(-0.10, 0.08, frame.sun_and_tide.z));
+    let water_light = daylight * exp(-0.045 * frame.eye_and_depth.w);
+    var lamp_light = 0.0;
+    for (var i = 0u; i < 2u; i++) {
+        let lamp = frame.lamps[i];
+        if (lamp.position_and_power.w <= 0.0) { continue; }
+        let offset = p - lamp.position_and_power.xyz;
+        let range = max(0.01, length(offset));
+        let direction = offset / range;
+        let cone = smoothstep(lamp.axis_and_cone.w, min(1.0, lamp.axis_and_cone.w + 0.12), dot(direction, lamp.axis_and_cone.xyz));
+        lamp_light += lamp.position_and_power.w * cone * exp(-0.11 * range) * max(0.0, -dot(shading_normal, direction)) / (1.0 + range * range);
+    }
+    return vec4<f32>(shade_surface(base.rgb, dot(shading_normal, frame.up.xyz),
+        dot(shading_normal, normalize(frame.sun_and_tide.xyz)), object,
+        in.height - frame.sun_and_tide.w, water_path, depth, water_light, lamp_light, p.xy), base.a);
 }`;
 
 function upload(device, data, kind) {
@@ -96,7 +170,7 @@ const objectFloats = 36;
 function materialValues(material) {
   const {color, emissive, emissiveIntensity, alphaTest, opacity, vertexColors} = material;
   return [color?.r, color?.g, color?.b, emissive?.r, emissive?.g, emissive?.b,
-    emissiveIntensity, alphaTest, opacity, vertexColors];
+    emissiveIntensity, alphaTest, opacity, vertexColors, material.userData?.terrainTextures?.ready.value];
 }
 
 function writeObject(world, material, data, at, normalTransform, tint) {
@@ -113,9 +187,10 @@ function writeObject(world, material, data, at, normalTransform, tint) {
   data[at + 32] = emissive ? (material.emissiveIntensity ?? 1) * Math.max(emissive.r, emissive.g, emissive.b) : 0;
   data[at + 33] = Math.max(material.alphaTest ?? 0, .005);
   data[at + 34] = Number(material.vertexColors ?? false);
+  data[at + 35] = material.userData?.terrainTextures?.ready.value ?? 0;
 }
 
-export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1, 0], ocean = false, signal} = {}) {
+export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = false, signal} = {}) {
   const shaderUrl = new URL('./assets/modelica-render/surface.wgsl', import.meta.url);
   const requests = [navigator.gpu?.requestAdapter({powerPreference: 'high-performance'}), fetch(shaderUrl)];
   if (ocean) requests.push(fetch(new URL('./assets/modelica-render/ocean.wgsl', import.meta.url)));
@@ -147,22 +222,25 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
     primitive: {topology: 'triangle-list'},
     depthStencil: {format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less'},
   });
-  const environment = ocean && await import('./modelica-environment.mjs').then(async ({createModelicaEnvironment}) =>
-    createModelicaEnvironment(device, format, await oceanResponse.text()));
-  const projection = new Matrix4(), normal = new Matrix3(), frame = new Float32Array(24);
+  const environment = ocean ? await import('./modelica-environment.mjs').then(async ({createModelicaEnvironment}) =>
+    createModelicaEnvironment(device, format, await oceanResponse.text())) : undefined;
+  const projection = new Matrix4(), normal = new Matrix3(), frame = new Float32Array(48);
   const frustum = new Frustum();
+  const position = new Vector3(), direction = new Vector3();
   frame.set(up, 16);
-  frame[19] = -1e20;
+  frame[19] = Number(ocean);
   frame.set([.4, .8, .3], 20);
   const background = {r: .62, g: .76, b: .9};
   const frameBuffer = upload(device, frame, GPUBufferUsage.UNIFORM);
-  const meshes = new WeakMap(), textures = new WeakMap();
+  const meshes = new WeakMap(), textures = new WeakMap(), terrainBindings = new WeakMap();
   const draws = [], instanceTint = new Color(), instanceMatrix = new Matrix4(), instanceWorld = new Matrix4();
   let instanceCount = 0;
   const instanceRows = new WeakMap();
   const whiteTint = new Color();
   let data, objectBuffer, frameBindings;
   const colorTexture = modelicaColorTextures(device);
+  const reliefTexture = modelicaColorTextures(device, 'rgba8unorm');
+  const neutralRelief = reliefTexture();
   const sampler = device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
     maxAnisotropy: 8, addressModeU: 'repeat', addressModeV: 'repeat'});
   const white = textureBindings();
@@ -181,10 +259,11 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
     resizePixels(Math.round(width * ratio), Math.round(height * ratio));
   }
 
-  function textureBindings(map) {
+  function textureBindings(map, relief) {
     return device.createBindGroup({layout: pipeline.getBindGroupLayout(1), entries: [
       {binding: 0, resource: colorTexture(map)},
       {binding: 1, resource: sampler},
+      {binding: 2, resource: relief ? reliefTexture(relief) : neutralRelief},
     ]});
   }
 
@@ -202,17 +281,25 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
 
   function collectMesh(object) {
     const {geometry, material} = object;
-    if (!object.isMesh || (object.isInstancedMesh && !ocean) || !geometry?.getAttribute('position')?.count ||
+    if (!object.isMesh || !geometry?.getAttribute('position')?.count ||
         (object.frustumCulled && !frustum.intersectsObject(object))) return;
     if (!meshes.has(geometry)) meshes.set(geometry, meshBuffers(device, geometry));
     const buffers = meshes.get(geometry);
     const addDraw = (material, start, count) => {
       if (!material?.visible || material.isShaderMaterial || count < 3) return;
+      const terrain = material.userData?.terrainTextures;
       const map = material.map;
-      if (map && !textures.has(map)) textures.set(map, textureBindings(map));
+      let bind = white;
+      if (terrain?.ready.value) {
+        if (!terrainBindings.has(terrain)) terrainBindings.set(terrain, textureBindings(terrain.sand, terrain.height));
+        bind = terrainBindings.get(terrain);
+      } else if (map) {
+        if (!textures.has(map)) textures.set(map, textureBindings(map));
+        bind = textures.get(map);
+      }
       const instances = object.isInstancedMesh ? object.count : 1;
       if (!instances) return;
-      draws.push({buffers, object, material, start, count, instances, first: instanceCount, bind: textures.get(map) ?? white});
+      draws.push({buffers, object, material, start, count, instances, first: instanceCount, bind});
       instanceCount += instances;
     };
     if (Array.isArray(material)) {
@@ -255,22 +342,31 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
     data.set(cached.rows, at);
   }
 
-  function renderMeshes(roots, camera, {tide, sun, waveTime} = {}) {
+  function render(scene, camera, {tide, sun, waves, bed, eyeHeight = 0, waveTime = 0, lights = []} = {}) {
     if (!depth) setSize(canvas.clientWidth, canvas.clientHeight);
     camera.updateMatrixWorld();
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray(frame);
     frustum.setFromProjectionMatrix(projection);
-    if (overlay && tide !== undefined) frame[19] = tide;
-    if (environment) environment.update(projection, camera, tide, sun, waveTime);
+    environment?.update(projection, camera, {tide, sun, waves, bed, eyeHeight, waveTime});
+    scene.background?.getRGB?.(background, SRGBColorSpace);
     if (sun) sun.toArray(frame, 20);
+    if (tide !== undefined) frame[23] = tide;
+    frame.set(camera.matrixWorld.elements.slice(12, 15), 24);
+    frame[27] = Math.max(0, -eyeHeight);
+    frame[44] = waveTime;
+    for (let index = 0; index < 2; index++) {
+      const light = lights[index], offset = 28 + 8 * index;
+      frame[offset + 3] = light?.visible ? light.intensity : 0;
+      if (frame[offset + 3] <= 0) continue;
+      light.getWorldPosition(position).toArray(frame, offset);
+      light.target.getWorldPosition(direction).sub(position).normalize().toArray(frame, offset + 4);
+      frame[offset + 7] = Math.cos(light.angle);
+    }
     device.queue.writeBuffer(frameBuffer, 0, frame);
     draws.length = 0;
     instanceCount = 0;
-    const visit = object => { if (camera.layers.test(object.layers)) collectMesh(object); };
-    for (const root of roots) {
-      root?.updateWorldMatrix(true, true);
-      root?.traverseVisible(visit);
-    }
+    scene.updateWorldMatrix(true, true);
+    scene.traverseVisible(object => { if (camera.layers.test(object.layers)) collectMesh(object); });
     reserveObjects(instanceCount);
     for (const draw of draws) packDraw(draw);
     if (instanceCount) device.queue.writeBuffer(objectBuffer, 0, data, 0, instanceCount * objectFloats);
@@ -278,10 +374,10 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
     const commands = device.createCommandEncoder();
     target = context.getCurrentTexture().createView();
     const pass = commands.beginRenderPass({
-      colorAttachments: [{view: target, clearValue: overlay ? {r: 0, g: 0, b: 0, a: 0} : {...background, a: 1}, loadOp: 'clear', storeOp: 'store'}],
+      colorAttachments: [{view: target, clearValue: {...background, a: 1}, loadOp: 'clear', storeOp: 'store'}],
       depthStencilAttachment: {view: depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard'},
     });
-    environment?.draw?.(pass);
+    environment?.draw(pass);
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, frameBindings);
     draws.forEach(({buffers, start, count, bind, instances, first}) => {
@@ -298,16 +394,11 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
     device.queue.submit([commands.finish()]);
   }
   addEventListener('pagehide', () => device.destroy(), {once: true, signal});
-  function render(scene, camera) {
-    scene.background?.getRGB?.(background, SRGBColorSpace);
-    renderMeshes([scene], camera);
-  }
-
   function renderDiagnostics(scene, camera) {
     if (!target) return;
     diagnostics ??= modelicaDiagnostics(device, format);
     diagnostics(target, scene, camera);
   }
 
-  return {render, renderMeshes, renderDiagnostics, setSize, resizePixels, lost: device.lost, setPixelRatio(value) { ratio = value; }};
+  return {render, renderDiagnostics, setSize, resizePixels, lost: device.lost, setPixelRatio(value) { ratio = value; }};
 }

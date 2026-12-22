@@ -15,6 +15,8 @@ mod runner;
 #[path = "desktop/terrain.rs"]
 mod terrain;
 
+use rumoca_bevy_world::hud::{ViewerAction, ViewerHud, ViewerHudPlugin};
+
 const STEP: f64 = 0.02;
 
 struct Driver {
@@ -78,6 +80,8 @@ fn main() -> Result<()> {
             paused: false,
         })
         .init_resource::<Snapshot>()
+        .insert_resource(ViewerHud::new("Rumoca Bevy World", &[ViewerAction::Pause]))
+        .add_plugins(ViewerHudPlugin)
         .insert_resource(Time::<Fixed>::from_seconds(STEP))
         .insert_resource(ClearColor(Color::srgb(0.06, 0.10, 0.14)))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -153,10 +157,22 @@ fn fail(mut exit: MessageWriter<'_, AppExit>, error: Box<dyn std::error::Error>)
     exit.write(AppExit::error());
 }
 
-fn pause(mut driver: NonSendMut<Driver>, keys: Res<ButtonInput<KeyCode>>) {
-    if keys.just_pressed(KeyCode::Space) {
+fn pause(
+    mut driver: NonSendMut<Driver>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut actions: MessageReader<ViewerAction>,
+    mut hud: ResMut<ViewerHud>,
+) {
+    let clicked = actions.read().any(|action| *action == ViewerAction::Pause);
+    if clicked || keys.just_pressed(KeyCode::Space) {
         driver.paused = !driver.paused;
     }
+    let status = if driver.paused {
+        "Paused"
+    } else {
+        "Running · W/S move"
+    };
+    hud.status(status);
 }
 
 fn step(

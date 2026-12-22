@@ -10,12 +10,12 @@ import {validWalkingSupport} from './viewer/agibot-contact.mjs';
 import {cityPage, published, withVersion} from './site.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
-  'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader}} = parseArgs({
+  'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader, 'bevy-hud': bevyHudPath}} = parseArgs({
   allowPositionals: true,
   options: {port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'},
-    'modelica-shader': {type: 'string'}, 'modelica-ocean-shader': {type: 'string'}},
+    'modelica-shader': {type: 'string'}, 'modelica-ocean-shader': {type: 'string'}, 'bevy-hud': {type: 'string'}},
 });
-if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE] [--modelica-ocean-shader FILE]');
+if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE] [--modelica-ocean-shader FILE] [--bevy-hud DIRECTORY]');
 
 const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
@@ -32,6 +32,9 @@ if (shaderInfo && !shaderInfo.isFile()) throw new Error('The Modelica shader pat
 const oceanShaderFile = modelicaOceanShader && resolve(modelicaOceanShader);
 const oceanShaderInfo = oceanShaderFile && await stat(oceanShaderFile);
 if (oceanShaderInfo && !oceanShaderInfo.isFile()) throw new Error('The Modelica Ocean shader path must be a file.');
+const bevyHud = bevyHudPath && resolve(bevyHudPath);
+if (bevyHud && (!await fileIn(bevyHud, 'bevy_hud.js') || !await fileIn(bevyHud, 'bevy_hud_bg.wasm')))
+  throw new Error('The Bevy HUD directory must contain bevy_hud.js and bevy_hud_bg.wasm.');
 const previewAddress = agibotRunner ? '/sim/?control=agibot' : '/sim/?control=microduck&agibot=1';
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript',
   '.json':'application/json','.xml':'application/xml','.wasm':'application/wasm','.svg':'image/svg+xml',
@@ -46,6 +49,8 @@ async function fileIn(root, path) {
 }
 
 async function entry(path) {
+  if (bevyHud && path.startsWith('/sim/assets/bevy-hud/'))
+    return fileIn(bevyHud, path.slice('/sim/assets/bevy-hud/'.length));
   if (path === '/sim/assets/modelica-render/ocean.wgsl' && oceanShaderInfo)
     return {file: oceanShaderFile, size: oceanShaderInfo.size};
   if (path === '/sim/assets/modelica-render/surface.wgsl' && shaderInfo)
@@ -136,10 +141,11 @@ const server = createServer(async (request, response) => {
     if (path === '/' || path === '/sim' || (shaderFile && path === '/sim/' && !url.search))
       return response.writeHead(302, {Location: previewAddress}).end();
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
+    const gui = bevyHud ? ' data-bevy-hud="true"' : '';
     const renderer = shaderFile ? ' data-modelica-renderer="true"' : '';
     if (path === '/sim/city.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const page = (await cityPage(viewer)).replace('<body data-world="city">', `<body data-world="city"${walking}${renderer}>`);
+      const page = (await cityPage(viewer)).replace('<body data-world="city">', `<body data-world="city"${walking}${renderer}${gui}>`);
       response.writeHead(200, {'Content-Type': mime['.html'], 'Cache-Control':'no-store',
         'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'});
       return response.end(request.method === 'HEAD' ? undefined : withVersion('city.html', page, version));
@@ -152,7 +158,7 @@ const server = createServer(async (request, response) => {
       'Cache-Control': 'no-store'};
     if (path === '/sim/' || path === '/sim/index.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}${shaderFile && oceanShaderFile ? ' data-modelica-ocean="true"' : ''}>`);
+      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}${gui}${shaderFile && oceanShaderFile ? ' data-modelica-ocean="true"' : ''}>`);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('index.html', page, version));
     }
     response.writeHead(200, {...headers, 'Content-Length': asset.size});

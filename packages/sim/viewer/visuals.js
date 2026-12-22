@@ -67,6 +67,7 @@ function wreckSeabedMaterial(T,onReady,offset=new T.Vector3()){
 // One world-space material spans the deep survey, datum strip and beach.
 function harborTerrainMaterial(T,illumination,terrainTextures,tide,dive,{mapOffset=new T.Vector3(),lightField}={}){
  const m=new T.MeshStandardMaterial({vertexColors:true,roughness:.86});
+ m.userData.terrainTextures=terrainTextures;
  m.onBeforeCompile=s=>{
    Object.assign(s.uniforms,illumination,lightField?.uniforms,{
      terrainOffset:{value:mapOffset},sandMap:{value:dive.sand.albedo},sandSurface:{value:dive.sand.relief},

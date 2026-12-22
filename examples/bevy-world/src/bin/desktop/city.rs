@@ -12,7 +12,10 @@ use bevy::{
     prelude::*,
     scene::SceneInstanceReady,
 };
-use rumoca_bevy_world::{CameraMode, CameraView, Presentation, Result as ViewerResult};
+use rumoca_bevy_world::{
+    CameraMode, CameraView, Presentation, Result as ViewerResult,
+    hud::{ViewerAction, ViewerHud, ViewerHudPlugin},
+};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -169,6 +172,15 @@ pub fn launch(
         .insert_resource(scene)
         .insert_resource(ClearColor(Color::srgb(0.62, 0.77, 0.90)))
         .init_resource::<CityReady>()
+        .insert_resource(ViewerHud::new(
+            "AgiBot A3 Ultra",
+            &[
+                ViewerAction::Pause,
+                ViewerAction::Camera,
+                ViewerAction::Respawn,
+            ],
+        ))
+        .add_plugins(ViewerHudPlugin)
         .insert_non_send_resource(walking)
         .add_plugins(
             DefaultPlugins
@@ -297,17 +309,28 @@ fn controls(
     scene: Res<SceneSetup>,
     mut walking: NonSendMut<Walking>,
     mut entities: ResMut<RigEntities>,
+    mut actions: MessageReader<ViewerAction>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if keys.just_pressed(KeyCode::Space) {
+    let mut pause = keys.just_pressed(KeyCode::Space);
+    let mut respawn = keys.just_pressed(KeyCode::KeyR);
+    for action in actions.read() {
+        match action {
+            ViewerAction::Pause => pause = true,
+            ViewerAction::Respawn => respawn = true,
+            ViewerAction::Camera => {
+                entities.camera_index =
+                    (entities.camera_index + 1) % scene.presentation.views.cameras.len();
+            }
+        }
+    }
+    if pause {
         walking.paused = !walking.paused;
         if let Err(error) = walking.stream.send(Control::Pause(walking.paused)) {
             fail(&mut exit, error);
         }
     }
-    if keys.just_pressed(KeyCode::KeyR)
-        && let Err(error) = walking.stream.send(Control::Reset)
-    {
+    if respawn && let Err(error) = walking.stream.send(Control::Reset) {
         fail(&mut exit, error);
     }
     for key in keys.get_just_pressed() {
@@ -435,7 +458,11 @@ fn index_ground(
     walking.started = true;
 }
 
-fn report_timing(mut walking: NonSendMut<Walking>, mut window: Single<&mut Window>) {
+fn report_timing(
+    mut walking: NonSendMut<Walking>,
+    mut window: Single<&mut Window>,
+    mut hud: ResMut<ViewerHud>,
+) {
     let Some((start, initial_time)) = walking.timing.start else {
         return;
     };
@@ -455,6 +482,9 @@ fn report_timing(mut walking: NonSendMut<Walking>, mut window: Single<&mut Windo
     };
     let frames = f64::from(walking.timing.render_frames) / wall;
     let realtime = (time - initial_time) / wall;
+    hud.status(format!(
+        "{status} · {frames:.0} FPS · {realtime:.2}× real time"
+    ));
     window.title = format!(
         "{WINDOW} · {status} · {frames:.0} FPS · {realtime:.2}× realtime | WASD walk · V camera · R respawn"
     );

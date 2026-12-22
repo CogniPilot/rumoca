@@ -97,3 +97,18 @@ runner round-trip, and pose application times. The simulation worker publishes
 20 ms frames on its own clock. The renderer reads the latest frame for display.
 Use the existing CUDA preview configuration with
 `RUMOCA_AGIBOT_SUBSTEPS=4` for 5 ms physics steps.
+
+## Browser HUD
+
+The Bevy HUD also builds as a WebAssembly module. Use the preview server's
+`--bevy-hud` option to serve the module in both Ocean and City.
+
+```sh
+wasm-pack build examples/bevy-world --release --target web \
+  --out-dir target/bevy-web --out-name bevy_hud \
+  --no-default-features --features web
+```
+
+The output directory is relative to the example crate unless an absolute
+path is used. Select **Bevy** in the **HUD** picker. The browser retains the
+world session and consumes the action messages from Bevy's UI systems.

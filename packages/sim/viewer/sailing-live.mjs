@@ -1,4 +1,5 @@
-import {oceanModelicaViewport} from './ocean-modelica-viewport.mjs';
+import {mountBrowserBevyHud} from './browser-bevy-hud.mjs';
+import {browserModelicaViewport} from './browser-modelica-viewport.mjs';
 import {cameraSystem,modelCameraComponents} from './camera-system.mjs';
 import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
@@ -394,7 +395,8 @@ async function run(saved=readReset(),carried){
   renderer.debug.checkShaderErrors=mpDebug||url.searchParams.has('debugShaders');
   renderer.setPixelRatio(Math.min(mobile ? .8 : 1,devicePixelRatio));renderer.toneMapping=T.ACESFilmicToneMapping;
   cleanup(()=>{renderer.dispose();renderer.forceContextLoss();});
-  const modelicaViewport=oceanModelicaViewport(renderer.domElement,$('sceneRenderer'),url,signal);
+  const modelicaViewport=document.body.dataset.modelicaOcean==='true'&&
+    browserModelicaViewport(renderer.domElement,$('sceneRenderer'),url,signal,{ocean:true,up:[0,0,1]});
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(52,1,.045,objectDrawRange);camera.up.set(0,0,1);
   const {draw:drawSpawnEffects,prepare:prepareSpawn}=modelSpawnEffects(T,scene,renderer,signal,'z',cue=>audio.playCue(cue));
   let duckPrograms;
@@ -5092,6 +5094,8 @@ async function run(saved=readReset(),carried){
     if(!running)world?.clearQueued();
     $('play').textContent=running?'Pause':'Resume';
   };
+  mountBrowserBevyHud({select:$('guiManager'),address:url,signal,
+    onAction:[()=>$('play').click(),cycleCamera,openRespawn]});
   function applyWind(){const w=+$('wind').value;if(world){world.set('windSpeed',w);world.set('windBearing',ocean.U.bearing.value);}else{windField.set('meanEast',w*Math.cos(ocean.U.bearing.value));windField.set('meanNorth',w*Math.sin(ocean.U.bearing.value));}ocean.U.wind.value=w;ocean.U.referenceWind.value=w;
     const knots=(w*knotsPerMetrePerSecond).toFixed(1)+' kn';
     $('windOut').value=knots;$('wind').setAttribute('aria-valuetext',knots);}
@@ -6800,8 +6804,8 @@ async function run(saved=readReset(),carried){
       const eyeSurface=ocean.sampleSurface(eyeX,eyeY,true);
       if(inCabin)motor.group.worldToLocal(cabinEye.copy(camera.position));
       const eyeHeight=inCabin?cabinEye.z-motor.cabinSurfaceAt(cabinEye.x,cabinEye.y):camera.position.z-eyeSurface;
-      const standaloneOcean=modelicaViewport?.standalone&&eyeHeight>surfaceBand;
-      const legacyEffects=!standaloneOcean||drone?.active;
+      const modelicaOcean=modelicaViewport?.selected;
+      const legacyEffects=!modelicaOcean||drone?.active;
       updateLight(t,roomTime,legacyEffects);
       if(legacyEffects){
         const walking=closeDuck||towelView||Boolean(modelCamera);
@@ -6811,6 +6815,7 @@ async function run(saved=readReset(),carried){
       // A free camera can cross the sea far outside the fine grid around the hull.
       if(Math.abs(eyeHeight)<surfaceBand&&hullDistance>9)ocean.water.position.set(eyeX,eyeY,0);
       if(eyeHeight<0){
+        if(modelicaOcean)diveTextures.load();
         if(subFrame?.currentEnvironment||animalKind()==='diver')requestCurrentProbe();
         ambientFlow[0]=subFrame?.flow?.[0]??model?.get('currentEast')??.2;
         ambientFlow[1]=subFrame?.flow?.[1]??model?.get('currentNorth')??.04;
@@ -6845,7 +6850,7 @@ async function run(saved=readReset(),carried){
       }
       // At the split waterline the mirror near plane can pass behind the
       // eye. Use sky radiance there and avoid another full scene traversal.
-      if(drawOcean&&!standaloneOcean&&!profile.skipCaptures&&eyeHeight>surfaceBand){
+      if(drawOcean&&!modelicaOcean&&!profile.skipCaptures&&eyeHeight>surfaceBand){
         let reason;
         if(reflectionCrowded!==denseFleet){
           reflectionCrowded=denseFleet;
@@ -6911,12 +6916,16 @@ async function run(saved=readReset(),carried){
       if(surfaceOnly)submergedScenery.visible=false;
       if(terrainDrawRange)bottom.geometry.setDrawRange(terrainDrawRange.start,terrainDrawRange.count);
       try{
-        if(drawOcean&&!standaloneOcean)drawWaterCamera(scene,camera,{waterFog,airFog:cloudFog,renderBelow,eyeHeight,
-          band:surfaceBand,physicalPort:subFpv?opticalPort:null});
+        if(drawOcean){
+          if(modelicaOcean)modelicaViewport.draw(scene,camera,{
+            tide:ocean.U.tide.value,sun:ocean.U.sunDir.value,eyeHeight,waveTime:opticalTime,
+            waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,
+            lights:sub?.mesh.visible?piccardLamps:undefined,
+          });
+          else drawWaterCamera(scene,camera,{waterFog,airFog:cloudFog,renderBelow,eyeHeight,
+            band:surfaceBand,physicalPort:subFpv?opticalPort:null});
+        }
         probe?.mark('main scene render');
-        modelicaViewport?.draw(scene,camera,drawOcean,eyeHeight>surfaceBand,ocean.U.tide.value,
-          ocean.U.sunDir.value,opticalTime,island,boardwalkMesh,agibotPreview?.group);
-        if(modelicaViewport)probe?.mark('Modelica viewport');
       }finally{
         submergedScenery.visible=submergedVisible;
         if(terrainDrawRange)bottom.geometry.setDrawRange(0,Infinity);
@@ -6938,13 +6947,13 @@ async function run(saved=readReset(),carried){
         }
       }else previousSailSide=undefined;
       if(showNameplates)nameplates.draw(camera,drawOcean?nameplateEntries:[],now,innerWidth,innerHeight);
-      const diagnosticRenderer=modelicaViewport?.diagnosticRenderer??renderer;
-      if(drawOcean&&coneToggle.checked)drawCameraCones(view,diagnosticRenderer);
-      if(drawOcean&&collisionToggle.checked){
+      const diagnosticRenderer=modelicaOcean?modelicaViewport.diagnosticRenderer:renderer;
+      if(drawOcean&&diagnosticRenderer&&coneToggle.checked)drawCameraCones(view,diagnosticRenderer);
+      if(drawOcean&&diagnosticRenderer&&collisionToggle.checked){
         drawCollisions(diagnosticRenderer);
         probe?.mark('collision shapes');
       }
-      if(drawOcean&&inertiaToggle.checked)drawInertia(diagnosticRenderer);
+      if(drawOcean&&diagnosticRenderer&&inertiaToggle.checked)drawInertia(diagnosticRenderer);
       if(drawOcean&&physicsEnabled){
         const inspected=(agibotWalking?agibotPreview?.group:subject)??(sub?.active?sub.mesh:drone?.active?drone.group:
           animalId?visitors.cameraSubject(animalId):poweredHull?.group??boat?.group);

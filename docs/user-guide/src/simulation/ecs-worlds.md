@@ -115,20 +115,45 @@ coordinates. The fixed marker stays at `(3, 2, -1)`.
 When the preview includes the generated shader, choose **Modelica (WebGPU
 preview)** under **Settings → Graphics & performance** in Ocean, or choose
 **Modelica (WebGPU)** in City's controls. The browser needs a WebGPU adapter.
-If the preview also includes the Ocean environment shader, **Modelica
-(standalone Ocean)** uses a single WebGPU depth buffer for the live meshes and
-Modelica-generated water and sky. Its water uses analytic waves and a simple
-reflection model. It does not reproduce the standard Ocean effects yet.
+Ocean also requires the compiled environment shader. Ocean's Modelica
+renderer draws above and below the surface using the live incident wave field
+and one depth buffer for water and scene geometry. Underwater it shades the
+underside of the water, attenuates light across the water column, and lights
+geometry with the Piccard's survey lamps. The full Three.js optical effects
+and sensor passes are still separate.
 
-Changes to the camera, controls, and model poses go through the same viewer
-interface with either renderer.
+Select a renderer without reloading the world or resetting the camera.
+Previews with the Bevy WebAssembly bundle also offer **Bevy** in the **HUD**
+selector. It draws the vehicle status and handles pause, camera, and respawn
+actions through the same host as the browser HUD. The map and settings
+remain shared browser panels. The HUD and renderer can be selected
+independently.
+
+The shader target in `Rumoca.Rendering.Resources/Targets/wgsl-function`
+exports the checked stateless computation and named slots. Compile
+`Rumoca.Rendering.Surface` and `Rumoca.Rendering.OceanEnvironment` with that
+target, then give the two WGSL files to the preview server with
+`--modelica-shader` and `--modelica-ocean-shader`.
 
 The library also includes small image formation examples in
 `Rumoca.Rendering`. These use primitive geometry and Modelica equations to
 compute pixel values for simulated cameras and differentiable computer
-vision. The interactive raster pass currently provides forward rendering.
-Gradients across silhouettes and occlusion need a differentiable visibility
-model and a separate backward pass.
+vision. Interactive rendering currently produces images with no image
+derivative interface. Modelica computes material shading and optical
+radiance. The graphics host still handles raster coverage, depth tests,
+texture lookups, and scene transforms.
+
+For heterogeneous differentiation, the compiler can generate an image
+function, a Jacobian-vector product for forward-mode AD, and a
+vector-Jacobian product for reverse-mode AD before deployment. The CPU sends
+joint poses to the GPU and sends pose tangents with them during a
+forward-mode pass. In reverse mode, the GPU consumes pixel-loss gradients
+and reduces their contributions to pose adjoints. The CPU can then propagate
+those adjoints through the articulated dynamics. Silhouettes and changes in
+occlusion require an explicit differentiable visibility model. This matters
+when changing a joint angle moves an arm across pixel boundaries. Verify
+those derivatives on small scenes with finite differences and a
+forward/reverse dot-product test before connecting a full trajectory.
 
 The AgiBot viewers share model-owned camera mounts and keyboard actions. An
 orbit view follows a body anchor, while a first-person view follows the

@@ -1,6 +1,6 @@
 version = 1
-name = "wgsl-ocean-environment"
-description = "Modelica ocean camera-ray shading for WebGPU"
+name = "wgsl-function"
+description = "A binding-free WGSL function for stateless Modelica shading equations"
 ir = "solve"
 reads = ["solve"]
 execution_mode = "jit"
@@ -12,5 +12,5 @@ exact_algebraic_assignments = true
 scalar_fallback = true
 
 [[files]]
-path = "ocean.wgsl"
-template = "ocean.wgsl.jinja"
+path = "{{ model_name }}.wgsl"
+template = "function.wgsl.jinja"

@@ -19,8 +19,7 @@ struct Corner {
 }
 `;
 
-export function modelicaColorTextures(device) {
-  const format = 'rgba8unorm-srgb';
+export function modelicaColorTextures(device, format = 'rgba8unorm-srgb') {
   const linear = device.createSampler({minFilter: 'linear', magFilter: 'linear'});
   const module = device.createShaderModule({code: mipmap});
   const pipeline = device.createRenderPipeline({layout: 'auto',

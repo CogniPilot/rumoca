@@ -127,6 +127,10 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 .control-fields{display:grid;gap:10px;padding:10px}
 .quick-controls .control-grid,.control-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:10px 14px}
 .quick-controls .control-grid{gap:8px}
+body[data-gui=bevy] > header{visibility:hidden}
+#bevyHud{position:fixed;top:4px;left:4px;z-index:3;width:min(420px,calc(100vw - 8px));height:160px}
+#bevyHudCanvas{position:absolute;inset:0;width:100%;height:100%}
+.renderer-status{position:fixed;z-index:2;top:50%;left:50%;transform:translate(-50%,-50%);padding:12px 16px;max-width:calc(100% - 36px)}
 .control-select{display:grid;min-width:0;gap:4px;color:#d4e9e8}
 .control-select select,.control-select input{min-width:0;width:100%}
 .control-select input{border:1px solid #659995;border-radius:5px;padding:5px 7px;background:#103540;color:#effdf9}
@@ -544,7 +548,8 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 <details class="control-pane"><summary>Graphics &amp; performance</summary>
 <div class="control-fields">
 <div class="control-grid">
-<label class="control-select" id="rendererControl" hidden><span>Renderer</span><select id="sceneRenderer"><option value="three">Three.js</option><option value="modelica">Modelica (WebGPU preview)</option></select></label>
+<label class="control-select" id="rendererControl" hidden><span>Renderer</span><select id="sceneRenderer"><option value="three">Three.js</option><option value="modelica">Modelica (WebGPU)</option></select></label>
+<label class="control-select" id="guiControl" hidden><span>HUD</span><select id="guiManager"><option value="html">Browser</option><option value="bevy">Bevy</option></select></label>
 <label class="control-select"><span>Graphics quality</span><select id="quality" aria-describedby="qualityDescription"><option value="low">Low</option><option value="balanced">Medium</option><option value="high">High</option></select></label>
 <label class="control-select"><span>Offline simulation speed</span><select id="simulationSpeed"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="10">10×</option><option value="16">16×</option><option value="20">20×</option></select></label>
 </div>
