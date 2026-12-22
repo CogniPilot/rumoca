@@ -49,6 +49,8 @@ pub struct ScalarEventProfile {
     /// The pre bindings (indices into `pre_bindings`) an event pass advances
     /// and whose settlement ends the iteration.
     iteration_lanes: Vec<usize>,
+    /// The same lanes as contiguous source and destination ranges in order.
+    iteration_runs: Vec<entry::CopyRun>,
     /// Parameter-backed pre reads that alias a destination require the
     /// pre-commit snapshot to preserve simultaneous history assignment.
     pre_commit_needs_snapshot: bool,
@@ -123,7 +125,11 @@ impl ScalarEventProfile {
         workspace::EventWorkspaceRequest::new(
             self.discrete_targets.len(),
             self.guarded_targets.len(),
-            self.iteration_lanes.len(),
+            if self.pre_commit_needs_snapshot {
+                self.iteration_lanes.len()
+            } else {
+                0
+            },
             self.initial_seeds.seed_history_count,
             problem,
             workspace::EventSnapshots {
@@ -358,6 +364,7 @@ fn scalar_event_profile_inner(
         .iter()
         .any(|lane| lane.column == "p" && pre_destinations.contains(&lane.source));
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
+    let iteration_runs = entry::iteration_runs(&pre_bindings, &iteration_lanes);
     let guarded_targets = guarded_targets(discrete)?;
     let initial_seeds = initial_seeds(problem, &parameter_copies)?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
@@ -385,6 +392,7 @@ fn scalar_event_profile_inner(
         pre_bindings,
         pre_commit_needs_snapshot,
         iteration_lanes,
+        iteration_runs,
         entry_pre_rows: (0..discrete.row_roles.len())
             .map(|row| discrete.pre_modes.get(row) == Some(&DiscreteEventPreMode::EventEntry))
             .collect(),
