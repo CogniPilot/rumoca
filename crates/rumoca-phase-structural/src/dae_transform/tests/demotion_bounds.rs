@@ -653,3 +653,40 @@ fn after_a_reduction_only_a_positive_residue_bound_skips_a_candidate() {
     }
     assert!(zero > 0 && positive > 0, "zero {zero}, positive {positive}");
 }
+
+/// Check the holonomic residue bound of every index-reduction candidate of
+/// `model` against the system its reconstruction actually builds: a bound
+/// never exceeds the rebuilt residue, and a second-order proof, which
+/// differentiates past what the closure follows, is never bounded. Returns
+/// how many candidates were bounded and how many second-order ones were seen.
+pub(super) fn assert_holonomic_bounds_sound(model: &dae::Dae) -> (usize, usize) {
+    let (_, reusable) = structural_analysis_capturing(model, None, None);
+    let reusable = reusable.expect("the fixture builds its incidence");
+    let source = ReductionSource::new(model);
+    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
+    let candidates = source.inspect(constraints::index_reduction_constraints);
+    let (mut bounded, mut second_order) = (0, 0);
+    for constraint in &candidates {
+        let bound =
+            source.inspect(|view, facts| screen.holonomic_residue_bound(view, facts, constraint));
+        if constraint.proof.maximum_order == 2 {
+            assert_eq!(bound, None, "a second-order proof is never bounded");
+            second_order += 1;
+            continue;
+        }
+        let Some(bound) = bound else {
+            continue;
+        };
+        let (rebuilt, _) = rebuild_holonomic_constraint(&source, constraint, &[]).unwrap();
+        let actual = match structural_analysis(&rebuilt) {
+            Ok(_) => 0,
+            Err(error) => unmatched_residue(&error).expect("an ordinary singularity"),
+        };
+        assert!(
+            bound <= actual,
+            "holonomic bound {bound} exceeds rebuilt residue {actual}"
+        );
+        bounded += 1;
+    }
+    (bounded, second_order)
+}

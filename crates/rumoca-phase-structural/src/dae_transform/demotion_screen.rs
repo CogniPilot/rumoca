@@ -29,6 +29,11 @@
 //! maximum matching on these superset rows is at least the true one, so its
 //! residue `E + U - 2M` is a lower bound on the rebuilt system's residue: when
 //! the bound is not below the current residue, the demotion cannot reduce it.
+//!
+//! A first-order holonomic replacement is bounded the same way: it rewrites
+//! only its owner's rows, which read the derivative of the residual (or of a
+//! lifted algebraic's value) through the proof's own equality anchors, so the
+//! closure is collected with those anchors and added to the replaced rows.
 
 use rumoca_ir_dae as dae;
 
@@ -76,7 +81,8 @@ impl<'a> DemotionScreen<'a> {
             view,
             facts,
             bounds: self.bounds,
-            demoted: candidate.state,
+            // A demotion rebuild keeps the rebuilder's default layer.
+            anchors: (Default::default(), Some(candidate.state)),
             columns: Vec::new(),
             algebraics: std::collections::BTreeSet::new(),
             pending: vec![rhs],
@@ -137,15 +143,93 @@ impl<'a> DemotionScreen<'a> {
                     ),
             );
         }
-        let rows = rows.finish();
+        Some(self.superset_residue(&rows.finish()))
+    }
+
+    /// The residue lower bound of replacing holonomic `constraint` by its first
+    /// derivative, when the bound applies: a first-order proof that is not a
+    /// component constraint, whose derivative closure is followed completely.
+    ///
+    /// The replacement keeps its owner's shape and the promotion of a lifted
+    /// algebraic keeps its columns (see `holonomic_cannot_sort`), so the rows
+    /// and columns are unchanged and only the replaced owner's rows differ:
+    /// they read the derivative the rebuild forms, which the closure contains,
+    /// and for a lifted algebraic its own derivative, which is its column. A
+    /// reader of the promoted algebraic keeps that column, so its prior row is
+    /// a superset. A second-order proof differentiates once more, past what
+    /// the closure follows, so it is left unbounded.
+    pub(super) fn holonomic_residue_bound(
+        &self,
+        view: dae::DaeView<'_>,
+        facts: &super::constraints::DifferentiationFacts,
+        constraint: &super::HolonomicConstraint,
+    ) -> Option<usize> {
+        let proof = &constraint.proof;
+        if proof.maximum_order != 1 || proof.component.is_some() {
+            return None;
+        }
+        // The expressions the rebuild differentiates: the residual, or for a
+        // lifted value its source nodes (its sums only combine them). Both
+        // are followed, so the closure contains whichever the rebuild reads.
+        let lifted_sources = proof
+            .lifted_value
+            .as_deref()
+            .map_or(&[][..], |value| value.nodes());
+        let pending = std::iter::once(proof.residual)
+            .chain(lifted_sources.iter().filter_map(|node| match node {
+                super::constraints::lifted_values::ValueNode::Source(source) => Some(*source),
+                super::constraints::lifted_values::ValueNode::Sum { .. } => None,
+            }))
+            .map(|expression| view.expression_id(expression as usize))
+            .collect::<Option<Vec<_>>>()?;
+        let mut derivative_columns = DerivativeClosure {
+            view,
+            facts,
+            bounds: self.bounds,
+            anchors: (proof.derivative_anchors, None),
+            columns: Vec::new(),
+            algebraics: std::collections::BTreeSet::new(),
+            pending,
+            rates: Vec::new(),
+        }
+        .collect()?;
+        if let Some(lifted) = constraint.lifted_algebraic {
+            derivative_columns.extend(self.bounds.columns(lifted)?);
+        }
+        derivative_columns.sort_unstable();
+        derivative_columns.dedup();
+        let replaced = self.base.owner_rows(constraint.owner_ordinal)?;
+        let n_eq = self.base.rows().len();
+        // As for a demotion, a wide closure over a wide owner is left
+        // unbounded, keeping the superset linear in the base incidence.
+        if replaced.len().saturating_mul(derivative_columns.len())
+            > self.base.rows().entry_count().max(n_eq)
+        {
+            return None;
+        }
+        let mut rows = IncidenceRowsBuilder::with_row_capacity(n_eq);
+        for row in 0..n_eq {
+            let columns = self.base.rows().row(row);
+            if replaced.contains(&row) {
+                rows.push_unsorted(columns.iter().chain(&derivative_columns).copied());
+            } else {
+                rows.push_canonical_row(columns);
+            }
+        }
+        Some(self.superset_residue(&rows.finish()))
+    }
+
+    /// The residue `E + U - 2M` of a superset of the base rows.
+    fn superset_residue(&self, rows: &crate::incidence::rows::IncidenceRows) -> usize {
+        let n_eq = self.base.rows().len();
         let n_var = self.bounds.unknown_count();
         // Every superset row contains its base row, so the base system's
         // maximum matching stays valid and only grows by augmentation.
         let seed = self.base_matching.get_or_init(|| {
             crate::matching::grow_maximum_matching(n_var, self.base.rows(), vec![None; n_eq]).0
         });
-        let (_, matched) = crate::matching::grow_maximum_matching(n_var, &rows, seed.clone());
-        Some((n_eq - matched) + (n_var - matched))
+        let (_, matched) = crate::matching::grow_maximum_matching(n_var, rows, seed.clone());
+        (n_eq - matched) + (n_var - matched)
     }
 }
 
@@ -193,15 +277,18 @@ fn reads_unprojected_columns<'dae>(
 /// Per coordinate, differentiating reads nothing for a parameter or time; for
 /// a state, its derivative, or the coordinates its explicit derivative
 /// definition reads; for an algebraic, its auxiliary block or record component
-/// definition (not followed), else the demotion's state anchor for its
-/// equality class, else the derivative of its causal definition. A value
-/// appears only where the chain rule keeps it as a coefficient. A derivative
-/// read or a record field projected from a coordinate is not followed.
+/// definition (not followed), else the state anchor the rebuild selects for
+/// its equality class (a demotion's, or a holonomic proof's), else the
+/// derivative of its causal definition. A value appears only where the chain
+/// rule keeps it as a coefficient. A derivative read or a record field
+/// projected from a coordinate is not followed.
 struct DerivativeClosure<'a, 'dae> {
     view: dae::DaeView<'dae>,
     facts: &'a super::constraints::DifferentiationFacts,
     bounds: &'a DemotionRowBounds,
-    demoted: u32,
+    /// The layer and demoted state the rebuild differentiates with, which
+    /// select each algebraic's anchor as `reconstruction_anchor` does.
+    anchors: (super::equalities::DerivativeAnchors, Option<u32>),
     columns: Vec<usize>,
     /// Algebraics already followed.
     algebraics: std::collections::BTreeSet<u32>,
@@ -414,13 +501,15 @@ impl<'dae> DerivativeClosure<'_, 'dae> {
         {
             return None;
         }
-        // A demotion differentiates an algebraic through the anchor selected
-        // for it: a state's derivative, zero for a time-invariant class, or
-        // with no anchor the derivative of its causal definition.
+        // The rebuild differentiates an algebraic through the anchor it
+        // selects (`differentiate_algebraic`): a state's derivative, zero for a
+        // time-invariant class, or with no anchor the derivative of its causal
+        // definition.
+        let (anchors, demotes) = self.anchors;
         match self
             .facts
             .equalities
-            .anchor_for_demotion(index, self.demoted)
+            .reconstruction_anchor(index, anchors, demotes)
         {
             Some((super::equalities::EqualityAnchor::State(state), _)) => self.state(state),
             Some((super::equalities::EqualityAnchor::Invariant { .. }, _)) => {}

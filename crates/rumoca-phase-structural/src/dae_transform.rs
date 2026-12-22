@@ -26,6 +26,7 @@ mod builtin_profiles;
 mod candidate_choice;
 mod current_model;
 mod holonomic_attempt;
+mod holonomic_choice;
 mod loop_closures;
 #[cfg(test)]
 use holonomic_attempt::refused_holonomic_outcome;
@@ -1861,21 +1862,30 @@ fn holonomic_pass_with_observer(
         group: CandidateGroup::Holonomic,
         discovered: candidates.len(),
     });
-    let mut reduced: Option<(HolonomicConstraint, usize, HolonomicStep)> = None;
-    let mut held: Option<(HolonomicConstraint, usize, HolonomicStep)> = None;
-    let mut blocked = None;
+    let mut choice = holonomic_choice::HolonomicChoice::default();
     // Once a candidate reduces, the pass returns it and drops every held or
     // blocked candidate, so only a sorting one could still change the choice.
     let mut unsortable = Vec::new();
     let mut screen = None;
-    for constraint in candidates {
-        if reduced.is_some()
+    let residue_screen = base
+        .filter(|_| residue > 0)
+        .map(|base| demotion_screen::DemotionScreen::new(base, &source.demotion_rows));
+    for (index, constraint) in candidates.into_iter().enumerate() {
+        if choice.reduced()
             && let Some(base) = base
             && holonomic_cannot_sort(source, base, &mut screen, &constraint, residue)
         {
             unsortable.push(constraint);
             continue;
         }
+        let Some(constraint) = choice.defer_if_bounded(
+            (source, residue_screen.as_ref()),
+            (index, constraint),
+            residue,
+            observer,
+        ) else {
+            continue;
+        };
         let attempt = attempt_holonomic_candidate(
             source,
             residue,
@@ -1885,38 +1895,8 @@ fn holonomic_pass_with_observer(
             base,
             observer,
         )?;
-        match attempt {
-            HolonomicAttempt::Sorted {
-                dae,
-                manifold,
-                structural,
-            } => {
-                return Ok(HolonomicPass {
-                    step: Some(HolonomicStep::Sorted {
-                        dae: *dae,
-                        manifold,
-                        structural,
-                    }),
-                    held: None,
-                    blocked: None,
-                });
-            }
-            HolonomicAttempt::Accepted {
-                constraint,
-                residue: next,
-                step,
-            } => {
-                let slot = if next < residue {
-                    &mut reduced
-                } else {
-                    &mut held
-                };
-                slot.get_or_insert((constraint, next, *step));
-            }
-            HolonomicAttempt::Blocked(discarded) => {
-                blocked.get_or_insert(discarded);
-            }
-            HolonomicAttempt::Rejected => {}
+        if let Some(sorted) = choice.record(index, residue, attempt) {
+            return Ok(sorted);
         }
     }
     #[cfg(debug_assertions)]
@@ -1927,27 +1907,12 @@ fn holonomic_pass_with_observer(
     )?;
     #[cfg(not(debug_assertions))]
     drop(unsortable);
-    match reduced {
-        Some((constraint, residue_after, step)) => {
-            differentiated_owners.insert(constraint.owner_key());
-            observer.observe(ReductionEvent::Selected {
-                lane: Lane::Holonomic,
-                identity: Identity::Holonomic(HolonomicIdentity::from(&constraint)),
-                residue_before: residue,
-                residue_after: Some(residue_after),
-            });
-            Ok(HolonomicPass {
-                step: Some(step),
-                held: None,
-                blocked: None,
-            })
-        }
-        None => Ok(HolonomicPass {
-            step: None,
-            held,
-            blocked,
-        }),
-    }
+    choice.finish(
+        source,
+        (residue, prior_manifold, &stated, base),
+        differentiated_owners,
+        observer,
+    )
 }
 
 /// Equations and unknowns that a maximum matching leaves unpaired, which is

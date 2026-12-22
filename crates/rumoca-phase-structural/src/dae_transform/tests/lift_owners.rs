@@ -81,6 +81,12 @@ fn retained_states(view: dae::DaeView<'_>, expression: u32) -> std::collections:
 }
 
 fn lift_model(extent: u32, independent: bool) -> dae::Dae {
+    lift_model_with_start(extent, independent, None)
+}
+
+/// [`lift_model`], where `start` declares `v(start = zeros(n), fixed = ...)`.
+fn lift_model_with_start(extent: u32, independent: bool, start: Option<bool>) -> dae::Dae {
+    let stated = start.is_some();
     let rhs = if independent { "x" } else { "der(x)" };
     let motion = if independent {
         "der(x)=ones(n)"
@@ -104,16 +110,17 @@ fn lift_model(extent: u32, independent: bool) -> dae::Dae {
         })?;
         let shift = shift_function(model, vector, at)?;
         let forward = forward_function(model, vector, at)?;
-        let (x, q, u, v, a, first) = model.variables(|variables| {
+        let (x, q, u, (v, v_reservation), a, first) = model.variables(|variables| {
             Ok((
                 variables.state(VarName::new("x"), vector, at, Default::default())?,
                 variables.state(VarName::new("q"), vector, at, Default::default())?,
                 variables.algebraic(VarName::new("u"), vector, at, Default::default())?,
-                variables.algebraic(VarName::new("v"), vector, at, Default::default())?,
+                reserve_v(variables, vector, at, stated)?,
                 variables.algebraic(VarName::new("a"), vector, at, Default::default())?,
                 variables.algebraic(VarName::new("first"), scalar, at, Default::default())?,
             ))
         })?;
+        let mut v_start = None;
         let rows = model.expressions(|e| {
             let x_value = e.at(at).coordinate(dae::CoordinateInput::State(x))?;
             let q_value = e.at(at).coordinate(dae::CoordinateInput::State(q))?;
@@ -126,6 +133,9 @@ fn lift_model(extent: u32, independent: bool) -> dae::Dae {
                 .at(at)
                 .literal(dae::DaeLiteral::Integer(i64::from(extent)))?;
             let zeros = e.at(at).builtin(dae::PureBuiltin::Zeros, [n])?;
+            if stated {
+                v_start = Some(e.at(at).builtin(dae::PureBuiltin::Zeros, [n])?);
+            }
             let call = e.at(at).call(shift, 0, [u, zeros])?;
             let forwarded = e.at(at).call(forward, 0, [v])?;
             let mut rows = vec![
@@ -162,6 +172,9 @@ fn lift_model(extent: u32, independent: bool) -> dae::Dae {
             );
             Ok(rows)
         })?;
+        if let Some(reservation) = v_reservation {
+            define_v(model, reservation, (v_start, start), at)?;
+        }
         model.continuous(|c| {
             for row in rows {
                 c.value_equation(at, row)?;
@@ -170,6 +183,85 @@ fn lift_model(extent: u32, independent: bool) -> dae::Dae {
         })
     })
     .unwrap()
+}
+
+/// No holonomic reconstruction can discard a stated initial value: an
+/// algebraic declared `fixed = true` is never lifted, and a lifted algebraic
+/// promoted to a state keeps its declaration's start. The holonomic residue
+/// screen defers candidates on this.
+#[test]
+fn a_lifted_algebraic_never_loses_a_stated_initial_value() {
+    let lifts_v = |model: &dae::Dae| {
+        ReductionSource::new(model).inspect(|view, facts| {
+            constraints::index_reduction_constraints(view, facts)
+                .into_iter()
+                .find(|candidate| {
+                    candidate.owner_ordinal == 1 && candidate.lifted_algebraic == Some(3)
+                })
+        })
+    };
+    let fixed = lift_model_with_start(3, true, Some(true));
+    assert!(
+        fixed.inspect(stated_initial_variables).contains(&3),
+        "v(fixed = true) states its initial value"
+    );
+    assert!(
+        lifts_v(&fixed).is_none(),
+        "a fixed algebraic is never lifted"
+    );
+
+    let model = lift_model_with_start(3, true, Some(false));
+    let constraint = lifts_v(&model).expect("u=x supplies an independent source state");
+    let (rebuilt, _) =
+        rebuild_holonomic_constraint(&ReductionSource::new(&model), &constraint, &[]).unwrap();
+    rebuilt.inspect(|view| {
+        let v = view.variable(view.variable_id(3).unwrap()).unwrap();
+        assert_eq!(v.role(), dae::VariableRole::State, "v is promoted");
+        assert_eq!(v.fixed(), Some(&[false][..]), "fixed is carried");
+        assert!(v.start().is_some(), "start is carried");
+    });
+}
+
+/// Reserve `v`, to be defined with a stated start when `stated`, else complete.
+fn reserve_v<'dae>(
+    variables: &mut dae::Variables<'_, 'dae>,
+    vector: dae::ValueTypeId<'dae>,
+    at: dae::DaeProvenance,
+    stated: bool,
+) -> Result<
+    (
+        dae::AlgebraicId<'dae>,
+        Option<dae::VariableReservation<'dae>>,
+    ),
+    dae::DaeConstructionError,
+> {
+    if stated {
+        let (v, reservation) = variables.reserve_algebraic(VarName::new("v"), vector, at)?;
+        Ok((v, Some(reservation)))
+    } else {
+        let v = variables.algebraic(VarName::new("v"), vector, at, Default::default())?;
+        Ok((v, None))
+    }
+}
+
+/// Define `v(start = start, fixed = fixed)`.
+fn define_v<'dae>(
+    model: &mut dae::DaeConstruction<'dae>,
+    reservation: dae::VariableReservation<'dae>,
+    (start, fixed): (Option<dae::ExprId<'dae>>, Option<bool>),
+    at: dae::DaeProvenance,
+) -> Result<(), dae::DaeConstructionError> {
+    model.variables(|variables| {
+        variables.define(
+            reservation,
+            dae::VariableAttributes {
+                start,
+                fixed: fixed.map(|fixed| vec![fixed]),
+                ..dae::VariableAttributes::default()
+            },
+            at,
+        )
+    })
 }
 
 fn forward_function<'dae>(
@@ -213,4 +305,39 @@ fn shift_function<'dae>(
         },
     )?;
     Ok(function)
+}
+
+/// A lifted algebraic's replacement differentiates its lifted value, not the
+/// residual: the holonomic residue bound follows that value and stays below
+/// the residue of every rebuilt system, lifted or not.
+#[test]
+fn lifted_holonomic_candidates_are_bounded_soundly() {
+    let mut bounded = 0;
+    for extent in [1, 3] {
+        for independent in [false, true] {
+            bounded += super::demotion_bounds::assert_holonomic_bounds_sound(&lift_model(
+                extent,
+                independent,
+            ))
+            .0;
+        }
+    }
+    assert!(bounded > 0, "the fixtures exercise the bound");
+    // The lift of `v` itself is bounded, not only the other candidates.
+    let model = lift_model(3, true);
+    let (_, reusable) = structural_analysis_capturing(&model, None, None);
+    let reusable = reusable.expect("the fixture builds its incidence");
+    let source = ReductionSource::new(&model);
+    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
+    let bound = source.inspect(|view, facts| {
+        let lift = constraints::index_reduction_constraints(view, facts)
+            .into_iter()
+            .find(|candidate| candidate.owner_ordinal == 1 && candidate.lifted_algebraic == Some(3))
+            .expect("u=x supplies an independent source state");
+        screen.holonomic_residue_bound(view, facts, &lift)
+    });
+    assert!(
+        bound.is_some(),
+        "the lift of v is bounded through its lifted value"
+    );
 }

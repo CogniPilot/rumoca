@@ -363,6 +363,24 @@ impl SystemEqualities {
         }
     }
 
+    /// The anchor a derivative reconstruction differentiates `variable`
+    /// through, on the `anchors` layer it runs with: a demotion's on the
+    /// affine layer, independent of the state it `demotes`, else the layer's
+    /// own. The differentiator and the residue bounds read this one choice.
+    pub(super) fn reconstruction_anchor(
+        &self,
+        variable: u32,
+        anchors: DerivativeAnchors,
+        demotes: Option<u32>,
+    ) -> Option<(EqualityAnchor, EqualitySign)> {
+        match (anchors, demotes) {
+            (DerivativeAnchors::Affine, Some(demoted)) => {
+                self.anchor_for_demotion(variable, demoted)
+            }
+            (anchors, _) => self.derivative_anchor(variable, anchors),
+        }
+    }
+
     /// Differentiate a demotion's definition through an independent state.
     /// Prefer its exact class; a displaced class may supply the derivative
     /// when the exact anchor is the very state being demoted.
