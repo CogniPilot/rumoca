@@ -207,8 +207,7 @@ impl TypeChecker {
         {
             self.check_function_and_bases(tree, base, substitutions, types, visited);
         }
-        self.current_call_type_overrides =
-            function_signatures::build_call_type_overrides(tree, function, None);
+        self.current_call_type_overrides = self.call_type_overrides.get(tree, function, None);
         self.current_call_type_overrides
             .apply_substitutions(substitutions);
         self.ensure_modifier_member_types(tree, function, types);

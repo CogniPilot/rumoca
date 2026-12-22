@@ -290,6 +290,8 @@ pub struct TypeChecker {
     /// inner map preserves the declaration slot from base type DefId to the
     /// effective instance type DefId.
     current_call_type_overrides: function_signatures::CallTypeOverrides,
+    /// Call type overrides of the current tree, built once per distinct input.
+    call_type_overrides: function_signatures::CallTypeOverridesMemo,
     reachable_function_bindings: Option<Vec<function_bindings::FunctionBindingContext>>,
     /// Package constants the checked model reads (MLS 4.4.4): a package
     /// constant is not an instance component, so its binding is checked
@@ -330,6 +332,7 @@ impl TypeChecker {
             component_modifier_member_types: HashMap::new(),
             function_signatures: HashMap::new(),
             current_call_type_overrides: function_signatures::CallTypeOverrides::default(),
+            call_type_overrides: function_signatures::CallTypeOverridesMemo::default(),
             reachable_function_bindings: None,
             reachable_constant_bindings: None,
             deferred_alias_errors: HashMap::new(),
@@ -932,7 +935,11 @@ impl TypeChecker {
         overlay: &mut InstanceOverlay,
         type_table: &TypeTable,
     ) {
-        let specializations = instanced::overlay_component_type_specializations(tree, overlay);
+        let specializations = instanced::overlay_component_type_specializations(
+            tree,
+            &mut self.call_type_overrides,
+            overlay,
+        );
         for (_instance_id, data) in overlay.components.iter_mut() {
             let type_def_id = instanced::specialized_instance_type_def_id(data, &specializations)
                 .or(data.type_def_id);

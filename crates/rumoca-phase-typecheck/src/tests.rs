@@ -6,6 +6,7 @@
 use super::*;
 
 mod builtin_type_tests;
+mod call_type_overrides_memo_tests;
 mod causality_and_function_tests;
 mod constant_binding_member_tests;
 mod dimension_tests;
