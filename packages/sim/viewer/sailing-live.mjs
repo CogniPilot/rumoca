@@ -1,3 +1,4 @@
+import {cameraSystem} from './camera-system.mjs';
 import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
 import {duckListening} from './microduck-listening.mjs';
@@ -1167,7 +1168,6 @@ async function run(saved=readReset(),carried){
   let anchorLowered=cruiserRuntime?.anchorLowered??false,bilgeOn=cruiserRuntime?.bilgeOn??false;
   const cabinView=$('cabinControls'),cabinLight=$('cabinLight'),cabinRadio=$('cabinRadio'),integrityDisplay=$('cruiserIntegrity');
   const radioState=$('cabinRadioState'),radioStatus=$('cabinRadioStatus');
-  const cabinLookDefault={yaw:0,pitch:0},cabinLook={...cabinLookDefault};
   const radioLocation=new URL('./assets/audio/spanish-ladies-radio.mp3',import.meta.url);
   const cruiserLampControls=['searchLamp','keelLamp','cameraKeelLamp'].map($);
   const encounterVariables=['encounterShark','structuralImpact','hullIntegrity','flooding','damagePanels','encounterHealth','boatDamage'];
@@ -2204,7 +2204,7 @@ async function run(saved=readReset(),carried){
   cleanup(()=>drawWaterCamera.dispose());
   const fpvForward=new T.Vector3(),cabinEye=new T.Vector3(),drawInstruments=firstPersonInstruments($('flightHud'));
   const helmSeat=new T.Vector3(cat ? -1.2 : -.73,0,cat ? .65 : .18),orbitCenter=new T.Vector3();
-  const cameraMenu=$('cameraDepth'),skipperDefault={yaw:0,pitch:-.12},skipper={...skipperDefault};
+  const cameraMenu=$('cameraDepth');
   const skipperOption=cat?new Option('Skipper','ballast'):null;
   if(skipperOption)cameraMenu.add(skipperOption);
   for(const id of localDucks.keys())cameraMenu.add(new Option(duckLabel(id),id));
@@ -2236,7 +2236,6 @@ async function run(saved=readReset(),carried){
   microduck?.startClock();
   const defaultDistance=motor?11.5:cat?14:5.7;
   const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86},agibot:{angle:-.9,tilt:.38,distance:4.15},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},whale:{angle:-1.15,tilt:.20,distance:14},shark:{angle:-1.15,tilt:.12,distance:6}};
-  const cameraOrbits=new Map(),cameraZoom=new Map(),cameraPan=new Map();
   const vehicleViews=new Set(['deck','line','keel']);
   function orbitKey(view){
     if(vehicleViews.has(view)){
@@ -2245,23 +2244,27 @@ async function run(saved=readReset(),carried){
     }
     return view;
   }
-  function orbitFor(view){
-    const key=orbitKey(view);
-    let orbit=cameraOrbits.get(key);
-    if(!orbit){
-      const animal=wildlifeDefaults[view.split('-')[0]];
-      const jetty=entryPoint?.id==='jetty'&&Boolean(poweredHull);
-      const defaultTilt=sub?.active ? .32 : jetty ? .225 : .16;
-      orbit=animal?{...animal}:{
-        angle:drone?.active?Math.PI-.18:sub?.active?Math.PI-.48:jetty?-2.1:-.8,
-        tilt:view==='keel'?-.9:defaultTilt,
-        distance:jetty?15.4:defaultDistance
-      };
-      cameraOrbits.set(key,orbit);
-    }
-    return orbit;
+  const mounts=new Map([['diverEyes',1],['ballast',2],['fpv',2],['agibot-fpv',1],
+    ['droneDown',3],['onboard',1],['islandTowel',1]]);
+  for(const [id,[,x,y,z,tx,ty,tz]] of Object.entries(islandViews))mounts.set(id,Math.hypot(tx-x,ty-y,tz-z));
+  for(const [id,[p,q]] of Object.entries(cruiserViews))mounts.set(id,Math.hypot(...p.map((v,i)=>v-q[i])));
+  function cameraComponents(key){
+    const view=key.replace(/^(drone|sub)-(?=deck$|line$|keel$)/,'');
+    const animal=wildlifeDefaults[view.split('-')[0]];
+    const jetty=entryPoint?.id==='jetty'&&Boolean(poweredHull);
+    const flying=key==='drone-deck',diving=key.startsWith('sub-');
+    const orbit=animal?{...animal}:{
+      angle:flying?Math.PI-.18:diving?Math.PI-.48:jetty?-2.1:-.8,
+      tilt:view==='keel'?-.9:diving?.32:jetty?.225:.16,
+      distance:jetty?15.4:defaultDistance
+    };
+    const mount={tracked:mounts.has(view),range:mounts.get(view)??orbit.distance,
+      relative:view.startsWith('npc-'),waterline:view==='line',maxTilt:flying?Math.PI/2:1.4,
+      minDistance:view.startsWith('microduck')?.29:2,maxDistance:animal?45:22};
+    return {mount,orbit};
   }
-  const panRight=new T.Vector3(),panUp=new T.Vector3();
+  const cameras=cameraSystem(T,camera,cameraComponents),cameraKeys=cameras.keys;
+  const selectCamera=()=>cameras.select(orbitKey(cameraMenu.value));
   const followPosition=new T.Vector3(),followAverage=new T.Vector3(),followTarget=new T.Vector3();
   let followedSubject,followTime,followView;
   function wildlifeOrbitTarget(subject,now){
@@ -2277,52 +2280,10 @@ async function run(saved=readReset(),carried){
     followedSubject=subject;followTime=now;
     return followTarget.copy(followPosition).multiplyScalar(2).sub(followAverage);
   }
-  let panDistance=defaultDistance;
   const maskRim=$('diverMaskRim');
   cleanup(()=>{maskRim.setAttribute('hidden','');});
-  const diverLook={yaw:0,pitch:0},eyeOrientation=new T.Quaternion(),eyeDirection=new T.Vector3();
-  const fixedView=view=>view==='diverEyes'||view==='ballast'||view==='fpv'||view==='agibot-fpv'||view==='droneDown'||view==='onboard'||view==='islandTowel'||Object.hasOwn(islandViews,view)||Object.hasOwn(cruiserViews,view);
+  const eyeOrientation=new T.Quaternion(),eyeDirection=new T.Vector3();
   const numpadMotion=new Set(['Numpad8','Numpad2','Numpad4','Numpad6','Numpad9','Numpad3']);
-  const cameraKeys=new Set(),flightDirection=new T.Vector3(),worldUp=new T.Vector3(0,0,1);
-  let freeCamera=null;
-  function updateFreeCamera(view,dt){
-    const key=orbitKey(view);
-    if(freeCamera&&freeCamera.key!==key)freeCamera=null;
-    if(cameraKeys.size){
-      freeCamera??={key,position:camera.position.clone(),rotation:camera.quaternion.clone()};
-      flightDirection.set(Number(cameraKeys.has('Numpad6'))-Number(cameraKeys.has('Numpad4')),
-        Number(cameraKeys.has('Numpad9'))-Number(cameraKeys.has('Numpad3')),
-        Number(cameraKeys.has('Numpad2'))-Number(cameraKeys.has('Numpad8')));
-      flightDirection.normalize().applyQuaternion(freeCamera.rotation);
-      freeCamera.position.addScaledVector(flightDirection,(fastControl()?24:4)*dt);
-    }
-    if(freeCamera){
-      freeCamera.position.z=Math.max(freeCamera.position.z,wildlifeBed(freeCamera.position.x,freeCamera.position.y)+.20);
-      camera.position.copy(freeCamera.position);
-      camera.quaternion.copy(freeCamera.rotation);
-    }
-  }
-  function panView(dx,dy){
-    if(fixedView(cameraMenu.value))return;
-    const key=orbitKey(cameraMenu.value);
-    let offset=freeCamera?.position??cameraPan.get(key);
-    if(!offset){offset=new T.Vector3();cameraPan.set(key,offset);}
-    const scale=2*panDistance*Math.tan(T.MathUtils.degToRad(camera.fov/2))/Math.max(1,viewport.clientHeight);
-    offset.addScaledVector(panRight.set(1,0,0).applyQuaternion(camera.quaternion),-dx*scale);
-    offset.addScaledVector(panUp.set(0,1,0).applyQuaternion(camera.quaternion),dy*scale);
-  }
-  function zoomView(scale){
-    const view=cameraMenu.value;
-    if(fixedView(view))return;
-    if(freeCamera){
-      freeCamera.position.addScaledVector(flightDirection.set(0,0,1).applyQuaternion(freeCamera.rotation),panDistance*(scale-1));
-    }else if(view.startsWith('npc-')){
-      cameraZoom.set(view,T.MathUtils.clamp((cameraZoom.get(view)??1)*scale,.32,2.5));
-    }else{
-      const orbit=orbitFor(view),maxDistance=wildlifeDefaults[view.split('-')[0]]?45:22;
-      orbit.distance=T.MathUtils.clamp(orbit.distance*scale,view.startsWith('microduck')?.29:2,maxDistance);
-    }
-  }
   const viewport=$('view'),pointers=new Map();
   const cabinRay=new T.Raycaster(),cabinPointer=new T.Vector2();
   const clickSlop=e=>!cabinView.hidden&&e.pointerType!=='mouse'?12:5;
@@ -2359,6 +2320,7 @@ async function run(saved=readReset(),carried){
     const pan=e.pointerType==='mouse'&&e.button===2;
     if(e.pointerType==='mouse'&&e.button!==0&&!pan)return;
     if(pan)e.preventDefault();
+    selectCamera();
     const multiTouch=pointers.size>0;
     for(const point of pointers.values())point[5]=true;
     pointers.set(e.pointerId,[e.clientX,e.clientY,pan,e.clientX,e.clientY,multiTouch]);
@@ -2369,36 +2331,20 @@ async function run(saved=readReset(),carried){
     if(!previous)return;
     const [x,y,pan]=previous;
     previous[0]=e.clientX;previous[1]=e.clientY;
-    if(pan){panView(e.clientX-x,e.clientY-y);return;}
+    selectCamera();
+    if(pan){cameras.pan(e.clientX-x,e.clientY-y,viewport.clientHeight);return;}
     if(pointers.size===2){
       const [otherX,otherY]=[...pointers.values()].find(point=>point!==previous);
       const before=Math.hypot(x-otherX,y-otherY),after=Math.hypot(e.clientX-otherX,e.clientY-otherY);
-      if(before>0&&after>0)zoomView(before/after);
+      cameras.pan(.5*(e.clientX-x),.5*(e.clientY-y),viewport.clientHeight);
+      if(before>0&&after>0)cameras.zoom(before/after);
       return;
     }
     if(pointers.size!==1)return;
     if(!cabinView.hidden&&!previous[5]&&Math.hypot(e.clientX-previous[3],e.clientY-previous[4])<clickSlop(e))return;
     previous[5]=true;
     const dx=(e.clientX-x)*.008,dy=(e.clientY-y)*.006;
-    if(freeCamera&&!fixedView(cameraMenu.value)){
-      camera.quaternion.copy(freeCamera.rotation);
-      camera.rotateOnWorldAxis(worldUp,-dx);
-      camera.rotateX(-dy);
-      freeCamera.rotation.copy(camera.quaternion);
-    }else if(!cabinView.hidden){
-      cabinLook.yaw=T.MathUtils.clamp(cabinLook.yaw-dx,-1.55,1.55);
-      cabinLook.pitch=T.MathUtils.clamp(cabinLook.pitch-dy,-.75,.80);
-    }else if(cameraMenu.value==='diverEyes'){
-      diverLook.yaw=T.MathUtils.clamp(diverLook.yaw-dx,-1.30,1.30);
-      diverLook.pitch=T.MathUtils.clamp(diverLook.pitch-dy,-.95,.85);
-    }else if(cameraMenu.value==='ballast'){
-      skipper.yaw=T.MathUtils.clamp(skipper.yaw-dx,-1.8,1.8);
-      skipper.pitch=T.MathUtils.clamp(skipper.pitch-dy,-1.1,1.1);
-    }else if(!fixedView(cameraMenu.value)){
-      const orbit=orbitFor(cameraMenu.value);
-      orbit.angle-=dx;
-      orbit.tilt=T.MathUtils.clamp(orbit.tilt+dy,-1.45,drone?.active?Math.PI/2:1.4);
-    }
+    cameras.turn(dx,dy);
   };
   viewport.oncontextmenu=e=>e.preventDefault();
   viewport.onlostpointercapture=e=>pointers.delete(e.pointerId);
@@ -2412,18 +2358,13 @@ async function run(saved=readReset(),carried){
   viewport.onwheel=e=>{
     e.preventDefault();
     const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?viewport.clientHeight:1);
-    zoomView(Math.exp(delta*.0015));
+    selectCamera();
+    cameras.zoom(Math.exp(delta*.0015));
   };
-  cameraMenu.onchange=()=>{freeCamera=null;cameraKeys.clear();refreshCabinControls();refreshTakeover();};
+  cameraMenu.onchange=()=>{pointers.clear();selectCamera();refreshCabinControls();refreshTakeover();};
   function recenterView(){
-    const view=cameraMenu.value,key=orbitKey(view);
-    freeCamera=null;cameraKeys.clear();
-    cameraOrbits.delete(key);
-    cameraPan.delete(key);
-    cameraZoom.delete(view);
-    if(view==='diverEyes')Object.assign(diverLook,{yaw:0,pitch:0});
-    if(view==='ballast')Object.assign(skipper,skipperDefault);
-    if(view==='motorCabin')Object.assign(cabinLook,cabinLookDefault);
+    pointers.clear();
+    cameras.reset(orbitKey(cameraMenu.value));
     viewport.focus({preventScroll:true});
   }
   $('recenterView').onclick=recenterView;
@@ -3086,7 +3027,7 @@ async function run(saved=readReset(),carried){
     if(up)eye.up.fromArray(up);else eye.up.set(0,0,1);
     eye.up.applyQuaternion(motor.group.quaternion);
     if(id==='motorCabin'){
-      const yaw=cabinLook.yaw,pitch=-.078+cabinLook.pitch;
+      const yaw=0,pitch=-.078;
       fpvForward.set(position[0]+Math.cos(pitch)*Math.cos(yaw),position[1]+Math.cos(pitch)*Math.sin(yaw),position[2]+Math.sin(pitch));
     }else fpvForward.fromArray(look);
     eye.lookAt(motor.group.localToWorld(fpvForward));
@@ -3560,6 +3501,7 @@ async function run(saved=readReset(),carried){
   }
   function removeLocalDuck(id,duck){
     if(!remote.npc.host||duck===microduck||localDucks.get(id)!==duck)return false;
+    cameras.remove(id);
     localDuckLifetimes.get(id)?.abort();
     localDuckLifetimes.delete(id);localDucks.delete(id);
     offlineProgress.remove(duck);registeredDucks.delete(duck);
@@ -3571,6 +3513,7 @@ async function run(saved=readReset(),carried){
   function removeNpcVessel(vessel){
     const index=remote.npc.habitat.vessels.indexOf(vessel);
     if(!remote.npc.removeVessel(vessel))return false;
+    for(let i=index;i<=remote.npc.habitat.vessels.length;i++)cameras.remove('npc-'+(i+1));
     const view=cameraMenu.value,viewIndex=view.startsWith('npc-')?Number(view.slice(4))-1:-1;
     if(viewIndex===index)cameraMenu.value='deck';
     else if(viewIndex>index)cameraMenu.value='npc-'+viewIndex;
@@ -3579,6 +3522,7 @@ async function run(saved=readReset(),carried){
   }
   function removeGull(index,key){
     if(!remote.npc.removeGull(index,key))return false;
+    for(let i=index;i<=remote.npc.habitat.gulls.length;i++)cameras.remove(i?'gull-'+(i+1):'gull');
     const viewIndex=gullIndex(cameraMenu.value);
     if(viewIndex===index)cameraMenu.value='deck';
     else if(viewIndex>index)cameraMenu.value=viewIndex===1?'gull':'gull-'+viewIndex;
@@ -4344,7 +4288,7 @@ async function run(saved=readReset(),carried){
       toggles:Object.fromEntries(toggleSettings.map(id=>[id,active(id)])),
       panels:[...settingPanels()].map(panel=>panel.open),controls:hud.activePanel==='controls',settings:hud.activePanel==='settings',
       map:mapDialog.open,mast:!mastPanel.hidden,sonarTab:$('cruiserSonarPanel').dataset.view,
-      orbit:{views:[...cameraOrbits],skipper,cabinLook,zoom:[...cameraZoom],pan:[...cameraPan].map(([view,offset])=>[view,offset.toArray()])},
+      orbit:cameras.snapshot(),
       paused:!running};
   }
   let resetting=false;
@@ -5048,7 +4992,8 @@ async function run(saved=readReset(),carried){
     if(e.defaultPrevented||e.altKey||e.metaKey||chatPanel.contains(e.target)||e.target.isContentEditable||
       (!cruiserSlider&&['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)))return;
     if(numpadMotion.has(e.code)){
-      if(!fixedView(cameraMenu.value)&&!document.querySelector('dialog[open]')&&!e.ctrlKey){
+      if(!document.querySelector('dialog[open]')&&!e.ctrlKey){
+        selectCamera();
         cameraKeys.add(e.code);e.preventDefault();
       }
       return;
@@ -5631,19 +5576,7 @@ async function run(saved=readReset(),carried){
     if(saved.map)toggleMap();
     if(hasMastCameras&&saved.mast!==!mastPanel.hidden)mastButton.click();
     if(saved.paused)$('play').click();
-    if(saved.orbit){
-      const savedOrbit=saved.orbit;
-      if(savedOrbit.views){
-        for(const [key,orbit] of savedOrbit.views)cameraOrbits.set(key,orbit);
-      }else if(Number.isFinite(savedOrbit.distance)){
-        const {angle,tilt,distance}=savedOrbit;
-        cameraOrbits.set(orbitKey(saved.view??'deck'),{angle,tilt,distance});
-      }
-      Object.assign(skipper,savedOrbit.skipper);
-      Object.assign(cabinLook,savedOrbit.cabinLook);
-      for(const [view,zoom] of savedOrbit.zoom??[])if(view.startsWith('npc-'))cameraZoom.set(view,zoom);
-      for(const [key,offset] of savedOrbit.pan??[])if(!fixedView(key))cameraPan.set(savedOrbit.views?key:orbitKey(key),new T.Vector3().fromArray(offset));
-    }
+    cameras.restore(saved.orbit,orbitKey(saved.view??'deck'));
   }
   updateDronePolicy=syncDroneTrainingMode;
   updateDronePolicy();
@@ -6645,10 +6578,11 @@ async function run(saved=readReset(),carried){
       ocean.drawSpray(opticalTime);
       probe?.mark('bow spray');
       const viewMode=$('cameraDepth').value;
-      const {angle,distance,tilt}=orbitFor(viewMode);
+      const cameraEntity=selectCamera();
+      const {angle,distance,tilt}=cameraEntity.orbit;
       const skipperView=viewMode==='ballast'&&boat?.ballastPosition;
       const fov=skipperView?60:viewMode==='agibot-fpv'?72:viewMode==='motorCabin'?63:viewMode==='motorHelm'?62:(viewMode==='onboard'||Object.hasOwn(cruiserUnderwaterViews,viewMode))?64:52;
-      if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
+      cameras.projection(fov);
       camera.up.set(0,0,1);
       agibotPreview?.draw?.(running?frameSeconds:0);
       if((viewMode==='agibot'||agibotWalking&&viewMode==='deck')&&agibotPreview){
@@ -6663,11 +6597,10 @@ async function run(saved=readReset(),carried){
       }
       if(skipperView){
         const orientation=boat.group.quaternion;
-        const horizontalLook=Math.cos(skipper.pitch);
         camera.position.copy(boat.ballastPosition);
         camera.position.z+=.72;
         boat.group.localToWorld(camera.position);
-        fpvForward.set(horizontalLook*Math.cos(skipper.yaw),horizontalLook*Math.sin(skipper.yaw),Math.sin(skipper.pitch));
+        fpvForward.set(Math.cos(.12),0,-Math.sin(.12));
         camera.lookAt(fpvForward.applyQuaternion(orientation).add(camera.position));
       }else{
         const inspectionOrbit=physicsEnabled&&boat&&!animalId&&!sub?.active&&!drone?.active&&viewMode==='deck';
@@ -6812,32 +6745,28 @@ async function run(saved=readReset(),carried){
         camera.lookAt(eyeDirection.set(1,0,0).applyQuaternion(eyeOrientation).add(camera.position));
       }else if(diverEye){
         diverEye.getWorldPosition(camera.position);diverEye.getWorldQuaternion(eyeOrientation);
-        const {yaw,pitch}=diverLook;
         camera.up.set(0,0,1).applyQuaternion(eyeOrientation);
-        eyeDirection.set(Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch));
+        eyeDirection.set(1,0,0);
         camera.lookAt(eyeDirection.applyQuaternion(eyeOrientation).add(camera.position));
       }else if(subject||holdTarget){
         const target=npcSubject?subject.position:holdTarget?followTarget:wildlifeOrbitTarget(subject,now);
-        const subjectTilt=npcSubject?Math.max(.16,tilt):tilt;
-        const subjectDistance=npcSubject?npcSubject.userData.orbitDistance*(cameraZoom.get(view)??1):distance;
-        const range=subjectDistance*Math.cos(subjectTilt);
+        const subjectDistance=npcSubject?npcSubject.userData.orbitDistance*cameraEntity.zoom:distance;
+        const range=subjectDistance*Math.cos(tilt);
         camera.position.copy(target);
         camera.position.x+=range*Math.cos(angle);
         camera.position.y+=range*Math.sin(angle);
-        camera.position.z=Math.max(wildlifeBed(camera.position.x,camera.position.y)+(closeDuck?.035:.26),target.z+subjectDistance*Math.sin(subjectTilt));
+        camera.position.z=Math.max(wildlifeBed(camera.position.x,camera.position.y)+(closeDuck?.035:.26),target.z+subjectDistance*Math.sin(tilt));
         camera.up.set(0,0,1);
         camera.lookAt(target);
       }
-      if(!fixedView(view)){
-        const pivot=subject?.position??(drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
-        panDistance=Math.max(closeDuck?.29:2,camera.position.distanceTo(pivot));
-        const offset=cameraPan.get(orbitKey(view));
-        if(offset)camera.position.add(offset);
+      const pivot=subject?.position??(drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
+      const range=Math.max(closeDuck?.29:2,camera.position.distanceTo(pivot));
+      cameras.apply(range,frameSeconds,fastControl(),wildlifeBed);
+      if(!cameraEntity.mount.tracked){
         const {x,y}=camera.position;
         const onDeck=closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(x,y);
         camera.position.z=Math.max(camera.position.z,wildlifeBed(x,y)+(closeDuck?.035:.20),
           onDeck?microduckWalk.deckHeight+.025:-Infinity);
-        updateFreeCamera(view,frameSeconds);
       }
       islandDress?.draw(t,wind,camera.position);
       subject?.userData.guardCamera?.(camera);

@@ -1,0 +1,119 @@
+// Viewer-local camera entities. Tracking supplies the unmodified pose each
+// frame. Controls compose with that pose without moving the simulated sensor.
+export function cameraSystem(T,camera,describe){
+  const entities=new Map(),keys=new Set();
+  const delta=new T.Vector3(),inverse=new T.Quaternion();
+  let active,free;
+  function select(id){
+    if(active?.id===id)return active;
+    keys.clear();
+    free=null;
+    let entity=entities.get(id);
+    if(!entity){
+      const {mount,orbit}=describe(id);
+      entity={id,mount,orbit,look:{yaw:0,pitch:0},pan:new T.Vector3(),zoom:1};
+      entities.set(id,entity);
+    }
+    active=entity;
+    return entity;
+  }
+  function reset(id){
+    entities.delete(id);
+    active=null;
+    return select(id);
+  }
+  function remove(id){
+    entities.delete(id);
+    if(active?.id===id){
+      active=null;
+      free=null;
+      keys.clear();
+    }
+  }
+  function turn(dx,dy){
+    const {mount,orbit,look}=active;
+    if(free){
+      camera.quaternion.copy(free.rotation);
+      camera.rotateY(-dx);
+      camera.rotateX(-dy);
+      free.rotation.copy(camera.quaternion);
+    }else if(mount.tracked){
+      look.yaw-=dx;
+      look.pitch=T.MathUtils.clamp(look.pitch-dy,-1.53,1.53);
+    }else{
+      orbit.angle-=dx;
+      if(mount.waterline)look.pitch=T.MathUtils.clamp(look.pitch-dy,-1.53,1.53);
+      else orbit.tilt=T.MathUtils.clamp(orbit.tilt+dy,-1.45,mount.maxTilt);
+    }
+  }
+  function pan(dx,dy,height){
+    const scale=2*active.mount.range*Math.tan(camera.fov*Math.PI/360)/Math.max(1,height);
+    delta.set(-dx,dy,0).multiplyScalar(scale).applyQuaternion(camera.quaternion);
+    if(free)free.position.add(delta);
+    else{
+      if(active.mount.tracked)delta.applyQuaternion(inverse);
+      active.pan.add(delta);
+    }
+  }
+  function zoom(scale){
+    const {mount,orbit}=active;
+    if(free){
+      delta.set(0,0,mount.range*(scale-1)).applyQuaternion(free.rotation);
+      free.position.add(delta);
+    }else if(mount.tracked||mount.relative){
+      active.zoom=T.MathUtils.clamp(active.zoom*scale,.2,2.5);
+    }else orbit.distance=T.MathUtils.clamp(orbit.distance*scale,mount.minDistance,mount.maxDistance);
+  }
+  function projection(defaultFov){
+    const fov=active.mount.tracked&&active.zoom!==1?
+      T.MathUtils.clamp(360/Math.PI*Math.atan(active.zoom*Math.tan(defaultFov*Math.PI/360)),10,110):defaultFov;
+    if(camera.fov===fov)return;
+    camera.fov=fov;
+    camera.updateProjectionMatrix();
+  }
+  function apply(range,dt,fast,ground){
+    const {mount,pan,look}=active;
+    if(mount.tracked){
+      inverse.copy(camera.quaternion).invert();
+      camera.position.add(delta.copy(pan).applyQuaternion(camera.quaternion));
+    }else{
+      mount.range=range;
+      camera.position.add(pan);
+    }
+    if(look.yaw)camera.rotateY(look.yaw);
+    if(look.pitch)camera.rotateX(look.pitch);
+    if(keys.size){
+      free??={position:camera.position.clone(),rotation:camera.quaternion.clone()};
+      const axis=(a,b)=>Number(keys.has(a))-Number(keys.has(b));
+      delta.set(axis('Numpad6','Numpad4'),axis('Numpad9','Numpad3'),axis('Numpad2','Numpad8'));
+      free.position.addScaledVector(delta.normalize().applyQuaternion(free.rotation),(fast?24:4)*dt);
+    }
+    if(free){
+      free.position.z=Math.max(free.position.z,ground(free.position.x,free.position.y)+.20);
+      camera.position.copy(free.position);
+      camera.quaternion.copy(free.rotation);
+    }
+  }
+  function snapshot(){
+    return {views:Array.from(entities,([key,{orbit,look,pan,zoom}])=>
+      [key,{...orbit,look,pan:pan.toArray(),zoom}])};
+  }
+  function restore(saved,fallback){
+    if(!saved)return;
+    const entries=saved.views??(Number.isFinite(saved.distance)?[[fallback,saved]]:[]);
+    const pan=new Map(saved.pan),zoom=new Map(saved.zoom);
+    for(const [key,row] of entries){
+      const entity=select(key);
+      const {angle,tilt,distance}=row;
+      Object.assign(entity.orbit,{angle,tilt,distance});
+      const legacy=key==='motorCabin'?saved.cabinLook:key==='ballast'?saved.skipper:null;
+      if(row.look)Object.assign(entity.look,row.look);
+      else if(legacy)Object.assign(entity.look,{yaw:legacy.yaw,pitch:legacy.pitch+(key==='ballast'?.12:0)});
+      entity.zoom=row.zoom??zoom.get(key)??1;
+      const offset=row.pan??pan.get(key);
+      if(offset)entity.pan.fromArray(offset);
+    }
+    active=null;
+  }
+  return {select,reset,remove,turn,pan,zoom,projection,apply,keys,snapshot,restore};
+}
