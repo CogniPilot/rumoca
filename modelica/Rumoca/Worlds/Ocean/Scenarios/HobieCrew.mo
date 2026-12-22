@@ -8,6 +8,7 @@ model HobieCrew "Hobie 16 crew following the ballast position and leaning outboa
     mount(id=0,meshId=0,nLinks=0,pose(
       r={boat.east,boat.north,boat.heave}+Rumoca.LieGroups.SO3.Quat.rotate(hullQ,seatFLU),
       q=Rumoca.LieGroups.SO3.Quat.product(hullQ,{cos(facing/2),0,0,sin(facing/2)}))));
+  output Rumoca.Systems.Actors.AnimationState animation=crew.animation;
   Rumoca.Simulation.Core.Systems.Render render(nEntities=1,maxLinks=Rumoca.Systems.Actors.linkCount);
 equation
   connect(crew.rendered,render.entities[1]);

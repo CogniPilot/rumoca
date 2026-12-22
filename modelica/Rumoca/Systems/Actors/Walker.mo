@@ -1,6 +1,7 @@
 within Rumoca.Systems.Actors;
 model Walker "Ground-following human driven by planar velocity"
   extends Rumoca.Simulation.Robotics.Body(rendered(final maxLinks=linkCount));
+  output AnimationState animation=AnimationState(distance=distance,speed=stepLength/tick,seated=false,hike=0);
   extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=1,
     body={xy[1],xy[2],supportHeight+height/2,radius,radius,height/2,0,bodyId});
   parameter Real startXY[2]={0,0},initialHeading=0;

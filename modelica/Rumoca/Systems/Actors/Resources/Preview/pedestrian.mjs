@@ -2,8 +2,8 @@
 import * as T from './vendor/three.module.mjs';
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
 import {openFmuSession,loadFmuIndex} from './fmu-session.mjs';
-import {renderedLayout,entityPose,entityLinks} from './rendered.mjs';
-import {poseToScene} from './frames.mjs';
+import {renderedLayout,entityPose} from './rendered.mjs';
+import {animationFields,createActorVisual} from './actor-visual.mjs';
 
 const help = document.getElementById('help');
 function walkingKeys() {
@@ -29,7 +29,8 @@ async function start() {
   const manifest = await (await fetch(new URL('manifest.json',base))).json();
   const index = await loadFmuIndex(new URL(manifest.index,base),manifest.sha256);
   const loader = new GLTFLoader();
-  const [person,city,sim] = await Promise.all([loader.loadAsync('Person.glb'),
+  const variant = new URL(location.href).searchParams.get('character') === 'female' ? 'Female' : 'Male';
+  const [person,city,sim] = await Promise.all([loader.loadAsync('Person'+variant+'.glb'),
     loader.loadAsync('City.glb'),openFmuSession({index,base})]);
   const scene = new T.Scene();
   scene.background = new T.Color(0xb4cfdf);
@@ -57,25 +58,29 @@ async function start() {
   resize();
   window.addEventListener('resize',resize);
   const layout=renderedLayout(index.variables);
-  const links=Array.from({length:layout.maxLinks},(_,i)=>{
-    const obj=person.scene.getObjectByName('Link'+String(i+1).padStart(2,'0'));
-    obj.traverse(mesh=>{if(mesh.isMesh)mesh.castShadow=true;});
-    scene.add(obj);
-    return obj;
-  });
-  const read=sim.bind_outputs(JSON.stringify(layout.names));
+  const actor = createActorVisual(person);
+  scene.add(actor.root);
+  const read = sim.bind_outputs(JSON.stringify([...layout.names, ...animationFields.map(key => 'animation.'+key)]));
+  const initial = sim.read_bound(read);
+  const pose = entityPose(layout,initial,0);
+  actor.update(pose,initial.slice(layout.names.length),0);
+  camera.position.set(pose.r[0],pose.r[2]+3.15,4.7-pose.r[1]);
+  camera.lookAt(pose.r[0],pose.r[2]+.95,-pose.r[1]);
+  await renderer.compileAsync(scene,camera);
   const command=walkingKeys();
   let last=performance.now(),carry=0,held='';
   help.textContent='Walk with WASD or the arrow keys';
   renderer.setAnimationLoop(now=>{
     const input=command();
     if(input!==held){sim.set_inputs(input);held=input;}
-    carry+=Math.min(.08,Math.max(0,(now-last)/1000));
+    const seconds = Math.min(.08,Math.max(0,(now-last)/1000));
+    carry += seconds;
     last=now;
     while(carry>=.02){sim.step(.02);carry-=.02;}
     const values=sim.read_bound(read);
-    entityLinks(layout,values,0).forEach((pose,i)=>poseToScene(pose,links[i]));
-    const [east,north,up]=entityPose(layout,values,0).r;
+    const pose = entityPose(layout,values,0);
+    actor.update(pose, values.slice(layout.names.length), seconds);
+    const [east,north,up] = pose.r;
     camera.position.set(east,up+3.15,4.7-north);
     camera.lookAt(east,up+.95,-north);
     sun.target.position.set(east,up,-north);

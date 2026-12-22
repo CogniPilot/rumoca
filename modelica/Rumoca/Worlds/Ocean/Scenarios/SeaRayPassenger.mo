@@ -5,6 +5,7 @@ model SeaRayPassenger "Passenger seated on a moving Sea Ray"
   Rumoca.Systems.Actors.Rider passenger(id=1,offset=seatFLU,
     mount(id=0,meshId=0,nLinks=0,pose(r={boat.east,boat.north,boat.z},
       q=Rumoca.Simulation.Robotics.headingPitchRollToQuat(boat.yaw,-boat.pitch,boat.roll))));
+  output Rumoca.Systems.Actors.AnimationState animation=passenger.animation;
   Rumoca.Simulation.Core.Systems.Render render(nEntities=1,maxLinks=Rumoca.Systems.Actors.linkCount);
 equation
   connect(passenger.rendered,render.entities[1]);
