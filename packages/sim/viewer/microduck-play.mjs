@@ -25,7 +25,7 @@ export function boardwalkSurface(group,roof,site){
   let layout;
   group.traverse(object=>{if(object.userData.centerline)layout=object.userData;});
   const {centerline,deckHeight,halfWidth,helipadSpurBounds,deckNormals}=layout;
-  const terrain={layout:{centerline,deckHeight,halfWidth,helipadSpurBounds,deckNormals,beachRamp:layout.beachRamp,towel:site&&towelOrigin(site)},roof};
+  const terrain={layout:{centerline,deckHeight,halfWidth,helipadSpurBounds,deckNormals,dock:layout.dock,beachRamp:layout.beachRamp,towel:site&&towelOrigin(site)},roof};
   return {...boardwalkSurfaceFromLayout(terrain.layout,roof),terrain};
 }
 
@@ -156,7 +156,7 @@ export async function playMicroduck(T,scene,site,walk,ground,footstep,canAdvance
   function send(request,endsAt){
     if(request.twist){
       base.set(site.x-start[0],site.y-start[1],top);
-      request.transport={base:base.toArray(),deck:deckFrame};
+      request.transport={base:base.toArray(),deck:deckFrame,dockLevel:walk.terrain?.layout.dock?.level};
       env.fill(0);
       if(ride&&!release){env[0]=1;for(let i=0;i<3;i++){env[1+i]=ride.tip[i]-request.transport.base[i];env[4+i]=ride.tipVelocity[i];}}
       env[7]=water(subject.position.x,subject.position.y)-top;

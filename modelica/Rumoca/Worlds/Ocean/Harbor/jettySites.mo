@@ -1,13 +1,14 @@
 within Rumoca.Worlds.Ocean.Harbor;
-function jettySites "Sample runup at each piling and the leading edge of the crosshead"
+function jettySites "Relative entry probes at guide piles, gangway and boarding edge"
+  input Real deck=.84;
   output Real points[24,3];
 protected
-  constant Real boxes[18,7]=jetty();
+  Real boxes[18,7];
 algorithm
-  for i in 1:16 loop
-    points[i,:]:={boxes[i+2,1],boxes[i+2,2]-boxes[i+2,5],boxes[1,3]-boxes[1,6]-.17};
-  end for;
+  boxes:=jetty(deck);
   for i in 1:8 loop
-    points[16+i,:]:={boxes[2,1]+((i-.5)/4-1)*boxes[2,4],boxes[2,2]-boxes[2,5],boxes[2,3]-boxes[2,6]};
+    points[i,:]:={boxes[i+2,1],boxes[i+2,2]-.095,.49};
+    points[i+8,:]:={40+(if mod(i,2)==0 then 1 else -1),boxes[10+i,2],boxes[10+i,3]-.09};
+    points[i+16,:]:={40+((i-.5)/4-1)*3.35,17.6,deck-.18};
   end for;
 end jettySites;

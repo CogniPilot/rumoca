@@ -163,6 +163,21 @@ function harborTerrainMaterial(T,illumination,terrainTextures,tide,dive,{mapOffs
          shoreSand*=.80+.43*grain;
        }
        float beachRelief=.017*mix(texture2D(beachHeight,sandUv).r,texture2D(beachHeight,detailUv).r,blend)*sandMapsReady;
+       // A single sandy pocket on the eastern shore. Elsewhere the dark
+       // jointed shelf gives way to low vegetation above the splash zone.
+       float eastBeach=smoothstep(82.,90.,p.x+3.*variation)*
+          (1.-smoothstep(12.,17.,abs(p.y-56.)+2.*variation));
+       float bedrock=(1.-eastBeach)*smoothstep(-3.8,-.65,location.z);
+       vec2 outcrop=mat2(.87,-.49,.49,.87)*p;
+       vec2 rockUV=.44*outcrop+.025*vec2(noise2(p*.45),variation);
+       vec3 mineral=texture2D(rubbleMap,rockUV).rgb;
+       float fracture=texture2D(rubbleSurface,rockUV).r;
+       float stratum=cloud(outcrop*vec2(.36,1.48)+.55*variation);
+       vec3 granite=(.11+mineral*.53)*vec3(.96,.93,.9)*(.49+.62*stratum+.36*variation);
+       float cover=smoothstep(.52,2.5,location.z+.85*(stratum-.5))*smoothstep(.23,.62,variation);
+       vec3 scrub=vec3(.225,.242,.106)*(.46+.84*stratum+.6*fracture);
+       shoreSand=mix(shoreSand,mix(granite,scrub,cover)*(.48+.52*drySand),bedrock);
+       beachRelief=mix(beachRelief,.058*fracture+.061*stratum,bedrock);
        groundRelief=mix(groundRelief,beachRelief,shoreWeight);
        substrateRoughness=mix(substrateRoughness,.27+.66*drySand,shoreWeight*sandMapsReady);
        diffuseColor.rgb=mix(diffuseColor.rgb,mix(beachTint,shoreSand,sandMapsReady),shoreWeight);
@@ -405,7 +420,7 @@ function marineLife(T,scene,webgl2,schoolState,sites,shore,weed,baitfishSurface,
 }
 // Sparse palms share two indexed meshes and each has its own wind sample.
 function islandPalms(T,land,terrain,center,textures){
- const trees=[[-33.5,-15.3,6.8],[-28.7,-11.9,8.2],[-24.8,-11.4,6.4],[-19.8,-12.2,5.8],
+ const trees=[[-37,-7.4,6.8],[-31,-2.9,8.2],[-20,-2.2,6.4],[-13.8,-4.2,5.8],
    [-40,-14.6,5.6],[-35,-21.8,4.6],[-31.2,-22.5,7.6],[-28.9,-23.1,4.7],
    [-16,-22.3,6.4],[-8,-18,7.2],[-12,4,6.4],[-19,13,7.4],[2,18,6.1],
    [15,12,8.3],[21,6,6.7],[25,-4,7.6],[9,-13,6.3],[5,-16,8.1],[-2,-8,7.7]];
@@ -646,18 +661,21 @@ const shorePlacements={
 // Only the full boulders participate in hull and diver contact.
 function beachRubble(T,rocks,terrain){
  const patches=[...Object.values(shorePlacements),[-40,-33],[-44,-31],[-50,-27],[18,-33],[26,30]];
- const stones=new T.InstancedMesh(rocks.geometry,rocks.material,patches.length*19);
+ const ridges=[[-33,-34],[-35,-31],[-30,-36],[-21,-47],[-18,-50],[-14,-51],[-8,-51],
+    [-5,-48],[0,-46],[2,-42],[3,-38],[4,-34],[-9,-43],[-12,-44],[-18,-44],[-9,-38]];
+ const stones=new T.InstancedMesh(rocks.geometry,rocks.material,(patches.length+ridges.length)*19);
  stones.name='Beach pebbles and reef rubble';
  let seed=311,k=0;
  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
  const pose=new T.Object3D(),tint=new T.Color();
- for(const [cx,cy] of patches){
+ for(const point of [...patches,...ridges]){
+   const [cx,cy]=point,headland=ridges.includes(point);
    const dir=rand()*Math.PI;
    for(let i=0;i<19;i++){
      const r=.42+2.2*rand()**2,angle=dir+(rand()-.5)*2.5+(i%2)*Math.PI;
      const x=cx+r*Math.cos(angle),y=cy+r*Math.sin(angle),z=terrain(x,y);
-     if(z>.43||z< -7)continue;
-     const size=.038+(.24*rand()**2)*(1.2-.25*r);
+     if(z>(headland?1.4:.43)||z< -7)continue;
+     const size=headland?.17+1.18*rand()**2:.038+(.24*rand()**2)*(1.2-.25*r);
      pose.position.set(x,y,z-.055*size);
      pose.rotation.set(.33*rand(),.36*rand(),angle);
      pose.scale.set(size,size*(.43+.5*rand()),size*(.22+.43*rand()));
@@ -669,6 +687,52 @@ function beachRubble(T,rocks,terrain){
  }
  stones.count=k;stones.computeBoundingSphere();
  return stones;
+}
+
+// Low fractured blocks follow the surveyed granite apron. The broad
+// ledges are part of the terrain, the smaller talus dresses their faces.
+function graniteShore(T,land,terrain){
+  const stone=new T.MeshStandardMaterial({roughness:.9});
+  let seed=12349;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const sets=[],tint=new T.Color(),pose=new T.Object3D();
+  for(let i=0;i<4;i++){
+    const g=new T.DodecahedronGeometry(1,i<2?0:1);
+    const {position,uv}=g.attributes;
+    for(let j=0;j<position.count;j++){
+      const x=position.getX(j),y=position.getY(j),z=position.getZ(j);
+      const d=1+.12*Math.sin(x*4+i+2*y)*Math.cos(6*y-z);
+      position.setXYZ(j,d*x+.16*z,y*d,Math.min(.64,z*d)+x*.13-y*.07);
+      uv.setXY(j,.54*(x+.51*z),y+.56*z);
+    }
+    g.computeVertexNormals();g.computeBoundingSphere();
+    const mesh=new T.InstancedMesh(g,stone,1200);
+    mesh.count=0;mesh.name='Fractured granite';mesh.userData.shoreRock=true;
+    mesh.receiveShadow=true;mesh.castShadow=i<2;
+    sets.push(mesh);land.add(mesh);
+  }
+  for(let j=0;j<23000;j++){
+    const x=-49+rand()*89,y=-53+rand()*88;
+    if(x>25&&Math.abs(y)<13+rand()*4)continue;
+    const h=terrain(x,y),cape=y< -28&&x> -38;
+    if(h< -1.58||h>(cape?2.68:1.56))continue;
+    if(x> -23&&x< -16&&y< -24&&y> -40)continue;
+    if(x> -30&&x< -4&&y> -27&&y< -18)continue;
+    const group=.5+.27*Math.sin(x*.81+.47*y)+.23*Math.cos(y*.69-.55*x);
+    if(rand()>(cape?.56:.36)+.56*group)continue;
+    const i=Math.floor(rand()*4),mesh=sets[i];
+    if(mesh.count===mesh.instanceMatrix.count)continue;
+    const r=(.25+rand()**2*(i<2?1.73:1.02))*(.61+.65*group);
+    pose.position.set(x,y,h-.17*r);
+    pose.scale.set(1.23*r,(.53+.46*rand())*r,(.49+.58*rand())*r);
+    pose.rotation.set(rand()*.6-.3,.12+rand()*.36,-.42+.28*Math.sin(x*.39)+rand()*.72);
+    pose.updateMatrix();
+    const v=(.41+rand()*.51)*(h<.25?.52:1);
+    mesh.setColorAt(mesh.count,tint.setRGB(v*.83,v*.91,v));
+    mesh.setMatrixAt(mesh.count++,pose.matrix);
+  }
+  for(const mesh of sets)mesh.computeBoundingSphere();
+  return ()=>{for(const mesh of sets){mesh.geometry.dispose();mesh.dispose();}};
 }
 
 function coast(T,scene,shell,instanceRocks=true){
@@ -719,7 +783,9 @@ function coast(T,scene,shell,instanceRocks=true){
    rockPose(rock.matrix,source,i);
    rock.matrixAutoUpdate=false;rock.userData.shoreRock=true;land.add(rock);
  }
- land.userData.disposeRockMaps=coastalRockMaps(T,land);
+ const disposeGranite=graniteShore(T,land,terrain);
+ const disposeMaps=coastalRockMaps(T,land);
+ land.userData.disposeRockMaps=()=>{disposeGranite();disposeMaps();};
  const textures=islandTextures(T);
  land.userData.terrainTextures=textures;
  land.userData.updatePalms=islandPalms(T,land,terrain,center,textures);

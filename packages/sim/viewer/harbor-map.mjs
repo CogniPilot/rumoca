@@ -69,6 +69,15 @@ function drawLandmarks(ctx,terrain,px,py,scale,symbols){
     ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=walk.width;ctx.stroke();ctx.strokeStyle='#53432f';
     if(walk.spur)rect(walk.spur);
     for(const p of walk.paths??[])ctx.fillRect(p.x0,p.y0,p.x1-p.x0,p.y1-p.y0);
+    if(walk.station){
+      const {porch,north,tower:[x,y],radius}=walk.station;
+      ctx.fillStyle='#a85a42';
+      rect([porch.west,porch.east,porch.back,north]);
+      ctx.beginPath();ctx.arc(x,y,radius,0,2*Math.PI);
+      ctx.fillStyle='#f6ead7';ctx.fill();ctx.stroke();
+      ctx.beginPath();ctx.arc(x,y,radius*.48,0,2*Math.PI);
+      ctx.fillStyle='#473734';ctx.fill();
+    }
     const {x,y,roof}=islandPad;
     rect([x-roof.width/2,x+roof.width/2,y-roof.length/2,y+roof.length/2]);
   }
@@ -174,9 +183,15 @@ export function harborMap(canvas,terrain,race,summary,abyss=abyssSite,signal,cou
       }
       ctx.globalAlpha=1;
     }
-    const colors=['#335c63','#426f71','#648d86','#87bab0','#ead5a5','#c2b780','#789659'];
+    const colors=['#335c63','#426f71','#648d86','#87bab0','#998f80','#85846b','#789659'];
     for(const [i,outline] of shores.entries()){
       path(outline);ctx.closePath();ctx.fillStyle=colors[i];ctx.fill();ctx.lineWidth=.8;ctx.strokeStyle='#c5d3bc55';ctx.stroke();
+    }
+    if(terrain&&shores[4].length){
+      ctx.save();
+      path(shores[4]);ctx.closePath();ctx.clip();
+      ctx.beginPath();ctx.ellipse(px(98),py(56),12*scale,15*scale,0,0,2*Math.PI);
+      ctx.fillStyle='#e8d1a0';ctx.fill();ctx.restore();
     }
     if(terrain&&scale>=.65){
       if(!symbols||vegetation!==terrain.shrubs){

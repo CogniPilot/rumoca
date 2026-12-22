@@ -156,6 +156,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   output Real vesselDeckWrenches[4,12] "Contact on aircraft then each vessel, in ENU";
   discrete output Real terrainWrench[6](each start=0,each fixed=true)
     "Sampled static island contact on aircraft, including terrain, boardwalk and trees, in ENU";
+  input Real movingPanels[2,13]=zeros(2,13),panelSpeed=0;
   input Real islandStructures[320,13]=zeros(320,13)
     "Four upper corners in box order, then the downward thickness of each world solid";
   input Real islandTrunks[40,7]=zeros(40,7)
@@ -346,7 +347,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
 
   function structureContact "Convex solid contact against boardwalk decks and posts"
     input Real p[3],quat[4],v[3],bodyRate[3],parts[13,8,3];
-    input Real structures[320,13];
+    input Real structures[:,13];
     input Integer faces[12,3];
     output Real wrench[6];
   protected
@@ -363,7 +364,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
       best[part,1]:=.012;
     end for;
     for j in 1:size(structures,1) loop
-      if structures[j,13]>0 and abs(structures[j,1]-p[1])<2.5 and abs(structures[j,2]-p[2])<2.5 then
+      if structures[j,13]>0 and abs(structures[j,1]-p[1])<12 and abs(structures[j,2]-p[2])<10 then
         depth:=structures[j,13];
         plank:=depth<=.06;
         padding:=if plank then .018 else 0;
@@ -946,9 +947,12 @@ equation
       then terrainContact(position,quaternion,velocityENU,aircraft.truth.angularVelocityBodyFlu_rad_s,
         droneContactParts,droneContactRadius,droneContactLower,droneContactUpper)
       else zeros(6))+
-      (if noEvent(onCarrier<.5 and abs(position[1]-36)<9+droneContactRadius and abs(position[2]-40)<6+droneContactRadius and position[3]<4.8+droneContactRadius)
+      (if noEvent(onCarrier<.5 and abs(position[1]-40)<17+droneContactRadius and abs(position[2]-36)<19+droneContactRadius and position[3]<19+droneContactRadius)
       then structureContact(position,quaternion,velocityENU,aircraft.truth.angularVelocityBodyFlu_rad_s,
         droneContactParts,islandStructures,droneContactFaces) else zeros(6))+
+      (if noEvent(onCarrier<.5 and abs(position[1]-40)<4 and abs(position[2]-21.5)<5 and position[3]<4)
+      then structureContact(position,quaternion,velocityENU-{0,0,panelSpeed*min(1,max(0,(25.46-position[2])/max(1,25.46-movingPanels[2,2])))},
+        aircraft.truth.angularVelocityBodyFlu_rad_s,droneContactParts,movingPanels,droneContactFaces) else zeros(6))+
       (if noEvent(onCarrier<.5 and abs(position[1]-36)<13+droneContactRadius and abs(position[2]-40)<8+droneContactRadius and position[3]<13+droneContactRadius)
       then trunkContact(position,quaternion,velocityENU,aircraft.truth.angularVelocityBodyFlu_rad_s,
         droneContactParts,islandTrunks) else zeros(6));

@@ -2,9 +2,52 @@
 import {wreckSites} from './red-sea-sites.mjs';
 import {sonarHalfBearing,sonarMount} from './cruiser-sonar-view.mjs';
 
-// The same terrain profile is used to build the island mesh. Search radially
-// for its land and depth contours at the model's mean water level.
+// A ray crosses the cove several times. Join intersections on shared
+// edges of the survey triangles to follow the inlet all the way around.
+function surveyContour(shelf,level){
+  const {center:[cx,cy],columns,rows,width,height}=shelf;
+  shelf.plane(cx,cy);
+  const values=shelf.samples,stride=columns+1,edges=new Map(),points=new Map();
+  function crossing(a,b){
+    if(a>b)[a,b]=[b,a];
+    const key=a*values.length+b;
+    if(!points.has(key)){
+      const t=(level-values[a])/(values[b]-values[a]);
+      const u=a%stride+t*(b%stride-a%stride);
+      const v=Math.floor(a/stride)+t*(Math.floor(b/stride)-Math.floor(a/stride));
+      points.set(key,[cx+width*(u/columns-.5),cy+height*(v/rows-.5)]);
+    }
+    return key;
+  }
+  function triangle(a,b,c){
+    const sa=values[a]>=level,sb=values[b]>=level,sc=values[c]>=level;
+    if(sa===sb&&sb===sc)return;
+    const join=(u,v)=>{if(!edges.has(u))edges.set(u,[]);edges.get(u).push(v);};
+    const u=sa!==sb?crossing(a,b):crossing(a,c);
+    const v=sb!==sc?crossing(b,c):crossing(a,c);
+    join(u,v);join(v,u);
+  }
+  for(let j=0;j<rows;j++)for(let i=0;i<columns;i++){
+    const k=j*stride+i;
+    triangle(k,k+1,k+stride);triangle(k+1,k+stride,k+stride+1);
+  }
+  let coast=[];
+  for(const first of edges.keys()){
+    const chain=[];
+    let k=first;
+    while(edges.has(k)){
+      chain.push(points.get(k));
+      const [a,b]=edges.get(k);
+      edges.delete(k);
+      k=edges.has(a)?a:b;
+    }
+    if(chain.length>coast.length)coast=chain;
+  }
+  return coast;
+}
+
 export function contour({center,height,shelf},level){
+  if(shelf?.plane)return surveyContour(shelf,level);
   const count=shelf?288:96;
   return Array.from({length:count},(_,i)=>{
     const angle=2*Math.PI*i/count,x=17*Math.cos(angle),y=11*Math.sin(angle);

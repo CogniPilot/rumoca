@@ -19,7 +19,7 @@ import {offlineCatchUpSeconds,simulationProgress} from './simulation-progress.mj
 import {renderProbe,responsivenessLog} from './responsiveness.mjs';
 import {shoreBreakers} from './shore-breakers.mjs';
 import {oceanProfile,oceanQuality,OceanResolution,oceanPixelRatio,harborShadows,markShadowMesh} from './ocean-graphics.mjs';
-import {buildPier,pierSolids,pierPosts} from './ocean-pier.mjs';
+import {buildPier,pierSolids,pierPosts,landingMotion} from './ocean-pier.mjs';
 import {seaReport} from './sea-state.mjs';
 import {planingSpray,pontoonSpray} from './planing-spray.mjs';
 import {oceanSurface} from './ocean-surface.mjs';
@@ -27,6 +27,7 @@ import {WaterReflectionBudget,waterReflectionTiers} from './water-reflection-bud
 import {createPerformancePanel,performanceHud} from './performance-hud.mjs';
 import {createMusicRadio} from './music-radio.mjs';
 import {fixedSpawnPoints,entryPose,islandPad,committeePad,islandWalk} from './spawn-sites.mjs';
+import {lightStation} from './light-station.mjs';
 import {surveyBoardwalk} from './island-boardwalk.mjs';
 import {guardMeshes} from './boardwalk-guards.mjs';
 import {boardwalkGuards,boardwalkSolids,islandSolidWire} from './island-obstacles.mjs';
@@ -378,12 +379,16 @@ async function run(saved=readReset(),carried){
   const droneStart=initial.droneStart??saved?.droneStart;
   const helipadStart=droneStart==='committee-pad'||droneStart==='island-pad';
   const worldModule=mode?import('./world-view.mjs'):null;
+  let ocean;
   const islandGround=(x,y)=>harborBed.surfaceHeight(x,y);
+  const updateLanding=landingMotion(),dock={level:.84};
+  let jetty;
   const boardwalkAsset=Promise.resolve(loadVehicleShell('island/boardwalk')).then(()=>{
     const shell=vehicleShell('island/boardwalk');
     let layout;
     shell.traverse(object=>{if(object.userData.centerline)layout=object.userData;});
     Object.assign(layout,surveyBoardwalk(layout,islandGround));
+    layout.dock=dock;
     const surface=boardwalkSurfaceFromLayout(layout);
     const guards=boardwalkGuards(surface,layout.helipadSpurBounds,
       {...islandPad.roof,x:islandPad.x,y:islandPad.y,height:layout.deckHeight},islandGround);
@@ -702,14 +707,19 @@ async function run(saved=readReset(),carried){
   const islandTop=world?.get('drone.islandPad')?.[2]??island.userData.islandPadTop;
   const shorePad=course.addHelipad(scene,...course.padSize,'island',islandPad.roof);
   shorePad.position.set(islandPad.x,islandPad.y,islandTop);
-  drawLifeguardStand(T,shorePad,islandPad,harborBed);
-  shorePad.traverse(showInLowWaterCapture);
-  let boardwalkMesh,boardwalkContacts,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
+  let station,boardwalkMesh,boardwalkContacts,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
   cleanup(()=>islandDress?.dispose());
   const boardwalk=boardwalkAsset.then(({shell,layout,guards,surface})=>{
     if(!signal.aborted){
-      const pier=buildPier(T,shell,islandGround);
+      const pier=jetty=buildPier(T,shell,islandGround);
+      station=lightStation(T,layout.station,()=>ocean?.U.skyMap);
+      station.group.traverse(markShadowMesh);
+      scene.add(station.group);
+      cleanup(station.dispose);
       const rails=guardMeshes(T,shell,guards);
+      drawPadStand(T,shorePad,islandPad,harborBed,rails.getObjectByName('Boardwalk and beach access').material);
+      shorePad.traverse(showInLowWaterCapture);
+      shorePad.traverse(markShadowMesh);
       guardBounds=new T.Box3().setFromObject(rails).getBoundingSphere(new T.Sphere());
       rails.traverse(showInLowWaterCapture);rails.traverse(markShadowMesh);
       scene.add(rails,pier);
@@ -723,7 +733,7 @@ async function run(saved=readReset(),carried){
       boardwalkMesh=shell;
       boardwalkContacts={surface,guards};
       island.userData.chartTerrain.boardwalk={centerline:surface.centerline,
-        width:2*layout.halfWidth,spur:layout.helipadSpurBounds,paths:layout.beachRamp.patches};
+        width:2*layout.halfWidth,spur:layout.helipadSpurBounds,paths:layout.beachRamp.patches,station:layout.station};
       shell.traverse(showInLowWaterCapture);scene.add(shell);
       scrub=islandScrub(T,island,shell);
       cleanup(()=>scrub.dispose());
@@ -837,8 +847,8 @@ async function run(saved=readReset(),carried){
       .then(([{boardwalkSurface},shell,{guards}])=>{
         const roof=shorePad.getObjectByName('Island helipad roof').geometry.parameters;
         const walk=boardwalkSurface(shell,{x:islandPad.x,y:islandPad.y,width:roof.width,length:roof.height,height:islandTop},islandWalk);
-        walk.obstacles={boxes:[...guards.posts,...pierPosts(islandGround),...guards.boards],
-          caps:[...guards.ropes,...(island.userData.palmTrunkCapsules??[])]};
+        walk.obstacles={boxes:[...guards.walls,...guards.posts,...pierPosts(islandGround),...guards.boards],
+          caps:[...guards.curbs,...guards.ropes,...(island.userData.palmTrunkCapsules??[])]};
         return microduckWalk=walk;
       }).catch(error=>{microduckWalkLoading=undefined;throw error;});
     return microduckWalkLoading;
@@ -857,7 +867,6 @@ async function run(saved=readReset(),carried){
     audio.waterSlap(d,(dx*right[0]+dy*right[1]+dz*right[2])/Math.max(.1,d),0,Math.min(1,speed/2));
   }
   signal.addEventListener('abort',()=>duckSpray?.dispose(),{once:true});
-  let ocean;
   const pedestrianWind=new T.Vector3();
   function windAtPedestrian(x,y){
     if(!ocean)return [0,0,0];
@@ -938,7 +947,7 @@ async function run(saved=readReset(),carried){
       agibotPreview=await openAgibotPreview(T,scene,[x,y,walk.heightAt(x,y)??walk.deckHeight],signal,{
         guards,windAt:windAtPedestrian,heading,
         heightAt:(east,north,up,slope)=>{
-          const deck=walk.heightAt(east,north,slope);
+          const deck=walk.heightAt(east,north,slope,up);
           return deck!==null&&up>=deck-.2?deck:harborBed.surfaceHeight(east,north,slope);
         },
         wristCameras:url.searchParams.get('agibotWristCameras')==='1',
@@ -2207,10 +2216,17 @@ async function run(saved=readReset(),carried){
   cameraMenu.add(new Option('Beach towel','islandTowel'));
   // Camera and aim in island coordinates. The beach views ride the tide.
   const islandViews={
-    boardwalk:['Island boardwalk',-22,-42,24,-23,-16,2],
-    surf:['Beach surf',-28.7,-29.25,1.22,-34,-30.45,.16],
-    swash:['Beach wash',-27,-35,4.15,-29,-29.4,.5],
-    rocks:['Rock pools',-30.6,-33,1.32,-33.3,-29.7,.13],
+    dock:['Boat landing',-8,-44,5.3,-20,-35,1.5],
+    parlor:['Keeper’s sitting room',-19.87,-13.96,5.34,-23.43,-11.57,4.83],
+    quarters:['Keeper’s bedroom',-20.7,-14.41,8.12,-23.25,-12.04,7.55],
+    tower:['Lighthouse stairs',-26.29,-13.25,5.27,-29.15,-13.22,5.57],
+    lantern:['Lantern room',-28.36,-12.53,15.78,-29.77,-13.88,15.91],
+    cove:['Sheltered harbor',-42,-65,31,-19,-36,1.8],
+    lighthouse:['Lighthouse',-32,-39,8.1,-23,-14,9],
+    boardwalk:['Island boardwalk',-22,-49,28,-23,-16,5.5],
+    surf:['Beach surf',36.1,-5.5,1.44,38.7,.35,.22],
+    swash:['Beach wash',40.2,-6,4.15,36.8,1,.25],
+    rocks:['Rock pools',-34,-43,2.48,-31,-37,.65],
     island:['Island overview',-34,-78,69,0,-1,0],
     reef:['Fringing reef',-38.8,-36.5,-2.1,-42.9,-31.8,-1.86]
   };
@@ -6554,6 +6570,10 @@ async function run(saved=readReset(),carried){
       const modes=world?.get('shortWaves');
       if(modes)ocean.updateShortWaves(modes,t);
       swell.y+=Math.max(-.08,Math.min(.08,opticalTime-t))*Math.max(-3,Math.min(3,swellRate));
+      const pose=race.has('dockState')?race.get('dockState'):null;
+      dock.level=updateLanding(opticalTime,pose,ocean.sampleSurface);
+      ocean.U.dockLevel.value=dock.level;
+      jetty?.userData.setLevel(dock.level);
       let hullBlend=1;
       if(s){
         if(world)hullBlend=hullDisplay.apply(boat.group,t,now,running);
@@ -6753,6 +6773,7 @@ async function run(saved=readReset(),carried){
       if(closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(camera.position.x,camera.position.y))
         camera.position.z=Math.max(camera.position.z,microduckWalk.deckHeight+.025);
       islandDress?.draw(t,wind,camera.position);
+      station?.update(t,ocean.U.sunDir.value.z,camera.position);
       const loadSubject=subjectId&&visitors.cameraSubject(subjectId)?subjectId:animalId;
       const loadId=loadSubject==='gull'?'gull-1':loadSubject;
       remote.npc.inspectLoads(showForces.checked?loadId:null);

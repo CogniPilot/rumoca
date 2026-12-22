@@ -470,6 +470,19 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     z:=-13.7*(t+.04*max(0,5-t)^2-max(0,t-26)^2/12-1)/28;
   end apronHeight;
 
+  function spur "Rocky ridge with a rounded tip, in chart metres"
+    input Real x,y,ax,ay,bx,by,radius;
+    output Real height;
+  protected
+    Real u,v,t,d;
+  algorithm
+    u:=bx-ax; v:=by-ay;
+    t:=min(1,max(0,((x-ax)*u+(y-ay)*v)/(u*u+v*v)));
+    d:=sqrt((x-ax-u*t)^2+(y-ay-v*t)^2);
+    height:=min(2.55,.76*(radius-d))+.28*sin(.8*x-.4*y)+.19*cos(.95*y+.3*x)
+      -.3*max(0,-y-59);
+  end spur;
+
   function terrain "Southwest headland and northeast bank, flattening into the harbor"
     input Real x,y;
     output Real z;
@@ -484,6 +497,10 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     d:=coast-max(0,1-max(0,coast)/18)*(.57*sin(.25*u+.17*v)+.41*cos(.29*v-.13*u));
     beach:=2.2*(1-exp(.125*min(0,d)));
     z:=max(dune,apronHeight(d)+beach);
+    if y<0 and x<30 then
+      z:=max(z,max({spur(x,y,-1,-24,-4,-43,6.1),spur(x,y,-4,-43,-11,-48,4.78),
+        spur(x,y,-11,-48,-18,-47,3.7),spur(x,y,-33,-25,-32,-34,4.35)}));
+    end if;
   end terrain;
 
   function seabed "Upper surface of the island sand mesh or the harbor bed"

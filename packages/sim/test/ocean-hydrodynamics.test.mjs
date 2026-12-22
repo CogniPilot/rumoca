@@ -3,7 +3,7 @@ import test from 'node:test';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {keepFallsAboveTrampoline, settleMainFalls} from '../viewer/board/trampoline.mjs';
 import {forEachSection} from '../viewer/hull-sections.mjs';
-import {pierSolids, pierPosts} from '../viewer/ocean-pier.mjs';
+import {pierSolids, pierPosts, pierHeight, landingMotion} from '../viewer/ocean-pier.mjs';
 import {bowSheet} from '../viewer/bow-sheet.mjs';
 import {compartmentWater} from '../viewer/compartment-water.mjs';
 import {displacementFlow, planingSpray, pontoonSpray} from '../viewer/planing-spray.mjs';
@@ -59,14 +59,33 @@ test('sea state excludes mean water level and adds independent swell variance', 
   assert.equal(seaCode(NaN),undefined);
 });
 
-test('the two jetty decks and sixteen posts agree with the sampled seabed', () => {
+test('the fixed landing and eight piles agree with the sampled seabed', () => {
   const ground=(x,y)=>-x/y,posts=pierPosts(ground),solids=pierSolids(ground);
-  assert.equal(posts.length,16);
-  assert.equal(solids.length,18);
+  assert.equal(posts.length,8);
+  assert.equal(solids.length,9);
   posts.forEach(([x,y,z,,,h],i)=>{
     assert.ok(Math.abs(z-h-ground(x,y)+.35)<1e-10);
-    assert.equal(solids[i+2][2],z+h);
+    assert.equal(solids[i+1][2],z+h);
   });
+});
+
+test('the hinged gangway follows the heave output and slides on the pontoon', () => {
+  const update=landingMotion();
+  for(const deck of [-1.35,.54,1.6,3.32]){
+    const level=update(1,[deck,0]);
+    const toe=25.46-Math.sqrt(6.45**2-(level-.84)**2);
+    assert.ok(toe>17.6&&toe<19.7);
+    const slope=[0,0];
+    assert.ok(Math.abs(pierHeight(toe,level)-deck)<1e-9);
+    assert.equal(pierHeight(25.46,level),.84);
+    assert.ok(Math.abs(pierHeight((25.46+toe)/2,level,slope)-(deck+.84)/2)<1e-9);
+    assert.ok(Math.abs(slope[1]-(.84-deck)/(25.46-toe))<1e-9);
+  }
+  const preview=landingMotion();
+  assert.equal(preview(0,null,()=>0),.54);
+  let z;
+  for(let i=1;i<=120;i++)z=preview(i/60,null,()=>1);
+  assert.ok(Math.abs(z-1.54)<.01);
 });
 
 test('hull diagnostics close each section and keep the pontoons separate', () => {

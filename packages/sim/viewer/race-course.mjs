@@ -16,7 +16,7 @@ export const courseExamples={
   },
   outerTrapezoid:{
     designation:'OR2',
-    coordinates:[pin,committee,windward,[123,-165],[105,15],[141,15],[51,6],[37,-18]],
+    coordinates:[pin,committee,windward,[123,-165],[105,15],[141,15],[51,-4],[37,-28]],
     sequence:[[2,'port'],[3,'port'],[4,5],[3,'port'],[4,'port'],[7,6]]
   }
 };

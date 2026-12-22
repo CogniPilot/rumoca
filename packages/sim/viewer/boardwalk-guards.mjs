@@ -1,6 +1,7 @@
+import {curbHeight,curbThickness} from './island-obstacles.mjs';
 import {rampHeight} from './island-boardwalk.mjs';
 // Batch by finish so a longer boardwalk doesn't cost additional draw calls.
-export function guardMeshes(T,shell,{boards,posts,ropes,ramp,sections}){
+export function guardMeshes(T,shell,{boards,posts,ropes,ramp,sections,timbers=[]}){
   let timber,hemp;
   shell.traverse(mesh=>{
     if(mesh.material?.name==='Salt-weathered wood')timber=mesh.material;
@@ -78,6 +79,15 @@ export function guardMeshes(T,shell,{boards,posts,ropes,ramp,sections}){
     }
   }
   wood('Cedar toe boards',boards,false);
+  if(timbers.length){
+    const mesh=batch('Sloped cedar curbs',timber,new T.BoxGeometry(),timbers.length,0xffbd8c);
+    timbers.forEach(([[x,y,z],[u,v,w]],i)=>{
+      // Shear the long axis so the end grain remains plumb at both posts.
+      const dx=u-x,dy=v-y,t=curbThickness/Math.hypot(dx,dy);
+      mesh.setMatrixAt(i,matrix.set(dx,-dy*t,0,(x+u)/2,dy,dx*t,0,(y+v)/2,
+        w-z,0,curbHeight,(z+w+curbHeight)/2,0,0,0,1));
+    });
+  }
   wood('Cedar guard posts',posts,true);
   const rope=batch('Hemp guard lines',hemp,new T.CylinderGeometry(1,1,1,8,1,true),ropes.length,0xffe3bf);
   const dir=new T.Vector3();

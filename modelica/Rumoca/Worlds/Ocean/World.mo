@@ -1,11 +1,12 @@
 within Rumoca.Worlds.Ocean;
 model World "The shared sea, wind and swell around a focus point; it holds no vessel"
   extends Rumoca.Simulation.Robotics.EarthWorld(
-    nObstacles=18,obstacles=Harbor.jetty(),nData=13+nGrid*nGrid,
+    nObstacles=8,obstacles=fixedJetty[3:10,:],nData=14+nGrid*nGrid,
     redeclare function air=localWind,
     redeclare function water=localCurrent,
     redeclare function terrain=bed,
     redeclare function surface=seaLevel);
+  final parameter Real fixedJetty[18,7]=Harbor.jetty();
   constant Integer nGrid=Rumoca.Marine.Environment.SpectralSea.N;
   function localWind "Local air velocity at the focus of the moving ocean patch"
     extends Rumoca.Simulation.Core.Fields.VectorField;
@@ -30,7 +31,7 @@ model World "The shared sea, wind and swell around a focus point; it holds no ve
     value:=data[7]+data[8]*sin(data[9]+r[1]*data[10]+r[2]*data[11])
       +Rumoca.Marine.Environment.elevationAt({{data[13+(i-1)*n+j] for j in 1:n} for i in 1:n},
         r[1],r[2],Rumoca.Marine.Environment.SpectralSea.length);
-    value:=Harbor.jettySurface(r[1],r[2],value,data[7],data[12],t+data[13]);
+    value:=Harbor.jettySurface(r[1],r[2],value,data[7],data[12],t+data[13],data[14+n*n]);
   end seaLevel;
   parameter Real prevailingBearing=atan2(4,10);
   parameter Real swellBearing=Rumoca.Marine.Environment.SpectralSea.swellBearing;
@@ -59,11 +60,18 @@ model World "The shared sea, wind and swell around a focus point; it holds no ve
     stations=stations,beamHalf=hullBeam,separation=hullSeparation,volume=hullVolume,
     currentEast=boatWater.profile[1,2],currentNorth=boatWater.profile[1,3],
     windEast=0,windNorth=0,seaAmplitude=0);
+  Real floatWater[3] "Sea level over the guided pontoon";
+  Harbor.FloatingLanding landing(level=sum(floatWater)/3);
   discrete output Real waterStamp(start=0,fixed=true);
   output Real waterFraction;
 equation
+  for i in 1:3 loop
+    floatWater[i]=boatWater.tide+Harbor.exposure(35+2.5*i,18.65)*(swell[1]*sin(swell[2]+(35+2.5*i)*swell[3]+18.65*swell[4])
+      +Rumoca.Marine.Environment.elevationAt(boatWater.tile,35+2.5*i,18.65,64)
+      +Rumoca.Marine.Environment.elevationAt(waves.height,35+2.5*i-waves.driftE,18.65-waves.driftN,waves.period));
+  end for;
   data=cat(1,wind.boatWind,boatWater.velocity,{boatWater.tide},swell,{windBearing,seaClockOffset},
-    {boatWater.tile[div(k-1,nGrid)+1,mod(k-1,nGrid)+1] for k in 1:nGrid*nGrid});
+    {boatWater.tile[div(k-1,nGrid)+1,mod(k-1,nGrid)+1] for k in 1:nGrid*nGrid},{landing.deck});
   swell={Rumoca.Marine.Environment.SpectralSea.swellHeight(seaState),-swellOmega*(time+seaClockOffset),swellK*cos(swellBearing),swellK*sin(swellBearing)};
   when sample(0,.1) then
     waterStamp=time;

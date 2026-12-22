@@ -25,7 +25,9 @@ model Regatta "The race course System: committee, marks and racers, on the Ocean
       end for;
     end for;
   end launchSites;
-  Impact.Sites pier(n=24,offsets=Harbor.jettySites(),origin=zeros(3),axes=identity(3),enabled=1);
+  output Real dockState[2]={world.landing.deck,world.landing.speed};
+  Real pierPoints[24,3]=Harbor.jettySites(world.landing.deck);
+  Impact.Port pier[24];
   Impact.Sites committee(n=6,offsets=launchSites(committeeContactVertices),origin=deckState[1:3],
     axes=hullAxes(deckState[4],deckState[5],-deckState[6]),enabled=1);
   Impact.Sites bow(n=2,offsets=bowSites,origin={east,north,racerState[5]},
@@ -36,7 +38,9 @@ model Regatta "The race course System: committee, marks and racers, on the Ocean
   discrete Real incident[siteCount](each start=0,each fixed=true);
 equation
   for i in 1:24 loop
-    connect(pier.contacts[i],impacts.sites[i]);
+    pier[i].point=pierPoints[i,:];
+    pier[i].enabled=1;
+    connect(pier[i],impacts.sites[i]);
   end for;
   for i in 1:6 loop
     connect(committee.contacts[i],impacts.sites[24+i]);

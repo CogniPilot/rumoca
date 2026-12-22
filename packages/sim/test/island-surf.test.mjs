@@ -12,13 +12,14 @@ test('the surf follows the beach on both sides of the island as the tide moves',
   const [x, y] = shelf.center;
   shelf.plane(x, y);
   const gain = islandSurfGain(shelf);
-  const south = y - 32;
-  assert.ok(gain(x, south, 0) > .99);
+  const south = y - 30;
+  const beach = x + 14;
+  assert.ok(gain(beach, south, 0) > .99);
   assert.ok(gain(x, y + 32, 0) > .95);
   assert.ok(gain(x, y, 0) < .5);
-  assert.ok(gain(x, south - 12, 0) < .5);
-  assert.equal(gain(x, south - 50, 0), 0);
-  assert.ok(gain(x, south + 2, .6) > gain(x, south + 2, -.6));
+  assert.ok(gain(beach, south - 12, 0) < .5);
+  assert.equal(gain(beach, south - 65, 0), 0);
+  assert.ok(gain(beach, south + 2, .6) > gain(beach, south + 2, -.6));
   assert.equal(islandSurfGain()(x, y, 0), 0);
 });
 
@@ -49,7 +50,7 @@ async function islandTerrain() {
   return {center: shelf.center, height: (a, b) => shelf.plane(x + a, y + b)?.height ?? -13.7};
 }
 
-test('the island has four times the original dry area and rolls gradually into the harbor', async () => {
+test('the cove has connected headlands and a sloping shelf that meets the harbor bed', async () => {
   const shelf = await islandShelf();
   const [cx, cy] = shelf.center;
   let land = 0, steepest = 0;
@@ -72,8 +73,8 @@ test('the island has four times the original dry area and rolls gradually into t
       if (face) steepest = Math.max(steepest, Math.hypot(...face.normal.slice(0, 2)) / face.normal[2]);
     }
   }
-  assert.ok(Math.abs(land / 1026 - 4) < .08, 'mean-tide land area in square metres ' + land);
-  assert.ok(steepest < .6, 'maximum submerged slope ' + steepest);
+  assert.ok(land > 4450 && land < 4700, 'mean-tide land area in square metres ' + land);
+  assert.ok(steepest < 1.35, 'maximum submerged slope ' + steepest);
 });
 
 test('race marks, course legs, finish lines and the jetty approach stay navigable', async () => {
@@ -92,7 +93,9 @@ test('race marks, course legs, finish lines and the jetty approach stay navigabl
       from = to;
     }
   }
-  check([29, 5]);
+  for(let i=0;i<=50;i++)check([29+11*i/50,5+11*i/50]);
+  for(const [x,y] of [[28,22],[42,9],[51,10],[57,17],[60,27]])
+    assert.ok(shelf.plane(x,y).height>0,'exposed headland at '+[x,y]);
 });
 
 test('both planes of a shelf cell meet at the SE to NW contact edge', async () => {

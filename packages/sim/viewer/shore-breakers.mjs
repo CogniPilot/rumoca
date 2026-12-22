@@ -41,12 +41,18 @@ function motionTexture(T){
 }
 
 // Find the first depth-limited breaking line from the island centre.
-// This island has a single sand apron. Trace the actual triangulated bed.
+// Stop at the inner beach before a ray can reach the opposite headland.
 export function breakingLine(terrain,tide,amplitude,count){
   const line=[],level=tide-Math.min(3,Math.max(.19,2*Math.abs(amplitude)/.8));
   for(let i=0;i<count;i++){
     const a=i*2*Math.PI/count,x=Math.cos(a),y=Math.sin(a);
     let lo=0,hi=80;
+    if(y<-.5&&x<.15){
+      for(let d=22;d<80;d+=1){
+        if(terrain.height(d*x,d*y)<=level){hi=d;break;}
+        lo=d;
+      }
+    }
     for(let j=0;j<16;j++){
       const r=(lo+hi)/2;
       if(terrain.height(r*x,r*y)>level)lo=r;
@@ -118,7 +124,7 @@ const vertex=`
       gl_PointSize=1.;
       return;
     }
-    float size=breakerSize(packet);
+    float size=breakerSize(packet)*harborGain(p);
     float frame=clamp((progress+1.2)*.375,0.,1.);
     // Hold the overturning phase while the crest advances towards the sand.
     frame+=.062*(smoothstep(.12,.29,frame)-2.*smoothstep(.29,.62,frame)+smoothstep(.62,.88,frame));
@@ -163,7 +169,7 @@ const vertex=`
     flow=vec2(193.*position.y+.07*ragged,
               u*1.07-.67*frame+.13*ragged-.84*(point.z-tide));
     #ifdef DROPS
-    if(pierSpan(point.xy)<=0.&&point.z>=soffit&&point.z<=pierDeckZ)surf.w=0.;
+    if(insidePier(point))surf.w=0.;
     gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
     surf.w*=smoothstep(.31,.44,frame)*(1.-smoothstep(.58,.76,frame))
       *smoothstep(0.,.11,age)*(1.-smoothstep(.41,.85,age));

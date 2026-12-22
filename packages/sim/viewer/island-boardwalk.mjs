@@ -1,3 +1,5 @@
+import {pierDecks} from './ocean-pier.mjs';
+
 // ENU survey of the southern headland. Leave clearance for the trunks on
 // either side and keep the bridge to the landing pad at its original height.
 export function surveyBoardwalk(layout,ground){
@@ -28,6 +30,17 @@ export function surveyBoardwalk(layout,ground){
   const sections=points.map(([x,y],i)=>[-halfWidth,halfWidth].map(h=>
     [x+h*normals[i][0],y+h*normals[i][1],z]));
   const ramp=beachRamp(sections,ground,layout.helipadSpurBounds[3]);
+  const porch={west:34,east:44,front:south+halfWidth,back:40.55};
+  const station={porch,north:46.1,tower:[30.8,42.75],radius:2.56,deck:z,
+    columns:[-4.9,-2.96,-1.14,1.14,2.96,4.9]};
+  // Survey the entire building footprint, including the flared tower foot.
+  let lowest=z;
+  for(let x=station.tower[0]-3.25;x<=porch.east+.5;x+=.25){
+    for(let y=porch.front-.5;y<=station.north+.6;y+=.25)lowest=Math.min(lowest,ground(x,y));
+  }
+  station.footing=lowest-.6;
+  ramp.patches.push({x0:porch.west,x1:porch.east,y0:porch.front,y1:porch.back,
+    sw:z,se:z,nw:z,ne:z,alongX:true});
   const exits=[ramp.rails];
   for(const [x,y] of [[33.6,south-halfWidth],[east+halfWidth,43],[35,north+halfWidth]]){
     const outer=sections.map(pair=>pair[1]);
@@ -48,7 +61,7 @@ export function surveyBoardwalk(layout,ground){
     }
   }
   return {...layout,centerline:JSON.stringify(points),deckNormals:JSON.stringify(normals),
-    halfWidth,beachRamp:{patches:ramp.patches,exits}};
+    halfWidth,station,beachRamp:{patches:ramp.patches,exits,station}};
 }
 
 // Switch back around the palm on the south slope. Rectangular flights and
@@ -73,11 +86,15 @@ function beachRamp(sections,ground,edge){
   deck(turn,turn+width,beach,inner,lower,lower,lower,lower,false);
   const low=ground(end,beach),top=ground(end,inner);
   deck(end,turn,beach,inner,low,lower,top,lower,true);
+  // The lower landing turns onto the jetty while the stairs still open onto sand.
+  const [pierWest,,,jetty,level]=pierDecks[0],westPier=pierWest+.1;
+  deck(westPier,end,beach,inner,low,low,top,top,false);
+  deck(westPier,end,jetty,beach,level,level,low,low,false);
   const rails=[
-    [a,[west,south,high],[east,south,high],[turn,south,upper],[turn,inner,lower],[end,inner,top]],
+    [a,[west,south,high],[east,south,high],[turn,south,upper],[turn,inner,lower],[end,inner,top],[westPier,inner,top],[westPier,beach,low],[westPier,jetty,level]],
     [b,[turn,north,upper],[turn+width,north,upper],
       [turn+width,south,upper],[turn+width,inner,lower],[turn+width,beach,lower],
-      [turn,beach,lower],[end,beach,low]]
+      [turn,beach,lower],[end,beach,low],[end,jetty,level]]
   ];
   return {patches,rails};
 }

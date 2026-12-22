@@ -25,36 +25,29 @@ function islandTextures(T){
   };
 }
 
-function drawLifeguardStand(T,pad,site,bed){
-  const white=new T.MeshStandardMaterial({color:0xf3efde,roughness:.78});
-  const blue=new T.MeshStandardMaterial({color:0x153d6f,roughness:.78});
-  const teal=new T.MeshStandardMaterial({color:0x267f79,roughness:.83});
-  const box=(x,y,z,a,b,c,material)=>{
-    const part=new T.Mesh(new T.BoxGeometry(a,b,c),material);
-    part.position.set(x,y,z);pad.add(part);return part;
-  };
-  function timber(from,to,size,material){
-    const base=new T.Vector3(...from),tip=new T.Vector3(...to),arm=tip.clone().sub(base);
-    const middle=base.clone().lerp(tip,.5);
-    const beam=box(...middle,size,size,arm.length(),material);
-    beam.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),arm.normalize());
+function drawPadStand(T,pad,site,bed,wood){
+  const roof=pad.getObjectByName('Island helipad roof');
+  roof.material=roof.material.map((mat,i)=>i===4?mat:wood);
+  const {width,length,thickness}=site.roof,px=width/2-.16,py=length/2-.15;
+  function beam(from,to,size){
+    const a=new T.Vector3(...from),b=new T.Vector3(...to),dir=b.clone().sub(a);
+    const part=new T.Mesh(new T.BoxGeometry(dir.length(),size,size),wood);
+    part.position.lerpVectors(a,b,.5);
+    part.quaternion.setFromUnitVectors(new T.Vector3(1,0,0),dir.normalize());
+    pad.add(part);
   }
-  const {width,length,thickness}=site.roof;
-  const floor=-.94,postX=width/2-.18,postY=length/2-.16;
-  box(0,0,-thickness-.03,width-.10,length-.10,.06,blue);
-  box(0,0,floor-.05,2*postX+.20,2*postY+.18,.13,white);
-  for(const x of [-postX,postX])for(const y of [-postY,postY]){
-    const fx=x*1.09,fy=y*1.09,ground=bed.surfaceHeight(site.x+fx,site.y+fy)-pad.position.z-.12;
-    timber([fx,fy,Math.min(ground,floor-.15)],[x,y,floor],.15,white);
-    timber([x,y,floor],[x,y,-thickness-.06],.10,white);
-    timber([fx,fy,Math.min(ground,floor-.20)],[x,-y,floor],.085,white);
-  }
+  const top=-thickness-.08;
   for(const side of [-1,1]){
-    box(side*postX,0,floor+.27,.071,2*postY-.02,.52,teal);
-    box(side*(postX+.032),0,floor+.55,.11,2*postY+.04,.06,blue);
+    const x=side*px,y=side*py;
+    beam([-width/2,y,top],[width/2,y,top],.16);
+    beam([x,-py,top],[x,py,top],.155);
+    for(const v of [-py,py]){
+      const foot=bed.surfaceHeight(site.x+x,site.y+v)-pad.position.z-.2;
+      beam([x,v,foot],[x,v,top],.16);
+      beam([x,v,top-.69],[x,v*.05,top],.105);
+      beam([x,v,top-.69],[x*.17,v,top],.105);
+    }
   }
-  box(0,postY,floor+.27,2*postX-.02,.075,.52,teal);
-  box(0,postY+.03,floor+.55,2*postX+.04,.11,.06,blue);
 }
 
 // Bake one height and colour pattern for the whole stand. Coordinates are
@@ -163,6 +156,11 @@ function islandScrub(T,land,boardwalk){
   const points=JSON.parse(survey.centerline);
   const [west,east,south,north]=survey.helipadSpurBounds;
   function overlapsDeck(x,y,radius){
+    if(survey.station){
+      const {porch,north:back,tower:[u,v],radius:r}=survey.station;
+      if(Math.hypot(x-u,y-v)<r+radius+.6)return true;
+      if(x>u-radius&&x<porch.east+radius&&y>porch.front-radius&&y<back+radius)return true;
+    }
     if(survey.beachRamp?.patches.some(p=>x>=p.x0-radius&&x<=p.x1+radius&&y>=p.y0-radius&&y<=p.y1+radius))return true;
     if(Math.hypot(Math.max(west-x,0,x-east),Math.max(south-y,0,y-north))<=radius)return true;
     const clearance=survey.halfWidth+radius+.02; // Include the irregular plank ends.
@@ -212,8 +210,10 @@ function islandScrub(T,land,boardwalk){
   const groves=[[-36,-18],[-35,-13],[-30,-10],[-24,-10],[-18,-10],[-14,-13],[-12,-18],[-16,-21],
     [-31,-21],[-24,-16],[-17,8],[-18,13],[-12,4],[-10,0],[-5,-4],[1,-7],[0,3],[2,18],
     [7,16],[13,13],[18,10],[22,6],[25,-4],[17,-3],[12,-8],[9,-13],[5,-16],[-2,-8],[-7,-18]];
-  for(let i=0;i<290;i++){
-    const [cx,cy]=groves[i%groves.length],a=random()*Math.PI*2,r=5.4*Math.sqrt(random());
+  const capeGroves=[[-32,-32],[-1,-28],[-3,-36],[-4,-42],[-10,-48],[-16,-47]];
+  for(let i=0;i<355;i++){
+    const [cx,cy]=i<290?groves[i%groves.length]:capeGroves[i%capeGroves.length];
+    const a=random()*Math.PI*2,r=(i<290?5.4:4.15)*Math.sqrt(random());
     const x=cx+r*Math.cos(a),y=cy+.76*r*Math.sin(a),z=terrain(x,y);
     if(z<.84)continue;
     const radius=.93+1.09*random(),height=.97+1.93*random();

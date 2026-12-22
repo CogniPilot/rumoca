@@ -103,6 +103,15 @@ export function fitSwash(mesh,line,terrain,tide,steps){
     const at=d=>terrain.height((d/r-1)*dx,(d/r-1)*dy);
     function contour(level){
       let lo=0,hi=r;
+      // On a projecting point the next crossing can be the far side
+      // of the harbor. Stop on the first bank reached by the swash.
+      if(dy>16&&dx>-12){
+        hi=Math.min(14,r);
+        for(let d=.4;d<hi;d+=.4){
+          if(at(d)>=level){hi=d;break;}
+          lo=d;
+        }
+      }
       for(let j=0;j<13;j++){
         const mid=(lo+hi)*.5;
         if(at(mid)<level)lo=mid;else hi=mid;
@@ -135,7 +144,7 @@ export const washVertex=`
     // Drain the previous sheet while the next crest steepens offshore.
     float age=mod(packet.x,6.2831853);
     float beat=smoothstep(.015,.44,shoreAmplitude());
-    float power=(.63+.37*packet.w)*(.55+.45*packet.y);
+    float power=(.63+.37*packet.w)*(.55+.45*packet.y)*harborGain(p);
     float climb=(.25+.60*beat)*power;
     float still=min(shore.w,span/max(.15,dot(dir,normal/span)));
     float range=still+(shore.w-still)*climb/.93;
@@ -154,7 +163,9 @@ export const washVertex=`
     film*=smoothstep(-.18,.12,edge);
     vec3 q=vec3(position.xy,max(position.z,base)+.006+film);
     sheetPoint=q;
-    sheet=vec4(edge,fade,back,power);
+    // Reject stretched triangles where two rays land on different banks.
+    float landward=1.-smoothstep(tide+.25,tide+.75,position.z);
+    sheet=vec4(edge,fade*landward,back,power);
     float highMark=mix(range-shore.z,(climb+tide-position.z)*3.7,.46);
     travel=vec4(shore.z,position.z-base,highMark,shore.w-shore.z);
     // Transport bubbles on a smoother flow than the local run-up distance.

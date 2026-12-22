@@ -397,7 +397,7 @@ export function boardwalkProps(T,scene,site,deck,ground,floor,onGlassImpact){
   const flameGeometry=new T.PlaneGeometry(.15,.18,1,8);
   flameGeometry.boundingSphere=new T.Sphere(new T.Vector3(0,0,.09),.19);
   const torches=[];
-  for(const [dx,dy] of [[-.92,2.27],[1.16,2.32]]){
+  for(const [dx,dy] of [[-3.1,2.25],[8.95,2.25]]){
     const x=site.x+dx,y=site.y+dy,bottom=ground(x,y)-.055,height=deck+.88-bottom;
     const torch=new T.Group();torch.name='Bamboo tiki torch';torch.position.set(x,y,bottom);group.add(torch);
     const shaft=place(T,torch,new T.CylinderGeometry(.018,.023,height-.13,10),cane,0,0,(height-.13)/2);

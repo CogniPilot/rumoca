@@ -90,7 +90,8 @@ test('the widened loop has open exits, level handrails and fits the flight conta
   const spur = [35.575, 36.425, 34.725, 36.2463];
   const layout = surveyBoardwalk({halfWidth: .66, deckHeight: 3.869, helipadSpurBounds: spur}, ground);
   const walk = boardwalkSurfaceFromLayout(layout);
-  const {posts, boards} = boardwalkGuards(walk, spur, null, ground);
+  const guards = boardwalkGuards(walk, spur, null, ground);
+  const {posts, boards} = guards;
   assert.equal(layout.halfWidth * 2, 2.64);
   const length = walk.centerline.reduce((sum, [x,y], i, path) => {
     const [a,b] = path.at(i-1);
@@ -126,6 +127,40 @@ test('the widened loop has open exits, level handrails and fits the flight conta
     }
   }
   assert.ok(Math.abs(last-ground(...path.at(-1))) < .02);
+  const {porch} = layout.station;
+  const sample = guardSampler(guards);
+  const normal = [0,0,0];
+  for (let y = 37; y < porch.back-.35; y += .05) {
+    assert.ok(Math.abs(walk.heightAt(39,y)-layout.deckHeight) < 1e-8);
+    assert.equal(sample(39,y,layout.deckHeight+1,1,normal), undefined);
+  }
+  assert.equal(sample(39,porch.back,layout.deckHeight+1,1,normal),undefined);
+  assert.equal(sample(34,42.75,layout.deckHeight+1,1,normal),undefined);
+  for(const [a,b] of guards.timbers){
+    assert.ok(Math.hypot(b[0]-a[0],b[1]-a[1])>.2);
+    for(const [x,y] of [a,b])assert.ok(posts.some(([u,v])=>Math.abs(Math.max(Math.abs(x-u),Math.abs(y-v))-.05)<1e-6));
+  }
+  for(let x=27.7;x<44.4;x+=.31)for(let y=38.5;y<46.4;y+=.31)
+    assert.ok(layout.station.footing<ground(x,y)-.45);
+  for(let i=0;i<=16;i++){
+    const h=i*2.74/16;
+    assert.ok(Math.abs(walk.heightAt(41.5,porch.back+1+3.52*i/16,null,layout.deckHeight+h)-layout.deckHeight-h)<1e-6);
+  }
+  for(let i=0;i<=60;i++){
+    const a=.43+Math.PI*i/10,h=10.41*i/60;
+    const z=walk.heightAt(30.8+Math.cos(a),42.75+Math.sin(a),null,layout.deckHeight+h);
+    assert.ok(Math.abs(z-layout.deckHeight-h)<1e-6);
+  }
+  const gap = sample(40,porch.back-.1,layout.deckHeight+1,1,normal);
+  assert.ok(Math.abs(gap-.1) < 1e-8);
+  assert.ok(Math.hypot(normal[0],normal[1]+1,normal[2])<1e-8);
+  let h = walk.heightAt(40,31.15);
+  for (let y = 31.15; y > 19; y -= .05) {
+    const z = walk.heightAt(40,y);
+    assert.ok(z !== null && Math.abs(z-h) < .02);
+    h = z;
+  }
+  assert.equal(h,.84);
 });
 
 test('the walking frame samples wind at the moving robot and rotates it into plant axes', () => {

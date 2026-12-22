@@ -7,5 +7,5 @@ model ShellCollision "Ocean static contacts for a hull with weighted shell sampl
   final parameter Real radius=sqrt(max({sites[i,1:3]*sites[i,1:3] for i in 1:nSites}));
   Rumoca.Simulation.Robotics.ShellSlot shell;
 equation
-  shell.wrench=noEvent(staticLoad(shell.position,shell.rotation,shell.velocity,shell.spin,sites,world.obstacles,radius));
+  shell.wrench=noEvent(staticLoad(shell.position,shell.rotation,shell.velocity,shell.spin,sites,world.landing.boxes,radius));
 end ShellCollision;

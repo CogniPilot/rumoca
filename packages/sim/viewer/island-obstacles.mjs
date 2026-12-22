@@ -1,3 +1,4 @@
+import {roomBounds,houseSlabs,stairs,upstairs,gallery} from './station-layout.mjs';
 import {rampSolids} from './island-boardwalk.mjs';
 // Modified by Rumoca for footbridge joints and guard contacts.
 export const islandObstacleSlots=6;
@@ -10,11 +11,12 @@ export function boardwalkSolids(layout,sections,posts){
   const ramp=layout.beachRamp;
   const solids=ramp?rampSolids(ramp.patches):[];
   for(let i=0;i<sections.length;){
-    const first=sections[i],limit=first[0][0]===first[1][0]||first[0][1]===first[1][1]?1.65:.88;
+    const first=sections[i];
     let next=i+1;
     while(ramp&&next<sections.length){
       const a=first[1],b=sections[(next+1)%sections.length][1];
-      if(Math.hypot(a[0]-b[0],a[1]-b[1])>limit)break;
+      const straight=a[0]===b[0]||a[1]===b[1];
+      if(Math.hypot(a[0]-b[0],a[1]-b[1])>(straight?8:1.15))break;
       next++;
     }
     solids.push([...first.flat(),...sections[next%sections.length].flat(),.05]);
@@ -30,6 +32,7 @@ export function boardwalkSolids(layout,sections,posts){
     const top=[[-hx,-hy],[hx,-hy],[-hx,hy],[hx,hy]].flatMap(([u,v])=>[x+c*u-s*v,y+s*u+c*v,z+hz]);
     solids.push([...top,2*hz]);
   }
+  if(layout.station)solids.push(...stationSolids(layout.station));
   return solids;
 }
 
@@ -152,7 +155,7 @@ function ropeSpan(ropes,a,b){
 }
 
 export function boardwalkGuards({sections,deckHeight,ramp},spur,roof,ground){
-  const boards=[],posts=[],ropes=[];
+  const boards=[],posts=[],ropes=[],timbers=[];
   function post([x,y,z]){
     const bottom=Math.min(z-.12,ground(x,y)-.1),top=z+1.11;
     posts.push([x,y,(bottom+top)/2,.05,.05,(top-bottom)/2,0]);
@@ -161,7 +164,7 @@ export function boardwalkGuards({sections,deckHeight,ramp},spur,roof,ground){
     const lengths=[0];
     for(let i=1;i<points.length;i++){
       const a=points[i-1],b=points[i];
-      boards.push(kickboard(a,b));
+      if(!joined)boards.push(kickboard(a,b));
       lengths.push(lengths[i-1]+Math.hypot(b[0]-a[0],b[1]-a[1]));
     }
     if(!guard)return;
@@ -174,11 +177,19 @@ export function boardwalkGuards({sections,deckHeight,ramp},spur,roof,ground){
       const t=(distance-lengths[i-1])/(lengths[i]-lengths[i-1]);
       const next=points[i-1].map((v,k)=>v+t*(points[i][k]-v));
       if(bay<bays||points[0]!==points.at(-1))post(next);
+      if(joined){
+        const dx=next[0]-last[0],dy=next[1]-last[1];
+        const trim=.05/Math.max(Math.abs(dx),Math.abs(dy));
+        const end=t=>last.map((v,k)=>v+t*(next[k]-v));
+        timbers.push([end(trim),end(1-trim)]);
+      }
       ropeSpan(ropes,last,next);
       last=next;
     }
   }
-  run(edgeRun(sections.map(section=>section[0]),spur));
+  const porch=ramp?.station?.porch;
+  const entrance=porch?[porch.west,porch.east,0,porch.front]:spur;
+  run(edgeRun(sections.map(section=>section[0]),entrance));
   const outer=edgeRun(sections.map(section=>section[1]),spur);
   if(ramp){
     let start=0;
@@ -189,8 +200,7 @@ export function boardwalkGuards({sections,deckHeight,ramp},spur,roof,ground){
     }
     run(outer.slice(start));
     for(const rail of ramp.exits.flat())for(let i=1;i<rail.length;i++){
-      const a=rail[i-1],b=rail[i],n=Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])/.16);
-      run(Array.from({length:n+1},(_,j)=>a.map((v,k)=>v+(b[k]-v)*j/n)),true,true);
+      run([rail[i-1],rail[i]],true,true);
     }
   }else run(outer);
   if(spur){
@@ -207,14 +217,17 @@ export function boardwalkGuards({sections,deckHeight,ramp},spur,roof,ground){
       run([[w,s,z],[l,s,z],[l,lower,z],[r,lower,z],[r,s,z],[e,s,z]],false);
     }
   }
-  return {boards,posts,ropes,ramp,sections};
+  const walls=ramp?.station?stationWalls(ramp.station):[];
+  const curbs=timbers.map(([a,b])=>[...a.slice(0,2),a[2]+curbHeight/2,
+    ...b.slice(0,2),b[2]+curbHeight/2,curbHeight/2]);
+  return {boards,posts,ropes,ramp,sections,walls,timbers,curbs};
 }
 
 // The walking solver accepts one tangent plane per contact shape. Index
 // the rails once so each link only tests nearby pieces of rope and posts.
-export function guardSampler({posts,ropes,boards}){
+export function guardSampler({posts,ropes,boards,walls=[],curbs=[]}){
   const cells=new Map();
-  const spans=[...ropes];
+  const spans=[...ropes,...curbs];
   for(const [x,y,z,hx,,hz] of posts)spans.push([x,y,z-hz,x,y,z+hz,hx]);
   for(const [x,y,z,hx,hy,hz,yaw] of boards){
     const dx=hx*Math.cos(yaw),dy=hx*Math.sin(yaw);
@@ -232,9 +245,22 @@ export function guardSampler({posts,ropes,boards}){
   }
   return (x,y,z,groundGap,normal)=>{
     const nearby=cells.get(Math.floor(x)+65536*Math.floor(y));
-    if(!nearby)return;
     let gap=Math.min(.32,groundGap),hit=false;
-    for(const [a,b,c,u,v,w,r] of nearby){
+    for(const [cx,cy,cz,w,d,h,yaw] of walls){
+      const dx=x-cx,dy=y-cy,dz=z-cz;
+      if(Math.abs(dx)>w+d+gap||Math.abs(dy)>w+d+gap)continue;
+      const cos=Math.cos(yaw),sin=Math.sin(yaw);
+      const u=cos*dx+sin*dy,v=cos*dy-sin*dx;
+      const a=Math.abs(u)-w,b=Math.abs(v)-d,c=Math.abs(dz)-h;
+      const distance=Math.max(a,b,c);
+      if(distance>=gap)continue;
+      normal[0]=normal[1]=normal[2]=0;
+      if(distance===a){normal[0]=cos*Math.sign(u);normal[1]=sin*Math.sign(u);}
+      else if(distance===b){normal[0]=-sin*Math.sign(v);normal[1]=cos*Math.sign(v);}
+      else normal[2]=Math.sign(dz);
+      gap=distance;hit=true;
+    }
+    for(const [a,b,c,u,v,w,r] of nearby??[]){
       const dx=u-a,dy=v-b,dz=w-c;
       const t=Math.min(1,Math.max(0,((x-a)*dx+(y-b)*dy+(z-c)*dz)/(dx*dx+dy*dy+dz*dz)));
       const nx=x-a-dx*t,ny=y-b-dy*t,nz=z-c-dz*t;
@@ -245,4 +271,50 @@ export function guardSampler({posts,ropes,boards}){
     }
     if(hit)return gap;
   };
+}
+
+function stationWalls(station){
+  const {porch:{west,east,back},deck,columns}=station;
+  const cx=(west+east)/2;
+  const walls=roomBounds(station);
+  for(const dx of columns)walls.push([cx+dx,back-1.52,deck+1.34,.085,.085,1.34,0]);
+  for(const side of [-1,1])walls.push([cx+side*3.02,back-1.52,deck+.48,1.9,.055,.48,0]);
+  return walls;
+}
+
+function stationSolids(station){
+  const {porch:{west,east,back,front},north,deck,footing,tower:[x,y],radius,columns}=station;
+  const rows=[],cx=(west+east)/2,ridge=(back+north)/2;
+  function slab(w,e,s,n,a,b,d){
+    rows.push([w,s,deck+a,e,s,deck+a,w,n,deck+b,e,n,deck+b,d]);
+  }
+  slab(west-.2,east+.2,front,north+.17,0,0,deck-footing);
+  for(const [u,v,z,w,d,h,angle] of roomBounds(station)){
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const corners=[[-w,-d],[w,-d],[-w,d],[w,d]].flatMap(([a,b])=>[u+c*a-s*b,v+s*a+c*b,z+h]);
+    rows.push([...corners,2*h]);
+  }
+  for(const [a,b,c,d] of houseSlabs(north-back))slab(cx+a,cx+b,back+c,back+d,upstairs,upstairs,.18);
+  slab(cx+stairs.x-stairs.half,cx+stairs.x+stairs.half,back+stairs.start,back+stairs.end,0,upstairs,.17);
+  slab(west-.38,east+.38,back-.4,ridge,5.43,7.7,2.24);
+  slab(west-.38,east+.38,ridge,north+.4,7.7,5.43,2.24);
+  slab(west-.38,east+.38,back-2.04,back,2.77,3.21,.18);
+  slab(cx-1,cx+1,back-.25,ridge,7.26,7.99,1.65);
+  for(const dx of [-3.84,3.84])slab(cx+dx-.36,cx+dx+.36,ridge,ridge+.73,9,9,2.1);
+  for(const dx of columns)slab(cx+dx-.08,cx+dx+.08,back-1.6,back-1.44,2.68,2.68,2.68);
+  slab(x+2,west,y-1,y+1,2.75,2.75,.36);
+  // Split each circular footprint into a centre strip and two tapered sides.
+  function tier(r,top,h){
+    const t=r*(Math.SQRT2-1);
+    slab(x-r,x+r,y-t,y+t,top,top,h);
+    for(const side of [-1,1]){
+      const strip=(v,w)=>[x-w,y+v,deck+top,x+w,y+v,deck+top];
+      const edge=strip(side*r,t),centre=strip(side*t,r);
+      rows.push(side>0?[...centre,...edge,h]:[...edge,...centre,h]);
+    }
+  }
+  tier(radius+.33,0,deck-footing);
+  tier(2.32,gallery,.24);
+  tier(1.54,13.3,13.3-gallery);
+  return rows;
 }

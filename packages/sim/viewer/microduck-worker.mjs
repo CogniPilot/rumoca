@@ -22,6 +22,7 @@ function terrainFor({layout,roof,site,top,obstacles,shelfSamples},frame){
   const nearby=islandObstacleInput(obstacles,origin);
   return {surface,nearby,get top(){return top;},place(next){
     if(!next)return;
+    if(layout.dock&&Number.isFinite(next.dockLevel))layout.dock.level=next.dockLevel;
     const [x,y,z]=next.base;
     origin.x=x;origin.y=y;origin.z=z;
     site.x=start[0]+x;site.y=start[1]+y;top=z;transport=next;

@@ -208,13 +208,14 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     import Rumoca.Worlds.Ocean.Harbor.jettySurface;
     output Boolean passed;
   algorithm
-    assert(jettySurface(40,18.5,1,0,0,0)>.84 and jettySurface(40,22,1,0,0,0)>.84,"Overtopping swell");
-    assert(jettySurface(40,17.48,.74,0,0,0)>.82,"Runup against the seaward edge");
-    assert(abs(jettySurface(40,17.48,1.8,0,0,0)-1.8)<1e-8,"A submerged edge cannot trap a crest");
-    assert(abs(jettySurface(40,18.5,-.2,0,0,0)+.2)<1e-8,"Trough passes under the crosshead");
-    assert(jettySurface(36.68,17.75,.2,0,0,0)>jettySurface(36.68,17.75,.2,0,Modelica.Constants.pi,0)+.04,
-      "Incoming wave piles up on the upstream face");
-    assert(abs(jettySurface(40,12,1,0,0,0)-1)<1e-8,"Offshore crest height");
+    assert(jettySurface(40,18.5,3,0,0,0)>.84 and jettySurface(40,22,3,0,0,0)>.84,"Overtopping swell");
+    assert(jettySurface(40,17.48,2.3,0,0,0)>.8,"Runup against the seaward edge");
+    assert(abs(jettySurface(40,17.48,5,0,0,0)-1.6)<1e-8,"A submerged edge cannot trap a crest");
+    assert(abs(jettySurface(40,18.5,-.2,0,0,0)+.064)<1e-8,"Sheltered trough under the pontoon");
+    assert(jettySurface(36.68,17.75,.62,0,0,0)>jettySurface(36.68,17.75,.62,0,Modelica.Constants.pi,0)+.04,
+      "Pile runup depends on approach");
+    assert(abs(jettySurface(40,-5,1,0,0,0)-1)<1e-8,"Offshore crest height");
+    assert(abs(Rumoca.Worlds.Ocean.Harbor.gangwayReach(2)^2+(2-.84)^2-6.45^2)<1e-8,"Hinged span");
     passed:=true;
   end checkJettySurface;
 initial algorithm

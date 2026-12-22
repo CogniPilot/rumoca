@@ -11,10 +11,13 @@ const oceanHeightGLSL=`
  uniform vec4 swell,boat; uniform vec2 swellCenter;
  // The descending face along the wind is sheltered. Crosswind swells
  // leave the short waves exposed on both faces.
+ float harborGain(vec2 p){
+   return .32+.68*smoothstep(.45,1.1,length((p-vec2(41.,19.))/vec2(17.,13.)));
+ }
  float swellExposure(vec2 p,vec2 windDirection){
    float phase=swell.y+dot(p-swellCenter,swell.zw);
    float lee=-swell.x*cos(phase)*dot(swell.zw,windDirection);
-   return 1.-.62*smoothstep(.015,.15,lee);
+   return harborGain(p)*(1.-.62*smoothstep(.015,.15,lee));
  }
  uniform highp sampler2D spectrumMap,incidentMap,bowMap,swimmerWater;
  uniform vec4 whalePatch,sharkPatch,whalePatchPrevious,sharkPatchPrevious;
@@ -85,7 +88,7 @@ const oceanHeightGLSL=`
   vec4 data=texture2D(tile,p/64.+vec2(.5/32.));
   return spectralElevations(p)+mix(dot(data.rg,vec2(255.*256.,255.)),dot(data.ba,vec2(255.*256.,255.)),blend)*16./65535.-8.;
  }
- float backgroundHeightAt(vec2 p){return tide+swell.x*sin(swell.y+dot(p-swellCenter,swell.zw))+sampledHeightsAt(p).x;}
+ float backgroundHeightAt(vec2 p){return tide+harborGain(p)*(swell.x*sin(swell.y+dot(p-swellCenter,swell.zw))+sampledHeightsAt(p).x);}
  float heightAt(vec2 p){return backgroundHeightAt(p)+bowElevation(p)+wildlifeWave(p).x;}
  `;
 // A single camera-centred batch. The two vertices of each streak share a seed
@@ -731,7 +734,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  }
  const pixels=new Uint8Array(32*32*4),tile=new THREE.DataTexture(pixels,32,32);
  tile.wrapS=tile.wrapT=THREE.RepeatWrapping;tile.minFilter=tile.magFilter=THREE.LinearFilter;tile.needsUpdate=true;
- Object.assign(U,{tile:{value:tile},blend:{value:1},tide:{value:0},wind:{value:11},bearing:{value:.45},boat:{value:new THREE.Vector4()},reflection:{value:null},transmission:{value:null},planarCapture:{value:0},mirrorMatrix:{value:new THREE.Matrix4()},viewport:{value:new THREE.Vector2(1,1)}});
+ Object.assign(U,{tile:{value:tile},blend:{value:1},tide:{value:0},dockLevel:{value:.84},wind:{value:11},bearing:{value:.45},boat:{value:new THREE.Vector4()},reflection:{value:null},transmission:{value:null},planarCapture:{value:0},mirrorMatrix:{value:new THREE.Matrix4()},viewport:{value:new THREE.Vector2(1,1)}});
  U.shortModes={value:new Float32Array(48)};
  // Present the unwrapped Modelica phases on the same clock as the swell,
  // including frames between solver packets. Never advance the source state.
@@ -827,7 +830,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  resolvedSlope=vec2(0.);
  #endif
  if(detail>0.){
-   wp.z+=detail*(swell.x*sin(swell.y+dot(wp.xy-swellCenter,swell.zw))+sampledHeightsAt(wp.xy).x+bowElevation(wp.xy)+wildlifeWave(wp.xy).x);
+   wp.z+=detail*(backgroundHeightAt(wp.xy)-tide+bowElevation(wp.xy)+wildlifeWave(wp.xy).x);
    breakingLift=breakerRise(wp.xy);
    wp.z+=windSeaHeight(wp.xy)+breakingLift;
    wp.z=pierHeight(wp,tide,bearing,tm);
@@ -1092,7 +1095,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    vec3 color;
    float bendLimit=1.;
    float span=pierSpan(wp.xy);
-   if(span<=0.&&wp.z>=soffit&&wp.z<=pierDeckZ)discard;
+   float pierDeckZ=pierTop(wp.xy);
+   if(insidePier(wp))discard;
    if(cruiserWaterExcluded(wp,eye,opacity,bendLimit)||subWaterExcluded(wp)||whalerWaterExcluded(wp))discard;
    vec4 air=texture2D(windMap,wp.xy/windPeriod+.5/48.);
    vec2 baseDir=vec2(cos(bearing),sin(bearing));
@@ -1655,6 +1659,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      }
      h+=(packed-32768)/8192;
    }
+   const f=Math.max(0,Math.min(1,(Math.hypot((east-41)/17,(north-19)/13)-.45)/.65));
+   h=U.tide.value+(.32+.68*f*f*(3-2*f))*(h-U.tide.value);
    if(optical)h+=swimmerWater.elevation(east,north);
    return h;
  }
