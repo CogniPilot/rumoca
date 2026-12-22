@@ -95,7 +95,7 @@ def write_probe(output, motors, supplies, inputs, expected):
     output_dir = output.resolve()
     output_dir.mkdir()
     (output_dir / "PollenBamProbe.mo").write_text(f"""model PollenBamProbe
-  import A = RumPakStd.Entities.Humanoid.Microduck.BamServos;
+  import A = RumPakStd.Entities.Microduck.BamServos;
   constant Integer cases = {cases};
   constant Integer joints = {joints};
   parameter A.Motor motors[joints] = {{

@@ -1,7 +1,7 @@
 within RumPakStd.Tests;
 model IndianaWorldFields "Sample the Wabash channel, dry farm and survey boundary through each world's field functions"
-  RumPakStd.Worlds.Outdoor.McAllisterPark.World park(currentENU={0,-1,0});
-  RumPakStd.Worlds.Outdoor.Farm.World farm(windENU={1,2,3});
+  RumPakStd.Worlds.McAllisterPark.World park(currentENU={0,-1,0});
+  RumPakStd.Worlds.Farm.World farm(windENU={1,2,3});
   parameter Real parkSites[4,3]={{-420,0,-3},{-420,0,10},{-420,0,-8},{0,0,0}};
   parameter Real farmSites[3,3]={{-45,-101,2},{-900,900,0},{-825,825,0}};
   Real parkTerrain[4], parkSurface[4], parkWater[4,3];

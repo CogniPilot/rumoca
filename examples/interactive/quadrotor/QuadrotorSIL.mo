@@ -6,7 +6,7 @@
 // Internal frame matches the cyecca model: local world Z is Up and body axes
 // are Forward-Left-Up. Wrappers can expose NED/FRD values.
 //
-// Motor layout (RumPakStd.Entities.Multirotor.Rdd2.RotorGeometry, viewed from above):
+// Motor layout (RumPakStd.Entities.Rdd2.RotorGeometry, viewed from above):
 //   1: front-right  CCW   2: rear-right  CW
 //   3: rear-left    CCW   4: front-left  CW
 

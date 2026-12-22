@@ -1,6 +1,6 @@
 within RumPakStd.Tests;
 model MicroDuckLoadsTests "The MicroDuck rope grip and flooded-chassis laws against hand-computed values"
-  import L = RumPakStd.Worlds.Outdoor.Ocean.MicroDuckLoads;
+  import L = RumPakStd.Worlds.Ocean.MicroDuckLoads;
   constant Real tolerance = 1e-12;
   // Rope 1 m above the beak: demand 210 N straight up, far beyond what the pads hold.
   constant Real jaw = 0.03;

@@ -1,7 +1,7 @@
 within RumPakStd.Tests;
 package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
   model InitialPose "The start height computed from the rest tree puts the lowest sole sphere 1 mm above the ground"
-    Entities.Humanoid.Microduck.Robot robot;
+    Entities.Microduck.Robot robot;
     Real soleCorner[2,4,3](each unit="m") "Sole contact-sphere centres, world";
     Real lowest(unit="m") "Lowest sole-sphere bottom";
   protected
@@ -22,7 +22,7 @@ package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
   end InitialPose;
 
   model ArticulatedBeak "An open jaw carries lower-beak loads through its own hinge"
-    import A = RumPakStd.Entities.Humanoid.Microduck.ArticulatedMechanics;
+    import A = RumPakStd.Entities.Microduck.ArticulatedMechanics;
     parameter A.Geometry rig = A.geometry();
     parameter Real closed[A.positions] = cat(1, {0,0,0.5,1,0,0,0}, A.home);
     parameter Real opened[A.positions] = closed + {if i == 7 + A.jawJoint then 0.30 else 0 for i in 1:22};
@@ -68,10 +68,10 @@ package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
   end ArticulatedBeak;
 
   model PositionActuator "With positionActuators the composed servos apply the articulated plant's MJCF position law"
-    import A = RumPakStd.Entities.Humanoid.Microduck.ArticulatedMechanics;
+    import A = RumPakStd.Entities.Microduck.ArticulatedMechanics;
     constant Real offset[15] = {.2,-.15,.3,-.4,.25,-.1,.35,-.3,.12,0,-.2,.15,-.3,.4,-.25}
       "Targets off home within the linear range of the 0.96 N.m limit";
-    Entities.Humanoid.Microduck.Robot robot(positionActuators=true, usePolicyPosition=true, policyPosition=A.home + offset);
+    Entities.Microduck.Robot robot(positionActuators=true, usePolicyPosition=true, policyPosition=A.home + offset);
     Real target[15], motorTorque[15], effort[15], damping[15];
   equation
     (target, motorTorque, effort, damping) = A.servoEffort(fill(robot.jawServo.armature, 15), A.home, zeros(15),

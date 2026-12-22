@@ -138,7 +138,7 @@ protected
   end contactSystem;
 
   function boardwalkContacts
-    import Deck = RumPakStd.Worlds.Outdoor.Ocean.Boardwalk;
+    import Deck = RumPakStd.Worlds.Ocean.Boardwalk;
     input Real vertices[vertexCount,3];
     input Real edgeStart[vertexCount+1];
     input Real neighbor[edgeCount];

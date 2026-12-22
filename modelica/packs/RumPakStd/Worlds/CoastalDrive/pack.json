@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "coastal-drive",
+  "worlds": [
+    {
+      "id": "coastal-drive",
+      "model": "RumPakStd.Worlds.CoastalDrive.World",
+      "map": "map.json",
+      "roads": "roads.glb",
+      "streetlights": true
+    }
+  ],
+  "entities": [
+    {
+      "id": "defender-110",
+      "model": "RumPakStd.Entities.Defender110.System",
+      "drives": [
+        {
+          "world": "coastal-drive",
+          "runtime": "runtime/manifest.json",
+          "model": "RumPakStd_Worlds_CoastalDrive_Drive",
+          "spawn": {
+            "origin": [
+              1.5,
+              -24,
+              0
+            ],
+            "spacing": [
+              0,
+              7
+            ]
+          }
+        }
+      ],
+      "metadata": "defender-110.json"
+    }
+  ]
+}

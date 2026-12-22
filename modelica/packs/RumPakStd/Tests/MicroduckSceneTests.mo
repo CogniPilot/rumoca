@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within RumPakStd.Tests;
 package MicroduckSceneTests "In-model contact and load sampling for the articulated MicroDuck"
-  import A = RumPakStd.Entities.Humanoid.Microduck.ArticulatedMechanics;
-  import Scene = RumPakStd.Entities.Humanoid.Microduck.SceneQuery;
+  import A = RumPakStd.Entities.Microduck.ArticulatedMechanics;
+  import Scene = RumPakStd.Entities.Microduck.SceneQuery;
 
   function sampleRamp "Four sole samples per foot against a finite workshop incline"
     extends Scene.queryScene;
@@ -55,7 +55,7 @@ package MicroduckSceneTests "In-model contact and load sampling for the articula
     input Real verticalLoad(unit="N") = 0;
     input Boolean support = true;
     final parameter Real angle = atan(slope);
-    extends RumPakStd.Entities.Humanoid.Microduck.ArticulatedPlant(
+    extends RumPakStd.Entities.Microduck.ArticulatedPlant(
       redeclare function sampleScene = sampleRamp(slope=slope,support=support,verticalLoad=verticalLoad),
       contactCapacity=8, initialPosition=cat(1,
         {spawnX,0,spawnHeight,cos(angle/2),0,-sin(angle/2),0},A.home),

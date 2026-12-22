@@ -1,6 +1,6 @@
 within RumPakStd.Tests;
 model ClockedCameraTests "A moving mount keeps position, orientation and optics at each exposure"
-  import Sensors=RumPakStd.Entities.Sensors;
+  import Sensors=RumPakStd.Entities;
   Sensors.LandingCamera landing(vehiclePosition={time,0,5},vehicleBasis=identity(3),heightAboveSurface=5-5*time);
   Sensors.OpticalFlowCamera opticalFlow(vehiclePosition={time,0,5},vehicleBasis=identity(3));
   Sensors.BoschMicFusion9000.Plant bosch(position={time,0,0},requestedPanRate=1,requestedTiltRate=0,opticalZoom=1+time);

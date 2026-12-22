@@ -1,10 +1,10 @@
 within RumPakStd.Tests;
 model CityWall "Driving at a City block: the curb lifts the front wheels and the block wall stops the body"
   extends Rumoca.Simulation.Robotics.Scenario(
-    redeclare model Environment = RumPakStd.Worlds.Outdoor.City.World,
-    redeclare model PlatformType = RumPakStd.Entities.GroundVehicle.Defender110.System(drive=1,
+    redeclare model Environment = RumPakStd.Worlds.City.World,
+    redeclare model PlatformType = RumPakStd.Entities.Defender110.System(drive=1,
       initialState=cat(1,{20,0},zeros(19))));
-  import Layout = RumPakStd.Worlds.Outdoor.City.Layout;
+  import Layout = RumPakStd.Worlds.City.Layout;
   constant Real tolerance(unit="m") = 1e-9;
   Real nose(unit="m") = system.plant.chassisENU[2] + system.plant.bodyHalfLength "Front of the body, heading north";
   Boolean lagging = abs(system.terrain[1] - Layout.elevation(system.plant.wheelsENU[1,1], system.plant.wheelsENU[1,2]))

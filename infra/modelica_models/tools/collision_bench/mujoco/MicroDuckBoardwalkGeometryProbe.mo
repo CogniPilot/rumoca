@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 model MicroDuckBoardwalkGeometryProbe "Independent foot contacts on the authored Ocean boardwalk"
   import Geometry = Rumoca.Collision.TriangulatedDeck;
-  import Deck = RumPakStd.Worlds.Outdoor.Ocean.Boardwalk;
+  import Deck = RumPakStd.Worlds.Ocean.Boardwalk;
   input Real location[2,2] = [6.04390,2.07849;6.18479,2.26319]
     "Horizontal foot locations in the deck frame";
   input Real lift[2] = {0.023,0.023} "Hull center offsets from the measured surface";

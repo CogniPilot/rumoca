@@ -5,7 +5,7 @@ import {MeshStandardMaterial, Texture} from '../viewer/vendor/three.module.mjs';
 import {applySurfaceAppearance} from '../viewer/surface-appearance.mjs';
 
 test('Hobie sail prints share the model declaration across renderer adapters', async () => {
-  const file = new URL('../../../modelica/packs/RumPakStd/Entities/Sailboat/Hobie16/Resources/Visualization/sail-appearance.json', import.meta.url);
+  const file = new URL('../../../modelica/packs/RumPakStd/Entities/Hobie16/Resources/Visualization/sail-appearance.json', import.meta.url);
   const surfaces = JSON.parse(await readFile(file, 'utf8'));
   const raceNumber = new Texture();
   const programKeys = [];

@@ -123,7 +123,7 @@ test('the scene places each body and its active links through frames.mjs', () =>
 });
 
 test('the Defender GLB uses the chassis pose and four independent wheel pivots', async () => {
-  const base = new URL('../../../modelica/packs/RumPakStd/Entities/GroundVehicle/Defender110/', import.meta.url);
+  const base = new URL('../../../modelica/packs/RumPakStd/Entities/Defender110/', import.meta.url);
   const {visualization} = JSON.parse(await readFile(new URL('model.json', base), 'utf8'));
   const bytes = await readFile(new URL('Resources/Visualization/' + visualization.glb, base));
   const {scene: asset} = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '');

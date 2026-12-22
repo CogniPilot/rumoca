@@ -741,14 +741,14 @@ root of the Modelica Standard Library source tree.
 ```sh
 fixture=infra/modelica_models/tools/collision_bench/mujoco
 node modelica/packs/assemble-library.mjs /tmp/rumoca-boardwalk-library --builtin
-world=/tmp/rumoca-boardwalk-library/RumPakStd/Worlds/Outdoor/Ocean
+world=/tmp/rumoca-boardwalk-library/RumPakStd/Worlds/Ocean
 exports=/tmp/rumoca-ocean-boardwalk-fmu
 
 rumoca compile "$world/MicroDuckSolidBoardwalkSystem.mo" \
-  --model RumPakStd.Worlds.Outdoor.Ocean.MicroDuckSolidBoardwalkSystem \
+  --model RumPakStd.Worlds.Ocean.MicroDuckSolidBoardwalkSystem \
   --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
 rumoca compile "$world/MicroDuckWalkingSignals.mo" \
-  --model RumPakStd.Worlds.Outdoor.Ocean.MicroDuckWalkingSignals \
+  --model RumPakStd.Worlds.Ocean.MicroDuckWalkingSignals \
   --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
 rumoca compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
   --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
@@ -756,8 +756,8 @@ rumoca compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSol
 taskset -c "$CPU" node "$fixture/compare-ocean-boardwalk.mjs" \
   --glb "$BOARDWALK_GLB" --pollen-mjlab "$POLLEN_MJLAB" --reference "$POLLEN_REFERENCE_MJB" \
   --mujoco "$MUJOCO_PACKAGE" --microduck-web "$MICRODUCK_WEB" --jco "$JCO_MODULE" \
-  --system "$exports/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
-  --signals "$exports/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckWalkingSignals.fmu" \
+  --system "$exports/RumPakStd_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
+  --signals "$exports/RumPakStd_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
   --single-step "$exports/MicroDuckSolidBoardwalkOneStep.fmu" --solid-planks \
   --constraint-dry-friction --constraint-joint-limits --sparse-inertia --gate faster \
   --ort "$ORT_WASM_DIRECTORY" --policy "$VELSTAND_ONNX" --output /tmp/rumoca-boardwalk-comparison
@@ -855,7 +855,7 @@ Restricting MuJoCo to deck contacts produced the same trajectory comparison
 on this walk.
 
 `MicroDuckBoardwalkJointStictionProbe.mo` isolates the first 5 ms of that
-comparison using `RumPakStd.Entities.Humanoid.Microduck.ArticulatedPlant`. This
+comparison using `RumPakStd.Entities.Microduck.ArticulatedPlant`. This
 robot accepts contacts from its environment at each 5 ms physics step. Supply
 the world-space point, unit normal from the surface toward the robot, signed
 distance (negative for overlap), and one-based robot body index for each
@@ -911,7 +911,7 @@ Record the fixture again from a model and its poses with
 `STATES.json` lists `{label, qpos}` entries for that model, and `SOURCE`
 describes where those poses come from.
 
-For the full solid deck path, export `RumPakStd.Worlds.Outdoor.Ocean.MicroDuckSolidBoardwalkSystem`
+For the full solid deck path, export `RumPakStd.Worlds.Ocean.MicroDuckSolidBoardwalkSystem`
 and `MicroDuckSolidBoardwalkOneStep` instead of the two triangulated-deck
 exports above. Prepare their shape bindings from the deck-only `boardwalk.mjb`
 produced by the paired benchmark. The sidecar uses the original compiled

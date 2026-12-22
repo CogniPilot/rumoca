@@ -1109,8 +1109,8 @@ jobs:
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
           node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.Outdoor.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
-          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_Outdoor_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
+            -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
             --built-from "$(git rev-parse HEAD)" --library "$library"
           node packages/sim/check-runtime.mjs "$rumoca" "$library" "$work/city-runtime"
           node packages/sim/check-worlds.mjs
@@ -3195,26 +3195,31 @@ jobs:
           node modelica/packs/assemble-library.mjs "$library" --builtin
           node packages/sim/check-library-scenarios.mjs target/release/rumoca "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.Outdoor.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+            -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
-          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_Outdoor_City_DefenderDrive.fmu" "$work/city-runtime" \
+          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.Utility.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
-          node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Utility_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
+            -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
+          node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.Outdoor.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
-          node packages/sim/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
+            -m RumPakStd.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
+          node packages/sim/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           EOS
 
       - name: Build Model Browser and Modelica reference into the Pages tree
         # The immutable v0.10.3 recovery checkout predates the model browser.
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
-        run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library target/release/rumoca
+        run: |
+          git fetch --tags --depth=1 --filter=blob:none origin refs/heads/main:refs/remotes/origin/main
+          if [[ "${{ github.event_name }}" != pull_request ]]; then
+            export RUMOCA_DOCS_MAIN_REF=refs/remotes/origin/main
+          fi
+          nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library
 
       - name: Build /sim into the Pages tree
         # After the library: the radio plays the library's recordings, and the
@@ -3374,7 +3379,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|modelica/Rumoca/|content/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|modelica/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
             echo "assemble=true" >> "$GITHUB_OUTPUT"
           else
             echo "assemble=false" >> "$GITHUB_OUTPUT"
@@ -3439,6 +3444,9 @@ jobs:
           # module and breaking every live example on the published site.
           mkdir -p "gh-pages/pkg/$PKG_SUBDIR"
           cp -a "packages/rumoca/dist/$PKG_SUBDIR/." "gh-pages/pkg/$PKG_SUBDIR/"
+          if [ -f gh-pages/library/reference.html ]; then
+            printf '{"directory":"../pkg/%s/"}\n' "$PKG_SUBDIR" > gh-pages/library/reference-runtime.json
+          fi
 
           mkdir -p gh-pages/assets/brand
           cp assets/brand/rumoca.svg gh-pages/assets/brand/

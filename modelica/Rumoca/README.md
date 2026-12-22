@@ -2,6 +2,8 @@
 
 Vendor independent: plain standard Modelica, usable from any tool.
 
+Read class documentation and browse the packages by Git revision in the [Modelica reference](https://cognipilot.github.io/rumoca/library/reference.html).
+
 The [benchmark guide](https://github.com/CogniPilot/rumoca/tree/main/infra/benchmarks) lists the cross-language comparisons and how to reproduce them.
 
 ## Use it
@@ -86,13 +88,13 @@ Authored worlds and entities live in the independent [Standard Pack](../packs/Ru
 
 Select the world and entity independently in a Modelica scenario. Each platform's `System.mo` adapts its native plant to the common world interface. Controllers and physical parameters can be modified on the plant. Reusable ECS systems are in `Rumoca.Simulation.Systems`.
 
-For a working example, fly the RDD2 over the Ocean world. The world instantiates `RumPakStd.Entities.Multirotor.Rdd2.Rdd2Survey`, supplies the wind at the drone and the pose and velocity of the landing deck, and returns the drone’s contact forces and moments to the boat. You can follow both directions of the coupling in the world model. [Ocean world source](../../modelica/packs/RumPakStd/Worlds/Outdoor/Ocean/World.mo) · [Interactive examples](../../README.md#learning-across-domains)
+For a working example, fly the RDD2 over the Ocean world. The world instantiates `RumPakStd.Entities.Rdd2.Rdd2Survey`, supplies the wind at the drone and the pose and velocity of the landing deck, and returns the drone’s contact forces and moments to the boat. You can follow both directions of the coupling in the world model. [Ocean world source](../../modelica/packs/RumPakStd/Worlds/Ocean/World.mo) · [Interactive examples](../../README.md#learning-across-domains)
 
 The system supplies ENU station positions. The world returns wind, water velocity, free-surface height and terrain height at each station. The Ocean world exposes a per-station fitted-flow correction. The basin currently provides mean current and wave elevation, and the tunnel provides the commanded open jet. These fields have different fidelity. A platform package can also supply alternative dynamics, such as `Cubs2.Kinematic` for prescribed-airspeed route studies.
 
 ## Licenses and attribution
 
-McAllister Park and Farm share the Lafayette terrain survey. McAllister Park adds the Wabash River with a prescribed current and an estimated submerged bed. Farm uses the dry terrain and an authored agricultural layout. Both packages include a downloadable 3D scene and preview. [McAllister Park sources](../../modelica/packs/RumPakStd/Worlds/Outdoor/McAllisterPark/Resources/README.md) · [Farm sources](../../modelica/packs/RumPakStd/Worlds/Outdoor/Farm/Resources/README.md).
+McAllister Park and Farm share the Lafayette terrain survey. McAllister Park adds the Wabash River with a prescribed current and an estimated submerged bed. Farm uses the dry terrain and an authored agricultural layout. Both packages include a downloadable 3D scene and preview. [McAllister Park sources](../../modelica/packs/RumPakStd/Worlds/McAllisterPark/Resources/README.md) · [Farm sources](../../modelica/packs/RumPakStd/Worlds/Farm/Resources/README.md).
 
 The Modelica sources, package metadata, original browser code and documentation are distributed under the [Apache License 2.0](../../LICENSE). See [NOTICE](../../NOTICE) for authors, source projects and model-specific credits. The Ocean harbor terrain, fish models, crane, hull-flow cases and caustic tile were adapted from [CogniPilot Ocean Web](https://github.com/CogniPilot/ocean_web). The Auckland rig uses published AC33 sail geometry and tap positions.
 

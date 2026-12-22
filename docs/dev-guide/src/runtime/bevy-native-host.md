@@ -81,10 +81,10 @@ same native SONIC runner and binds the output poses to the rig's mesh table.
 The model's presentation file supplies the camera anchors and keys to both viewers.
 
 ```sh
-presentation=modelica/packs/RumPakStd/Entities/Humanoid/AgibotA3Ultra/Resources/presentation.json
+presentation=modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json
 cargo run --locked --manifest-path examples/bevy-world/Cargo.toml \
   --features desktop --bin rumoca-bevy-desktop -- \
-  --city modelica/packs/RumPakStd/Worlds/Outdoor/City/Resources/Visualization \
+  --city modelica/packs/RumPakStd/Worlds/City/Resources/Visualization \
   "$preview" "$presentation" "$runner"
 ```
 
@@ -140,7 +140,7 @@ pose format as the desktop host. The Whaler and regatta models publish the
 entity IDs, mesh IDs and ENU poses for the boat, committee launch and deployed
 marks through the Ocean FMU. The Bevy ECS viewer owns the scenery and GPU
 resources and loads the GLBs with Bevy's glTF loader. The manifest in
-`modelica/packs/RumPakStd/Worlds/Outdoor/Ocean/Resources/Visualization` maps the model's mesh IDs
+`modelica/packs/RumPakStd/Worlds/Ocean/Resources/Visualization` maps the model's mesh IDs
 to the GLB filenames. AgiBot receives body poses from the SONIC walking runner.
 
 Set `OCEAN_URL` to a running Ocean preview with the scenery assets and the

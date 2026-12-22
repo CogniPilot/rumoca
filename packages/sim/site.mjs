@@ -103,7 +103,7 @@ const oceanSceneScripts = '<script src="propulsion.js"></script><script src="sub
 // scene's. The HUD's markup has one home, the viewer page, until it becomes a
 // module of its own.
 export async function cityPage(viewer, world = 'city') {
-  const folder = world === 'empty' ? 'Utility/Empty' : 'Outdoor/City';
+  const folder = world === 'empty' ? 'Empty' : 'City';
   const title = modelMetadata(join(packageDir, '../../modelica/packs/RumPakStd/Worlds', folder)).name;
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>' + title + ' · Rumoca Sim</title>', 'title');
@@ -172,7 +172,7 @@ async function filesUnder(root, prefix = '') {
 }
 
 // The library MicroDuck's roller runtime, built by build-runtime.mjs from
-// RumPakStd.Worlds.Outdoor.Ocean.MicroDuckRollerSystem, takes the place of the pinned
+// RumPakStd.Worlds.Ocean.MicroDuckRollerSystem, takes the place of the pinned
 // archive's folder of the same name. The archive's island and flat MicroDuck
 // stay until the library has its own geometry for them.
 export const libraryMicroduckRollers = 'microduck/rollers/';

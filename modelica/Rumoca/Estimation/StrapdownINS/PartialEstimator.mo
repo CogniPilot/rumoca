@@ -42,7 +42,7 @@ partial block PartialEstimator
   // 86.9212 W, 2026.6): declination -4.5 degrees, inclination 67.2 degrees,
   // magnitude 52.0 uT. A deployment away from that site must supply its own
   // reference, ideally by evaluating Geodesy.WMM2025.magneticFieldEnu at the
-  // mission origin as Entities.Multirotor.Rdd2.WaypointVehicleSystem does, because no
+  // mission origin as Entities.Rdd2.WaypointVehicleSystem does, because no
   // fixed default is right everywhere.
   //
   // NOTE FOR TEST DESIGN: a simulated magnetometer synthesized from this same

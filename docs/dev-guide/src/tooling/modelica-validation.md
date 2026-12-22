@@ -18,8 +18,8 @@ full check inventory. For individual assertions in OpenModelica, run
 `node modelica/packs/assemble-library.mjs /tmp/rumoca-library --builtin`, then load
 `/tmp/rumoca-library/Rumoca/package.mo` and select the matching class under
 `Rumoca.Tests`. Mission assumptions and interpretation live in the
-Modelica help for `RumPakStd.Entities.FixedWing.Cubs2` and
-`RumPakStd.Entities.Multirotor.Rdd2.Test`.
+Modelica help for `RumPakStd.Entities.Cubs2` and
+`RumPakStd.Entities.Rdd2.Test`.
 
 ## Visual aiding
 

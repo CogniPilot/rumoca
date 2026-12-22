@@ -5,7 +5,7 @@ package ReinforcementLearningTests "Tests for native policy training"
   import PPO = Rumoca.ReinforcementLearning.PPO;
 
   model PollenVelocityChannels "Pollen flat-velocity policy networks receive every channel in the reference order"
-    import Walk = RumPakStd.Entities.Humanoid.Microduck.FlatWalking;
+    import Walk = RumPakStd.Entities.Microduck.FlatWalking;
     Real observation[Walk.pollenActorObservations];
     Real critic[Walk.pollenCriticObservations];
     Real score;

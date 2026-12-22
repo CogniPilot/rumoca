@@ -1,0 +1,43 @@
+within RumPakStd.Entities.Defender110;
+model System "World-coupled Defender110 with driver commands"
+  extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=4,body=plant.body);
+  Real terrain[nSites]={world.terrain(sites[i,:],time,worldData) for i in 1:nSites} "Terrain height at each site [m]";
+  extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=4));
+  parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
+  parameter Real initialState[21]=zeros(21);
+  parameter Real drivePowerLimit(min=0,max=1)=1 "Maximum accelerator command as a fraction of the full range";
+  input Real drive=0 "Accelerator pedal, 0 to 1";
+  input Real brake=0 "Brake pedal, 0 to 1";
+  input Real steering=0 "Steering wheel, -1 full left to 1 full right";
+  input Real boost=0 "Share of the remaining engine torque, 0 to 1";
+  input Real reverseRequest=0 "Above 0.5 selects reverse once the vehicle has stopped";
+  discrete Real held[21](start=initialState,each fixed=true);
+protected
+  Real wheelSteer[4]={plant.wheelSteer[1],plant.wheelSteer[2],0,0} "Steer angle of each wheel; the rear wheels don't steer";
+public
+  Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive*min(1,max(0,drivePowerLimit)),brake=brake,
+    steering=steering,boost=boost,reverseRequest=reverseRequest,obstacles=obstacles,bodies=bodies,bodyId=bodyId);
+equation
+  when sample(stepTime,stepTime) then
+    held=pre(plant.state);
+  end when;
+  sites=plant.groundSites;
+  // The Rendered pose: the chassis origin, and the rotation of the body's forward,
+  // left and up axes into ENU, taken from the plant's own body-to-ENU transform.
+  rendered.pose.r=plant.chassisENU;
+  rendered.pose.q=Rumoca.LieGroups.SO3.Quat.from_DCM(transpose({
+    Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),plant.attitude,{0,1,0}),
+    Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),plant.attitude,{-1,0,0}),
+    Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),plant.attitude,{0,0,1})}));
+  // The four wheels are link rows, in the plant's wheel order: the wheel centre, and
+  // the chassis attitude turned by the steer angle about up (front wheels only) and
+  // then by the rolled angle about the axle, which is the body's left axis.
+  rendered.nLinks=4;
+  for k in 1:4 loop
+    rendered.linkPose[k,:]=cat(1,plant.wheelsENU[k,:],Rumoca.LieGroups.SO3.Quat.product(
+      Rumoca.LieGroups.SO3.Quat.product(rendered.pose.q,
+        {cos(0.5*wheelSteer[k]),0,0,sin(0.5*wheelSteer[k])}),
+      {cos(0.5*plant.wheelSpin[k]),0,sin(0.5*plant.wheelSpin[k]),0}));
+  end for;
+  annotation(Documentation(info="<html><p>The four sites are the wheel centers at rest in the previous sample's pose, and the world's terrain elevation at each one is the road height under that wheel for the next step. The driver commands default to a parked vehicle. Bind them where the system is instantiated, or use Drive to set them as the inputs of a simulation.</p></html>"));
+end System;

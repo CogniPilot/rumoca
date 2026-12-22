@@ -80,7 +80,7 @@ compile() {
   node modelica/packs/assemble-library.mjs "$library" --builtin
   if boardwalk; then
     node --test "$fixture/ocean-boardwalk-gate.test.mjs"
-    local msl="$bench/msl" world="$library/RumPakStd/Worlds/Outdoor/Ocean"
+    local msl="$bench/msl" world="$library/RumPakStd/Worlds/Ocean"
     local raw=https://raw.githubusercontent.com/CogniPilot/ocean_web/82a929b913b6f5538ced096d5da0ccd8c28f29d0
     curl --fail --silent --show-error --location "$raw/viewer/assets/island/boardwalk.glb" -o "$bench/boardwalk.glb"
     curl --fail --silent --show-error --location \
@@ -95,7 +95,7 @@ HASHES
     )
     unzip -q "$bench/msl.zip" -d "$msl"
     for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
-      "$RUMOCA_BIN" compile "$world/$model.mo" --model "RumPakStd.Worlds.Outdoor.Ocean.$model" \
+      "$RUMOCA_BIN" compile "$world/$model.mo" --model "RumPakStd.Worlds.Ocean.$model" \
         --source-root "$library" --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
     done
     "$RUMOCA_BIN" compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
@@ -148,8 +148,8 @@ compare() {
       --glb "$bench/boardwalk.glb" --pollen-mjlab "$pollen/app/public/robot/mjlab" \
       --reference "$bench/reference.mjb" --mujoco "$deps/node_modules/@mujoco/mujoco" \
       --microduck-web "$web" --jco "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" \
-      --system "$bench/fmu/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
-      --signals "$bench/fmu/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckWalkingSignals.fmu" \
+      --system "$bench/fmu/RumPakStd_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
+      --signals "$bench/fmu/RumPakStd_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
       --single-step "$bench/fmu/MicroDuckSolidBoardwalkOneStep.fmu" \
       --ort "$web/site/vendor/onnxruntime-1.31.1" --policy "$web/site/policies/velstand.onnx" \
       --output "$bench/boardwalk" --gate "${BENCHMARK_SUITE#boardwalk-}" "${solver_flags[@]}"

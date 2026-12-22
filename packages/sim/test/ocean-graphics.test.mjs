@@ -401,7 +401,7 @@ function testCruiser() {
 }
 
 test('Sundancer viewer asset matches the editable Blender scene', async () => {
-  const file = new URL('../../../modelica/packs/RumPakStd/Entities/Powerboat/SeaRaySundancer320/Resources/Source/Sundancer320.blend', import.meta.url);
+  const file = new URL('../../../modelica/packs/RumPakStd/Entities/SeaRaySundancer320/Resources/Source/Sundancer320.blend', import.meta.url);
   const digest = createHash('sha256').update(await readFile(file)).digest('hex');
   assert.equal(sundancer.userData.sundancerSource, digest, 'Re-export Sundancer320.blend using Source/export_sundancer.py');
   const mapped = new Set();
@@ -711,7 +711,7 @@ test('the committee cloth keeps ENU displacements on a pitching, turning launch'
 });
 
 test('the Whaler shares textured finishes on its CAD shell and the flag uses separate linear relief', async () => {
-  const file = new URL('../../../modelica/packs/RumPakStd/Entities/Powerboat/BostonWhaler190/Resources/Visualization/boston-whaler-190.glb', import.meta.url);
+  const file = new URL('../../../modelica/packs/RumPakStd/Entities/BostonWhaler190/Resources/Visualization/boston-whaler-190.glb', import.meta.url);
   const data = await readFile(file);
   const {scene} = await loader.parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), '');
   const tiles = new Map();

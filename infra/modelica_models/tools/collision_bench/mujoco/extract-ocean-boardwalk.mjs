@@ -105,7 +105,7 @@ async function generate(input, output) {
     return Math.hypot(...normal.slice(0, 2)) / Math.hypot(...normal);
   }));
   const result = `// SPDX-License-Identifier: Apache-2.0
-within RumPakStd.Worlds.Outdoor.Ocean;
+within RumPakStd.Worlds.Ocean;
 package Boardwalk "Finite walking surfaces of the Ocean island boardwalk"
   // Extracted by extract-ocean-boardwalk.mjs from CogniPilot/ocean_web
   // commit 82a929b913b6f5538ced096d5da0ccd8c28f29d0, viewer/assets/island/boardwalk.glb.

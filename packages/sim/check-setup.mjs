@@ -57,7 +57,7 @@ try {
   assert.equal((await state()).system, 'drone', 'loading restores the system');
 
   // A scenario for a world this viewer does not present, or not saved here, is refused and the selection kept.
-  await load('Farm.mo', ocean.replace('Worlds.Outdoor.Ocean.World', 'Worlds.Outdoor.Farm.World'));
+  await load('Farm.mo', ocean.replace('Worlds.Ocean.World', 'Worlds.Farm.World'));
   await status(/world is unavailable/);
   await load('Old.mo', ocean.replaceAll('RumocaSimScenario', 'OceanScenario'));
   await status(/saved from Rumoca Sim/);

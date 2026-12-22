@@ -3,7 +3,7 @@ import {joinFleetRoom} from './viewer/fleet-room.mjs';
 import {heldVessel, launchAddress, noEntity, pageWorld, worldChannel, worldRooms, worlds} from './viewer/worlds.mjs';
 
 // A second world, as the table will hold one: its own page and systems.
-const table = {...worlds, quarry: {model: 'RumPakStd.Worlds.Quarry.World', page: './worlds/quarry/', entities: {drone: 'Multirotor.Rdd2'}}};
+const table = {...worlds, quarry: {model: 'RumPakStd.Worlds.Quarry.World', page: './worlds/quarry/', entities: {drone: 'Rdd2'}}};
 const sim = new URL('./viewer/', import.meta.url).href;
 
 // A page presents the world whose page it is, and no other page presents one.

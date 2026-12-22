@@ -10,14 +10,14 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     Real calm[12,4],wind[12,4],later[12,4];
   algorithm
     strips:=Rumoca.Marine.Environment.WakeSpectrum.hullSource(0,0,0,0,0,stations,1.02,volume);
-    (sources,profile):=Entities.Sailboat.Hobie16.BowWave({11,0},strips,stations,widths,5);
+    (sources,profile):=Entities.Hobie16.BowWave({11,0},strips,stations,widths,5);
     linear:=Rumoca.Marine.Environment.BowWavePatch.hullSources({11,0},strips,stations,widths,true);
     head:=Rumoca.Marine.Environment.BowWavePatch.potentialHead(2.5,1,{11,0},sources);
     assert(head>0 and head<.25 and max(abs(sources[:,3]-linear[:,3]))<1e-9,
       "Breaking must spread the bow pressure while retaining displaced flux");
     assert(profile[1,10,2]>profile[2,10,2] and max(profile[1,:,4])>1 and max(abs(profile[3:4,:,:]))<1e-9,
       "Only the wet pontoon throws a sheet, with a wider lip downwind");
-    (sources,profile):=Entities.Sailboat.Hobie16.BowWave({3,0},strips,stations,widths,0);
+    (sources,profile):=Entities.Hobie16.BowWave({3,0},strips,stations,widths,0);
     linear:=Rumoca.Marine.Environment.BowWavePatch.hullSources({3,0},strips,stations,widths,true);
     assert(max(abs(sources-linear))<1e-9,"Keep the unbroken low-speed potential");
     calm:=Rumoca.Marine.Environment.SpectralSea.shortWaves(0,0,10);
@@ -189,7 +189,7 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     passed:=true;
   end checkStationLoads;
   function checkDockLoad "Rotated narrow dock pieces still act on the correct shell sites"
-    import RumPakStd.Worlds.Outdoor.Ocean.Harbor.staticLoad;
+    import RumPakStd.Worlds.Ocean.Harbor.staticLoad;
     output Boolean passed;
   protected
     constant Real sites[2,4]=[0,1,0,100;0,-1,0,100];
@@ -205,7 +205,7 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     passed:=true;
   end checkDockLoad;
   function checkJettySurface "Crests overtop both spans and pile runup reverses with the wind"
-    import RumPakStd.Worlds.Outdoor.Ocean.Harbor.jettySurface;
+    import RumPakStd.Worlds.Ocean.Harbor.jettySurface;
     output Boolean passed;
   algorithm
     assert(jettySurface(40,18.5,3,0,0,0)>.84 and jettySurface(40,22,3,0,0,0)>.84,"Overtopping swell");
@@ -215,7 +215,7 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     assert(jettySurface(36.68,17.75,.62,0,0,0)>jettySurface(36.68,17.75,.62,0,Modelica.Constants.pi,0)+.04,
       "Pile runup depends on approach");
     assert(abs(jettySurface(40,-5,1,0,0,0)-1)<1e-8,"Offshore crest height");
-    assert(abs(RumPakStd.Worlds.Outdoor.Ocean.Harbor.gangwayReach(2)^2+(2-.84)^2-6.45^2)<1e-8,"Hinged span");
+    assert(abs(RumPakStd.Worlds.Ocean.Harbor.gangwayReach(2)^2+(2-.84)^2-6.45^2)<1e-8,"Hinged span");
     passed:=true;
   end checkJettySurface;
 initial algorithm

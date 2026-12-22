@@ -6,10 +6,10 @@ if not loadModel(RumPakStd) then
   exit(1);
 end if;
 cd(getTempDirectoryPath());
-print(checkModel(RumPakStd.Entities.Multirotor.Rdd2.Test.Rdd2RateFeedforwardChecks));
+print(checkModel(RumPakStd.Entities.Rdd2.Test.Rdd2RateFeedforwardChecks));
 print(getErrorString());
 result := simulate(
-  RumPakStd.Entities.Multirotor.Rdd2.Test.Rdd2RateFeedforwardChecks,
+  RumPakStd.Entities.Rdd2.Test.Rdd2RateFeedforwardChecks,
   startTime=0.0,
   stopTime=0.02,
   numberOfIntervals=4,

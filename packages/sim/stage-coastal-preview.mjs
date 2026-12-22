@@ -1,9 +1,9 @@
 import {cp,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Asset} from '../../modelica/packs/RumPakStd/Entities/Actors/Resources/Source/gltf-source.mjs';
+import {Asset} from '../../modelica/packs/RumPakStd/Entities/Pedestrian/Resources/Source/gltf-source.mjs';
 import {BoxGeometry,BufferAttribute,BufferGeometry,CatmullRomCurve3,Color,ConeGeometry,Vector3} from './viewer/vendor/three.module.mjs';
-import {palmGeometry} from '../../modelica/packs/RumPakStd/Worlds/Outdoor/CoastalDrive/palms.mjs';
+import {palmGeometry} from '../../modelica/packs/RumPakStd/Worlds/CoastalDrive/palms.mjs';
 import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
 import {openCoastalSurface} from './sample-coastal-surface.mjs';
 
@@ -11,8 +11,8 @@ const [runtime,output,surfaceRuntime]=process.argv.slice(2);
 if (!surfaceRuntime) throw Error('Usage: node stage-coastal-preview.mjs RUNTIME OUTPUT SURFACE_RUNTIME');
 const here=fileURLToPath(new URL('.',import.meta.url)),out=resolve(output);
 const content=resolve(here,'../../modelica/packs/RumPakStd');
-const city=join(content,'Worlds/Outdoor/City');
-const pack=resolve(here,'../../modelica/packs/RumPakStd/Worlds/Outdoor/CoastalDrive');
+const city=join(content,'Worlds/City');
+const pack=resolve(here,'../../modelica/packs/RumPakStd/Worlds/CoastalDrive');
 const citySource=await readFile(join(city,'Layout.mo'),'utf8');
 const {tileSize,tileBounds,routes,signs}=JSON.parse(await readFile(join(pack,'routes.json'),'utf8'));
 await mkdir(join(out,'tiles'),{recursive:true});
@@ -219,7 +219,7 @@ const cityScene = JSON.parse(await readFile(join(city, 'Resources/Visualization/
 await writeFile(join(out,'map.json'),JSON.stringify({layout,shore,tiles,paths,signs,signalOutputs:cityScene.signalOutputs}));
 const catalog=JSON.parse(await readFile(join(pack,'pack.json'),'utf8'));
 catalog.worlds[0].name=modelMetadata(pack).name;
-const defender = join(content, 'Entities/GroundVehicle/Defender110');
+const defender = join(content, 'Entities/Defender110');
 const defenderMetadata = modelMetadata(defender);
 const {name, visualization} = defenderMetadata;
 Object.assign(catalog.entities[0], {name, visualization});
@@ -237,5 +237,5 @@ for(const name of ['asset-pack-catalog.mjs','world-tile-streaming.mjs','fmu-sess
   await cp(join(viewer,name),join(out,name));
 }
 for(const name of ['city-interiors.mjs','city-tree-wind.mjs']) {
-  await cp(join(content,'Entities/Actors/Resources/Preview',name),join(out,name));
+  await cp(join(content,'Entities/Pedestrian/Resources/Preview',name),join(out,name));
 }

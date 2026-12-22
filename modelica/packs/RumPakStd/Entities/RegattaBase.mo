@@ -74,7 +74,7 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
     "Paid-out line measured between the seabed and fairlead with initial slack [m]";
   input Real localAir[buoyCapacity+1,2]={mooringWind for i in 1:buoyCapacity+1};
   Real lineForce[buoyCapacity+1,3],leadVelocity[buoyCapacity+1,3];
-  RumPakStd.Entities.Powerboat.BostonWhaler190.Moored launch(id=buoyCapacity+1,meshId=3,
+  RumPakStd.Entities.BostonWhaler190.Moored launch(id=buoyCapacity+1,meshId=3,
     heading=windBearing+Modelica.Constants.pi,origin=laid[buoyCapacity+1,:],water=water,current=mooringCurrent);
   CommitteeFlag flag(id=buoyCapacity+2,offset={committeeMastX,0,3.60},wind=localAir[buoyCapacity+1,:],deck=deckState);
   Rumoca.Marine.Environment.MooringLoads launchLoads(dragArea={2.1,5.2},center={-.42,0,.56},

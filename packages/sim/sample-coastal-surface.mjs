@@ -13,7 +13,7 @@ export async function openCoastalSurface(directory, builtFrom) {
   const fetch = async url => new Response(await readFile(new URL(url)));
   const index = await loadFmuIndex(new URL(indexPath, base), sha256, {fetch});
   requireBuiltFrom(index, builtFrom, 'The Coastal Drive surface runtime');
-  if (index.modelName !== 'RumPakStd_Worlds_Outdoor_CoastalDrive_Surface') throw Error('Expected the RumPakStd.Worlds.Outdoor.CoastalDrive.Surface runtime.');
+  if (index.modelName !== 'RumPakStd_Worlds_CoastalDrive_Surface') throw Error('Expected the RumPakStd.Worlds.CoastalDrive.Surface runtime.');
   const session = await openFmuSession({index, base, fetch, instanceName:'coastal-surface'});
   const input = session.bind_inputs('["east","north"]');
   const output = session.bind_outputs('["elevation","shorelineEast","meanWaterHeight","beachSlope"]');

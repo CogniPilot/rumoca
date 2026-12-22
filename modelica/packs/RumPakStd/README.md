@@ -1,5 +1,7 @@
 # Rumoca Standard Pack
 
+Browse the classes and their documentation in the [Modelica reference](https://cognipilot.github.io/rumoca/library/reference.html?class=RumPakStd).
+
 `RumPakStd` is a top-level Modelica package with authored worlds,
 entities, and shared resources. It uses the [Rumoca library](../../Rumoca/README.md)
 for reusable systems, interfaces, and mathematics. The official pack
@@ -16,9 +18,13 @@ distinct Modelica package name.
 | [Tests](Tests/) | Tests that exercise the pack |
 
 The package and its subpackages use Modelica's directory mapping. Place a
-world in `Worlds/<Category>/<World>/` and an entity in
-`Entities/<Category>/<Entity>/`. Add new classes to the enclosing
-`package.order`. Use `model.json` in each model folder for its display name.
+world in `Worlds/<World>/` and an entity in `Entities/<Entity>/`.
+Use a unique Modelica name within each package and add new classes to its
+`package.order`. Store display names and browsing tags in `model.json`.
+For a standalone system model, put the tags in a JSON file beside it with
+the same basename. Use `World` and `Entity` to describe supported scopes.
+Write class documentation with `annotation(Documentation(info=...))` so it
+appears in the same Modelica reference as the core library.
 [Modelica package directory mapping](https://specification.modelica.org/maint/3.6/packages.html#directory-hierarchy-mapping).
 
 ## Install
@@ -41,7 +47,7 @@ node modelica/packs/assemble-library.mjs /tmp/rumoca-library --builtin
 
 Pass the staged directory as the compiler's `--source-root`. The core
 assembly contains only the reusable package. `--builtin` stages
-`RumPakStd`, including [Coastal Drive](Worlds/Outdoor/CoastalDrive/README.md).
+`RumPakStd`, including [Coastal Drive](Worlds/CoastalDrive/README.md).
 Tools that open packages directly can load both `package.mo` files.
 
 To stage an additional pack, pass its `source-pack.json` path. The manifest
@@ -53,7 +59,7 @@ that differs from the current library version.
 ## Launch published assets
 
 The HTTP preview can launch a world and a compatible entity using a published
-`pack.json` address. See [Coastal Drive's build](Worlds/Outdoor/CoastalDrive/README.md)
+`pack.json` address. See [Coastal Drive's build](Worlds/CoastalDrive/README.md)
 for an example.
 
 ```text

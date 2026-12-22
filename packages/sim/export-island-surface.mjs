@@ -9,8 +9,8 @@ import {withBuiltinLibrary} from '../../modelica/packs/assemble-library.mjs';
 const [cli, msl] = process.argv.slice(2);
 if (!cli || !msl) throw new Error('Usage: node packages/sim/export-island-surface.mjs RUMOCA_CLI MSL_ROOT');
 await withBuiltinLibrary(async source => {
-  const model = 'RumPakStd.Worlds.Outdoor.Ocean.IslandSurface';
-  const child = spawn(resolve(cli), ['sim', resolve(source, 'RumPakStd/Worlds/Outdoor/Ocean/IslandSurface.mo'), '--model', model,
+  const model = 'RumPakStd.Worlds.Ocean.IslandSurface';
+  const child = spawn(resolve(cli), ['sim', resolve(source, 'RumPakStd/Worlds/Ocean/IslandSurface.mo'), '--model', model,
     '--source-root', source, '--source-root', resolve(msl), '--serve-stdio', '--t-end', '100'],
   {stdio: ['pipe', 'pipe', 'inherit']});
   const replies = createInterface({input: child.stdout})[Symbol.asyncIterator]();

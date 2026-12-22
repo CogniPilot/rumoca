@@ -92,4 +92,11 @@ rules are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`.
 
 ## Complete systems and visualization
 
-Author complete platforms in `modelica/packs/RumPakStd/Entities/<Category>/<Platform>/` and worlds in `modelica/packs/RumPakStd/Worlds/`. Keep the plant, controller and platform-specific components together. Put optional model geometry, textures and viewer adapters in `Resources/Visualization/` inside the platform directory. Only Modelica classes and constants belong in `package.order`. The assembled library uses `RumPakStd.Entities.<Category>.<Platform>` and supports resource URIs such as `modelica://RumPakStd.Entities.Sailboat.Hobie16/Resources/Visualization/hobie-hulls.glb`. Viewer modules are loaded explicitly by the application. Put tests that need an authored world or entity in `modelica/packs/RumPakStd/Tests/`. [Content assembly](https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/README.md#assemble-modelica-sources)
+Author complete platforms in `modelica/packs/RumPakStd/Entities/<Platform>/` and worlds in `modelica/packs/RumPakStd/Worlds/`. Keep the plant, controller and platform-specific components together. Put optional model geometry, textures and viewer adapters in `Resources/Visualization/` inside the platform directory. Only Modelica classes and constants belong in `package.order`. The assembled library uses `RumPakStd.Entities.<Platform>` and supports resource URIs such as `modelica://RumPakStd.Entities.Hobie16/Resources/Visualization/hobie-hulls.glb`. Viewer modules are loaded explicitly by the application. Put tests that need an authored world or entity in `modelica/packs/RumPakStd/Tests/`. [Content assembly](https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/README.md#assemble-modelica-sources)
+
+Write descriptions and component comments in Modelica, and use
+`annotation(Documentation(info=...))` for examples, assumptions, and links
+to related classes. The [Modelica reference](https://cognipilot.github.io/rumoca/library/reference.html)
+reads those annotations from the selected Git revision with the Rumoca Wasm
+parser. Pages publishes compact source inventories from Git trees for `main`
+and release tags that contain the library.

@@ -1,6 +1,6 @@
 within RumPakStd.Tests;
 package BodyContactTests "Contact between a Defender and other vehicles' body rows"
-  import Defender = RumPakStd.Entities.GroundVehicle.Defender110;
+  import Defender = RumPakStd.Entities.Defender110;
   constant Real pi = Modelica.Constants.pi;
   constant Real halfLength(unit="m") = 4.758/2 "The Defender's body half length";
   constant Real halfWidth(unit="m") = 1.996/2 "The Defender's body half width";
@@ -135,10 +135,10 @@ package BodyContactTests "Contact between a Defender and other vehicles' body ro
 
   model WallAndBody "A vehicle pressed toward a wall by another vehicle stays out of the wall"
     extends Rumoca.Simulation.Robotics.Scenario(
-      redeclare model Environment = RumPakStd.Worlds.Outdoor.City.World,
+      redeclare model Environment = RumPakStd.Worlds.City.World,
       redeclare model PlatformType = Defender.System(drive=1, initialState=cat(1, {20, 6}, zeros(19)), final nBodies=1,
         bodies={{20, Layout.frontageOffset - 3*halfLength + 0.5, 0, halfLength, halfWidth, 1, pi/2, 9}}));
-    import Layout = RumPakStd.Worlds.Outdoor.City.Layout;
+    import Layout = RumPakStd.Worlds.City.Layout;
     Real nose(unit="m") = system.plant.chassisENU[2] + halfLength "Front of the body, heading north";
   equation
     // As CityWall, starting 6 m north, with a vehicle fixed behind it whose nose is 0.5 m inside its tail once it

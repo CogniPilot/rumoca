@@ -6,6 +6,8 @@
 .reference{max-width:74rem;min-width:0}
 .reference-search{display:grid;gap:.4rem;max-width:36rem;margin-bottom:1rem}
 .reference-search label{font-weight:600}
+#doc-version{width:fit-content;min-width:10rem}
+#doc-packages{display:flex;flex-wrap:wrap;margin-bottom:1rem}
 #class-matches{margin:0;padding:.6rem 1.8rem;max-height:20rem;overflow:auto;background:white;border:1px solid #cbd6da;border-radius:.35rem;overflow-wrap:anywhere}
 #class-path ol{display:flex;flex-wrap:wrap;gap:.45rem;list-style:none;margin:0 0 .75rem;padding:0;font-size:.9rem}
 #class-path li+li:before{content:"/";margin-right:.45rem;color:#657e88}

@@ -1,13 +1,13 @@
 within RumPakStd.Tests;
 model ActorAssetTests "Compare the MHR rest pose in NPZ with the dressed GLB and check its skin weights"
-  parameter String resources=Modelica.Utilities.Files.loadResource("modelica://RumPakStd/Entities/Actors/Resources");
+  parameter String resources=Modelica.Utilities.Files.loadResource("modelica://RumPakStd/Entities/Pedestrian/Resources");
   impure function check
     input String resources;
     output Integer count;
   protected
     String path=resources+"/Visualization/Momentum/Person.glb";
     Rumoca.Parsing.GLB.Document doc=Rumoca.Parsing.GLB.metadata(path);
-    Real rest[:,3]=RumPakStd.Entities.Actors.Momentum.restPositions(resources+"/Momentum/body.npz");
+    Real rest[:,3]=RumPakStd.Entities.Pedestrian.Momentum.restPositions(resources+"/Momentum/body.npz");
     Real points[:,:]=Rumoca.Parsing.GLB.readFileAccessor(path,doc,Rumoca.Parsing.GLB.attribute(doc,1,1,"POSITION"));
     Real weights[:,:]=Rumoca.Parsing.GLB.readFileAccessor(path,doc,Rumoca.Parsing.GLB.attribute(doc,1,1,"WEIGHTS_0"));
   algorithm

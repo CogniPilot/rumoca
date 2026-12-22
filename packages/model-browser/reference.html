@@ -11,6 +11,7 @@
   <aside>
     <a class="brand" href="../"><img src="rumoca.svg" alt="">Rumoca</a>
     <nav aria-label="Library">
+      <a href="./#entities">Entities</a>
       <a href="./#systems">Systems</a>
       <a href="./#worlds">Worlds</a>
       <a href="reference.html" aria-current="page">Modelica reference</a>
@@ -19,10 +20,13 @@
   </aside>
   <main class="reference">
     <form class="reference-search" role="search">
+      <label for="doc-version">Version</label>
+      <select id="doc-version" disabled></select>
       <label for="class-search">Search Modelica classes</label>
       <input id="class-search" type="search" spellcheck="false" autocomplete="off">
       <ul id="class-matches" hidden></ul>
     </form>
+    <nav id="doc-packages" aria-label="Modelica packages"></nav>
     <nav id="class-path" aria-label="Class path"></nav>
     <header>
       <span id="class-kind"></span>

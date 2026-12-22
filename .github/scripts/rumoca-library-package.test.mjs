@@ -24,8 +24,8 @@ test('the core and Standard Pack release zips each install independently', () =>
     assert.ok(readFileSync(join(core, 'Rumoca/FFT/package.mo')).length > 0);
     const standard = join(bundle, 'RumPakStd');
     const source = join(repo, 'modelica/packs/RumPakStd');
-    for (const name of ['Worlds/Utility/Empty/World.mo', 'Worlds/Outdoor/CoastalDrive/Drive.mo',
-      'Entities/GroundVehicle/Defender110/Drive.mo', 'Resources/Audio/index.json',
+    for (const name of ['Worlds/Empty/World.mo', 'Worlds/CoastalDrive/Drive.mo',
+      'Entities/Defender110/Drive.mo', 'Resources/Audio/index.json',
       'Resources/Wrecks/yatush/dive.glb', 'Tests/CityWall.mo']) {
       assert.deepEqual(readFileSync(join(standard, name)), readFileSync(join(source, name)));
     }

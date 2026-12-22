@@ -1,10 +1,10 @@
 within RumPakStd.Tests;
 model CityCurbTurn "Reversing and turning across a City curb: the terrain under each wheel is read where the step starts"
   extends Rumoca.Simulation.Robotics.Scenario(
-    redeclare model Environment = RumPakStd.Worlds.Outdoor.City.World,
-    redeclare model PlatformType = RumPakStd.Entities.GroundVehicle.Defender110.System(drive=drive,brake=brake,
+    redeclare model Environment = RumPakStd.Worlds.City.World,
+    redeclare model PlatformType = RumPakStd.Entities.Defender110.System(drive=drive,brake=brake,
       steering=steering,boost=boost,reverseRequest=reverseRequest));
-  import Layout = RumPakStd.Worlds.Outdoor.City.Layout;
+  import Layout = RumPakStd.Worlds.City.Layout;
   // The drive of the /sim City runtime check: out of the junction, a turn, a boosted
   // counter-turn, a stop, then reversing while turning, which carries a wheel over a curb.
   Real drive = if time < 3 then .8 elseif time < 5 then .5 elseif time < 6.5 then 1 elseif time < 9.5 then 0 else .5;

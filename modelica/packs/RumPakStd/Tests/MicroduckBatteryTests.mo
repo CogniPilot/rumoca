@@ -1,6 +1,6 @@
 within RumPakStd.Tests;
 model MicroduckBatteryTests "MicroDuck two-cell pack under a constant load against its closed-form response"
-  import C = RumPakStd.Entities.Humanoid.Microduck.Components;
+  import C = RumPakStd.Entities.Microduck.Components;
   constant Real current = 2 "Constant load [A]";
   constant Real tolerance = 1e-6;
   C.Battery2S battery(iLoad = current);
