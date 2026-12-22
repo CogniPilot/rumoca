@@ -1,5 +1,5 @@
 // Stage the library example with its compiled City pedestrian runtime.
-import {cp, mkdir} from 'node:fs/promises';
+import {cp, mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -12,7 +12,7 @@ const viewer=join(root,'packages/sim/viewer');
 const out=resolve(destination);
 await mkdir(out,{recursive:true});
 await cp(actors+'/Preview',out,{recursive:true});
-for (const person of ['PersonMale.glb','PersonFemale.glb']) {
+for (const person of ['PersonMale.glb','PersonFemale.glb','PersonMaleCrewneck.glb','PersonFemaleCrewneck.glb']) {
   await cp(join(actors,'Visualization',person), join(out,person));
 }
 await cp(join(library,'Worlds/City/Resources/Visualization/City.glb'),join(out,'City.glb'));
@@ -20,4 +20,11 @@ for(const name of ['rendered.mjs','frames.mjs','fmu-session.mjs','vendor/three.m
   'vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
   await cp(join(viewer,name),join(out,name));
 }
+const appearance = await readFile(join(actors,'../Appearance.mo'),'utf8');
+const fields = [...appearance.matchAll(/Integer\s+(\w+)[^;]*?annotation\(choices\(([^;]+?)\)\);/g)];
+const choices = Object.fromEntries(fields.map(([,field,options]) => [field,
+  [...options.matchAll(/choice\s*=\s*(\d+)\s+"([^"]+)"/g)].map(([,value,label])=>[Number(value),label])
+]));
+if (!fields.length) throw Error('No choices found on Actors.Appearance');
+await writeFile(join(out,'actor-choices.json'),JSON.stringify(choices));
 await cp(runtime,join(out,'pedestrian'),{recursive:true});

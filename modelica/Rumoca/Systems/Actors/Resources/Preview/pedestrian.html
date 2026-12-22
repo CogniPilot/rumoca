@@ -1,4 +1,25 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel='icon' href='data:,'><title>City pedestrian · Rumoca</title>
-<style>body{margin:0;background:#bdd4df;color:white;font:16px system-ui}canvas{display:block}aside{position:fixed;left:1rem;bottom:1rem;border-radius:.45rem;background:#10252deb;padding:.7em 1em}</style>
-<aside id="help">Loading the City pedestrian…</aside>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>City pedestrian · Rumoca</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#bdd4df;color:#e9f1ef;font:15px system-ui}canvas{display:block;touch-action:none}
+aside,dialog{background:#102930f5;color:inherit;border:1px solid #628080;border-left:3px solid #ffb65a;border-radius:5px;padding:14px}
+aside{position:fixed;bottom:1rem;left:1rem;max-width:calc(100vw - 2rem)}nav,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#help{margin:.5em 0 0;font-size:.85em}dialog{width:min(26rem,95vw);color:#e9f1ef}dialog::backdrop{background:#11252d77}h2{font:600 1.4rem Georgia;margin:0 0 1rem}
+label{display:grid;gap:4px}fieldset{border:0;padding:0;margin:.8rem 0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+select,button,input{font:inherit;background:#173d45;color:inherit;border:1px solid #75989a;border-radius:4px;padding:.4em .65em}button{cursor:pointer}button:disabled{opacity:.5}
+output{display:block;overflow-wrap:anywhere;font:13px monospace;margin:.6rem 0 1rem}button[type=submit]{background:#34605a}footer{justify-content:flex-end}
+</style>
+<aside>
+<nav aria-label="Actor controls"><select id="people" aria-label="Controlled actor"></select>
+<button id="new-person" disabled>Spawn actor…</button><button id="camera" disabled>First person (V)</button></nav>
+<p id="help" role="status">Loading the City pedestrian…</p></aside>
+<dialog id="actor-editor" aria-labelledby="editor-title"><form>
+<h2 id="editor-title">Spawn an actor</h2>
+<nav><label>Variation seed<input name="seed" type="number" min="0" max="65535" required value="1"></label><button type="button" id="vary">Random seed</button></nav>
+<fieldset aria-label="Appearance"></fieldset>
+<label>Modelica declaration<output></output></label><p role="alert"></p>
+<footer><button type="button" id="cancel">Cancel</button><button type="submit">Spawn actor</button></footer>
+</form></dialog>
 <script type="module" src="./pedestrian.mjs"></script></html>
