@@ -422,3 +422,164 @@ fn checked_assertion_program_refuses_undefined_sources_and_malformed_ranges() {
     ));
     assert!(super::super::CheckedAssertionProgram::new(&malformed).is_none());
 }
+
+/// The assertion predicate outputs of owner `owner` in `many_assertion_model`:
+/// an odd owner returns a result first and asserts on output 1; an even owner
+/// asserts on both of its outputs.
+fn predicate_outputs(owner: u64) -> &'static [usize] {
+    if owner % 2 == 1 { &[1] } else { &[0, 1] }
+}
+
+/// `owners` assertion owners, one observation of each in one program, and
+/// `per_owner` authored assertions of each owner's predicate outputs,
+/// interleaved with text-only actions, as many assertion-bearing calls and
+/// actions as a medium model.
+fn many_assertion_model(owners: u64, per_owner: usize) -> SolveModel {
+    let profile =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+    let mut builder = SolvePureCallTable::builder(profile);
+    for owner in 1..=owners {
+        let predicates = predicate_outputs(owner);
+        let outputs = (0..2)
+            .map(|output| {
+                if predicates.contains(&output) {
+                    SolvePureCallOutput::assertion_predicate()
+                } else {
+                    SolvePureCallOutput::result(crate::SolveValueType::scalar(
+                        crate::SolveScalarType::Boolean,
+                    ))
+                }
+            })
+            .collect();
+        builder
+            .add_owner(
+                SolvePureCallIdentity::issued(NonZeroU64::new(owner).unwrap()),
+                vec![],
+                outputs,
+                span(),
+                |body, _, outputs| {
+                    let condition = body.constant(SolveValue::boolean(false), span())?;
+                    for &output in predicates {
+                        let assertion = body.assertion_output(output, span())?;
+                        body.check_assertion(assertion, condition, &[], span(), |_, _, _| Ok(()))?;
+                    }
+                    for &output in outputs {
+                        body.store(output, condition, span())?;
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+    let table = builder.finish();
+    let sites = table
+        .owners()
+        .iter()
+        .map(|owner| owner.call_site())
+        .collect::<Vec<_>>();
+    let mut program = sites
+        .iter()
+        .map(|site| LinearOp::PureCallObservation {
+            dst_start: 0,
+            input_starts: vec![].into(),
+            site: super::super::SolveAssertionObservationSite::new(site.clone()).unwrap(),
+        })
+        .collect::<Vec<_>>();
+    program.push(LinearOp::StoreOutput { src: 0 });
+    let action = |text: &str, projection| SolveEventAction {
+        kind: SolveEventActionKind::Assert,
+        message: SolveEventMessage {
+            parts: vec![SolveEventMessagePart::Text(text.into())],
+        },
+        span: span(),
+        origin: "authored assertion".into(),
+        clock_owner: None,
+        assertion_projection: projection,
+    };
+    let mut actions = Vec::new();
+    for round in 0..per_owner {
+        for (site, owner) in sites.iter().zip(1..) {
+            for &output in predicate_outputs(owner) {
+                actions.push(action(
+                    "assertion",
+                    SolveAssertionActionProjection::new(site.clone(), output),
+                ));
+            }
+        }
+        actions.push(action(&format!("text {round}"), None));
+    }
+    let mut model = SolveModel {
+        pure_calls: table,
+        ..SolveModel::default()
+    };
+    model.problem.events.action_conditions =
+        ScalarProgramBlock::with_program_spans(vec![program], vec![span()]).unwrap();
+    model.problem.events.actions = actions;
+    model
+}
+
+/// Each projection an invocation reads, as (action, predicate output).
+fn read_actions(invocation: &super::super::CheckedAssertionInvocation<'_>) -> Vec<(usize, usize)> {
+    invocation
+        .projections()
+        .iter()
+        .map(|projection| (projection.action_index(), projection.predicate_output()))
+        .collect()
+}
+
+#[test]
+fn an_indexed_invocation_reads_exactly_the_actions_a_scan_reads() {
+    let model = many_assertion_model(7, 40);
+    let program = &model.problem.events.action_conditions.programs()[0];
+    let actions = &model.problem.events.actions;
+    let index = super::super::AssertionActionIndex::new(actions);
+    let checked = super::super::CheckedAssertionProgram::new(program).unwrap();
+    let mut read = 0;
+    for operation in 0..=program.len() {
+        let scanned = checked.invocation(&model.pure_calls, operation, actions);
+        let indexed = checked.indexed_invocation(&model.pure_calls, operation, &index);
+        assert_eq!(
+            scanned.is_some(),
+            indexed.is_some(),
+            "operation {operation}"
+        );
+        let (Some(scanned), Some(indexed)) = (scanned, indexed) else {
+            continue;
+        };
+        assert!(std::ptr::eq(indexed.actions(), actions.as_slice()));
+        assert!(std::ptr::eq(scanned.owner(), indexed.owner()));
+        assert_eq!(read_actions(&scanned), read_actions(&indexed));
+        read += read_actions(&indexed).len();
+    }
+    // Every assertion action is read once, by its own owner's observation:
+    // four owners assert on output 1 only, three on outputs 0 and 1.
+    assert_eq!(read, (4 + 3 * 2) * 40);
+
+    // A candidate is still checked in full: one action of the wrong kind
+    // refuses its owner's invocation on both paths.
+    let first_owner = model.pure_calls.owners()[0].call_site().owner();
+    let (second_of_first_owner, _) = actions
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| {
+            action
+                .assertion_projection
+                .as_ref()
+                .is_some_and(|recipe| recipe.site().owner() == first_owner)
+        })
+        .nth(1)
+        .unwrap();
+    let mut wrong = actions.clone();
+    wrong[second_of_first_owner].kind = SolveEventActionKind::Warning;
+    let wrong_index = super::super::AssertionActionIndex::new(&wrong);
+    for operation in 0..7 {
+        let scanned = checked.invocation(&model.pure_calls, operation, &wrong);
+        let indexed = checked.indexed_invocation(&model.pure_calls, operation, &wrong_index);
+        assert_eq!(
+            scanned.is_some(),
+            indexed.is_some(),
+            "operation {operation}"
+        );
+        assert_eq!(scanned.is_none(), operation == 0, "operation {operation}");
+    }
+}

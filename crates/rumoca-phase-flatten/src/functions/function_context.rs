@@ -22,18 +22,10 @@ pub(super) fn collect_function_context<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     class_def: &'tree ast::ClassDef,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
 ) -> FunctionClassContext {
     let mut visited = HashSet::new();
     let mut context = FunctionClassContext::default();
-    collect_function_context_recursive(
-        tree,
-        class_index,
-        class_def,
-        &mut visited,
-        &mut context,
-        member_cache,
-    );
+    collect_function_context_recursive(tree, class_index, class_def, &mut visited, &mut context);
     context
 }
 
@@ -43,7 +35,6 @@ fn collect_function_context_recursive<'tree>(
     class_def: &'tree ast::ClassDef,
     visited: &mut HashSet<usize>,
     context: &mut FunctionClassContext,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
 ) {
     let class_key = class_def as *const ast::ClassDef as usize;
     if !visited.insert(class_key) {
@@ -59,40 +50,28 @@ fn collect_function_context_recursive<'tree>(
                 class_index.get_by_qualified_name(&qualified)
             });
         if let Some(base_class) = base_class {
-            collect_function_context_recursive(
-                tree,
-                class_index,
-                base_class,
-                visited,
-                context,
-                member_cache,
-            );
+            collect_function_context_recursive(tree, class_index, base_class, visited, context);
         }
     }
 
     if let Some(class_def_id) = class_def.def_id {
         collect_lexical_ancestor_imports(class_index, class_def_id, &mut context.imports);
-        qualify::collect_lexical_package_aliases_for_def_id_with_member_cache(
+        qualify::extend_imports_if_absent(
+            &mut context.imports,
+            &class_index.lexical_package_aliases(class_def_id),
+        );
+        qualify::collect_lexical_class_aliases_for_def_id(
             tree,
             class_index,
             class_def_id,
             &mut context.imports,
-            Some(member_cache),
         );
-        qualify::collect_lexical_class_aliases_for_def_id_with_member_cache(
-            tree,
-            class_index,
-            class_def_id,
-            &mut context.imports,
-            Some(member_cache),
-        );
-        qualify::collect_lexical_constant_aliases_for_def_id_with_packages_and_member_cache(
+        qualify::collect_lexical_constant_aliases_for_def_id_with_packages(
             tree,
             class_index,
             class_def_id,
             &[],
             &mut context.imports,
-            Some(member_cache),
         );
         respell_class_aliases_visible_from(tree, class_index, class_def, &mut context.imports);
     }
@@ -218,45 +197,26 @@ pub(super) fn function_initial_import_map<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     class_def: &ast::ClassDef,
     qualified_name: &str,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
 ) -> qualify::ImportMap {
     let mut import_map = qualify::ImportMap::default();
     if let Some(class_def_id) = class_def.def_id {
-        qualify::collect_lexical_package_aliases_for_def_id_with_member_cache(
-            tree,
-            class_index,
-            class_def_id,
+        qualify::extend_imports_if_absent(
             &mut import_map,
-            Some(member_cache),
+            &class_index.lexical_package_aliases(class_def_id),
         );
-        qualify::collect_lexical_class_aliases_for_def_id_with_member_cache(
+        qualify::collect_lexical_class_aliases_for_def_id(
             tree,
             class_index,
             class_def_id,
             &mut import_map,
-            Some(member_cache),
         );
         collect_lexical_constant_aliases(tree, class_index, class_def_id, &mut import_map, false);
         collect_lexical_ancestor_imports(class_index, class_def_id, &mut import_map);
     } else {
-        qualify::collect_lexical_package_aliases(
-            tree,
-            class_index,
-            qualified_name,
-            &mut import_map,
-        );
+        qualify::collect_lexical_package_aliases(class_index, qualified_name, &mut import_map);
         qualify::collect_lexical_class_aliases(tree, class_index, qualified_name, &mut import_map);
     }
     import_map
-}
-
-pub(super) fn extend_imports_if_absent(
-    imports: &mut qualify::ImportMap,
-    aliases: qualify::ImportMap,
-) {
-    for (name, target) in aliases {
-        imports.entry(name).or_insert(target);
-    }
 }
 
 pub(super) fn collect_lexical_constant_aliases<'tree>(

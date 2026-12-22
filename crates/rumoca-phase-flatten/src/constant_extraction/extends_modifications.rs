@@ -856,12 +856,7 @@ fn extract_extends_modification_value(
         let target_name = target.to_string();
         let full_name = make_prefixed_name(prefix, &target_name);
         let mut imports = crate::qualify::ImportMap::default();
-        crate::qualify::collect_lexical_package_aliases(
-            tree,
-            class_index,
-            resolve_context,
-            &mut imports,
-        );
+        crate::qualify::collect_lexical_package_aliases(class_index, resolve_context, &mut imports);
         let qualified_value = crate::qualify::qualify_expression_with_imports(
             value,
             &ast::QualifiedName::new(),

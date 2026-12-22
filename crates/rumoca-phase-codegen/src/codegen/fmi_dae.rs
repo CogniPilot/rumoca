@@ -21,19 +21,15 @@ use rumoca_ir_solve::fmi::{
 use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 
-/// The template value `dae_mode`, and every program block it renders (whose
-/// operations decide, for one, which runtime helpers the C source defines).
-pub(super) fn value(
-    component: &FmiCCodegenView,
-) -> Result<(Value, Vec<Arc<ScalarProgramBlock>>), CodegenError> {
+/// The template value `dae_mode`.
+pub(super) fn value(component: &FmiCCodegenView) -> Result<Value, CodegenError> {
     let mode = match component.dae_mode() {
         Ok(mode) => mode,
         Err(error) => {
             let value = minijinja::context! { available => false, reason => error.reason() };
-            return Ok((value, Vec::new()));
+            return Ok(value);
         }
     };
-    let mut blocks = Vec::new();
     // Value references follow FmiCCodegenView::dae_value_reference_base: the
     // owners in order, then the switch.
     let base = component.dae_value_reference_base().ok_or_else(|| {
@@ -68,20 +64,19 @@ pub(super) fn value(
         initial_equations => initial_equations,
         residual_scalars => mode.residual_scalar_count(),
         scalars => mode.scalar_count(),
-        programs => plan(mode.programs().clone(), &mut blocks)?,
+        programs => plan(mode.programs().clone())?,
         switch => base + u32::try_from(owners.len()).expect("FMI value references fit in u32"),
         parameter_attributes => parameter_attributes(
             component,
             mode,
             base + u32::try_from(owners.len()).expect("FMI value references fit in u32") + 1,
-            &mut blocks,
         )?,
         algebraic_variables => mode.algebraic_variables(),
         initial_algebraic_variables => mode.initial_algebraic_variables(),
         derivative_dependencies => derivative_dependencies,
-        tangents => tangents(component, mode, derivative_rhs.ok(), &mut blocks)?,
+        tangents => tangents(component, mode, derivative_rhs.ok())?,
     };
-    Ok((value, blocks))
+    Ok(value)
 }
 
 /// The attribute variables of com.yacoda.fmi-ls-param-attr. A parameter
@@ -93,7 +88,6 @@ fn parameter_attributes(
     component: &FmiCCodegenView,
     mode: &FmiDaeMode,
     first_value_reference: u32,
-    blocks: &mut Vec<Arc<ScalarProgramBlock>>,
 ) -> Result<Value, CodegenError> {
     let attributes = mode.parameter_attributes();
     let variables = component.variables();
@@ -124,19 +118,15 @@ fn parameter_attributes(
             .push(minijinja::context! { element => element, value_reference => vr });
     }
     Ok(minijinja::context! {
-        programs => plan(attributes.programs().clone(), blocks)?,
+        programs => plan(attributes.programs().clone())?,
         scalars => attributes.programs().output_count(),
         variables => added,
         annotations => annotations,
     })
 }
 
-fn plan(
-    block: ScalarProgramBlock,
-    blocks: &mut Vec<Arc<ScalarProgramBlock>>,
-) -> Result<Value, CodegenError> {
+fn plan(block: ScalarProgramBlock) -> Result<Value, CodegenError> {
     let block = Arc::new(block);
-    blocks.push(Arc::clone(&block));
     Ok(Value::from_object(ScalarProgramPlan::new(
         block,
         RegisterNumbering::CKernel,
@@ -171,7 +161,6 @@ fn tangents(
     component: &FmiCCodegenView,
     mode: &FmiDaeMode,
     derivative_rhs: Option<ScalarProgramBlock>,
-    blocks: &mut Vec<Arc<ScalarProgramBlock>>,
 ) -> Result<Value, CodegenError> {
     let layout = &component.problem().layout;
     let (y_len, p_len) = (layout.y_scalars(), layout.p_scalars());
@@ -188,7 +177,7 @@ fn tangents(
         available => true,
         y_len => y_len,
         p_len => p_len,
-        rhs => plan(rhs, blocks)?,
-        residuals => plan(residuals, blocks)?,
+        rhs => plan(rhs)?,
+        residuals => plan(residuals)?,
     })
 }

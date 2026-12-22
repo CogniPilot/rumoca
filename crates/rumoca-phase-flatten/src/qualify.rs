@@ -9,7 +9,7 @@ use rumoca_ir_ast as ast;
 use rumoca_ir_ast::{ComponentRefPart, ComponentReference, Expression, ForIndex, QualifiedName};
 #[cfg(test)]
 use rumoca_ir_ast::{Subscript, TerminalType};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -18,13 +18,6 @@ use std::sync::Arc;
 /// Built from `ClassDef.imports` during instantiation. For example,
 /// `import Modelica.Constants.pi;` produces `("pi", "Modelica.Constants.pi")`.
 pub type ImportMap = FxHashMap<String, String>;
-
-type MemberDefIdMap<'tree> = Arc<FxHashMap<&'tree str, rumoca_core::DefId>>;
-
-#[derive(Default)]
-pub(crate) struct MemberDefIdCache<'tree> {
-    maps: FxHashMap<rumoca_core::DefId, MemberDefIdMap<'tree>>,
-}
 
 /// Add imports visible from a lexical class scope.
 ///
@@ -91,78 +84,25 @@ fn resolve_import_pairs(
     }
 }
 
-/// Add lexical package aliases visible from `class_name` into the import map.
-///
-/// Modelica class/package names are visible through lexical scope nesting.
-/// This helper materializes those package-name aliases so short package refs
-/// (for example `Common.*` inside `Modelica.Media.IdealGases.*`) can be
-/// qualified to their fully qualified names without heuristics.
+/// Add the packages the class `class_name` can name through its enclosing
+/// classes. A name `imports` already has keeps its meaning.
 pub(crate) fn collect_lexical_package_aliases(
-    tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     class_name: &str,
     imports: &mut ImportMap,
 ) {
-    let Some(source_def_id) = class_index.def_id_by_qualified_name(class_name) else {
-        return;
-    };
-    collect_lexical_package_aliases_for_def_id(tree, class_index, source_def_id, imports);
-}
-
-pub(crate) fn collect_lexical_package_aliases_for_def_id(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    source_def_id: rumoca_core::DefId,
-    imports: &mut ImportMap,
-) {
-    collect_lexical_package_aliases_for_def_id_with_member_cache(
-        tree,
-        class_index,
-        source_def_id,
-        imports,
-        None,
-    );
-}
-
-pub(crate) fn collect_lexical_package_aliases_for_def_id_with_member_cache<'tree>(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'tree>,
-    source_def_id: rumoca_core::DefId,
-    imports: &mut ImportMap,
-    mut member_cache: Option<&mut MemberDefIdCache<'tree>>,
-) {
-    let Some(source_class) = class_index.get(source_def_id) else {
-        return;
-    };
-    let lookup_scope = source_class.scope_id;
-    let mut source_member_def_ids = None;
-
-    let mut ancestor_def_ids = Vec::new();
-    let mut current = class_index.parent_def_id(source_def_id);
-    while let Some(def_id) = current {
-        ancestor_def_ids.push(def_id);
-        current = class_index.parent_def_id(def_id);
+    if let Some(class) = class_index.def_id_by_qualified_name(class_name) {
+        extend_imports_if_absent(imports, &class_index.lexical_package_aliases(class));
     }
+}
 
-    for ancestor_def_id in ancestor_def_ids.into_iter().rev() {
-        if !class_has_child_package(class_index, ancestor_def_id) {
-            continue;
+/// Add `aliases` to `imports`, where a name `imports` already has keeps its
+/// meaning.
+pub(crate) fn extend_imports_if_absent(imports: &mut ImportMap, aliases: &ImportMap) {
+    for (name, target) in aliases {
+        if !imports.contains_key(name) {
+            imports.insert(name.clone(), target.clone());
         }
-        let source_member_def_ids = source_member_def_ids.get_or_insert_with(|| {
-            collect_class_or_base_member_def_ids(
-                class_index,
-                source_class,
-                member_cache.as_deref_mut(),
-            )
-        });
-        collect_class_child_package_aliases(
-            tree,
-            class_index,
-            lookup_scope,
-            source_member_def_ids,
-            ancestor_def_id,
-            imports,
-        );
     }
 }
 
@@ -190,22 +130,6 @@ pub(crate) fn collect_lexical_class_aliases_for_def_id(
     source_def_id: rumoca_core::DefId,
     imports: &mut ImportMap,
 ) {
-    collect_lexical_class_aliases_for_def_id_with_member_cache(
-        tree,
-        class_index,
-        source_def_id,
-        imports,
-        None,
-    );
-}
-
-pub(crate) fn collect_lexical_class_aliases_for_def_id_with_member_cache<'tree>(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'tree>,
-    source_def_id: rumoca_core::DefId,
-    imports: &mut ImportMap,
-    member_cache: Option<&mut MemberDefIdCache<'tree>>,
-) {
     let Some(source_class) = class_index.get(source_def_id) else {
         return;
     };
@@ -213,8 +137,7 @@ pub(crate) fn collect_lexical_class_aliases_for_def_id_with_member_cache<'tree>(
     let Some(original_lookup_scope) = lookup_scope else {
         return;
     };
-    let source_member_def_ids =
-        collect_class_or_base_member_def_ids(class_index, source_class, member_cache);
+    let source_member_def_ids = class_index.member_def_ids(source_def_id);
     let mut scope_id = original_lookup_scope;
 
     while let Some(scope) = tree.scope_tree.get(scope_id) {
@@ -289,30 +212,11 @@ pub(crate) fn collect_lexical_constant_aliases_for_def_id_with_packages(
     active_packages: &[String],
     imports: &mut ImportMap,
 ) {
-    collect_lexical_constant_aliases_for_def_id_with_packages_and_member_cache(
-        tree,
-        class_index,
-        source_def_id,
-        active_packages,
-        imports,
-        None,
-    );
-}
-
-pub(crate) fn collect_lexical_constant_aliases_for_def_id_with_packages_and_member_cache<'tree>(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'tree>,
-    source_def_id: rumoca_core::DefId,
-    active_packages: &[String],
-    imports: &mut ImportMap,
-    member_cache: Option<&mut MemberDefIdCache<'tree>>,
-) {
-    let Some(source_class) = class_index.get(source_def_id) else {
+    if class_index.get(source_def_id).is_none() {
         return;
-    };
+    }
 
-    let source_member_def_ids =
-        collect_class_or_base_member_def_ids(class_index, source_class, member_cache);
+    let source_member_def_ids = class_index.member_def_ids(source_def_id);
     let mut ancestor_def_ids = Vec::new();
     let mut current = class_index.parent_def_id(source_def_id);
     while let Some(def_id) = current {
@@ -367,155 +271,14 @@ fn lexical_constant_target_scope<'a>(
     canonical_scope
 }
 
-fn collect_class_child_package_aliases(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    lookup_scope: Option<rumoca_core::ScopeId>,
-    source_member_def_ids: &FxHashMap<&str, rumoca_core::DefId>,
-    ancestor_def_id: rumoca_core::DefId,
-    imports: &mut ImportMap,
-) {
-    let Some(ancestor_class) = class_index.get(ancestor_def_id) else {
-        return;
-    };
-    for (child_name, child_class) in &ancestor_class.classes {
-        if !matches!(child_class.class_type, rumoca_core::ClassType::Package) {
-            continue;
-        }
-        let Some(def_id) = child_class.def_id else {
-            continue;
-        };
-        let qualified_name = class_index
-            .qualified_name(def_id)
-            .expect("class index package child must have a canonical qualified name");
-        insert_visible_lexical_package_alias(
-            tree,
-            lookup_scope,
-            source_member_def_ids,
-            child_name,
-            def_id,
-            qualified_name,
-            imports,
-        );
-    }
-}
-
-fn class_has_child_package(
-    class_index: &ast::ClassDefIndex<'_>,
-    ancestor_def_id: rumoca_core::DefId,
-) -> bool {
-    class_index.get(ancestor_def_id).is_some_and(|class_def| {
-        class_def
-            .classes
-            .values()
-            .any(|child| matches!(child.class_type, rumoca_core::ClassType::Package))
-    })
-}
-
-fn insert_visible_lexical_package_alias(
-    tree: &ast::ClassTree,
-    lookup_scope: Option<rumoca_core::ScopeId>,
-    source_member_def_ids: &FxHashMap<&str, rumoca_core::DefId>,
-    alias: &str,
-    def_id: rumoca_core::DefId,
-    qualified_name: &str,
-    imports: &mut ImportMap,
-) {
-    if imports.contains_key(alias) {
-        return;
-    }
-    if member_map_declares_different_def_id(source_member_def_ids, alias, def_id) {
-        return;
-    }
-    if let Some(scope_id) = lookup_scope
-        && let Some(visible_def_id) = tree
-            .scope_tree
-            .lookup(scope_id, &rumoca_core::ComponentPath::from_flat_path(alias))
-        && visible_def_id != def_id
-    {
-        return;
-    }
-    imports.insert(alias.to_string(), qualified_name.to_string());
-}
-
 fn member_map_declares_different_def_id(
-    source_member_def_ids: &FxHashMap<&str, rumoca_core::DefId>,
+    source_member_def_ids: &ast::MemberDefIds,
     alias: &str,
     lexical_def_id: rumoca_core::DefId,
 ) -> bool {
     source_member_def_ids
         .get(alias)
         .is_some_and(|member_def_id| *member_def_id != lexical_def_id)
-}
-
-fn collect_class_or_base_member_def_ids<'tree>(
-    class_index: &ast::ClassDefIndex<'tree>,
-    class_def: &'tree ast::ClassDef,
-    member_cache: Option<&mut MemberDefIdCache<'tree>>,
-) -> MemberDefIdMap<'tree> {
-    if let Some(cache) = member_cache {
-        return collect_class_or_base_member_def_ids_cached(class_index, class_def, cache);
-    }
-    let mut members = FxHashMap::default();
-    let mut visited = FxHashSet::default();
-    collect_class_or_base_member_def_ids_recursive(
-        class_index,
-        class_def,
-        &mut visited,
-        &mut members,
-    );
-    Arc::new(members)
-}
-
-fn collect_class_or_base_member_def_ids_cached<'tree>(
-    class_index: &ast::ClassDefIndex<'tree>,
-    class_def: &'tree ast::ClassDef,
-    member_cache: &mut MemberDefIdCache<'tree>,
-) -> MemberDefIdMap<'tree> {
-    let Some(def_id) = class_def.def_id else {
-        return collect_class_or_base_member_def_ids(class_index, class_def, None);
-    };
-    if let Some(cached) = member_cache.maps.get(&def_id) {
-        return Arc::clone(cached);
-    }
-    let members = collect_class_or_base_member_def_ids(class_index, class_def, None);
-    member_cache.maps.insert(def_id, Arc::clone(&members));
-    members
-}
-
-fn collect_class_or_base_member_def_ids_recursive<'tree>(
-    class_index: &ast::ClassDefIndex<'tree>,
-    class_def: &'tree ast::ClassDef,
-    visited: &mut FxHashSet<rumoca_core::DefId>,
-    members: &mut FxHashMap<&'tree str, rumoca_core::DefId>,
-) {
-    members.reserve(class_def.components.len() + class_def.classes.len());
-    for (name, component) in &class_def.components {
-        if let Some(def_id) = component
-            .def_id
-            .or(component.type_def_id)
-            .or(component.type_name.def_id)
-        {
-            members.entry(name.as_str()).or_insert(def_id);
-        }
-    }
-    for (name, class_def) in &class_def.classes {
-        if let Some(def_id) = class_def.def_id {
-            members.entry(name.as_str()).or_insert(def_id);
-        }
-    }
-    for ext in &class_def.extends {
-        let Some(base_def_id) = ext.base_def_id.or(ext.base_name.def_id) else {
-            continue;
-        };
-        if !visited.insert(base_def_id) {
-            continue;
-        }
-        let Some(base_class) = class_index.get(base_def_id) else {
-            continue;
-        };
-        collect_class_or_base_member_def_ids_recursive(class_index, base_class, visited, members);
-    }
 }
 
 /// Options for component reference qualification.

@@ -60,7 +60,6 @@ pub(crate) fn set_class_instance_imports_for_scope(
     collect_imports_for_scope_id(tree, source_scope_id, &mut imports)?;
     add_package_override_aliases(class_index, override_aliases, &mut imports);
     crate::qualify::collect_lexical_package_aliases(
-        tree,
         class_index,
         &source_scope.to_flat_string(),
         &mut imports,

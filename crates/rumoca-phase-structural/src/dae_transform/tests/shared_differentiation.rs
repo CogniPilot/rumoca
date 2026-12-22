@@ -149,3 +149,46 @@ fn fixture_ones<'dae>(
         .collect::<Result<Vec<_>, _>>()?;
     expressions.at(at).builtin(dae::PureBuiltin::Ones, sizes)
 }
+
+/// Facts are reused only while the current model stays the same: replacing
+/// the model and falling back to the original both collect again.
+#[test]
+fn the_current_models_facts_are_reused_only_until_the_model_changes() {
+    let original = independent_constraint_model(false);
+    let error = structural_analysis(&original).err().unwrap();
+    let residue = unmatched_residue(&error).unwrap();
+    let round =
+        demote_direct_state_with_observer(&original, residue, &[], true, None, &mut ()).unwrap();
+    let Some(DemotionStep::Reduced { dae: reduced, .. }) = round.step else {
+        panic!("one of two independent constraints must remain singular");
+    };
+    let variables = |source: &ReductionSource<'_>| source.inspect(|view, _| view.variable_count());
+    let mut current = current_model::CurrentModel::new(None);
+    constraints::FACT_COLLECTIONS.set(0);
+    let collections = |expected: usize, why: &str| {
+        assert_eq!(constraints::FACT_COLLECTIONS.get(), expected, "{why}");
+    };
+
+    let original_variables = current.with_source(&original, variables);
+    collections(1, "the first pass collects");
+    current.with_source(&original, variables);
+    collections(1, "a second pass over the same model reuses the facts");
+
+    let reduced_variables = reduced.inspect(|view| view.variable_count());
+    current.replace(reduced);
+    assert_eq!(current.with_source(&original, variables), reduced_variables);
+    collections(2, "a replaced model collects its own facts");
+    current.with_source(&original, variables);
+    collections(2, "and reuses them while it stays current");
+
+    let taken = current.take_reduced();
+    assert!(taken.is_some() && !current.is_reduced());
+    assert_eq!(
+        current.with_source(&original, variables),
+        original_variables
+    );
+    collections(
+        3,
+        "falling back to the original never reuses the reduced model's facts",
+    );
+}

@@ -4,10 +4,15 @@ use std::sync::Arc;
 
 use super::super::builtin_profiles::is_materializable_builtin;
 use super::{
-    DifferentiationFacts, FunctionCallContext, Visit, VisitMarks, has_invariant_subscripts,
-    is_differentiable_binary, projected_element,
+    DifferentiationFacts, FactSlots, FunctionCallContext, Visit, VisitMarks, expression_is_zero_in,
+    has_invariant_subscripts, is_differentiable_binary, projected_element,
 };
 use rumoca_ir_dae as dae;
+
+mod recording;
+
+pub(in crate::dae_transform) use recording::FactRead;
+use recording::{ProofReads, RecordingFacts};
 
 /// The materialization witnesses of one immutable [`DifferentiationFacts`]
 /// snapshot, shared by every root proved against it.
@@ -23,12 +28,15 @@ use rumoca_ir_dae as dae;
 /// proving many roots over shared definition chains costs one walk of each
 /// chain rather than one walk per root. The table borrows the facts it proves
 /// against, so they cannot change while a witness is held.
+///
+/// Each witness also keeps what its proof read (see [`ProofReads`]): the fact
+/// slots it consulted and the witnesses it reused.
 pub(in crate::dae_transform) struct MaterializedAnchors<'facts> {
-    facts: &'facts DifferentiationFacts,
+    facts: RecordingFacts<'facts>,
     witnesses: rustc_hash::FxHashMap<WitnessKey, Witness>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum WitnessKey {
     Algebraic(u32),
     Derivative(u32),
@@ -37,15 +45,15 @@ enum WitnessKey {
 enum Witness {
     /// On the current proof path; reaching it again closes a cycle.
     InProgress,
-    Failed,
+    Failed(Arc<ProofReads>),
     /// The sorted, deduplicated states the value materializes from.
-    Proved(Arc<[u32]>),
+    Proved(Arc<[u32]>, Arc<ProofReads>),
 }
 
 impl<'facts> MaterializedAnchors<'facts> {
     pub(in crate::dae_transform) fn new(facts: &'facts DifferentiationFacts) -> Self {
         Self {
-            facts,
+            facts: RecordingFacts::new(facts),
             witnesses: rustc_hash::FxHashMap::default(),
         }
     }
@@ -83,6 +91,62 @@ impl<'facts> MaterializedAnchors<'facts> {
         self.state_anchors_in_context(view, expression, &FunctionCallContext::default())
     }
 
+    /// [`Self::state_anchors_in_context`], with what the root's own walk read
+    /// outside any witness and the witnesses it reached.
+    pub(in crate::dae_transform) fn state_anchors_with_reads<'dae>(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        expression: dae::ExprId<'dae>,
+        context: &FunctionCallContext<'dae>,
+    ) -> (Option<Vec<u32>>, RootReads) {
+        let mut states = Vec::new();
+        self.facts.open();
+        let materializable = can_materialize_holonomic_value_in_context(
+            view,
+            self,
+            expression,
+            &mut VisitMarks::default(),
+            context,
+            &mut states,
+        );
+        let reads = RootReads(Arc::new(self.facts.close()));
+        if !materializable {
+            return (None, reads);
+        }
+        states.sort_unstable();
+        states.dedup();
+        (Some(states), reads)
+    }
+
+    /// The witnesses, kept for a later pass over facts that differ from
+    /// these only in the slots that pass names.
+    pub(in crate::dae_transform) fn into_carried(self) -> CarriedWitnesses {
+        CarriedWitnesses(self.witnesses)
+    }
+
+    /// A table over `facts` that keeps every carried witness whose proof read
+    /// no slot `changed` names, directly or through a witness it reused.
+    /// Proved and failed witnesses are dropped alike: a new auxiliary block
+    /// masks its algebraic's definition, so a proof that read the definition
+    /// can change its anchors or fail.
+    ///
+    /// Also returns which root walks over the old table still hold: see
+    /// [`ResumedRoots::holds`].
+    pub(in crate::dae_transform) fn resume<F: Fn(FactRead) -> bool>(
+        facts: &'facts DifferentiationFacts,
+        carried: CarriedWitnesses,
+        changed: F,
+    ) -> (Self, ResumedRoots<F>) {
+        let mut witnesses = carried.0;
+        let tainted = tainted_witnesses(&witnesses, &changed);
+        witnesses.retain(|key, _| !tainted.contains(key));
+        let table = Self {
+            facts: RecordingFacts::new(facts),
+            witnesses,
+        };
+        (table, ResumedRoots { tainted, changed })
+    }
+
     pub(in crate::dae_transform) fn can_materialize(
         &mut self,
         view: dae::DaeView<'_>,
@@ -100,30 +164,97 @@ impl<'facts> MaterializedAnchors<'facts> {
         states: &mut Vec<u32>,
         prove: impl FnOnce(&mut Self, &mut VisitMarks, &mut Vec<u32>) -> bool,
     ) -> bool {
+        self.facts.reused(key);
         match self.witnesses.get(&key) {
-            Some(Witness::Proved(proved)) => {
+            Some(Witness::Proved(proved, _)) => {
                 states.extend_from_slice(proved);
                 return true;
             }
-            Some(Witness::Failed | Witness::InProgress) => return false,
+            Some(Witness::Failed(_) | Witness::InProgress) => return false,
             None => {}
         }
         #[cfg(test)]
         WITNESS_PROOFS.with(|count| count.set(count.get() + 1));
         self.witnesses.insert(key, Witness::InProgress);
         let mut proved = Vec::new();
-        let witness = if prove(self, &mut VisitMarks::default(), &mut proved) {
+        self.facts.open();
+        let materializable = prove(self, &mut VisitMarks::default(), &mut proved);
+        let reads = Arc::new(self.facts.close());
+        let witness = if materializable {
             proved.sort_unstable();
             proved.dedup();
             states.extend_from_slice(&proved);
-            Witness::Proved(proved.into())
+            Witness::Proved(proved.into(), reads)
         } else {
-            Witness::Failed
+            Witness::Failed(reads)
         };
-        let materializable = matches!(witness, Witness::Proved(_));
         self.witnesses.insert(key, witness);
         materializable
     }
+}
+
+/// What one root walk read outside any witness, and the witnesses it reached.
+#[derive(Clone)]
+pub(in crate::dae_transform) struct RootReads(Arc<ProofReads>);
+
+/// The dropped witnesses and changed slots of a resumed table.
+pub(in crate::dae_transform) struct ResumedRoots<F> {
+    tainted: rustc_hash::FxHashSet<WitnessKey>,
+    changed: F,
+}
+
+impl<F: Fn(FactRead) -> bool> ResumedRoots<F> {
+    /// Whether a root walk with `reads` over the old table gives the same
+    /// answer over the resumed one: it read no changed slot itself and reused
+    /// no dropped witness. Taint spreads to every reader of a dropped witness,
+    /// so the root's own witnesses are the only ones to check.
+    pub(in crate::dae_transform) fn holds(&self, reads: &RootReads) -> bool {
+        !reads.0.facts.iter().any(|&read| (self.changed)(read))
+            && !reads
+                .0
+                .witnesses
+                .iter()
+                .any(|key| self.tainted.contains(key))
+    }
+}
+
+/// The witnesses of one facts pass, without the facts they borrowed.
+pub(in crate::dae_transform) struct CarriedWitnesses(rustc_hash::FxHashMap<WitnessKey, Witness>);
+
+/// Every witness whose reads reach a `changed` slot: those that read one
+/// directly, then every witness that reused a tainted one. The reuse graph is
+/// cyclic through in-progress cuts, so taint spreads along reversed edges with
+/// a visited set rather than by recursion over a tree.
+fn tainted_witnesses(
+    witnesses: &rustc_hash::FxHashMap<WitnessKey, Witness>,
+    changed: &impl Fn(FactRead) -> bool,
+) -> rustc_hash::FxHashSet<WitnessKey> {
+    let mut readers = rustc_hash::FxHashMap::<WitnessKey, Vec<WitnessKey>>::default();
+    let mut tainted = rustc_hash::FxHashSet::default();
+    let mut pending = Vec::new();
+    for (&key, witness) in witnesses {
+        let reads = match witness {
+            Witness::Proved(_, reads) | Witness::Failed(reads) => reads,
+            Witness::InProgress => unreachable!("a finished pass leaves no proof in progress"),
+        };
+        if reads.facts.iter().any(|&read| changed(read)) && tainted.insert(key) {
+            pending.push(key);
+        }
+        for &reused in reads.witnesses.iter() {
+            if !witnesses.contains_key(&reused) && tainted.insert(key) {
+                pending.push(key);
+            }
+            readers.entry(reused).or_default().push(key);
+        }
+    }
+    while let Some(key) = pending.pop() {
+        for &reader in readers.get(&key).into_iter().flatten() {
+            if tainted.insert(reader) {
+                pending.push(reader);
+            }
+        }
+    }
+    tainted
 }
 
 #[cfg(test)]
@@ -171,7 +302,7 @@ fn can_materialize_holonomic_value_in_context<'dae>(
             view, anchors, branch, visited, context, states,
         );
     }
-    if let Some(element) = projected_element(view, anchors.facts, expression) {
+    if let Some(element) = projected_element(view, &anchors.facts, expression) {
         return can_materialize_holonomic_value_in_context(
             view, anchors, element, visited, context, states,
         );
@@ -180,7 +311,7 @@ fn can_materialize_holonomic_value_in_context<'dae>(
     // both checks of one holonomic proof read the expression through the same
     // predicate, so a product with a zero factor never asks for its other
     // factor's value (`i * 0` needs no anchor for `i`).
-    if anchors.facts.expression_is_zero(view, expression, context) {
+    if expression_is_zero_in(&anchors.facts, view, expression, context) {
         return true;
     }
     let index = expression.index() as usize;
@@ -320,7 +451,9 @@ fn materialize_derivative<'dae>(
     context: &FunctionCallContext<'dae>,
     states: &mut Vec<u32>,
 ) -> bool {
-    anchors.facts.derivative_definitions[state.index() as usize]
+    anchors
+        .facts
+        .derivative_definition(state.index())
         .and_then(|definition| view.expression_id(definition.expression as usize))
         .is_some_and(|definition| {
             can_materialize_holonomic_value_in_context(
@@ -337,12 +470,12 @@ fn materialize_algebraic<'dae>(
     context: &FunctionCallContext<'dae>,
     states: &mut Vec<u32>,
 ) -> bool {
-    let facts = anchors.facts;
-    if let Some(block) = &facts.auxiliary_blocks[algebraic.index() as usize] {
+    let facts = anchors.facts.algebraic_slot(algebraic.index());
+    if let Some(block) = facts.auxiliary_block() {
         states.extend_from_slice(&block.state_anchors);
         return true;
     }
-    if let Some(definition) = &facts.component_definitions[algebraic.index() as usize] {
+    if let Some(definition) = facts.component_definition() {
         return definition.leaves().into_iter().all(|leaf| {
             can_materialize_holonomic_value_in_context(
                 view,
@@ -354,11 +487,11 @@ fn materialize_algebraic<'dae>(
             )
         });
     }
-    if facts.is_zero_pinned(algebraic.index()) {
+    if facts.is_zero_pinned() {
         return true;
     }
     facts
-        .algebraic_value_definition(view, algebraic)
+        .value_definition(view, algebraic)
         .is_some_and(|(definition, _)| {
             can_materialize_holonomic_value_in_context(
                 view, anchors, definition, visited, context, states,

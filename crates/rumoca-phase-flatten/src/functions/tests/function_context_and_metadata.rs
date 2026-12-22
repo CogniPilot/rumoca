@@ -79,9 +79,7 @@ end df_general;
 fn test_function_context_inherits_base_lexical_imports() {
     let (tree, derived_function) = function_context_inheritance_tree();
     let class_index = ast::ClassDefIndex::from_tree(&tree);
-    let mut member_cache = qualify::MemberDefIdCache::default();
-    let context =
-        collect_function_context(&tree, &class_index, &derived_function, &mut member_cache);
+    let context = collect_function_context(&tree, &class_index, &derived_function);
 
     assert_eq!(
         context.imports.get("pi").map(String::as_str),
@@ -228,7 +226,9 @@ end Linked;
         .expect("external declaration");
     let metadata = convert_external_function(
         external,
-        ast_lower::PredefinedIntrinsicIds::from_tree(resolved.inner()),
+        rumoca_ir_ast::ClassDefIndex::from_tree(resolved.inner())
+            .predefined()
+            .intrinsics(),
     )
     .expect("external annotations should lower without loss");
 
@@ -283,7 +283,9 @@ end Linked;
         .expect("external declaration");
     let error = convert_external_function(
         external,
-        ast_lower::PredefinedIntrinsicIds::from_tree(resolved.inner()),
+        rumoca_ir_ast::ClassDefIndex::from_tree(resolved.inner())
+            .predefined()
+            .intrinsics(),
     )
     .expect_err("unrepresentable annotation syntax must fail instead of being dropped");
 
@@ -314,7 +316,9 @@ end Linked;
         .expect("external declaration");
     let lowered = convert_external_function(
         external,
-        ast_lower::PredefinedIntrinsicIds::from_tree(resolved.inner()),
+        rumoca_ir_ast::ClassDefIndex::from_tree(resolved.inner())
+            .predefined()
+            .intrinsics(),
     )
     .expect("all external ABI arguments must lower without loss");
 

@@ -46,6 +46,53 @@ package UnprintedRefresh
   equation
     y = pick(n, u);
   end EvaluatedInteger;
+
+  model RealExtrema "Real extrema in a state equation"
+    Real x(start = 1, fixed = true);
+    input Real u = 1;
+  equation
+    der(x) = min(x, u) - x;
+  end RealExtrema;
+
+  function limited
+    input Integer n;
+    input Real a;
+    output Real s;
+  algorithm
+    s := min(pick(n, a), 1.5);
+  end limited;
+
+  model RealExtremumInCall "A Real minimum in the body the shared refresh prints"
+    parameter Integer n = 2;
+    input Real u = 1;
+    output Real y;
+  equation
+    y = limited(n, u);
+  end RealExtremumInCall;
+
+  model Mixed "Real extrema in the rows the shared refresh prints"
+    parameter Integer n = 2;
+    input Real u = 1;
+    output Real y;
+    output Real z;
+    output Real w;
+  equation
+    y = pick(n, u);
+    z = max(u, 0.3);
+    w = min(y, u);
+  end Mixed;
+
+  model MixedState "The same with a state"
+    parameter Integer n = 2;
+    Real x(start = 1, fixed = true);
+    input Real u = 1;
+    output Real y;
+    output Real z;
+  equation
+    der(x) = -x + y;
+    y = pick(n, u);
+    z = max(x, u);
+  end MixedState;
 end UnprintedRefresh;
 "#;
 
@@ -199,4 +246,72 @@ fn a_lane_derivative_of_a_model_with_only_states_reads_its_slots_in_place() {
             .contains("const double *batch_y = batch_y_in;"),
         "the derivative kernel copies the lane before an empty refresh"
     );
+}
+
+/// Clang rejects an unused `static inline` helper in a C unit under
+/// `-Werror=unused-function`, and every compiler rejects a call without a
+/// definition, so a unit defines a Real extremum helper exactly when it calls
+/// it, whichever route prints the call: a scalar row, a kernel row, or a
+/// typed body. `pick` takes an Integer minimum, which needs no helper.
+#[test]
+fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
+    for (model, minimum, maximum) in [
+        ("RunTimeInteger", false, false),
+        ("EvaluatedInteger", false, false),
+        ("RealExtrema", true, false),
+        ("RealExtremumInCall", true, false),
+        ("Mixed", true, true),
+        ("MixedState", false, true),
+    ] {
+        for target in ["c-ode", "fmi2", "fmi3"] {
+            let files = render_for(target, &format!("UnprintedRefresh.{model}"))
+                .unwrap_or_else(|error| panic!("{target} {model}: {error}"));
+            for (helper, called) in [("rumoca_real_min(", minimum), ("rumoca_real_max(", maximum)] {
+                let calling = files
+                    .iter()
+                    .filter(|file| calls_what_it_defines(file, helper));
+                assert_eq!(calling.count() > 0, called, "{target} {model}: {helper}");
+            }
+            if target != "fmi2" {
+                compile_units(target, model, &files);
+            }
+        }
+    }
+}
+
+/// Whether `file` calls `helper`, which it must define once if so and not at
+/// all otherwise.
+fn calls_what_it_defines(file: &RenderedTargetFile, helper: &str) -> bool {
+    let definition = format!("static inline double {helper}");
+    let defined = file.content.matches(&definition).count();
+    let called = file.content.matches(helper).count() > defined;
+    assert_eq!(defined, usize::from(called), "{}: {helper}", file.path);
+    called
+}
+
+/// Compile every C unit of `files` with warnings as errors.
+fn compile_units(target: &str, model: &str, files: &[RenderedTargetFile]) {
+    let work = tempfile::tempdir().expect("work directory");
+    let fmi_headers = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
+    for file in files {
+        let path = work.path().join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("rendered file directory")).unwrap();
+        std::fs::write(&path, &file.content).unwrap();
+    }
+    for file in files.iter().filter(|file| file.path.ends_with(".c")) {
+        let compilation = std::process::Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+            .arg("-I")
+            .arg(&fmi_headers)
+            .arg(work.path().join(&file.path))
+            .output()
+            .expect("run cc");
+        assert!(
+            compilation.status.success(),
+            "{target} {model} {}:\n{}",
+            file.path,
+            String::from_utf8_lossy(&compilation.stderr)
+        );
+    }
 }

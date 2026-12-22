@@ -21,7 +21,6 @@ mod override_map;
 mod override_scope;
 mod override_target;
 mod package_chain;
-mod predefined_callables;
 mod redeclare_aliases;
 mod replaceable_modifiers;
 mod rewrite_context;
@@ -75,7 +74,6 @@ pub(crate) use package_chain::{
     resolve_function_in_package_chain_exposed,
 };
 use package_chain::{package_chain_contains_def_id, resolve_member_in_package_chain_exposed};
-use predefined_callables::PredefinedCallableIds;
 pub(crate) use redeclare_aliases::extends_class_redeclare_target;
 use redeclare_aliases::{
     collect_element_redeclare_aliases_for_class, collect_extends_redeclare_aliases_for_class,

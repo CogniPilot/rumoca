@@ -351,14 +351,15 @@ fn test_lexical_package_alias_does_not_shadow_local_package() {
 
     let mut imports = ImportMap::default();
     let class_index = ast::ClassDefIndex::from_tree(&tree);
-    collect_lexical_package_aliases(&tree, &class_index, "A.C.M", &mut imports);
+    collect_lexical_package_aliases(&class_index, "A.C.M", &mut imports);
 
     assert_ne!(imports.get("B").map(String::as_str), Some("A.B"));
     assert!(!imports.contains_key("B"));
 }
 
-#[test]
-fn test_lexical_package_alias_does_not_shadow_inherited_package() {
+/// `A` holds the packages `B` and `C`. `C.M` extends `C.Base`, which declares
+/// a package `B` of its own.
+fn inherited_package_tree() -> ast::ClassTree {
     let a_id = rumoca_core::DefId::new(10);
     let ancestor_b_id = rumoca_core::DefId::new(11);
     let c_id = rumoca_core::DefId::new(12);
@@ -433,12 +434,101 @@ fn test_lexical_package_alias_does_not_shadow_inherited_package() {
         tree.name_map.insert(name.to_string(), def_id);
     }
 
+    tree
+}
+
+#[test]
+fn test_lexical_package_alias_does_not_shadow_inherited_package() {
+    let tree = inherited_package_tree();
     let mut imports = ImportMap::default();
     let class_index = ast::ClassDefIndex::from_tree(&tree);
-    collect_lexical_package_aliases(&tree, &class_index, "A.C.M", &mut imports);
+    collect_lexical_package_aliases(&class_index, "A.C.M", &mut imports);
 
     assert_ne!(imports.get("B").map(String::as_str), Some("A.B"));
     assert!(!imports.contains_key("B"));
+}
+
+#[test]
+fn a_name_the_import_map_already_has_keeps_its_meaning() {
+    let tree = inherited_package_tree();
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let aliases = |mut imports: ImportMap| {
+        collect_lexical_package_aliases(&class_index, "A.C.Base", &mut imports);
+        collect_lexical_package_aliases(&class_index, "A.C", &mut imports);
+        imports
+    };
+    let from_empty = aliases(ImportMap::default());
+    assert_eq!(from_empty.get("B").map(String::as_str), Some("A.B"));
+    assert_eq!(from_empty.get("C").map(String::as_str), Some("A.C"));
+
+    let imported = ImportMap::from_iter([("B".to_string(), "Imported.B".to_string())]);
+    let kept = aliases(imported);
+    assert_eq!(kept.get("B").map(String::as_str), Some("Imported.B"));
+    assert_eq!(kept.get("C").map(String::as_str), Some("A.C"));
+}
+
+#[test]
+fn a_class_tree_computes_each_table_once() {
+    let tree = inherited_package_tree();
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let class = class_index.def_id_by_qualified_name("A.C.M").unwrap();
+    assert!(Arc::ptr_eq(
+        &class_index.lexical_package_aliases(class),
+        &class_index.lexical_package_aliases(class)
+    ));
+    assert!(Arc::ptr_eq(
+        &class_index.member_def_ids(class),
+        &class_index.member_def_ids(class)
+    ));
+}
+
+/// `A` holds the packages `B` and `C`, and `C` holds a package `B` beside the
+/// model `M`.
+#[test]
+fn a_package_name_means_the_nearest_enclosing_package() {
+    let ids: [_; 5] = std::array::from_fn(|index| rumoca_core::DefId::new(20 + index as u64));
+    let [a_id, outer_b_id, c_id, inner_b_id, m_id] = ids;
+    let mut tree = ast::ClassTree::new();
+    let scopes = &mut tree.scope_tree;
+    let global = scopes.global();
+    let a_scope = scopes.create_scope(global, ast::ScopeKind::Package);
+    let outer_b_scope = scopes.create_scope(a_scope, ast::ScopeKind::Package);
+    let c_scope = scopes.create_scope(a_scope, ast::ScopeKind::Package);
+    let inner_b_scope = scopes.create_scope(c_scope, ast::ScopeKind::Package);
+    let m_scope = scopes.create_scope(c_scope, ast::ScopeKind::Class);
+    for (scope, name, def_id) in [
+        (global, "A", a_id),
+        (a_scope, "B", outer_b_id),
+        (a_scope, "C", c_id),
+        (c_scope, "B", inner_b_id),
+        (c_scope, "M", m_id),
+    ] {
+        scopes.add_member(scope, scope_key(name), def_id);
+    }
+
+    let package =
+        |name, def_id, scope| make_class_def(name, rumoca_core::ClassType::Package, def_id, scope);
+    let mut c = package("C", c_id, c_scope);
+    c.classes
+        .insert("B".to_string(), package("B", inner_b_id, inner_b_scope));
+    c.classes.insert(
+        "M".to_string(),
+        make_class_def("M", rumoca_core::ClassType::Model, m_id, m_scope),
+    );
+    let mut a = package("A", a_id, a_scope);
+    a.classes
+        .insert("B".to_string(), package("B", outer_b_id, outer_b_scope));
+    a.classes.insert("C".to_string(), c);
+    tree.definitions.classes.insert("A".to_string(), a);
+    for (def_id, name) in ids.into_iter().zip(["A", "A.B", "A.C", "A.C.B", "A.C.M"]) {
+        tree.def_map.insert(def_id, name.to_string());
+        tree.name_map.insert(name.to_string(), def_id);
+    }
+
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let aliases = class_index.lexical_package_aliases(m_id);
+    assert_eq!(aliases.get("B").map(String::as_str), Some("A.C.B"));
+    assert_eq!(aliases.get("C").map(String::as_str), Some("A.C"));
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 
 #[derive(Clone, Copy)]
 pub(super) struct FunctionExpressionContext<'types> {
-    pub(super) predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    pub(super) predefined_intrinsics: ast::PredefinedIntrinsicIds,
     pub(super) type_catalog: FunctionTypeCatalog<'types>,
 }
 
@@ -256,7 +256,7 @@ fn effective_function_param_primitive_type(
 /// Convert an AST ExternalFunction to ExternalFunction.
 pub(super) fn convert_external_function(
     ext: &rumoca_ir_ast::ExternalFunction,
-    predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    predefined_intrinsics: ast::PredefinedIntrinsicIds,
 ) -> Result<rumoca_core::ExternalFunction, FlattenError> {
     Ok(rumoca_core::ExternalFunction {
         language: ext.language.clone().unwrap_or_else(|| "C".to_string()),
@@ -285,7 +285,7 @@ pub(super) fn convert_external_function(
 
 fn convert_external_annotation(
     annotation: &ast::Expression,
-    predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    predefined_intrinsics: ast::PredefinedIntrinsicIds,
 ) -> Result<rumoca_core::ExternalFunctionAnnotation, FlattenError> {
     let ast::Expression::Modification {
         target,

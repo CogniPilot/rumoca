@@ -526,9 +526,13 @@ fn native_family_stride_error_reports_op_kind() {
         }],
     }];
 
-    let err = render_native_family_expr_wgsl(&family, &Value::from_serialize(()))
-        .expect_err("non-load stride target should fail rendering")
-        .to_string();
+    let err = render_native_family_expr_wgsl(
+        &family,
+        &Value::from_serialize(()),
+        &PrintedExtrema::default(),
+    )
+    .expect_err("non-load stride target should fail rendering")
+    .to_string();
 
     assert!(err.contains("native family stride targets a non-load op: Const"));
     assert!(!err.contains("Const {"));
@@ -545,9 +549,13 @@ fn native_family_const_stride_error_reports_op_kind() {
         }],
     }];
 
-    let err = render_native_family_expr_wgsl(&family, &Value::from_serialize(()))
-        .expect_err("non-const stride target should fail rendering")
-        .to_string();
+    let err = render_native_family_expr_wgsl(
+        &family,
+        &Value::from_serialize(()),
+        &PrintedExtrema::default(),
+    )
+    .expect_err("non-const stride target should fail rendering")
+    .to_string();
 
     assert!(err.contains("native family const stride targets a non-const op: LoadY"));
     assert!(!err.contains("LoadY {"));
@@ -583,8 +591,12 @@ fn wgsl_native_family_combines_duplicate_stride_descriptors() {
         },
     ];
 
-    let rendered = render_native_family_expr_wgsl(&family, &Value::from_serialize(()))
-        .expect("the combined stride is representable in WGSL");
+    let rendered = render_native_family_expr_wgsl(
+        &family,
+        &Value::from_serialize(()),
+        &PrintedExtrema::default(),
+    )
+    .expect("the combined stride is representable in WGSL");
     assert!(rendered.contains("* 1"), "{rendered}");
     assert!(!rendered.contains(&isize::MAX.to_string()), "{rendered}");
 }
@@ -599,10 +611,20 @@ fn render_solve_row_output_wgsl_selects_store_output_ordinal() {
         solve::LinearOp::StoreOutput { src: 1 },
     ]);
 
-    let first = render_solve_row_output_for(&row, 0, &cfg, SolveRowDialect::Wgsl)
-        .expect("first StoreOutput should render");
-    let second = render_solve_row_output_for(&row, 1, &cfg, SolveRowDialect::Wgsl)
-        .expect("second StoreOutput should render");
+    let first = render_solve_row_output_for(
+        &row,
+        0,
+        &cfg,
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+    )
+    .expect("first StoreOutput should render");
+    let second = render_solve_row_output_for(
+        &row,
+        1,
+        &cfg,
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+    )
+    .expect("second StoreOutput should render");
 
     assert_ne!(first, second);
     assert!(first.contains("2.0"), "first output should use r0: {first}");
@@ -623,9 +645,14 @@ fn native_family_override_error_reports_op_kind() {
         rhs: 0,
     }];
 
-    let err = render_solve_row_typed_with_overrides(&ops, &overrides, &cfg, SolveRowDialect::Wgsl)
-        .expect_err("override on non-load op should fail rendering")
-        .to_string();
+    let err = render_solve_row_typed_with_overrides(
+        &ops,
+        &overrides,
+        &cfg,
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+    )
+    .expect_err("override on non-load op should fail rendering")
+    .to_string();
 
     assert!(err.contains("native family override targets a non-load/non-const op: Binary"));
     assert!(!err.contains("Binary {"));
@@ -644,7 +671,7 @@ fn unsupported_typed_op_error_reports_op_kind() {
         &ops,
         &std::collections::HashMap::new(),
         &cfg,
-        SolveRowDialect::Wgsl,
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
     )
     .expect_err("unsupported typed op should fail rendering")
     .to_string();
@@ -671,8 +698,13 @@ fn rendered_matrix_products_start_each_output_from_its_first_term() {
     };
     let overrides = std::collections::HashMap::new();
     let render = |ops: &[solve::LinearOp]| {
-        render_solve_row_typed_with_overrides(ops, &overrides, &cfg, SolveRowDialect::Wgsl)
-            .expect("the product renders")
+        render_solve_row_typed_with_overrides(
+            ops,
+            &overrides,
+            &cfg,
+            SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+        )
+        .expect("the product renders")
     };
     let mut product = constants(&[2.0, 3.0, 5.0, 7.0]);
     product.extend([
@@ -727,20 +759,32 @@ fn rendered_matrix_products_start_each_output_from_its_first_term() {
 fn wgsl_integer_power_refuses_an_expression_past_its_bound() {
     let power = |exponent| solve::IntegerPower::new(exponent).expect("exponent has a product");
     let base = || vec!["y[0]".to_owned(), "s[0]".to_owned()];
-    let cube = render_integer_power_element(SolveRowDialect::Wgsl, power(3), base())
-        .expect("a cube renders");
+    let cube = render_integer_power_element(
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+        power(3),
+        base(),
+    )
+    .expect("a cube renders");
     assert_eq!(cube.len(), 2);
     assert_eq!(cube[0].matches("y[0]").count(), 3);
     // The `1 / x` of a negative exponent renders the `TensorBinary` quotient
     // of `.^ -1`, its numerator the constant 1 with a zero tangent.
     let one = vec!["1.0".to_owned(), "0.0".to_owned()];
-    let quotient =
-        render_tensor_binary_element(SolveRowDialect::Wgsl, solve::BinaryOp::Div, &one, &base())
-            .expect("a quotient renders");
-    let inverse_square = render_integer_power_element(SolveRowDialect::Wgsl, power(-2), base())
-        .expect("an inverse square renders");
+    let quotient = render_tensor_binary_element(
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+        solve::BinaryOp::Div,
+        &one,
+        &base(),
+    )
+    .expect("a quotient renders");
+    let inverse_square = render_integer_power_element(
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+        power(-2),
+        base(),
+    )
+    .expect("an inverse square renders");
     let squared = render_tensor_binary_element(
-        SolveRowDialect::Wgsl,
+        SolveRowDialect::Wgsl(&PrintedExtrema::default()),
         solve::BinaryOp::Mul,
         &quotient,
         &quotient,
@@ -748,8 +792,12 @@ fn wgsl_integer_power_refuses_an_expression_past_its_bound() {
     .expect("a square renders");
     assert_eq!(inverse_square, squared);
     for exponent in [1 << 40, i64::MAX, i64::MIN] {
-        let error = render_integer_power_element(SolveRowDialect::Wgsl, power(exponent), base())
-            .expect_err("a plan past the bound refuses");
+        let error = render_integer_power_element(
+            SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+            power(exponent),
+            base(),
+        )
+        .expect_err("a plan past the bound refuses");
         assert!(
             error.to_string().contains("WGSL row expression"),
             "{exponent}: {error}"

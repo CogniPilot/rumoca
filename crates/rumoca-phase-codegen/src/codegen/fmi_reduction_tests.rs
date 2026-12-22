@@ -39,7 +39,8 @@ fn program(operator: Reduction, scalar: Scalar, count: u32) -> solve::TypedProgr
     .expect("checked reduction program")
 }
 
-fn render(program: &solve::TypedProgram, name: &str) -> Result<String, minijinja::Error> {
+/// The definitions of `programs`, after the helpers they call.
+fn render(programs: &[(&str, solve::TypedProgram)]) -> Result<String, minijinja::Error> {
     let mut environment = super::create_environment();
     for (name, file) in [
         ("fmi-typed-arithmetic.jinja", "typed_arithmetic.jinja"),
@@ -48,9 +49,13 @@ fn render(program: &solve::TypedProgram, name: &str) -> Result<String, minijinja
     ] {
         environment.add_template(name, builtin_template("fmi3", file))?;
     }
+    let programs = programs
+        .iter()
+        .map(|(name, program)| minijinja::context! { name => name, program => program })
+        .collect::<Vec<_>>();
     environment.render_str(
-        "{% from 'functions' import definition, output_alignment %}{{ output_alignment() }}{{ definition(program, name) }}#undef RMC_TYPED_OUTPUT\n",
-        minijinja::context! { program => program, name => name },
+        "{% from 'functions' import definition, output_alignment %}{% set bodies %}{% for item in programs %}{{ output_alignment() }}{{ definition(item.program, item.name) }}#undef RMC_TYPED_OUTPUT\n{% endfor %}{% endset %}{{ real_extremum_prelude('c') }}{{ bodies }}",
+        minijinja::context! { programs => programs },
     )
 }
 
@@ -65,13 +70,7 @@ fn generated_reductions_execute_with_ordered_values_and_ieee_edges() {
         "#include <assert.h>\n#include <math.h>\n#include <stdbool.h>\n\
          #include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n",
     );
-    source.push_str(
-        &super::create_environment()
-            .render_str("{{ real_extremum_prelude('c') }}", ())
-            .unwrap(),
-    );
-    source.push_str(OBSERVER_TYPE);
-    for (name, operator, scalar) in [
+    let programs = [
         ("sum3", Reduction::Sum, REAL),
         ("product3", Reduction::Product, REAL),
         ("min3", Reduction::Minimum, REAL),
@@ -83,9 +82,10 @@ fn generated_reductions_execute_with_ordered_values_and_ieee_edges() {
         ("product_integer3", Reduction::Product, INTEGER),
         ("min_integer3", Reduction::Minimum, INTEGER),
         ("max_integer3", Reduction::Maximum, INTEGER),
-    ] {
-        source.push_str(&render(&program(operator, scalar, 3), name).unwrap());
-    }
+    ]
+    .map(|(name, operator, scalar)| (name, program(operator, scalar, 3)));
+    source.push_str(OBSERVER_TYPE);
+    source.push_str(&render(&programs).unwrap());
     source.push_str(HARNESS);
     compile_and_run(&source);
 }
@@ -229,7 +229,7 @@ fn guarded_fold_predicate_receives_the_same_assigned_captures_as_its_transition(
         b.store(output, carried[0], span)
     })
     .unwrap();
-    let source = render(&program, "guarded_fold").unwrap();
+    let source = render(&[("guarded_fold", program)]).unwrap();
     for suffix in ["_continue((const void*[])", "_fold((const void*[])"] {
         let call = source.lines().find(|line| line.contains(suffix)).unwrap();
         assert!(call.contains("&present0,v0,"), "{call}");
@@ -277,7 +277,7 @@ fn concatenate_copies_nonleading_axes_in_row_major_order() {
             b.store(out, combined, span)
         })
         .unwrap();
-        let rendered = render(&program, name).unwrap();
+        let rendered = render(&[(name, program)]).unwrap();
         assert!(!rendered.contains("cursor++"));
         source.push_str(&rendered);
     }

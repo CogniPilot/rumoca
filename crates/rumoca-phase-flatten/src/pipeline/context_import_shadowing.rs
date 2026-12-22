@@ -10,7 +10,7 @@ pub(super) struct EffectiveExpressionContext<'a> {
     pub instance_name: Option<&'a str>,
     pub locals: Option<&'a std::collections::HashSet<String>>,
     pub predefined_string_declaration: Option<rumoca_core::DefId>,
-    pub predefined_intrinsics: crate::ast_lower::PredefinedIntrinsicIds,
+    pub predefined_intrinsics: rumoca_ir_ast::PredefinedIntrinsicIds,
 }
 
 pub(super) fn qualify_expression_with_effective_imports(

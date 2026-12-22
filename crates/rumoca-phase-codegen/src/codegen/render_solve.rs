@@ -22,6 +22,7 @@ use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
 
+use super::real_extremum::PrintedExtrema;
 use super::render_expr::get_field;
 use super::render_solve_ops::{
     render_solve_binary_wgsl, render_solve_compare_wgsl, render_solve_unary_wgsl,
@@ -50,7 +51,8 @@ pub(super) use template_partition::{
     wgsl_kernel_schedule_entry_count, wgsl_kernel_workgroup_total,
 };
 pub(in crate::codegen) use wgsl_statements::{
-    render_solve_fallback_wgsl_statements_function, render_solve_wgsl_tuple_statements,
+    render_solve_fallback_wgsl_statements_function,
+    render_solve_native_family_wgsl_statements_function, render_solve_wgsl_tuple_statements,
 };
 
 #[derive(Clone, Debug)]
@@ -105,7 +107,7 @@ impl Object for SolveRowValue {
 fn render_solve_row_for(
     row: &Value,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
 ) -> RenderResult {
     if let Some(typed) = row.downcast_object_ref::<SolveRowValue>() {
         return render_solve_row_typed(typed.ops(), cfg, dialect);
@@ -125,7 +127,7 @@ fn render_solve_row_output_for(
     row: &Value,
     output_ordinal: usize,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
 ) -> RenderResult {
     if let Some(typed) = row.downcast_object_ref::<SolveRowValue>() {
         return render_solve_row_typed_output(typed.ops(), output_ordinal, cfg, dialect);
@@ -167,6 +169,7 @@ fn render_solve_row_output_for(
 fn render_native_family_expr_wgsl(
     family: &RenderNativeAffineFamily,
     config: &Value,
+    extrema: &PrintedExtrema,
 ) -> RenderResult {
     validate_native_family_metadata(family)?;
     let cfg = SolveRowCConfig::from_value(config);
@@ -214,7 +217,12 @@ fn render_native_family_expr_wgsl(
         let value_expr = affine_const_expr(base_value, &terms, &family.domain)?;
         overrides.insert(op_position, value_expr);
     }
-    render_solve_row_typed_with_overrides(&family.base_ops, &overrides, &cfg, SolveRowDialect::Wgsl)
+    render_solve_row_typed_with_overrides(
+        &family.base_ops,
+        &overrides,
+        &cfg,
+        SolveRowDialect::Wgsl(extrema),
+    )
 }
 
 fn native_family_access_overrides(
@@ -294,6 +302,7 @@ fn render_solve_row_typed_wgsl_statements(
     output_ordinal: usize,
     target: &str,
     cfg: &SolveRowCConfig,
+    dialect: SolveRowDialect<'_>,
 ) -> RenderResult {
     let mut regs = Vec::<String>::new();
     let mut statements = String::new();
@@ -340,7 +349,7 @@ fn render_solve_row_typed_wgsl_statements(
             )?;
             None
         } else {
-            render_solve_op_typed(op, cfg, SolveRowDialect::Wgsl, &mut regs, None)?
+            render_solve_op_typed(op, cfg, dialect, &mut regs, None)?
         };
         materialize_changed_wgsl_registers(
             &before,
@@ -361,53 +370,11 @@ fn render_solve_row_typed_wgsl_statements(
     missing_store_output_ordinal(output_ordinal)
 }
 
-pub(in crate::codegen) fn render_solve_native_family_wgsl_statements_function(
-    family: Value,
-    target: Value,
-    config: Value,
-) -> RenderResult {
-    let Some(family) = family.downcast_object_ref::<SolveNativeFamilyValue>() else {
-        return Err(render_err(
-            "render_solve_native_family_wgsl_statements expects a native family from solve_blocks",
-        ));
-    };
-    let target = target
-        .as_str()
-        .ok_or_else(|| render_err("native family WGSL statement target must be a string"))?;
-    let cfg = SolveRowCConfig::from_value(&config);
-    let overrides = native_family_access_overrides(family.family(), &cfg)?;
-    render_solve_row_typed_wgsl_statements(&family.family().base_ops, &overrides, 0, target, &cfg)
-}
-
-pub(in crate::codegen) fn render_solve_row_output_wgsl_statements_function(
-    row: Value,
-    output_ordinal: Value,
-    target: Value,
-    config: Value,
-) -> RenderResult {
-    let typed = row
-        .downcast_object_ref::<SolveRowValue>()
-        .ok_or_else(|| render_err("WGSL statement rendering requires a typed solve row"))?;
-    let output_ordinal = output_ordinal
-        .as_usize()
-        .ok_or_else(|| render_err("solve row output ordinal must be a non-negative integer"))?;
-    let target = target
-        .as_str()
-        .ok_or_else(|| render_err("solve row WGSL statement target must be a string"))?;
-    let cfg = SolveRowCConfig::from_value(&config);
-    render_solve_row_typed_wgsl_statements(
-        typed.ops(),
-        &std::collections::HashMap::new(),
-        output_ordinal,
-        target,
-        &cfg,
-    )
-}
-
 fn render_solve_program_wgsl_statements(
     ops: &[solve::LinearOp],
     targets: &std::collections::HashMap<usize, String>,
     cfg: &SolveRowCConfig,
+    dialect: SolveRowDialect<'_>,
 ) -> RenderResult {
     let mut regs = Vec::<String>::new();
     let mut statements = String::new();
@@ -433,7 +400,7 @@ fn render_solve_program_wgsl_statements(
         }
 
         let before = regs.clone();
-        let output = render_solve_op_typed(op, cfg, SolveRowDialect::Wgsl, &mut regs, None)?;
+        let output = render_solve_op_typed(op, cfg, dialect, &mut regs, None)?;
         materialize_changed_wgsl_registers(
             &before,
             &mut regs,
@@ -860,7 +827,7 @@ fn structured_binder_value_count(
 fn render_solve_row_typed(
     ops: &[solve::LinearOp],
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
 ) -> RenderResult {
     render_solve_row_typed_with_overrides(ops, &std::collections::HashMap::new(), cfg, dialect)
 }
@@ -869,7 +836,7 @@ fn render_solve_row_typed_output(
     ops: &[solve::LinearOp],
     output_ordinal: usize,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
 ) -> RenderResult {
     let mut regs = Vec::<String>::new();
     let mut seen_outputs = 0usize;
@@ -946,7 +913,7 @@ fn render_solve_row_typed_with_overrides(
     ops: &[solve::LinearOp],
     access_overrides: &std::collections::HashMap<usize, String>,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
 ) -> RenderResult {
     let mut regs = Vec::<String>::new();
     let mut output = None;
@@ -986,7 +953,7 @@ fn render_solve_row_typed_with_overrides(
 fn render_solve_op_typed(
     op: &solve::LinearOp,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     regs: &mut Vec<String>,
     output: Option<String>,
 ) -> Result<Option<String>, minijinja::Error> {
@@ -1703,7 +1670,7 @@ fn render_solve_op_typed(
 /// The primal of one `TensorBinary` element, with the multi-lane quotient's
 /// `0 / 0` guard.
 fn render_tensor_binary_primal(
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     op: solve::BinaryOp,
     lhs_re: String,
     rhs_re: String,
@@ -1723,7 +1690,7 @@ fn render_tensor_binary_primal(
 /// One tangent lane of a `TensorBinary` element from its operands' primal and
 /// tangent lanes.
 fn render_tensor_binary_tangent(
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     op: solve::BinaryOp,
     (lhs_re, lhs_du): (String, String),
     (rhs_re, rhs_du): (String, String),
@@ -1755,7 +1722,7 @@ fn render_tensor_binary_tangent(
 
 /// The lanes of one `TensorBinary` element of operands given lane by lane.
 fn render_tensor_binary_element(
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     op: solve::BinaryOp,
     lhs: &[String],
     rhs: &[String],
@@ -1795,7 +1762,7 @@ const MAX_INLINE_POWER_OPERATION_BYTES: usize = 16 << 20;
 /// of its plan's `TensorBinary` chain, the numerator of `1 / x` being the
 /// constant `1` with zero tangents, as the chain's constant register renders.
 fn render_integer_power_element(
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     power: solve::IntegerPower,
     element: Vec<String>,
 ) -> Result<Vec<String>, minijinja::Error> {
@@ -1838,7 +1805,7 @@ fn render_integer_power_element(
 /// load: `array[base + clamp(round(index_expr), 0, count-1)]`.
 fn render_indexed_access(
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     index_expr: &str,
     base: usize,
     count: usize,
@@ -1859,7 +1826,7 @@ fn render_indexed_access(
 fn render_indexed_load_op(
     op: &solve::LinearOp,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     regs: &mut Vec<String>,
 ) -> Result<bool, minijinja::Error> {
     use solve::LinearOp;
@@ -1892,7 +1859,7 @@ fn render_indexed_load_op(
 /// `solve_op_expr` chain to keep it within the complexity budget.
 fn solve_linsolve_effect(
     value: &Value,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     regs: &[String],
 ) -> Result<SolveOpEffect, minijinja::Error> {
     let dst = solve_field_usize(value, "dst")?;
@@ -1908,7 +1875,7 @@ fn solve_linsolve_effect(
 fn solve_indexed_effect(
     value: &Value,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     regs: &[String],
     is_seed: bool,
 ) -> Result<SolveOpEffect, minijinja::Error> {
@@ -1936,7 +1903,7 @@ enum SolveOpEffect {
 fn solve_op_expr(
     op: &Value,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     regs: &[String],
 ) -> Result<SolveOpEffect, minijinja::Error> {
     if let Ok(value) = get_field(op, "Const") {
@@ -2040,7 +2007,7 @@ fn solve_op_expr(
 fn render_solve_op_for(
     op: &Value,
     cfg: &SolveRowCConfig,
-    dialect: SolveRowDialect,
+    dialect: SolveRowDialect<'_>,
     regs: &mut Vec<String>,
     output: Option<String>,
 ) -> Result<Option<String>, minijinja::Error> {
@@ -2054,13 +2021,14 @@ fn render_solve_op_for(
 }
 
 #[derive(Clone, Copy)]
-enum SolveRowDialect {
+enum SolveRowDialect<'r> {
     /// WGSL compute-shader dialect (WebGPU). f32 baseline precision; boolean
-    /// values keep the numeric 0.0/1.0 encoding via `select`.
-    Wgsl,
+    /// values keep the numeric 0.0/1.0 encoding via `select`. Its Real
+    /// extrema are recorded in the render they are printed by.
+    Wgsl(&'r PrintedExtrema),
 }
 
-impl SolveRowDialect {
+impl SolveRowDialect<'_> {
     fn infinity(self) -> &'static str {
         // WGSL has no portable infinity literal; f32::MAX approximates it.
         "3.4028235e38"
@@ -2118,7 +2086,8 @@ impl SolveRowDialect {
     }
 
     fn render_binary(self, op: &str, lhs: String, rhs: String) -> RenderResult {
-        render_solve_binary_wgsl(op, lhs, rhs)
+        let Self::Wgsl(extrema) = self;
+        render_solve_binary_wgsl(op, lhs, rhs, extrema)
     }
 }
 

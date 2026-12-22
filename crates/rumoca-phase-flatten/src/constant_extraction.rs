@@ -63,7 +63,7 @@ pub(super) fn inject_referenced_qualified_class_constants(
             overlay,
             &live_vars,
             &tree.def_map,
-            ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+            class_index.predefined().intrinsics(),
             &mut scopes,
         )?;
         collect_context_constant_class_scopes(ctx, &live_vars, &tree.def_map, &mut scopes);
@@ -138,7 +138,7 @@ pub(super) fn collect_dimension_referenced_class_scopes(
     overlay: &InstanceOverlay,
     live_vars: &HashSet<String>,
     def_map: &crate::ResolveDefMap,
-    predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    predefined_intrinsics: ast::PredefinedIntrinsicIds,
     scopes: &mut HashSet<String>,
 ) -> Result<(), FlattenError> {
     for instance_data in overlay.components.values() {
@@ -1109,7 +1109,7 @@ pub(super) fn constant_extraction_imports(
     let mut imports = qualify::ImportMap::default();
     let source_scope = ast::QualifiedName::from_dotted(resolve_context);
     qualify::collect_imports_for_source_scope(class_index, &source_scope, &mut imports);
-    qualify::collect_lexical_package_aliases(tree, class_index, resolve_context, &mut imports);
+    qualify::collect_lexical_package_aliases(class_index, resolve_context, &mut imports);
     qualify::collect_lexical_constant_aliases_for_source_scope_with_packages(
         tree,
         class_index,

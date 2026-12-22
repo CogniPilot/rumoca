@@ -79,7 +79,7 @@ end PassScheduledFold;
 
 /// An FMU's C sources are built by its importer's C compiler, which has no
 /// device instruction sequence, so an FMI target refuses the NVIDIA device
-/// arithmetic (SPEC_0057) even for a fold whose passes are independent; the
+/// arithmetic even for a fold whose passes are independent; the
 /// same binary32 FMI target without it still validates and renders the model.
 #[test]
 fn an_fmi_target_refuses_the_nvidia_device_arithmetic_for_a_pass_scheduled_fold() {

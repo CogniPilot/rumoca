@@ -66,7 +66,7 @@ pub(crate) fn qualify_expression_imports_with_def_map(
             instance_name: None,
             locals: None,
             predefined_string_declaration: None,
-            predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::default(),
+            predefined_intrinsics: ast::PredefinedIntrinsicIds::default(),
         },
     )
 }

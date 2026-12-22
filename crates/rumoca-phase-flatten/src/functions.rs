@@ -58,8 +58,7 @@ pub(crate) use foreign_state::thread_foreign_state;
 pub(crate) use function_arguments::specialize_function_arguments;
 use function_context::{
     collect_exposed_package_constant_aliases, collect_function_context,
-    collect_lexical_constant_aliases, extend_imports_if_absent, function_initial_import_map,
-    resolve_import_pairs,
+    collect_lexical_constant_aliases, function_initial_import_map, resolve_import_pairs,
 };
 use function_derivatives::*;
 pub(crate) use function_metadata::FunctionTypeCatalog;
@@ -102,7 +101,7 @@ pub(crate) fn record_type_fields(
         class_def,
         qualified_name,
         &tree.source_map,
-        ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+        class_index.predefined().intrinsics(),
         type_catalog,
     )?;
     constructor
@@ -147,7 +146,6 @@ pub(crate) fn collect_functions(
     caller_scope: Option<&str>,
 ) -> Result<(), FlattenError> {
     let type_catalog = FunctionTypeCatalog::new(overlay);
-    let mut member_cache = qualify::MemberDefIdCache::default();
     let initial_calls = collect_function_call_requests(flat);
     let mut pending: Vec<(FunctionRequest, Option<String>)> = initial_calls
         .iter()
@@ -197,7 +195,6 @@ pub(crate) fn collect_functions(
             class_index,
             &request,
             caller_scope.as_deref(),
-            &mut member_cache,
             type_catalog,
         )? {
             if is_executable_flat_function(&resolved.1) {
@@ -208,7 +205,6 @@ pub(crate) fn collect_functions(
                     class_index,
                     &request.name,
                     &inserted,
-                    &mut member_cache,
                     type_catalog,
                 )?
             }
@@ -225,7 +221,6 @@ pub(crate) fn collect_functions(
                 class_index,
                 &request.name,
                 &inserted,
-                &mut member_cache,
                 type_catalog,
             )?,
         };
@@ -479,7 +474,6 @@ fn lookup_function_with_scope<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     func_name: &str,
     caller_scope: Option<&str>,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<(String, rumoca_core::Function)>, FlattenError> {
     let Some(resolved) =
@@ -493,7 +487,6 @@ fn lookup_function_with_scope<'tree>(
         resolved.class_def,
         &resolved.exposed_name,
         &tree.source_map,
-        member_cache,
         type_catalog,
     )?;
     let Some(flat_func) = flat_func else {
@@ -507,7 +500,6 @@ fn lookup_function_request_with_scope<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     request: &FunctionRequest,
     caller_scope: Option<&str>,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<(String, rumoca_core::Function)>, FlattenError> {
     let mut resolved = lookup_function_request_with_scope_uncertified(
@@ -515,7 +507,6 @@ fn lookup_function_request_with_scope<'tree>(
         class_index,
         request,
         caller_scope,
-        member_cache,
         type_catalog,
     )?;
     if let Some((_, function)) = &mut resolved {
@@ -530,7 +521,6 @@ fn lookup_function_request_with_scope_uncertified<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     request: &FunctionRequest,
     caller_scope: Option<&str>,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<(String, rumoca_core::Function)>, FlattenError> {
     if let Some(resolved) = lookup_exposed_function_request_by_name(
@@ -538,7 +528,6 @@ fn lookup_function_request_with_scope_uncertified<'tree>(
         class_index,
         request,
         caller_scope,
-        member_cache,
         type_catalog,
     )? {
         return Ok(Some(resolved));
@@ -561,7 +550,6 @@ fn lookup_function_request_with_scope_uncertified<'tree>(
             class_def,
             &exposed_name,
             &tree.source_map,
-            member_cache,
             type_catalog,
         )? && is_executable_flat_function(&flat_func)
         {
@@ -569,14 +557,7 @@ fn lookup_function_request_with_scope_uncertified<'tree>(
         }
     }
 
-    lookup_function_with_scope(
-        tree,
-        class_index,
-        &request.name,
-        caller_scope,
-        member_cache,
-        type_catalog,
-    )
+    lookup_function_with_scope(tree, class_index, &request.name, caller_scope, type_catalog)
 }
 
 fn request_exposed_qualified_name(
@@ -612,7 +593,6 @@ fn lookup_exposed_function_request_by_name<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     request: &FunctionRequest,
     caller_scope: Option<&str>,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<(String, rumoca_core::Function)>, FlattenError> {
     let Some(def_id) = request.target_def_id else {
@@ -643,7 +623,6 @@ fn lookup_exposed_function_request_by_name<'tree>(
         resolved.class_def,
         &resolved.exposed_name,
         &tree.source_map,
-        member_cache,
         type_catalog,
     )?
     else {
@@ -658,15 +637,7 @@ pub(crate) fn lookup_function_request(
     request: &FunctionRequest,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<(String, rumoca_core::Function)>, FlattenError> {
-    let mut member_cache = qualify::MemberDefIdCache::default();
-    lookup_function_request_with_scope(
-        tree,
-        class_index,
-        request,
-        None,
-        &mut member_cache,
-        type_catalog,
-    )
+    lookup_function_request_with_scope(tree, class_index, request, None, type_catalog)
 }
 
 pub(crate) struct FunctionClassResolution<'a> {
@@ -681,7 +652,6 @@ fn lookup_function_in_known_packages<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     func_name: &str,
     known_functions: &[String],
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<(String, rumoca_core::Function)>, FlattenError> {
     let Some((_first, remainder)) = path_utils::root_split(func_name) else {
@@ -727,7 +697,6 @@ fn lookup_function_in_known_packages<'tree>(
         class_def,
         &qualified_name,
         &tree.source_map,
-        member_cache,
         type_catalog,
     )?;
     let Some(flat_func) = flat_func else {
@@ -1094,7 +1063,6 @@ fn convert_callable<'tree>(
     class_def: &'tree ast::ClassDef,
     qualified_name: &str,
     source_map: &rumoca_core::SourceMap,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<rumoca_core::Function>, FlattenError> {
     match &class_def.class_type {
@@ -1104,7 +1072,6 @@ fn convert_callable<'tree>(
             class_def,
             qualified_name,
             source_map,
-            member_cache,
             type_catalog,
         )
         .map(Some),
@@ -1114,7 +1081,7 @@ fn convert_callable<'tree>(
                 class_def,
                 qualified_name,
                 source_map,
-                ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+                class_index.predefined().intrinsics(),
                 type_catalog,
             )?;
             contextualize_record_param_type_names(
@@ -1129,7 +1096,6 @@ fn convert_callable<'tree>(
                 class_def,
                 &mut constructor,
                 source_map,
-                member_cache,
                 type_catalog,
             )?;
             Ok(Some(constructor))
@@ -1140,7 +1106,6 @@ fn convert_callable<'tree>(
             class_def,
             qualified_name,
             source_map,
-            member_cache,
             type_catalog,
         ),
     }
@@ -1152,7 +1117,6 @@ fn convert_external_object_callable<'tree>(
     class_def: &'tree ast::ClassDef,
     exposed_name: &str,
     source_map: &rumoca_core::SourceMap,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<rumoca_core::Function>, FlattenError> {
     let owner_span = required_location_span(
@@ -1187,7 +1151,6 @@ fn convert_external_object_callable<'tree>(
                 lifecycle.constructor(),
                 exposed_name,
                 source_map,
-                member_cache,
                 type_catalog,
             )
         })
@@ -1200,7 +1163,6 @@ fn convert_external_object_constructor<'tree>(
     constructor: &'tree ast::ClassDef,
     exposed_name: &str,
     source_map: &rumoca_core::SourceMap,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<rumoca_core::Function, FlattenError> {
     convert_function(
@@ -1209,7 +1171,6 @@ fn convert_external_object_constructor<'tree>(
         constructor,
         exposed_name,
         source_map,
-        member_cache,
         type_catalog,
     )
 }
@@ -1235,13 +1196,12 @@ fn convert_function<'tree>(
     class_def: &'tree ast::ClassDef,
     qualified_name: &str,
     source_map: &rumoca_core::SourceMap,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<rumoca_core::Function, FlattenError> {
     let span = required_location_span(source_map, &class_def.location, "function definition")?;
     let mut func = rumoca_core::Function::new(qualified_name, span);
     func.def_id = class_def.def_id;
-    let mut context = collect_function_context(tree, class_index, class_def, member_cache);
+    let mut context = collect_function_context(tree, class_index, class_def);
     // MLS 3.7 §12.2: at most one algorithm section, own or inherited.
     if context.algorithms.len() > 1 {
         return Err(FlattenError::MultipleFunctionBodies {
@@ -1264,9 +1224,8 @@ fn convert_function<'tree>(
         &mut context.algorithms,
     );
     let effective_components = context.components;
-    let mut import_map =
-        function_initial_import_map(tree, class_index, class_def, qualified_name, member_cache);
-    extend_imports_if_absent(&mut import_map, context.imports);
+    let mut import_map = function_initial_import_map(tree, class_index, class_def, qualified_name);
+    qualify::extend_imports_if_absent(&mut import_map, &context.imports);
     resolve_import_pairs(&class_def.imports, class_index, &mut import_map);
     if let Some(class_def_id) = class_def.def_id {
         collect_lexical_constant_aliases(tree, class_index, class_def_id, &mut import_map, true);
@@ -1282,7 +1241,7 @@ fn convert_function<'tree>(
             component,
             source_map,
             FunctionExpressionContext {
-                predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+                predefined_intrinsics: class_index.predefined().intrinsics(),
                 type_catalog,
             },
             &import_map,
@@ -1305,10 +1264,8 @@ fn convert_function<'tree>(
                 initial_locals: &function_locals,
                 source_map: Some(source_map),
                 instance_name: None,
-                predefined_string_declaration: tree
-                    .scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path("String")),
-                predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+                predefined_string_declaration: class_index.predefined().string(),
+                predefined_intrinsics: class_index.predefined().intrinsics(),
             },
             algorithms::AlgorithmSectionMetadata::new(span, qualified_name.to_string()),
         )?;
@@ -1338,7 +1295,7 @@ fn convert_function<'tree>(
     if let Some(ref ext) = class_def.external {
         func.external = Some(convert_external_function(
             ext,
-            ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+            class_index.predefined().intrinsics(),
         )?);
     }
 

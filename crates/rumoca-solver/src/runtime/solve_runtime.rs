@@ -140,9 +140,10 @@ pub use initial_event::{
     ProjectedPostInitialEventInput,
 };
 use plans::{
-    RootConditionPlan, RootConditionPlanEntry, VisibleValuePlan, VisibleValuePlanEntry,
-    copy_grouped_expression_values, direct_time_root_search_default, direct_time_root_value,
-    direct_visible_value, root_condition_plan, total_root_condition_count, visible_value_plan,
+    DirectVisibleSource, RootConditionPlan, RootConditionPlanEntry, VisibleValuePlan,
+    VisibleValuePlanEntry, copy_grouped_expression_values, direct_time_root_search_default,
+    direct_time_root_value, direct_visible_value, root_condition_plan, total_root_condition_count,
+    visible_value_plan,
 };
 use refresh_projection::*;
 use seed_linearization::SeedProjectionCache;

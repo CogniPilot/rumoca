@@ -45,7 +45,7 @@ impl SourceValue {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Product {
     Multiply,
     Outer,
@@ -53,7 +53,7 @@ pub(super) enum Product {
 
 /// Each node follows a source operation or a compact linear-map identity.
 /// Array nodes traverse source-authored elements, never a declared extent.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum TensorExpression {
     Source(SourceValue),
     Shared {

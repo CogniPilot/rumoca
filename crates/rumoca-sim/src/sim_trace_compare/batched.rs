@@ -99,6 +99,7 @@ pub fn finish_model_comparison(
 ) -> Result<ModelDeviationMetric, TraceCompareError> {
     let mut channels = Vec::new();
     let mut undefined_phasor_channels = Vec::new();
+    let mut contradicted_reference_angles = Vec::new();
     let mut unbounded_channels = Vec::new();
     let mut coverage = Vec::new();
     for PartialComparison(part, gaps) in parts {
@@ -109,6 +110,7 @@ pub fn finish_model_comparison(
         }
         channels.extend(part.channels);
         undefined_phasor_channels.extend(part.undefined_phasor_channels);
+        contradicted_reference_angles.extend(part.contradicted_reference_angles);
         unbounded_channels.extend(part.unbounded_channels);
     }
     if channels.is_empty() {
@@ -126,7 +128,9 @@ pub fn finish_model_comparison(
             })
         })
         .collect::<Vec<_>>();
-    let (reference_defects, candidate_coverage_gaps) = split_verdicts(&channels, coverage);
+    contradicted_reference_angles.sort();
+    let (reference_defects, candidate_coverage_gaps) =
+        split_verdicts(&channels, contradicted_reference_angles, coverage);
     channels.sort_by(|a, b| {
         b.bounded_normalized_l1_error
             .partial_cmp(&a.bounded_normalized_l1_error)
@@ -421,11 +425,13 @@ fn batch_coverage_gaps(rumoca: &SimTrace, omc: &SimTrace) -> Vec<(TraceSide, Cov
     gaps
 }
 
-/// The model's reference defects (each channel's isolated spikes, then the
+/// The model's reference defects (each channel's isolated spikes, the angle
+/// channels whose reference contradicts its own components, then the
 /// reference side's coverage gaps) and Rumoca's own coverage gaps, which fail
 /// the model. The one place the comparator sorts verdicts by side.
 fn split_verdicts(
     channels: &[ChannelDeviationMetric],
+    contradicted_reference_angles: Vec<String>,
     coverage: Vec<(TraceSide, CoverageGap)>,
 ) -> (Vec<ReferenceDefect>, Vec<CoverageGap>) {
     let mut reference_defects = channels
@@ -439,6 +445,11 @@ fn split_verdicts(
                     time,
                 })
         })
+        .chain(
+            contradicted_reference_angles
+                .into_iter()
+                .map(|channel| ReferenceDefect::PhasorAngle { channel }),
+        )
         .collect::<Vec<_>>();
     let mut candidate_coverage_gaps = Vec::new();
     for (side, gap) in coverage {

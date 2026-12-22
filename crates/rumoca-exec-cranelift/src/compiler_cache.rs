@@ -58,6 +58,18 @@ impl NativeCompilationCache {
     }
 }
 
+/// Run one backend build so that a function body it compiles more than once
+/// is compiled once: the build reuses its own earlier stencils, up to
+/// `byte_budget` bytes of them. The cache lives only for this call, so
+/// nothing is reused across builds or models. A build that runs inside a
+/// host's [`NativeCompilationCache::during`] keeps that host's cache instead.
+pub fn reuse_within_build<R>(byte_budget: NonZeroUsize, build: impl FnOnce() -> R) -> R {
+    if current().is_some() {
+        return build();
+    }
+    NativeCompilationCache::new(byte_budget).during(build).0
+}
+
 /// Functions reused and freshly compiled within one construction.
 pub struct NativeCompilationUsage {
     pub hits: u64,
@@ -104,6 +116,17 @@ struct Counts {
 pub(crate) struct CompileScope {
     store: Store,
     counts: Arc<Counts>,
+}
+
+#[cfg(test)]
+impl CompileScope {
+    /// Hits and fresh compilations so far, in that order.
+    pub(crate) fn counts(&self) -> (u64, u64) {
+        (
+            self.counts.hits.load(Ordering::Relaxed),
+            self.counts.compiled.load(Ordering::Relaxed),
+        )
+    }
 }
 
 thread_local! {

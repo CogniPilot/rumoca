@@ -101,7 +101,7 @@ pub(super) fn harness_function(body: Vec<rumoca_core::Statement>) -> rumoca_core
     function
 }
 
-fn harness_flat() -> flat::Model {
+pub(super) fn harness_flat() -> flat::Model {
     flat::Model {
         predefined_types: flat::PredefinedTypeIds {
             real: REAL_TYPE,

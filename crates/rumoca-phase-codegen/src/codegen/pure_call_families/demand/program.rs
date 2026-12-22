@@ -4,6 +4,7 @@ use crate::codegen::packed_substitution;
 use rumoca_ir_solve::{
     self as solve, SolveLiveness, SolveOperation as Op, SolveOutputDemand as Outputs,
 };
+use rumoca_phase_solve::covered_fills::PreparedCoveredFills;
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
 use rumoca_phase_solve::identity_results::{IdentityResults, PreparedIdentityResults};
@@ -29,6 +30,8 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
     pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
     pub(super) read_only_fills: PreparedReadOnlyFills<'table>,
+    /// Fills no read can observe (`covered_fills`).
+    pub(super) covered_fills: PreparedCoveredFills<'table>,
     /// The work estimate of every outermost fold whose passes may run on
     /// independent workers (`prove_fold_workers`) and whose work pays for a
     /// fork, by enclosing program address and operation index.
@@ -73,6 +76,7 @@ impl<'table> Linker<'_, 'table> {
             deferred: self.deferred,
             private_outputs: self.private_outputs.as_ref().filter(|_| !directional),
             read_only_fills: &self.read_only_fills,
+            covered_fills: &self.covered_fills,
             prefix_context: None,
             depth: 0,
             transitions: 0,
@@ -140,6 +144,7 @@ impl<'table> Linker<'_, 'table> {
         let bound_deferred;
         let bound_outputs;
         let bound_fills;
+        let bound_covered;
         let mut entry = Entry {
             linker: self,
             directional: demand.directional,
@@ -150,6 +155,7 @@ impl<'table> Linker<'_, 'table> {
                 .as_ref()
                 .filter(|_| !demand.directional),
             read_only_fills: &self.read_only_fills,
+            covered_fills: &self.covered_fills,
             prefix_context: demand.prefix_context.map(|(context, _)| context),
             depth: 0,
             transitions: 0,
@@ -196,6 +202,8 @@ impl<'table> Linker<'_, 'table> {
             }
             bound_fills = PreparedReadOnlyFills::for_body(&bound);
             entry.read_only_fills = &bound_fills;
+            bound_covered = self.covered_fills.for_body(&bound, demand.directional);
+            entry.covered_fills = &bound_covered;
             (bound.as_ref(), bytes, identities)
         };
         let view = owner_entry_json(owner, demand.directional, body)?;
@@ -305,6 +313,7 @@ struct Entry<'a, 'table> {
     deferred: Option<&'a PreparedDeferredCarries<'a>>,
     private_outputs: Option<&'a PrivateStagedOutputs<'a>>,
     read_only_fills: &'a PreparedReadOnlyFills<'a>,
+    covered_fills: &'a PreparedCoveredFills<'a>,
     prefix_context: Option<usize>,
     /// Body nesting: 1 while linking the entry body itself.
     depth: usize,
@@ -421,7 +430,7 @@ impl<'table> Entry<'_, 'table> {
             .zip(body.operations())
             .enumerate()
         {
-            if live.is_dead(index) {
+            if live.is_dead(index) || self.covered_fills.covers(body, index) {
                 issued["omitted"] = Json::Bool(true);
                 continue;
             }

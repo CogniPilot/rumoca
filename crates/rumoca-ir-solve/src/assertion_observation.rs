@@ -16,10 +16,12 @@ pub use retained::{
 
 use crate::{
     LinearOp, ScalarProgramRegisterFlow, SolveAssertionLevel, SolveEventAction,
-    SolveEventActionKind, SolveEventMessagePart, SolvePureCallOwner, SolvePureCallSite,
-    SolvePureCallTable, SolveStringConversionFormat, SolveStringConversionSource,
+    SolveEventActionKind, SolveEventMessagePart, SolvePureCallOwner, SolvePureCallOwnerId,
+    SolvePureCallSite, SolvePureCallTable, SolveStringConversionFormat,
+    SolveStringConversionSource,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Construction recipe for only the assertion observations of an issued
@@ -179,6 +181,28 @@ impl<'model> CheckedAssertionProgram<'model> {
         operation: usize,
         actions: &'model [SolveEventAction],
     ) -> Option<CheckedAssertionInvocation<'model>> {
+        self.invocation_among(table, operation, ActionCandidates::Every(actions))
+    }
+
+    /// [`Self::invocation`] reading only the actions `index` groups under
+    /// each assertion output's owner: the same invocation, without a scan of
+    /// every action per call.
+    pub(crate) fn indexed_invocation(
+        &self,
+        table: &'model SolvePureCallTable,
+        operation: usize,
+        index: &AssertionActionIndex<'model>,
+    ) -> Option<CheckedAssertionInvocation<'model>> {
+        self.invocation_among(table, operation, ActionCandidates::Indexed(index))
+    }
+
+    fn invocation_among(
+        &self,
+        table: &'model SolvePureCallTable,
+        operation: usize,
+        candidates: ActionCandidates<'_, 'model>,
+    ) -> Option<CheckedAssertionInvocation<'model>> {
+        let actions = candidates.actions();
         let program = self.program;
         let site = match program.get(operation)? {
             LinearOp::PureCall { site, .. } => site,
@@ -197,7 +221,18 @@ impl<'model> CheckedAssertionProgram<'model> {
             let Some(level) = output.assertion_level() else {
                 continue;
             };
-            projections.extend(checked_actions(actions, site, predicate_output, level)?);
+            let checked = match candidates {
+                ActionCandidates::Every(actions) => {
+                    checked_actions(actions.iter().enumerate(), site, predicate_output, level)
+                }
+                ActionCandidates::Indexed(index) => checked_actions(
+                    index.candidates(site.owner(), predicate_output),
+                    site,
+                    predicate_output,
+                    level,
+                ),
+            };
+            projections.extend(checked?);
         }
         Some(CheckedAssertionInvocation {
             table,
@@ -261,15 +296,96 @@ impl<'model> CheckedAssertionInvocation<'model> {
     }
 }
 
-fn checked_actions<'model>(
+/// Whether operation `operation` of `ops` is an admitted assertion
+/// observation: its program's register flow is proved once, into `checked`,
+/// and `actions` are grouped once, at the first observation, into its index.
+pub(crate) fn admitted_observation<'program, 'model: 'program>(
+    table: &'program SolvePureCallTable,
+    (actions, index): (
+        &'model [SolveEventAction],
+        &mut Option<AssertionActionIndex<'model>>,
+    ),
+    ops: &'program [LinearOp],
+    operation: usize,
+    checked: &mut Option<CheckedAssertionProgram<'program>>,
+) -> bool {
+    if checked.is_none() {
+        *checked = CheckedAssertionProgram::new(ops);
+    }
+    let index = index.get_or_insert_with(|| AssertionActionIndex::new(actions));
+    checked
+        .as_ref()
+        .and_then(|program| program.indexed_invocation(table, operation, index))
+        .is_some()
+}
+
+/// Which event actions an invocation compares with its assertion outputs.
+#[derive(Clone, Copy)]
+enum ActionCandidates<'index, 'model> {
+    /// Every action of the slice, in order.
+    Every(&'model [SolveEventAction]),
+    /// Only the actions an index groups under the output's owner.
+    Indexed(&'index AssertionActionIndex<'model>),
+}
+
+impl<'model> ActionCandidates<'_, 'model> {
+    const fn actions(self) -> &'model [SolveEventAction] {
+        match self {
+            Self::Every(actions) => actions,
+            Self::Indexed(index) => index.actions,
+        }
+    }
+}
+
+/// The assertion-projected actions of one slice, grouped by the owner and
+/// predicate output their projection names, each group in action order.
+/// The grouping only narrows which actions are compared: an action whose
+/// projection names another owner or output fails the comparison anyway
+/// (site equality includes the owner), and each candidate is still compared
+/// in full, so an invocation reads exactly the actions a scan would.
+pub(crate) struct AssertionActionIndex<'model> {
     actions: &'model [SolveEventAction],
+    by_owner_output: HashMap<(SolvePureCallOwnerId, usize), Vec<usize>>,
+}
+
+impl<'model> AssertionActionIndex<'model> {
+    pub(crate) fn new(actions: &'model [SolveEventAction]) -> Self {
+        let mut by_owner_output: HashMap<_, Vec<usize>> = HashMap::new();
+        for (index, action) in actions.iter().enumerate() {
+            if let Some(recipe) = &action.assertion_projection {
+                by_owner_output
+                    .entry((recipe.site().owner(), recipe.predicate_output()))
+                    .or_default()
+                    .push(index);
+            }
+        }
+        Self {
+            actions,
+            by_owner_output,
+        }
+    }
+
+    fn candidates(
+        &self,
+        owner: SolvePureCallOwnerId,
+        predicate_output: usize,
+    ) -> impl Iterator<Item = (usize, &'model SolveEventAction)> + '_ {
+        let actions = self.actions;
+        self.by_owner_output
+            .get(&(owner, predicate_output))
+            .into_iter()
+            .flatten()
+            .map(move |&index| (index, &actions[index]))
+    }
+}
+
+fn checked_actions<'model>(
+    candidates: impl Iterator<Item = (usize, &'model SolveEventAction)>,
     site: &SolvePureCallSite,
     predicate_output: usize,
     level: SolveAssertionLevel,
 ) -> Option<Vec<CheckedAssertionAction<'model>>> {
-    let projections = actions
-        .iter()
-        .enumerate()
+    let projections = candidates
         .filter(|(_, action)| {
             action.assertion_projection.as_ref().is_some_and(|recipe| {
                 recipe.predicate_output() == predicate_output && recipe.site() == site

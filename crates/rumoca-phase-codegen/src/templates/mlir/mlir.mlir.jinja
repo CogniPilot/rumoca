@@ -26,18 +26,6 @@
 {%- else -%}{{ value }}
 {%- endif -%}
 {%- endmacro %}
-{%- macro extremum(name, strict, ty) %}  func.func private @rumoca_real_{{ name }}(%a: {{ ty }}, %b: {{ ty }}) -> {{ ty }} {
-    %an = arith.cmpf uno, %a, %a : {{ ty }}
-    %bn = arith.cmpf uno, %b, %b : {{ ty }}
-    %both = arith.andi %an, %bn : i1
-    %strict = arith.cmpf {{ strict }}, %a, %b : {{ ty }}
-    %keep = arith.ori %bn, %strict : i1
-    %chosen = arith.select %keep, %a, %b : {{ ty }}
-    %quiet = arith.addf %a, %b : {{ ty }}
-    %r = arith.select %both, %quiet, %chosen : {{ ty }}
-    func.return %r : {{ ty }}
-  }
-{% endmacro %}
 {%- set continuous = solve_blocks.continuous if solve_blocks is defined and solve_blocks.continuous is defined else {} %}
 {%- set drv_block = continuous.derivative_rhs | default({}) %}
 {%- set drv_partition = drv_block.mlir_partition | default(drv_block) %}
@@ -185,7 +173,7 @@
 {%- if instruction %}
       {{ dst }} = {{ instruction }} {{ lhs }}, {{ rhs }} : {{ ty }}
 {%- elif op in ["Min", "Max"] %}
-      {{ dst }} = func.call @rumoca_real_{{ op | lower }}({{ lhs }}, {{ rhs }}) : ({{ ty }}, {{ ty }}) -> {{ ty }}
+      {{ dst }} = func.call @{{ real_extremum_name(op | lower) }}({{ lhs }}, {{ rhs }}) : ({{ ty }}, {{ ty }}) -> {{ ty }}
 {%- elif op in ["And", "Or"] %}
       {{ dst }}_zero = arith.constant 0.0 : {{ ty }}
       {{ dst }}_lhs_bool = arith.cmpf une, {{ lhs }}, {{ dst }}_zero : {{ ty }}
@@ -517,7 +505,7 @@ memref<{{ v.rows }}x{{ v.columns }}xf64, strided<[1, {{ v.rows }}], offset: {{ v
 {%- if mop %}
     %r{{ r }}_{{ dst }} = {{ mop }} %r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }} : {{ element_type }}
 {%- elif op.Binary.op in ["Min", "Max"] %}
-    %r{{ r }}_{{ dst }} = func.call @rumoca_real_{{ op.Binary.op | lower }}(%r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }}) : ({{ element_type }}, {{ element_type }}) -> {{ element_type }}
+    %r{{ r }}_{{ dst }} = func.call @{{ real_extremum_name(op.Binary.op | lower) }}(%r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }}) : ({{ element_type }}, {{ element_type }}) -> {{ element_type }}
 {%- elif op.Binary.op == "And" %}
     %andz{{ r }}_{{ dst }} = arith.constant 0.0 : {{ element_type }}
     %andlb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ lhs }}, %andz{{ r }}_{{ dst }} : {{ element_type }}
@@ -646,7 +634,7 @@ module @{{ name }} {
   func.func private @rumoca_solve_linear(i64, i64, i64, i64)
 
   // Real min/max (SPEC_0040 SOLVE-C66).
-{% if uses_real_extremum is not defined or uses_real_extremum.minimum %}{{ extremum("min", "olt", element_type) }}{% endif %}{% if uses_real_extremum is not defined or uses_real_extremum.maximum %}{{ extremum("max", "ogt", element_type) }}{% endif %}
+{% set printed_body %}
   // eval_derivative — state derivatives: out[i] = xdot_i = f_i(y, p, t)
   // Map/AffineStencil nodes remain one compact scf.for kernel. Only genuine
   // scalar fallback rows are emitted as straight-line SSA.
@@ -761,3 +749,4 @@ module @{{ name }} {
   }
 {% endif %}
 }
+{%- endset %}{{ real_extremum_prelude("mlir", element_type) }}{{ printed_body }}

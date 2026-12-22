@@ -328,7 +328,7 @@ pub(crate) struct AlgorithmSectionContext<'a> {
     pub(crate) source_map: Option<&'a SourceMap>,
     pub(crate) instance_name: Option<&'a str>,
     pub(crate) predefined_string_declaration: Option<rumoca_core::DefId>,
-    pub(crate) predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    pub(crate) predefined_intrinsics: ast::PredefinedIntrinsicIds,
 }
 
 pub(crate) struct AlgorithmSectionMetadata {

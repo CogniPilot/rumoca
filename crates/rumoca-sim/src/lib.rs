@@ -65,6 +65,8 @@ macro_rules! scheduled_executor_items {
     };
 }
 
+#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+mod backend_build;
 mod build_timing;
 pub mod bulk;
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
@@ -118,7 +120,7 @@ pub use native_execution::{
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_compilation {
     pub use rumoca_exec_cranelift::compiler_cache::{
-        NativeCompilationCache, NativeCompilationUsage,
+        NativeCompilationCache, NativeCompilationUsage, reuse_within_build,
     };
 }
 /// Opt-in calling-thread native emission diagnostics. No generated code reads

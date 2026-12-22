@@ -444,11 +444,8 @@ fn qualify_variable_attribute(
             &qualified,
             ast_lower::LoweringContext {
                 instance_name: None,
-                predefined_string_declaration: ctx
-                    .tree
-                    .scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path("String")),
-                predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(ctx.tree),
+                predefined_string_declaration: ctx.class_index.predefined().string(),
+                predefined_intrinsics: ctx.class_index.predefined().intrinsics(),
             },
         )?,
         source_scope,
@@ -570,11 +567,8 @@ fn qualify_modification_binding(
             &qualified,
             ast_lower::LoweringContext {
                 instance_name: None,
-                predefined_string_declaration: ctx
-                    .tree
-                    .scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path("String")),
-                predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(ctx.tree),
+                predefined_string_declaration: ctx.class_index.predefined().string(),
+                predefined_intrinsics: ctx.class_index.predefined().intrinsics(),
             },
         )?,
         ctx.imports.binding_function_scope.as_deref(),
@@ -604,11 +598,8 @@ fn qualify_declaration_binding(
             &qualified,
             ast_lower::LoweringContext {
                 instance_name: None,
-                predefined_string_declaration: ctx
-                    .tree
-                    .scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path("String")),
-                predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(ctx.tree),
+                predefined_string_declaration: ctx.class_index.predefined().string(),
+                predefined_intrinsics: ctx.class_index.predefined().intrinsics(),
             },
         )?,
         source_scope,

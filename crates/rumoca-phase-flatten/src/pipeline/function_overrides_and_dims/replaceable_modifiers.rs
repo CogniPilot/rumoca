@@ -145,7 +145,7 @@ fn qualify_redeclare_function_arg(
     .transform_expression(value.clone());
     crate::ast_lower::expression_from_ast_with_intrinsics(
         &value,
-        crate::ast_lower::PredefinedIntrinsicIds::from_tree(ctx.tree),
+        ctx.class_index.predefined().intrinsics(),
     )
     .expect("redeclare function modifier expression lowering failed")
 }
@@ -172,7 +172,7 @@ fn replaceable_function_modifier_arg(
         name,
         crate::ast_lower::expression_from_ast_with_intrinsics(
             &value,
-            crate::ast_lower::PredefinedIntrinsicIds::from_tree(ctx.tree),
+            ctx.class_index.predefined().intrinsics(),
         )
         .expect("replaceable function modifier expression lowering failed"),
         expr.span(),

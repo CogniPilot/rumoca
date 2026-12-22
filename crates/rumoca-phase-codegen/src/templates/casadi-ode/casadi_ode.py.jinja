@@ -23,8 +23,8 @@
 {%- elif operator == "And" -%}if_else(logical_and(__r{{ lhs }} != 0.0, __r{{ rhs }} != 0.0), 1.0, 0.0)
 {%- elif operator == "Or" -%}if_else(logical_or(__r{{ lhs }} != 0.0, __r{{ rhs }} != 0.0), 1.0, 0.0)
 {%- elif operator == "Atan2" -%}atan2(__r{{ lhs }}, __r{{ rhs }})
-{%- elif operator == "Min" -%}rumoca_real_min(__r{{ lhs }}, __r{{ rhs }})
-{%- elif operator == "Max" -%}rumoca_real_max(__r{{ lhs }}, __r{{ rhs }})
+{%- elif operator == "Min" -%}{{ real_extremum_name("min") }}(__r{{ lhs }}, __r{{ rhs }})
+{%- elif operator == "Max" -%}{{ real_extremum_name("max") }}(__r{{ lhs }}, __r{{ rhs }})
 {%- else -%}{{ fail("unsupported-feature:scalar.binary." ~ operator) }}
 {%- endif -%}
 {%- endmacro %}
@@ -146,7 +146,7 @@ atan2 = ca.atan2; fmin = ca.fmin; fmax = ca.fmax
 if_else = ca.if_else; logical_and = ca.logic_and; logical_or = ca.logic_or
 inf = ca.inf; nan = float("nan")
 
-{{ real_extremum_prelude("casadi") }}
+{% set printed_body %}
 {% set n_y = solve.solve_layout.state_scalar_count -%}
 N_Y = {{ n_y }}
 N_U = {{ solve.solve_layout.input_scalar_names | length }}
@@ -521,3 +521,4 @@ if __name__ == '__main__':
 	xdot0 = np.array(rhs(0.0, np.zeros(N_Y), np.zeros(N_U), np.zeros(N_P))).reshape(-1)
 	print(f"  rhs(0, 0, 0, 0) = {xdot0}")
 {%- endif %}
+{%- endset %}{{ real_extremum_prelude("casadi") }}{{ printed_body }}

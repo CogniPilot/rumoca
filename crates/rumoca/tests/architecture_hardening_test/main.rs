@@ -16,6 +16,7 @@ mod phase_diagnostics;
 mod positional_wire_fields;
 mod process_allocator;
 mod public_api_surface;
+mod real_extremum_names;
 mod repository_hygiene;
 mod size_and_validation;
 mod solve_plan_port;

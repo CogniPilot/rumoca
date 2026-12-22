@@ -242,4 +242,55 @@ mod tests {
             migration.metric.exclusions_sha256
         );
     }
+
+    /// A version bump migrates from the asset main promoted, and main can
+    /// promote better measurements before the bump lands. The checked-in
+    /// header must then be refreshed from that asset: a header behind it in
+    /// any count the migration keeps is refused, not only in `ic_ok`.
+    #[test]
+    fn a_version_bump_is_refused_while_its_header_lags_the_promoted_asset() {
+        let checked = checked_baseline();
+        let previous = checked
+            .reference_boundary_migration
+            .as_ref()
+            .unwrap()
+            .metric
+            .from_quality_gate_version;
+        let promoted_with = |advance: fn(&mut MslQualityBaselineHeader)| {
+            let mut promoted = checked.clone();
+            promoted.quality_gate_version = previous;
+            promoted.reference_boundary_migration = reviewed_boundary_migration(previous);
+            advance(&mut promoted);
+            choose_baseline(&promoted, &checked)
+        };
+        assert_eq!(
+            promoted_with(|_| {}).unwrap(),
+            BaselineChoice::CheckedInMigration
+        );
+        type Advance = fn(&mut MslQualityBaselineHeader);
+        let advances: [(&str, Advance); 15] = [
+            ("parse", |h| h.parse_models += 1),
+            ("flatten", |h| h.flatten_models += 1),
+            ("dae", |h| h.dae_models += 1),
+            ("compiled", |h| h.compiled_models += 1),
+            ("solve", |h| h.solve_models += 1),
+            ("balanced", |h| h.balanced_models += 1),
+            ("balance denominator", |h| h.balance_denominator += 1),
+            ("initial balanced", |h| h.initial_balanced_models += 1),
+            ("simulation attempts", |h| h.sim_attempted += 1),
+            ("initial-condition attempts", |h| h.ic_attempted += 1),
+            ("initial-condition solves", |h| h.ic_ok += 1),
+            ("successful simulations", |h| h.sim_ok += 1),
+            ("partial", |h| h.partial_models -= 1),
+            ("trace models", |h| {
+                h.trace_accuracy_stats.models_compared += 1
+            }),
+            ("high trace agreement", |h| {
+                h.trace_accuracy_stats.agreement_high += 1;
+            }),
+        ];
+        for (label, advance) in advances {
+            assert!(promoted_with(advance).is_err(), "promoted ahead in {label}");
+        }
+    }
 }

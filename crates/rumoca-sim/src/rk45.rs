@@ -237,15 +237,17 @@ impl SimulationSession {
         let override_apply_seconds = override_apply_start.elapsed().as_secs_f64();
         begin_stage("sim_build");
         let backend_build_start = Instant::now();
-        let (artifact, execution_backend) =
-            finish_runtime_fmi_artifact(lowered, &opts).map_err(diagnostic_sim_error)?;
-        let inner = BackendSimulationSession::new(
-            artifact,
-            &opts,
-            execution_backend,
-            instance_name,
-            integrator,
-        )?;
+        let inner = crate::backend_build::within_backend_build(|| {
+            let (artifact, execution_backend) =
+                finish_runtime_fmi_artifact(lowered, &opts).map_err(diagnostic_sim_error)?;
+            BackendSimulationSession::new(
+                artifact,
+                &opts,
+                execution_backend,
+                instance_name,
+                integrator,
+            )
+        })?;
         let backend_build_seconds = backend_build_start.elapsed().as_secs_f64();
         Ok((
             Self { inner },

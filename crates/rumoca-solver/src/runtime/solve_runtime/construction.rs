@@ -329,7 +329,7 @@ impl SolveRuntime {
             .map(|backend| {
                 CompiledLifecycle::new(
                     &model_owner.execution_source(),
-                    &visible_rows,
+                    (&visible_rows, visible_value_plan.as_ref()),
                     &structured_discrete_scalar_rhs,
                     &guarded_assignment_programs,
                     backend.as_ref(),

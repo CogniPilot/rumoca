@@ -82,7 +82,7 @@ for (var k = 0u; k < {{ ty.scalar_count }}u; k++) { rmc_work[{{ dst }} + k] = rm
 
 {%- macro binary(operator, a, b, ty) -%}
 {%- if operator in ["min", "max"] and ty.scalar.kind == "boolean" -%}({{ a }} {{ "&&" if operator == "min" else "||" }} {{ b }})
-{%- elif operator in ["min", "max"] -%}rumoca_real_{{ operator }}({{ a }}, {{ b }})
+{%- elif operator in ["min", "max"] -%}{{ real_extremum_name(operator) }}({{ a }}, {{ b }})
 {%- elif operator == "power" -%}rumoca_real_pow({{ a }}, {{ b }})
 {%- elif operator == "atan2" -%}atan2({{ a }}, {{ b }})
 {%- elif operator in ["add", "subtract", "multiply", "divide", "and", "or"] -%}({{ a }} {{ {"add": "+", "subtract": "-", "multiply": "*", "divide": "/", "and": "&&", "or": "||"}[operator] }} {{ b }})

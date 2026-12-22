@@ -19,8 +19,8 @@
 {%- elif operator == "And" -%}((__r{{ lhs }} != 0.0 && __r{{ rhs }} != 0.0) ? 1.0 : 0.0)
 {%- elif operator == "Or" -%}((__r{{ lhs }} != 0.0 || __r{{ rhs }} != 0.0) ? 1.0 : 0.0)
 {%- elif operator == "Atan2" -%}atan2(__r{{ lhs }}, __r{{ rhs }})
-{%- elif operator == "Min" -%}rumoca_real_min(__r{{ lhs }}, __r{{ rhs }})
-{%- elif operator == "Max" -%}rumoca_real_max(__r{{ lhs }}, __r{{ rhs }})
+{%- elif operator == "Min" -%}{{ real_extremum_name("min") }}(__r{{ lhs }}, __r{{ rhs }})
+{%- elif operator == "Max" -%}{{ real_extremum_name("max") }}(__r{{ lhs }}, __r{{ rhs }})
 {%- else -%}{{ fail("unsupported-feature:scalar.binary." ~ operator) }}
 {%- endif -%}
 {%- endmacro %}
@@ -340,10 +340,9 @@ static __device__ const double {{ shape.literal_result.symbol }}[] = {
 };
 {%- endfor %}
 {%- set has_functions = typed_pure_calls is defined and typed_pure_calls.owners | length > 0 %}
-{{ real_extremum_prelude("cuda", has_functions or kernel_unit) }}
+{% set printed_body %}
 {%- if lane_functions.real_bits == 32 %}
 #define RMC_FMI_CALL_REAL_BITS 32
-{{ real_extremum_prelude("cuda-f32", true) }}
 {%- endif %}
 {%- if has_functions and not kernel_unit %}
 {%- set lane_name = model_name | default("model") | sanitize %}
@@ -1870,3 +1869,4 @@ extern "C" __global__ void {{ name }}_delay_commit_batch(
 // node {{ loop.index0 }}: ScalarPrograms programs={{ node.ScalarPrograms.programs | length }}
 {%- endif %}
 {%- endfor %}
+{%- endset %}{{ real_extremum_prelude("cuda") }}{{ printed_body }}

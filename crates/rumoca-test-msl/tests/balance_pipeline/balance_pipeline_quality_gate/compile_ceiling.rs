@@ -28,28 +28,24 @@ pub(super) fn compile_ceiling_reasons(summary: &MslSummary) -> io::Result<Vec<St
         .iter()
         .map(|result| CompileTiming {
             model_name: result.model_name.clone(),
+            phase_reached: result.phase_reached.clone(),
             compile_seconds: result.compile_seconds,
             sim_build_seconds: result.sim_build_seconds,
+            ic_status: result.ic_status.clone(),
+            sim_status: result.sim_status.clone(),
+            timeout_phase: result.timeout_phase.map(|phase| phase.to_string()),
+            timeout_seconds: result.timeout_seconds,
         })
         .collect::<Vec<_>>();
     let observations = compile_observations(
         &timings,
         gauge.as_ref().map_err(String::as_str),
         &model_shards(&reference),
-    );
+    )
+    .map_err(io::Error::other)?;
     let outcome = ceilings.judge(&observations);
-    println!(
-        "MSL compile ceiling: {} models judged against the {} s line, {} on the exception list, {} inconclusive",
-        observations.len() - outcome.inconclusive.len(),
-        ceilings.line_seconds,
-        ceilings.models.len(),
-        outcome.inconclusive.len()
-    );
-    for line in &outcome.inconclusive {
-        println!("MSL compile ceiling inconclusive: {line}");
-    }
-    for line in &outcome.removable {
-        println!("MSL compile ceiling warning: {line}");
+    for line in outcome.report(&ceilings, observations.len()) {
+        println!("{line}");
     }
     Ok(outcome.failures)
 }

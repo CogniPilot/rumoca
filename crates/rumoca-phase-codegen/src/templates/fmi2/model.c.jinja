@@ -4,6 +4,7 @@
 {%- from "fmi-me-projection.jinja" import refresh_values, workspace_fields, workspace_reset, keep_storage %}
 {%- from "fmi-scalar-events.jinja" import scalar_events, event_reset, event_scratch, cs_events, initial_mode %}
 #include "model.h"
+{% set printed_body -%}
 /* Request/text storage belongs to the already admitted instance's allocator.
    FMI 2 allocateMemory returns zero-initialized storage; never mix it with free. */
 static inline void* rmc_instance_allocate(const ModelInstance* m, size_t count, size_t size) {
@@ -352,3 +353,4 @@ FMI_EXPORT fmi2Status fmi2GetRealStatus(fmi2Component c, const fmi2StatusKind ki
 FMI_EXPORT fmi2Status fmi2GetIntegerStatus(fmi2Component c, const fmi2StatusKind kind, fmi2Integer* value) { (void)c; (void)kind; (void)value; return fmi2Discard; }
 FMI_EXPORT fmi2Status fmi2GetBooleanStatus(fmi2Component c, const fmi2StatusKind kind, fmi2Boolean* value) { if (!c || !value || kind != fmi2Terminated) return fmi2Discard; *value = fmi2False; return fmi2OK; }
 FMI_EXPORT fmi2Status fmi2GetStringStatus(fmi2Component c, const fmi2StatusKind kind, fmi2String* value) { (void)c; (void)kind; (void)value; return fmi2Discard; }
+{%- endset %}{{ real_extremum_prelude("c") }}{{ printed_body }}

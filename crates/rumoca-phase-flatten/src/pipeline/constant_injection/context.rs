@@ -110,7 +110,7 @@ pub(crate) struct Context {
     /// Exact Resolve identity of the predefined `String` declaration.
     pub predefined_string_declaration: Option<rumoca_core::DefId>,
     /// Exact Resolve identities of predefined intrinsics and array constructors.
-    pub predefined_intrinsics: crate::ast_lower::PredefinedIntrinsicIds,
+    pub predefined_intrinsics: rumoca_ir_ast::PredefinedIntrinsicIds,
     /// Fully qualified constant names explicitly modified by extends clauses.
     /// These must not be overwritten by inherited declaration defaults.
     pub(crate) modified_constant_keys: rustc_hash::FxHashSet<String>,

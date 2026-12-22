@@ -20,6 +20,16 @@ fn cases() -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// The definitions of both helpers.
+fn both(language: &str) -> Option<String> {
+    let called = CalledExtrema {
+        minimum: true,
+        maximum: true,
+        ..Default::default()
+    };
+    prelude_for(language, called, "f64")
+}
+
 /// Bits that agree with `real_extremum`: every NaN is one class (its payload
 /// is not part of the rule), every other value compares bit for bit.
 fn same(actual: f64, expected: f64) -> bool {
@@ -32,7 +42,7 @@ fn the_rendered_c_helpers_compute_real_extremum_on_every_nan_case() {
     let mut source = String::from(
         "#include <math.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n",
     );
-    source.push_str(&prelude("c").unwrap());
+    source.push_str(&both("c").unwrap());
     source.push_str(
         "static double value(uint64_t bits) { double out; memcpy(&out, &bits, 8); return out; }\n",
     );
@@ -96,12 +106,17 @@ fn the_rendered_c_helpers_compute_real_extremum_on_every_nan_case() {
 fn expression_languages_print_the_same_rule() {
     // The helpers of every language are printed from one rule; each names
     // both helpers and the both-NaN sum.
-    for language in ["c", "cuda", "rust", "jax", "casadi", "wgsl"] {
-        let text = prelude(language).unwrap();
+    for language in ["c", "cuda", "rust", "jax", "casadi", "wgsl", "mlir"] {
+        let text = both(language).unwrap();
         assert!(text.contains("rumoca_real_min") && text.contains("rumoca_real_max"));
-        assert!(text.contains("(a + b)"), "{language}: {text}");
+        let sum = if language == "mlir" {
+            "arith.addf %a, %b"
+        } else {
+            "(a + b)"
+        };
+        assert!(text.contains(sum), "{language}: {text}");
     }
-    assert!(prelude("fortran").is_none());
+    assert!(both("fortran").is_none());
 }
 
 /// A C translation unit defines the helpers only when its problem applies a
@@ -153,6 +168,69 @@ fn the_c_helpers_are_declared_only_for_a_problem_that_applies_min_or_max() {
                 "{with}"
             );
         }
+    }
+}
+
+/// A call is recorded in the render that prints it, and only there.
+#[test]
+fn a_render_defines_the_helpers_it_named() {
+    let render = |body: &str| {
+        crate::codegen::create_environment()
+            .render_str(
+                &format!(
+                    "{{% set body %}}{body}{{% endset %}}{{{{ real_extremum_prelude('c') }}}}"
+                ),
+                (),
+            )
+            .unwrap()
+    };
+    let defined = |text: &str| {
+        [
+            "double rumoca_real_min(",
+            "double rumoca_real_max(",
+            "float rumoca_real_min32(",
+            "float rumoca_real_max32(",
+        ]
+        .map(|definition| text.contains(definition))
+    };
+    let none = render("rumoca_real_min(a, b)");
+    assert_eq!(defined(&none), [false; 4], "only the table names a helper");
+    let minimum = render("{{ real_extremum_name('min') }}(a, b)");
+    assert_eq!(defined(&minimum), [true, false, false, false]);
+    let maximum32 = render("{{ real_extremum_name('max', true) }}(a, b)");
+    assert_eq!(defined(&maximum32), [false, false, false, true]);
+}
+
+/// A template that defines before it prints its body is refused, whether the
+/// body prints the call itself or through independently rendered partials.
+#[test]
+fn a_call_after_the_definitions_is_refused() {
+    let mut environment = crate::codegen::create_environment();
+    environment
+        .add_template("item", "{{ real_extremum_name('min') }}(a, b)")
+        .unwrap();
+    for body in [
+        "{{ real_extremum_name('min') }}(a, b)",
+        "{{ render_items_in_order('item', [1, 2], {}) }}",
+    ] {
+        let error = environment
+            .render_str(&format!("{{{{ real_extremum_prelude('c') }}}}{body}"), ())
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("print the unit's body first"),
+            "{error}"
+        );
+        let text = environment
+            .render_str(
+                &format!("{{% set body %}}{body}{{% endset %}}{{{{ real_extremum_prelude('c') }}}}{{{{ body }}}}"),
+                (),
+            )
+            .unwrap();
+        assert_eq!(
+            text.matches("static inline double rumoca_real_min(")
+                .count(),
+            1
+        );
     }
 }
 

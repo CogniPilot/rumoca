@@ -1,5 +1,7 @@
 {%- from "fmi-me-projection.jinja" import rows_unit %}
 #include "model.h"
+{% set printed_body -%}
 /* Residual-row programs of the projection blocks. */
 typedef int RmcRowsUnit;
 {{ rows_unit(me_refresh) }}
+{%- endset %}{{ real_extremum_prelude("c") }}{{ printed_body }}
