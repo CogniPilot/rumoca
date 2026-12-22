@@ -155,10 +155,6 @@ impl ReductionObserver for PanicsInPassA {
     fn observe(&mut self, _: ReductionEvent<'_>) {
         panic!("pass A fails");
     }
-
-    fn records_events(&self) -> bool {
-        false
-    }
 }
 
 /// A panic in pass A cancels pass B before the scope waits on it, and the
