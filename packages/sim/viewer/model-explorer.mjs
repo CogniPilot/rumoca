@@ -4,7 +4,7 @@ function element(name, text, className) {
   return Object.assign(document.createElement(name), {textContent: text, className});
 }
 
-export function mountModelExplorer(parent, entities, {open = false, add, initial = 0, camera} = {}) {
+export function mountModelExplorer(parent, entities, {open = false, add, initial = 0, camera, panels = []} = {}) {
   const panel = element('details', '', 'model-explorer');
   panel.open = open && !matchMedia('(max-width: 700px)').matches;
   const summary = element('summary', 'Model Explorer', '');
@@ -15,11 +15,12 @@ export function mountModelExplorer(parent, entities, {open = false, add, initial
   status.setAttribute('role', 'status');
   panel.append(summary, tree, properties, status);
   if (camera) {
-    const panels = element('section', '', 'scene-panels');
-    panels.setAttribute('aria-label', 'Scene tools');
-    panel.name = camera.panel.name = 'scene-tools';
-    panels.append(panel, camera.panel);
-    parent.append(panels);
+    const container = element('section', '', 'scene-panels');
+    container.setAttribute('aria-label', 'Scene tools');
+    const entries = [panel, camera.panel, ...panels];
+    for (const entry of entries) entry.name = 'scene-tools';
+    container.append(...entries);
+    parent.append(container);
   } else parent.append(panel);
 
   function readField(field) {

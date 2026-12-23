@@ -4,6 +4,9 @@ import {createBrowserViewport} from '../../browser-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
+import {mountDistricts} from './districts.mjs';
+import {mountDriveRecording} from '../../drive-recording.mjs';
+import {mountDistrictMap} from './district-map.mjs';
 import {modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
 import {mountModelExplorer} from '../../model-explorer.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from '../../scene-camera.mjs';
@@ -72,7 +75,8 @@ async function loadScene(scene) {
   const city = manifest.scene ? (await new GLTFLoader().loadAsync(modelAssetUrl(model, manifest.scene).href)).scene : new T.Group();
   scene.add(city);
   setStreetlights(city, manifest.streetlights === true);
-  return {city, signals, updateTraffic: bindTrafficLights(city, signals), metadata};
+  const map = manifest.tiles && await (await fetch(modelAssetUrl(model, manifest.tiles))).json();
+  return {city, signals, updateTraffic: bindTrafficLights(city, signals), metadata, map, model};
 }
 
 function addGround(scene, {size,color,grid}) {
@@ -175,6 +179,7 @@ function createRenderer(canvas, address, controls, signal) {
   controls.append($('rendererControl'));
   const native = createBrowserViewport(canvas, $('sceneRenderer'), address, signal);
   return {
+    captureRenderer: renderer,
     render(scene, camera) {
       if (native?.selected) native.draw(scene, camera);
       else renderer.render(scene, camera);
@@ -185,7 +190,7 @@ function createRenderer(canvas, address, controls, signal) {
 }
 
 async function run() {
-  if (world !== 'city' && world !== 'empty') throw new Error('This page needs a driving world.');
+  if (!['city', 'empty', 'indianapolis'].includes(world)) throw new Error('This page needs a driving world.');
   const address = new URL(location.href);
   const requested = address.searchParams.get('system') ?? 'defender';
   if (!Object.hasOwn(worlds[world].entities, requested)) throw new Error('This entity is unavailable in this world.');
@@ -225,9 +230,20 @@ async function run() {
   }
 
   const visual = metadata.visualization;
-  const [{session, index}, {signals, updateTraffic, metadata: worldMetadata}, createVisual] = await Promise.all([
-    openRuntime(world),
-    loadScene(scene),
+  const landscape = loadScene(scene);
+  const runtime = landscape.then(({map}) => {
+    if (!map?.spawns?.length) return openRuntime(world);
+    const point = map.spawns.find(spawn => spawn.id === address.searchParams.get('spawn')) ?? map.spawns[0];
+    return openRuntime(world, {
+      'system.initialState[1]': point.east,
+      'system.initialState[2]': point.north,
+      'system.initialState[3]': point.heading,
+      'system.initialState[7]': point.up,
+    });
+  });
+  const [{session, index}, {signals, updateTraffic, metadata: worldMetadata, map, model}, createVisual] = await Promise.all([
+    runtime,
+    landscape,
     visual && loadLinkedVisual({...visual, url: modelAssetUrl(modelId, visual.glb)}),
   ]);
   const layout = renderedLayout(index.variables, renderPrefix(index.variables));
@@ -238,6 +254,14 @@ async function run() {
   let values = session.read_bound(read);
   const visuals = [createVisual];
   const drawn = renderedScene(scene, layout, {visuals});
+  if (map?.viewDistance) {
+    camera.far = map.viewDistance;
+    camera.updateProjectionMatrix();
+  }
+  const districts = map && mountDistricts(scene, map, file => modelAssetUrl(model, file), hud.signal);
+  const navigation = map && mountDistrictMap(map, map.spawns);
+  const recording = map && metadata.recordingCamera && mountDriveRecording(renderer.captureRenderer ?? renderer,
+    scene, drawn.body(followed), metadata.recordingCamera, {world, coordinates: map.coordinates, origin: map.origin}, hud.signal);
 
   // With an invitation in the address, join its room; other players are drawn as their poses arrive.
   const frame = renderFrame(layout.maxLinks);
@@ -287,6 +311,10 @@ async function run() {
     spawned.update(lightMode(), false);
     updateTraffic(output => values[scalarAt[output]]);
     cameraPane.draw();
+    if (districts) {
+      const position = drawn.body(followed).position;
+      districts.update(position.x, position.z, camera.position.x, camera.position.z);
+    }
     if (room) {
       const now = performance.now(), seen = new Set();
       for (const [id, left, right, fraction] of room.poses(now)) {
@@ -303,6 +331,8 @@ async function run() {
 
     // The readout: the followed entity's pose, every scalar output by its own name, and the room.
     const {r, q} = entityPose(layout, values, followed);
+    navigation?.setPose(r[0], r[1], yawOf(q));
+    recording?.capture(session.time());
     const readout = $('readout');
     Object.assign(readout.dataset, {
       time: session.time().toFixed(2), east: r[0].toFixed(3), north: r[1].toFixed(3), up: r[2].toFixed(3), yaw: yawOf(q).toFixed(4),
@@ -332,7 +362,7 @@ async function run() {
         fixed: fields.fixed,
       };
     }),
-  ], {initial: followed + 1, camera: cameraPane, add: {
+  ], {initial: followed + 1, camera: cameraPane, panels: [navigation,recording].filter(Boolean).map(item=>item.panel), add: world !== 'indianapolis' && {
     list: () => spawnChoices(world, new URL('../../spawn-pack.json', import.meta.url)),
     spawn: spawned.spawn,
   }});
@@ -358,6 +388,10 @@ async function run() {
     if (now - since >= 1000) {
       $('runStats').textContent = (frames * 1000 / (now - since)).toFixed(0) + ' FPS · ' + (simulated * 1000 / (now - since)).toFixed(2) + '× real time';
       frames = 0; simulated = 0; since = now;
+    }
+    if (owed >= step && districts && placedObstacles) {
+      const {r} = entityPose(layout, values, followed);
+      placedObstacles.write(districts.obstacles(r[0], r[1], placedObstacles.capacity));
     }
     while (owed >= step) {
       simulated += step;

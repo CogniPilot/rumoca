@@ -1,0 +1,23 @@
+{
+  "name": "Downtown Indianapolis",
+  "tags": ["Outdoor", "Robotics"],
+  "spawns": [
+    {"id": "washington", "label": "Washington Street", "east": -60, "north": 0, "heading": 1.570796327},
+    {"id": "fountain-square", "label": "Fountain Square", "east": 1455, "north": -1621, "heading": 1.570796327},
+    {"id": "virginia-avenue", "label": "Virginia Avenue", "east": 475, "north": -504, "heading": 2.317713}
+  ],
+  "cameras": [
+    {
+      "id": "downtown", "label": "Downtown", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [105, 25, 24],
+      "orbit": {"angle": -0.77, "tilt": 0.58, "distance": 440, "minDistance": 15, "maxDistance": 3500},
+      "fovDegrees": 49
+    },
+    {
+      "id": "fountain", "label": "Fountain Square", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [1404, -1627, 1],
+      "orbit": {"angle": 1.13, "tilt": 0.49, "distance": 156, "minDistance": 15, "maxDistance": 1200},
+      "fovDegrees": 53
+    }
+  ]
+}

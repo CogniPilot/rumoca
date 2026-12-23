@@ -105,7 +105,7 @@ const oceanSceneScripts = '<script src="propulsion.js"></script><script src="sub
 // scene's. The HUD's markup has one home, the viewer page, until it becomes a
 // module of its own.
 export async function cityPage(viewer, world = 'city') {
-  const folder = world === 'empty' ? 'Empty' : 'City';
+  const folder = {empty: 'Empty', city: 'City', indianapolis: 'Indianapolis'}[world];
   const title = modelMetadata(join(packageDir, '../../modelica/packs/RumPakStd/Worlds', folder)).name;
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>' + title + ' · Rumoca Sim</title>', 'title');
@@ -226,6 +226,7 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   add('ocean.html', {source: 'sim', text: () => oceanPage(shell)});
   add('city.html', {source: 'sim', text: () => cityPage(shell)});
   add('empty.html', {source: 'sim', text: () => cityPage(shell, 'empty')});
+  add('indianapolis.html', {source: 'sim', text: () => cityPage(shell, 'indianapolis')});
   add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: () => rumocaNotices()});
 
   const folder = resolve(generated);
@@ -243,8 +244,11 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
     for (const path of await filesUnder(resolve(folder))) add(published + path, {source: 'runtime', file: join(resolve(folder), path)});
   };
   await libraryRuntime(runtime, 'runtime/');
-  requireBuiltFrom(JSON.parse(await readFile(join(resolve(runtime), 'empty/manifest.json'), 'utf8')),
-    built, 'The Empty World runtime');
+  for (const world of ['empty', 'indianapolis']) {
+    const folder = join(resolve(runtime), world);
+    const manifest = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'));
+    requireBuiltFrom(manifest, built, 'The runtime in ' + folder);
+  }
   for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
   await libraryRuntime(microduck, libraryMicroduckRollers);
   const staged = [];

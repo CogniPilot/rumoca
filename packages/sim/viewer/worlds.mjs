@@ -39,6 +39,12 @@ export const worlds = Object.freeze({
       agibot: 'AgibotA3Ultra',
     },
   },
+  indianapolis: {
+    model: 'RumPakStd.Worlds.Indianapolis.World',
+    page: './indianapolis.html',
+    entities: {defender: 'Defender110'},
+    solo: true,
+  },
   empty: {
     model: 'RumPakStd.Worlds.Empty.World',
     page: './empty.html',

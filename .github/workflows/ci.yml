@@ -3176,7 +3176,7 @@ jobs:
         shell: bash
         run: .github/scripts/ensure-msl-release-zip.sh
 
-      - name: Check library scenarios and build City, Empty World, and MicroDuck runtimes
+      - name: Check library scenarios and build driving and MicroDuck runtimes
         # The same commands the Template Runtime (wasm) job checks the runtime
         # with: /sim publishes what was built from this commit's Modelica.
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
@@ -3198,6 +3198,10 @@ jobs:
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
           node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+          target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
+            -m RumPakStd.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm -o "$work/indianapolis"
+          node packages/sim/build-runtime.mjs "$work/indianapolis/RumPakStd_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"

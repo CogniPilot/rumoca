@@ -144,8 +144,8 @@ const server = createServer(async (request, response) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
     const gui = bevyHud ? ' data-bevy-hud="true"' : '';
     const renderer = shaderFile ? ' data-modelica-renderer="true"' : '';
-    if (path === '/sim/city.html' || path === '/sim/empty.html') {
-      const world = path === '/sim/empty.html' ? 'empty' : 'city';
+    if (/^\/sim\/(city|empty|indianapolis)\.html$/.test(path)) {
+      const world = path.slice('/sim/'.length, -'.html'.length);
       const walking = world === 'city' && agibotRunner ? ' data-agibot-walking="true"' : '';
       const page = (await cityPage(viewer, world)).replace(`<body data-world="${world}">`, `<body data-world="${world}"${walking}${renderer}${gui}>`);
       response.writeHead(200, {'Content-Type': mime['.html'], 'Cache-Control':'no-store',
