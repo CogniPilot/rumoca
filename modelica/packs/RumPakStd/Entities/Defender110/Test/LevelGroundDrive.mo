@@ -19,6 +19,7 @@ equation
   // Each check falls between two plant steps, just before the commands change.
   when time>=.99 then
     assert(system.engineStarts==1 and bottomed.engineStarts==1,"Each engine starts once");
+    assert(system.tireSqueal==0,"Pulling away in a straight line keeps the tires quiet");
     assert(bottomed.suspensionBottomOuts==1,"A compression into the bump stops produces one event");
   end when;
   when time>=2.99 then
@@ -28,6 +29,7 @@ equation
   when time>=5.99 then
     assert(system.plant.tireSlipSpeed>.6 and max(abs(system.plant.tireSlipAngle))>.02,
       "Hard cornering creates measurable tread slip and lateral slip angle");
+    assert(system.tireSqueal>.2,"Sustained hard cornering produces tire squeal");
     assert(heading>1.5 and east>30,"Right steering turns the vehicle clockwise, toward the east");
     assert(min(axleForward[1:2])>.01,"The rendered front wheels point into the right turn");
     assert(max(abs(axleForward[3:4]))<1e-6,"The rear wheels stay aligned with the chassis");
@@ -35,6 +37,7 @@ equation
   when time>=11.99 then
     assert(speed==0,"Full brake stops the vehicle and holds it");
     assert(system.plant.tireSlipSpeed==0,"Parking brake pressure alone creates no tread slip");
+    assert(system.tireSqueal==0,"Tire squeal decays to silence after stopping");
     assert(system.engineStarts==1 and bottomed.suspensionBottomOuts==1,
       "Retained event counters do not emit repeated starts or impacts");
     assert(system.plant.gear>0,"The vehicle stays in a forward gear until reverse is requested");

@@ -11,12 +11,16 @@ model System "World-coupled Defender110 with driver commands"
   input Real steering=0 "Steering wheel, -1 full left to 1 full right";
   input Real boost=0 "Share of the remaining engine torque, 0 to 1";
   input Real reverseRequest=0 "Above 0.5 selects reverse once the vehicle has stopped";
+  output Real tireSqueal(min=0,max=1,start=0,fixed=true) "Sustained tire scrub fades in and out";
   output Real engineStarts(start=0,fixed=true) "Engine start event count";
   output Real suspensionBottomOuts(start=0,fixed=true) "Suspension impact event count";
   discrete Real held[21](start=initialState,each fixed=true);
 protected
   discrete Boolean atBumpStop[4](each start=false,each fixed=true);
   discrete Real impactCooldown(unit="s",start=0,fixed=true);
+  constant Real squealDelay(unit="s")=.2;
+  discrete Real skidTime(unit="s",start=0,fixed=true);
+  discrete Real squealTarget(start=0,fixed=true);
   discrete Boolean newImpact(start=false,fixed=true);
   Real instrumentReading[2]={abs(plant.state[4]),plant.engineRPM} "Speed and engine rpm";
   Real needleAngle[2](each unit="rad");
@@ -27,6 +31,9 @@ public
 equation
   when sample(stepTime,stepTime) then
     held=pre(plant.state);
+    skidTime=if pre(plant.tireSkidDemand)>0 then min(squealDelay,pre(skidTime)+stepTime) else 0;
+    squealTarget=if skidTime>=squealDelay then pre(plant.tireSkidDemand) else 0;
+    tireSqueal=pre(tireSqueal)+min(stepTime/.25,max(-stepTime/.18,squealTarget-pre(tireSqueal)));
     atBumpStop={pre(plant.bumpStopClearance[k])<=0 for k in 1:4};
     newImpact=sum(if atBumpStop[k] and not pre(atBumpStop[k]) then 1 else 0 for k in 1:4)>0;
     engineStarts=pre(engineStarts)+(if pre(held[11])<500 and pre(plant.engineRPM)>=500 then 1 else 0);

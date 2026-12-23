@@ -11,6 +11,7 @@ import {mountDriveRecording} from '../../drive-recording.mjs';
 import {mountDistrictMap} from './district-map.mjs';
 import {modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
 import {mountModelExplorer} from '../../model-explorer.mjs';
+import {mountPlanarMirrors} from '../../planar-mirrors.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from '../../scene-camera.mjs';
 import {inspectParameters} from '../../runtime-inspector.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
@@ -179,15 +180,20 @@ function createRenderer(canvas, address, controls, signal) {
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   document.body.dataset.renderer = 'three';
-  if (document.body.dataset.modelicaRenderer !== 'true' && document.body.dataset.bevyHud !== 'true') return renderer;
-
-  controls.append($('rendererControl'));
-  const native = createBrowserViewport(canvas, $('sceneRenderer'), address, signal);
+  const hasNativeViewport = document.body.dataset.modelicaRenderer === 'true' || document.body.dataset.bevyHud === 'true';
+  if (hasNativeViewport) controls.append($('rendererControl'));
+  const native = hasNativeViewport && createBrowserViewport(canvas, $('sceneRenderer'), address, signal);
+  const mirrors = mountPlanarMirrors(renderer, signal);
   return {
     captureRenderer: renderer,
-    render(scene, camera) {
-      if (native?.selected) native.draw(scene, camera);
-      else renderer.render(scene, camera);
+    render(scene, camera, mirroredBody) {
+      if (native?.selected) {
+        mirrors(scene, camera);
+        native.draw(scene, camera);
+      } else {
+        mirrors(scene, camera, mirroredBody);
+        renderer.render(scene, camera);
+      }
     },
     setSize(width, height, updateStyle) { renderer.setSize(width, height, updateStyle); },
     setPixelRatio(ratio) { renderer.setPixelRatio(ratio); },
@@ -321,7 +327,7 @@ async function run() {
     drawn.lights(followed, lampState(lightMode(), false, values[scalarAt.braking], values[scalarAt.gear]));
     spawned.update(lightMode(), false);
     updateTraffic(output => values[scalarAt[output]]);
-    cameraPane.draw();
+    const mirroredBody = cameraPane.draw();
     const {r, q} = entityPose(layout, values, followed);
     const yaw = yawOf(q);
     if (districts) {
@@ -344,7 +350,7 @@ async function run() {
       for (const [id, peer] of others) if (!seen.has(id)) { peer.remove(); others.delete(id); }
       if (!seen.size) peerShown = undefined;
     }
-    renderer.render(scene, camera);
+    renderer.render(scene, camera, mirroredBody);
     audio.update(camera, !hud.paused);
 
     // The readout: the followed entity's pose, every scalar output by its own name, and the room.

@@ -68,6 +68,7 @@ MATERIALS = [
     material("WheelPaint", 0x292B30, .32, .57),
     material("Bumper", 0x242930, .69),
     material("BrightTrim", 0xABB8BF, .3, .62),
+    material("MirrorGlass", 0x81919B, .18, .65),
     material("Glazing", 0x6E8D9A, .17, alpha=.25),
     material("PrivacyGlass", 0x233B48, .16, alpha=.60),
     material("Tire", 0x232426, .93),
@@ -107,13 +108,17 @@ for name in ("BodyPaint", "RoofPaint"):
 
 
 class Assembly:
-    def __init__(self, name, at=(0, 0, 0), parent=None):
+    def __init__(self, name, at=(0, 0, 0), parent=None, rotation=None, mirror_size=None):
         self.name = name
         self.at = at
+        self.rotation = rotation
+        self.mirror_size = mirror_size
         self.parts = []
         self.children = []
         self.cad = DOC.addObject("App::Part", name)
         self.cad.Placement.Base = V(*at)
+        if rotation is not None:
+            self.cad.Placement.Rotation = rotation
         if parent is not None:
             parent.children.append(self)
             parent.cad.addObject(self.cad)
@@ -339,10 +344,27 @@ def glazing(chassis):
         ]
         for i, points in enumerate(seams):
             chassis.add(f"Door shut line {side} {i}", "Bumper", stroke(outer(points), 2.6))
-        chassis.add(f"Door mirror {side}", "RoofPaint", cushion(side * 969, 1018, 1347, 168, 177, 129, 32))
-        chassis.add(f"Mirror glass {side}", "BrightTrim", face(outer([
-            (908, 927, 1364), (1036, 927, 1364), (1036, 927, 1459), (908, 927, 1459),
-        ]), (0, -1, 0)), False)
+        chassis.add(f"Door mirror {side}", "RoofPaint", cushion(side * 969, 1035, 1347, 168, 169, 129, 32))
+        name = "LeftDoorMirror" if side < 0 else "RightDoorMirror"
+        yaw, pitch = (12.5, -6) if side < 0 else (-25, -4)
+        mirror(chassis, name, (side * 972, 920, 1411), (128, 95), yaw, pitch)
+
+
+def mirror(chassis, name, at, size, yaw, pitch):
+    width, height = size
+
+    def outline(extra):
+        x, z, corner = width / 2 + extra, height / 2 + extra, 7
+        return [(-x + corner, 0, -z), (x - corner, 0, -z), (x, 0, -z + corner),
+                (x, 0, z - corner), (x - corner, 0, z), (-x + corner, 0, z),
+                (-x, 0, z - corner), (-x, 0, -z + corner)]
+
+    aim = App.Rotation(V(0, 0, 1), yaw).multiply(App.Rotation(V(1, 0, 0), pitch))
+    housing = Assembly(name + "Housing", at, chassis, rotation=aim)
+    mount = face(outline(5), (0, -1, 0)).extrude(V(0, 21, 0))
+    housing.add(name + " bezel", "Bumper", mount, False)
+    glass = Assembly(name, (0, -.8, 0), housing, mirror_size=size)
+    glass.add(name + " reflective surface", "MirrorGlass", face(outline(0), (0, -1, 0)), False)
 
 
 def lamp_ring(outer, inner):
@@ -517,6 +539,8 @@ def interior(chassis, sweeps):
     add("Warm cabin headliner", "SeatInsert", cushion(0, -708, 1860, 1570, 2690, 22, 92))
     add("Cabin dome lamp", "CabinDome", cushion(0, 160, 1849, 125, 105, 19, 25))
     Assembly("CabinLampOrigin", (0, 160, 1840), chassis)
+    add("Interior mirror mount", "Bumper", stroke([(0, 633, 1779), (0, 704, 1869)], 8))
+    mirror(chassis, "InteriorRearViewMirror", (0, 623, 1779), (241, 64), -17.5, 5.5)
 
 
 def dial_number(value, x, z):
@@ -715,6 +739,11 @@ def export_gltf(roots, destination):
 
     def node(assembly):
         root = {"name": assembly.name, "translation": gl_position(assembly.at)}
+        if assembly.rotation is not None:
+            x, y, z, w = assembly.rotation.Q
+            root["rotation"] = [x, z, -y, w]
+        if assembly.mirror_size is not None:
+            root["extras"] = {"planarMirror": [dimension / 1000 for dimension in assembly.mirror_size]}
         index = append("nodes", root)
         primitives = []
         for material_index in sorted({index for index, _, _ in assembly.parts}):

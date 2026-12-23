@@ -15,7 +15,10 @@ The conventional cluster uses a left-hand 150 mph speedometer, a right-hand
 7,000 RPM petrol-engine tachometer with a redline, and a central information
 panel. [Defender instrument panel service description](https://www.lrdefender.org/instrument_panel_cluster-737.html)
 
-The exported GLB uses metres with Y up and −Z forward.
+The exported GLB uses metres with Y up and −Z forward. The two door mirrors
+and the interior mirror are separate planar meshes in the editable assembly.
+Their GLB nodes carry the `planarMirror` aperture dimensions in metres. The
+browser uses those planes to render live reflections in the driver view.
 
 The FreeCAD assembly and its generator are in `Source/`. To regenerate the
 assembly and GLB, set `SUV_OUTPUT_DIR` to a scratch directory and run
@@ -47,8 +50,9 @@ bottom-out. The latter fires when a wheel first reaches maximum compression.
 [model.json](../model.json) binds those outputs to the common audio system.
 The engine loop plays at its recorded pitch at 2620 RPM, calibrated from the
 approximately 87 Hz firing tone for a four-cylinder engine. The skid loop
-fades in as predicted tread slip speed rises. The engine-start and
-suspension-impact clips play once per event.
+fades in quietly when the estimated slip of a loaded tire exceeds 1.15 m/s
+for about 0.2 s. The onset and decay follow the Modelica squeal signal.
+The engine-start and suspension-impact clips play once per event.
 
 The source recordings are in `Source/`. Run `python3 Source/build-drive-audio.py`
 with FFmpeg and libopus installed to regenerate the effects. The rolling tire

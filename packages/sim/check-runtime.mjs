@@ -29,7 +29,7 @@ const plan = {
   ],
   // The drive's own outputs, and everything its Render System gives the page
   // (rendered.mjs), wherever the world puts it.
-  outputs: '^(chassisENU|wheelsENU|attitude|wheelSteer|wheelSpin|tireSlipRatio|tireSlipAngle)\\[|^(speed|engineRPM|gear|braking|tireSlipSpeed|engineStarts|suspensionBottomOuts|northSouthSignal|eastWestSignal)$'
+  outputs: '^(chassisENU|wheelsENU|attitude|wheelSteer|wheelSpin|tireSlipRatio|tireSlipAngle)\\[|^(speed|engineRPM|gear|braking|tireSlipSpeed|tireSqueal|engineStarts|suspensionBottomOuts|northSouthSignal|eastWestSignal)$'
     + '|(^|\\.)render\\.(id|meshId|pose|nLinks|linkPose)\\[',
 };
 // How far the two runs may differ, per output family, with the unit. The
@@ -43,6 +43,7 @@ const tolerance = [
   [/^attitude\[/, 1e-9, 'rad'],
   [/^wheelSteer\[/, 1e-9, 'rad'],
   [/^wheelSpin\[/, 1e-9, 'rad'],
+  [/^tireSqueal$/, 1e-9, ''],
   [/^tireSlipRatio\[/, 1e-9, ''],
   [/^tireSlipAngle\[/, 1e-9, 'rad'],
   [/^(speed|tireSlipSpeed)$/, 1e-9, 'm/s'],
@@ -110,7 +111,7 @@ assert.deepEqual(component.inputNames.filter(name=>!name.startsWith('placedObsta
   'the runtime takes the five driver inputs');
 assert.ok(component.inputNames.includes('placedObstacles[1,7]'), 'the runtime accepts world-space placement boxes');
 const renderNames = names.filter(name => /render\./.test(name));
-assert.equal(names.length - renderNames.length, 3 + 3 + 12 + 4 + 2 + 4 + 4 + 7 + 2, 'the runtime has the drive outputs and the two signal aspects');
+assert.equal(names.length - renderNames.length, 3 + 3 + 12 + 4 + 2 + 4 + 4 + 8 + 2, 'the runtime has the drive outputs and the two signal aspects');
 // The Defender is one entity with four wheels and two gauges: id, meshId, pose[7], nLinks and linkPose[6,7].
 assert.equal(renderNames.length, 1 + 1 + 7 + 1 + 6 * 7, 'the runtime renders the Defender, its wheels and dash needles: ' + renderNames.length);
 assert.ok(names.every(name => tolerance.some(([pattern]) => pattern.test(name))), 'every output has a tolerance');

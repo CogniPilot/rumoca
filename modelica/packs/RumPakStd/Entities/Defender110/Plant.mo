@@ -15,6 +15,7 @@ model Plant "Defender 110 P300 S with four wheel terrain-height inputs"
   output Real engineRPM, gear, braking;
   output Real tireSlipRatio[4] "Longitudinal slip in wheel order, positive for forward wheel overspeed";
   output Real tireSlipAngle[4](each unit="rad") "Lateral tire slip angle in wheel order";
+  output Real tireSkidDemand(min=0,max=1) "Peak normalized scrub demand on the loaded tread";
   output Real tireSlipSpeed(unit="m/s") "Largest estimated tread slip speed among loaded wheels";
   output Real bumpStopClearance[4](each unit="m") "Remaining compression before the mechanical limit";
   output Real suspensionENU[4,3], wheelNormal[4], driveBrakeENU[2,3];
@@ -76,7 +77,7 @@ protected
   Real previousGear, nextGear, direction, previousSpeed, averageSpeed;
   Real steerAtWheel[4], wheelSpeed[4];
   Real tireDemand[2](each unit="N"), tireSlip[4,2];
-  Real treadSlipSpeed[4](each unit="m/s");
+  Real treadSlipSpeed[4](each unit="m/s"), loadedSlipSpeed[4](each unit="m/s");
   Real driveEnabled;
   constant Real cornerLoad(unit="N")=sprungMass*gravity/4;
 
@@ -234,8 +235,10 @@ equation
     tireSlipAngle[k] = atan(tireSlip[k,2]*min(1,abs(wheelSpeed[k])/3));
     treadSlipSpeed[k] = abs(wheelSpeed[k])*min(1,abs(wheelSpeed[k])/3)*
       sqrt(tireSlip[k,1]^2+tireSlip[k,2]^2);
+    loadedSlipSpeed[k] = treadSlipSpeed[k]*min(1,wheelNormal[k]/(.6*cornerLoad));
   end for;
   tireSlipSpeed = max(treadSlipSpeed);
+  tireSkidDemand = min(1,max(0,(max(loadedSlipSpeed)-1.15)/1.45));
   verticalScale = max(.1,cos(state[12])*cos(state[14]));
   unconstrainedHeaveRate = previous[8]+dt*(sum(wheelForces)/sprungMass-gravity);
   unconstrainedHeight = previous[7]+dt*unconstrainedHeaveRate;

@@ -25,7 +25,7 @@ function cameraScope({body, views: declarations}, camera) {
   const declared = bindCameraViews(declarations ?? [], anchors);
   const views = declared.size ? declared : bindCameraViews([fallback], anchors);
   return {
-    views, selected: views.keys().next().value,
+    body, views, selected: views.keys().next().value,
     rig: cameraSystem(T, camera, id => modelCameraComponents(views.get(id))),
   };
 }
@@ -117,5 +117,6 @@ export function mountSceneCamera(canvas, camera, {world, signal, redraw}) {
     rig.projection(view.fovDegrees, view.near ?? defaultNear);
     rig.place(view);
     rig.apply(view.orbit?.distance ?? mount.range, 0, false);
+    return view.mode === 'firstPerson' ? scope.body : undefined;
   }};
 }

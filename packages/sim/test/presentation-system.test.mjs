@@ -6,6 +6,7 @@ import {actionForKey, bindCameraViews} from '../viewer/presentation-system.mjs';
 import {cameraSystem, modelCameraComponents} from '../viewer/camera-system.mjs';
 import {createAudioSystem} from '../viewer/audio-system.mjs';
 import {telemetryAudio} from '../viewer/model-audio.mjs';
+import {mirrorView} from '../viewer/planar-mirrors.mjs';
 
 const presentation = JSON.parse(await readFile(new URL(
   '../../../modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
@@ -60,6 +61,21 @@ test('the locked driver view can look and zoom without leaving the seat', () => 
   assert.ok(camera.position.distanceTo(seat) < 1e-10);
   assert.ok(camera.getWorldDirection(new THREE.Vector3()).distanceTo(straightAhead) > .1);
   assert.equal(camera.near, .035);
+});
+
+test('a planar mirror reflects the eye and clips at its own glass', () => {
+  const glass = new THREE.Object3D();
+  glass.position.set(2, 3, 4);
+  glass.rotation.y = .4;
+  glass.updateMatrixWorld();
+  const eye = glass.localToWorld(new THREE.Vector3(.18, -.04, .9));
+  const view = mirrorView();
+  assert.equal(view.place(glass, eye, .4, .2, 150), true);
+  assert.ok(glass.worldToLocal(view.camera.position.clone()).distanceTo(new THREE.Vector3(.18, -.04, -.9)) < 1e-12);
+  const upperLeft = glass.localToWorld(new THREE.Vector3(.2, .1, 0)).project(view.camera);
+  assert.ok(Math.abs(upperLeft.x + 1) < 1e-12 && Math.abs(upperLeft.y - 1) < 1e-12);
+  assert.ok(upperLeft.z < -1, 'the glass itself is just outside the near plane');
+  assert.equal(view.place(glass, glass.localToWorld(new THREE.Vector3(0, 0, -.8)), .4, .2, 150), false);
 });
 
 function testAudioContext() {

@@ -53,10 +53,10 @@
     },
     {
       "clip": "audio/tire-skid.opus",
-      "output": "tireSlipSpeed",
+      "output": "tireSqueal",
       "referenceDistance": 10,
       "maxDistance": 75,
-      "curve": [[0, 0.86, 0], [0.4, 0.86, 0], [0.75, 0.93, 0.22], [1.5, 1, 0.55], [3.5, 1.17, 0.72]]
+      "curve": [[0, 0.88, 0], [0.18, 0.91, 0.035], [0.55, 1, 0.19], [1, 1.08, 0.42]]
     },
     {
       "clip": "audio/engine-start.opus",

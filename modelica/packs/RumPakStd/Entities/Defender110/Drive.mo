@@ -23,6 +23,7 @@ model Drive "Defender110 driven through simulation inputs in a chosen world"
   output Real tireSlipRatio[4]=system.plant.tireSlipRatio "Longitudinal slip in wheel order";
   output Real tireSlipAngle[4](each unit="rad")=system.plant.tireSlipAngle "Lateral slip in wheel order";
   output Real tireSlipSpeed(unit="m/s")=system.plant.tireSlipSpeed "Largest estimated tread slip speed";
+  output Real tireSqueal=system.tireSqueal "Normalized audible tire scrub";
   output Real engineStarts=system.engineStarts "Engine start event count";
   output Real suspensionBottomOuts=system.suspensionBottomOuts "Suspension impact event count";
   output Real body[8]=system.body "This vehicle's body row, to hand to the other vehicles";
