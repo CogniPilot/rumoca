@@ -19,11 +19,42 @@ All simulation coordinates are in metres relative to NAD83 UTM zone 16N
 (EPSG:26916), with origin easting 572265, northing 4402241, and elevation
 215 m on the DEM's vertical datum. Building heights and façades are estimated
 from footprint size and location. The fuel station and some landmarks are
-authored scenery. The Bates Street pilot uses a separate generated deck above I-65.
-The authored approach and deck heights are estimates. The lower carriageway
-uses the elevation grid. The bridge and lower road have independent tire
-contact, while pier and underside collisions remain future work. Other ramps
-and overpasses follow the ground surface until they receive their own profiles.
+authored scenery.
+
+## Grade-separated roads
+
+Bates Street, Fletcher Avenue, and Virginia Avenue cross above the interstate.
+The modeled section of I-65 north of Washington Street carries traffic above
+New York, Vermont, and Michigan streets. Bridge spans, retaining slopes, and
+piers are baked into both GLB detail levels. The same road triangles produce
+the spatially indexed Modelica tire-contact table. The wheel can select a
+reachable deck while a vehicle on the lower street continues below it.
+
+The [road deck source](Source/road-deck.json) stores ordered IndyGIS centerline
+IDs, widths, and estimated elevations in the local datum. Null approach
+heights come from the terrain at the join. Pier obstacle boxes come from
+the bake. Rail and underside contact and a complete signed interstate
+entrance and exit loop remain future work.
+[INDOT bridge improvements](https://www.in.gov/indot/about-indot/central-office/welcome-to-the-greenfield-district/greenfield-district-current-projects/virginia-and-fletcher-ave.-bridge-improvements-over-i-65i-70-in-indianapolis)
+· [North Split system study](https://northsplit.com/wp-content/uploads/2020/12/System-Level-Analysis-File.pdf#page=24)
+
+### Author another corridor
+
+1. Review aerial and oblique reference views to establish which roads continue
+   underneath, where the fill ends, and which approaches connect. Google Earth
+   can provide visual context. The bake uses IndyGIS, public elevation data,
+   and original geometry.
+2. Match those crossings to ordered centerline IDs. Document the source of
+   each deck height or mark it as an estimate. Keep the lower road in the
+   terrain bake and put the upper road's profile and fill ranges in the deck
+   source.
+3. Rebuild the visual tiles and Modelica data using the command below. Add
+   spawns on both levels and drive through the crossing at the same plan
+   position. Inspect the GLBs on each side of a tile boundary and through a
+   near/far transition.
+4. Record the routes in the
+   [crossing check](../../../../../../packages/sim/check-indianapolis-crossing.mjs)
+   so the compiled simulator checks both levels on future builds.
 
 The first aerial ground tile uses CC0 orthoimagery from the Indiana Geographic
 Information Office. The source JPEG, capture bounds, and attribution are kept

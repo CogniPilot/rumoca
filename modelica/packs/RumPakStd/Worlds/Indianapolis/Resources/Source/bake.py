@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 from gltf import Scene, write
 from hydrography import draw_bank, load_water
-from road_deck import RoadDeck
+from road_deck import RoadDecks
 from materials import FACADE, GROUND_SCAN, STREET_LEVEL, material_library
 from vegetation import model_tree
 
@@ -288,11 +288,13 @@ def bake(source, destination, modelica):
     terrain=Terrain(source)
     terrain.modelica(modelica)
     # Attribute snapshots are clipped for geometry; the tile index is also used for nearby static contacts.
-    deck = RoadDeck(source, terrain)
-    deck.modelica(modelica.with_name("RoadDeckData.mo"))
     center, types, identifiers = roads(source)
-    aerial_texture = deck.aerial()
+    centerlines = {key: list(line.coords) for key, line in zip(identifiers, center)}
+    decks = RoadDecks(source, terrain, centerlines)
+    decks.contact.modelica(modelica.with_name("RoadDeckData.mo"))
+    aerial_texture = decks.aerial()
     road_geometry=[line.buffer(WIDTHS[kind],quad_segs=3) for line,kind in zip(center,types)]
+    decks.build_mesh([footprint for key, footprint in zip(identifiers, road_geometry) if key not in decks.replaced_ids])
     street_tree=STRtree(road_geometry)
     buildings=footprints(source)
     building_tree=STRtree([item[0].centroid for item in buildings])
@@ -304,7 +306,7 @@ def bake(source, destination, modelica):
         for col in range(8):
             tile=terrain.tile(col,row)
             street_keys = [k for k in street_tree.query(tile, predicate="intersects")
-                           if identifiers[k] not in deck.replaced_ids]
+                           if identifiers[k] not in decks.replaced_ids]
             asphalt=union_all([road_geometry[k].intersection(tile) for k in street_keys])
             paved = asphalt.buffer(1.35, quad_segs=2).intersection(tile)
             walk = paved.difference(asphalt)
@@ -318,10 +320,8 @@ def bake(source, destination, modelica):
                 draw_surface(common, terrain, wet, "Water", 0, lambda x, y: (x / 4, -y / 4), water.elevation)
                 draw_bank(common, terrain, water, wet.boundary.difference(tile.boundary))
                 exposed = exposed.difference(wet)
-            aerial = (col, row) == deck.aerial_tile
+            aerial = (col, row) == decks.aerial_tile
             draw_terrain(common, terrain, tile, exposed, aerial)
-            if aerial:
-                deck.draw(common)
             # Road and ground share the grid's elevations and touch only at their edges.
             for footprint, material in ((asphalt, "Asphalt"), (walk, "Walks")):
                 span = GROUND_SCAN[material][1]
@@ -335,6 +335,7 @@ def bake(source, destination, modelica):
                     marking=LineString([start,finish]).buffer(.095,cap_style="flat").intersection(asphalt)
                     draw_surface(common,terrain,marking,"Centerline" if types[k] in "BC" else "Paint",
                                  .04,lambda x, y: (x / 2, y / 2))
+            decks.draw(common, tile)
             key=f"indy-{col}-{row}"
             tile_landmarks=[item for item in landmarks if tile.covers(Point(local((item["east"],item["north"]))))]
             a,b,c,d=tile.bounds
@@ -346,6 +347,7 @@ def bake(source, destination, modelica):
                 scene.triangles.update({name:rows.copy() for name,rows in common.triangles.items()})
                 collisions=[draw_building(scene,terrain,*buildings[k],detail) for k in occupied]
                 collisions.extend(add_landmark(scene,terrain,item) for item in tile_landmarks)
+                collisions.extend(decks.obstacles(tile))
                 if detail:
                     street_trees(scene,terrain,tile,center,types,street_keys,asphalt,building_shapes)
                 write(scene, destination / (key+("-near.glb" if detail else "-far.glb")), detail,
@@ -355,7 +357,7 @@ def bake(source, destination, modelica):
             print(key,len(collisions),flush=True)
     extent=[round(float(value),3) for value in terrain.extent.bounds]
     profiles=json.loads(source.resolve().parents[1].joinpath("model.json").read_text())["spawns"]
-    spawns = [dict(point, up=(deck.elevation if point.get("deck") else terrain.height)(
+    spawns = [dict(point, up=(decks.spawn_height if point.get("deck") else terrain.height)(
         point["east"], point["north"])) for point in profiles]
     result=dict(spawns=spawns,tiles=tiles,bounds=extent, origin=ORIGIN, buildings=len(buildings),roadSegments=len(center),
                 viewDistance=3000, coordinates="Local NAD83 UTM zone 16N grid east, grid north, up in metres.",

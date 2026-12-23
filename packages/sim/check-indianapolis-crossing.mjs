@@ -15,6 +15,7 @@ const index = await loadFmuIndex(new URL(entry.index, base).href, entry.sha256, 
 const {spawns} = JSON.parse(await readFile(mapPath));
 
 async function drive(start, axis, crossing, finish) {
+  const direction = Math.sign(finish - crossing);
   const spawn = spawns.find(row => row.id === start);
   assert.ok(spawn, start + ' has a starting point');
   const parameters = {
@@ -37,18 +38,27 @@ async function drive(start, axis, crossing, finish) {
       run.step(step);
       position = run.read_bound(output);
       assert.ok(Math.abs(position[2] - previous[2]) < .25, start + ' follows a continuous road grade');
-      if (!overCrossing && position[axis] >= crossing) overCrossing = [...position];
-      if (position[axis] >= finish) break;
+      if (!overCrossing && direction * (position[axis] - crossing) >= 0) overCrossing = [...position];
+      if (direction * (position[axis] - finish) >= 0) break;
     }
-    assert.ok(position[axis] >= finish && overCrossing, start + ' completed the crossing');
+    assert.ok(direction * (position[axis] - finish) >= 0 && overCrossing, start + ' completed the crossing');
     return overCrossing;
   } finally {
     run.free();
   }
 }
 
-const upper = await drive('bates-overpass', 0, 1142, 1227);
-const lower = await drive('i65-under-bates', 1, -438, -388);
-assert.ok(Math.hypot(upper[0] - lower[0], upper[1] - lower[1]) < 4, 'both routes pass the same plan location');
-assert.ok(upper[2] - lower[2] > 5, 'the vehicle stays on the selected road at the crossing');
-console.log('Bates Street and I-65 completed with ' + (upper[2] - lower[2]).toFixed(2) + ' m between vehicle heights.');
+const crossings = [
+  ['Bates Street', ['bates-overpass', 0, 1142, 1227], ['i65-under-bates', 1, -438, -388]],
+  ['Fletcher Avenue', ['fletcher-overpass', 0, 1135.31, 1203], ['i65-under-fletcher', 1, -818.75, -756]],
+  ['Virginia Avenue', ['virginia-overpass', 0, 1028.60, 1123], ['i65-under-virginia', 1, -1162.71, -1180]],
+  ['New York Street', ['i65-elevated', 1, 447.54, 770], ['new-york-under-i65', 0, 1160.44, 1200]],
+];
+for (const [name, upperRoute, lowerRoute] of crossings) {
+  const upper = await drive(...upperRoute);
+  const lower = await drive(...lowerRoute);
+  assert.ok(Math.hypot(upper[0] - lower[0], upper[1] - lower[1]) < 4, name + ' routes share the plan location');
+  const difference = upper[2] - lower[2];
+  assert.ok(difference > 5, name + ' vehicles remain on their selected road');
+  console.log(name + ' completed with ' + difference.toFixed(2) + ' m between vehicle heights.');
+}

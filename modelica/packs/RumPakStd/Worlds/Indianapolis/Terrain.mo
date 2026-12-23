@@ -19,26 +19,37 @@ package Terrain "Ground in local grid-aligned east, north, and up metres"
     d:=TerrainData.height[j+1,i+1];
     height:=if u+v<=1 then a+u*(b-a)+v*(c-a) else d+(1-u)*(c-d)+(1-v)*(b-d);
   end elevation;
-  function roadElevation "Use the Bates Street deck when it is reachable from this wheel"
+  function roadElevation "Highest reachable ground or road beneath a wheel"
     input Real wheel[3](each unit="m") "Wheel centre in local east, north and up";
     output Real height(unit="m");
   protected
-    Real east, north, along, lateral, position, fraction, deck;
-    Integer index, count;
+    Real planes[size(RoadDeckData.planes,1),9]=RoadDeckData.planes;
+    Integer starts[size(RoadDeckData.starts,1)]=RoadDeckData.starts;
+    Integer indices[size(RoadDeckData.indices,1)]=RoadDeckData.indices;
+    Real east, north, u, v, deck;
+    Integer col, row, cell, candidate, face;
   algorithm
     height:=elevation(wheel[1],wheel[2]);
-    east:=wheel[1]-RoadDeckData.start[1];
-    north:=wheel[2]-RoadDeckData.start[2];
-    along:=east*RoadDeckData.direction[1]+north*RoadDeckData.direction[2];
-    lateral:=north*RoadDeckData.direction[1]-east*RoadDeckData.direction[2];
-    if noEvent(along>=0 and along<=RoadDeckData.distance and abs(lateral)<=RoadDeckData.halfWidth) then
-      count:=size(RoadDeckData.elevation,1);
-      position:=along/RoadDeckData.distance*(count-1);
-      index:=min(count-1,integer(floor(position))+1);
-      fraction:=position-(index-1);
-      deck:=(1-fraction)*RoadDeckData.elevation[index]+fraction*RoadDeckData.elevation[index+1];
-      // The road can step up onto a ramp but cannot take over a vehicle below the bridge.
-      height:=noEvent(if deck<=wheel[3]+0.15 then max(deck,height) else height);
+    col:=integer(floor((wheel[1]-RoadDeckData.west)/RoadDeckData.spacing))+1;
+    row:=integer(floor((wheel[2]-RoadDeckData.south)/RoadDeckData.spacing))+1;
+    if noEvent(col>=1 and col<=RoadDeckData.columns and row>=1 and row<=RoadDeckData.rows) then
+      cell:=col+(row-1)*RoadDeckData.columns;
+      for offset in 0:RoadDeckData.maxFaces-1 loop
+        candidate:=starts[cell]+offset;
+        if candidate>=starts[cell+1] then
+          break;
+        end if;
+        face:=indices[candidate];
+        east:=wheel[1]-planes[face,1];
+        north:=wheel[2]-planes[face,2];
+        u:=planes[face,4]*east+planes[face,5]*north;
+        v:=planes[face,6]*east+planes[face,7]*north;
+        if noEvent(u>=-1e-7 and v>=-1e-7 and u+v<=1.0000001) then
+          deck:=planes[face,3]+u*planes[face,8]+v*planes[face,9];
+          // Only decks reachable from the wheel can take over from the current elevation.
+          height:=noEvent(if deck<=wheel[3]+0.15 then max(height,deck) else height);
+        end if;
+      end for;
     end if;
   end roadElevation;
 end Terrain;
