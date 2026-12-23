@@ -69,7 +69,8 @@ def compare(directory, scene, include_entries=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("graphs", type=Path, help="Graph directory from inertia_rollout.py")
-    parser.add_argument("--scene", choices=("free", "collision"), help="Compare a single scene (default: both)")
+    parser.add_argument("--scene", choices=("free", "collision", "contact"),
+                        help="Compare a single scene (default: AgiBot free and collision)")
     parser.add_argument("--entries", action="store_true", help="Report replaced kernel entry pairs and launch counts")
     args = parser.parse_args()
     scenes = (args.scene,) if args.scene is not None else ("free", "collision")

@@ -222,7 +222,7 @@ def main():
     parser.add_argument("--warp-entry", help="Reference entry for a single candidate cubin")
     parser.add_argument("--rumoca-entry", help="Candidate entry for a single candidate cubin")
     parser.add_argument("--graphs", type=Path, help="Match entries by position in the paired CUDA graph capture")
-    parser.add_argument("--scene", choices=("free", "collision"), default="collision")
+    parser.add_argument("--scene", choices=("free", "collision", "contact"), default="collision")
     parser.add_argument("--entry-prefix", action="append", default=[], help="Reference entry prefix for graph matching")
     parser.add_argument("--readelf", default="readelf")
     parser.add_argument("--nvdisasm", default="nvdisasm")

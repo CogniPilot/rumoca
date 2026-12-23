@@ -11,11 +11,17 @@ from unittest.mock import patch
 
 import mujoco_warp as mjw
 from mujoco_warp._src import sort
-from mujoco_warp._src.types import DeterminismType
+from mujoco_warp._src.types import ConeType, ConstraintType, DeterminismType
 import numpy as np
 import warp as wp
 
-from constraint_primary_warp import emit_preamble as emit_primary_preamble, overflow_probe, primary_kernel
+from constraint_primary_warp import (
+    emit_preamble as emit_primary_preamble,
+    overflow_probe,
+    primary_kernel,
+    pyramidal_row_count,
+    rows_within_capacity,
+)
 from cuda_replay import emit_cuda
 from reference import STEPS, check_gpu_versions, gpu_data, load, self_contact_state
 
@@ -165,10 +171,74 @@ def _contact_unsorted_generated(count: wp.array[int], keys: sort._ContactKeys, u
             unsorted[0] = count[0]
 
 
+# Array routing follows MuJoCo Warp 4.1.0 sort.py, Copyright 2025 The Newton Developers.
+@wp.kernel(module="unique", grid_stride=False)
+def _contact_row_rank_generated(
+    opt_cone: int,
+    nefc_in: wp.array[int],
+    contact_dim_in: wp.array[int],
+    contact_efc_address_in: wp.array2d[int],
+    contact_worldid_in: wp.array[int],
+    efc_type_in: wp.array2d[int],
+    efc_id_in: wp.array2d[int],
+    njmax_in: int,
+    njmax_nnz_in: int,
+    nacon_in: wp.array[int],
+    keys_in: sort._ContactKeys,
+    nnz_in: wp.array[int],
+    unsorted_in: wp.array[int],
+    rank_out: wp.array[int],
+):
+    conid = wp.tid()
+    ncon = wp.min(nacon_in[0], rank_out.shape[0])
+    if conid >= ncon:
+        return
+    if unsorted_in[0] == 0:
+        rank_out[conid] = conid
+        return
+    rank_out[conid] = -1
+    worldid = contact_worldid_in[conid]
+    if worldid < 0 or worldid >= nefc_in.shape[0]:
+        return
+    count = nefc_in[worldid]
+    count = rows_within_capacity(count, count, njmax_in)
+    if nnz_in.shape[0] > 0:
+        count = rows_within_capacity(count, nnz_in[worldid], njmax_nnz_in)
+    nrow = contact_dim_in[conid]
+    if opt_cone == int(ConeType.PYRAMIDAL):
+        nrow = pyramidal_row_count(nrow)
+    rows = int(0)
+    for i in range(wp.min(nrow, contact_efc_address_in.shape[1])):
+        row = contact_efc_address_in[conid, i]
+        if row >= 0 and row < count:
+            if efc_type_in[worldid, row] >= int(ConstraintType.CONTACT_FRICTIONLESS) and efc_id_in[worldid, row] == conid:
+                rows += 1
+    if rows == 0:
+        return
+    rank = int(0)
+    previous = int(-1)
+    before = int(0)
+    for row in range(count):
+        if efc_type_in[worldid, row] >= int(ConstraintType.CONTACT_FRICTIONLESS):
+            other = efc_id_in[worldid, row]
+            if other != previous:
+                previous = other
+                before = 0
+                if other != conid and other >= 0 and other < ncon:
+                    if contact_worldid_in[other] == worldid:
+                        if other < conid:
+                            if not _contact_less_generated(keys_in, worldid, conid, other):
+                                before = 1
+                        elif _contact_less_generated(keys_in, worldid, other, conid):
+                            before = 1
+            rank += before
+    rank_out[conid] = rank
+
+
 class ContactOrderStage:
     def __init__(self, model, data, preamble, report, primary=None):
-        if model.nflex or model.nv != 61 or not model.is_sparse or data.njmax <= sort._ROW_RANK_NJMAX:
-            raise RuntimeError("Expected the rigid SONIC 089 contact ordering and merge path")
+        if model.nflex or not 0 < data.njmax <= 2147483647 or model.nmaxcondim > 6:
+            raise RuntimeError("Expected rigid contacts and constraint rows within the checked word ABI")
         self.original = (
             sort._contact_place, sort._contact_unsorted, sort._rank(sort._contact_less), sort._merge(sort._contact_less),
             sort._rank(sort._constraint_less), sort._merge(sort._constraint_less),
@@ -181,7 +251,14 @@ class ContactOrderStage:
         capacity = data.naconmax
         self.dimensions = (capacity,) * 2 + ((1, capacity),) * 2 + ((data.nworld, data.njmax),) * 2
         grid = (capacity + BLOCK - 1) // BLOCK
-        prefixes = ("_contact_place_", "_contact_unsorted_")
+        short_rank = data.njmax <= sort._ROW_RANK_NJMAX
+        prefixes = ("_contact_unsorted_",)
+        if capacity <= sort._BUCKET_NCONMAX * data.nworld:
+            prefixes += ("_contact_place_",)
+        if short_rank:
+            if primary is None:
+                raise RuntimeError("The row-rank launch requires the generated constraint arithmetic")
+            prefixes += ("_contact_row_rank_",)
         for prefix in prefixes:
             launches = [item for item in report["kernel_launches"] if item["kernel"].startswith(prefix)]
             if not launches or any(item["blockX"] != BLOCK or (
@@ -192,6 +269,13 @@ class ContactOrderStage:
         for kernel in self.generated:
             wp.set_module_options({"extra_build_options": options}, module=kernel.module)
             wp.load_module(module=kernel.module, device=data.qacc.device, block_dim=BLOCK)
+        if short_rank:
+            options = wp.ModuleBuildOptions(extra_cuda_preamble=preamble.read_text() + primary.read_text())
+            wp.set_module_options({"extra_build_options": options}, module=_contact_row_rank_generated.module)
+            wp.load_module(module=_contact_row_rank_generated.module, device=data.qacc.device, block_dim=BLOCK)
+            self.original += (sort._contact_row_rank,)
+            self.generated += (_contact_row_rank_generated,)
+            self.dimensions += (capacity,)
         if primary is not None:
             original, generated, shape = primary_kernel(model, data, primary, report)
             self.original += (original,)
@@ -227,6 +311,33 @@ def compare_contact_sort(data, stage, original):
         expected, actual = (getattr(d.contact, name).numpy().view(np.uint32) for d in (data, candidate))
         np.testing.assert_array_equal(actual, expected, err_msg=f"sorted contact {name}")
     return count
+
+
+def contact_row_rank_probe(data):
+    # One world's active rows exercise signed zero, stable ties, and a contact
+    # contributing two rows. Two contacts must stay outside the permutation.
+    samples = {
+        field.name: wp.zeros_like(getattr(data.contact, field.name))
+        for field in fields(data.contact)
+    }
+    positions = np.zeros((data.naconmax, 3), dtype=np.float32)
+    positions[1:3, 0] = -0.0
+    samples["pos"] = wp.array(positions, dtype=wp.vec3)
+    keys = sort._contact_keys(replace(data.contact, **samples))
+    dimensions = wp.array([3, 3, 1, 1, 1], dtype=int)
+    addresses = wp.array([[0, 1, -1, -1], [2, 3, -1, -1], [4, -1, -1, -1],
+                          [-1, -1, -1, -1], [-1, -1, -1, -1]], dtype=int)
+    world_ids = wp.array([0, 0, 0, 0, 1], dtype=int)
+    row_types = wp.full((1, 5), int(ConstraintType.CONTACT_PYRAMIDAL), dtype=int)
+    row_ids = wp.array([[0, 0, 1, 1, 2]], dtype=int)
+    count = wp.array([5], dtype=int)
+    inputs = [int(ConeType.PYRAMIDAL), count, dimensions, addresses, world_ids, row_types,
+              row_ids, 5, 0, count, keys, wp.empty(0, dtype=int)]
+    for order, expected in ((0, [0, 1, 2, 3, 4, -99]), (5, [3, 0, 2, -1, -1, -99])):
+        for kernel in (sort._contact_row_rank, _contact_row_rank_generated):
+            rank = wp.full(6, -99, dtype=int)
+            wp.launch(kernel, dim=rank.size, inputs=[*inputs, wp.array([order], dtype=int)], outputs=[rank])
+            np.testing.assert_array_equal(rank.numpy(), expected, err_msg=kernel.key)
 
 
 def float_key_probe(data, stage):
@@ -380,17 +491,25 @@ def main():
     parser.add_argument("compiler", type=Path)
     parser.add_argument("msl", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("deployment", type=Path)
-    parser.add_argument("xml", type=Path)
+    parser.add_argument("deployment", type=Path, nargs="?")
+    parser.add_argument("xml", type=Path, nargs="?")
     parser.add_argument("--preamble", type=Path)
     parser.add_argument("--primary-preamble", type=Path)
     parser.add_argument("--emit-primary", action="store_true", help="Generate and replay the primary constraint keys")
+    parser.add_argument("--export-only", action="store_true", help="Generate both ordering preambles without a replay")
     parser.add_argument("--worlds", type=int)
     args = parser.parse_args()
     if args.primary_preamble is not None and args.emit_primary:
         parser.error("--primary-preamble and --emit-primary are alternatives")
     args.compiler = args.compiler.resolve()
     args.msl = args.msl.resolve()
+    primary_args = argparse.Namespace(**(vars(args) | {"output": args.output / "primary"}))
+    if args.export_only:
+        print(emit_preamble(args))
+        print(emit_primary_preamble(primary_args))
+        return
+    if args.deployment is None or args.xml is None:
+        parser.error("Replay requires the Warp deployment report and the AgiBot XML")
     check_gpu_versions()
     report = json.loads(args.deployment.read_text())
     worlds = report["worlds"] if args.worlds is None else args.worlds
@@ -400,7 +519,7 @@ def main():
         preamble = args.preamble if args.preamble is not None else emit_preamble(args)
         primary = args.primary_preamble
         if args.emit_primary:
-            primary = emit_primary_preamble(argparse.Namespace(**(vars(args) | {"output": args.output / "primary"})))
+            primary = emit_primary_preamble(primary_args)
         print(json.dumps(verify(preamble, report, load(args.xml.resolve()), worlds, primary)), flush=True)
 
 

@@ -93,3 +93,35 @@ Each of the five substituted entries ran 24
 times per scene. Ordered launch dimensions and the static CUDA graph
 matched the stock replay, and all 2,113,560 checked rollout values per
 scene matched bitwise.
+
+### Deterministic contact ordering
+
+The contact scene uses an eight-row dense constraint buffer. Warp ranks
+contacts within each world's rows at this capacity. The replacement uses
+the same Modelica total-order key and checked Integer operations as the
+AgiBot merge path. A separate probe exercises signed zero, stable ties,
+multiple rows per contact, and contacts with no rows.
+
+```sh
+python "$B/contact_order_warp.py" "$RUMOCA" "$MSL_ROOT" "$BUILD/order" --export-only
+python "$B/microduck_deployment.py" contact "$BUILD/order-warp" --deterministic
+python "$B/microduck_deployment.py" contact "$BUILD/order-rumoca" --deterministic \
+  --order-reference "$BUILD/order-warp/contact.json" \
+  --contact-order "$BUILD/order/generated/contact_order.cuh" \
+  --constraint-primary "$BUILD/order/primary/generated/constraint_order.cuh" \
+  --euler-preamble "$BUILD/microduck-euler/generated/microduck_euler.cuh"
+mkdir "$BUILD/order-graphs"
+cp "$BUILD/order-warp/contact.dot" "$BUILD/order-graphs/contact-warp.dot"
+cp "$BUILD/order-rumoca/contact.dot" "$BUILD/order-graphs/contact-rumoca.dot"
+python "$B/compare_cuda_assembly.py" "$BUILD/order-warp/contact.json" \
+  "$BUILD/order-rumoca/warp-cache" --graphs "$BUILD/order-graphs" --scene contact \
+  --entry-and-calls --entry-prefix _contact_place_ --entry-prefix _contact_unsorted_ \
+  --entry-prefix _contact_row_rank_ --entry-prefix _constraint_primary_ --entry-prefix _rank__
+```
+
+All five substituted ordering entries and their reachable device routines
+matched the stock sm86 machine code. Each entry ran 24 times. With both the
+ordering and Euler replacements enabled, all 3,919,896 checked values
+matched bitwise across 1,024 worlds and 24 steps, including live contact
+fields and dense constraint rows. The paired CUDA graphs matched across
+3,384 kernel nodes and 8,087 dependency edges.
