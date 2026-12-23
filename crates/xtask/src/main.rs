@@ -225,7 +225,7 @@ enum PlaygroundCommand {
     /// Build the playground WASM bundle
     Build(PlaygroundBuildArgs),
     /// Playground verification gate
-    Test,
+    Test(playground_cmd::PlaygroundTestArgs),
     /// Build and serve the playground
     Edit(PlaygroundEditArgs),
     /// Clean generated WASM artifacts
@@ -505,7 +505,7 @@ fn cmd_web(args: WebArgs) -> Result<()> {
 fn cmd_playground(args: PlaygroundArgs) -> Result<()> {
     match args.command {
         PlaygroundCommand::Build(args) => cmd_build_playground(args),
-        PlaygroundCommand::Test => playground_cmd::run_playground_test_suite(&repo_root()),
+        PlaygroundCommand::Test(args) => playground_cmd::run_test_gate(&repo_root(), args),
         PlaygroundCommand::Edit(args) => {
             let root = repo_root();
             let rayon = args.rayon;
@@ -516,17 +516,9 @@ fn cmd_playground(args: PlaygroundArgs) -> Result<()> {
             if args.skip_build {
                 // Serve the pre-built bundle as-is. Rebuilding here would repeat
                 // wasm-bindgen/wasm-opt on the full-web bundle (~2 min) and blow
-                // the browser-smoke server's readiness window; that caller runs
-                // `playground build` first, so the dist is already current.
-                let bundle = root
-                    .join("packages/rumoca/dist")
-                    .join(&pkg_subdir)
-                    .join("rumoca_bind_wasm.js");
-                anyhow::ensure!(
-                    bundle.is_file(),
-                    "--skip-build requires a prior `cargo xtask playground build`; missing {}",
-                    bundle.display()
-                );
+                // the browser-smoke server's readiness window; that caller has
+                // built the dist first, or serves the npm package CI unpacked.
+                playground_cmd::ensure_built_playground_bundle(&root, &pkg_subdir)?;
             } else {
                 ensure_wasm_deps(&root)?;
                 build_wasm(

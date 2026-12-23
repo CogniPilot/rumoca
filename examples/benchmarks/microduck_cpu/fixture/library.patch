@@ -1,3 +1,76 @@
+--- a/modelica/Rumoca/Benchmarks/MuJoCo/Native/BLAS.mo
++++ b/modelica/Rumoca/Benchmarks/MuJoCo/Native/BLAS.mo
+@@ -40 +40 @@
+-    sums := sumProducts({a .* b}, count, false);
++    sums := sumProducts({a}, b, count, false);
+@@ -53 +53 @@
+-    sums := sumProducts({a .* b}, 4*groups, startAtZero);
++    sums := sumProducts({a}, b, 4*groups, startAtZero);
+@@ -62,2 +61,0 @@
+-  protected
+-    Real products[size(A, 1), size(A, 2)];
+@@ -65,10 +63 @@
+-    products := zeros(size(A, 1), size(A, 2));
+-    for row in 1:size(A, 1) loop
+-      if row > activeRows then
+-        break;
+-      end if;
+-      for column in 1:size(A, 2) loop
+-        products[row, column] := A[row, column]*x[column];
+-      end for;
+-    end for;
+-    y := sumProducts(products, size(A, 2), false, activeRows = activeRows);
++    y := sumProducts(A, x, size(A, 2), false, activeRows = activeRows);
+@@ -180 +169,2 @@
+-    Real products[1, size(rhs, 1)];
++    Real window[1, size(rhs, 1)];
++    Real gathered[size(rhs, 1)];
+@@ -195 +185,3 @@
+-        products := zeros(1, n);
++        // The reduction reads only the first count entries of the row.
++        window := zeros(1, n);
++        gathered := zeros(n);
+@@ -201 +193,2 @@
+-          products[1, k] := factor[entry]*x[columns[entry]];
++          window[1, k] := factor[entry];
++          gathered[k] := x[columns[entry]];
+@@ -203 +196 @@
+-        totals := sumProducts(products, count, false, false);
++        totals := sumProducts(window, gathered, count, false, false);
+@@ -210,2 +203,3 @@
+-  function sumProducts "Sum row prefixes with the native four-lane reduction and grouped tail"
+-    input Real products[:, :];
++  function sumProducts "Sum the row prefixes of A .* x with the native four-lane reduction and grouped tail"
++    input Real A[:, :];
++    input Real x[size(A, 2)];
+@@ -215,2 +209,2 @@
+-    input Integer activeRows = size(products, 1);
+-    output Real sums[size(products, 1)];
++    input Integer activeRows = size(A, 1);
++    output Real sums[size(A, 1)];
+@@ -225,2 +219,4 @@
+-    sums := zeros(size(products, 1));
+-    for row in 1:size(products, 1) loop
++    // Each product A[row, k]*x[k] is formed where the lanes or the tail read it,
++    // so no array of products is built.
++    sums := zeros(size(A, 1));
++    for row in 1:size(A, 1) loop
+@@ -231 +227 @@
+-      for group in 1:div(size(products, 2), 4) loop
++      for group in 1:div(size(A, 2), 4) loop
+@@ -237,2 +233,2 @@
+-          lanes[lane] := if group == 1 and not startAtZero then products[row, lane]
+-            else lanes[lane] + products[row, offset + lane];
++          lanes[lane] := if group == 1 and not startAtZero then A[row, lane]*x[lane]
++            else lanes[lane] + A[row, offset + lane]*x[offset + lane];
+@@ -243,2 +239,2 @@
+-        tail := if groupedTail then products[row, prefix + 1] else total;
+-        for column in 1:size(products, 2) loop
++        tail := if groupedTail then A[row, prefix + 1]*x[prefix + 1] else total;
++        for column in 1:size(A, 2) loop
+@@ -249 +245 @@
+-            tail := tail + products[row, column];
++            tail := tail + A[row, column]*x[column];
 --- a/modelica/Rumoca/Benchmarks/MuJoCo/Native/Primal.mo
 +++ b/modelica/Rumoca/Benchmarks/MuJoCo/Native/Primal.mo
 @@ -201,3 +201 @@

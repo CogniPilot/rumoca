@@ -645,3 +645,79 @@ fn simulation_parity_cache_matches_rejects_mismatched_policy() {
         "stop-time policy drift should invalidate cache entry"
     );
 }
+
+/// A re-measured model changes a shard's target set but no model's OMC result:
+/// the in-place reference, which carries no copied artifacts, is resumed
+/// rather than regenerated. Another OMC or policy still regenerates it.
+#[test]
+fn a_reference_for_other_targets_is_resumed_unless_its_policy_differs() {
+    let temp = tempdir().expect("tempdir");
+    let path = temp.path().join("omc_simulation_reference.json");
+    fs::write(
+        &path,
+        serde_json::to_vec_pretty(&json!({
+            "msl_version": "4.1.0",
+            "omc_version": "OpenModelica 1.26.1",
+            "use_experiment_stop_time": true,
+            "timing": { "batch_timeout_seconds": 600 },
+            "models": {
+                "A": { "status": "success", "trace_file": "sim_traces/omc/A.json" },
+                "B": { "status": "error" }
+            }
+        }))
+        .expect("serialize reference"),
+    )
+    .expect("write reference");
+    let policy = SimulationParityCachePolicy {
+        batch_timeout_seconds: 600,
+        use_experiment_stop_time: true,
+        stop_time_override: None,
+    };
+    let targets = ["A".to_string(), "C".to_string()];
+    let reusable = |omc: &str, policy| {
+        simulation_parity_reference_is_reusable(&path, "4.1.0", omc, policy).expect("parse")
+    };
+    assert!(
+        !simulation_parity_cache_matches(&path, &targets, "4.1.0", "OpenModelica 1.26.1", policy)
+            .expect("parse"),
+        "another target set is a cache miss"
+    );
+    assert!(
+        reusable("OpenModelica 1.26.1", policy),
+        "and the reference is resumed"
+    );
+    assert!(
+        !reusable("OpenModelica 1.27.0", policy),
+        "another OMC regenerates it"
+    );
+    assert!(
+        !reusable(
+            "OpenModelica 1.26.1",
+            SimulationParityCachePolicy {
+                batch_timeout_seconds: 900,
+                ..policy
+            }
+        ),
+        "another batch timeout regenerates it"
+    );
+    assert!(
+        !reusable(
+            "OpenModelica 1.26.1",
+            SimulationParityCachePolicy {
+                stop_time_override: Some(30.0),
+                ..policy
+            }
+        ),
+        "another stop time regenerates it"
+    );
+    assert!(
+        !simulation_parity_reference_is_reusable(
+            &temp.path().join("absent.json"),
+            "4.1.0",
+            "OpenModelica 1.26.1",
+            policy
+        )
+        .expect("absent"),
+        "no reference regenerates"
+    );
+}

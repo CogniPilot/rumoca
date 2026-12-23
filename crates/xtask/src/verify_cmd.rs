@@ -615,7 +615,7 @@ pub(crate) enum VerifyCommand {
     /// Real VS Code extension-host MSL smoke check
     VscodeMsl(VerifyEditorRuntimeArgs),
     /// Full-MSL LSP timings plus headless VS Code and WASM runtime smoke
-    LspMslCompletionTimings(VerifyEditorRuntimeArgs),
+    LspMslCompletionTimings(lsp_benchmark_cmd::LspMslTimingsArgs),
     /// Real browser-hosted WASM editor MSL smoke check
     WasmEditorMsl,
     /// Real VS Code and WASM editor MSL smoke checks
@@ -835,9 +835,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::TemplateRuntimes(args) => run_template_runtime_checks(root, args),
         VerifyCommand::Examples => run_examples_smoke(root),
         VerifyCommand::VscodeMsl(args) => run_vscode_editor_msl_smoke(root, args.install_prereqs),
-        VerifyCommand::LspMslCompletionTimings(args) => {
-            run_lsp_msl_completion_timings(root, args.install_prereqs, args.require_runtimes)
-        }
+        VerifyCommand::LspMslCompletionTimings(args) => run_lsp_msl_completion_timings(root, args),
         VerifyCommand::WasmEditorMsl => run_wasm_editor_msl_smoke(root),
         VerifyCommand::EditorMsl(args) => run_editor_msl_smoke(root, args.install_prereqs),
         VerifyCommand::Architecture => test_cmd::run_architecture_gates(root),
@@ -1055,8 +1053,21 @@ fn run_template_runtime_test(
     group: TemplateRuntimeTestGroup,
     filter: Option<&str>,
 ) -> Result<()> {
+    run_status(template_runtime_test_command(root, group, filter))
+}
+
+/// The tests build their Cargo hosts and components in `CARGO_TARGET_DIR`
+/// when it is set, and in a fresh per-test directory otherwise, which rebuilt
+/// the whole Wasmtime host once per test. Naming the build's own target
+/// directory lets every test share those dependencies.
+fn template_runtime_test_command(
+    root: &Path,
+    group: TemplateRuntimeTestGroup,
+    filter: Option<&str>,
+) -> Command {
     let mut cmd = Command::new("cargo");
-    cmd.arg("test")
+    cmd.env("CARGO_TARGET_DIR", cargo_target_dir(root))
+        .arg("test")
         .arg("--verbose")
         .arg("--jobs")
         .arg(TEMPLATE_RUNTIME_BUILD_JOBS)
@@ -1069,7 +1080,7 @@ fn run_template_runtime_test(
         cmd.arg(filter);
     }
     cmd.arg("--").arg("--nocapture").current_dir(root);
-    run_status(cmd)
+    cmd
 }
 
 /// The Cargo feature arguments a backend group's test build needs.
@@ -1445,16 +1456,10 @@ fn extract_msl_release_zip(data: &[u8], msl_root: &Path) -> Result<()> {
 
 fn run_lsp_msl_completion_timings(
     root: &Path,
-    install_prereqs: bool,
-    require_runtimes: bool,
+    args: lsp_benchmark_cmd::LspMslTimingsArgs,
 ) -> Result<()> {
     let msl_root = cached_msl_source_root(root)?;
-    lsp_benchmark_cmd::run_lsp_msl_completion_timings(
-        root,
-        &msl_root,
-        install_prereqs,
-        require_runtimes,
-    )
+    lsp_benchmark_cmd::run_lsp_msl_completion_timings(root, &msl_root, args)
 }
 
 fn run_lint_policy_checks(root: &Path) -> Result<()> {

@@ -8,7 +8,8 @@ use crate::{CoverageRunArgs, test_cmd};
 /// (`--no-report`, so its raw profiles can be checked before they are merged;
 /// it cleans nothing itself), the full report, and the summary report. The
 /// whole workspace runs when no package is selected, the feature-gated host
-/// tests always, and the artifacts land under `target/llvm-cov`.
+/// tests whenever the run builds the packages that own them, and the
+/// artifacts land under `target/llvm-cov`.
 pub(crate) struct CoverageCargoArgs {
     pub(crate) clean: Option<Vec<String>>,
     pub(crate) test: Vec<String>,
@@ -23,11 +24,13 @@ pub(crate) fn cargo_args(args: &CoverageRunArgs) -> CoverageCargoArgs {
         full_args.push("--workspace".to_string());
     }
     full_args.extend(["--tests".to_string(), "--no-report".to_string()]);
-    full_args.extend(
-        test_cmd::COVERAGE_TEST_FEATURES
-            .iter()
-            .map(ToString::to_string),
-    );
+    if builds_feature_owners(&args.packages) {
+        full_args.extend(
+            test_cmd::COVERAGE_TEST_FEATURES
+                .iter()
+                .map(ToString::to_string),
+        );
+    }
     full_args.extend(package_args.clone());
     let clean = (!args.no_clean).then(|| {
         ["llvm-cov", "clean", "--workspace"]
@@ -54,6 +57,19 @@ pub(crate) fn cargo_args(args: &CoverageRunArgs) -> CoverageCargoArgs {
             "target/llvm-cov/workspace-summary.json",
         ),
     }
+}
+
+/// Whether a run of `packages` (the whole workspace when empty) builds every
+/// package that owns one of the feature-gated host tests' features; Cargo
+/// refuses a `package/feature` whose package the run does not build.
+fn builds_feature_owners(packages: &[String]) -> bool {
+    packages.is_empty()
+        || test_cmd::COVERAGE_TEST_FEATURES
+            .iter()
+            .skip_while(|arg| **arg == "--features")
+            .flat_map(|features| features.split(','))
+            .filter_map(|feature| feature.split_once('/'))
+            .all(|(owner, _)| packages.iter().any(|package| package == owner))
 }
 
 /// `--package` arguments for the selected workspace packages.
@@ -124,5 +140,32 @@ mod tests {
         for list in [&args.test, &args.full_report, &args.summary_report] {
             assert!(list.windows(4).any(|window| window == packages), "{list:?}");
         }
+        // Neither package owns the host tests' features, which Cargo would
+        // refuse for this run.
+        assert!(
+            !args.test.contains(&"--features".to_string()),
+            "{:?}",
+            args.test
+        );
+    }
+
+    #[test]
+    fn a_package_run_that_builds_the_bindings_keeps_their_host_tests() {
+        let args = cargo_args(&CoverageRunArgs {
+            no_clean: true,
+            packages: vec!["rumoca-bind-wasm".to_string()],
+        });
+        assert_eq!(
+            args.test,
+            [
+                "llvm-cov",
+                "--tests",
+                "--no-report",
+                "--features",
+                "rumoca-bind-wasm/native-assignments,rumoca-bind-wasm/sim-rk45",
+                "--package",
+                "rumoca-bind-wasm",
+            ]
+        );
     }
 }

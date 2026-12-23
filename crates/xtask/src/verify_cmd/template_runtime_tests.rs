@@ -367,3 +367,21 @@ fn cuda_group_builds_the_device_projection_test() {
         "the gate of cuda_device_projection moved: update this guard"
     );
 }
+
+/// Every gate test run names the build's own target directory, so the Cargo
+/// hosts and components the tests build share it instead of each test
+/// rebuilding them in a fresh directory.
+#[test]
+fn gate_runs_name_the_build_target_directory() {
+    let root = Path::new("/workspace");
+    for group in TEMPLATE_RUNTIME_GROUPS {
+        let command =
+            super::template_runtime_test_command(root, *group, group.filters.first().copied());
+        let target = command
+            .get_envs()
+            .find(|(name, _)| *name == "CARGO_TARGET_DIR")
+            .and_then(|(_, value)| value)
+            .unwrap_or_else(|| panic!("{:?} sets CARGO_TARGET_DIR", group.backend));
+        assert_eq!(Path::new(target), super::cargo_target_dir(root));
+    }
+}

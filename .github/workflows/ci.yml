@@ -271,12 +271,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       # Pull requests read the public cache like the other jobs and need no
       # credentials. A push to main also logs in, so the publish step below can
       # put rumoca in the cache for downstream flakes (kite, slam_web, the
@@ -411,12 +405,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Cache MSL
         uses: actions/cache@v5
         continue-on-error: true
@@ -481,12 +469,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Prove bounded semantic and runtime contracts with pinned Kani
         run: |
           nix develop .#kani --command cargo kani --version
@@ -503,7 +485,7 @@ jobs:
 
   test:
     if: github.event.action != 'closed'
-    name: Test (${{ matrix.os }}${{ matrix.part == 'lint' && ', clippy and binaries' || '' }})
+    name: Test (${{ matrix.os }}${{ matrix.part == 'lint' && ', clippy and binaries' || matrix.part == 'static-pie' && ', GNU static-PIE' || matrix.part == 'binaries' && ', binaries, embedded pin and compile scaling' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -512,11 +494,19 @@ jobs:
         # macOS and Windows build the workspace three ways: clippy, the test
         # build and the binaries. Clippy and the binaries run beside the tests
         # in their own job, so the test job holds only the test build. Linux
-        # runs clippy in Lint and keeps its short binary build here.
+        # runs clippy in Lint. Its other builds read nothing of the test run,
+        # so they run beside it too: the GNU static-PIE qualification (its own
+        # test-profile build with static flags), and the binaries with the
+        # embedded pin and the compile-scaling ratchet that use them.
         part: [test, lint]
         exclude:
           - os: ubuntu-24.04
             part: lint
+        include:
+          - os: ubuntu-24.04
+            part: static-pie
+          - os: ubuntu-24.04
+            part: binaries
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -607,44 +597,19 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
+      # The registry only: compiled crates, the workspace's and its
+      # dependencies', are in sccache (next step), so no target dir is
+      # cached a second time.
       - name: Rust cache (native)
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-test
           save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-          # Linux keeps the dependency target dir here (warm third-party deps);
-          # all OSes additionally run sccache (next steps) to cache the workspace
-          # crate compilations rust-cache drops. Windows/macOS keep rust-cache to
-          # the registry only so it never overlaps sccache on target/.
-          cache-targets: ${{ runner.os == 'Linux' }}
+          cache-targets: false
 
-      - name: Run sccache-cache
-        # sccache (GHA-cache backend) caches per-crate compilations INCLUDING the
-        # workspace crates that Swatinem rust-cache deliberately drops, so across
-        # runs each unchanged rumoca crate is a cache hit instead of a recompile.
-        # Enabling it on Linux too is what stops ubuntu recompiling all of rumoca
-        # every run (it previously had NO compiler cache — rust-cache keeps deps
-        # but not workspace crates). Relies on the global CARGO_INCREMENTAL=0.
-        # The GHA cache service is an optimization, not a dependency: when it
-        # is unreachable the step is tolerated, the wrapper stays off and the
-        # later steps (MSL, CMM, tests) still run.
-        id: sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@v0.0.10
-
-      - name: Enable sccache wrapper
-        if: steps.sccache.outcome == 'success'
-        shell: bash
-        env:
-          SCCACHE_GHA_ENABLED: "true"
-        run: |
-          rustc_path="$(rustup which rustc)"
-          if sccache "$rustc_path" -vV; then
-            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
-            echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
-          else
-            echo "::warning::sccache compiler probe failed; continuing with uncached Rust builds."
-          fi
+      # Relies on the global CARGO_INCREMENTAL=0.
+      - name: Cache compiled Rust crates
+        uses: ./.github/actions/rust-compile-cache
 
       - name: Cache MSL
         uses: actions/cache@v5
@@ -693,7 +658,7 @@ jobs:
           test -f "$msl_dir/Modelica 4.1.0/package.mo"
 
       - name: Ensure CMM for heavy Solve regressions (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'test'
         shell: bash
         run: |
           set -euo pipefail
@@ -738,7 +703,7 @@ jobs:
       # feature-combined nextest build (xtask test_cmd run_workspace_tests), so
       # the test profile compiles once per OS.
       - name: Run workspace tests (Linux monitored)
-        if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: runner.os == 'Linux' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -763,7 +728,7 @@ jobs:
           bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
 
       - name: Retain native tensor expansion fixture census
-        if: runner.os == 'Linux' && always()
+        if: runner.os == 'Linux' && matrix.part == 'test' && always()
         uses: actions/upload-artifact@v6
         with:
           name: native-tensor-expansion-fixtures
@@ -772,7 +737,7 @@ jobs:
           retention-days: 7
 
       - name: Prepare GNU static-PIE test executables (Linux)
-        if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: matrix.part == 'static-pie' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         timeout-minutes: 20
         shell: bash
         run: |
@@ -783,7 +748,7 @@ jobs:
             "$RUNNER_TEMP/issue422-gnu-static-pie" prepare
 
       - name: Qualify GNU static-PIE memcmp and original U4 (Linux)
-        if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: matrix.part == 'static-pie' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -793,7 +758,7 @@ jobs:
             "$RUNNER_TEMP/issue422-gnu-static-pie" run
 
       - name: Upload GNU static-PIE qualification (Linux)
-        if: runner.os == 'Linux' && always()
+        if: matrix.part == 'static-pie' && always()
         uses: actions/upload-artifact@v6
         with:
           name: issue422-gnu-static-pie
@@ -824,7 +789,7 @@ jobs:
           bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace
 
       - name: Build all binaries
-        if: runner.os == 'Linux' || matrix.part == 'lint'
+        if: matrix.part == 'lint' || matrix.part == 'binaries'
         run: cargo xtask verify binaries
 
       # The embedded comparison pin: one small fixture, the same equations as
@@ -835,7 +800,7 @@ jobs:
       # size. The flight models stay off this path; the full gate takes minutes.
       # The immutable v0.10.3 recovery checkout predates this row and its gate.
       - name: Install the pinned ARM cross toolchain (Linux)
-        if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch'
+        if: matrix.part == 'binaries' && github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -851,7 +816,7 @@ jobs:
           echo "ARM_TOOLCHAIN_ROOT=$RUNNER_TEMP/arm-toolchain" >> "$GITHUB_ENV"
 
       - name: Embedded comparison pin (Linux)
-        if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch'
+        if: matrix.part == 'binaries' && github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -860,7 +825,7 @@ jobs:
             --only generator-comparison/discrete-process-covariance
 
       - name: Run tensor compile-scaling ratchet
-        if: runner.os == 'Linux'
+        if: matrix.part == 'binaries'
         run: |
           cargo build \
             --package rumoca-test-msl \
@@ -871,7 +836,7 @@ jobs:
             --output target/tensor-scaling/report.json
 
       - name: Upload tensor compile-scaling report
-        if: runner.os == 'Linux' && always()
+        if: matrix.part == 'binaries' && always()
         uses: actions/upload-artifact@v6
         with:
           name: tensor-compile-scaling-report
@@ -879,9 +844,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      # How many of this job's Rust compilations sccache served from its cache.
+      - name: Report sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        shell: bash
+        run: sccache --show-stats
+
   template-runtime-tests:
     if: github.event.action != 'closed'
-    name: Template Runtime (${{ matrix.backend }})
+    name: Template Runtime (${{ matrix.backend }}${{ matrix.part == 'sim' && ', /sim' || '' }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -905,6 +876,11 @@ jobs:
             nix_shell: ci-template-core
           - backend: wasm
             nix_shell: ci-template-wasm
+          # The /sim runtime checks read nothing of the template checks, so
+          # they run beside them in the same shell.
+          - backend: wasm
+            nix_shell: ci-template-wasm
+            part: sim
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -926,12 +902,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
@@ -941,6 +911,13 @@ jobs:
           shared-key: template-runtime
           save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
           cache-targets: false
+
+      # The compiled crates of each backend's test build. Relies on the global
+      # CARGO_INCREMENTAL=0.
+      - name: Cache compiled Rust crates
+        uses: ./.github/actions/rust-compile-cache
+        with:
+          nix-shell: ${{ matrix.nix_shell }}
 
       - name: Reclaim runner disk before template runtimes
         shell: bash
@@ -1069,6 +1046,7 @@ jobs:
           EOF
 
       - name: Run template runtime checks
+        if: matrix.part != 'sim'
         env:
           TEMPLATE_BACKEND: ${{ matrix.backend }}
         run: |
@@ -1094,7 +1072,7 @@ jobs:
           EOF
 
       - name: Run the /sim runtime checks on components built from Modelica
-        if: matrix.backend == 'wasm'
+        if: matrix.part == 'sim'
         run: |
           nix develop .#${{ matrix.nix_shell }} --command bash <<'EOF'
           set -euo pipefail
@@ -1107,7 +1085,7 @@ jobs:
           work="${RUNNER_TEMP:?}/sim-runtime"
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
-          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs
+          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
           "$rumoca" compile modelica/Rumoca/package.mo --source-root modelica \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
@@ -1140,13 +1118,21 @@ jobs:
           path: ${{ runner.temp }}/rumoca-workshop-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: error
 
+      # How many of this job's Rust compilations sccache served from its cache.
+      - name: Report sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        shell: bash
+        run: sccache --show-stats
+
   editor-msl-smoke:
     if: github.event.action != 'closed'
     name: Full-MSL LSP/Editor Gate
     runs-on: ubuntu-24.04
-    # This gate runs full-MSL LSP probes, VS Code smoke, and a WASM browser
-    # smoke. Hosted runners can exhaust 30 minutes before the browser smoke
-    # finishes its playground build on a cold wasm cache.
+    # This gate's editor part runs the full-MSL LSP probes and the VS Code
+    # smoke; its WASM browser part is the editor-wasm-browser-smoke job. A
+    # manual run checks out the v0.10.3 recovery source, whose gate has no
+    # parts, so there this job runs all of it, WASM browser smoke included.
+    # Hosted runners can exhaust 30 minutes on a cold build.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -1165,14 +1151,14 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          rustup target add wasm32-unknown-unknown
           rustup component add rust-src
 
-      - name: Install wasm-pack (prebuilt)
-        # The gate's WASM smoke needs wasm-pack; installing the prebuilt binary
-        # here lets xtask's ensure_wasm_pack find it on PATH (it checks
-        # `wasm-pack --version` == 0.15.0) and skip its `cargo install wasm-pack`
-        # — a ~3min from-source build every run.
+      - name: Install the WASM target for the v0.10.3 recovery gate
+        if: github.event_name == 'workflow_dispatch'
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack (prebuilt) for the v0.10.3 recovery gate
+        if: github.event_name == 'workflow_dispatch'
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack@0.15.0
@@ -1190,24 +1176,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: xvfb xauth libudev-dev
-
-      - name: Select headless browser
-        shell: bash
-        run: |
-          set -euo pipefail
-          if command -v google-chrome >/dev/null 2>&1; then
-            browser=google-chrome
-          elif command -v chromium >/dev/null 2>&1; then
-            browser=chromium
-          elif command -v chromium-browser >/dev/null 2>&1; then
-            browser=chromium-browser
-          else
-            echo "::error::Missing Chrome/Chromium for headless WASM smoke."
-            exit 1
-          fi
-          # xtask auto-detects the headless browser; this step only fails fast
-          # when none is installed.
-          "$browser" --version
 
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
@@ -1277,14 +1245,125 @@ jobs:
           echo "== disk after cleanup =="
           df -h . / /tmp || true
 
-      - name: Run unified full-MSL LSP/editor gate
-        run: cargo xtask verify lsp-msl-completion-timings --require-runtimes
+      - name: Run the editor part of the full-MSL LSP/editor gate
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # The v0.10.3 recovery source's gate has no parts: run all of it.
+            cargo xtask verify lsp-msl-completion-timings --require-runtimes
+          else
+            cargo xtask verify lsp-msl-completion-timings --require-runtimes --part editor
+          fi
 
       - name: Upload full-MSL LSP/editor report
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: lsp-msl-benchmark-report
+          path: target/lsp-msl-benchmark
+          if-no-files-found: warn
+          retention-days: 7
+
+  editor-wasm-browser-smoke:
+    # The WASM browser part of the full-MSL LSP/editor gate, run against the
+    # release full-web package the npm job builds instead of a second build.
+    # On a manual run (the v0.10.3 recovery source) the editor job runs the
+    # whole gate, and this job only says so, so the recovery deploy still
+    # finds it green. It runs when the npm job it needs succeeds.
+    if: github.event.action != 'closed'
+    name: Full-MSL WASM Browser Editor Gate
+    needs: [wasm-npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Install Rust nightly
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Select headless browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null 2>&1; then
+            browser=google-chrome
+          elif command -v chromium >/dev/null 2>&1; then
+            browser=chromium
+          elif command -v chromium-browser >/dev/null 2>&1; then
+            browser=chromium-browser
+          else
+            echo "::error::Missing Chrome/Chromium for headless WASM smoke."
+            exit 1
+          fi
+          # xtask auto-detects the headless browser; this step only fails fast
+          # when none is installed.
+          "$browser" --version
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
+      - name: Rust cache (editor wasm browser)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: editor-wasm-browser
+          cache-targets: false
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache MSL
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: target/msl/ModelicaStandardLibrary-4.1.0
+          key: msl-v4.1.0-release-zip-layout-v3
+
+      - name: Ensure MSL
+        if: github.event_name != 'workflow_dispatch'
+        shell: bash
+        run: .github/scripts/ensure-msl-release-zip.sh
+
+      - uses: actions/download-artifact@v8
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          name: wasm-npm-full-web
+
+      - name: Unpack the full-web npm package
+        if: github.event_name != 'workflow_dispatch'
+        run: tar -xzf wasm-npm-full-web.tgz && rm wasm-npm-full-web.tgz
+
+      - name: Run the WASM browser part of the full-MSL LSP/editor gate
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "The editor job runs the whole v0.10.3 full-MSL LSP/editor gate."
+          else
+            cargo xtask verify lsp-msl-completion-timings --require-runtimes --part wasm-browser --skip-wasm-build
+          fi
+
+      - name: Upload full-MSL WASM browser report
+        if: always() && github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: lsp-msl-wasm-browser-report
           path: target/lsp-msl-benchmark
           if-no-files-found: warn
           retention-days: 7
@@ -1331,12 +1410,17 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
+      # The registry only: the instrumented crates are in sccache (next step).
       - name: Rust cache (coverage / llvm-cov instrumented)
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: coverage-llvmcov
           cache-on-failure: true
           save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache-targets: false
+
+      - name: Cache compiled Rust crates
+        uses: ./.github/actions/rust-compile-cache
 
       - name: Install cargo-llvm-cov
         # Prebuilt binary via taiki-e (like nextest) instead of `cargo install
@@ -1425,6 +1509,12 @@ jobs:
             target/llvm-cov/coverage-trim-report.md
           if-no-files-found: warn
           retention-days: 14
+
+      # How many of this job's Rust compilations sccache served from its cache.
+      - name: Report sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        shell: bash
+        run: sccache --show-stats
 
   # Build the heavy MSL artifacts (release + LTO) ONCE via Nix/crane. The
   # producer keeps the pinned OpenModelica closure in its own stable GitHub
@@ -2949,14 +3039,358 @@ jobs:
   # ============================================================================
   # WebAssembly Build & GitHub Pages
   # ============================================================================
-  build-wasm:
-    name: Build WASM
-    # PRs exercise the browser build. Trusted pushes stage the complete site.
+  # Build WASM runs as parallel jobs that share what they build through
+  # artifacts. Each is a tar, so file modes and paths arrive as built. The
+  # build-wasm job assembles and smoke-tests the site, and it fails when any
+  # job it needs did not succeed.
+  wasm-npm:
+    name: Build WASM npm package (${{ matrix.variant }})
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # BOTH packages compile Modelica and emit code from every IR
+        # (AST/flat/DAE/solve). The only difference is the bundled solver
+        # RUNTIME for in-package simulation:
+        #   full-web -> @cognipilot/rumoca       (+ rk45 runtime; browser-safe —
+        #                                          diffsol is excluded, it pulls a
+        #                                          non-browser-safe relaxed-SIMD graph)
+        #   core     -> @cognipilot/rumoca-core  (no bundled solver — bring your own)
+        variant: [full-web, core]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
+      - name: Rust cache (wasm npm)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm-npm-${{ matrix.variant }}
+          cache-on-failure: true
+          cache-targets: false
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+
+      - name: Build the optimized npm package
+        env:
+          # Sign in with ChatGPT client id for the hosted site; empty until issued.
+          OPENAI_SIWC_CLIENT_ID: ${{ vars.OPENAI_SIWC_CLIENT_ID }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          nix develop .#ci-wasm --command bash <<'EOS'
+          set -euo pipefail
+          node packages/rumoca/build.mjs --profile release --variant "$VARIANT" --optimize
+          EOS
+
+      - name: Pack the npm package
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          # The full-web build also stages the browser vendor assets that the
+          # guide examples and the Pages tree read.
+          # A workflow_dispatch recovery checkout may predate the vendor dirs.
+          paths=(packages/rumoca/dist)
+          if [[ "$VARIANT" == full-web ]]; then
+            for path in packages/rumoca-web/vendor packages/playground/vendor; do
+              [[ -e "$path" ]] && paths+=("$path")
+            done
+          fi
+          tar -czf "wasm-npm-$VARIANT.tgz" "${paths[@]}"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wasm-npm-${{ matrix.variant }}
+          path: wasm-npm-${{ matrix.variant }}.tgz
+          retention-days: 1
+
+  wasm-guide-examples:
+    name: Build WASM user-guide browser examples
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [wasm-npm]
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
+      - name: Rust cache (wasm guide examples)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm-guide-examples
+          cache-on-failure: true
+          cache-targets: false
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-npm-full-web
+
+      - name: Unpack the full-web npm package
+        run: tar -xzf wasm-npm-full-web.tgz && rm wasm-npm-full-web.tgz
+
+      - name: Execute user-guide browser examples
+        run: |
+          nix develop .#docs --command bash <<'EOS'
+          set -euo pipefail
+          npm ci --prefix packages/playground
+          node packages/playground/tests/user_guide_browser.mjs
+          EOS
+
+  wasm-library:
+    name: Build WASM library, City and MicroDuck runtimes, and /sim
     if: github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
+      - name: Rust cache (wasm library)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm-library
+          cache-on-failure: true
+          cache-targets: false
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache MSL (City's runtime for /sim)
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: target/msl/ModelicaStandardLibrary-4.1.0
+          key: msl-v4.1.0-release-zip-layout-v3
+
+      - name: Ensure MSL (City's runtime for /sim)
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        shell: bash
+        run: .github/scripts/ensure-msl-release-zip.sh
+
+      - name: Check library Scenarios and build City and MicroDuck runtimes
+        # The same commands the Template Runtime (wasm) job checks the runtime
+        # with: /sim publishes what was built from this commit's Modelica.
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        run: |
+          nix develop .#ci-template-wasm --command bash <<'EOS'
+          set -euo pipefail
+          # Release: the roller MicroDuck compiles about three times faster than with a debug
+          # build, which takes about as long to build.
+          cargo build --release -p rumoca
+          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          # The library root loads worlds that use the Modelica Standard Library.
+          export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f packages/sim/check-library-scenarios.mjs ]]; then
+            node packages/sim/check-library-scenarios.mjs target/release/rumoca
+          fi
+          work="${RUNNER_TEMP:?}/sim-runtime"
+          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+            -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+          jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
+          node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
+          node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco"
+          # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
+          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+            -m Rumoca.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
+          node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
+          EOS
+
+      - name: Build Model Browser and Modelica reference into the Pages tree
+        # The immutable v0.10.3 recovery checkout predates the model browser.
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
+        run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library target/release/rumoca
+
+      - name: Build /sim into the Pages tree
+        # After the library: the radio plays the library's recordings, and the
+        # build refuses when they are not there. The pinned Ocean Web checkout
+        # and its generated folders are fetched and checked by fetch-inputs.mjs.
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        run: |
+          nix develop .#docs --command bash <<'EOS'
+          set -euo pipefail
+          node packages/sim/check-unpack.mjs
+          node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
+          node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated" \
+            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers"
+          # Fail here, on a pull request too, when the library and /sim leave no
+          # room for what build-wasm stages later (the playground package, the two
+          # books and the examples: 176 MB on Dec 10 2026, counted as 200).
+          node packages/sim/site-size.mjs gh-pages 200
+          EOS
+
+      - name: Pack the library, runtimes, /sim inputs and compiler
+        run: |
+          set -euo pipefail
+          # What exists: a workflow_dispatch recovery checkout builds none of it.
+          # The smoke steps serve the same /sim inputs the site was built from.
+          paths=()
+          [[ -e gh-pages ]] && paths+=(gh-pages)
+          tar -czf wasm-library.tgz -T /dev/null "${paths[@]}"
+          paths=()
+          [[ -e target/release/rumoca ]] && paths+=(target/release/rumoca)
+          tar -czf wasm-compiler.tgz -T /dev/null "${paths[@]}"
+          temp=()
+          for path in sim-runtime/city-runtime sim-runtime/microduck-rollers sim-inputs; do
+            [[ -e "$RUNNER_TEMP/$path" ]] && temp+=("$path")
+          done
+          tar -czf wasm-library-temp.tgz -C "$RUNNER_TEMP" -T /dev/null "${temp[@]}"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wasm-library
+          path: |
+            wasm-library.tgz
+            wasm-library-temp.tgz
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wasm-compiler
+          path: wasm-compiler.tgz
+          retention-days: 1
+
+  wasm-library-timing:
+    name: Time the Rumoca library models (report only)
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [wasm-library]
+    runs-on: ubuntu-24.04
+    # The MSL quality gate holds MSL models to the compile-time line; this
+    # holds every runnable Rumoca library model (a class with an
+    # `experiment` annotation) to the same line and the same exception
+    # table, crates/rumoca-msl-quality/compile_ceilings.json. Report-only
+    # until its first table is reviewed: until then no error of this job
+    # fails the run. Then both the flag and continue-on-error go.
+    continue-on-error: true
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
+      - name: Rust cache (wasm library timing)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm-library-timing
+          cache-on-failure: true
+          cache-targets: false
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache MSL
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: target/msl/ModelicaStandardLibrary-4.1.0
+          key: msl-v4.1.0-release-zip-layout-v3
+
+      - name: Ensure MSL
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        shell: bash
+        run: .github/scripts/ensure-msl-release-zip.sh
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-compiler
+
+      - name: Unpack the compiler
+        run: tar -xzf wasm-compiler.tgz && rm wasm-compiler.tgz
+
+      - name: Time the Rumoca library models from source to first step
+        run: |
+          nix develop .#ci-template-wasm --command bash <<'EOS'
+          set -euo pipefail
+          cargo xtask repo compile-ceilings library --rumoca target/release/rumoca \
+            --msl target/msl/ModelicaStandardLibrary-4.1.0 \
+            --report "${RUNNER_TEMP:?}/library-compile-times.json" --report-only
+          EOS
+
+  build-wasm:
+    name: Build WASM
+    # PRs exercise the browser build. Trusted pushes stage the complete site.
+    # It runs after a failed or skipped part too, and fails there, so the
+    # required check never reads as passed when a part did not pass.
+    if: ${{ always() && github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: [wasm-npm, wasm-guide-examples, wasm-library]
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Require every part of the build
+        env:
+          NPM: ${{ needs.wasm-npm.result }}
+          GUIDE: ${{ needs.wasm-guide-examples.result }}
+          LIBRARY: ${{ needs.wasm-library.result }}
+        run: |
+          printf 'npm packages: %s; guide examples: %s; library and /sim: %s\n' "$NPM" "$GUIDE" "$LIBRARY"
+          [[ "$NPM" == success && "$GUIDE" == success && "$LIBRARY" == success ]]
+
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
@@ -2993,156 +3427,34 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (wasm)
+      - name: Rust cache (wasm site)
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: wasm
+          shared-key: wasm-site
           cache-on-failure: true
           cache-targets: false
           save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
-      - name: Build optimized npm packages
-        # BOTH packages compile Modelica and emit code from every IR
-        # (AST/flat/DAE/solve). The only difference is the bundled solver
-        # RUNTIME for in-package simulation:
-        #   full-web -> @cognipilot/rumoca       (+ rk45 runtime; browser-safe —
-        #                                          diffsol is excluded, it pulls a
-        #                                          non-browser-safe relaxed-SIMD graph)
-        #   core     -> @cognipilot/rumoca-core  (no bundled solver — bring your own)
-        env:
-          # Sign in with ChatGPT client id for the hosted site; empty until issued.
-          OPENAI_SIWC_CLIENT_ID: ${{ vars.OPENAI_SIWC_CLIENT_ID }}
-        run: |
-          nix develop .#ci-wasm --command bash <<'EOF'
-          set -euo pipefail
-          node packages/rumoca/build.mjs --profile release --variant full-web --optimize
-          node packages/rumoca/build.mjs --profile release --variant core --optimize
-          EOF
-
-      - name: Reclaim completed WASM intermediates before browser examples
-        run: |
-          # Final npm packages and vendor assets are already staged outside target.
-          # The remaining guide checks build native tools and reuse those packages.
-          df -B1 .
-          rm -rf -- target/wasm32-unknown-unknown
-          df -B1 .
-
-      - name: Execute user-guide browser examples
-        run: |
-          nix develop .#docs --command bash <<'EOF'
-          set -euo pipefail
-          npm ci --prefix packages/playground
-          node packages/playground/tests/user_guide_browser.mjs
-          EOF
-
-      - name: Cache MSL (City's runtime for /sim)
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
-        uses: actions/cache@v5
-        continue-on-error: true
+      - uses: actions/download-artifact@v8
         with:
-          path: target/msl/ModelicaStandardLibrary-4.1.0
-          key: msl-v4.1.0-release-zip-layout-v3
+          pattern: wasm-npm-*
+          merge-multiple: true
 
-      - name: Ensure MSL (City's runtime for /sim)
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
-        shell: bash
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-library
+
+      - name: Unpack the npm packages, library, runtimes and /sim inputs
         run: |
           set -euo pipefail
-          msl_dir=target/msl/ModelicaStandardLibrary-4.1.0
-          # Accept only the release-zip layout: a stale or foreign top-level entry
-          # (for example an unversioned Modelica/ tree) would load a second provider.
-          unexpected_entries=$(ls -A "$msl_dir" 2>/dev/null | grep -vxF -e Complex.mo -e LICENSE -e "Modelica 4.1.0" -e "ModelicaReference 4.1.0" -e "ModelicaServices 4.1.0" -e ObsoleteModelica4.mo -e README.md || true)
-          if [[ -f "$msl_dir/Complex.mo" && -f "$msl_dir/Modelica 4.1.0/package.mo" && -z "$unexpected_entries" ]]; then
-            echo "MSL cache is valid at $msl_dir"
-            exit 0
-          fi
-          rm -rf "$msl_dir"
-          mkdir -p "$msl_dir"
-          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
-            -o target/msl/msl-v4.1.0.zip \
-            https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip
-          unzip -q target/msl/msl-v4.1.0.zip -d "$msl_dir"
-          rm target/msl/msl-v4.1.0.zip
-          test -f "$msl_dir/Complex.mo"
-          test -f "$msl_dir/Modelica 4.1.0/package.mo"
-
-      - name: Check library Scenarios and build City and MicroDuck runtimes
-        # The same commands the Template Runtime (wasm) job checks the runtime
-        # with: /sim publishes what was built from this commit's Modelica.
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
-        run: |
-          nix develop .#ci-template-wasm --command bash <<'EOF'
-          set -euo pipefail
-          # Release: the roller MicroDuck compiles about three times faster than with a debug
-          # build, which takes about as long to build.
-          cargo build --release -p rumoca
-          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
-          # The library root loads worlds that use the Modelica Standard Library.
-          export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f packages/sim/check-library-scenarios.mjs ]]; then
-            node packages/sim/check-library-scenarios.mjs target/release/rumoca
-          fi
-          work="${RUNNER_TEMP:?}/sim-runtime"
-          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
-            -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
-          jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
-          node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
-            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
-          node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco"
-          # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
-          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
-            -m Rumoca.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
-          node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
-            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
-          EOF
-
-      - name: Build Model Browser and Modelica reference into the Pages tree
-        # The immutable v0.10.3 recovery checkout predates the model browser.
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
-        run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library target/release/rumoca
-
-      - name: Time the Rumoca library models from source to first step
-        # The MSL quality gate holds MSL models to the compile-time line; this
-        # holds every runnable Rumoca library model (a class with an
-        # `experiment` annotation) to the same line and the same exception
-        # table, crates/rumoca-msl-quality/compile_ceilings.json. Report-only
-        # until its first table is reviewed: until then no error of this step
-        # fails the job. Then both the flag and continue-on-error go.
-        continue-on-error: true
-        run: |
-          nix develop .#ci-template-wasm --command bash <<'EOF'
-          set -euo pipefail
-          cargo xtask repo compile-ceilings library --rumoca target/release/rumoca \
-            --msl target/msl/ModelicaStandardLibrary-4.1.0 \
-            --report "${RUNNER_TEMP:?}/library-compile-times.json" --report-only
-          EOF
-
-      - name: Build /sim into the Pages tree
-        # After the library: the radio plays the library's recordings, and the
-        # build refuses when they are not there. The pinned Ocean Web checkout
-        # and its generated folders are fetched and checked by fetch-inputs.mjs.
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
-        run: |
-          nix develop .#docs --command bash <<'EOF'
-          set -euo pipefail
-          node packages/sim/check-unpack.mjs
-          node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
-          node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated" \
-            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers"
-          # Fail here, on a pull request too, when the library and /sim leave no
-          # room for what this job stages later (the playground package, the two
-          # books and the examples: 176 MB on Dec 10 2026, counted as 200).
-          node packages/sim/site-size.mjs gh-pages 200
-          EOF
+          for archive in wasm-npm-full-web.tgz wasm-npm-core.tgz wasm-library.tgz; do
+            tar -xzf "$archive"
+          done
+          tar -xzf wasm-library-temp.tgz -C "$RUNNER_TEMP"
+          rm wasm-*.tgz
 
       - name: Prepare GitHub Pages content
         if: steps.site.outputs.assemble == 'true'
@@ -3183,8 +3495,9 @@ jobs:
           cp -r examples gh-pages/examples/
           mkdir -p gh-pages/modelica/Rumoca
           cp -r modelica/Rumoca/{package.mo,Collision,MultiBodyLie,LieGroups} gh-pages/modelica/Rumoca/
-          # vendor/ is generated by packages/rumoca/build.mjs (run earlier in this
-          # job) from the single-source web/ package, so it holds real files.
+          # vendor/ is generated by packages/rumoca/build.mjs (the full-web
+          # wasm-npm job, unpacked above) from the single-source web/ package,
+          # so it holds real files.
           cp -r packages/playground/vendor gh-pages/
 
           sed \
@@ -3223,7 +3536,9 @@ jobs:
       # A site where a world never answers in one browser is not deployed. Then the
       # page checks start and drive the worlds: the built site as Pages serves it
       # (check-static), and the development server, which says where each file came
-      # from (check-shell, check-city, check-city-rooms).
+      # from (check-shell, check-city, check-city-rooms). Before the server starts, the
+      # built library's catalog is checked against the viewer's world table
+      # (check-scenario): each world offers exactly the systems a Scenario can launch.
       - name: Smoke-test /sim's worlds in Chromium and Firefox
         if: hashFiles('packages/sim/check-worlds-open.mjs') != ''
         env:
@@ -3249,6 +3564,7 @@ jobs:
           export PLAYWRIGHT_CHROMIUM_ARGS="--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
           node packages/sim/check-static.mjs gh-pages
           inputs="${RUNNER_TEMP:?}/sim-inputs"
+          node packages/sim/check-scenario.mjs "$inputs/ocean_web" gh-pages/library
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
             -keyout "$RUNNER_TEMP/sim-key.pem" -out "$RUNNER_TEMP/sim-cert.pem" 2>/dev/null
           node packages/sim/serve.mjs "$inputs/ocean_web" gh-pages/library "$inputs/generated" \
@@ -3424,12 +3740,17 @@ jobs:
   # PR playground / WASM contract (relocated out of the tag-only build-wasm)
   # ============================================================================
   playground:
-    name: Playground contract
+    name: Playground contract (${{ matrix.part }})
     # Relocated out of build-wasm so PRs keep the playground/WASM contract test
     # without the heavy release build. Self-contained: builds the FullWeb wasm
     # bundle and runs the native + Node smoke harnesses with pinned guide libraries (no browser/GPU).
+    # Each part of the gate makes its own build, so the parts run as parallel jobs.
     if: github.event.action != 'closed' && (github.event_name == 'pull_request' || (((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))))
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [guide-tests, wasm-tests, smoke]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -3472,7 +3793,21 @@ jobs:
           save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Run playground CI gate
-        run: cargo xtask playground test
+        env:
+          PLAYGROUND_PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # The v0.10.3 recovery source's gate has no parts: one leg runs
+            # all of it, as the single job did.
+            if [[ "$PLAYGROUND_PART" == guide-tests ]]; then
+              cargo xtask playground test
+            else
+              echo "The guide-tests leg runs the whole v0.10.3 playground gate."
+            fi
+          else
+            cargo xtask playground test --part "$PLAYGROUND_PART"
+          fi
 
   # ============================================================================
   # Cross-platform Rust binary builds
@@ -3766,6 +4101,12 @@ jobs:
             target: x86_64-unknown-linux-gnu
             nix_system: x86_64-linux
             name: linux-x86_64-gnu
+          # The binding's Rust unit tests share nothing with a wheel's release
+          # build, so they run beside the wheels instead of before them.
+          - os: ubuntu-24.04
+            nix_system: x86_64-linux
+            name: linux-x86_64-gnu binding Rust tests
+            part: binding-tests
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             nix_system: aarch64-linux
@@ -3832,13 +4173,6 @@ jobs:
           determinate: false
           extra-conf: ${{ matrix.smoke_python_system == 'x86_64-darwin' && 'extra-platforms = x86_64-darwin' || '' }}
 
-      - name: GitHub Actions Nix cache
-        if: runner.os != 'Windows'
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - uses: actions/setup-python@v6
         if: runner.os == 'Windows'
         with:
@@ -3868,7 +4202,7 @@ jobs:
         run: bash .github/scripts/ci-nix-prepare.sh "${{ matrix.nix_system }}"
 
       - name: Run Python binding Rust tests
-        if: matrix.name == 'linux-x86_64-gnu'
+        if: matrix.part == 'binding-tests'
         shell: bash
         run: |
           nix develop ".#devShells.${{ matrix.nix_system }}.ci-python-wheel" --command bash -c '
@@ -3878,7 +4212,7 @@ jobs:
           '
 
       - name: Build wheels (Nix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.part != 'binding-tests'
         run: |
           nix develop ".#devShells.${{ matrix.nix_system }}.ci-python-wheel" --command bash -c '
             set -euo pipefail
@@ -3919,7 +4253,7 @@ jobs:
             --target "${{ matrix.target }}"
 
       - name: Smoke test installed wheel (Nix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.part != 'binding-tests'
         shell: bash
         run: |
           nix develop ".#devShells.${{ matrix.nix_system }}.ci-python-wheel" --command bash -c '
@@ -3967,6 +4301,7 @@ jobs:
           cargo xtask python test --wheel "$WHEEL" --python "$(command -v python)"
 
       - name: Upload wheels
+        if: matrix.part != 'binding-tests'
         uses: actions/upload-artifact@v6
         with:
           name: wheels-${{ matrix.name }}
@@ -3997,12 +4332,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Build sdist
         run: |
           nix develop .#ci-python-wheel --command bash -c '
@@ -4031,7 +4360,7 @@ jobs:
     # sites only when every test, gate, and build job has passed, so we never
     # publish to one site off a partially red run. A publish step failing is the
     # only thing that can leave a partial deploy.
-    needs: [detect-release-tag, musl-setup-smoke, fmt, lint, test, coverage-gate, kani, nix-checks, msl-merge, modelicatest-gate, modelica-models-gate, editor-msl-smoke, template-runtime-tests, docs, vscode, deploy-pages, playground, build-wasm, build-rust-binaries, build-python-wheels, build-python-sdist]
+    needs: [detect-release-tag, musl-setup-smoke, fmt, lint, test, coverage-gate, kani, nix-checks, msl-merge, modelicatest-gate, modelica-models-gate, editor-msl-smoke, editor-wasm-browser-smoke, template-runtime-tests, docs, vscode, deploy-pages, playground, build-wasm, build-rust-binaries, build-python-wheels, build-python-sdist]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

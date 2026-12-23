@@ -36,9 +36,38 @@ pub(super) struct Linker<'a, 'table> {
     /// independent workers (`prove_fold_workers`) and whose work pays for a
     /// fork, by enclosing program address and operation index.
     pub(super) parallel_folds: std::collections::BTreeMap<(usize, usize), u64>,
+    /// Per owner: where it is called and what its body holds
+    /// (`SolvePureCallTable::loop_callees`).
+    pub(super) loop_callees: Vec<solve::SolveLoopCallee>,
 }
 
 impl<'table> Linker<'_, 'table> {
+    /// Whether the entry printed for `family` is placed at its call sites:
+    /// one of its owners is called inside a loop, and the entry is short:
+    /// either the body itself or a unilateral prefix's dispatch to its
+    /// issued kernel and its separately printed fallback. The owners of one
+    /// family share one body, so they differ only in where they are called.
+    fn family_placed_at_calls(&self, family: usize) -> bool {
+        let dispatch = self.packed.unilateral_prefix(family).is_some();
+        self.symbols
+            .iter()
+            .zip(&self.loop_callees)
+            .any(|(&id, callee)| {
+                id as usize == family && callee.called_in_loop && (callee.short_body || dispatch)
+            })
+    }
+
+    /// Whether a specialized entry of `source_owner` is placed at its call
+    /// sites. It prints that owner's body with fewer outputs or bound
+    /// inputs, so it is no longer than the body the fact measured: it is
+    /// placed when that owner is. A packed entry is printed without a body,
+    /// and a specialized entry has no unilateral dispatch.
+    fn specialized_placed_at_calls(&self, source_owner: usize) -> bool {
+        self.loop_callees
+            .get(source_owner)
+            .is_some_and(|callee| callee.placed_at_calls())
+    }
+
     pub(super) fn family(&self, owner: usize) -> Result<usize, CodegenError> {
         self.symbols
             .get(owner)
@@ -99,6 +128,9 @@ impl<'table> Linker<'_, 'table> {
             if !directional && let Some(plan) = self.packed.unilateral_prefix(family) {
                 view["unilateral_prefix"] = serde_json::to_value(plan)
                     .map_err(|error| CodegenError::template(error.to_string()))?;
+            }
+            if !directional && self.family_placed_at_calls(family) {
+                view["placed_at_calls"] = Json::Bool(true);
             }
             entry.forwarded_call = forwarded_call(view);
             entry.body(family, body, &mut view["body"], &Outputs::all())?;
@@ -219,6 +251,9 @@ impl<'table> Linker<'_, 'table> {
             && self.attach_packed_context(index, &mut view)?
         {
             return Ok((view, specialized_bytes));
+        }
+        if !demand.directional && self.specialized_placed_at_calls(source_owner) {
+            view["placed_at_calls"] = Json::Bool(true);
         }
         if let Some(count) = status_call_demands::supplied_value_pointers(outputs, &reads) {
             view["scalar_output_pointer_count"] = Json::from(count);
@@ -869,7 +904,54 @@ impl<'table> Entry<'_, 'table> {
             demand,
             prune_regions,
             entered(1 + 2 * else_ifs.len())?,
-        )
+        )?;
+        self.attach_branch_outputs((if_true, else_ifs, otherwise), view, demand)
+    }
+
+    /// Let each arm build its forwarded result in the conditional's fresh
+    /// destination. Only a destination the demand reads is a cell the caller
+    /// passes; an identity result's destination is an input's cells instead.
+    fn attach_branch_outputs(
+        &self,
+        (if_true, else_ifs, otherwise): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
+        view: &mut Json,
+        demand: &Outputs,
+    ) -> Result<(), CodegenError> {
+        let Some(plans) = self.private_outputs else {
+            return Ok(());
+        };
+        if self.directional
+            || self.transitions != 0
+            || view
+                .get("identity_outputs")
+                .and_then(Json::as_array)
+                .is_some_and(|outputs| !outputs.is_empty())
+        {
+            return Ok(());
+        }
+        let forward = |arm: &solve::TypedProgram, body: &mut Json| {
+            let Some(plan) = plans.branch_output(arm) else {
+                return Ok(());
+            };
+            if !demand.wants(plan.caller_output()) || body["identity_aliases"].is_object() {
+                return Ok(());
+            }
+            body["private_staged_call_output"] = serde_json::to_value(plan)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+            Ok::<_, CodegenError>(())
+        };
+        forward(if_true.body(), &mut view["if_true"]["body"])?;
+        for (index, arm) in else_ifs.iter().enumerate() {
+            forward(
+                arm.body().body(),
+                &mut view["else_ifs"][index]["body"]["body"],
+            )?;
+        }
+        forward(otherwise.body(), &mut view["otherwise"]["body"])
     }
 
     fn call(

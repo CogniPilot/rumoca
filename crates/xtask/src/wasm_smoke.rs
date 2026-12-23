@@ -24,9 +24,20 @@ pub(crate) fn can_launch_wasm_browser_msl_smoke() -> bool {
     command_exists("node") && detect_browser_binary().is_ok() && can_bind_local_browser_port()
 }
 
+/// Where the browser smoke's WASM package comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WasmSmokePackage {
+    /// Build it with `cargo xtask playground build` first.
+    Build,
+    /// Serve the release full-web package already in `packages/rumoca/dist`,
+    /// as CI unpacks it from the npm package job.
+    Built,
+}
+
 pub(crate) fn run_wasm_browser_msl_smoke(root: &Path, msl_root: &Path) -> Result<()> {
     let output_dir = root.join("target/editor-msl-smoke");
-    let _ = run_wasm_browser_msl_smoke_report(root, msl_root, &output_dir)?;
+    let _ =
+        run_wasm_browser_msl_smoke_report(root, msl_root, &output_dir, WasmSmokePackage::Build)?;
     Ok(())
 }
 
@@ -34,10 +45,32 @@ pub(crate) fn run_wasm_browser_msl_smoke_report(
     root: &Path,
     msl_root: &Path,
     output_dir: &Path,
+    package: WasmSmokePackage,
 ) -> Result<WasmSmokeSummary> {
     prepare_wasm_browser_smoke_assets(root, msl_root)?;
     fs::create_dir_all(output_dir)
         .with_context(|| format!("failed to create {}", output_dir.display()))?;
+    // Browser smoke validates the default editor/runtime flow on the
+    // non-threaded package (the build default, no --rayon).
+    let pkg_subdir = crate::wasm_build_subdir_name(
+        crate::WasmBuildProfile::Release,
+        crate::WasmVariant::FullWeb,
+        false,
+    );
+    match package {
+        WasmSmokePackage::Build => {
+            println!("Prebuilding WASM module for browser smoke...");
+            let mut build = Command::new(resolve_xtask_cli_executable(root)?);
+            build.arg("playground").arg("build").current_dir(root);
+            run_status(build).with_context(|| {
+                "failed to prebuild `cargo xtask playground build` for browser smoke".to_string()
+            })?;
+        }
+        WasmSmokePackage::Built => {
+            println!("Serving the built WASM package {pkg_subdir} for browser smoke...");
+        }
+    }
+    crate::playground_cmd::ensure_built_playground_bundle(root, &pkg_subdir)?;
     let (port, _child_guard) = start_wasm_smoke_server(root)?;
 
     let wasm_dir = root.join("packages/playground");
@@ -194,17 +227,6 @@ fn can_bind_local_browser_port() -> bool {
 
 fn start_wasm_smoke_server(root: &Path) -> Result<(u16, ChildGuard)> {
     let xtask_exe = resolve_xtask_cli_executable(root)?;
-    println!("Prebuilding WASM module for browser smoke...");
-    let mut build = Command::new(&xtask_exe);
-    build
-        .arg("playground")
-        .arg("build")
-        // Browser smoke validates the default editor/runtime flow on the
-        // non-threaded package (the build default, no --rayon).
-        .current_dir(root);
-    run_status(build).with_context(|| {
-        "failed to prebuild `cargo xtask playground build` for browser smoke".to_string()
-    })?;
     let mut last_error = None;
 
     for attempt in 1..=WASM_SMOKE_SERVER_START_ATTEMPTS {

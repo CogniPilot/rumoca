@@ -66,9 +66,9 @@ fn run_simulation_parity_reference_command(
         args.push("--stop-starting-after".to_string());
         args.push(deadline.to_string());
     }
-    // The tool reuses cached OMC results by default (keyed on OMC + MSL source).
-    // On a parity cache miss we want a fresh OMC run, so force it; on a cache hit
-    // (`resume`) we let the default cache reuse stand.
+    // The tool reuses cached OMC results by default (keyed on OMC + MSL source),
+    // model by model. A reference made under another policy is not reusable, so
+    // the caller forces a fresh run; otherwise (`resume`) that reuse stands.
     if !resume {
         args.push("--force".to_string());
     }
@@ -119,19 +119,33 @@ fn ensure_simulation_parity_reference(
             &context.omc_version,
             sim_policy,
         )? && simulation_parity_cache_has_required_metrics(&omc_simulation_reference)?;
-    if force_refresh || !canonical_cache_matches {
-        println!(
-            "MSL parity cache miss/incomplete for simulation reference; regenerating {}",
-            omc_simulation_reference.display()
-        );
-        run_simulation_parity_reference_command(context, sim_targets_path, false)?;
-    } else {
+    let resumable = !force_refresh
+        && simulation_parity_reference_is_reusable(
+            &omc_simulation_reference,
+            &summary.msl_version,
+            &context.omc_version,
+            sim_policy,
+        )?;
+    if !force_refresh && canonical_cache_matches {
         println!(
             "MSL parity cache hit: reusing {} (refreshing Rumoca trace comparison via --resume)",
             omc_simulation_reference.display()
         );
-        run_simulation_parity_reference_command(context, sim_targets_path, true)?;
+    } else if resumable {
+        // A re-measured model changes the target set, not the OMC result of any
+        // model the reference holds: OMC runs only the targets it lacks.
+        println!(
+            "MSL parity cache miss/incomplete for simulation reference; resuming {} (OMC runs only the targets it lacks)",
+            omc_simulation_reference.display()
+        );
+    } else {
+        println!(
+            "MSL parity cache miss/incomplete for simulation reference; regenerating {}",
+            omc_simulation_reference.display()
+        );
     }
+    // A canonical hit is a reusable reference too.
+    run_simulation_parity_reference_command(context, sim_targets_path, resumable)?;
     finish_simulation_parity_reference(&omc_simulation_reference, &sim_cache_entry)
 }
 

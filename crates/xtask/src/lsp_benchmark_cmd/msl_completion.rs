@@ -3,71 +3,113 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+/// The parts of the full-MSL editor gate. They share no build, so CI runs
+/// them as parallel jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum LspMslGatePart {
+    /// The LSP completion probes and API validation, the VS Code extension
+    /// host smoke, and the VS Code surface scan.
+    Editor,
+    /// The headless browser smoke of the WASM package and the WASM surface
+    /// scan.
+    WasmBrowser,
+}
+
+/// Options of `verify lsp-msl-completion-timings`.
+#[derive(Debug, clap::Args, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct LspMslTimingsArgs {
+    #[command(flatten)]
+    pub(crate) runtime: crate::verify_cmd::VerifyEditorRuntimeArgs,
+    /// Run one part of the gate; both run when omitted
+    #[arg(long, value_enum)]
+    pub(crate) part: Option<LspMslGatePart>,
+    /// Serve the release full-web package already in `packages/rumoca/dist`
+    /// to the browser smoke instead of building it; CI unpacks the npm
+    /// package job's
+    #[arg(long)]
+    pub(crate) skip_wasm_build: bool,
+}
+
 pub(crate) fn run_lsp_msl_completion_timings(
     root: &Path,
     msl_archive_root: &Path,
-    install_vscode_prereqs: bool,
-    require_runtimes: bool,
+    args: LspMslTimingsArgs,
 ) -> Result<()> {
-    let lsp_binary = build_lsp_binary(root)?;
+    let runs = |selected| args.part.is_none_or(|part| part == selected);
+    let wasm_package = if args.skip_wasm_build {
+        wasm_smoke::WasmSmokePackage::Built
+    } else {
+        wasm_smoke::WasmSmokePackage::Build
+    };
     let modelica_paths = msl_source_root_paths(msl_archive_root)?;
     let report_dir = root.join("target/lsp-msl-benchmark");
     fs::create_dir_all(&report_dir)
         .with_context(|| format!("failed to create {}", report_dir.display()))?;
 
-    let mut probe_results = Vec::new();
-    for probe in FULL_MSL_COMPLETION_PROBES {
-        probe_results.push(run_completion_probe(
+    let mut report = LspMslCompletionBenchmarkReport {
+        lsp_binary: String::new(),
+        modelica_paths,
+        probe_results: Vec::new(),
+        lsp_api_validation: empty_lsp_api_validation_report(),
+        vscode_runtime_smoke: empty_runtime_smoke_report("VS Code"),
+        wasm_runtime_smoke: empty_runtime_smoke_report("WASM"),
+        wasm_surface_validation: empty_surface_coverage_report("WASM"),
+        vscode_surface_validation: empty_surface_coverage_report("VS Code"),
+    };
+    if runs(LspMslGatePart::Editor) {
+        let lsp_binary = build_lsp_binary(root)?;
+        report.lsp_binary = lsp_binary.display().to_string();
+        for probe in FULL_MSL_COMPLETION_PROBES {
+            report.probe_results.push(run_completion_probe(
+                root,
+                &lsp_binary,
+                &report.modelica_paths,
+                msl_archive_root,
+                &report_dir,
+                *probe,
+            )?);
+        }
+        report.lsp_api_validation = match run_lsp_api_validation(
             root,
             &lsp_binary,
-            &modelica_paths,
+            &report.modelica_paths,
             msl_archive_root,
             &report_dir,
-            *probe,
-        )?);
+        ) {
+            Ok(validation) => validation,
+            Err(error) => {
+                print_partial_completion_report(
+                    &lsp_binary,
+                    &report.modelica_paths,
+                    report.probe_results,
+                    empty_lsp_api_validation_report(),
+                    &format!("LSP API validation failed: {error}"),
+                );
+                return Err(error);
+            }
+        };
+        report.vscode_runtime_smoke = run_vscode_runtime_smoke(
+            root,
+            msl_archive_root,
+            &report_dir,
+            args.runtime.install_prereqs,
+            args.runtime.require_runtimes,
+        )?;
+        report.vscode_surface_validation =
+            build_surface_coverage_report(root, "VS Code", VSCODE_SURFACE_SPECS)?;
     }
-    let lsp_api_validation = match run_lsp_api_validation(
-        root,
-        &lsp_binary,
-        &modelica_paths,
-        msl_archive_root,
-        &report_dir,
-    ) {
-        Ok(report) => report,
-        Err(error) => {
-            print_partial_completion_report(
-                &lsp_binary,
-                &modelica_paths,
-                probe_results,
-                empty_lsp_api_validation_report(),
-                &format!("LSP API validation failed: {error}"),
-            );
-            return Err(error);
-        }
-    };
-    let vscode_runtime_smoke = run_vscode_runtime_smoke(
-        root,
-        msl_archive_root,
-        &report_dir,
-        install_vscode_prereqs,
-        require_runtimes,
-    )?;
-    let wasm_runtime_smoke =
-        run_wasm_runtime_smoke(root, msl_archive_root, &report_dir, require_runtimes)?;
-    let wasm_surface_validation = build_surface_coverage_report(root, "WASM", WASM_SURFACE_SPECS)?;
-    let vscode_surface_validation =
-        build_surface_coverage_report(root, "VS Code", VSCODE_SURFACE_SPECS)?;
+    if runs(LspMslGatePart::WasmBrowser) {
+        report.wasm_runtime_smoke = run_wasm_runtime_smoke(
+            root,
+            msl_archive_root,
+            &report_dir,
+            args.runtime.require_runtimes,
+            wasm_package,
+        )?;
+        report.wasm_surface_validation =
+            build_surface_coverage_report(root, "WASM", WASM_SURFACE_SPECS)?;
+    }
 
-    let report = LspMslCompletionBenchmarkReport {
-        lsp_binary: lsp_binary.display().to_string(),
-        modelica_paths,
-        probe_results,
-        lsp_api_validation,
-        vscode_runtime_smoke,
-        wasm_runtime_smoke,
-        wasm_surface_validation,
-        vscode_surface_validation,
-    };
     let report_path = report_dir.join("lsp-msl-completion-report.json");
     fs::write(
         &report_path,

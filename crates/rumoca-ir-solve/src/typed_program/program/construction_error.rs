@@ -32,6 +32,7 @@ pub enum SolveProgramConstructionError {
     DuplicateCallIdentity { provenance: Span },
     UninitializedSlot { provenance: Span },
     InvalidEntryInterface { provenance: Span },
+    UnadmittedPtxArithmetic { provenance: Span },
 }
 
 impl SolveProgramConstructionError {
@@ -64,7 +65,8 @@ impl SolveProgramConstructionError {
             | Self::IncompleteCallOutput { provenance }
             | Self::DuplicateCallIdentity { provenance }
             | Self::UninitializedSlot { provenance }
-            | Self::InvalidEntryInterface { provenance } => Some(*provenance),
+            | Self::InvalidEntryInterface { provenance }
+            | Self::UnadmittedPtxArithmetic { provenance } => Some(*provenance),
         }
     }
 }
@@ -72,6 +74,9 @@ impl SolveProgramConstructionError {
 impl std::fmt::Display for SolveProgramConstructionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
+            Self::UnadmittedPtxArithmetic { .. } => {
+                "PTX arithmetic needs Binary32 calls and the nvptx-f32 device arithmetic profile"
+            }
             Self::InvalidEntryInterface { .. } => {
                 "complete entry requires read-only arguments and exactly one store per output"
             }

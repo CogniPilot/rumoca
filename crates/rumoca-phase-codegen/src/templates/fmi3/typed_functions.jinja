@@ -1016,16 +1016,18 @@ RMC_UNUSED static int {{ symbol }}(const void* const in[], void* const out[], co
 {% elif not device and owner.unilateral_prefix is defined -%}
 {% set symbol = prefix ~ emitted_symbol(owner) -%}
 {% set leaf_name = "rmc_unilateral_prefix_" ~ owner.id -%}
-{% with name = leaf_name, plan = owner.unilateral_prefix -%}
+{% with name = leaf_name, plan = owner.unilateral_prefix, placed = owner.placed_at_calls|default(false) -%}
 {% include "fmi-unilateral-prefix.c.jinja" -%}
 {% endwith %}
 {{ definition(owner.body, symbol ~ "_fallback", prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
-static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+static {% if owner.placed_at_calls|default(false) %}RMC_ALWAYS_INLINE {% endif %}int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
     if ({{ leaf_name }}(in, out)) return 0;
     return {{ symbol }}_fallback(in, out, observer RMC_TYPED_SAME);
 }
 {% else -%}
-{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output, private_outputs=owner.private_destinations|default(false)) -}}
+{#- Solve places a short entry called inside a loop at its call
+    sites (`placed_at_calls`); the C spells that as a forced inline. -#}
+{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, inline=owner.placed_at_calls|default(false), workspace=workspace, staged_call_output=staged_output, private_outputs=owner.private_destinations|default(false)) -}}
 {% endif -%}
 {% if not owner.typed_only|default(false) -%}
 {{ wrapper(owner, kind, device) -}}

@@ -27,6 +27,11 @@ impl CallLoweringError {
     pub(crate) fn into_lower_error(self, fallback: Span) -> crate::LowerError {
         let message = self.to_string();
         match self {
+            // A capability the profile lacks, not a broken invariant: refused
+            // where the foreign body is declared.
+            Self::Construction(solve::SolveProgramConstructionError::UnadmittedPtxArithmetic {
+                provenance,
+            }) => crate::LowerError::unsupported(message, provenance),
             Self::Construction(_) => crate::LowerError::contract(message, fallback),
             Self::UnsupportedExternal { provenance, .. } => {
                 crate::LowerError::unsupported(message, provenance)

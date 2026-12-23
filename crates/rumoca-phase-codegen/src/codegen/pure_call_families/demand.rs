@@ -464,6 +464,7 @@ impl PureCallFamilies {
                 table,
             ),
             parallel_folds: parallel_folds(table, prepared.host_forks),
+            loop_callees: table.loop_callees(),
             private_outputs: Some(
                 rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table),
             ),

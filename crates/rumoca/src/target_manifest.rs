@@ -24,7 +24,7 @@ use rumoca_compile::codegen::targets::{
 #[cfg(feature = "fmu-packaging")]
 use rumoca_compile::codegen::targets::{TargetArchiveFormat, TargetArchiveRoot};
 use rumoca_compile::compile::FlatModel;
-use rumoca_core::{PhaseError, SourceMap};
+use rumoca_core::PhaseError;
 use rumoca_ir_galec::package::EmissionPolicy;
 use rumoca_phase_galec::{GalecInput, GalecOptions, GalecTargetError};
 
@@ -549,7 +549,7 @@ fn galec_projection_error(
         return CompilerError::SourceDiagnosticsError {
             summary: format!("GALEC projection rejected target '{target}'"),
             diagnostics: diagnostics.iter().map(PhaseError::to_diagnostic).collect(),
-            source_map: Box::new(source_map(result)),
+            source_map: Box::new(result.source_map().clone()),
         }
         .into();
     }
@@ -578,7 +578,7 @@ fn solve_refinement_error(
     CompilerError::SourceDiagnosticsError {
         summary,
         diagnostics: vec![error.to_diagnostic()],
-        source_map: Box::new(source_map(result)),
+        source_map: Box::new(result.source_map().clone()),
     }
     .into()
 }
@@ -602,13 +602,9 @@ fn fmi_component_error(
             error.to_string(),
             rumoca_core::PrimaryLabel::new(span).with_message(error.diagnostic_label()),
         )],
-        source_map: Box::new(source_map(result)),
+        source_map: Box::new(result.source_map().clone()),
     }
     .into()
-}
-
-fn source_map(result: &CompilationResult) -> SourceMap {
-    result.resolved.inner().source_map.clone()
 }
 
 /// The per-file render closure driving the declarative eFMU build step for a

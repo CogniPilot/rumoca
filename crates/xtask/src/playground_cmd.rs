@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use clap::{Args, ValueEnum};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -21,13 +22,48 @@ pub(crate) fn stage_playground_vendor_assets(root: &Path) -> Result<()> {
     copy_dir_recursive(&source, &target)
 }
 
-pub(crate) fn run_playground_test_suite(root: &Path) -> Result<()> {
+/// Options of `cargo xtask playground test`.
+#[derive(Debug, Args, Clone)]
+pub(crate) struct PlaygroundTestArgs {
+    /// Run one part of the gate; every part runs when omitted. Each part
+    /// makes its own build, so CI runs them as parallel jobs.
+    #[arg(long, value_enum)]
+    pub(crate) part: Option<PlaygroundTestPart>,
+}
+
+/// The parts of the playground gate, in the order a whole run takes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum PlaygroundTestPart {
+    /// The guide tests of `rumoca-bind-wasm` with its default features.
+    GuideTests,
+    /// Every `rumoca-bind-wasm` test with all its features.
+    WasmTests,
+    /// The web unit tests and the Node smoke tests of a release bundle.
+    Smoke,
+}
+
+pub(crate) fn run_test_gate(root: &Path, args: PlaygroundTestArgs) -> Result<()> {
+    let runs = |part| args.part.is_none_or(|selected| selected == part);
     let mut runtime = Command::new("node");
     runtime
         .arg("packages/playground/tests/require_wasm_runtime.mjs")
         .current_dir(root);
     run_status(runtime)?;
     crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
+    if runs(PlaygroundTestPart::GuideTests) {
+        run_status(guide_tests_command(root))?;
+    }
+    if runs(PlaygroundTestPart::WasmTests) {
+        run_status(wasm_tests_command(root))?;
+    }
+    if runs(PlaygroundTestPart::Smoke) {
+        run_playground_smoke_check(root)?;
+    }
+    Ok(())
+}
+
+/// The guide tests of `rumoca-bind-wasm` with its default features.
+fn guide_tests_command(root: &Path) -> Command {
     let mut guide_tests = Command::new("cargo");
     guide_tests
         .args([
@@ -39,8 +75,11 @@ pub(crate) fn run_playground_test_suite(root: &Path) -> Result<()> {
             "user_guide_",
         ])
         .current_dir(root);
-    run_status(guide_tests)?;
+    guide_tests
+}
 
+/// Every `rumoca-bind-wasm` test with all its features.
+fn wasm_tests_command(root: &Path) -> Command {
     let mut wasm_tests = Command::new("cargo");
     wasm_tests
         .arg("test")
@@ -49,9 +88,20 @@ pub(crate) fn run_playground_test_suite(root: &Path) -> Result<()> {
         .arg("--all-features")
         .arg("--verbose")
         .current_dir(root);
-    run_status(wasm_tests)?;
+    wasm_tests
+}
 
-    run_playground_smoke_check(root)
+/// The release full-web bundle the playground serves when no build runs.
+pub(crate) fn ensure_built_playground_bundle(root: &Path, pkg_subdir: &str) -> Result<()> {
+    let bundle = crate::wasm_package_dist_dir(root)
+        .join(pkg_subdir)
+        .join("rumoca_bind_wasm.js");
+    anyhow::ensure!(
+        bundle.is_file(),
+        "serving the playground without a build requires a built package; missing {}",
+        bundle.display()
+    );
+    Ok(())
 }
 
 pub(crate) fn run_playground_smoke_check(root: &Path) -> Result<()> {
@@ -265,10 +315,91 @@ fn ensure_any_file_contains(root: &Path, files: &[&str], needle: &str) -> Result
 mod tests {
     use super::*;
 
+    fn argv(command: &Command) -> Vec<String> {
+        std::iter::once(command.get_program())
+            .chain(command.get_args())
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_test_parts_build_rumoca_bind_wasm_with_their_own_features() {
+        let root = Path::new("/workspace");
+        let guide = guide_tests_command(root);
+        assert_eq!(
+            argv(&guide),
+            [
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "rumoca-bind-wasm",
+                "--lib",
+                "user_guide_"
+            ]
+        );
+        assert_eq!(guide.get_current_dir(), Some(root));
+        let wasm = wasm_tests_command(root);
+        assert_eq!(
+            argv(&wasm),
+            [
+                "cargo",
+                "test",
+                "-p",
+                "rumoca-bind-wasm",
+                "--all-features",
+                "--verbose"
+            ]
+        );
+        assert_eq!(wasm.get_current_dir(), Some(root));
+    }
+
+    /// Every part runs the Node runtime check first, so a checkout without it
+    /// stops the gate there, before any library fetch or build.
+    #[test]
+    fn every_part_stops_at_a_failed_runtime_check() {
+        let root = tempfile::tempdir().unwrap();
+        let parts = [
+            None,
+            Some(PlaygroundTestPart::GuideTests),
+            Some(PlaygroundTestPart::WasmTests),
+            Some(PlaygroundTestPart::Smoke),
+        ];
+        for part in parts {
+            let error = run_test_gate(root.path(), PlaygroundTestArgs { part })
+                .expect_err("the runtime check script is missing");
+            assert!(
+                format!("{error:#}").contains("require_wasm_runtime.mjs"),
+                "{part:?}: {error:#}"
+            );
+            assert!(!root.path().join("target").exists(), "{part:?}");
+        }
+    }
+
     fn write(root: &Path, rel: &str) {
         let path = root.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "").unwrap();
+    }
+
+    /// Serving without a build refuses a missing bundle, naming it, and
+    /// accepts a built one.
+    #[test]
+    fn serving_without_a_build_requires_the_built_bundle() {
+        let root = tempfile::tempdir().unwrap();
+        let error = ensure_built_playground_bundle(root.path(), "release-full-web")
+            .expect_err("a missing bundle is refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("release-full-web") && message.contains("rumoca_bind_wasm.js"),
+            "{message}"
+        );
+        write(
+            root.path(),
+            "packages/rumoca/dist/release-full-web/rumoca_bind_wasm.js",
+        );
+        ensure_built_playground_bundle(root.path(), "release-full-web")
+            .expect("a built bundle is served");
     }
 
     /// Only `*.test.mjs` files are collected, from both directories, sorted.

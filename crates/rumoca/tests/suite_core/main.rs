@@ -88,6 +88,7 @@ mod backend_executor_differential;
 mod balance_diagnostic;
 mod bdf_episode_reset_intervals;
 mod bilinear_function_constraint;
+mod blas_lane_reduction;
 mod boolean_connections;
 mod c_ode_unprinted_refresh;
 mod call_actual_faults;

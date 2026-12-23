@@ -13,7 +13,9 @@ static inline double {{ name }}_sum(__m256d lanes) {
 }
 #endif
 
-static bool {{ name }}(const void* const in[], void* const out[]) {
+{# A placed entry carries its kernel with it: the kernel's loop runs over at
+    most `plan.rows` rows, a bound fixed when the prefix is issued. -#}
+static {% if placed %}RMC_ALWAYS_INLINE {% endif %}bool {{ name }}(const void* const in[], void* const out[]) {
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #endif

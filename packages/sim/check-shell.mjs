@@ -109,6 +109,23 @@ const edits = new Map([
       "rooms=()=>worldRooms(world.value)&&!vehicles.selectedOptions[0]?.dataset.solo,\n    elsewhere=()=>pageWorld()!==world.value;"],
     ["  vehicles.onchange=()=>{\n    listSpawns();update();",
       "  vehicles.onchange=()=>{\n    if(multi&&!rooms()){mode(false);return;}\n    listSpawns();update();"],
+    // A coastal world staged with the site (worlds.mjs, stagedCoastalWorld) joins the world picker. On a page
+    // without setup controls it brings its own vehicle list, and ?choose=<its id> opens the picker on it.
+    ["import {launchAddress,pageWorld,worldPicker,", "import {launchAddress,pageWorld,stagedCoastalWorld,worldPicker,"],
+    ["pickers[id]=await worldPicker(id);}\n",
+      "pickers[id]=await worldPicker(id);}\n"
+      + "  const coastal=await stagedCoastalWorld();\n  const hasSetup=Boolean($('scenario-status'));\n"
+      + "  if(coastal&&![...world.options].some(option=>option.value===coastal.id))world.add(new Option(coastal.name,coastal.id));\n"
+      + "  if(coastal&&!hasSetup){\n    const worldLabel=dialog.querySelector('label[for=\"worldType\"]');\n"
+      + "    dialog.querySelector('label[for=\"vehicleType\"]').before(worldLabel,world);\n  }\n"
+      + "  const localVehicles=[...vehicles.options];\n  function switchVehicles(){\n    if(hasSetup||!coastal)return;\n"
+      + "    if(world.value===coastal.id){\n"
+      + "      vehicles.replaceChildren(...Object.entries(coastal.labels).map(([id,label])=>new Option(label,id)));\n"
+      + "    }else if(vehicles.options[0]?.value==='defender-110')vehicles.replaceChildren(...localVehicles);\n  }\n"],
+    ["  world.onchange=()=>{directoryRows=[];", "  world.onchange=()=>{switchVehicles();directoryRows=[];"],
+    ["  mode(invited||url.searchParams.get('menu')==='fleet');",
+      "  if(coastal&&url.searchParams.get('choose')===coastal.id)world.value=coastal.id;\n  switchVehicles();\n"
+      + "  mode(invited||url.searchParams.get('menu')==='fleet');"],
   ]],
   // The server directory is kept per world.
   ['fleet-directory.mjs', [
@@ -121,6 +138,19 @@ const edits = new Map([
       "// The directory is kept per world: a page lists and announces only its own world's servers.\n"
       + "export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetNetwork(),world=pageWorld()}){\n  const topic=worldChannel(world,"],
     ["'ocean-web-public-fleets-v1';", "'ocean-web-public-fleets-v1');\n  // A listing carries its world's protocol id, read once when this page announces a server.\n  const protocol=getFleet?worldProtocol(world):undefined;"],
+  ]],
+  // The frame-time panel names the three slowest draw stages, and bow spray is counted with the waves.
+  ['performance-hud.mjs', [
+    ["'foam and caustics':'waves',", "'bow spray':'waves','foam and caustics':'waves',"],
+    ['  <div class="frame-segments" aria-hidden="true"></div>\n',
+      '  <div class="frame-segments" aria-hidden="true"></div>\n  <small data-frame-stages></small>\n'],
+    ["  const frameTotal=panel.querySelector('[data-frame-total]');\n",
+      "  const frameTotal=panel.querySelector('[data-frame-total]');\n  const frameStages=panel.querySelector('[data-frame-stages]');\n"],
+    ["    if(frameTotal.textContent!==label)frameTotal.textContent=label;\n",
+      "    if(frameTotal.textContent!==label)frameTotal.textContent=label;\n"
+      + "    const stages=draw?.stages.filter(stage=>stage.wallMs>=.1)\n      .sort((a,b)=>b.wallMs-a.wallMs).slice(0,3)\n"
+      + "      .map(stage=>stage.name+' '+ms(stage.wallMs)).join(' · ')??'';\n"
+      + "    if(frameStages.textContent!==stages)frameStages.textContent=stages;\n"],
   ]],
 ]);
 function edited(text, path) {

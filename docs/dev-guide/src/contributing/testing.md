@@ -23,6 +23,9 @@ cargo xtask vscode test      # extension compile + tests
 cargo xtask playground test  # wasm build + browser smoke tests
 ```
 
+`cargo xtask playground test --part guide-tests|wasm-tests|smoke` runs one
+part of that gate; CI runs the three as parallel jobs.
+
 `verify quick`/`full` include the coverage, VS Code, and wasm gates, so
 they need the same prerequisites CI installs: `cargo-llvm-cov`, Node/npm,
 and the wasm Rust target/tooling.

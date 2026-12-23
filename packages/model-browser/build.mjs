@@ -38,8 +38,11 @@ function add(kind, category, folder, entry) {
     return [];
   }) : [];
   const credits = existsSync(join(dir,'Resources/README.md')) ? repository+'/Resources/README.md' : undefined;
+  // A variant is a system a Scenario can instantiate, so a partial model is not one.
+  const variant = text => /\bextends\s+Rumoca\.Simulation\.Robotics\.PartialSystem\b/.test(text) &&
+    !/^\s*partial\s+model\b/m.test(text);
   const variants = kind === 'Systems' ? readdirSync(dir).filter(file => file.endsWith('.mo') &&
-    /\bextends\s+Rumoca\.Simulation\.Robotics\.PartialSystem\b/.test(readFileSync(join(dir,file),'utf8'))).map(file => ({
+    variant(readFileSync(join(dir,file),'utf8'))).map(file => ({
       name:file.slice(0,-3), model:'Rumoca.'+parts.concat(file.slice(0,-3)).join('.'), url:repository+'/'+file
     })) : [];
   items.push({id, variants, kind, category: title(category), name: title(folder || category), description,

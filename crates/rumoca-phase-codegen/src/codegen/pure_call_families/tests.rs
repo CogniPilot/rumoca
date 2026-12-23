@@ -1,4 +1,6 @@
 mod assertion_carrier;
+#[cfg(target_os = "linux")]
+mod branch_output;
 mod constant_tables;
 #[cfg(target_os = "linux")]
 mod fold_edit;

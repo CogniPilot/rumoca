@@ -49,7 +49,7 @@ pub(super) fn validate(
                 format!("unsupported-feature:{feature}: Target '{target}' {message}"),
                 rumoca_core::PrimaryLabel::new(span).with_message("this call"),
             )],
-            source_map: Box::new(result.resolved.inner().source_map.clone()),
+            source_map: Box::new(result.source_map().clone()),
         }
         .into()
     };
@@ -104,7 +104,7 @@ pub(super) fn validate(
                     .to_string(),
                 rumoca_core::PrimaryLabel::new(span).with_message("this operation"),
             )],
-            source_map: Box::new(result.resolved.inner().source_map.clone()),
+            source_map: Box::new(result.source_map().clone()),
         }
         .into());
     }

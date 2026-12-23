@@ -37,7 +37,7 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
   protected
     Real sums[1];
   algorithm
-    sums := sumProducts({a .* b}, count, false);
+    sums := sumProducts({a}, b, count, false);
     result := sums[1];
   end dot;
 
@@ -50,7 +50,7 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
   protected
     Real sums[1];
   algorithm
-    sums := sumProducts({a .* b}, 4*groups, startAtZero);
+    sums := sumProducts({a}, b, 4*groups, startAtZero);
     result := sums[1];
   end groupedDot;
 
@@ -59,19 +59,8 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
     input Real x[size(A, 2)];
     input Integer activeRows = size(A, 1) "Length of the active row prefix";
     output Real y[size(A, 1)];
-  protected
-    Real products[size(A, 1), size(A, 2)];
   algorithm
-    products := zeros(size(A, 1), size(A, 2));
-    for row in 1:size(A, 1) loop
-      if row > activeRows then
-        break;
-      end if;
-      for column in 1:size(A, 2) loop
-        products[row, column] := A[row, column]*x[column];
-      end for;
-    end for;
-    y := sumProducts(products, size(A, 2), false, activeRows = activeRows);
+    y := sumProducts(A, x, size(A, 2), false, activeRows = activeRows);
   end multiply;
 
   function residual "Subtract the reference over the active rows of a matrix-vector product"
@@ -177,7 +166,8 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
     Integer first;
     Integer count;
     Integer entry;
-    Real products[1, size(rhs, 1)];
+    Real window[1, size(rhs, 1)];
+    Real gathered[size(rhs, 1)];
     Real totals[1];
     Real value;
   algorithm
@@ -192,28 +182,32 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
         value := factor[first]*x[columns[first]] + factor[first + 1]*x[columns[first + 1]];
         x[row] := x[row] - value;
       elseif count > 2 then
-        products := zeros(1, n);
+        // The reduction reads only the first count entries of the row.
+        window := zeros(1, n);
+        gathered := zeros(n);
         for k in 1:n loop
           if k > count then
             break;
           end if;
           entry := first + k - 1;
-          products[1, k] := factor[entry]*x[columns[entry]];
+          window[1, k] := factor[entry];
+          gathered[k] := x[columns[entry]];
         end for;
-        totals := sumProducts(products, count, false, false);
+        totals := sumProducts(window, gathered, count, false, false);
         x[row] := x[row] - totals[1];
       end if;
     end for;
   end solveLD;
 
 protected
-  function sumProducts "Sum row prefixes with the native four-lane reduction and grouped tail"
-    input Real products[:, :];
+  function sumProducts "Sum the row prefixes of A .* x with the native four-lane reduction and grouped tail"
+    input Real A[:, :];
+    input Real x[size(A, 2)];
     input Integer count;
     input Boolean startAtZero;
     input Boolean groupedTail = true "Combine the tail before adding it to the lane sum";
-    input Integer activeRows = size(products, 1);
-    output Real sums[size(products, 1)];
+    input Integer activeRows = size(A, 1);
+    output Real sums[size(A, 1)];
   protected
     Integer groups = div(count, 4);
     Integer prefix = 4*groups;
@@ -222,31 +216,33 @@ protected
     Real tail;
     Integer offset;
   algorithm
-    sums := zeros(size(products, 1));
-    for row in 1:size(products, 1) loop
+    // Each product A[row, k]*x[k] is formed where the lanes or the tail read it,
+    // so no array of products is built.
+    sums := zeros(size(A, 1));
+    for row in 1:size(A, 1) loop
       if row > activeRows then
         break;
       end if;
       lanes := zeros(4);
-      for group in 1:div(size(products, 2), 4) loop
+      for group in 1:div(size(A, 2), 4) loop
         if group > groups then
           break;
         end if;
         offset := 4*(group - 1);
         for lane in 1:4 loop
-          lanes[lane] := if group == 1 and not startAtZero then products[row, lane]
-            else lanes[lane] + products[row, offset + lane];
+          lanes[lane] := if group == 1 and not startAtZero then A[row, lane]*x[lane]
+            else lanes[lane] + A[row, offset + lane]*x[offset + lane];
         end for;
       end for;
       total := (lanes[1] + lanes[3]) + (lanes[2] + lanes[4]);
       if prefix < count then
-        tail := if groupedTail then products[row, prefix + 1] else total;
-        for column in 1:size(products, 2) loop
+        tail := if groupedTail then A[row, prefix + 1]*x[prefix + 1] else total;
+        for column in 1:size(A, 2) loop
           if column > count then
             break;
           end if;
           if column > (if groupedTail then prefix + 1 else prefix) then
-            tail := tail + products[row, column];
+            tail := tail + A[row, column]*x[column];
           end if;
         end for;
         total := if groupedTail then total + tail else tail;
