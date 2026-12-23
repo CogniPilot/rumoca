@@ -852,7 +852,7 @@ jobs:
 
   template-runtime-tests:
     if: github.event.action != 'closed'
-    name: Template Runtime (${{ matrix.backend }})
+    name: Template Runtime (${{ matrix.backend }}${{ matrix.part == 'sim' && ', /sim' || '' }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -876,6 +876,11 @@ jobs:
             nix_shell: ci-template-core
           - backend: wasm
             nix_shell: ci-template-wasm
+          # The /sim runtime checks read nothing of the template checks, so
+          # they run beside them in the same shell.
+          - backend: wasm
+            nix_shell: ci-template-wasm
+            part: sim
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -1041,6 +1046,7 @@ jobs:
           EOF
 
       - name: Run template runtime checks
+        if: matrix.part != 'sim'
         env:
           TEMPLATE_BACKEND: ${{ matrix.backend }}
         run: |
@@ -1066,7 +1072,7 @@ jobs:
           EOF
 
       - name: Run the /sim runtime checks on components built from Modelica
-        if: matrix.backend == 'wasm'
+        if: matrix.part == 'sim'
         run: |
           nix develop .#${{ matrix.nix_shell }} --command bash <<'EOF'
           set -euo pipefail
