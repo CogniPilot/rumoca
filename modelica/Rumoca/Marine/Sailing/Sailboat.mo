@@ -1928,7 +1928,7 @@ equation
   sceneForce=contacts.sceneForce;
   sceneContact=contacts.sceneContact;
   committeeReaction=contacts.committeeReaction;
-  surfaceContactWrench=windage.wrench+droneLoad+rigPeerWrench+rigSceneWrench;
+  surfaceContactWrench=windage.wrench+(droneLoad+contacts.animalWrench)+rigPeerWrench+rigSceneWrench;
   swellForce=hullSwellForce[1,:]+(if catamaran then hullSwellForce[2,:] else zeros(2));
   der(surge)=((wakeEast+surfaceContactWrench[1]+peerForce[1]+sceneForce[1])*cos(heading)+(wakeNorth+surfaceContactWrench[2]+peerForce[2]+sceneForce[2])*sin(heading)+fx+shoreWrench[1]+sum(foilAxial)+skinDrag+swellForce[1])/totalMass+yawRate*sway;
   der(sway)=(-(wakeEast+surfaceContactWrench[1]+peerForce[1]+sceneForce[1])*sin(heading)+(wakeNorth+surfaceContactWrench[2]+peerForce[2]+sceneForce[2])*cos(heading)+fy+shoreWrench[2]+sum(foilSide)+swellForce[2]-80*sway*abs(sway)-40*sway)/totalMass-yawRate*surge;

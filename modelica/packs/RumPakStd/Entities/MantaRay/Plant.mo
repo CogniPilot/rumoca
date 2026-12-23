@@ -144,7 +144,7 @@ equation
   proxies=MantaContact.shapes(wingJoints[1],wingJoints[2]);
   waterFraction=.8*wet+.1*sum(localWet);
   activity={if glide and state[14]<.015 then 0 else wet*frequency,wingAngle,if glide then 1 else 0,waterFraction,if waterFraction<=.001 then 1 else 0,wingRate};
-  when sample(0,.02) then
+  when sample(0,2*Rumoca.Simulation.Systems.contactTick) then
     if enableContacts then
       (avoidance,contacts,vesselWrench,contactHinge)=observe(state,wingJoints[1:2],wingJoints[3:4],craft,craftHull);
     else

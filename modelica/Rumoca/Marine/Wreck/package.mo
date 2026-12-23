@@ -467,10 +467,8 @@ package Wreck
     loads.force=if forkSecured then dryMass*g*body.frame_a.R.T[:,3] else dryMass*(netForce ./ effectiveMass+g*up);
     (contactTarget,momentTarget)=bedContact(position,measuredT,worldVelocity,rates);
     (scanForce,scanMoment)=scanContact(position,measuredT,worldVelocity,rates,scanConstraints,effectiveMass,angularInertia);
-    when sample(0,.01) then
+    when sample(0,Rumoca.Simulation.Systems.contactTick) then
       (rockContactForce,rockContactMoment)=piccardRockContact(position,measuredT,worldVelocity,rates);
-    end when;
-    when sample(0,.02) then
       mantaWrench=if forkSecured then zeros(6) else mantaVesselLoad(animalTraffic,animalJoints,
         cat(1,position,{atan2(measuredT[2,3],measuredT[3,3]),-asin(min(1,max(-1,measuredT[1,3]))),atan2(measuredT[1,2],measuredT[1,1])}),
         {worldVelocity[1],worldVelocity[2],measuredT[:,3]*rates},.73,.215,0,-.19,worldVelocity[3],rates[1],rates[2])+

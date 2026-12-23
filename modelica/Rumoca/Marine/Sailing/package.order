@@ -2,6 +2,7 @@ Shore
 SailMembrane
 SailVortexLattice
 RigContact
+wildlifeContact
 FleetCollision
 SailingCollision
 Fidelity

@@ -60,7 +60,7 @@ model SailingCollision "Hull, rig and terrain contacts for sailing vessels"
 equation
   sandShoreWrench=if catamaran then Shore.sandManifoldWrench({east,north,heave},heading,rotation,{surge,sway,vertical},spin,sandManifold) else zeros(6);
   shoreWrench=(if catamaran then sandShoreWrench else Shore.contact({east,north,heave},heading,rotation,{surge,sway,vertical},spin,stationX,beamHalf,halfSpacing,true))+rigShoreWrench+rockShoreWrench;
-  when sample(0,.02) then
+  when sample(0,contactPeriod) then
     sandManifold=if catamaran then Shore.hobieSandManifold({pre(east),pre(north),pre(heave)},pre(heading),pre(rotation),
       halfSpacing,pontoonContactVertices,pontoonContactFaces) else zeros(6,7);
     rockShoreWrench=if catamaran then
@@ -71,10 +71,10 @@ equation
       {pre(surge),pre(sway),pre(vertical)},pre(spin),pre(rigCollision)) else zeros(6);
     if catamaran then
       (rigPeerWrench,rigPeerContact)=Rumoca.Marine.Sailing.RigContact.rigLoads({pre(east),pre(north),pre(heave)},Rumoca.Marine.Sailing.RigContact.bodyRotation(pre(heading),pre(heel),pre(pitch)),
-        {pre(ve),pre(vn),pre(vertical)},Rumoca.Marine.Sailing.RigContact.angularVelocity(pre(heading),pre(pitch),pre(yawRate),pre(rollRate),pre(pitchRate)),pre(rigContactCapsules),pre(rigContactVertices),.02,
+        {pre(ve),pre(vn),pre(vertical)},Rumoca.Marine.Sailing.RigContact.angularVelocity(pre(heading),pre(pitch),pre(yawRate),pre(rollRate),pre(pitchRate)),pre(rigContactCapsules),pre(rigContactVertices),contactPeriod,
         traffic,trafficTilt,trafficRigRates,trafficRigCapsules,trafficRigVertices);
       (rigSceneWrench,rigSceneContact)=Rumoca.Marine.Sailing.RigContact.rigLoads({pre(east),pre(north),pre(heave)},Rumoca.Marine.Sailing.RigContact.bodyRotation(pre(heading),pre(heel),pre(pitch)),
-        {pre(ve),pre(vn),pre(vertical)},Rumoca.Marine.Sailing.RigContact.angularVelocity(pre(heading),pre(pitch),pre(yawRate),pre(rollRate),pre(pitchRate)),pre(rigContactCapsules),pre(rigContactVertices),.02,
+        {pre(ve),pre(vn),pre(vertical)},Rumoca.Marine.Sailing.RigContact.angularVelocity(pre(heading),pre(pitch),pre(yawRate),pre(rollRate),pre(pitchRate)),pre(rigContactCapsules),pre(rigContactVertices),contactPeriod,
         sceneTraffic,sceneTilt,sceneRigRates,sceneRigCapsules,sceneRigVertices);
     else
       rigPeerWrench=zeros(6);rigPeerContact=zeros(4);

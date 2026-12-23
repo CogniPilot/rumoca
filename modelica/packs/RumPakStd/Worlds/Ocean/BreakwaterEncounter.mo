@@ -1,7 +1,8 @@
 within RumPakStd.Worlds.Ocean;
 model BreakwaterEncounter "Cruiser encounter, sampled swimmer dynamics and contact damage"
   constant Integer targetCount=24;
-  constant Real step=.025,g=9.80665,rho=1025;
+  constant Real g=9.80665,rho=1025;
+  parameter Real step(unit="s")=Rumoca.Simulation.Systems.contactTick;
   parameter Real sharkLength=4.8,sharkMass=870*(sharkLength/4.8)^3;
   parameter Real hullVertices[96,3]=Rumoca.Marine.Sailing.Shore.cruiserVertices();
   parameter Integer hullFaces[188,3]=Rumoca.Marine.Sailing.Shore.pontoonFaces();
@@ -103,6 +104,7 @@ protected
     input Real observed[targetCount,7],old[10],before[8],oldImpact[8],oldIntegrity[6],oldHealth[targetCount,2];
     input Real hull[96,3],cabin[38,3];
     input Integer hullFaces[188,3],cabinFaces[46,3];
+    input Real step(unit="s")=Rumoca.Simulation.Systems.contactTick;
     output Real next[10],state[8],hit[8],panel[6],health[targetCount,2];
   protected
     Real frame[3,3],ahead[3],side[3],to[3],target[3],delta[3],velocity[3],jaw[3],normalSpeed,normal[3],lever[3];
@@ -256,7 +258,7 @@ equation
   when sample(0,step) then
     (shark,memory,impact,integrity,victimHealth)=advance(time,activate,tide,boat,vesselVelocity,angularVelocity,vesselMass,
       (if boat[3]<tide-1.10 and waterMass>2100 then 2 else 0),sharkLength,sharkMass,firstPass,openingWork,targets,pre(shark),pre(memory),pre(impact),pre(integrity),pre(victimHealth),
-      hullVertices,cabinVertices,hullFaces,cabinFaces);
+      hullVertices,cabinVertices,hullFaces,cabinFaces,step);
   end when;
   // Switch-controlled nameplate US gal/h converted to m3/s. Taper
   // over the last ten litres to avoid overdrawing a shallow pickup.

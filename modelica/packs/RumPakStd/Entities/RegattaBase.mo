@@ -578,8 +578,7 @@ equation
   buoyNorth=useFleetCourse*fleetBuoys[:,2]+(1-useFleetCourse)*localBuoyNorth;
   markPose=(useFleetCourse*(fleetBuoys[:,3:5])+(1-useFleetCourse)*(buoyState));
   racerLoad={sum(markWrench[:,k]) for k in 1:6};
-  // Hold both sides of each contact through the same 10 ms integration step.
-  when sample(0,.01) then
+  when sample(0,Rumoca.Simulation.Systems.contactTick) then
     markWrench=markContacts(east,north,racerState,hullStations,hullWidths,hullOffset,
       buoyEast,buoyNorth,markPose,
       (useFleetCourse*(fleetBuoys[:,6:7])+(1-useFleetCourse)*(markVelocity)),

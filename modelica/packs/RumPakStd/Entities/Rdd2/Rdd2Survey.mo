@@ -939,8 +939,7 @@ equation
   deckWrench=if onCarrier>.5 then cat(1,zeros(6),carrierWeight,cross(carrierArm,carrierWeight))
     else committeeImpact+roofWrench;
   sailWrench=landingContact(sailDeckEnabled,sailDeckState,position,quaternion,aircraft.truth.velocityWorldEnu_m_s,aircraft.truth.angularVelocityBodyFlu_rad_s,droneContactParts,if isCatamaran>.5 then 1 else 2);
-  // Hold discrete mesh contact loads between the 100 Hz contact ticks.
-  when sample(0,.01) then
+  when sample(0,Rumoca.Simulation.Systems.contactTick) then
     committeeImpact=if noEvent(onCarrier<.5 and deckEnabled>.5) then
       committeeMeshContact(transpose(carrierFrame),deckState,position,quaternion,velocityENU,
         aircraft.truth.angularVelocityBodyFlu_rad_s,droneContactParts,windENU[1:2]) else zeros(12);

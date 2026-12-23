@@ -258,7 +258,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     RumPakStd.Worlds.Ocean.Sailboat boat(fidelity=fidelity,rigidStays=rigidStays,fixedSheets=fixedSheets,rigidMast=rigidMast,
       hobie=hobie,omitWake=omitWake,finishAllowed=finishAllowed,raceMarks=raceMarks,
       swimmerWater=swimmerWater,animalJoints=animalJoints,animalTraffic=animalTraffic,animals=animals,
-      droneLoad=sailLandingWrench+race.racerLoad+boat.animalWrench,
+      droneLoad=sailLandingWrench+race.racerLoad,
       raceGoal=cat(1,{1},if boat.clearingPenalty>.5 then boat.penaltyTarget else race.pilotTarget),
       tacticalCourse={boat.penaltyTurning,boat.heading+.64*vmgPenaltySide,1},
       manualHelm=sailingManual,
