@@ -6,3 +6,15 @@ RK4
 DormandPrince
 BogackiShampine
 interpolateStep
+RightHandSideJacobian
+diagonalStep
+ESDIRK34
+TRBDF2
+Tsitouras
+shiftedResidual
+errorNorm
+implicitStage
+diagonalTrial
+hermiteStep
+NumericalDifferentiation
+Rosenbrock2

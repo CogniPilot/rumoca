@@ -122,3 +122,4 @@ MeshingTests
 PolyhedralFlowTests
 MeshingCacheTests
 IndianaWorldFields
+StiffIntegratorTests
