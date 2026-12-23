@@ -1113,11 +1113,24 @@ fn connector_members_define_causality(connector: &ClassDef) -> bool {
 }
 
 /// CONN-017: Check flow/potential balance in connector.
+///
+/// MLS §9.3.1: "the number of flow variables shall be equal to the number of
+/// variables that are neither parameter, constant, input, output, stream nor
+/// flow".
 fn check_connector_balance(class: &ClassDef, diags: &mut Vec<Diagnostic>) {
     let mut flow_count = 0usize;
     let mut potential_count = 0usize;
 
     for (_, comp) in &class.components {
+        // A parameter, constant, input or output member is neither a flow nor
+        // a potential variable, whatever its type.
+        if matches!(
+            comp.variability,
+            Variability::Parameter(_) | Variability::Constant(_)
+        ) || !matches!(comp.causality, Causality::Empty)
+        {
+            continue;
+        }
         // Only count Real-typed components for balance.
         // Non-Real types (Integer, Boolean, String) are not physical variables.
         // Non-primitive types (records, models) expand to multiple scalars
