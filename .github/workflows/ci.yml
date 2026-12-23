@@ -503,7 +503,7 @@ jobs:
 
   test:
     if: github.event.action != 'closed'
-    name: Test (${{ matrix.os }}${{ matrix.part == 'lint' && ', clippy and binaries' || '' }})
+    name: Test (${{ matrix.os }}${{ matrix.part == 'lint' && ', clippy and binaries' || matrix.part == 'static-pie' && ', GNU static-PIE' || matrix.part == 'binaries' && ', binaries, embedded pin and compile scaling' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -512,11 +512,19 @@ jobs:
         # macOS and Windows build the workspace three ways: clippy, the test
         # build and the binaries. Clippy and the binaries run beside the tests
         # in their own job, so the test job holds only the test build. Linux
-        # runs clippy in Lint and keeps its short binary build here.
+        # runs clippy in Lint. Its other builds read nothing of the test run,
+        # so they run beside it too: the GNU static-PIE qualification (its own
+        # test-profile build with static flags), and the binaries with the
+        # embedded pin and the compile-scaling ratchet that use them.
         part: [test, lint]
         exclude:
           - os: ubuntu-24.04
             part: lint
+        include:
+          - os: ubuntu-24.04
+            part: static-pie
+          - os: ubuntu-24.04
+            part: binaries
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -611,7 +619,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-test
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          # The Linux parts share this key and keep their target dir, so only the
+          # test part, which builds the most, saves it; the others restore it.
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' && (runner.os != 'Linux' || matrix.part == 'test') }}
           # Linux keeps the dependency target dir here (warm third-party deps);
           # all OSes additionally run sccache (next steps) to cache the workspace
           # crate compilations rust-cache drops. Windows/macOS keep rust-cache to
@@ -693,7 +703,7 @@ jobs:
           test -f "$msl_dir/Modelica 4.1.0/package.mo"
 
       - name: Ensure CMM for heavy Solve regressions (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'test'
         shell: bash
         run: |
           set -euo pipefail
@@ -738,7 +748,7 @@ jobs:
       # feature-combined nextest build (xtask test_cmd run_workspace_tests), so
       # the test profile compiles once per OS.
       - name: Run workspace tests (Linux monitored)
-        if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: runner.os == 'Linux' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -763,7 +773,7 @@ jobs:
           bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
 
       - name: Retain native tensor expansion fixture census
-        if: runner.os == 'Linux' && always()
+        if: runner.os == 'Linux' && matrix.part == 'test' && always()
         uses: actions/upload-artifact@v6
         with:
           name: native-tensor-expansion-fixtures
@@ -772,7 +782,7 @@ jobs:
           retention-days: 7
 
       - name: Prepare GNU static-PIE test executables (Linux)
-        if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: matrix.part == 'static-pie' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         timeout-minutes: 20
         shell: bash
         run: |
@@ -783,7 +793,7 @@ jobs:
             "$RUNNER_TEMP/issue422-gnu-static-pie" prepare
 
       - name: Qualify GNU static-PIE memcmp and original U4 (Linux)
-        if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: matrix.part == 'static-pie' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -793,7 +803,7 @@ jobs:
             "$RUNNER_TEMP/issue422-gnu-static-pie" run
 
       - name: Upload GNU static-PIE qualification (Linux)
-        if: runner.os == 'Linux' && always()
+        if: matrix.part == 'static-pie' && always()
         uses: actions/upload-artifact@v6
         with:
           name: issue422-gnu-static-pie
@@ -824,7 +834,7 @@ jobs:
           bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace
 
       - name: Build all binaries
-        if: runner.os == 'Linux' || matrix.part == 'lint'
+        if: matrix.part == 'lint' || matrix.part == 'binaries'
         run: cargo xtask verify binaries
 
       # The embedded comparison pin: one small fixture, the same equations as
@@ -835,7 +845,7 @@ jobs:
       # size. The flight models stay off this path; the full gate takes minutes.
       # The immutable v0.10.3 recovery checkout predates this row and its gate.
       - name: Install the pinned ARM cross toolchain (Linux)
-        if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch'
+        if: matrix.part == 'binaries' && github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -851,7 +861,7 @@ jobs:
           echo "ARM_TOOLCHAIN_ROOT=$RUNNER_TEMP/arm-toolchain" >> "$GITHUB_ENV"
 
       - name: Embedded comparison pin (Linux)
-        if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch'
+        if: matrix.part == 'binaries' && github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -860,7 +870,7 @@ jobs:
             --only generator-comparison/discrete-process-covariance
 
       - name: Run tensor compile-scaling ratchet
-        if: runner.os == 'Linux'
+        if: matrix.part == 'binaries'
         run: |
           cargo build \
             --package rumoca-test-msl \
@@ -871,7 +881,7 @@ jobs:
             --output target/tensor-scaling/report.json
 
       - name: Upload tensor compile-scaling report
-        if: runner.os == 'Linux' && always()
+        if: matrix.part == 'binaries' && always()
         uses: actions/upload-artifact@v6
         with:
           name: tensor-compile-scaling-report
