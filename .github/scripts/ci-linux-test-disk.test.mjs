@@ -83,7 +83,7 @@ function runPrepare(source, cargoStatus, options = {}) {
 
 test('Linux SDK reclaim uses only the existing fixed list before native caches/builds', () => {
   const body = reclaimStep(workflow);
-  assert.ok(workflow.indexOf(sdkName) < workflow.indexOf('      - name: Rust cache (native)'));
+  assert.ok(workflow.indexOf(sdkName) < workflow.indexOf('      - &cargo-registry'));
   const r = runReclaim(body);
   assert.equal(r.status, 0);
   assert.ok(r.calls.indexOf('df ') < r.calls.indexOf('sudo '));

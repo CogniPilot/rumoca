@@ -111,8 +111,8 @@ const reclaim = () => script(modelica, 'Reclaim runner disk before ModelicaTest 
 
 test('fixed SDK reclaim precedes every cache and Nix input, with the existing shard body', () => {
   const at = modelica.indexOf('Reclaim runner disk before ModelicaTest inputs');
-  for (const label of ['Install system dependencies', 'Rust cache (msl-gate)', 'Cache MSL', 'Download shared Nix closures']) {
-    assert.ok(at < modelica.indexOf(`- name: ${label}`));
+  for (const step of ['- name: Install system dependencies', '- *cargo-registry', '- name: Cache MSL', '- name: Download shared Nix closures']) {
+    assert.ok(at < modelica.indexOf(step), step);
   }
   assert.equal(reclaim().trim(), script(job('msl-shards'), 'Reclaim runner disk').trim());
   const result = run(reclaim());

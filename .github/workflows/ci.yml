@@ -597,15 +597,21 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      # The registry only: compiled crates, the workspace's and its
-      # dependencies', are in sccache (next step), so no target dir is
-      # cached a second time.
-      - name: Rust cache (native)
+      # The cargo registry and git checkouts, one entry per OS and Cargo.lock
+      # for every job that caches no other Rust state. Its packages follow
+      # from Cargo.lock alone, so neither the toolchain nor the environment is
+      # part of the key, and ~/.cargo/bin is not shared. The test job alone
+      # saves it, on a main push.
+      - &cargo-registry
+        name: Rust cache (cargo registry)
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: native-test
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          shared-key: cargo-registry-${{ hashFiles('Cargo.lock') }}
+          add-rust-environment-hash-key: false
           cache-targets: false
+          cache-bin: false
+          cache-on-failure: true
+          save-if: ${{ github.job == 'test' && github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       # Relies on the global CARGO_INCREMENTAL=0.
       - name: Cache compiled Rust crates
@@ -845,10 +851,28 @@ jobs:
           retention-days: 7
 
       # How many of this job's Rust compilations sccache served from its cache.
-      - name: Report sccache statistics
+      - &sccache-stats
+        name: Report sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
         shell: bash
-        run: sccache --show-stats
+        run: |
+          sccache --show-stats
+          # Failed cache writes by kind, as counts only: the server log's lines
+          # carry request URLs and response headers, so no line of it is
+          # printed, only the fixed labels below and their counts.
+          if [ -f "${SCCACHE_ERROR_LOG:-}" ]; then
+            echo "Cache write errors by kind:"
+            awk -F 'Error executing cache write: ' '
+              BEGIN { split("AlreadyExists RateLimited PermissionDenied Unexpected read-only other", label, " ") }
+              NF > 1 {
+                split($2, word, " ")
+                if (word[1] ~ /^(AlreadyExists|RateLimited|PermissionDenied|Unexpected)$/) count[word[1]]++
+                else if ($2 ~ /^Cannot write to/) count["read-only"]++
+                else count["other"]++
+              }
+              END { for (i = 1; i <= 6; i++) printf "  %-16s %d\n", label[i], count[label[i]] }
+            ' "$SCCACHE_ERROR_LOG"
+          fi
 
   template-runtime-tests:
     if: github.event.action != 'closed'
@@ -905,12 +929,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (template-runtime)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: template-runtime
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-          cache-targets: false
+      - *cargo-registry
 
       # The compiled crates of each backend's test build. Relies on the global
       # CARGO_INCREMENTAL=0.
@@ -1119,10 +1138,7 @@ jobs:
           if-no-files-found: error
 
       # How many of this job's Rust compilations sccache served from its cache.
-      - name: Report sccache statistics
-        if: always() && env.RUSTC_WRAPPER == 'sccache'
-        shell: bash
-        run: sccache --show-stats
+      - *sccache-stats
 
   editor-msl-smoke:
     if: github.event.action != 'closed'
@@ -1321,12 +1337,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (editor wasm browser)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: editor-wasm-browser
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Cache MSL
         if: github.event_name != 'workflow_dispatch'
@@ -1411,13 +1422,7 @@ jobs:
         uses: ./.github/actions/github-git-dependencies
 
       # The registry only: the instrumented crates are in sccache (next step).
-      - name: Rust cache (coverage / llvm-cov instrumented)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: coverage-llvmcov
-          cache-on-failure: true
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-          cache-targets: false
+      - *cargo-registry
 
       - name: Cache compiled Rust crates
         uses: ./.github/actions/rust-compile-cache
@@ -1511,10 +1516,7 @@ jobs:
           retention-days: 14
 
       # How many of this job's Rust compilations sccache served from its cache.
-      - name: Report sccache statistics
-        if: always() && env.RUSTC_WRAPPER == 'sccache'
-        shell: bash
-        run: sccache --show-stats
+      - *sccache-stats
 
   # Build the heavy MSL artifacts (release + LTO) ONCE via Nix/crane. The
   # producer keeps the pinned OpenModelica closure in its own stable GitHub
@@ -1844,13 +1846,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (msl-gate)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: msl-gate
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Cache MSL
         uses: actions/cache@v5
@@ -2061,13 +2057,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (msl-gate)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: msl-gate
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Download shard results
         uses: actions/download-artifact@v8
@@ -2532,13 +2522,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (msl-gate)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: msl-gate
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Cache MSL
         uses: actions/cache@v5
@@ -2738,12 +2722,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (msl-gate)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: msl-gate
-          cache-targets: false
-          save-if: false
+      - *cargo-registry
 
       # Restore only: Buildings is copied into this directory below, and the
       # shared MSL cache must never be saved with it.
@@ -3026,12 +3005,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (vscode)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: vscode
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-          cache-targets: false
+      - *cargo-registry
 
       - name: Run VS Code extension CI gate
         run: cargo xtask vscode test
@@ -3081,13 +3055,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (wasm npm)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm-npm-${{ matrix.variant }}
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Build the optimized npm package
         env:
@@ -3148,13 +3116,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (wasm guide examples)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm-guide-examples
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - uses: actions/download-artifact@v8
         with:
@@ -3196,13 +3158,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (wasm library)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm-library
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Cache MSL (City's runtime for /sim)
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
@@ -3334,13 +3290,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (wasm library timing)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm-library-timing
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Cache MSL
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
@@ -3430,13 +3380,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (wasm site)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm-site
-          cache-on-failure: true
-          cache-targets: false
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - uses: actions/download-artifact@v8
         with:
@@ -3784,13 +3728,7 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
-      - name: Rust cache (playground)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm
-          cache-targets: false
-          cache-on-failure: true
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - *cargo-registry
 
       - name: Run playground CI gate
         env:
