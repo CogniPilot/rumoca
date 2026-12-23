@@ -429,52 +429,17 @@ pub(super) fn current_omc_version() -> io::Result<String> {
     Ok(version)
 }
 
-pub(super) fn parity_cache_matches_targets_and_msl(
+/// The OMC reference at `path`, when OMC, the MSL and the simulation policy it
+/// was made under are this run's. Its result for each model it holds is then
+/// this run's result for that model, whatever target set it was made for.
+fn reusable_simulation_parity_reference(
     path: &Path,
-    target_models: &[String],
-    msl_version: &str,
-    omc_version: &str,
-) -> io::Result<bool> {
-    if !path.is_file() {
-        return Ok(false);
-    }
-    let file = File::open(path)?;
-    let payload: serde_json::Value = serde_json::from_reader(file).map_err(|error| {
-        io::Error::other(format!("invalid parity JSON ({}): {error}", path.display()))
-    })?;
-    let Some(cached_msl_version) = payload
-        .get("msl_version")
-        .and_then(serde_json::Value::as_str)
-    else {
-        return Ok(false);
-    };
-    if canonical_msl_version(cached_msl_version) != canonical_msl_version(msl_version) {
-        return Ok(false);
-    }
-    let Some(cached_omc_version) = payload
-        .get("omc_version")
-        .and_then(serde_json::Value::as_str)
-    else {
-        return Ok(false);
-    };
-    if canonical_omc_version(cached_omc_version) != canonical_omc_version(omc_version) {
-        return Ok(false);
-    }
-    let Some(cached_models) = model_names_from_omc_models_map(&payload) else {
-        return Ok(false);
-    };
-    Ok(cached_models == normalize_model_names(target_models.to_vec()))
-}
-
-pub(super) fn simulation_parity_cache_matches(
-    path: &Path,
-    target_models: &[String],
     msl_version: &str,
     omc_version: &str,
     policy: SimulationParityCachePolicy,
-) -> io::Result<bool> {
-    if !parity_cache_matches_targets_and_msl(path, target_models, msl_version, omc_version)? {
-        return Ok(false);
+) -> io::Result<Option<serde_json::Value>> {
+    if !path.is_file() {
+        return Ok(None);
     }
     let payload: serde_json::Value =
         serde_json::from_reader(File::open(path)?).map_err(|error| {
@@ -483,29 +448,64 @@ pub(super) fn simulation_parity_cache_matches(
                 path.display()
             ))
         })?;
+    let text = |field: &str| payload.get(field).and_then(serde_json::Value::as_str);
+    let versions_match = text("msl_version")
+        .is_some_and(|cached| canonical_msl_version(cached) == canonical_msl_version(msl_version))
+        && text("omc_version").is_some_and(|cached| {
+            canonical_omc_version(cached) == canonical_omc_version(omc_version)
+        });
     let batch_timeout_seconds = payload
         .get("timing")
         .and_then(serde_json::Value::as_object)
         .and_then(|timing| timing.get("batch_timeout_seconds"))
         .and_then(serde_json::Value::as_u64);
-    if batch_timeout_seconds != Some(policy.batch_timeout_seconds) {
-        return Ok(false);
-    }
     let use_experiment_stop_time = payload
         .get("use_experiment_stop_time")
         .and_then(serde_json::Value::as_bool);
-    if use_experiment_stop_time != Some(policy.use_experiment_stop_time) {
-        return Ok(false);
-    }
-    if let Some(stop_time_override) = policy.stop_time_override {
-        let stop_time = payload.get("stop_time").and_then(serde_json::Value::as_f64);
-        if !stop_time.is_some_and(|value| {
-            (value - stop_time_override).abs() <= f64::EPSILON.max(stop_time_override.abs() * 1e-12)
-        }) {
-            return Ok(false);
+    let stop_time_matches = policy.stop_time_override.is_none_or(|stop_time_override| {
+        payload
+            .get("stop_time")
+            .and_then(serde_json::Value::as_f64)
+            .is_some_and(|value| {
+                (value - stop_time_override).abs()
+                    <= f64::EPSILON.max(stop_time_override.abs() * 1e-12)
+            })
+    });
+    let policy_matches = batch_timeout_seconds == Some(policy.batch_timeout_seconds)
+        && use_experiment_stop_time == Some(policy.use_experiment_stop_time)
+        && stop_time_matches;
+    Ok((versions_match && policy_matches).then_some(payload))
+}
+
+/// Whether the OMC reference at `path` can be resumed: the tool reuses its
+/// result for each model it holds whose trace is in place
+/// (`cached_omc_result_is_reusable`) and runs every other target.
+pub(super) fn simulation_parity_reference_is_reusable(
+    path: &Path,
+    msl_version: &str,
+    omc_version: &str,
+    policy: SimulationParityCachePolicy,
+) -> io::Result<bool> {
+    Ok(reusable_simulation_parity_reference(path, msl_version, omc_version, policy)?.is_some())
+}
+
+/// Whether the OMC reference at `path` is reusable, was made for exactly
+/// `target_models`, and carries intact copies of its OMC artifacts (a keyed
+/// cache entry).
+pub(super) fn simulation_parity_cache_matches(
+    path: &Path,
+    target_models: &[String],
+    msl_version: &str,
+    omc_version: &str,
+    policy: SimulationParityCachePolicy,
+) -> io::Result<bool> {
+    let targets = normalize_model_names(target_models.to_vec());
+    match reusable_simulation_parity_reference(path, msl_version, omc_version, policy)? {
+        Some(payload) if model_names_from_omc_models_map(&payload) == Some(targets) => {
+            cached_artifacts_are_valid(path, &payload)
         }
+        _ => Ok(false),
     }
-    cached_artifacts_are_valid(path, &payload)
 }
 
 pub(super) fn run_msl_tool_command<I, S>(exe: &Path, args: I) -> io::Result<()>
