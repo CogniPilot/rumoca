@@ -104,7 +104,10 @@ fn forward_and_reverse_rhs_mse_gradients_agree() {
 #[test]
 fn reverse_rhs_mse_gradient_matches_the_modelica_ppo_loss() {
     let library = concat!(env!("CARGO_MANIFEST_DIR"), "/../../modelica/Rumoca");
-    let standard = concat!(env!("CARGO_MANIFEST_DIR"), "/../../modelica/packs/RumPakStd");
+    let standard = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../modelica/packs/RumPakStd"
+    );
     let result = Compiler::new()
         .source_root(library)
         .source_root(standard)
