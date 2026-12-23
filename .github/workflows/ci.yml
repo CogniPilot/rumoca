@@ -851,10 +851,28 @@ jobs:
           retention-days: 7
 
       # How many of this job's Rust compilations sccache served from its cache.
-      - name: Report sccache statistics
+      - &sccache-stats
+        name: Report sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
         shell: bash
-        run: sccache --show-stats
+        run: |
+          sccache --show-stats
+          # Failed cache writes by kind, as counts only: the server log's lines
+          # carry request URLs and response headers, so no line of it is
+          # printed, only the fixed labels below and their counts.
+          if [ -f "${SCCACHE_ERROR_LOG:-}" ]; then
+            echo "Cache write errors by kind:"
+            awk -F 'Error executing cache write: ' '
+              BEGIN { split("AlreadyExists RateLimited PermissionDenied Unexpected read-only other", label, " ") }
+              NF > 1 {
+                split($2, word, " ")
+                if (word[1] ~ /^(AlreadyExists|RateLimited|PermissionDenied|Unexpected)$/) count[word[1]]++
+                else if ($2 ~ /^Cannot write to/) count["read-only"]++
+                else count["other"]++
+              }
+              END { for (i = 1; i <= 6; i++) printf "  %-16s %d\n", label[i], count[label[i]] }
+            ' "$SCCACHE_ERROR_LOG"
+          fi
 
   template-runtime-tests:
     if: github.event.action != 'closed'
@@ -1120,10 +1138,7 @@ jobs:
           if-no-files-found: error
 
       # How many of this job's Rust compilations sccache served from its cache.
-      - name: Report sccache statistics
-        if: always() && env.RUSTC_WRAPPER == 'sccache'
-        shell: bash
-        run: sccache --show-stats
+      - *sccache-stats
 
   editor-msl-smoke:
     if: github.event.action != 'closed'
@@ -1501,10 +1516,7 @@ jobs:
           retention-days: 14
 
       # How many of this job's Rust compilations sccache served from its cache.
-      - name: Report sccache statistics
-        if: always() && env.RUSTC_WRAPPER == 'sccache'
-        shell: bash
-        run: sccache --show-stats
+      - *sccache-stats
 
   # Build the heavy MSL artifacts (release + LTO) ONCE via Nix/crane. The
   # producer keeps the pinned OpenModelica closure in its own stable GitHub
