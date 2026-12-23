@@ -190,6 +190,12 @@ pub(super) enum ReductionEvent<'a> {
 pub(super) trait ReductionObserver {
     fn observe(&mut self, event: ReductionEvent<'_>);
 
+    /// Whether this observer keeps what it is shown, so the reduction must
+    /// show it events in their sequential order. Only `()` keeps nothing.
+    fn records_events(&self) -> bool {
+        true
+    }
+
     /// Transfers a stalled intermediate only when reduction would discard it.
     /// The production observer drops these already-owned values unchanged.
     fn discard_stalled(
@@ -203,6 +209,10 @@ pub(super) trait ReductionObserver {
 
 impl ReductionObserver for () {
     fn observe(&mut self, _event: ReductionEvent<'_>) {}
+
+    fn records_events(&self) -> bool {
+        false
+    }
 }
 
 /// A coarse, presentation-only classification of one unmatched unknown name.

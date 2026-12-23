@@ -42,9 +42,18 @@ def commands(source):
         for segment in segments:
             if segment and segment[0] == "rumoca":
                 result.append(segment[1:])
-            elif segment[:2] == ["cargo", "run"] and "--" in segment:
+            elif segment[:2] == ["cargo", "run"] and "--" in segment and runs_rumoca(segment):
                 result.append(segment[segment.index("--") + 1 :])
     return result
+
+
+def runs_rumoca(segment):
+    """Whether a `cargo run` command runs the rumoca CLI: arguments after `--`
+    belong to the binary cargo selects, and another package's binary takes its
+    own arguments."""
+    options = segment[: segment.index("--")]
+    selected = [options[i + 1] for i, token in enumerate(options[:-1]) if token in ("-p", "--package", "--bin")]
+    return set(selected) == {"rumoca"} or (not selected and "--manifest-path" not in options)
 
 
 def load_inventory(root):
@@ -87,7 +96,7 @@ def inventory(root, mode):
         if mode == "syntax":
             check_syntax(source, entry, executable)
         result.append({**entry, "source": source, "argv": commands(source)})
-    assert len(result) == 74, len(result)
+    assert len(result) == 75, len(result)
     return result
 
 

@@ -19,6 +19,7 @@ mod simultaneous_settle;
 mod singular_isolation;
 mod torn_roundoff;
 mod unlocalizable_fold;
+mod unsettled_trials;
 
 use std::cell::Cell;
 

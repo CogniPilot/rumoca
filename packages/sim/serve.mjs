@@ -5,7 +5,7 @@ import {extname, join, resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
 import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
-import {describeSite, siteRootFiles} from './site.mjs';
+import {describeSite, siteRootFiles, stagedPack} from './site.mjs';
 
 const {positionals, values} = parseArgs({
   allowPositionals: true,
@@ -17,20 +17,23 @@ const {positionals, values} = parseArgs({
     runtime: {type: 'string'},
     // The library MicroDuck's roller runtime, published as /sim/microduck/rollers/.
     microduck: {type: 'string'},
+    // A staged world pack, WORLD=FOLDER, published as /sim/WORLD/ (site.mjs).
+    pack: {type: 'string', multiple: true, default: []},
   },
 });
 const [viewerPath, libraryPath, pagesPath] = positionals;
 const {host, cert, key} = values;
 const tls = cert && key ? {cert: await readFile(cert), key: await readFile(key)} : undefined;
 if (!viewerPath || !libraryPath || !pagesPath || !values.runtime || !values.microduck || !cert || !key) {
-  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD [--host ADDRESS] --cert FILE --key FILE');
+  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD [--pack WORLD=STAGED_FOLDER]... [--host ADDRESS] --cert FILE --key FILE');
 }
 
 const library = resolve(libraryPath);
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
 await stat(join(library, 'catalog.json'));
 // What /sim holds, shared with the static build (site.mjs).
-const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime, microduck: values.microduck});
+const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime, microduck: values.microduck,
+  packs: values.pack.map(stagedPack)});
 
 const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

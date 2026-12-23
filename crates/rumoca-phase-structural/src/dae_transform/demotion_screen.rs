@@ -34,6 +34,17 @@
 //! only its owner's rows, which read the derivative of the residual (or of a
 //! lifted algebraic's value) through the proof's own equality anchors, so the
 //! closure is collected with those anchors and added to the replaced rows.
+//!
+//! A holonomic replacement of any order is also bounded without following a
+//! derivative at all, when its owner's rows lie outside the over-determined
+//! part: the rows reachable by alternating paths from the rows a maximum
+//! matching leaves unmatched (the same set for every maximum matching). That
+//! part's rows outnumber the columns they read by exactly the unmatched row
+//! count. None of its rows is replaced, and every other kept row is a subset
+//! of its base row, so its rows read no new column and that deficiency cannot
+//! shrink. With the row and column counts fixed, a maximum matching of the
+//! replaced system is then no larger than the base one, whatever the replaced
+//! rows read, and the residue cannot fall.
 
 use rumoca_ir_dae as dae;
 
@@ -52,6 +63,9 @@ pub(super) struct DemotionScreen<'a> {
     bounds: &'a DemotionRowBounds,
     /// A maximum matching of the base rows, built on the first bound.
     base_matching: std::cell::OnceCell<Vec<Option<usize>>>,
+    /// The base rows and columns of the over-determined part; `None` if the
+    /// matching it was searched from proved not maximum.
+    overdetermined: std::cell::OnceCell<Option<OverdeterminedPart>>,
 }
 
 impl<'a> DemotionScreen<'a> {
@@ -60,6 +74,7 @@ impl<'a> DemotionScreen<'a> {
             base,
             bounds,
             base_matching: std::cell::OnceCell::new(),
+            overdetermined: std::cell::OnceCell::new(),
         }
     }
 
@@ -164,6 +179,9 @@ impl<'a> DemotionScreen<'a> {
         facts: &super::constraints::DifferentiationFacts,
         constraint: &super::HolonomicConstraint,
     ) -> Option<usize> {
+        if let Some(bound) = self.outside_overdetermined_bound(constraint.owner_ordinal) {
+            return Some(bound);
+        }
         let proof = &constraint.proof;
         if proof.maximum_order != 1 || proof.component.is_some() {
             return None;
@@ -219,16 +237,58 @@ impl<'a> DemotionScreen<'a> {
         Some(self.superset_residue(&rows.finish()))
     }
 
+    /// The base residue, when every row of `owner` lies outside the
+    /// over-determined part: no replacement of those rows can lower it (see
+    /// the module documentation).
+    pub(super) fn outside_overdetermined_bound(&self, owner: usize) -> Option<usize> {
+        let overdetermined = &self.overdetermined_part()?.rows;
+        if !self.base.owner_rows(owner)?.all(|row| !overdetermined[row]) {
+            return None;
+        }
+        let n_eq = self.base.rows().len();
+        let n_var = self.bounds.unknown_count();
+        let matched = self.base_matching().iter().flatten().count();
+        Some((n_eq - matched) + (n_var - matched))
+    }
+
+    /// The variables with an unknown column in the over-determined part.
+    pub(super) fn overdetermined_variables(&self) -> Option<std::collections::HashSet<u32>> {
+        let columns = &self.overdetermined_part()?.columns;
+        Some(self.bounds.variables_with_columns(columns))
+    }
+
+    /// The over-determined part of the base rows, searched once.
+    fn overdetermined_part(&self) -> Option<&OverdeterminedPart> {
+        self.overdetermined
+            .get_or_init(|| {
+                let part = overdetermined_part(
+                    self.bounds.unknown_count(),
+                    self.base.rows(),
+                    self.base_matching(),
+                );
+                debug_assert!(part.is_some(), "the base matching is maximum");
+                part
+            })
+            .as_ref()
+    }
+
+    /// A maximum matching of the base rows, built once.
+    fn base_matching(&self) -> &[Option<usize>] {
+        self.base_matching.get_or_init(|| {
+            let n_eq = self.base.rows().len();
+            let n_var = self.bounds.unknown_count();
+            crate::matching::grow_maximum_matching(n_var, self.base.rows(), vec![None; n_eq]).0
+        })
+    }
+
     /// The residue `E + U - 2M` of a superset of the base rows.
     fn superset_residue(&self, rows: &crate::incidence::rows::IncidenceRows) -> usize {
         let n_eq = self.base.rows().len();
         let n_var = self.bounds.unknown_count();
         // Every superset row contains its base row, so the base system's
         // maximum matching stays valid and only grows by augmentation.
-        let seed = self.base_matching.get_or_init(|| {
-            crate::matching::grow_maximum_matching(n_var, self.base.rows(), vec![None; n_eq]).0
-        });
-        let (_, matched) = crate::matching::grow_maximum_matching(n_var, rows, seed.clone());
+        let seed = self.base_matching().to_vec();
+        let (_, matched) = crate::matching::grow_maximum_matching(n_var, rows, seed);
         (n_eq - matched) + (n_var - matched)
     }
 }
@@ -564,4 +624,53 @@ pub(super) fn screen_direct_candidate(
         }
         _ => Screening::Attempt,
     }
+}
+
+/// The rows and columns reachable by alternating paths from the rows a
+/// matching leaves unmatched, each as a per-index flag.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OverdeterminedPart {
+    pub(super) rows: Vec<bool>,
+    pub(super) columns: Vec<bool>,
+}
+
+/// The rows and columns reachable by alternating paths from the rows
+/// `matching` leaves unmatched: the over-determined part when `matching` is
+/// maximum. `None` when the search reaches a column `matching` leaves
+/// unmatched, an augmenting path, which proves `matching` is not maximum
+/// (Berge) and the part would be too small.
+pub(super) fn overdetermined_part(
+    n_var: usize,
+    rows: &crate::incidence::rows::IncidenceRows,
+    matching: &[Option<usize>],
+) -> Option<OverdeterminedPart> {
+    let mut row_of = vec![None; n_var];
+    for (row, column) in matching.iter().enumerate() {
+        if let Some(column) = column {
+            row_of[*column] = Some(row);
+        }
+    }
+    let mut reached = vec![false; matching.len()];
+    let mut seen = vec![false; n_var];
+    let mut pending: Vec<usize> = (0..matching.len())
+        .filter(|row| matching[*row].is_none())
+        .collect();
+    for row in &pending {
+        reached[*row] = true;
+    }
+    while let Some(row) = pending.pop() {
+        for &column in rows.row(row) {
+            if std::mem::replace(&mut seen[column], true) {
+                continue;
+            }
+            let next = row_of[column]?;
+            if !std::mem::replace(&mut reached[next], true) {
+                pending.push(next);
+            }
+        }
+    }
+    Some(OverdeterminedPart {
+        rows: reached,
+        columns: seen,
+    })
 }

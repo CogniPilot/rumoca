@@ -869,7 +869,7 @@ fn project_algebraics_with_plan_inner<M: ImplicitProjectionModel>(
         return Err(fold);
     }
     if certify_coordinates {
-        return Err(projection_error_for_rows(
+        return Err(projection_not_converged(
             model,
             "algebraic projection did not establish coordinate convergence",
             &rows,
@@ -881,7 +881,7 @@ fn project_algebraics_with_plan_inner<M: ImplicitProjectionModel>(
     if scaled_residual_converged(&residual, &row_scales, args.tolerance) {
         return Ok(());
     }
-    Err(projection_error_for_rows(
+    Err(projection_not_converged(
         model,
         "algebraic projection did not converge at event boundary",
         &rows,

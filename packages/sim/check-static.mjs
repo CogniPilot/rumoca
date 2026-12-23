@@ -122,6 +122,7 @@ try {
     assert.deepEqual(failures, [], 'every request of the setup page is answered');
     const setup = loaded.size;
     assert.ok(loaded.has(prefix + 'library/catalog.json'), 'the setup page reads the library catalog beside /sim');
+    assert.ok(loaded.has(prefix + 'sim/packs.json'), 'the setup page reads the list of staged packs /sim publishes');
 
     // The system starts: its runtime and scene come from the same static files.
     await page.selectOption('#vehicleType', system);

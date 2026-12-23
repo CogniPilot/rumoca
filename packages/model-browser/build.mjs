@@ -48,9 +48,12 @@ function add(kind, category, folder, entry) {
     resources: assets.filter(a => a !== thumbnail).map(a => ({name:a, url:base + a}))});
 }
 
+// A system folder declares its entry model. Other packages under a category,
+// such as an actor's motion helpers, are not catalog entries.
 for (const category of directories(join(library, 'Systems'))) {
   for (const folder of directories(join(library, 'Systems', category))) {
-    add('Systems', category, folder, folder === 'Microduck' ? 'Robot' : 'Plant');
+    const entry = folder === 'Microduck' ? 'Robot' : 'Plant';
+    if (existsSync(join(library, 'Systems', category, folder, entry + '.mo'))) add('Systems', category, folder, entry);
   }
 }
 for (const category of directories(join(library, 'Worlds'))) {
@@ -58,7 +61,8 @@ for (const category of directories(join(library, 'Worlds'))) {
 }
 items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
 for (const f of ['index.html','catalog.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
-cpSync(join(library,'Worlds/Resources/Audio'),join(out,'audio'),{recursive:true});
+// The library's audio folder is a link into content/: publish the recordings, not the link.
+cpSync(join(library,'Worlds/Resources/Audio'),join(out,'audio'),{recursive:true,dereference:true});
 copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
 // The download is the release's archive, which the release job attaches to the

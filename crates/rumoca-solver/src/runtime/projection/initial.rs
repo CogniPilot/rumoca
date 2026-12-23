@@ -190,6 +190,34 @@ pub(super) fn projection_error_for_rows<M: ImplicitProjectionModel>(
     row_scales: &[f64],
     tolerance: f64,
 ) -> RuntimeSolveError {
+    RuntimeSolveError::solve_ir(projection_residual_report(
+        model, message, rows, residual, row_scales, tolerance,
+    ))
+}
+
+/// A value projection that ran out of iterations, reported at its worst row.
+pub(super) fn projection_not_converged<M: ImplicitProjectionModel>(
+    model: &M,
+    message: &str,
+    rows: &[usize],
+    residual: &[f64],
+    row_scales: &[f64],
+    tolerance: f64,
+) -> RuntimeSolveError {
+    RuntimeSolveError::ProjectionNotConverged {
+        message: projection_residual_report(model, message, rows, residual, row_scales, tolerance),
+    }
+}
+
+/// `message` followed by the worst scaled residual row of a projection.
+fn projection_residual_report<M: ImplicitProjectionModel>(
+    model: &M,
+    message: &str,
+    rows: &[usize],
+    residual: &[f64],
+    row_scales: &[f64],
+    tolerance: f64,
+) -> String {
     let worst =
         residual
             .iter()
@@ -211,14 +239,14 @@ pub(super) fn projection_error_for_rows<M: ImplicitProjectionModel>(
             let scale = row_scales.get(offset).copied().unwrap_or(1.0);
             let scaled_tolerance = scaled_tolerance(tolerance, scale);
             let ratio = value.abs() / scaled_tolerance;
-            RuntimeSolveError::solve_ir(format!(
+            format!(
                 "{message}: worst scaled residual row={row}{target} value={value:.6e} \
                  ratio={ratio:.6e} norm={:.6e} row_scale={scale:.6e} \
                  scaled_tolerance={scaled_tolerance:.6e}",
                 residual_norm(residual),
-            ))
+            )
         }
-        None => RuntimeSolveError::solve_ir(message),
+        None => message.to_owned(),
     }
 }
 
@@ -677,8 +705,17 @@ fn project_initial_full_residual_singleton_assignment<M: AlgebraicProjectionMode
     let previous = y[*y_index];
     y[*y_index] = value;
     let mut residual_after = vec![0.0; ctx.model.initial_residual_len()];
-    ctx.model
-        .eval_initial_residual(y, ctx.p, ctx.t, Some(ctx.rows), &mut residual_after)?;
+    let evaluated = at_trial(ctx.model.eval_initial_residual(
+        y,
+        ctx.p,
+        ctx.t,
+        Some(ctx.rows),
+        &mut residual_after,
+    ))?;
+    if evaluated.is_none() {
+        y[*y_index] = previous;
+        return Ok(None);
+    }
     let after = initial_residual_at(
         &residual_after,
         *row,
@@ -755,8 +792,15 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
                 settled: false,
             });
         }
-        let after =
-            initial_selected_residual_norm(ctx.model, y, ctx.p, ctx.t, ctx.rows, ctx.row_scales)?;
+        let after = at_trial(initial_selected_residual_norm(
+            ctx.model,
+            y,
+            ctx.p,
+            ctx.t,
+            ctx.rows,
+            ctx.row_scales,
+        ))?
+        .unwrap_or(f64::INFINITY);
         if after.is_finite() && (after <= ctx.tol || after < before) {
             return Ok(ProjectionBlockUpdate {
                 changed: true,
@@ -812,8 +856,17 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
     }
 
     let mut residual_after = vec![0.0; ctx.model.initial_residual_len()];
-    ctx.model
-        .eval_initial_residual(y, ctx.p, ctx.t, Some(ctx.rows), &mut residual_after)?;
+    let evaluated = at_trial(ctx.model.eval_initial_residual(
+        y,
+        ctx.p,
+        ctx.t,
+        Some(ctx.rows),
+        &mut residual_after,
+    ))?;
+    if evaluated.is_none() {
+        y.copy_from_slice(&snapshot);
+        return Ok(false);
+    }
     let target_rows_improved = updated_rows.iter().all(|(row, before)| {
         let row_pos = ctx.rows.iter().position(|candidate| candidate == row);
         let row_tol = row_pos
@@ -829,6 +882,18 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
     } else {
         y.copy_from_slice(&snapshot);
         Ok(false)
+    }
+}
+
+/// An evaluation at a trial point of a line search. A trial where a value
+/// projection of the settled view does not converge is infeasible, `None`,
+/// and the search rejects it as it rejects a non-finite residual; every other
+/// error stands. The accepted iterate's own evaluation is not a trial.
+fn at_trial<T>(evaluation: Result<T, RuntimeSolveError>) -> Result<Option<T>, RuntimeSolveError> {
+    match evaluation {
+        Ok(value) => Ok(Some(value)),
+        Err(RuntimeSolveError::ProjectionNotConverged { .. }) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

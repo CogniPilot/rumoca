@@ -43,6 +43,7 @@ mod demotion_bounds;
 use candidate_choice::{PassChoice, holonomic_analysis};
 mod demotion_screen;
 use demotion_screen::{Screening, screen_direct_candidate};
+mod block_dependence;
 mod derivative_aliases;
 mod differentiation;
 mod equalities;
@@ -63,6 +64,7 @@ mod loop_guards;
 pub use loop_guards::{UnlocalizableGuard, own_loop_guarded_relations, unlocalizable_loop_guards};
 mod observation;
 mod parameter_conditionals;
+mod pristine_retry;
 mod reconstruction;
 mod runtime_quotients;
 mod selection_maps;
@@ -107,6 +109,20 @@ pub use self::alias_quotient::{
     inspect_quotient_aliases, quotient_aliases, quotient_formal_aliases,
 };
 pub use self::conserved_balances::expose_conserved_balance;
+
+pub use self::lc_repair::repairable_owner_count;
+
+/// The source with the hidden constraints a prepared system's blocks state
+/// placed: each algebraic block whose exact rows are linearly dependent is
+/// re-proved on the source, and the combination replaces one scalar row of its
+/// support. `None` when the source proves none. For a selection made without
+/// the reducer's own repair.
+pub fn repair_hidden_dependence(
+    source: &dae::Dae,
+    prepared: &PreparedDae<'_>,
+) -> Result<Option<dae::Dae>, StructuralError> {
+    lc_repair::repaired_source(source, prepared)
+}
 pub use self::constant_values::fold_constant_values;
 pub use self::evaluable_parameters::fold_evaluable_parameters;
 pub use self::formal_derivatives::{
@@ -698,7 +714,7 @@ fn reduce_from_first_round<'source>(
     first: SourceRound,
     observer: &mut impl ReductionObserver,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    let (singular, mut current_reusable) = match first {
+    let (singular, current_reusable) = match first {
         (Ok(structural), _) => return borrowed_with_observer(model, structural, observer),
         (Err(error @ StructuralError::Singular { .. }), reusable) => (error, reusable),
         (Err(StructuralError::EmptySystem), _) => {
@@ -711,75 +727,7 @@ fn reduce_from_first_round<'source>(
             return Err(error);
         }
     };
-    let mut residue =
-        unmatched_residue(&singular).expect("singular system reports its unmatched residue");
-    let mut demoted: Option<dae::Dae> = None;
-    let mut demoted_error: Option<StructuralError> = None;
-    let mut round_number: u32 = 0;
-    let blocked = loop {
-        round_number += 1;
-        let current_model = demoted.as_ref().unwrap_or(model);
-        let current_error = demoted_error.as_ref().unwrap_or(&singular);
-        observer.observe(ReductionEvent::Round {
-            lane: Lane::Direct,
-            round: round_number,
-            error: current_error,
-        });
-        let round = match demote_direct_state_with_observer(
-            current_model,
-            residue,
-            &[],
-            true,
-            current_reusable.as_ref(),
-            observer,
-        ) {
-            Ok(round) => round,
-            Err(error) => return observed_failure(error, observer),
-        };
-        match round.step {
-            None => break round.blocked,
-            Some(DemotionStep::Sorted {
-                dae, structural, ..
-            }) => {
-                return transformed_with_observer(dae, Vec::new(), structural, observer);
-            }
-            Some(DemotionStep::Reduced {
-                dae,
-                residue: next,
-                error,
-                reusable,
-                ..
-            }) => {
-                residue = next;
-                demoted_error = Some(error);
-                demoted = Some(dae);
-                current_reusable = Some(reusable);
-            }
-        }
-    };
-    let mut holonomic = match reduce_holonomic_constraint_with_observer(
-        demoted.as_ref().unwrap_or(model),
-        |_| {},
-        observer,
-    ) {
-        Ok(round) => round,
-        Err(error) => return observed_failure(error, observer),
-    };
-    if holonomic.step.is_none() && demoted.is_some() {
-        discard_demoted_dae(demoted.take(), demoted_error.take(), observer);
-        observer.observe(ReductionEvent::RetriedPristine {
-            lane: Lane::Holonomic,
-        });
-        let pristine = match reduce_holonomic_constraint_with_observer(model, |_| {}, observer) {
-            Ok(round) => round,
-            Err(error) => return observed_failure(error, observer),
-        };
-        holonomic = HolonomicRound {
-            step: pristine.step,
-            blocked: pristine.blocked.or(holonomic.blocked),
-        };
-    }
-    finalize_holonomic_outcome(holonomic, blocked, singular, observer)
+    pristine_retry::reduce_singular(model, singular, current_reusable, observer)
 }
 
 /// Turn the final holonomic round into a prepared system: a reduction becomes a
@@ -1638,9 +1586,23 @@ fn reduce_holonomic_constraint_with_enumeration(
 /// `prepare_for_solve_with_observer` both delegate to.
 fn reduce_holonomic_constraint_with_observer(
     model: &dae::Dae,
-    mut perturb_enumeration: impl FnMut(&mut Vec<HolonomicConstraint>),
+    perturb_enumeration: impl FnMut(&mut Vec<HolonomicConstraint>),
     observer: &mut impl ReductionObserver,
 ) -> Result<HolonomicRound, StructuralError> {
+    let Some(round) = holonomic_rounds(model, perturb_enumeration, observer, &|| false)? else {
+        unreachable!("a reduction that is never cancelled finishes");
+    };
+    Ok(round)
+}
+
+/// [`reduce_holonomic_constraint_with_observer`], polling `cancelled` before
+/// each round: `None` once it is set, never a stalled round in its place.
+fn holonomic_rounds(
+    model: &dae::Dae,
+    mut perturb_enumeration: impl FnMut(&mut Vec<HolonomicConstraint>),
+    observer: &mut impl ReductionObserver,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<HolonomicRound>, StructuralError> {
     let mut outcome = structural_analysis(model);
     let normalized = if matches!(outcome, Err(StructuralError::Singular { .. })) {
         derivative_aliases::normalize_tensors(model)?
@@ -1654,20 +1616,20 @@ fn reduce_holonomic_constraint_with_observer(
     let (residue, current_error) = match outcome {
         Ok(structural) => {
             if let Some(normalized) = normalized {
-                return sorted_holonomic_round(normalized, Vec::new(), structural);
+                return sorted_holonomic_round(normalized, Vec::new(), structural).map(Some);
             }
-            return Ok(HolonomicRound {
+            return Ok(Some(HolonomicRound {
                 step: None,
                 blocked: None,
-            });
+            }));
         }
         Err(error) => match unmatched_residue(&error) {
             Some(residue) => (residue, error),
             None => {
-                return Ok(HolonomicRound {
+                return Ok(Some(HolonomicRound {
                     step: None,
                     blocked: None,
-                });
+                }));
             }
         },
     };
@@ -1676,9 +1638,12 @@ fn reduce_holonomic_constraint_with_observer(
     if state.model.is_reduced()
         && let Some(round) = state.exhaust_direct(model, observer)?
     {
-        return Ok(round);
+        return Ok(Some(round));
     }
     loop {
+        if cancelled() {
+            return Ok(None);
+        }
         state.round_number += 1;
         observer.observe(ReductionEvent::Round {
             lane: Lane::Holonomic,
@@ -1702,12 +1667,12 @@ fn reduce_holonomic_constraint_with_observer(
                 manifold,
                 structural,
             }) => {
-                return sorted_holonomic_round(dae, manifold, structural);
+                return sorted_holonomic_round(dae, manifold, structural).map(Some);
             }
             Some(step @ HolonomicStep::Reduced { .. }) => state.accept_reduced(step),
             None => {
                 if let Some(round) = state.direct_or_held(model, pass.held, observer)? {
-                    return Ok(round);
+                    return Ok(Some(round));
                 }
             }
         }
@@ -1807,10 +1772,25 @@ fn holonomic_candidates(
     source: &ReductionSource<'_>,
     differentiated_owners: &BTreeSet<HolonomicOwnerKey>,
     perturb_enumeration: &mut impl FnMut(&mut Vec<HolonomicConstraint>),
+    screen: Option<&demotion_screen::DemotionScreen<'_>>,
 ) -> Result<Vec<HolonomicConstraint>, StructuralError> {
     let (mut candidates, incident) = source.inspect(|view, facts| {
         let candidates = index_reduction_constraints(view, facts);
-        let incident = crate::overdetermined_block_variables(view)?;
+        // The over-determined block is the same for every maximum matching,
+        // so the pass's base matching serves when the screen has one.
+        let incident =
+            match screen.and_then(demotion_screen::DemotionScreen::overdetermined_variables) {
+                Some(carried) => {
+                    #[cfg(debug_assertions)]
+                    assert_eq!(
+                        carried,
+                        crate::overdetermined_block_variables(view)?,
+                        "the base matching's over-determined block is the fresh one"
+                    );
+                    carried
+                }
+                None => crate::overdetermined_block_variables(view)?,
+            };
         Ok::<_, StructuralError>((candidates, incident))
     })?;
     perturb_enumeration(&mut candidates);
@@ -1856,7 +1836,15 @@ fn holonomic_pass_with_observer(
         .is_none()
         .then(|| structural_analysis_capturing(model, None, None).1);
     let base = carried.or(built.as_ref().and_then(Option::as_ref));
-    let candidates = holonomic_candidates(source, differentiated_owners, perturb_enumeration)?;
+    let residue_screen = base
+        .filter(|_| residue > 0)
+        .map(|base| demotion_screen::DemotionScreen::new(base, &source.demotion_rows));
+    let candidates = holonomic_candidates(
+        source,
+        differentiated_owners,
+        perturb_enumeration,
+        residue_screen.as_ref(),
+    )?;
     observer.observe(ReductionEvent::Candidates {
         lane: Lane::Holonomic,
         group: CandidateGroup::Holonomic,
@@ -1867,9 +1855,6 @@ fn holonomic_pass_with_observer(
     // blocked candidate, so only a sorting one could still change the choice.
     let mut unsortable = Vec::new();
     let mut screen = None;
-    let residue_screen = base
-        .filter(|_| residue > 0)
-        .map(|base| demotion_screen::DemotionScreen::new(base, &source.demotion_rows));
     for (index, constraint) in candidates.into_iter().enumerate() {
         if choice.reduced()
             && let Some(base) = base

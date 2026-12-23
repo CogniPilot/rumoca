@@ -273,12 +273,25 @@ impl CompilationResult {
             .map_err(Clone::clone)
     }
 
+    /// A Solve lowering refusal as a source diagnostic, located at the
+    /// construct lowering refused, as the simulation path reports it.
+    fn solve_lowering_error(
+        &self,
+        error: &(impl rumoca_core::PhaseError + std::fmt::Display),
+    ) -> CompilerError {
+        CompilerError::SourceDiagnosticsError {
+            summary: format!("Solve lowering failed: {error}"),
+            diagnostics: vec![error.to_diagnostic()],
+            source_map: Box::new(self.resolved.inner().source_map.clone()),
+        }
+    }
+
     pub fn to_ir_json(&self, ir: TemplateIr) -> Result<String, CompilerError> {
         match ir {
             TemplateIr::Dae => self.to_json(),
             TemplateIr::Solve => {
                 let solve = lower_solve_problem(&self.dae)
-                    .map_err(|err| CompilerError::JsonError(err.to_string()))?;
+                    .map_err(|err| self.solve_lowering_error(&err))?;
                 serde_json::to_string_pretty(&solve)
                     .map_err(|err| CompilerError::JsonError(err.to_string()))
             }
