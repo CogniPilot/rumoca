@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn fmi_component_error_preserves_source_diagnostic() {
     let result = compile_scalar_cuda_smoke_demo();
-    let sources = source_map(&result);
+    let sources = result.source_map();
     let source = sources.get_id("ScalarCudaSmoke.mo").unwrap();
     let (_, text) = sources.get_source(source).unwrap();
     let start = text.find("der(x)").unwrap();

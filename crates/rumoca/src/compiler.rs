@@ -175,6 +175,11 @@ pub(crate) fn solve_renderer_from_lowered_package(
 }
 
 impl CompilationResult {
+    /// The source map every source diagnostic about this model renders against.
+    pub(crate) fn source_map(&self) -> &rumoca_core::SourceMap {
+        &self.resolved.inner().source_map
+    }
+
     pub fn new(
         dae: Arc<Dae>,
         balance_detail: dae_analysis::BalanceDetail,
@@ -282,7 +287,7 @@ impl CompilationResult {
         CompilerError::SourceDiagnosticsError {
             summary: format!("Solve lowering failed: {error}"),
             diagnostics: vec![error.to_diagnostic()],
-            source_map: Box::new(self.resolved.inner().source_map.clone()),
+            source_map: Box::new(self.source_map().clone()),
         }
     }
 
