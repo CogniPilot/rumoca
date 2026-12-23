@@ -7,7 +7,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {validWalkingSupport} from './viewer/agibot-contact.mjs';
-import {cityPage, oceanRuntimeWorker, published, starterPage, withVersion} from './site.mjs';
+import {cityPage, oceanRuntimeWorker, published, stagedPacks, starterPage, withVersion} from './site.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
   'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader, 'bevy-hud': bevyHudPath}} = parseArgs({
@@ -152,6 +152,11 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, {'Content-Type': mime['.html'], 'Cache-Control':'no-store',
         'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'});
       return response.end(request.method === 'HEAD' ? undefined : withVersion(world + '.html', page, version));
+    }
+    if (path === '/sim/' + stagedPacks) {
+      const coastal = await fileIn(generated, 'coastal-drive/pack.json');
+      response.writeHead(200, {'Content-Type': mime['.json'], 'Cache-Control': 'no-store'});
+      return response.end(request.method === 'HEAD' ? undefined : JSON.stringify(coastal ? ['coastal-drive'] : []));
     }
     if (path === '/sim/' || path === '/sim/index.html') {
       response.writeHead(200, {'Content-Type':mime['.html'], 'Cache-Control':'no-store'});
