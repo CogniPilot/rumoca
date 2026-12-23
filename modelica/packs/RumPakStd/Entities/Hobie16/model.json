@@ -1,6 +1,5 @@
 {
   "name": "Hobie 16",
-  "visualization": {"glb": "hobie-hulls.glb"},
   "spawn": {"originParameters": ["startEast", "startNorth", "heading"]},
   "tags": [
     "Sailboat"

@@ -2,6 +2,7 @@ import {assetAddress} from './asset-pack-catalog.mjs';
 import {loadFmuIndex, openFmuSession} from './fmu-session.mjs';
 import {loadLinkedVisual} from './linked-visual.mjs';
 import {renderedLayout, renderedScene, renderPrefix} from './rendered.mjs';
+import {entityMeshId} from './render-system.mjs';
 import {inspectParameters} from './runtime-inspector.mjs';
 import {lampState} from './vehicle-lights.mjs';
 import {Vector3} from './vendor/three.module.mjs';
@@ -43,7 +44,34 @@ function startingPosition({origin, spacing}, occupied) {
   throw Error('The spawn area is occupied.');
 }
 
-export function spawnedModels(scene, {clock, occupied, focus, redraw, signal}) {
+function placementMeshes(meshes, address) {
+  const loaded = new Map();
+  return id => {
+    if (!loaded.has(id)) {
+      loaded.set(id,Promise.resolve()
+        .then(()=>loadLinkedVisual({url:assetAddress(meshes[id],address)}))
+        .then(create=>create().body));
+    }
+    return loaded.get(id);
+  };
+}
+
+export function bindPlacedObstacles(session, index) {
+  const port = index.variables.find(variable => variable.name === 'placedObstacles' && variable.causality === 'input');
+  const [capacity, width] = port?.dimensions ?? [];
+  if (!capacity || width !== 7) return undefined;
+  const rows = new Float64Array(capacity * width);
+  const inputs = Array.from({length:rows.length}, (_, i) =>
+    `placedObstacles[${Math.floor(i / width) + 1},${i % width + 1}]`);
+  const binding = session.bind_inputs(JSON.stringify(inputs));
+  return {capacity, write(boxes) {
+    rows.fill(0);
+    boxes.forEach((box,i) => rows.set(box,i * width));
+    session.write_bound(binding,rows);
+  }};
+}
+
+export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, placementCapacity = 0}) {
   const models = [];
   let selected;
   const neutral = new Float64Array(5);
@@ -63,8 +91,11 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal}) {
     }
     const layout = renderedLayout(index.variables, renderPrefix(index.variables));
     if (layout.count !== 1) throw Error('The runtime must expose one spawned entity.');
+    const boxPort = index.variables.find(variable => variable.name === 'placementBox'
+      && variable.causality === 'output' && variable.dimensions?.[0] === 7 && variable.dimensions.length === 1);
     const visual = metadata.visualization;
     const makeVisual = visual && await loadLinkedVisual({...visual, url: assetAddress(visual.glb, choice.metadata)});
+    const loadMesh = manifest.meshes && placementMeshes(manifest.meshes,choice.runtime);
     const position = startingPosition(choice.spawn, [...occupied(), ...models.map(({body}) => [body.position.x, -body.position.z])]);
     const names = metadata.spawn?.originParameters;
     if (names?.length !== position.length) throw Error('The pack model needs position and heading bindings.');
@@ -75,6 +106,11 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal}) {
     let drawn;
     try {
       signal?.throwIfAborted();
+      if (boxPort && placementCapacity && models.filter(model => model.box).length >= placementCapacity) {
+        throw Error('All collision slots in this world are occupied.');
+      }
+      const box = boxPort && session.bind_outputs(JSON.stringify(Array.from({length:7},(_,i)=>`placementBox[${i+1}]`)));
+      const obstacles = bindPlacedObstacles(session,index);
       const lighting = ['braking', 'gear'].every(name => index.variables.some(variable => variable.name === name));
       const hasSpeed = index.variables.some(variable => variable.name === 'speed');
       const observation = session.bind_outputs(JSON.stringify([
@@ -84,10 +120,14 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal}) {
       if (commands && commands.length !== neutral.length) throw Error('A drivable model needs the five driver inputs.');
       const control = commands && session.bind_inputs(JSON.stringify(commands));
       const fields = inspectParameters(session, index, 'system', metadata.liveParameters);
-      drawn = renderedScene(scene, layout, {visuals: [makeVisual]});
-      drawn.update(session.read_bound(observation));
+      const initial = session.read_bound(observation);
+      const meshId = entityMeshId(layout,initial,0);
+      if (loadMesh && meshId > 0) await loadMesh(meshId);
+      signal?.throwIfAborted();
+      drawn = renderedScene(scene, layout, {visuals: [makeVisual],loadMesh});
+      drawn.update(initial);
       const body = drawn.body(0);
-      const model = {session, drawn, body, observation, control, lighting: lighting && layout.names.length,
+      const model = {session, drawn, body, observation, control, box, obstacles, lighting: lighting && layout.names.length,
         speedAt: hasSpeed ? layout.names.length + (lighting ? 2 : 0) : -1, speed: 0};
       models.push(model);
       return {
@@ -110,15 +150,19 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal}) {
     get count() { return models.length; },
     deselect() { selected = undefined; },
     get controlled() { return selected !== undefined; },
+    placementBoxes() {
+      return models.flatMap(({session,box}) => box ? [session.read_bound(box)] : []);
+    },
     active() {
       if (!selected) return;
       const {body, speed} = selected;
       forward.set(1, 0, 0).applyQuaternion(body.quaternion);
       return {body, speed, east: body.position.x, north: -body.position.z, heading: Math.atan2(forward.x, -forward.z)};
     },
-    step(dt, commands) {
+    step(dt, commands, boxes = []) {
       for (const model of models) {
         if (model.control && commands) model.session.write_bound(model.control, model === selected ? commands : neutral);
+        if (boxes.length) model.obstacles?.write(boxes.slice(0,model.obstacles.capacity));
         model.session.step(dt);
       }
     },

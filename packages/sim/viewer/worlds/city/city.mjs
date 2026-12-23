@@ -12,7 +12,7 @@ import {createMusicRadio} from '../../music-radio.mjs';
 import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
 import {renderedScene} from '../../rendered.mjs';
 import {loadLinkedVisual} from '../../linked-visual.mjs';
-import {spawnChoices, spawnedModels} from '../../spawned-models.mjs';
+import {bindPlacedObstacles, spawnChoices, spawnedModels} from '../../spawned-models.mjs';
 import {lampState, mountLightsMenu} from '../../vehicle-lights.mjs';
 import {bindTrafficLights, setStreetlights, trafficAspects} from '../../street-lighting.mjs';
 import {joinCity, renderFrame, requestedRoom} from './peers.mjs';
@@ -270,10 +270,21 @@ async function run() {
   const eye = new T.Vector3(), look = new T.Vector3(), forward = new T.Vector3();
   let peerShown;
   let cameraBody = drawn.body(followed);
+  let chaseDistance = 9, targetHeight = 1.4, chaseSide = 0;
+  function focusBody(body) {
+    cameraBody = body;
+    const bounds = new T.Box3().setFromObject(body);
+    const height = bounds.max.y - bounds.min.y;
+    chaseDistance = Math.max(9,height*1.4);
+    targetHeight = Math.max(1.4,(bounds.min.y + bounds.max.y)/2 - body.position.y);
+    chaseSide = height > 4 ? 6 : 0;
+  }
   const lightMode = mountLightsMenu($('vehicleControls'));
+  const placedObstacles = bindPlacedObstacles(session,index);
   const spawned = spawnedModels(scene, {
     clock: session.time, occupied: () => [[values[layout.offsets.pose], values[layout.offsets.pose + 1]]],
-    focus: body => { cameraBody = body; }, redraw: draw, signal: hud.signal,
+    focus: focusBody, redraw: draw, signal: hud.signal,
+    placementCapacity: placedObstacles?.capacity,
   });
   const number = value => Number.isInteger(value) ? String(value) : value.toFixed(3);
   function draw(elapsed = Infinity) {
@@ -284,9 +295,12 @@ async function run() {
     // A chase camera behind the followed entity, eased over about a third of a second whatever the frame rate.
     const body = cameraBody;
     forward.set(1, 0, 0).applyQuaternion(body.quaternion).setY(0).normalize();
-    eye.copy(body.position).addScaledVector(forward, -9).setY(body.position.y + 4.2);
+    eye.copy(body.position).addScaledVector(forward, -chaseDistance);
+    eye.x += forward.z * chaseSide;
+    eye.z -= forward.x * chaseSide;
+    eye.y = body.position.y + targetHeight + 2.8;
     camera.position.lerp(eye, 1 - Math.exp(-elapsed * 3));
-    camera.lookAt(look.copy(body.position).setY(body.position.y + 1.4));
+    camera.lookAt(look.copy(body.position).setY(body.position.y + targetHeight));
     if (room) {
       const now = performance.now(), seen = new Set();
       for (const [id, left, right, fraction] of room.poses(now)) {
@@ -319,7 +333,7 @@ async function run() {
 
   function focusLocal(slot) {
     spawned.deselect();
-    cameraBody = drawn.body(slot);
+    focusBody(drawn.body(slot));
     draw();
   }
 
@@ -367,9 +381,11 @@ async function run() {
     while (owed >= step) {
       simulated += step;
       const commands = driver();
+      const boxes = spawned.placementBoxes();
+      if (boxes.length) placedObstacles?.write(boxes);
       session.write_bound(written, spawned.controlled ? neutral : commands);
       session.step(step);
-      spawned.step(step, commands);
+      spawned.step(step, commands, boxes);
       owed -= step;
     }
     values = session.read_bound(read);

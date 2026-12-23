@@ -866,7 +866,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
      for(const y of [0,length])rod([0,y,-.016],[0,y,.016],.0045,stainless,adjuster);
      return adjuster;
    }
-   const hulls=vehicleShell('hobie-hulls');
+   const hulls=vehicleShell('hobie');
    hulls.traverse(showInLowWaterCapture);
    group.add(hulls);
    hulls.traverse(node=>{

@@ -3205,8 +3205,10 @@ jobs:
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.HobiePlacement --target fmi-ls-wasm -o "$work/hobie-on-land"
+          target/release/rumoca compile "$library/RumPakStd/Worlds/City/HobiePlacement.mo" \
+            --emit ast-json -o "$work/hobie-render.ast.json"
           node packages/sim/build-runtime.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu" "$work/city-runtime/hobie-on-land" \
-            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library" --render-ast "$work/hobie-render.ast.json"
           node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \

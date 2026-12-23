@@ -104,7 +104,9 @@ if (trial) {
 }
 const {names, frames} = component;
 assert.equal(component.model, model.replaceAll('.', '_'));
-assert.deepEqual(component.inputNames, plan.inputs, 'the runtime takes the five driver inputs');
+assert.deepEqual(component.inputNames.filter(name=>!name.startsWith('placedObstacles[')), plan.inputs,
+  'the runtime takes the five driver inputs');
+assert.ok(component.inputNames.includes('placedObstacles[1,7]'), 'the runtime accepts world-space placement boxes');
 const renderNames = names.filter(name => /render\./.test(name));
 assert.equal(names.length - renderNames.length, 3 + 3 + 12 + 4 + 2 + 1 + 1 + 1 + 1 + 2, 'the runtime has the drive outputs and the two signal aspects');
 // The Defender is one entity with four wheel rows: id, meshId, pose[7], nLinks and linkPose[4,7].

@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.mjs';
 import {poseToScene} from './frames.mjs';
-import {entityLinks, entityPose} from './render-system.mjs';
+import {entityLinks, entityMeshId, entityPose} from './render-system.mjs';
 
 export {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from './render-system.mjs';
 
@@ -47,8 +47,7 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x
     // The mesh replaces the placeholder once it loads. It is asked for once,
     // at the first step that names one: a world may set meshId after its first step.
     let asked = false;
-    const mesh = value => {
-      const meshId = Math.round(value);
+    const mesh = meshId => {
       if (asked || !(meshId > 0) || !loadMesh) return;
       asked = true;
       loadMesh(meshId).then(object => {
@@ -62,7 +61,7 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x
   return {
     update(values) {
       entities.forEach(({body, links, mesh}, index) => {
-        mesh(layout.offsets.meshId < 0 ? layout.entities[index].meshId : values[layout.offsets.meshId + index]);
+        mesh(entityMeshId(layout, values, index));
         poseToScene(entityPose(layout, values, index), body);
         const active = entityLinks(layout, values, index);
         links.forEach((link, k) => {

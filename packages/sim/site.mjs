@@ -51,6 +51,7 @@ export const librarySounds = Object.freeze([
 // data, the recordings and sounds the library publishes, any hidden file, and
 // the notices of the 0.10.4 compiler distribution, which /sim does not ship.
 const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
+  /^assets\/hobie-hulls\.glb$/,
   /^onrt-propeller\.html$/, /^yru-tunnel\.html$/, /^board\/THIRD-PARTY-NOTICES\.txt$/,
   path => [...libraryMusic, ...librarySounds.map(sound => sound.file)].some(file => path === 'assets/audio/' + file)];
 export const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));

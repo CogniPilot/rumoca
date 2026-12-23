@@ -39,7 +39,7 @@ function diagnosticLines(T,inspection,hull){
 }
 
 async function buildRig(T,cat){
-  await loadVehicleShell(cat?'hobie-hulls':'sloop-hull');
+  await loadVehicleShell(cat?'hobie':'sloop-hull');
   const model=await loadInstance(cat?'Hobie16':'Sailboat',{windEast:0,windNorth:8});
   let boat,axes,angles,hull;
   try{

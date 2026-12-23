@@ -438,7 +438,7 @@ async function run(saved=readReset(),carried){
         warmSolver:!agibotWalking,onProgress:reportModelProgress,background:backgroundFlight,
         signal:mode==='motorboat'?cruiserRuntime.lifetime.signal:signal
       })):loadInstance(vessel,inputs)),
-    hasBoat?loadVehicleShell(cat?'hobie-hulls':'sloop-hull'):null,
+    hasBoat?loadVehicleShell(cat?'hobie':'sloop-hull'):null,
     hasSub?Promise.all([import('./submarine.mjs?hud=2'),loadVehicleShell('survey-pressure-housing')]):null,
     loadInstance('CompassTelemetry',{}),
     agibotWalking?import('./agibot-preview.mjs').then(({loadAgibotModel})=>loadAgibotModel(T,signal,{
