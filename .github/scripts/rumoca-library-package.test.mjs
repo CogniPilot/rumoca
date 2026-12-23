@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,6 +81,24 @@ test('the model browser catalogs every system folder that declares a system', ()
     // catalog because its entry model went missing.
     for (const folder of declared) {
       assert.ok([...catalog].some(id => id.startsWith(folder + '.')), folder);
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the model browser publishes the library recordings as files, byte for byte', () => {
+  const out = mkdtempSync(join(tmpdir(), 'rumoca-model-browser-audio-'));
+  try {
+    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
+    const audio = join(repo, 'modelica/Rumoca/Worlds/Resources/Audio');
+    const files = readdirSync(audio, { recursive: true }).filter(file => !lstatSync(join(audio, file)).isDirectory());
+    assert.ok(files.some(file => file.endsWith('.mp3')));
+    assert.ok(!lstatSync(join(out, 'audio')).isSymbolicLink());
+    for (const file of files) {
+      const published = join(out, 'audio', file);
+      assert.ok(lstatSync(published).isFile(), file);
+      assert.ok(readFileSync(published).equals(readFileSync(join(audio, file))), file);
     }
   } finally {
     rmSync(out, { recursive: true, force: true });

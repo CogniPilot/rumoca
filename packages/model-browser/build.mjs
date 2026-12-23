@@ -61,7 +61,8 @@ for (const category of directories(join(library, 'Worlds'))) {
 }
 items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
 for (const f of ['index.html','catalog.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
-cpSync(join(library,'Worlds/Resources/Audio'),join(out,'audio'),{recursive:true});
+// The library's audio folder is a link into content/: publish the recordings, not the link.
+cpSync(join(library,'Worlds/Resources/Audio'),join(out,'audio'),{recursive:true,dereference:true});
 copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
 // The download is the release's archive, which the release job attaches to the
