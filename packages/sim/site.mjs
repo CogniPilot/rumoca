@@ -169,7 +169,20 @@ export const libraryMicroduckRollers = 'microduck/rollers/';
 // source (runtime-provenance.mjs), or the site is refused. `gzipped`
 // is the site as Pages serves it, whose WebAssembly is gzipped (build.mjs);
 // the development server serves the files as they are stored.
-export async function describeSite({ocean, generated, runtime, microduck, gzipped = false}) {
+// The list of staged world packs /sim publishes, each under its world's
+// folder. A page offers an optional world only when this list names it, so it
+// never asks for a pack the site does not hold.
+export const stagedPacks = 'packs.json';
+
+// A staged pack, given as WORLD=FOLDER: a world's id and the folder its stager
+// wrote (for Coastal Drive, stage-coastal-preview.mjs), which holds pack.json.
+export function stagedPack(argument) {
+  const match = /^([a-z0-9-]+)=(.+)$/.exec(argument);
+  if (!match) throw new Error('A staged pack is WORLD=FOLDER, not ' + argument + '.');
+  return [match[1], resolve(match[2])];
+}
+
+export async function describeSite({ocean, generated, runtime, microduck, packs = [], gzipped = false}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
@@ -211,6 +224,18 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
   await libraryRuntime(runtime, 'runtime/');
   for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
   await libraryRuntime(microduck, libraryMicroduckRollers);
+  const staged = [];
+  for (const [world, folder] of packs) {
+    if (staged.includes(world)) throw new Error('The ' + world + ' pack is staged twice.');
+    // A pack has a folder of its own: it never replaces a file the site publishes.
+    if ([...entries.keys()].some(path => path === world || path.startsWith(world + '/'))) {
+      throw new Error('The ' + world + ' pack would replace files /sim publishes.');
+    }
+    await stat(join(folder, 'pack.json')).catch(() => { throw new Error('The ' + world + ' pack in ' + folder + ' has no pack.json.'); });
+    for (const path of await filesUnder(folder)) add(world + '/' + path, {source: 'pack', file: join(folder, path)});
+    staged.push(world);
+  }
+  add(stagedPacks, {source: 'sim', text: () => JSON.stringify(staged.sort())});
 
   // The version is a digest of everything published: the bytes of this
   // package's and the checkout's files, and the pinned archive's digest with

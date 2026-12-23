@@ -78,12 +78,16 @@ export function worldRooms(world, table = worlds) {
   return !entry.vessel && !entry.solo;
 }
 
-// Optional worlds are selectable once their separately staged pack is present.
+// Optional worlds are selectable once the site publishes their separately
+// staged pack. The site lists the packs it holds (packs.json, site.mjs), so a
+// page asks for a pack's manifest only when the site has it.
+const read=address=>fetch(new URL(address,root),{signal:AbortSignal.timeout(3000)})
+  .then(response=>{ if(!response.ok)throw new Error(address+' returned '+response.status); return response.json(); });
 let coastalCatalog;
 export function stagedCoastalWorld() {
   const id='coastal-drive', entry=worlds[id];
-  return coastalCatalog ??= fetch(new URL(entry.manifest,root),{signal:AbortSignal.timeout(3000)})
-    .then(response=>response.ok?response.json():null)
+  return coastalCatalog ??= read('./packs.json')
+    .then(staged=>staged.includes(id)?read(entry.manifest):null)
     .then(pack=>pack?.schema===1&&pack.worlds?.some(world=>world.id===id)
       && pack.entities?.some(entity=>Object.hasOwn(entry.systems,entity.id)&&entity.drives?.some(drive=>drive.world===id))
       ? {id,...entry} : null)

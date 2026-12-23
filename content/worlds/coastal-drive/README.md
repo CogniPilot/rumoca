@@ -31,9 +31,11 @@ node packages/sim/stage-coastal-preview.mjs /tmp/coastal-runtime /tmp/coastal-si
 ```
 
 Serve `/tmp/coastal-site` with an HTTP server and open `index.html`.
-To offer the same world-and-entity picker as Ocean, stage it in the
-`coastal-drive/` directory beside Rumoca Sim's entry page. The launcher
-offers the pack when it can read its manifest.
+To offer the same world-and-entity picker as Ocean, pass the staged folder to
+Rumoca Sim's build or development server as `--pack coastal-drive=/tmp/coastal-site`.
+The site publishes it as `coastal-drive/` beside the entry page and lists it in
+`packs.json`. The launcher offers the pack when that list names it and its
+manifest declares the world and entity.
 `routes.json` contains the authored roads, exits, and signs. `pack.json`
 declares the launched world and entity. Stage output includes the map, two
 generated versions of each tile, the existing City scene, and the FMI runtime.

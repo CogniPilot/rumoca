@@ -1,18 +1,20 @@
 import {copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {contentOf, describeSite, libraryMusic, librarySounds} from './site.mjs';
+import {contentOf, describeSite, libraryMusic, librarySounds, stagedPack} from './site.mjs';
 
 // Writes /sim as plain files into a folder that is published as a static
 // site. site-size.mjs measures the finished folder against the host's limit.
 const {positionals: [sitePath], values} = parseArgs({
   allowPositionals: true,
-  options: {ocean: {type: 'string'}, generated: {type: 'string'}, runtime: {type: 'string'}, microduck: {type: 'string'}},
+  options: {ocean: {type: 'string'}, generated: {type: 'string'}, runtime: {type: 'string'}, microduck: {type: 'string'},
+    pack: {type: 'string', multiple: true, default: []}},
 });
 if (!sitePath || !values.ocean || !values.generated || !values.runtime || !values.microduck) {
-  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --ocean OCEAN_CHECKOUT --generated GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD');
+  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --ocean OCEAN_CHECKOUT --generated GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD [--pack WORLD=STAGED_FOLDER]...');
 }
-const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime, microduck: values.microduck, gzipped: true});
+const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime, microduck: values.microduck,
+  packs: values.pack.map(stagedPack), gzipped: true});
 const out = join(resolve(sitePath), 'sim');
 
 // /sim plays these from the library beside it. Each must be there, and be the recording Ocean Web has.
