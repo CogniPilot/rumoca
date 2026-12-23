@@ -36,16 +36,18 @@ export function streamTiles(tiles, {load, mount, release, concurrency = 4}) {
     });
   }
 
-  function update(x, z, nextX = x, nextZ = z) {
+  function update(x, z, cameraX = x, cameraZ = z, lookahead) {
     if (closed) return;
     frame++;
     const jobs = [];
     for (const tile of tiles) {
       let entry = active.get(tile.id);
       const distance = distanceToTile(tile, x, z);
-      const ahead = distanceToTile(tile, nextX, nextZ);
+      const cameraDistance = distanceToTile(tile, cameraX, cameraZ);
+      const predictedDistance = lookahead ? distanceToTile(tile, lookahead.x, lookahead.z) : Infinity;
       // Different thresholds in each direction avoid rapid swaps at the boundary.
-      const visible = Math.min(distance, ahead) <= (entry ? 725 : 630);
+      const range = entry ? 725 : 630;
+      const visible = Math.min(distance, cameraDistance, predictedDistance) <= range;
       if (!visible) {
         if (entry) retire(entry);
         continue;
@@ -55,9 +57,11 @@ export function streamTiles(tiles, {load, mount, release, concurrency = 4}) {
         active.set(tile.id, entry);
       }
       const near = (entry.level === 'near' ? 265 : 198);
-      entry.level = Math.min(distance, ahead + 45) <= near ? 'near' : 'far';
+      entry.level = Math.min(distance, cameraDistance + 45, predictedDistance + 55) <= near ? 'near' : 'far';
       if (!entry.pending && entry.resident?.level !== entry.level && frame >= entry.retryAt) {
-        const priority = Math.min(distance, ahead + 25) + (entry.resident ? 30 : 0);
+        const viewDistance = Math.min(distance, cameraDistance);
+        const travelPriority = viewDistance <= range ? predictedDistance + 125 : predictedDistance + 725;
+        const priority = Math.min(distance, cameraDistance + 25, travelPriority) + (entry.resident ? 30 : 0);
         jobs.push({entry, priority});
       }
     }

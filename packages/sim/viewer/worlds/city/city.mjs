@@ -311,9 +311,15 @@ async function run() {
     spawned.update(lightMode(), false);
     updateTraffic(output => values[scalarAt[output]]);
     cameraPane.draw();
+    const {r, q} = entityPose(layout, values, followed);
+    const yaw = yawOf(q);
     if (districts) {
-      const position = drawn.body(followed).position;
-      districts.update(position.x, position.z, camera.position.x, camera.position.z);
+      const speed = values[scalarAt.speed] ?? 0;
+      const lead = Math.max(-200, Math.min(200, 4 * speed));
+      districts.update(r[0], -r[1], camera.position.x, camera.position.z, {
+        x: r[0] + lead * Math.cos(yaw),
+        z: -r[1] - lead * Math.sin(yaw),
+      });
     }
     if (room) {
       const now = performance.now(), seen = new Set();
@@ -330,12 +336,11 @@ async function run() {
     renderer.render(scene, camera);
 
     // The readout: the followed entity's pose, every scalar output by its own name, and the room.
-    const {r, q} = entityPose(layout, values, followed);
-    navigation?.setPose(r[0], r[1], yawOf(q));
+    navigation?.setPose(r[0], r[1], yaw);
     recording?.capture(session.time());
     const readout = $('readout');
     Object.assign(readout.dataset, {
-      time: session.time().toFixed(2), east: r[0].toFixed(3), north: r[1].toFixed(3), up: r[2].toFixed(3), yaw: yawOf(q).toFixed(4),
+      time: session.time().toFixed(2), east: r[0].toFixed(3), north: r[1].toFixed(3), up: r[2].toFixed(3), yaw: yaw.toFixed(4),
       ...Object.fromEntries(scalars.map(name => [name, number(values[scalarAt[name]])])),
       ...Object.fromEntries(signals.map(({output,label})=>[label,trafficAspects[values[scalarAt[output]]-1]??''])),
       players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',

@@ -79,3 +79,28 @@ test('the explorer offers compatible runtimes from the built-in and configured p
   ]);
   assert.equal(choices.find(choice=>choice.name==='boat').notice,'Sailing dynamics are inactive.');
 });
+
+test('driving lookahead requests upcoming tiles after the visible area', async () => {
+  const requested = [];
+  const stream = streamTiles([
+    {id: 'behind', minX: -830, maxX: -760, minZ: 0, maxZ: 100},
+    {id: 'upcoming', minX: 760, maxX: 830, minZ: 0, maxZ: 100},
+    {id: 'approach', minX: 310, maxX: 410, minZ: 0, maxZ: 100},
+    {id: 'current', minX: 0, maxX: 100, minZ: 0, maxZ: 100},
+  ], {
+    load: async (tile, level) => requested.push([tile.id, level]),
+    mount: () => {},
+    release: () => {},
+    concurrency: 1,
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  for (let cycle = 0; cycle < 3; cycle++) {
+    stream.update(0, 0, 0, 0, {x: 180, z: 0});
+    await settle();
+  }
+  assert.deepEqual(requested, [['current', 'near'], ['approach', 'near'], ['upcoming', 'far']]);
+  stream.update(0, 0);
+  await settle();
+  assert.deepEqual(stream.stats(), {near: 1, far: 1, loading: 0});
+  stream.close();
+});
