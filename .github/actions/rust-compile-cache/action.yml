@@ -28,6 +28,10 @@ runs:
         # The probe below starts the sccache server, which keeps the mode it
         # starts with, so the mode is set here.
         SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+        # The server never exits on its own, so a job's closing
+        # `sccache --show-stats` counts every compile of the job, even after a
+        # test run longer than the default 600 s idle exit.
+        SCCACHE_IDLE_TIMEOUT: "0"
         NIX_SHELL: ${{ inputs.nix-shell }}
       run: |
         # The probe runs the compiler the job's builds use; the wrapper and
@@ -42,6 +46,7 @@ runs:
           {
             echo "SCCACHE_GHA_ENABLED=true"
             echo "SCCACHE_GHA_RW_MODE=$SCCACHE_GHA_RW_MODE"
+            echo "SCCACHE_IDLE_TIMEOUT=$SCCACHE_IDLE_TIMEOUT"
             echo "RUSTC_WRAPPER=sccache"
           } >> "$GITHUB_ENV"
         else
