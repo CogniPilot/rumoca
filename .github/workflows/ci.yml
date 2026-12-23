@@ -907,6 +907,13 @@ jobs:
           save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
           cache-targets: false
 
+      # The compiled crates of each backend's test build. Relies on the global
+      # CARGO_INCREMENTAL=0.
+      - name: Cache compiled Rust crates
+        uses: ./.github/actions/rust-compile-cache
+        with:
+          nix-shell: ${{ matrix.nix_shell }}
+
       - name: Reclaim runner disk before template runtimes
         shell: bash
         run: |
@@ -1104,6 +1111,12 @@ jobs:
           name: workshop-modelica-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rumoca-workshop-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: error
+
+      # How many of this job's Rust compilations sccache served from its cache.
+      - name: Report sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        shell: bash
+        run: sccache --show-stats
 
   editor-msl-smoke:
     if: github.event.action != 'closed'

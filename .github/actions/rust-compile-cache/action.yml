@@ -5,6 +5,13 @@ description: >-
   so pull requests never fill the repository's cache and evict main's
   entries. The cache service is an optimization, not a dependency: when it is
   unreachable the wrapper stays off and the job builds uncached.
+inputs:
+  nix-shell:
+    description: >-
+      The flake dev shell whose rustc the job builds with, for a job that
+      builds inside `nix develop`; empty for rustup's toolchain.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -21,9 +28,17 @@ runs:
         # The probe below starts the sccache server, which keeps the mode it
         # starts with, so the mode is set here.
         SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+        NIX_SHELL: ${{ inputs.nix-shell }}
       run: |
-        rustc_path="$(rustup which rustc)"
-        if sccache "$rustc_path" -vV; then
+        # The probe runs the compiler the job's builds use; the wrapper and
+        # these variables reach builds inside `nix develop` too.
+        if [ -n "$NIX_SHELL" ]; then
+          # shellcheck disable=SC2016 # rustc is looked up inside the shell.
+          probe=(nix develop ".#$NIX_SHELL" --command bash -c 'sccache "$(command -v rustc)" -vV')
+        else
+          probe=(sccache "$(rustup which rustc)" -vV)
+        fi
+        if "${probe[@]}"; then
           {
             echo "SCCACHE_GHA_ENABLED=true"
             echo "SCCACHE_GHA_RW_MODE=$SCCACHE_GHA_RW_MODE"
