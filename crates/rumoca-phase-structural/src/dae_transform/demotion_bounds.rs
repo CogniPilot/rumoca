@@ -127,6 +127,18 @@ impl DemotionRowBounds {
     }
 
     /// The total unknown column count.
+    /// Bounds over `unknown_count` unknown columns and no variables.
+    #[cfg(test)]
+    pub(super) fn with_unknown_count(unknown_count: usize) -> Self {
+        Self {
+            state_rows: Vec::new(),
+            owner_rows: Vec::new(),
+            variable_owners: Vec::new(),
+            variable_columns: Vec::new(),
+            unknown_count,
+        }
+    }
+
     pub(super) const fn unknown_count(&self) -> usize {
         self.unknown_count
     }

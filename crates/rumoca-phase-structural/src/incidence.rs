@@ -66,6 +66,17 @@ impl ReusableIncidence {
         Some(start..end)
     }
 
+    /// The incidence of `rows`, the rows of owner `i` running from
+    /// `owner_first_row[i]` to `owner_first_row[i + 1]`.
+    #[cfg(test)]
+    pub(crate) fn from_owner_rows(rows: IncidenceRows, owner_first_row: Vec<usize>) -> Self {
+        Self {
+            rows,
+            equation_spans: Vec::new(),
+            owner_first_row,
+        }
+    }
+
     /// The number of continuous owners whose rows this incidence holds.
     pub(crate) fn owner_count(&self) -> usize {
         self.owner_first_row.len().saturating_sub(1)

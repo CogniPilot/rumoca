@@ -503,6 +503,38 @@ fn the_overdetermined_part_follows_alternating_paths_and_refuses_a_non_maximum_m
     );
 }
 
+/// An owner is bounded by the over-determined part only when every one of its
+/// rows lies outside it. Unknowns `u`, `v`, `w`; owners `u = 1`,
+/// `{v, u} = {3, 4}` and `w = 5`. The two rows that read only `u` make up the
+/// part, so the vector owner has one row in it and one outside.
+#[test]
+fn an_owner_with_a_row_in_the_overdetermined_part_is_not_bounded_by_it() {
+    let rows = crate::incidence::rows::IncidenceRows::from_sorted_rows([
+        vec![0],
+        vec![1],
+        vec![0],
+        vec![2],
+    ]);
+    let base = crate::incidence::ReusableIncidence::from_owner_rows(rows, vec![0, 1, 3, 4]);
+    let bounds = crate::dae_transform::demotion_bounds::DemotionRowBounds::with_unknown_count(3);
+    let screen = demotion_screen::DemotionScreen::new(&base, &bounds);
+    assert_eq!(
+        screen.outside_overdetermined_bound(0),
+        None,
+        "`u = 1` is in the part"
+    );
+    assert_eq!(
+        screen.outside_overdetermined_bound(1),
+        None,
+        "the vector owner's `u` row is in the part"
+    );
+    assert_eq!(
+        screen.outside_overdetermined_bound(2),
+        Some(1),
+        "`w = 5` lies outside the part: bounded at the residue, one unmatched row"
+    );
+}
+
 /// A holonomic candidate whose rows lie outside the over-determined part is
 /// bounded at the current residue, whatever its order, and does not reduce;
 /// one that reduces lies inside it and is not bounded this way. The fixture's
