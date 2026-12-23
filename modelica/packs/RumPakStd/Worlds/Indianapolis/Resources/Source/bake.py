@@ -138,7 +138,7 @@ def footprints(source):
     return entries
 
 
-def draw_surface(scene, terrain, geometry, material, rise, texture_scale):
+def draw_surface(scene, terrain, geometry, material, rise, uv):
     for index in terrain.triangle_index.query(geometry, predicate="intersects"):
         clipped = geometry.intersection(terrain.triangle_index.geometries[index])
         for outline in polygons(clipped):
@@ -146,19 +146,19 @@ def draw_surface(scene, terrain, geometry, material, rise, texture_scale):
                 points = list(triangle.exterior.coords)[:3]
                 scene.triangle(
                     material, [(x, terrain.height(x, y) + rise, -y) for x, y in points],
-                    [(x / texture_scale, y / texture_scale) for x, y in points]
+                    [uv(x, y) for x, y in points]
                 )
 
 
-def draw_terrain(scene, terrain, tile, aerial=False):
+def draw_terrain(scene, terrain, tile, exposed, aerial):
     west, south, east, north = tile.bounds
-    for index in terrain.triangle_index.query(tile, predicate="covers"):
-        triangle = terrain.triangle_index.geometries[index]
-        points = list(triangle.exterior.coords)[:3]
-        texture = [((x - west) / (east - west), (north - y) / (north - south)) for x, y in points] if aerial else [
-            (x / 11, y / 11) for x, y in points]
-        scene.triangle("Bates aerial" if aerial else "Grass",
-                       [(x, terrain.height(x, y) - .022, -y) for x, y in points], texture)
+
+    def uv(x, y):
+        if aerial:
+            return (x - west) / (east - west), (north - y) / (north - south)
+        return x / 11, y / 11
+
+    draw_surface(scene, terrain, exposed, "Bates aerial" if aerial else "Grass", 0, uv)
 
 
 def roof_and_walls(scene, outline, ground, top, material):
@@ -295,23 +295,26 @@ def bake(source, destination, modelica):
             street_keys = [k for k in street_tree.query(tile, predicate="intersects")
                            if identifiers[k] not in deck.replaced_ids]
             asphalt=union_all([road_geometry[k].intersection(tile) for k in street_keys])
-            walk=asphalt.buffer(1.35,quad_segs=2).intersection(tile).difference(asphalt)
+            paved = asphalt.buffer(1.35, quad_segs=2).intersection(tile)
+            walk = paved.difference(asphalt)
+            exposed = tile.difference(paved)
             common=Scene()
             aerial = (col, row) == deck.aerial_tile
-            draw_terrain(common, terrain, tile, aerial)
+            draw_terrain(common, terrain, tile, exposed, aerial)
             if aerial:
                 deck.draw(common)
-            # Clip all road layers at the elevation grid's triangle edges.
-            draw_surface(common, terrain, asphalt, "Asphalt", .009, 5)
-            draw_surface(common, terrain, walk, "Walks", .016, 5)
+            # Road and ground share the grid's elevations and touch only at their edges.
+            draw_surface(common, terrain, asphalt, "Asphalt", 0, lambda x, y: (x / 5, y / 5))
+            draw_surface(common, terrain, walk, "Walks", 0, lambda x, y: (x / 5, y / 5))
             for k in street_keys:
                 if types[k] not in "ABC":
                     continue
                 for s in range(8,int(center[k].length)-6,12):
                     start=center[k].interpolate(s)
                     finish=center[k].interpolate(s+3.1)
-                    marking=LineString([start,finish]).buffer(.095,cap_style="flat").intersection(tile)
-                    draw_surface(common,terrain,marking,"Centerline" if types[k] in "BC" else "Paint",.04,2)
+                    marking=LineString([start,finish]).buffer(.095,cap_style="flat").intersection(asphalt)
+                    draw_surface(common,terrain,marking,"Centerline" if types[k] in "BC" else "Paint",
+                                 .04,lambda x, y: (x / 2, y / 2))
             key=f"indy-{col}-{row}"
             tile_landmarks=[item for item in landmarks if tile.covers(Point(local((item["east"],item["north"]))))]
             a,b,c,d=tile.bounds
