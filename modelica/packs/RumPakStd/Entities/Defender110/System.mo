@@ -2,7 +2,7 @@ within RumPakStd.Entities.Defender110;
 model System "World-coupled Defender110 with driver commands"
   extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=4,body=plant.body);
   Real terrain[nSites]={world.terrain(sites[i,:],time,worldData) for i in 1:nSites} "Terrain height at each site [m]";
-  extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=4));
+  extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=6));
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
   parameter Real initialState[21]=zeros(21);
   parameter Real drivePowerLimit(min=0,max=1)=1 "Maximum accelerator command as a fraction of the full range";
@@ -18,6 +18,8 @@ protected
   discrete Boolean atBumpStop[4](each start=false,each fixed=true);
   discrete Real impactCooldown(unit="s",start=0,fixed=true);
   discrete Boolean newImpact(start=false,fixed=true);
+  Real instrumentReading[2]={abs(plant.state[4]),plant.engineRPM} "Speed and engine rpm";
+  Real needleAngle[2](each unit="rad");
   Real wheelSteer[4]={plant.wheelSteer[1],plant.wheelSteer[2],0,0} "Steer angle of each wheel; the rear wheels don't steer";
 public
   Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive*min(1,max(0,drivePowerLimit)),brake=brake,
@@ -44,12 +46,19 @@ equation
   // the chassis attitude turned by the steer angle about up (front wheels only) and
   // then by the rolled angle about the axle, which is the body's left axis.
   // The plant's steer angle is clockwise, so it is negative about body up.
-  rendered.nLinks=4;
+  rendered.nLinks=6;
   for k in 1:4 loop
     rendered.linkPose[k,:]=cat(1,plant.wheelsENU[k,:],Rumoca.LieGroups.SO3.Quat.product(
       Rumoca.LieGroups.SO3.Quat.product(rendered.pose.q,
         {cos(0.5*wheelSteer[k]),0,0,-sin(0.5*wheelSteer[k])}),
       {cos(0.5*plant.wheelSpin[k]),0,sin(0.5*plant.wheelSpin[k]),0}));
+  end for;
+  for k in 1:2 loop
+    needleAngle[k]=InstrumentGeometry.sweep*(2*min(1,max(0,instrumentReading[k]/InstrumentGeometry.ranges[k]))-1);
+    rendered.linkPose[k+4,:]=cat(1,
+      Rumoca.RigidBody.Ground.bodyOffsetPointENU(plant.chassisENU,plant.attitude,InstrumentGeometry.centers[k,:]),
+      Rumoca.LieGroups.SO3.Quat.product(rendered.pose.q,
+        {cos(0.5*needleAngle[k]),sin(0.5*needleAngle[k]),0,0}));
   end for;
   annotation(Documentation(info="<html><p>The four sites are the wheel centers at rest in the previous sample's pose, and the world's terrain elevation at each one is the road height under that wheel for the next step. The driver commands default to a parked vehicle. Bind them where the system is instantiated, or use Drive to set them as the inputs of a simulation.</p></html>"));
 end System;

@@ -21,10 +21,10 @@ export function linkedVisual(scene, {body, links}) {
     return node;
   }
   const chassis = find(body);
-  const wheels = links.map(find);
+  const parts = links.map(find);
   return () => {
     const body = part(chassis, false);
-    return {body, links: wheels.map(wheel => part(wheel, true)), lights: vehicleLamps(body.children[0])};
+    return {body, links: parts.map(node => part(node, true)), lights: vehicleLamps(body.children[0])};
   };
 }
 

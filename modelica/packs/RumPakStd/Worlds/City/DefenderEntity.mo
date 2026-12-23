@@ -1,7 +1,7 @@
 within RumPakStd.Worlds.City;
 model DefenderEntity "The City Defender as a separately stepped entity"
   Rumoca.Simulation.Core.CommandedSlot commanded(n=3, u=zeros(3));
-  Rumoca.Simulation.Core.RenderedPort rendered(maxLinks=4);
+  Rumoca.Simulation.Core.RenderedPort rendered(maxLinks=6);
 protected
   DefenderDrive defender(
     drive=commanded.u[1],

@@ -8,7 +8,7 @@ model DefenderDrive "Defender 110 driving on the surveyed Indianapolis ground"
       // Feed the selected placement to the plant before its first held sample.
       plant(previous=if time < system.stepTime then system.initialState else system.held),
       final nObstacles=nPlacedObstacles, obstacles=placedObstacles));
-  Rumoca.Simulation.Systems.Render render(nEntities=1, maxLinks=4);
+  Rumoca.Simulation.Systems.Render render(nEntities=1, maxLinks=6);
 equation
   connect(system.rendered, render.entities[1]);
 end DefenderDrive;

@@ -9,12 +9,20 @@ lens, a signature running light, and two outer indicator cells under a
 clear cover. The chassis includes the cabin, glazing,
 and spare tire. The four named road wheels have independent pivots in
 front-left, front-right, rear-left, rear-right order, matching the Modelica
-render links. The exported GLB uses metres with Y up and −Z forward.
+render links. The two cabin-gauge needles are the fifth and sixth render
+links. Modelica positions them from absolute vehicle speed and engine RPM.
+The conventional cluster uses a left-hand 150 mph speedometer, a right-hand
+7,000 RPM petrol-engine tachometer with a redline, and a central information
+panel. [Defender instrument panel service description](https://www.lrdefender.org/instrument_panel_cluster-737.html)
+
+The exported GLB uses metres with Y up and −Z forward.
 
 The FreeCAD assembly and its generator are in `Source/`. To regenerate the
 assembly and GLB, set `SUV_OUTPUT_DIR` to a scratch directory and run
 `Source/model-park-suv.py` in FreeCAD's Python console. The generator writes
-`park-suv.FCStd` and `park-suv.glb` there.
+`park-suv.FCStd`, `park-suv.glb`, and `InstrumentGeometry.mo` there. The
+Modelica package records the same gauge pivots, dial ranges, and sweep as the
+exported assembly.
 
 [Bundle Web source](https://github.com/jgoppert/bundle_web)
 

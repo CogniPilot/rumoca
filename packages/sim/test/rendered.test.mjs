@@ -122,16 +122,22 @@ test('the scene places each body and its active links through frames.mjs', () =>
   assert.equal(scene.children.length, 0);
 });
 
-test('the Defender GLB uses the chassis pose and four independent wheel pivots', async () => {
+test('the Defender GLB uses the chassis pose and independent wheel and gauge pivots', async () => {
   const base = new URL('../../../modelica/packs/RumPakStd/Entities/Defender110/', import.meta.url);
   const {visualization} = JSON.parse(await readFile(new URL('model.json', base), 'utf8'));
   const bytes = await readFile(new URL('Resources/Visualization/' + visualization.glb, base));
   const {scene: asset} = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '');
   const create = linkedVisual(asset, visualization);
   const scene = new T.Scene();
-  const layout = renderedLayout(variables);
+  const linkCount = visualization.links.length;
+  assert.equal(linkCount, 6);
+  const layout = renderedLayout(variables.map(variable => variable.name === 'render.linkPose'
+    ? {...variable, dimensions: [2, linkCount, 7]} : variable));
   const values = read(layout);
-  values[layout.offsets.nLinks] = 4;
+  values[layout.offsets.nLinks] = linkCount;
+  for (let slot = 0; slot < linkCount; slot++) {
+    values.set([slot, slot * 2, 1, 1, 0, 0, 0], layout.offsets.links + slot * 7);
+  }
   const drawn = renderedScene(scene, layout, {visuals: [create]});
   drawn.update(values);
   scene.updateMatrixWorld();
@@ -140,9 +146,9 @@ test('the Defender GLB uses the chassis pose and four independent wheel pivots',
   const forward = new T.Vector3(0, 0, -1).transformDirection(chassis.matrixWorld);
   assert.ok(forward.distanceTo(new T.Vector3(0, 0, -1)) < 1e-12);
   for (const [slot, name] of visualization.links.entries()) {
-    const wheel = scene.children[slot + 1].getObjectByName(name);
+    const part = scene.children[slot + 1].getObjectByName(name);
     const {r: [east, north, up]} = entityLinks(layout, values, 0)[slot];
-    assert.deepEqual(wheel.getWorldPosition(new T.Vector3()).toArray(), [east, up, -north || 0]);
+    assert.deepEqual(part.getWorldPosition(new T.Vector3()).toArray(), [east, up, -north || 0]);
   }
 });
 

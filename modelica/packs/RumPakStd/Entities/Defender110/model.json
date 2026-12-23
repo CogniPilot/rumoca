@@ -7,7 +7,9 @@
       "FrontLeft",
       "FrontRight",
       "RearLeft",
-      "RearRight"
+      "RearRight",
+      "SpeedometerNeedle",
+      "TachometerNeedle"
     ]
   },
   "spawn": {

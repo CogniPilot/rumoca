@@ -260,7 +260,10 @@ async function run() {
   const visuals = [createVisual];
   const drawn = renderedScene(scene, layout, {visuals});
   const audio = mountAudioEffects(hud.signal, hud.musicRadio);
-  audio.attach(telemetryAudio(metadata.audio ?? [], file => modelAssetUrl(modelId, file),
+  const audioChannels = metadata.audio ?? [];
+  const eventChannels = new Set(audioChannels.filter(source => source.mode === 'once').map(source => source.output));
+  const shown = scalars.filter(name => !eventChannels.has(name) && !signals.some(signal => signal.output === name));
+  audio.attach(telemetryAudio(audioChannels, file => modelAssetUrl(modelId, file),
     drawn.body(followed), output => values[scalarAt[output]]));
   if (map?.viewDistance) {
     camera.far = map.viewDistance;
@@ -354,7 +357,6 @@ async function run() {
       ...Object.fromEntries(signals.map(({output,label})=>[label,trafficAspects[values[scalarAt[output]]-1]??''])),
       players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',
     });
-    const shown = scalars.filter(name => !signals.some(signal => signal.output === name));
     const line = shown.map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
     readout.textContent = line + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
     // The header's one line on a small screen.

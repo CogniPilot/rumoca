@@ -111,9 +111,30 @@ assert.deepEqual(component.inputNames.filter(name=>!name.startsWith('placedObsta
 assert.ok(component.inputNames.includes('placedObstacles[1,7]'), 'the runtime accepts world-space placement boxes');
 const renderNames = names.filter(name => /render\./.test(name));
 assert.equal(names.length - renderNames.length, 3 + 3 + 12 + 4 + 2 + 4 + 4 + 7 + 2, 'the runtime has the drive outputs and the two signal aspects');
-// The Defender is one entity with four wheel rows: id, meshId, pose[7], nLinks and linkPose[4,7].
-assert.equal(renderNames.length, 1 + 1 + 7 + 1 + 4 * 7, 'the runtime renders the Defender and its four wheels: ' + renderNames.length);
+// The Defender is one entity with four wheels and two gauges: id, meshId, pose[7], nLinks and linkPose[6,7].
+assert.equal(renderNames.length, 1 + 1 + 7 + 1 + 6 * 7, 'the runtime renders the Defender, its wheels and dash needles: ' + renderNames.length);
 assert.ok(names.every(name => tolerance.some(([pattern]) => pattern.test(name))), 'every output has a tolerance');
+
+function gaugeAngle(root, needle) {
+  const [w, x, y, z] = root;
+  const [rw, rx, ry, rz] = needle;
+  return 2 * Math.atan2(w * rx - x * rw - y * rz + z * ry, w * rw + x * rx + y * ry + z * rz);
+}
+
+const coordinates = [4, 5, 6, 7];
+const bodyQuat = coordinates.map(k => names.indexOf(`render.pose[1,${k}]`));
+const gaugeQuat = [5, 6].map(link => coordinates.map(k => names.indexOf(`render.linkPose[1,${link},${k}]`)));
+const gaugeInputs = [names.indexOf('speed'), names.indexOf('engineRPM')];
+const gaugeMaximum = [150 * .44704, 7000];
+for (const [, ...values] of frames) {
+  const body = bodyQuat.map(index => values[index]);
+  gaugeQuat.forEach((indices, gauge) => {
+    const reading = Math.abs(values[gaugeInputs[gauge]]);
+    const expected = .75 * Math.PI * (2 * Math.min(1, reading / gaugeMaximum[gauge]) - 1);
+    const actual = gaugeAngle(body, indices.map(index => values[index]));
+    assert.ok(Math.abs(actual - expected) < 1e-9, 'the published dash needle follows its drive output');
+  });
+}
 
 // The native simulator, one session over standard input and output.
 const native = spawn(cli, ['sim', join(librarySource, 'Rumoca/package.mo'), '--source-root', librarySource, '-m', model,

@@ -33,6 +33,11 @@ GROUND_CLEARANCE = 226
 FRONT_BUMPER = 2360
 REAR_BUMPER = -2398
 SPARE_BACK = -2656
+GAUGE_Y = 623
+GAUGE_Z = 1451
+GAUGE_SWEEP = 135
+GAUGES = (("Speedometer", -535, 150, 5, range(10, 151, 20)),
+          ("Tachometer", -309, 7000, 200, range(0, 7001, 1000)))
 
 
 def linear(channel):
@@ -71,6 +76,11 @@ MATERIALS = [
     material("CabinTrim", 0x2E353A, .6),
     material("CabinDisplay", 0x1C3444, .36, emission=0x233E50),
     material("CabinInstruments", 0x6BADBC, .42, emission=0x58828E),
+    material("DialFace", 0x171B20, .71),
+    material("DialBezel", 0x888D96, .36, .58),
+    material("DialMark", 0xDDE7ED, .52, emission=0xC1D7E6),
+    material("DialRedline", 0xE53B32, .52, emission=0xC62224),
+    material("InstrumentCenter", 0x182028, .62, emission=0x19252E),
     material("Headlights", 0xA8BEC8, .25, .15, emission=0xFFF0D1),
     material("DaytimeRunningLights", 0xC7DBE4, .25, .15, emission=0xF1FAFF),
     material("ReverseLights", 0x9EAAB1, .26, emission=0xFFF4E7),
@@ -452,17 +462,6 @@ def interior(chassis, sweeps):
     add("Infotainment bezel", "CabinTrim", cushion(0, 643, 1258, 322, 88, 148, 24))
     add("Infotainment screen", "CabinDisplay", face([(-147, 595, 1274), (147, 595, 1274),
         (147, 600, 1392), (-147, 600, 1392)], (0, -1, 0)), False)
-    add("Instrument cluster", "CabinDisplay", face([(-585, 670, 1252), (-247, 670, 1252),
-        (-269, 684, 1353), (-555, 684, 1353)], (0, -1, 0)), False)
-    needles = []
-    for x in (-492, -367):
-        for tick in range(9):
-            angle = math.radians(-42 + tick * 33)
-            start = (x + 36 * math.cos(angle), 662, 1306 + 36 * math.sin(angle))
-            end = (x + 42 * math.cos(angle), 662, 1306 + 42 * math.sin(angle))
-            needles.append(stroke([start, end], 1.5))
-        needles.append(stroke([(x, 660, 1306), (x - 22, 660, 1326)], 2.5))
-    add("Instrument graduations and pointers", "CabinInstruments", Part.makeCompound(needles))
     for index, (x, z, width, height) in enumerate([
         (-99, 1358, 199, 7), (-99, 1338, 69, 7), (-18, 1338, 112, 7), (-99, 1297, 198, 3),
         (-86, 1308, 28, 13), (-17, 1308, 34, 13), (53, 1308, 28, 13),
@@ -520,6 +519,79 @@ def interior(chassis, sweeps):
     Assembly("CabinLampOrigin", (0, 160, 1840), chassis)
 
 
+def dial_number(value, x, z):
+    segments = (
+        ((0, 6), (3, 6)), ((3, 6), (3, 3)), ((3, 3), (3, 0)), ((3, 0), (0, 0)),
+        ((0, 0), (0, 3)), ((0, 3), (0, 6)), ((0, 3), (3, 3)),
+    )
+    digits = ("012345", "12", "01643", "01623", "5612", "05623", "056432", "012", "0123456", "012356")
+    text = str(value)
+    left = x - (len(text) * 4.5 - 1.5) / 2
+    return [stroke([(left + i * 4.5 + dx, GAUGE_Y - 1.2, z - 3 + dz) for dx, dz in segments[int(segment)]], .32)
+            for i, digit in enumerate(text) for segment in digits[int(digit)]]
+
+
+def dial_angle(value, maximum):
+    return math.radians(GAUGE_SWEEP * (2 * value / maximum - 1))
+
+
+def instrument_dial(chassis, gauge):
+    name, x, maximum, step, labels = gauge
+    center = (x, GAUGE_Y, GAUGE_Z)
+    axis = (0, 1, 0)
+    chassis.add(name + " face", "DialFace", cylinder(54, 3, center, axis))
+    bezel = cylinder(57, 2.5, (x, GAUGE_Y - 2.5, GAUGE_Z), axis).cut(
+        cylinder(54, 4, (x, GAUGE_Y - 3, GAUGE_Z), axis))
+    chassis.add(name + " ring", "DialBezel", bezel)
+
+    marks, redline, numbers = [], [], []
+    for value in range(0, maximum + 1, step):
+        angle = dial_angle(value, maximum)
+        red = name == "Tachometer" and value >= 6500
+        major = value in labels or value == 0
+        target = redline if red else marks
+        target.append(stroke([
+            (x + r * math.sin(angle), GAUGE_Y - 1, GAUGE_Z + r * math.cos(angle))
+            for r in (47 if major else 50, 53)], .7 if major else .38))
+        if value in labels:
+            label = value if maximum == 150 else value // 1000
+            numbers.extend(dial_number(label, x + 38 * math.sin(angle), GAUGE_Z + 38 * math.cos(angle)))
+    chassis.add(name + " ticks", "DialMark", Part.makeCompound(marks))
+    chassis.add(name + " scale", "DialMark", Part.makeCompound(numbers))
+    if redline:
+        chassis.add(name + " redline", "DialRedline", Part.makeCompound(redline))
+
+    needle = Assembly(name + "Needle", (x, GAUGE_Y - 4, GAUGE_Z))
+    needle.add(name + " pointer", "DialMark", face([(-2, 0, -8), (2, 0, -8), (0, 0, 47)], (0, -1, 0)), False)
+    needle.add(name + " hub", "DialFace", cylinder(4.5, 2, (0, -2, 0), axis))
+    return needle
+
+
+def instruments(chassis):
+    housing = cushion(-422, GAUGE_Z, -GAUGE_Y - 33, 365, 134, 32, 22)
+    housing.rotate(V(), V(1, 0, 0), 90)
+    chassis.add("Instrument binnacle", "Bumper", housing)
+    chassis.add("Instrument information panel", "InstrumentCenter", face([
+        (-497, GAUGE_Y - .4, 1408), (-347, GAUGE_Y - .4, 1408),
+        (-347, GAUGE_Y - .4, 1493), (-497, GAUGE_Y - .4, 1493),
+    ], (0, -1, 0)), False)
+    return [instrument_dial(chassis, gauge) for gauge in GAUGES]
+
+
+def write_instrument_geometry(output):
+    positions = "{" + ",".join(
+        f"{{{x / 1000:.3f},{(GAUGE_Y - 4) / 1000:.3f},{GAUGE_Z / 1000:.3f}}}"
+        for _, x, _, _, _ in GAUGES) + "}"
+    output.write_text(f"""// SPDX-License-Identifier: Apache-2.0
+within RumPakStd.Entities.Defender110;
+package InstrumentGeometry "Gauge centers and ranges from the FreeCAD export"
+  constant Real centers[2,3]={positions} "Right, forward, up in metres";
+  constant Real ranges[2]={{{GAUGES[0][2]}*.44704,{GAUGES[1][2]}}} "m/s and rpm";
+  constant Real sweep={GAUGE_SWEEP}*Modelica.Constants.pi/180 "Half sweep in radians";
+end InstrumentGeometry;
+""", encoding="utf-8")
+
+
 def road_wheel(side, spare=False):
     half_width = 127.5
     profile = [(-half_width, 264), (-half_width, 339), (-113, 384), (-93, 399),
@@ -566,7 +638,7 @@ def build_vehicle():
             for part, surface, shape in road_wheel(side):
                 wheel.add(part, surface, shape)
             wheels.append(wheel)
-    return [chassis, *wheels]
+    return [chassis, *wheels, *instruments(chassis)]
 
 
 def gl_position(point):
@@ -693,6 +765,7 @@ def main():
     DOC.recompute()
     DOC.saveAs(str(output / "park-suv.FCStd"))
     export_gltf(roots, output / "park-suv.glb")
+    write_instrument_geometry(output / "InstrumentGeometry.mo")
     print(f"Generated FreeCAD source and GLB in {output}", flush=True)
 
 

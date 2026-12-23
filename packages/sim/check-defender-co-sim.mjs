@@ -93,7 +93,7 @@ async function exercise(artifacts) {
     const pose = rendered.find(row => row.member === 'pose.r');
     check(pose?.type === 'Float64' && pose.names.length === 3, 'Expected a three-coordinate pose');
     const outputs = rendered.flatMap(member => member.names);
-    check(outputs.length === 38, 'Expected all 38 Rendered.v2 scalar values');
+    check(outputs.length === 52, 'Expected all 52 Rendered.v2 scalar values');
     const description = await xml(new URL('modelDescription.xml', base));
     const coSimulation = description.querySelector('CoSimulation');
     check(coSimulation, 'Expected FMI 3 Co-Simulation');
@@ -129,7 +129,7 @@ async function exercise(artifacts) {
     const {session, entity, read} = joined.get(id);
     const values = session.read_bound(read);
     check(values.every(Number.isFinite), `Nonfinite Rendered value from ${id}`);
-    check(values[entity.nLinks] === 4, `Entity ${id} did not report four links through Int64`);
+    check(values[entity.nLinks] === 6, `Entity ${id} did not report six links through Int64`);
     return entity.position.map(index => values[index]);
   };
   try {
