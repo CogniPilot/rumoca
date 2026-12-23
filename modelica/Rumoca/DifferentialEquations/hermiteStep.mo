@@ -9,4 +9,9 @@ algorithm
   dense[:,2] := first-dense[:,1];
   dense[:,3] := dense[:,1]-last-dense[:,2];
   dense[:,4] := zeros(size(x,1));
+  annotation (Documentation(info="<html>
+<p>Construct the cubic extension from two endpoints and their corresponding
+time derivatives. The four columns use the coefficient layout expected by
+<a href='modelica://Rumoca.DifferentialEquations.interpolateStep'>interpolateStep</a>.</p>
+</html>"));
 end hermiteStep;

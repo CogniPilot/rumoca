@@ -25,3 +25,24 @@ implicit methods on these small systems. Both executables repeat each whole
 solve in five timed samples after one warm-up. The output gives best and worst
 sample times divided by the number of solves in a sample. Compilation, rendering,
 and event localization are outside the measured interval.
+
+## Additive Runge–Kutta comparison
+
+Build SUNDIALS at tag `v7.9.0` with a serial, double-precision static release
+configuration including ARKODE. Build the Rumoca and upstream comparison
+executable on Linux with the same C toolchain.
+
+```bash
+benches/solvers/build-ark-bench.sh /path/to/sundials /path/to/sundials-build /tmp/solver-ark
+/tmp/solver-ark/ark_upstream 7 ARKODE_ARK436L2SA_ERK_6_3_4 ARKODE_ARK436L2SA_DIRK_6_3_4 1e-6 11
+```
+
+The arguments select the method by its one-based position in
+`Rumoca.DifferentialEquations.SundialsARK`, its two upstream table names,
+the shared requested tolerance and the number of timed solves. Each run
+first checks 25 fixed-step endpoints against upstream ARKStep. It then
+compares adaptive work and precision on the nonautonomous stiff transient
+at the six checkpoints above. Both solvers use the exact implicit Jacobian.
+Rumoca uses a componentwise maximum error and SUNDIALS uses its weighted
+RMS error. Compare timings across the tolerance sweep at matched measured
+trajectory errors.

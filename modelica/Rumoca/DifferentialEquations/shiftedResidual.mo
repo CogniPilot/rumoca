@@ -8,4 +8,9 @@ function shiftedResidual "Residual of an implicit ODE stage"
   output Real residual[size(candidate,1)];
 algorithm
   residual := (candidate-base) - scale*rate;
+  annotation (Documentation(info="<html>
+<p>Form the stage residual
+<code>candidate - base - scale*rate</code>. Use the same coordinate order
+for the candidate, base state, and derivative.</p>
+</html>"));
 end shiftedResidual;

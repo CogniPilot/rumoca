@@ -1,3 +1,4 @@
+UsersGuide
 RightHandSide
 AcceptedStep
 EmbeddedTrial
@@ -18,3 +19,6 @@ diagonalTrial
 hermiteStep
 NumericalDifferentiation
 Rosenbrock2
+implicitFactoredStage
+AdditiveRungeKutta
+SundialsARK

@@ -45,4 +45,11 @@ algorithm
   end for;
   xNext := x;
   endDerivative := zeros(size(x,1));
+  annotation (Documentation(info="<html>
+<p>Advance a stiffly accurate, explicit-first diagonally implicit
+Runge&ndash;Kutta tableau. The stage matrix uses the common diagonal
+coefficient with the state Jacobian at the start of the step. A failed
+stage reduces the trial duration. On acceptance the last stage provides
+the endpoint derivative for cubic Hermite interpolation.</p>
+</html>"));
 end diagonalStep;

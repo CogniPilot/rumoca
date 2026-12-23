@@ -15,4 +15,9 @@ algorithm
     scaled := abs(error[i])/(atol[i] + rtol*max(abs(start[i]),abs(candidate[i])));
     norm := if scaled >= 0 then max(norm,scaled) else 1e300;
   end for;
+  annotation (Documentation(info="<html>
+<p>Return the maximum over components of the absolute error divided by
+the absolute tolerance plus the relative tolerance times the larger
+magnitude of the two endpoint states. Tolerances must yield a positive scale.</p>
+</html>"));
 end errorNorm;

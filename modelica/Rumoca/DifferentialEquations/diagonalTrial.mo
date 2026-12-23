@@ -40,4 +40,10 @@ algorithm
     (smoothed,converged) := Rumoca.LinearAlgebra.solve(iterationMatrix,rhs,0);
     error := smoothed[:,1];
   end if;
+  annotation (Documentation(info="<html>
+<p>Evaluate a stiffly accurate explicit-first tableau with a common
+diagonal coefficient. When requested, solve the shifted linear system
+against the embedded error to obtain the smoothed estimate. Check
+<code>converged</code> before using the candidate.</p>
+</html>"));
 end diagonalTrial;

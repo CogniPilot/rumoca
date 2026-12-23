@@ -36,4 +36,10 @@ algorithm
   end for;
   candidate := guess;
   rate := zeros(size(base,1));
+  annotation (Documentation(info="<html>
+<p>Solve the shifted residual
+<code>candidate - base - scale*f(t,candidate)</code> with bounded chord
+iterations using the caller's iteration matrix. Convergence is based on
+the current residual and the supplied positive componentwise tolerances.</p>
+</html>"));
 end implicitStage;
