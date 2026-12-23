@@ -732,12 +732,13 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
     annotation(Documentation(info="<html><p>Both boxes extend over the full height of interest, so the test is in plan only. The yaw turns each box's local x axis from east towards north. The four candidate axes are the two boxes' edge normals; for two rectangles they decide overlap exactly.</p></html>"));
   end yawBoxSeparation;
 
-  function yawBoxDeepest "Deepest plan-view overlap of a moving box row with any of a set of fixed box rows"
+  function yawBoxDeepest "Deepest horizontal overlap with an optionally height-filtered set of box rows"
     input Real a[7] "Moving box row";
     input Real boxes[:,7] "Fixed box rows";
     input Boolean moving=false "True when the rows are other moving boxes that run this same test against a";
     input Real id=0 "The id of a, when the rows are moving boxes";
     input Real ids[size(boxes,1)]=zeros(size(boxes,1)) "The id of each row, when they are moving boxes. The lower id of a pair comes first";
+    input Boolean checkHeight=false "Require a positive overlap of the vertical intervals";
     output Real depth(unit="m") "Deepest overlap; zero when there is none";
     output Real normal[2] "Push that frees a from that box";
   protected
@@ -749,10 +750,12 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
       // Two moving boxes are told apart by their ids alone when nothing else parts them.
       assert(not moving or id <> ids[k] or boxes[k,4] <= 0 or boxes[k,5] <= 0,
         "Two moving boxes have the same id " + String(id) + ": each vehicle needs an id no other vehicle has");
-      (d, n) := yawBoxSeparation(a, boxes[k,:], if not moving then 0 elseif id < ids[k] then -1 else 1);
-      if d > depth then
-        depth := d;
-        normal := n;
+      if not checkHeight or (a[6] > 0 and boxes[k,6] > 0 and abs(a[3]-boxes[k,3]) < a[6]+boxes[k,6]) then
+        (d, n) := yawBoxSeparation(a, boxes[k,:], if not moving then 0 elseif id < ids[k] then -1 else 1);
+        if d > depth then
+          depth := d;
+          normal := n;
+        end if;
       end if;
     end for;
   end yawBoxDeepest;

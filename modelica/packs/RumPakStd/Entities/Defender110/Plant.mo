@@ -28,6 +28,7 @@ model Plant "Defender 110 P300 S with four wheel terrain-height inputs"
   final parameter Real wheelRadius(unit="m")=.407 "Visual and rigid terrain-contact radius";
   final parameter Real bodyHalfLength(unit="m")=4.758/2 "Body length without the spare wheel, centred between the axles";
   final parameter Real bodyHalfWidth(unit="m")=1.996/2 "Body width with the mirrors folded";
+  final parameter Real bodyHalfHeight(unit="m")=1 "Approximate vertical extent of the upright vehicle";
 protected
   constant Real pi=3.141592653589793;
   constant Real gravity(unit="m/s2")=9.80665;
@@ -71,6 +72,7 @@ protected
   Real bodyDepth(unit="m") "Plan overlap with the deepest other body";
   Real bodyNormal[2] "Plan push out of that body";
   Real clearEast(unit="m"), clearNorth(unit="m") "Body position after its share of that overlap";
+  Real collisionCenterUp(unit="m") "Body box centre above the chassis reference at the floor";
   Real wallDepth(unit="m") "Plan overlap with the deepest static solid";
   Real wallNormal[2] "Plan push out of that solid";
   Real verticalScale, unconstrainedHeight, unconstrainedHeaveRate, pitchMoment, rollMoment;
@@ -179,12 +181,15 @@ equation
   // own step. Static solids act last and in full, so the body never ends a step inside one.
   freeEast = previous[1]+dt*(speed+previous[4])/2*sin(midYaw);
   freeNorth = previous[2]+dt*(speed+previous[4])/2*cos(midYaw);
+  collisionCenterUp = previous[7]+bodyHalfHeight;
   (bodyDepth, bodyNormal) = Rumoca.Collision.yawBoxDeepest(
-    {freeEast, freeNorth, 0, bodyHalfLength, bodyHalfWidth, 1, pi/2-yaw}, bodies[:,1:7], true, bodyId, bodies[:,8]);
+    {freeEast, freeNorth, collisionCenterUp, bodyHalfLength, bodyHalfWidth, bodyHalfHeight, pi/2-yaw},
+    bodies[:,1:7], true, bodyId, bodies[:,8], checkHeight=true);
   clearEast = freeEast+bodyDepth/2*bodyNormal[1];
   clearNorth = freeNorth+bodyDepth/2*bodyNormal[2];
   (wallDepth, wallNormal) = Rumoca.Collision.yawBoxDeepest(
-    {clearEast, clearNorth, 0, bodyHalfLength, bodyHalfWidth, 1, pi/2-yaw}, obstacles);
+    {clearEast, clearNorth, collisionCenterUp, bodyHalfLength, bodyHalfWidth, bodyHalfHeight, pi/2-yaw},
+    obstacles, checkHeight=true);
   state[1] = clearEast+wallDepth*wallNormal[1];
   state[2] = clearNorth+wallDepth*wallNormal[2];
   state[3] = yaw;
@@ -192,7 +197,7 @@ equation
     or (bodyDepth > 0 and speed*(sin(yaw)*bodyNormal[1]+cos(yaw)*bodyNormal[2]) < 0)) then 0 else speed;
   // The row other vehicles receive is this step's starting pose, so two vehicles wired to
   // each other each read a pose that is already known.
-  body = {previous[1], previous[2], previous[7], bodyHalfLength, bodyHalfWidth, 1, pi/2-previous[3], bodyId};
+  body = {previous[1], previous[2], collisionCenterUp, bodyHalfLength, bodyHalfWidth, bodyHalfHeight, pi/2-previous[3], bodyId};
   state[6] = previous[6]+dt*(speed+previous[4])/2;
 
   previousVerticalScale = max(.1,cos(previous[12])*cos(previous[14]));

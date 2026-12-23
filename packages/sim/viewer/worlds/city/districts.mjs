@@ -76,16 +76,20 @@ export function mountDistricts(scene, map, assetUrl, signal, sceneChanged) {
   return {
     ...tiles,
     obstacles(east, north, capacity) {
-      const nearby = [];
-      for (const tile of map.tiles) {
-        const z = -north;
-        if (east < tile.minX - 120 || east > tile.maxX + 120 || z < tile.minZ - 120 || z > tile.maxZ + 120) continue;
-        for (const box of tile.obstacles) {
-          const distance = Math.hypot(east - box[0], north - box[1]) - Math.hypot(box[3], box[4]);
-          if (distance < 24) nearby.push({box, distance});
-        }
-      }
-      return nearby.sort((a,b) => a.distance - b.distance).slice(0,capacity).map(row => row.box);
+      return districtObstacles(map, east, north, capacity);
     },
   };
+}
+
+export function districtObstacles(map, east, north, capacity) {
+  const nearby = [];
+  const z = -north;
+  for (const tile of map.tiles) {
+    if (east < tile.minX - 120 || east > tile.maxX + 120 || z < tile.minZ - 120 || z > tile.maxZ + 120) continue;
+    for (const box of tile.obstacles) {
+      const distance = Math.hypot(east - box[0], north - box[1]) - Math.hypot(box[3], box[4]);
+      if (distance < 24) nearby.push({box, distance});
+    }
+  }
+  return nearby.sort((a,b) => a.distance - b.distance).slice(0,capacity).map(row => row.box);
 }
