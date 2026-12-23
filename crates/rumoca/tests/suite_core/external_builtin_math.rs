@@ -1,5 +1,5 @@
 //! Compile-only proof for builtin external mathematical bodies (MLS §12.9).
-use rumoca::Compiler;
+use rumoca::{Compiler, CompilerError, TemplateIr};
 use rumoca_ir_dae as dae;
 
 fn source(prefix: &str, external: &str) -> String {
@@ -77,6 +77,44 @@ fn ptx_binding_requires_a_pure_return_form_without_linkage_overrides() {
             admitted.then_some(NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot))
         );
     }
+}
+
+#[test]
+fn ptx_arithmetic_outside_the_cuda_profile_is_refused_at_its_declaration() {
+    // The default Solve profile has no Binary32 calls, so a PTX body has no
+    // executable meaning there: the refusal names that and points at the
+    // foreign declaration, not at the equation that calls it.
+    let source = source(
+        "pure",
+        r#"external "C" y = rumoca_ptx_rsqrt_approx_f32(u);"#,
+    );
+    let compiled = Compiler::new()
+        .model("ExternalMath")
+        .compile_str(&source, "ExternalMath.mo")
+        .expect("the PTX binding constructs its DAE");
+    let error = compiled
+        .to_ir_json(TemplateIr::Solve)
+        .expect_err("the default profile cannot lower PTX arithmetic");
+    let CompilerError::SourceDiagnosticsError { diagnostics, .. } = &error else {
+        panic!("expected a located Solve lowering diagnostic, got: {error}");
+    };
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one diagnostic for one refusal, got {diagnostics:?}");
+    };
+    assert!(
+        diagnostic.message.contains(
+            "PTX arithmetic needs Binary32 calls and the nvptx-f32 device arithmetic profile"
+        ),
+        "the refusal names the missing profile: {diagnostic:?}"
+    );
+    let [label] = diagnostic.labels.as_slice() else {
+        panic!("the refusal carries its source span, got {diagnostic:?}");
+    };
+    let located = &source[label.span.start.0..label.span.end.0];
+    assert!(
+        located.contains("rumoca_ptx_rsqrt_approx_f32") && !located.contains("shifted(x)"),
+        "the span is the external declaration, not the call: {located:?}"
+    );
 }
 
 #[test]

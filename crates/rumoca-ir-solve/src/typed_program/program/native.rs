@@ -92,6 +92,11 @@ impl<'program> TypedProgramBuilder<'program> {
             {
                 SolveScalarType::real(self.arithmetic)
             }
+            // A PTX body outside the Binary32 profile: only the CUDA profile
+            // executes it, so refuse it at its external declaration.
+            NativeElement::Real if matches!(body, NativeBody::Ptx(_)) => {
+                return Err(SolveProgramConstructionError::UnadmittedPtxArithmetic { provenance });
+            }
             NativeElement::Integer | NativeElement::Real => {
                 return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
             }
