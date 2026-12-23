@@ -92,10 +92,6 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-      - uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
       # Read-only: CI publishes main's rumoca and its dependency build here,
       # so a main commit substitutes the compiler instead of building it.
       - name: CogniPilot Nix cache

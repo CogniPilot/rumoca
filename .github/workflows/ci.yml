@@ -271,12 +271,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       # Pull requests read the public cache like the other jobs and need no
       # credentials. A push to main also logs in, so the publish step below can
       # put rumoca in the cache for downstream flakes (kite, slam_web, the
@@ -411,12 +405,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Cache MSL
         uses: actions/cache@v5
         continue-on-error: true
@@ -480,12 +468,6 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
 
       - name: Prove bounded semantic and runtime contracts with pinned Kani
         run: |
@@ -615,46 +597,19 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
+      # The registry only: compiled crates, the workspace's and its
+      # dependencies', are in sccache (next step), so no target dir is
+      # cached a second time.
       - name: Rust cache (native)
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-test
-          # The Linux parts share this key and keep their target dir, so only the
-          # test part, which builds the most, saves it; the others restore it.
-          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' && (runner.os != 'Linux' || matrix.part == 'test') }}
-          # Linux keeps the dependency target dir here (warm third-party deps);
-          # all OSes additionally run sccache (next steps) to cache the workspace
-          # crate compilations rust-cache drops. Windows/macOS keep rust-cache to
-          # the registry only so it never overlaps sccache on target/.
-          cache-targets: ${{ runner.os == 'Linux' }}
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache-targets: false
 
-      - name: Run sccache-cache
-        # sccache (GHA-cache backend) caches per-crate compilations INCLUDING the
-        # workspace crates that Swatinem rust-cache deliberately drops, so across
-        # runs each unchanged rumoca crate is a cache hit instead of a recompile.
-        # Enabling it on Linux too is what stops ubuntu recompiling all of rumoca
-        # every run (it previously had NO compiler cache — rust-cache keeps deps
-        # but not workspace crates). Relies on the global CARGO_INCREMENTAL=0.
-        # The GHA cache service is an optimization, not a dependency: when it
-        # is unreachable the step is tolerated, the wrapper stays off and the
-        # later steps (MSL, CMM, tests) still run.
-        id: sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@v0.0.10
-
-      - name: Enable sccache wrapper
-        if: steps.sccache.outcome == 'success'
-        shell: bash
-        env:
-          SCCACHE_GHA_ENABLED: "true"
-        run: |
-          rustc_path="$(rustup which rustc)"
-          if sccache "$rustc_path" -vV; then
-            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
-            echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
-          else
-            echo "::warning::sccache compiler probe failed; continuing with uncached Rust builds."
-          fi
+      # Relies on the global CARGO_INCREMENTAL=0.
+      - name: Cache compiled Rust crates
+        uses: ./.github/actions/rust-compile-cache
 
       - name: Cache MSL
         uses: actions/cache@v5
@@ -941,12 +896,6 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
 
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
@@ -1347,12 +1296,17 @@ jobs:
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
+      # The registry only: the instrumented crates are in sccache (next step).
       - name: Rust cache (coverage / llvm-cov instrumented)
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: coverage-llvmcov
           cache-on-failure: true
           save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache-targets: false
+
+      - name: Cache compiled Rust crates
+        uses: ./.github/actions/rust-compile-cache
 
       - name: Install cargo-llvm-cov
         # Prebuilt binary via taiki-e (like nextest) instead of `cargo install
@@ -1441,6 +1395,12 @@ jobs:
             target/llvm-cov/coverage-trim-report.md
           if-no-files-found: warn
           retention-days: 14
+
+      # How many of this job's Rust compilations sccache served from its cache.
+      - name: Report sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        shell: bash
+        run: sccache --show-stats
 
   # Build the heavy MSL artifacts (release + LTO) ONCE via Nix/crane. The
   # producer keeps the pinned OpenModelica closure in its own stable GitHub
@@ -3004,12 +2964,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
@@ -3077,12 +3031,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
@@ -3130,12 +3078,6 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
 
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
@@ -3275,12 +3217,6 @@ jobs:
         with:
           determinate: false
 
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
 
@@ -3376,12 +3312,6 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
 
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
@@ -4104,13 +4034,6 @@ jobs:
           determinate: false
           extra-conf: ${{ matrix.smoke_python_system == 'x86_64-darwin' && 'extra-platforms = x86_64-darwin' || '' }}
 
-      - name: GitHub Actions Nix cache
-        if: runner.os != 'Windows'
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
-
       - uses: actions/setup-python@v6
         if: runner.os == 'Windows'
         with:
@@ -4268,12 +4191,6 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-
-      - name: GitHub Actions Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v14
-        with:
-          use-flakehub: false
-          diagnostic-endpoint: ''
 
       - name: Build sdist
         run: |
