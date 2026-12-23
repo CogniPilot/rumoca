@@ -3223,7 +3223,9 @@ jobs:
       # A site where a world never answers in one browser is not deployed. Then the
       # page checks start and drive the worlds: the built site as Pages serves it
       # (check-static), and the development server, which says where each file came
-      # from (check-shell, check-city, check-city-rooms).
+      # from (check-shell, check-city, check-city-rooms). Before the server starts, the
+      # built library's catalog is checked against the viewer's world table
+      # (check-scenario): each world offers exactly the systems a Scenario can launch.
       - name: Smoke-test /sim's worlds in Chromium and Firefox
         if: hashFiles('packages/sim/check-worlds-open.mjs') != ''
         env:
@@ -3249,6 +3251,7 @@ jobs:
           export PLAYWRIGHT_CHROMIUM_ARGS="--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
           node packages/sim/check-static.mjs gh-pages
           inputs="${RUNNER_TEMP:?}/sim-inputs"
+          node packages/sim/check-scenario.mjs "$inputs/ocean_web" gh-pages/library
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
             -keyout "$RUNNER_TEMP/sim-key.pem" -out "$RUNNER_TEMP/sim-cert.pem" 2>/dev/null
           node packages/sim/serve.mjs "$inputs/ocean_web" gh-pages/library "$inputs/generated" \
