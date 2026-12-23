@@ -3968,6 +3968,12 @@ jobs:
             target: x86_64-unknown-linux-gnu
             nix_system: x86_64-linux
             name: linux-x86_64-gnu
+          # The binding's Rust unit tests share nothing with a wheel's release
+          # build, so they run beside the wheels instead of before them.
+          - os: ubuntu-24.04
+            nix_system: x86_64-linux
+            name: linux-x86_64-gnu binding Rust tests
+            part: binding-tests
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             nix_system: aarch64-linux
@@ -4063,7 +4069,7 @@ jobs:
         run: bash .github/scripts/ci-nix-prepare.sh "${{ matrix.nix_system }}"
 
       - name: Run Python binding Rust tests
-        if: matrix.name == 'linux-x86_64-gnu'
+        if: matrix.part == 'binding-tests'
         shell: bash
         run: |
           nix develop ".#devShells.${{ matrix.nix_system }}.ci-python-wheel" --command bash -c '
@@ -4073,7 +4079,7 @@ jobs:
           '
 
       - name: Build wheels (Nix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.part != 'binding-tests'
         run: |
           nix develop ".#devShells.${{ matrix.nix_system }}.ci-python-wheel" --command bash -c '
             set -euo pipefail
@@ -4114,7 +4120,7 @@ jobs:
             --target "${{ matrix.target }}"
 
       - name: Smoke test installed wheel (Nix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.part != 'binding-tests'
         shell: bash
         run: |
           nix develop ".#devShells.${{ matrix.nix_system }}.ci-python-wheel" --command bash -c '
@@ -4162,6 +4168,7 @@ jobs:
           cargo xtask python test --wheel "$WHEEL" --python "$(command -v python)"
 
       - name: Upload wheels
+        if: matrix.part != 'binding-tests'
         uses: actions/upload-artifact@v6
         with:
           name: wheels-${{ matrix.name }}
