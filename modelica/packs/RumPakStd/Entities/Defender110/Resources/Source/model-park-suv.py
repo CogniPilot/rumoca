@@ -144,14 +144,18 @@ def wire(points):
     return Part.makePolygon([*points, points[0]])
 
 
-def rounded_wire(x, y, z, width, length, radius):
+def rounded_outline(width, height, radius):
     points = []
     for sx, sy, start in [(1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)]:
         for angle in range(start, start + 91, 15):
             radians = math.radians(angle)
-            points.append(V(x + sx * (width / 2 - radius) + radius * math.cos(radians),
-                            y + sy * (length / 2 - radius) + radius * math.sin(radians), z))
-    return wire(points)
+            points.append((sx * (width / 2 - radius) + radius * math.cos(radians),
+                           sy * (height / 2 - radius) + radius * math.sin(radians)))
+    return points
+
+
+def rounded_wire(x, y, z, width, length, radius):
+    return wire([V(x + u, y + v, z) for u, v in rounded_outline(width, length, radius)])
 
 
 def cushion(x, y, z, width, length, height, radius):
@@ -344,10 +348,32 @@ def glazing(chassis):
         ]
         for i, points in enumerate(seams):
             chassis.add(f"Door shut line {side} {i}", "Bumper", stroke(outer(points), 2.6))
-        chassis.add(f"Door mirror {side}", "RoofPaint", cushion(side * 969, 1035, 1347, 168, 169, 129, 32))
+        mount = stroke([(side * 922, 977, 1350), (side * 1007, 965, 1354),
+                        (side * 1051, 962, 1380)], 21)
+        chassis.add(f"Door mirror mount {side}", "Bumper", mount)
         name = "LeftDoorMirror" if side < 0 else "RightDoorMirror"
         yaw, pitch = (12.5, -6) if side < 0 else (-25, -4)
-        mirror(chassis, name, (side * 972, 920, 1411), (128, 95), yaw, pitch)
+        door_mirror(chassis, name, (side * 1060, 927, 1410), yaw, pitch)
+
+
+def door_mirror(chassis, name, at, yaw, pitch):
+    width, height, corner = 154, 102, 17
+    aim = App.Rotation(V(0, 0, 1), yaw).multiply(App.Rotation(V(1, 0, 0), pitch))
+    housing = Assembly(name + "Housing", at, chassis, rotation=aim)
+
+    def section(depth, margin, radius=corner):
+        return [V(x, depth, z) for x, z in rounded_outline(width + 2 * margin, height + 2 * margin, radius)]
+
+    # Use one contour for the glass and its opening. The shell tapers toward
+    # the front, while the glass sits behind the rim on the driver's side.
+    lip = wire(section(-2.5, 6, 23))
+    shell = Part.makeLoft([lip, wire(section(11, 10, 27)), wire(section(44, 7, 24)),
+                           wire(section(69, -6, 23)), wire(section(77, -20, 20))], True, True)
+    recess = Part.Face(wire(section(-4, .6, corner + .6))).extrude(V(0, 9, 0))
+    housing.add(name + " shell and bezel", "RoofPaint", shell.cut(recess))
+    glass = Assembly(name, parent=housing, mirror_size=(width, height))
+    glass.add(name + " reflective surface", "MirrorGlass",
+              Part.Face(wire(section(0, 0))), False)
 
 
 def mirror(chassis, name, at, size, yaw, pitch):

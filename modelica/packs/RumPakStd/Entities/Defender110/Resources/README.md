@@ -17,6 +17,8 @@ panel. [Defender instrument panel service description](https://www.lrdefender.or
 
 The exported GLB uses metres with Y up and −Z forward. The two door mirrors
 and the interior mirror are separate planar meshes in the editable assembly.
+Each door mirror uses the same rounded contour to cut the housing recess
+and form the reflective glass.
 Their GLB nodes carry the `planarMirror` aperture dimensions in metres. The
 browser uses those planes to render live reflections in the driver view.
 
