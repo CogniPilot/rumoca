@@ -243,53 +243,6 @@ function sailMaterial(T,cat,sail,panelTexture,windows,numbers){
  return material;
 }
 
-// The original two UV islands allocate only 18 texels to the class
-// number's height. Draw the same marks at print resolution on both sides.
-let livery;
-function hullLivery(T,material){
- if(!livery){
-   const canvas=document.createElement('canvas');canvas.width=4096;canvas.height=512;
-   const g=canvas.getContext('2d');
-   g.scale(4,4);g.fillStyle='#e3e8e0';g.fillRect(0,0,1024,128);
-   for(const side of [-1,1]){
-     g.save();g.translate(0,side===1?0:151);g.scale(1,side);
-     // The UV island compresses the longitudinal axis. Work in print
-     // coordinates for circular dots and a uniform keyline on the hull.
-     g.translate(254,52);g.scale(2.65,1);
-     function stripe(color,path){
-       g.save();
-       const band=new Path2D(path);
-       g.fillStyle=color;g.fill(band);
-       g.save();g.clip(band);
-       g.fillStyle='#e0e3e4';
-       for(let row=-10;row<=11;row++)for(let col=-55;col<=70;col++){
-         g.beginPath();g.arc(col*1.48+(row&1)*.74,row*1.25,.32,0,2*Math.PI);g.fill();
-       }
-       g.restore();
-       g.strokeStyle='#27292d';g.lineWidth=.38;g.stroke(band);
-       g.restore();
-     }
-     // A square end follows the transom. Leave a white margin along the
-     // rising keel, including the lower edge of the forward grey panel.
-     stripe('#33353b','M-72 -12 L-11 -12 Q-8 -1 -11 11 L-45 7 L-72 4Z');
-     stripe('#383a41','M11 -12 L40 -12 L31 13 L11 12 Q14 0 11 -12Z');
-     stripe('#696d73','M43 -12 L62 -12 L53 13.5 L34 13Z');
-     stripe('#999da3','M65 -12 L84 -12 L75 14 L56 13.5Z');
-     g.scale(-side*.57,1);g.rotate(-.045);
-     g.fillStyle='#202126';
-     g.fill(new Path2D('M-15 -4 L-9 -11 H-4.8 V11 H-9 V-6 L-12.6 -1.5Z'));
-     g.fill(new Path2D('M14 -5 H10 C10 -8 9 -8 6 -8 Q2 -8 2 -4 V-1 Q3.4 -3 8 -3 Q15 -3 15 3 V5 Q15 11 9 11 H4 Q-2 11 -2 5 V-5 Q-2 -11 5 -11 H8 Q14 -11 14 -5 Z M2 4 Q2 7.6 5 7.6 H8 Q11 7.6 11 5 V3 Q11 .4 8 .4 H5 Q2 .4 2 3Z'),'evenodd');
-     g.restore();
-   }
-   livery=new T.CanvasTexture(canvas);
-   livery.colorSpace=T.SRGBColorSpace;livery.flipY=false;livery.anisotropy=8;
- }
- // The GLB is double-sided. Casting the sunlit face onto itself
- // produces moving bands as the curved pontoon crosses shadow texels.
- material.shadowSide=T.BackSide;
- material.map=livery;
-}
-
 let bowNumberTemplate;
 function bowNumbers(T,hulls){
  if(!bowNumberTemplate){
@@ -870,7 +823,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
    hulls.traverse(showInLowWaterCapture);
    group.add(hulls);
    hulls.traverse(node=>{
-     if(node.material?.name==='Ivory fiberglass gelcoat')hullLivery(T,node.material);
+     if(node.material?.name==='Ivory fiberglass gelcoat')node.material.shadowSide=T.BackSide;
    });
    // Preserve filtered coverage at the edge of each glyph, even without MSAA.
    const identifiers=new T.MeshStandardMaterial({map:numberMap,roughness:.72,side:T.DoubleSide,

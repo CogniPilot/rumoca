@@ -33,7 +33,7 @@
           "runtime": "runtime/hobie-on-land/manifest.json",
           "model": "RumPakStd_Worlds_City_HobiePlacement",
           "spawn": {"origin": [0, -7, 0], "spacing": [0, -7]},
-          "notice": "No water at this spawn point. Sailing dynamics are inactive."
+          "notice": "Dry ground. The sails respond to wind and the hull rests on its ground contacts."
         }
       ]
     }

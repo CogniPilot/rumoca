@@ -17,7 +17,7 @@
   "cruiser-chart.mjs": "trace depth contours to the limits of the island survey",
   "fish-obstacles.mjs": "use the Modelica sand triangle diagonal on the island",
   "surface-collision-view.mjs": "draw the collision grid at the survey dimensions",
-  "board/boat.mjs": "the Hobie 16 rigging James picked (Dec 7): red jib sheets with a darker tracer, and rougher deck-hardware metal, fitted woven panels and batten sleeves, square-ended halftone hull markings and smooth mainsheet curves, with shared fabric and sail-number material data for both renderers",
+  "board/boat.mjs": "use the GLB's hull livery with the live Hobie sail panels, rigging and shared fabric material",
   "captains.mjs": "a captain name that is an internal name replaced by a neutral one",
   "fw/index.html": "named Rumoca Sim",
   "inboard-audio.mjs": "shares the loop crossfade with the Sea Ray bilge pump",

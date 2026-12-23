@@ -2,6 +2,8 @@
 
 [`Source/Hobie16.blend`](Source/Hobie16.blend) is the editable visual source. It has separate collections for the hulls and frame, sails, and rigging, with packed textures and metre units. The `HobieHulls` node identifies the two hulls and crossbeams that Ocean uses with its live Modelica sail surfaces.
 
+[`Source/hull-livery.svg`](Source/hull-livery.svg) defines the hull graphics for both UV islands. To edit them, rasterize the SVG at its declared size, replace the packed **Hobie 16 hull livery** image in Blender, and export again. The sailcloth material uses a cutout for the clear windows.
+
 [`Source/Hobie16.FCStd`](Source/Hobie16.FCStd) contains editable hull solids built from 55 cross-sections of the original mesh. Open **Dimensions** to change length, beam, depth, rocker, or hull spacing. Expand **Hull master** to edit an individual station in Sketcher. The starboard hull follows the same station edits. Toggle **Original mesh reference** to compare with the imported geometry.
 
 The crossbeams and mast are simplified CAD parts with editable dimensions. The sails and rigging are available as meshes in the reference group and in Blender. To apply a CAD edit to the simulator, update the Blender source and export the GLB.
@@ -25,4 +27,4 @@ blender --background "$hobie/Source/Hobie16.blend" \
   modelica/packs/RumPakStd/Entities/Hobie16/Resources/Visualization/hobie-rigged.glb
 ```
 
-[City's Modelica placement](../../../Worlds/City/HobiePlacement.mo) declares the GLB URI and publishes mesh ID 1 through the Render system. The runtime build resolves the declaration against the assembled Modelica library and packages the asset in its mesh table. [The grounded model](../Grounded.mo) supplies the separate collision footprint for road traffic.
+[City's Modelica placement](../../../Worlds/City/HobiePlacement.mo) declares the GLB URI and publishes mesh ID 1 through the Render system. [The grounded model](../Grounded.mo) publishes the sail pivot poses and a collision footprint that includes the deployed rudders. The main and jib in this placement rotate in response to local apparent wind. The GLB contains the sheet fairlead and sail attachment nodes. The renderer binds the rope meshes to those endpoints.

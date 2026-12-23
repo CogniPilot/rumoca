@@ -7,11 +7,11 @@ model World "A downtown junction with two-way streets and marked crossings"
     redeclare function surface = ground,
     final nObstacles=4,
     final obstacles=RumPakStd.Worlds.City.Layout.blocks);
-  parameter Real windENU[3](each unit="m/s")=zeros(3) "Uniform ambient wind";
-  function wind "The uniform ambient wind"
+  parameter Real windENU[3](each unit="m/s")={2.5,3.5,0} "Mean ambient wind";
+  function wind "Ambient wind with a slow gust"
     extends Rumoca.Simulation.Core.Fields.VectorField;
   algorithm
-    v := data[1:3];
+    v := (1+0.18*sin(1.7*t)+0.08*sin(3.9*t))*data[1:3];
   end wind;
   RumPakStd.Systems.TrafficLights signals "Traffic signals for the central junction";
   function ground "The road, and the sidewalks and blocks raised by the curb height"

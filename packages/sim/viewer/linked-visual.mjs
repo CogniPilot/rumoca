@@ -1,4 +1,4 @@
-import {Group} from './vendor/three.module.mjs';
+import {Group, Vector3} from './vendor/three.module.mjs';
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
 import {vehicleLamps} from './vehicle-lights.mjs';
 
@@ -32,4 +32,35 @@ export async function loadLinkedVisual({url, ...parts}) {
   const {scene} = await new GLTFLoader().loadAsync(url.href);
   if (parts.body === undefined) return () => ({body:scene.clone(true), links:[]});
   return linkedVisual(scene, parts);
+}
+
+function namedNode(root, name) {
+  const node = root.getObjectByName(name);
+  if (!node) throw Error('The GLB is missing node ' + name + '.');
+  return node;
+}
+
+// An authored cable mesh runs from y=0 to y=1 in its local frame. Its end
+// targets can live anywhere in the asset, including on Rendered links.
+function bindCables(body, cables) {
+  const bindings = cables.map(([mesh,start,end]) =>
+    [namedNode(body,mesh),namedNode(body,start),namedNode(body,end)]);
+  const tip = new Vector3(), direction = new Vector3(), up = new Vector3(0,1,0);
+  return () => {
+    for (const [mesh,start,end] of bindings) {
+      start.getWorldPosition(mesh.position);
+      end.getWorldPosition(tip);
+      mesh.parent.worldToLocal(mesh.position);
+      mesh.parent.worldToLocal(tip);
+      direction.copy(tip).sub(mesh.position);
+      const length = direction.length();
+      mesh.scale.y = length;
+      if (length > 1e-6) mesh.quaternion.setFromUnitVectors(up,direction.divideScalar(length));
+    }
+  };
+}
+
+export async function loadRenderedAsset(url, {links = [], cables = []} = {}) {
+  const {scene:body} = await new GLTFLoader().loadAsync(url.href);
+  return {body, poseLinks:links.map(name => namedNode(body,name)), update:bindCables(body,cables)};
 }

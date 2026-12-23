@@ -1,6 +1,6 @@
 import {assetAddress} from './asset-pack-catalog.mjs';
 import {loadFmuIndex, openFmuSession} from './fmu-session.mjs';
-import {loadLinkedVisual} from './linked-visual.mjs';
+import {loadLinkedVisual, loadRenderedAsset} from './linked-visual.mjs';
 import {renderedLayout, renderedScene, renderPrefix} from './rendered.mjs';
 import {entityMeshId} from './render-system.mjs';
 import {inspectParameters} from './runtime-inspector.mjs';
@@ -44,13 +44,11 @@ function startingPosition({origin, spacing}, occupied) {
   throw Error('The spawn area is occupied.');
 }
 
-function placementMeshes(meshes, address) {
+function placementMeshes(meshes, address, presentation) {
   const loaded = new Map();
   return id => {
     if (!loaded.has(id)) {
-      loaded.set(id,Promise.resolve()
-        .then(()=>loadLinkedVisual({url:assetAddress(meshes[id],address)}))
-        .then(create=>create().body));
+      loaded.set(id, Promise.resolve().then(() => loadRenderedAsset(assetAddress(meshes[id],address), presentation)));
     }
     return loaded.get(id);
   };
@@ -95,7 +93,7 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, pl
       && variable.causality === 'output' && variable.dimensions?.[0] === 7 && variable.dimensions.length === 1);
     const visual = metadata.visualization;
     const makeVisual = visual && await loadLinkedVisual({...visual, url: assetAddress(visual.glb, choice.metadata)});
-    const loadMesh = manifest.meshes && placementMeshes(manifest.meshes,choice.runtime);
+    const loadMesh = manifest.meshes && placementMeshes(manifest.meshes,choice.runtime,metadata.render);
     const position = startingPosition(choice.spawn, [...occupied(), ...models.map(({body}) => [body.position.x, -body.position.z])]);
     const names = metadata.spawn?.originParameters;
     if (names?.length !== position.length) throw Error('The pack model needs position and heading bindings.');

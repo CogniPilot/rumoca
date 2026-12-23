@@ -1,6 +1,20 @@
 {
   "name": "Hobie 16",
   "spawn": {"originParameters": ["startEast", "startNorth", "heading"]},
+  "render": {
+    "links": ["WindMain", "WindJib"],
+    "cables": [
+      ["Mainsheet1", "Mainsheet1Deck", "Mainsheet1Sail"],
+      ["Mainsheet2", "Mainsheet2Deck", "Mainsheet2Sail"],
+      ["Mainsheet3", "Mainsheet3Deck", "Mainsheet3Sail"],
+      ["Mainsheet4", "Mainsheet4Deck", "Mainsheet4Sail"],
+      ["Mainsheet5", "Mainsheet5Deck", "Mainsheet5Sail"],
+      ["PortJibSheet1", "PortJibSheet1Deck", "PortJibSheet1Sail"],
+      ["PortJibSheet2", "PortJibSheet2Deck", "PortJibSheet2Sail"],
+      ["StarboardJibSheet1", "StarboardJibSheet1Deck", "StarboardJibSheet1Sail"],
+      ["StarboardJibSheet2", "StarboardJibSheet2Deck", "StarboardJibSheet2Sail"]
+    ]
+  },
   "cameras": [
     {
       "id": "rig",
@@ -36,6 +50,18 @@
       "up": [0, 0, 1],
       "offset": [0, 0, 0.2],
       "orbit": {"angle": -1.570796, "tilt": 0.1, "distance": 8, "minDistance": 3, "maxDistance": 60},
+      "fovDegrees": 55
+    },
+    {
+      "id": "livery",
+      "label": "Hull decals and sheets",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [-0.8, 0, 0.4],
+      "orbit": {"angle": 1.78, "tilt": 0.245, "distance": 6.1, "minDistance": 2.5, "maxDistance": 50},
       "fovDegrees": 55
     },
     {
