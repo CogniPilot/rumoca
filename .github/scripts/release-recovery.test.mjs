@@ -53,9 +53,10 @@ test('all own-source checkouts bind and verify the content SHA; external corpus 
     else if (step.includes('path: .release-workflow')) { assert.match(step, /ref: \$\{\{ env.CI_WORKFLOW_SHA \}\}/); helpers++; }
     else { assert.match(step, /ref: \$\{\{ env.CI_SOURCE_SHA \}\}/); own++; }
   }
-  // 29 own-source checkouts: the 24 before, plus the Modelica library checks, the Buildings gate, the
-  // asset site's deployment, the post-deploy /sim smoke and the MSL tested-main lookup.
-  assert.equal(own, 29); assert.equal(helpers, 2); assert.equal(external, 1);
+  // 33 own-source checkouts: the 24 before, plus the Modelica library checks, the Buildings gate, the
+  // asset site's deployment, the post-deploy /sim smoke, the MSL tested-main lookup, and the four
+  // parts Build WASM runs in parallel (npm packages, guide examples, library and /sim, library timing).
+  assert.equal(own, 33); assert.equal(helpers, 2); assert.equal(external, 1);
   assert.equal((workflow.match(/name: Verify source checkout identity/g) || []).length, own);
   assert.equal((workflow.match(/test "\$\(git rev-parse HEAD\)" = "\$CI_SOURCE_SHA"/g) || []).length, own);
 });
