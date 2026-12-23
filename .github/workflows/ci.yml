@@ -3694,7 +3694,19 @@ jobs:
       - name: Run playground CI gate
         env:
           PLAYGROUND_PART: ${{ matrix.part }}
-        run: cargo xtask playground test --part "$PLAYGROUND_PART"
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # The v0.10.3 recovery source's gate has no parts: one leg runs
+            # all of it, as the single job did.
+            if [[ "$PLAYGROUND_PART" == guide-tests ]]; then
+              cargo xtask playground test
+            else
+              echo "The guide-tests leg runs the whole v0.10.3 playground gate."
+            fi
+          else
+            cargo xtask playground test --part "$PLAYGROUND_PART"
+          fi
 
   # ============================================================================
   # Cross-platform Rust binary builds
