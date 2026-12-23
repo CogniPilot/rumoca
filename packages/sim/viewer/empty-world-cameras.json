@@ -1,0 +1,38 @@
+[
+  {
+      "id": "overview",
+      "label": "Grid overview",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0],
+      "orbit": {"angle": -2.210796, "tilt": 0.523599, "distance": 33, "minDistance": 2, "maxDistance": 180},
+      "fovDegrees": 48
+    },
+    {
+      "id": "overhead",
+      "label": "Overhead",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0],
+      "orbit": {"angle": 1.570796, "tilt": 1.39, "distance": 25, "minDistance": 3, "maxDistance": 180},
+      "fovDegrees": 48
+    },
+    {
+      "id": "ground",
+      "label": "Ground level",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0.15],
+      "orbit": {"angle": -2.210796, "tilt": 0.085, "distance": 19, "minDistance": 3, "maxDistance": 180},
+      "fovDegrees": 48
+    }
+  ]

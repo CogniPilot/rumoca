@@ -4,7 +4,7 @@ function element(name, text, className) {
   return Object.assign(document.createElement(name), {textContent: text, className});
 }
 
-export function mountModelExplorer(parent, entities, {open = false, add} = {}) {
+export function mountModelExplorer(parent, entities, {open = false, add, initial = 0, camera} = {}) {
   const panel = element('details', '', 'model-explorer');
   panel.open = open && !matchMedia('(max-width: 700px)').matches;
   const summary = element('summary', 'Model Explorer', '');
@@ -14,7 +14,13 @@ export function mountModelExplorer(parent, entities, {open = false, add} = {}) {
   const status = element('output', '', 'explorer-status');
   status.setAttribute('role', 'status');
   panel.append(summary, tree, properties, status);
-  parent.append(panel);
+  if (camera) {
+    const panels = element('section', '', 'scene-panels');
+    panels.setAttribute('aria-label', 'Scene tools');
+    panel.name = camera.panel.name = 'scene-tools';
+    panels.append(panel, camera.panel);
+    parent.append(panels);
+  } else parent.append(panel);
 
   function readField(field) {
     try {
@@ -59,6 +65,7 @@ export function mountModelExplorer(parent, entities, {open = false, add} = {}) {
       button.setAttribute('aria-current', String(position === index));
     }
     if (focus) entity.focus?.();
+    camera?.select(entity.label, entity.camera);
     status.textContent = '';
     properties.replaceChildren(element('h2', entity.label, ''));
     appendRows(properties, entity.properties ?? []);
@@ -79,10 +86,11 @@ export function mountModelExplorer(parent, entities, {open = false, add} = {}) {
     tree.append(button);
   }
   entities.forEach(addRow);
-  if (entities.length) select(0, false);
+  if (entities.length) select(initial, false);
   if (add) mountEntityPicker(panel, add, entity => {
     const index = entities.push(entity) - 1;
     addRow(entity, index);
     select(index, true);
   });
+  return {select: index => select(index, true)};
 }

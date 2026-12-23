@@ -1,10 +1,9 @@
 import * as T from './vendor/three.module.mjs';
 import {mountModelExplorer} from './model-explorer.mjs';
-import {trainingCameraDrag} from './training-camera.mjs';
+import {emptyWorldCameraViews, mountSceneCamera} from './scene-camera.mjs';
 
-const home = {distance: 33, inclination: Math.PI / 3, azimuth: -.64};
-
-export function openEmptyWorld(canvas, reset) {
+export async function openEmptyWorld(canvas, reset) {
+  const views = await emptyWorldCameraViews();
   const renderer = new T.WebGLRenderer({canvas, antialias: true});
   const scene = new T.Scene();
   scene.background = new T.Color(0x667d84);
@@ -25,14 +24,13 @@ export function openEmptyWorld(canvas, reset) {
   sizeGrid(spacing);
 
   const camera = new T.PerspectiveCamera(48, 1, .05, 700);
-  const target = new T.Vector3(), offset = new T.Vector3(), right = new T.Vector3(), forward = new T.Vector3();
   const lifetime = new AbortController();
   const {signal} = lifetime;
-  let {distance, inclination, azimuth} = home;
-  let frame, actors, focused, last, elapsed = 0, time = 0, reverse = false;
+  let frame, actors, last, elapsed = 0, time = 0, reverse = false;
   const keys = new Set(), driverKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight']);
   const commands = new Float64Array(5);
   let lightMode = () => 'auto';
+  const cameraPane = mountSceneCamera(canvas, camera, {world: {label: 'Empty World', views}, signal, redraw});
 
   function stepActors(now) {
     if (!actors?.count) return;
@@ -42,14 +40,12 @@ export function openEmptyWorld(canvas, reset) {
       Number(keys.has('KeyW')), Number(keys.has('KeyS')), Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
       Number(keys.has('ShiftLeft') || keys.has('ShiftRight')), Number(reverse),
     ]);
-    const previous = focused?.position.clone();
     while (elapsed >= .02) {
       actors.step(.02, commands);
       time += .02;
       elapsed -= .02;
     }
     actors.update(lightMode(), false);
-    if (previous) target.add(focused.position).sub(previous);
     redraw();
   }
 
@@ -65,9 +61,7 @@ export function openEmptyWorld(canvas, reset) {
     }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    offset.setFromSphericalCoords(distance, inclination, azimuth);
-    camera.position.copy(target).add(offset);
-    camera.lookAt(target);
+    cameraPane.draw();
     renderer.render(scene, camera);
     canvas.dataset.ready = 'true';
   }
@@ -76,45 +70,9 @@ export function openEmptyWorld(canvas, reset) {
     frame ??= requestAnimationFrame(draw);
   }
 
-  function orbit(dx, dy) {
-    azimuth -= dx * .008;
-    inclination = T.MathUtils.clamp(inclination - dy * .008, .08, Math.PI / 2 - .035);
-    redraw();
-  }
-
-  function pan(dx, dy) {
-    const scale = 2 * distance * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) / canvas.clientHeight;
-    right.set(Math.cos(azimuth), 0, -Math.sin(azimuth));
-    forward.set(Math.sin(azimuth), 0, Math.cos(azimuth));
-    target.addScaledVector(right, -dx * scale).addScaledVector(forward, -dy * scale);
-    target.clampScalar(-210, 210);
-    redraw();
-  }
-
-  trainingCameraDrag(canvas, signal, {orbit, pan});
-  canvas.addEventListener('wheel', event => {
-    event.preventDefault();
-    const pixels = event.deltaY * ([1, 16, canvas.clientHeight][event.deltaMode] ?? 1);
-    distance = T.MathUtils.clamp(distance * Math.exp(pixels * .001), 2, 180);
-    redraw();
-  }, {passive: false, signal});
-  canvas.addEventListener('keydown', event => {
-    const dx = Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft');
-    const dy = Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp');
-    if (!dx && !dy) return;
-    event.preventDefault();
-    (event.shiftKey ? pan : orbit)(dx * 20, dy * 20);
-  }, {signal});
-  function resetCamera() {
-    ({distance, inclination, azimuth} = home);
-    focused = undefined;
-    actors?.deselect();
-    target.set(0, 0, 0);
-    redraw();
-  }
-  reset.addEventListener("click", resetCamera, {signal});
+  reset.addEventListener('click', cameraPane.reset, {signal});
   addEventListener('keydown', event => {
-    if (!focused || !driverKeys.has(event.code) ||
+    if (!actors?.controlled || !driverKeys.has(event.code) ||
         event.target.closest?.('dialog, input, select, textarea, [contenteditable]')) return;
     if (event.code === 'KeyR' && !event.repeat) reverse = !reverse;
     keys.add(event.code);
@@ -134,12 +92,7 @@ export function openEmptyWorld(canvas, reset) {
         ]);
         actors = spawnedModels(scene, {
           clock: () => time, occupied: () => [], signal, redraw,
-          focus(body) {
-            focused = body;
-            reverse = false;
-            target.copy(body.position).add(new T.Vector3(0, .9, 0));
-            distance = 11;
-          },
+          focus() { reverse = false; },
         });
         scene.add(new T.HemisphereLight(0xf0f4ff, 0x747160, 2.1));
         lightMode = mountLightsMenu(document.querySelector('.camera'));
@@ -149,13 +102,16 @@ export function openEmptyWorld(canvas, reset) {
     },
   };
 
+  function focusWorld() {
+    actors?.deselect();
+  }
   mountModelExplorer(document.querySelector("main"), [
-    {label: "Empty World", focus: resetCamera, properties: [{label: "Entities", read: () => actors?.count ?? 0}]},
-    {label: "Ground grid", depth: 1, focus: resetCamera, properties: [
+    {label: "Empty World", focus: focusWorld, properties: [{label: "Entities", read: () => actors?.count ?? 0}]},
+    {label: "Ground grid", depth: 1, focus: () => { focusWorld(); cameraPane.resetWorld(); }, properties: [
       {label: "Grid spacing (m)", read: () => spacing, range: {min: 1, max: 8, step: 1},
         write: value => { sizeGrid(value); redraw(); }},
     ]},
-  ], {open: true, add});
+  ], {open: true, add, camera: cameraPane});
 
   const observer = new ResizeObserver(redraw);
   observer.observe(canvas);

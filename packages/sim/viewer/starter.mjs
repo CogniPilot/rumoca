@@ -13,7 +13,7 @@ if (!document.body.hasAttribute('data-core-only') && directOcean.some(key => add
   document.getElementById('worldPicker').href = ocean.href;
   try {
     const {openEmptyWorld} = await import('./empty-world.mjs');
-    openEmptyWorld(document.getElementById('view'), document.getElementById('resetView'));
+    await openEmptyWorld(document.getElementById('view'), document.getElementById('resetView'));
   } catch (error) {
     const status = document.getElementById('viewStatus');
     status.textContent = 'The Empty World needs WebGL 2. ' + error.message;

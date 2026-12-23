@@ -132,7 +132,8 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, pl
       models.push(model);
       return {
         label: choice.name + ' ' + id, depth: 1,
-        focus() { selected = model; focus(body); redraw(); },
+        camera: {body, views: metadata.cameras},
+        focus() { selected = model; focus?.(body); redraw(); },
         properties: choice.notice
           ? [{label:'Placement',read: () => choice.notice}, ...fields.properties]
           : fields.properties,

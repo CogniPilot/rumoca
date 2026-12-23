@@ -50,5 +50,5 @@ body[data-core-only] #worldPicker { display: none; }
   .toolbar { left: .65rem; right: .65rem; top: .65rem; }
   .camera { left: .65rem; bottom: .65rem; }
   .camera p { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
-  main:has(.model-explorer[open]) .camera { visibility: hidden; }
+  main:has(.scene-panels details[open]) .camera { visibility: hidden; }
 }

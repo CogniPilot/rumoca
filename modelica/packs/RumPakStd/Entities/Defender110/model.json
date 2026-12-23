@@ -34,6 +34,55 @@
       "step": 0.05
     }
   ],
+  "cameras": [
+    {
+      "id": "chase",
+      "label": "Chase",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 1.4],
+      "orbit": {"angle": 3.141593, "tilt": 0.3016, "distance": 9.426, "minDistance": 3, "maxDistance": 105},
+      "fovDegrees": 55
+    },
+    {
+      "id": "front",
+      "label": "Front quarter",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0.3, 0, 1],
+      "orbit": {"angle": 0.75, "tilt": 0.22, "distance": 8, "minDistance": 2.5, "maxDistance": 60},
+      "fovDegrees": 55
+    },
+    {
+      "id": "driver",
+      "label": "Driver",
+      "mode": "firstPerson",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0.68, 0.48, 1.66],
+      "fovDegrees": 69
+    },
+    {
+      "id": "overhead",
+      "label": "Overhead",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0.65],
+      "orbit": {"angle": 3.141593, "tilt": 1.37, "distance": 13, "minDistance": 5, "maxDistance": 80},
+      "fovDegrees": 55
+    }
+  ],
   "tags": [
     "Ground vehicle"
   ]

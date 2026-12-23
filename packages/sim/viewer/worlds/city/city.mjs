@@ -6,6 +6,7 @@ import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
 import {modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
 import {mountModelExplorer} from '../../model-explorer.mjs';
+import {emptyWorldCameraViews, mountSceneCamera} from '../../scene-camera.mjs';
 import {inspectParameters} from '../../runtime-inspector.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';
@@ -71,7 +72,7 @@ async function loadScene(scene) {
   const city = manifest.scene ? (await new GLTFLoader().loadAsync(modelAssetUrl(model, manifest.scene).href)).scene : new T.Group();
   scene.add(city);
   setStreetlights(city, manifest.streetlights === true);
-  return {city, signals, updateTraffic: bindTrafficLights(city, signals), name: metadata.name};
+  return {city, signals, updateTraffic: bindTrafficLights(city, signals), metadata};
 }
 
 function addGround(scene, {size,color,grid}) {
@@ -224,7 +225,7 @@ async function run() {
   }
 
   const visual = metadata.visualization;
-  const [{session, index}, {signals, updateTraffic, name: worldName}, createVisual] = await Promise.all([
+  const [{session, index}, {signals, updateTraffic, metadata: worldMetadata}, createVisual] = await Promise.all([
     openRuntime(world),
     loadScene(scene),
     visual && loadLinkedVisual({...visual, url: modelAssetUrl(modelId, visual.glb)}),
@@ -253,7 +254,7 @@ async function run() {
   const held = new Set();
   let reverse = false;
   addEventListener('keydown', event => {
-    if (event.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    if (event.defaultPrevented || event.target.closest?.('dialog, input, select, textarea, [contenteditable]')) return;
     if (event.code === 'KeyR' && !event.repeat) reverse = !reverse;
     held.add(event.code);
     if (/^(Arrow|Space)/.test(event.code)) event.preventDefault();
@@ -267,40 +268,25 @@ async function run() {
     pressed('KeyD', 'ArrowRight') - pressed('KeyA', 'ArrowLeft'),
     pressed('ShiftLeft', 'ShiftRight'), reverse ? 1 : 0);
 
-  const eye = new T.Vector3(), look = new T.Vector3(), forward = new T.Vector3();
   let peerShown;
-  let cameraBody = drawn.body(followed);
-  let chaseDistance = 9, targetHeight = 1.4, chaseSide = 0;
-  function focusBody(body) {
-    cameraBody = body;
-    const bounds = new T.Box3().setFromObject(body);
-    const height = bounds.max.y - bounds.min.y;
-    chaseDistance = Math.max(9,height*1.4);
-    targetHeight = Math.max(1.4,(bounds.min.y + bounds.max.y)/2 - body.position.y);
-    chaseSide = height > 4 ? 6 : 0;
-  }
   const lightMode = mountLightsMenu($('vehicleControls'));
   const placedObstacles = bindPlacedObstacles(session,index);
   const spawned = spawnedModels(scene, {
     clock: session.time, occupied: () => [[values[layout.offsets.pose], values[layout.offsets.pose + 1]]],
-    focus: focusBody, redraw: draw, signal: hud.signal,
+    redraw: draw, signal: hud.signal,
     placementCapacity: placedObstacles?.capacity,
   });
+  const cameraPane = mountSceneCamera($('view'), camera, {
+    world: {label: worldMetadata.name, views: world === 'empty' ? await emptyWorldCameraViews() : worldMetadata.cameras},
+    redraw: draw, signal: hud.signal,
+  });
   const number = value => Number.isInteger(value) ? String(value) : value.toFixed(3);
-  function draw(elapsed = Infinity) {
+  function draw() {
     drawn.update(values);
     drawn.lights(followed, lampState(lightMode(), false, values[scalarAt.braking], values[scalarAt.gear]));
     spawned.update(lightMode(), false);
     updateTraffic(output => values[scalarAt[output]]);
-    // A chase camera behind the followed entity, eased over about a third of a second whatever the frame rate.
-    const body = cameraBody;
-    forward.set(1, 0, 0).applyQuaternion(body.quaternion).setY(0).normalize();
-    eye.copy(body.position).addScaledVector(forward, -chaseDistance);
-    eye.x += forward.z * chaseSide;
-    eye.z -= forward.x * chaseSide;
-    eye.y = body.position.y + targetHeight + 2.8;
-    camera.position.lerp(eye, 1 - Math.exp(-elapsed * 3));
-    camera.lookAt(look.copy(body.position).setY(body.position.y + targetHeight));
+    cameraPane.draw();
     if (room) {
       const now = performance.now(), seen = new Set();
       for (const [id, left, right, fraction] of room.poses(now)) {
@@ -331,14 +317,8 @@ async function run() {
     $('hudCompactReadout').textContent = shown.slice(0, 2).map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
   }
 
-  function focusLocal(slot) {
-    spawned.deselect();
-    focusBody(drawn.body(slot));
-    draw();
-  }
-
   mountModelExplorer(document.body, [
-    {label: worldName, focus: () => focusLocal(followed),
+    {label: worldMetadata.name, focus: spawned.deselect,
       properties: [{label:'Entities', read: () => layout.count + spawned.count}],
       fixed: inspectParameters(session, index, 'world').fixed},
     ...layout.entities.map((_, slot) => {
@@ -346,12 +326,13 @@ async function run() {
       const fields = slot === followed ? inspectParameters(session, index, 'system', metadata.liveParameters) : {};
       return {
         label: slot === followed ? name : 'Entity ' + id, depth: 1,
-        focus: () => focusLocal(slot),
+        focus: spawned.deselect,
+        camera: {body: drawn.body(slot), views: slot === followed ? metadata.cameras : undefined},
         properties: [{label:'Entity ID', read: () => id}, ...(fields.properties ?? [])],
         fixed: fields.fixed,
       };
     }),
-  ], {add: {
+  ], {initial: followed + 1, camera: cameraPane, add: {
     list: () => spawnChoices(world, new URL('../../spawn-pack.json', import.meta.url)),
     spawn: spawned.spawn,
   }});
@@ -390,7 +371,7 @@ async function run() {
     }
     values = session.read_bound(read);
     room?.send(frameOf(layout, values, frame), now);
-    draw(elapsed);
+    draw();
     requestAnimationFrame(tick);
   }
   draw();

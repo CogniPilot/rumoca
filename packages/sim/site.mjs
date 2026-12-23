@@ -76,6 +76,7 @@ function replaceOnce(text, from, to, what) {
 }
 
 export const starterFiles = Object.freeze(['starter.css', 'starter.mjs', 'empty-world.mjs',
+  'empty-world-cameras.json', 'scene-camera.mjs', 'camera-system.mjs', 'presentation-system.mjs',
   'training-camera.mjs', 'entity-picker.mjs', 'model-explorer.mjs', 'model-explorer.css', 'favicon.svg', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
 
 export async function starterPage({coreOnly = false} = {}) {
