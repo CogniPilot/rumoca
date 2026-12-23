@@ -99,20 +99,16 @@ pub(crate) const COVERAGE_TEST_FEATURES: &[&str] = &[
 /// are folded into this one nextest build: their features are test-only
 /// markers, so the test profile compiles once instead of once per feature set.
 pub(crate) fn run_workspace_tests(root: &Path) -> Result<()> {
-    run_workspace_nextest(root, None)?;
+    crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
+    let args = workspace_nextest_args(cfg!(target_os = "linux"), None);
+    run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
     run_workspace_doctests(root)
 }
 
-/// The unit and integration tests of the one workspace test build under
-/// `cargo nextest`, all of them or one `count:M/N` partition: the same crates,
-/// features and MSL-sweep filter either way, so a partitioned run tests
-/// exactly a part of what the whole run tests.
-fn run_workspace_nextest(root: &Path, partition: Option<&str>) -> Result<()> {
-    crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
-    let args = workspace_nextest_args(cfg!(target_os = "linux"), partition);
-    run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
+/// The `cargo nextest` arguments of the one workspace test build's unit and
+/// integration tests, all of them or one `count:M/N` partition: the same
+/// crates, features and MSL-sweep filter either way, so a partitioned run
+/// tests exactly a part of what the whole run tests.
 fn workspace_nextest_args(linux: bool, partition: Option<&str>) -> Vec<String> {
     let mut args = vec!["nextest".to_string(), "run".to_string()];
     args.extend(workspace_test_selection(linux));
@@ -207,7 +203,9 @@ impl WorkspaceArgs {
         if self.doc {
             run_workspace_doctests(root)
         } else if let Some(partition) = self.nextest_partition.as_deref() {
-            run_workspace_nextest(root, Some(partition))
+            crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
+            let args = workspace_nextest_args(cfg!(target_os = "linux"), Some(partition));
+            run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())
         } else {
             run_workspace_tests(root)
         }
