@@ -889,6 +889,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      # How many of this job's Rust compilations sccache served from its cache.
+      - name: Report sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        shell: bash
+        run: sccache --show-stats
+
   template-runtime-tests:
     if: github.event.action != 'closed'
     name: Template Runtime (${{ matrix.backend }})
