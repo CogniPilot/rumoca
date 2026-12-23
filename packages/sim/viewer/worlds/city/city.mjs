@@ -7,6 +7,7 @@ import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
 import {mountDistricts} from './districts.mjs';
+import {mountDaylight} from './daylight.mjs';
 import {mountDriveRecording} from '../../drive-recording.mjs';
 import {mountDistrictMap} from './district-map.mjs';
 import {modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
@@ -63,7 +64,7 @@ function fail(error) {
   throw error;
 }
 
-async function loadScene(scene) {
+async function loadScene(scene, daylight) {
   const [, kind, name, modelName] = worlds[world].model.split('.');
   const model = [kind, name, modelName].join('.');
   const [reply, metadata] = await Promise.all([
@@ -72,6 +73,7 @@ async function loadScene(scene) {
   ]);
   if (!reply.ok) throw new Error('The library has no scene manifest for ' + model + '.');
   const manifest = await reply.json();
+  daylight.configure(manifest.lighting);
   if (manifest.ground) addGround(scene, manifest.ground);
   if (manifest.fog) scene.fog = new T.Fog(scene.background, manifest.fog.near, manifest.fog.far);
   const signals = manifest.signalOutputs ?? [];
@@ -220,16 +222,12 @@ async function run() {
 
   const renderer = createRenderer($('view'), address, $('vehicleControls'), hud.signal);
   const scene = new T.Scene();
-  scene.background = new T.Color(0x9fc4e8);
-  scene.add(new T.HemisphereLight(0xdfeaff, 0x4a4a42, 1.6));
-  const sun = new T.DirectionalLight(0xfff2dc, 2.4);
-  sun.position.set(40, 80, 30);
-  scene.add(sun);
+  const daylight = mountDaylight(scene, renderer.captureRenderer);
   const camera = new T.PerspectiveCamera(55, 1, 0.3, 600);
 
   if (requested === 'agibot') {
     if (document.body.dataset.agibotWalking !== 'true') throw Error('This viewer has no AgiBot walking runtime.');
-    const [{city}, {walkCity}] = await Promise.all([loadScene(scene), import('./agibot.mjs')]);
+    const [{city}, {walkCity}] = await Promise.all([loadScene(scene, daylight), import('./agibot.mjs')]);
     await walkCity({
       scene, city, renderer, camera, canvas: $('view'), menu: $('cameraDepth'), status: $('readout'),
       paused: () => hud.paused, musicRadio: hud.musicRadio,
@@ -241,7 +239,7 @@ async function run() {
   }
 
   const visual = metadata.visualization;
-  const landscape = loadScene(scene);
+  const landscape = loadScene(scene, daylight);
   const runtime = landscape.then(({map}) => {
     if (!map?.spawns?.length) return openRuntime(world);
     const point = map.spawns.find(spawn => spawn.id === address.searchParams.get('spawn')) ?? map.spawns[0];
@@ -264,7 +262,7 @@ async function run() {
   const scalarAt = Object.fromEntries(scalars.map((name, offset) => [name, layout.names.length + offset]));
   let values = session.read_bound(read);
   const visuals = [createVisual];
-  const drawn = renderedScene(scene, layout, {visuals});
+  const drawn = renderedScene(scene, layout, {visuals, shadows: renderer.captureRenderer.shadowMap.enabled});
   const audio = mountAudioEffects(hud.signal, hud.musicRadio);
   const audioChannels = metadata.audio ?? [];
   const eventChannels = new Set(audioChannels.filter(source => source.mode === 'once').map(source => source.output));
@@ -275,7 +273,8 @@ async function run() {
     camera.far = map.viewDistance;
     camera.updateProjectionMatrix();
   }
-  const districts = map && mountDistricts(scene, map, file => modelAssetUrl(model, file), hud.signal);
+  const districts = map && mountDistricts(scene, map, file => modelAssetUrl(model, file), hud.signal,
+    daylight.invalidate);
   const navigation = map && mountDistrictMap(map, map.spawns);
   const recording = map && metadata.recordingCamera && mountDriveRecording(renderer.captureRenderer ?? renderer,
     scene, drawn.body(followed), metadata.recordingCamera, {world, coordinates: map.coordinates, origin: map.origin}, hud.signal);
@@ -330,6 +329,7 @@ async function run() {
     const mirroredBody = cameraPane.draw();
     const {r, q} = entityPose(layout, values, followed);
     const yaw = yawOf(q);
+    daylight.follow(r[0], r[2], -r[1], yaw);
     if (districts) {
       const speed = values[scalarAt.speed] ?? 0;
       const lead = Math.max(-200, Math.min(200, 4 * speed));

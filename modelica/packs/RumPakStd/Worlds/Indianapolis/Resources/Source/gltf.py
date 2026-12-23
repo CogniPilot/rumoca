@@ -13,6 +13,10 @@ from PIL import Image, ImageDraw
 class Scene:
     def __init__(self):
         self.triangles = defaultdict(list)
+        self.instances = defaultdict(list)
+
+    def add_instance(self, model, position, rotation, scale):
+        self.instances[model].append((position, rotation, scale))
 
     def triangle(self, material, vertex, uv=None):
         normal = np.cross(np.subtract(vertex[1], vertex[0]), np.subtract(vertex[2], vertex[0]))
@@ -35,42 +39,12 @@ class Scene:
         self.quad(material, top)
 
 
-def wall_texture(base, business):
-    image = Image.new("RGB", (128,128), base)
-    draw = ImageDraw.Draw(image)
-    mortar = tuple(round(v*.79) for v in base)
-    for y in range(0,128,8):
-        draw.line((0,y,128,y), fill=mortar)
-        for x in range(-16 if y%16 else 0,128,32):
-            draw.line((x,y,x,y+8), fill=mortar)
-    for x in (11, 73):
-        draw.rectangle((x,19,x+44,111), fill=(171,164,152))
-        draw.rectangle((x+4,23,x+40,106), fill=(44,64,78) if business else (42,56,60))
-        draw.rectangle((x+6,26,x+14,83), fill=(67,88,102))
-        draw.line((x+22,23,x+22,106), fill=(160,158,145), width=2)
-        draw.line((x+4,59,x+40,59), fill=(148,152,145), width=2)
-    return image
-
-
 def label_texture(label):
     image = Image.new("RGB", (280,52), (19,64,78))
     draw = ImageDraw.Draw(image)
     draw.rectangle((1,1,278,50), outline=(161,195,194), width=2)
     draw.text((140,25), label, fill="white", anchor="mm", font_size=26)
     return image
-
-
-def asphalt_texture():
-    random = np.random.default_rng(5164)
-    gray = 69 + random.normal(0, 4.7, (128,128))
-    return Image.fromarray(np.stack([gray*.94,gray*.97,gray], axis=-1).clip(0,255).astype(np.uint8))
-
-
-def grass_texture():
-    random = np.random.default_rng(577)
-    base = np.array([112., 130., 105.])
-    grain = random.normal(0, 4, (128, 128, 1))
-    return Image.fromarray((base + grain).clip(0, 255).astype(np.uint8))
 
 
 @cache
@@ -83,15 +57,9 @@ def directory():
         "Canopy": (42,101,106), "Fuel": (215,215,202), "Trim": (234,222,199),
         "House brick": (158,107,91), "House siding": (174,178,158), "Loft": (153,116,100),
         "Glass tower": (111,134,147), "Office": (167,160,140), "Warehouse": (153,146,129),
-        "Tree bark": (89,72,54), "Leaves": (94,125,67), "Leaves in shade": (71,99,61),
+        "Tree bark": (89,72,54), "Leaves": (94,125,67), "Retail": (135,116,96),
     }
-    textured = {}
-    for name in ("House brick","House siding","Loft","Glass tower","Office"):
-        textured[name] = wall_texture(colors[name], name in ("Glass tower","Office"))
-    textured["Grass"] = grass_texture()
-    textured["Asphalt"] = asphalt_texture()
-    textured["Fountain Fuel"] = label_texture("FOUNTAIN FUEL")
-    return colors, textured
+    return colors, {"Fountain Fuel": label_texture("FOUNTAIN FUEL")}
 
 
 def linear(value):
@@ -99,13 +67,13 @@ def linear(value):
     return fraction/12.92 if fraction <= .04045 else ((fraction+.055)/1.055)**2.4
 
 
-def write(scene, output, detail, tile_textures=None):
+def write(scene, output, detail, shared_materials, prototypes, tile_textures=None):
     pack = dict(asset={"version":"2.0"}, scene=0, scenes=[{"nodes":[0]}], nodes=[{"mesh":0}],
                 meshes=[{"primitives":[]}], materials=[], textures=[], images=[], bufferViews=[], accessors=[])
     content = bytearray()
     colors, textures = directory()
-    tile_textures = tile_textures or {}
-    textures = {**textures, **tile_textures}
+    embedded = {**textures, **(tile_textures or {})}
+    ground = {"Grass", "Ground", "Bates aerial", "Paint", "Centerline", "Water", "Asphalt", "Walks"}
 
     def view(data):
         padding = -len(content) % 4
@@ -129,23 +97,63 @@ def write(scene, output, detail, tile_textures=None):
                                   "componentType":component,"count":len(indices),"type":"SCALAR"})
         return len(pack["accessors"])-1
 
-    for name, rows in scene.triangles.items():
+    def texture(image):
+        pack["images"].append(image)
+        pack["textures"].append({"source": len(pack["images"]) - 1})
+        return {"index": len(pack["textures"]) - 1}
+
+    material_ids = {}
+
+    def material_id(name):
+        if name in material_ids:
+            return material_ids[name]
         rgb = colors.get(name, (255,255,255))
-        pbr = {"baseColorFactor":[*map(linear,rgb),1],"roughnessFactor":.89,"metallicFactor":0}
-        if name in textures and (detail or name == "Fountain Fuel" or name in tile_textures):
+        pbr = {"baseColorFactor": [*map(linear,rgb),1], "roughnessFactor": .89, "metallicFactor": 0}
+        material = {"name": name, "pbrMetallicRoughness": pbr, "doubleSided": True,
+                    "extras": {"castsShadow": detail and name not in ground, "receivesShadow": True}}
+        if name in embedded:
             image = io.BytesIO()
-            textures[name].save(image, format="PNG")
-            pack["images"].append({"bufferView":view(image.getvalue()),"mimeType":"image/png"})
-            pack["textures"].append({"source":len(pack["images"])-1})
-            pbr.update(baseColorFactor=[1,1,1,1],baseColorTexture={"index":len(pack["textures"])-1})
-        pack["materials"].append({"name":name,"pbrMetallicRoughness":pbr,"doubleSided":True})
+            embedded[name].save(image, format="PNG")
+            pbr.update(baseColorFactor=[1,1,1,1],
+                       baseColorTexture=texture({"bufferView": view(image.getvalue()), "mimeType": "image/png"}))
+        elif detail and name in shared_materials:
+            maps = shared_materials[name]
+            pbr.update(baseColorFactor=[1,1,1,1], baseColorTexture=texture({"uri": maps["color"]}))
+            if "normal" in maps:
+                material["normalTexture"] = {**texture({"uri": maps["normal"]}), "scale": maps["normalScale"]}
+            if "arm" in maps:
+                arm = texture({"uri": maps["arm"]})
+                pbr["roughnessFactor"] = 1
+                pbr["metallicRoughnessTexture"] = arm
+                material["occlusionTexture"] = {**arm, "strength": .65}
+            if "alphaCutoff" in maps:
+                material.update(alphaMode="MASK", alphaCutoff=maps["alphaCutoff"])
+        material_ids[name] = len(pack["materials"])
+        pack["materials"].append(material)
+        return material_ids[name]
+
+    def primitive(name, rows):
         pos,norm,uv = zip(*rows)
         packed = np.column_stack((pos,norm,uv)).astype("<f4")
         unique, indices = np.unique(packed,axis=0,return_inverse=True)
-        pack["meshes"][0]["primitives"].append({
-            "material":len(pack["materials"])-1,"indices":index_buffer(indices,len(unique)),"attributes":{
-                "POSITION":accessor(unique[:,:3],True),"NORMAL":accessor(unique[:,3:6]),
-                "TEXCOORD_0":accessor(unique[:,6:])}})
+        return {
+            "material": material_id(name), "indices": index_buffer(indices, len(unique)), "attributes": {
+                "POSITION": accessor(unique[:, :3], True), "NORMAL": accessor(unique[:, 3:6]),
+                "TEXCOORD_0": accessor(unique[:, 6:])}}
+
+    pack["meshes"][0]["primitives"] = [primitive(name, rows) for name, rows in scene.triangles.items()]
+    if scene.instances:
+        pack["extensionsUsed"] = ["EXT_mesh_gpu_instancing"]
+    for name, rows in scene.instances.items():
+        mesh = len(pack["meshes"])
+        pack["meshes"].append({"name": name, "primitives": [
+            primitive(material, triangles) for material, triangles in prototypes[name].triangles.items()
+        ]})
+        attributes = {semantic: accessor(values) for semantic, values in
+                      zip(("TRANSLATION", "ROTATION", "SCALE"), zip(*rows))}
+        pack["scenes"][0]["nodes"].append(len(pack["nodes"]))
+        pack["nodes"].append({"mesh": mesh, "name": name,
+                              "extensions": {"EXT_mesh_gpu_instancing": {"attributes": attributes}}})
     pack["buffers"] = [{"byteLength":len(content)}]
     encoded = json.dumps(pack,separators=(",",":")).encode()
     encoded += b" " * (-len(encoded)%4)

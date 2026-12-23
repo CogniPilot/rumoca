@@ -28,21 +28,31 @@ const linkMaterial = new T.MeshStandardMaterial({color: 0x16181b, roughness: 0.9
  * Optional `visuals` factories supply a body and link meshes in render-slot
  * order. `update(values)` places every entity and its links from one read.
  */
-export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x6f7f5a} = {}) {
+export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x6f7f5a, shadows = false} = {}) {
   const inverse = new T.Quaternion();
   const linkPose = new T.Object3D();
+  function lightMeshes(root) {
+    if (!shadows) return;
+    root.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      mesh.receiveShadow = true;
+      mesh.castShadow = [mesh.material].flat().some(material => !material.transparent);
+    });
+  }
   const entities = layout.entities.map(({scale}, index) => {
     const visual = visuals[index]?.();
     const body = new T.Group();
     const placeholder = visual?.body ?? placeholderBody(color);
     visual?.body.scale.setScalar(scale);
     body.add(placeholder);
+    lightMeshes(body);
     scene.add(body);
     const links = Array.from({length: layout.maxLinks}, (_, index) => {
       const link = new T.Group();
       link.add(visual?.links[index] ?? new T.Mesh(linkGeometry, linkMaterial));
       if (visual?.links[index]) link.scale.setScalar(scale);
       link.visible = false;
+      lightMeshes(link);
       scene.add(link);
       return link;
     });
@@ -57,6 +67,7 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x
         mounted.body.scale.setScalar(scale);
         body.remove(placeholder);
         body.add(mounted.body);
+        lightMeshes(mounted.body);
       }, () => {});
     };
     function placeLinks(active) {

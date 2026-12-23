@@ -13,6 +13,8 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 from gltf import Scene, write
 from road_deck import RoadDeck
+from materials import FACADE, GROUND_SCAN, STREET_LEVEL, material_library
+from vegetation import model_tree
 
 ORIGIN = (572265, 4402241, 215)
 WIDTHS = dict(A=6.7, B=7.1, C=5.6, D=4.3, E=2.4, F=2)
@@ -144,6 +146,8 @@ def draw_surface(scene, terrain, geometry, material, rise, uv):
         for outline in polygons(clipped):
             for triangle in constrained_delaunay_triangles(outline).geoms:
                 points = list(triangle.exterior.coords)[:3]
+                if not triangle.exterior.is_ccw:
+                    points.reverse()
                 scene.triangle(
                     material, [(x, terrain.height(x, y) + rise, -y) for x, y in points],
                     [uv(x, y) for x, y in points]
@@ -156,20 +160,39 @@ def draw_terrain(scene, terrain, tile, exposed, aerial):
     def uv(x, y):
         if aerial:
             return (x - west) / (east - west), (north - y) / (north - south)
-        return x / 11, y / 11
+        span = GROUND_SCAN["Grass"][1]
+        return x / span, -y / span
 
     draw_surface(scene, terrain, exposed, "Bates aerial" if aerial else "Grass", 0, uv)
 
 
-def roof_and_walls(scene, outline, ground, top, material):
-    for ring in (outline.exterior,*outline.interiors):
-        for a,b in zip(ring.coords,list(ring.coords)[1:]):
-            span=math.dist(a,b)/3.4
-            scene.quad(material,[(a[0],ground,-a[1]),(b[0],ground,-b[1]),(b[0],top,-b[1]),(a[0],top,-a[1])],
-                       [(0,0),(span,0),(span,(top-ground)/3.5),(0,(top-ground)/3.5)])
-    roof="Dark roof" if material.startswith("House") else "Roof"
+def facade_strip(scene, a, b, lower, upper, style, phase, datum):
+    bay, story, _ = FACADE[style]
+    span = math.dist(a, b) / (4 * bay)
+    bottom = 1 - (lower - datum) / story
+    top = 1 - (upper - datum) / story
+    scene.quad(style, [(a[0], lower, -a[1]), (b[0], lower, -b[1]), (b[0], upper, -b[1]), (a[0], upper, -a[1])],
+               [(phase, bottom), (span + phase, bottom), (span + phase, top), (phase, top)])
+
+
+def roof_and_walls(scene, outline, ground, top, material, detail):
+    grade = ground + 1.1
+    for ring in (outline.exterior, *outline.interiors):
+        for a, b in zip(ring.coords, list(ring.coords)[1:]):
+            phase = (.031 * a[0] + .079 * a[1]) % 1
+            level = grade
+            if detail and material in STREET_LEVEL:
+                level = min(top - .4, grade + FACADE["Retail"][1])
+                facade_strip(scene, a, b, ground, level, "Retail", phase, grade)
+                facade_strip(scene, a, b, level, top, material, phase, level)
+            else:
+                facade_strip(scene, a, b, ground, top, material, phase, level)
+    roof = "Dark roof" if material.startswith("House") else "Roof"
     for triangle in constrained_delaunay_triangles(outline).geoms:
-        scene.triangle(roof,[(x,top,-y) for x,y in list(triangle.exterior.coords)[:3]])
+        points = list(triangle.exterior.coords)[:3]
+        if not triangle.exterior.is_ccw:
+            points.reverse()
+        scene.triangle(roof, [(x, top, -y) for x, y in points])
 
 
 def collision_row(poly, ground, height):
@@ -185,7 +208,7 @@ def draw_building(scene, terrain, outline, height, material, detail):
     ground=terrain.height(*n)
     top=ground+height
     for wall in polygons(outline if detail else outline.simplify(2.25,preserve_topology=True)):
-        roof_and_walls(scene,wall,ground-1.1,top,material)
+        roof_and_walls(scene,wall,ground-1.1,top,material,detail)
     if detail and material.startswith("House"):
         bound=outline.minimum_rotated_rectangle
         a,b,c=list(bound.exterior.coords)[:3]
@@ -224,33 +247,6 @@ def add_landmark(scene, terrain, row):
     return [e+9,n-8,z+2,9,4.5,2,0]
 
 
-def crown_lobe(scene, x, y, z, radius, phase, material):
-    ring = []
-    for i in range(7):
-        angle = math.tau * i / 7 + phase
-        offset = radius * (1 + .12 * math.sin(i * 3.8 + phase))
-        ring.append((x + offset * math.cos(angle), z + .28 * radius * math.sin(i + phase),
-                     -y + offset * math.sin(angle)))
-    for i, point in enumerate(ring):
-        ahead = ring[(i + 1) % len(ring)]
-        scene.triangle(material, [point, ahead, (x, z + .93 * radius, -y)])
-        scene.triangle(material, [ahead, point, (x, z - .73 * radius, -y)])
-
-
-def plant_tree(scene, terrain, x, y, variant):
-    ground = terrain.height(x, y)
-    height = 3.5 + variant
-    scene.box("Tree bark", x, y, ground, .24, .24, height)
-    crown_lobe(scene, x, y, ground + height + .86, 1.15, variant, "Leaves")
-    for i in range(5):
-        angle = i * math.tau / 5 + 4 * variant
-        spread = .83 + .20 * math.sin(i * 3.8)
-        level = ground + height + .33 * math.sin(i * 2.2 + variant)
-        material = "Leaves" if i % 3 else "Leaves in shade"
-        crown_lobe(scene, x + spread * math.cos(angle), y + spread * math.sin(angle),
-                   level, 1.15 + .12 * math.cos(i + variant), angle, material)
-
-
 def street_trees(scene,terrain,tile,centers,types,keys,asphalt,building_shapes):
     used=set()
     for k in keys:
@@ -269,12 +265,24 @@ def street_trees(scene,terrain,tile,centers,types,keys,asphalt,building_shapes):
                     continue
                 if len(building_shapes.query(p.buffer(2),predicate="intersects")):
                     continue
-                plant_tree(scene,terrain,x,y,(k+side+s)%7*.18)
+                seed = k * 1559 + s * 53 + side + 1
+                angle = (seed % 127) * math.tau / 127
+                scale = .79 + (seed % 19) * .027
+                scene.add_instance(
+                    ("Linden", "Elm", "Maple")[seed % 3], (x, terrain.height(x, y), -y),
+                    (0, math.sin(angle / 2), 0, math.cos(angle / 2)), (scale, scale, scale),
+                )
                 used.add(cell)
 
 
 def bake(source, destination, modelica):
     destination.mkdir(parents=True, exist_ok=True)
+    material_maps = material_library(source, destination)
+    trees = {}
+    for name, seed in (("Linden", 202), ("Elm", 115), ("Maple", 893)):
+        tree = Scene()
+        model_tree(tree, seed)
+        trees[name] = tree
     terrain=Terrain(source)
     terrain.modelica(modelica)
     # Attribute snapshots are clipped for geometry; the tile index is also used for nearby static contacts.
@@ -304,8 +312,9 @@ def bake(source, destination, modelica):
             if aerial:
                 deck.draw(common)
             # Road and ground share the grid's elevations and touch only at their edges.
-            draw_surface(common, terrain, asphalt, "Asphalt", 0, lambda x, y: (x / 5, y / 5))
-            draw_surface(common, terrain, walk, "Walks", 0, lambda x, y: (x / 5, y / 5))
+            for footprint, material in ((asphalt, "Asphalt"), (walk, "Walks")):
+                span = GROUND_SCAN[material][1]
+                draw_surface(common, terrain, footprint, material, 0, lambda x, y: (x / span, -y / span))
             for k in street_keys:
                 if types[k] not in "ABC":
                     continue
@@ -329,7 +338,7 @@ def bake(source, destination, modelica):
                 if detail:
                     street_trees(scene,terrain,tile,center,types,street_keys,asphalt,building_shapes)
                 write(scene, destination / (key+("-near.glb" if detail else "-far.glb")), detail,
-                      {"Bates aerial": aerial_texture} if aerial else None)
+                      material_maps, trees, {"Bates aerial": aerial_texture} if aerial else None)
             tiles.append(dict(id=key,minX=a,minZ=-d,maxX=c,maxZ=-b,near=key+"-near.glb",
                               far=key+"-far.glb",obstacles=collisions))
             print(key,len(collisions),flush=True)
@@ -345,7 +354,17 @@ def bake(source, destination, modelica):
                 paths=[[(round(x,1),round(y,1)) for x,y in line.simplify(2.25).coords]
                        for line,kind in zip(center,types) if kind in "ABCD"])
     (destination/"districts.json").write_text(json.dumps(result,separators=(",",":")),encoding="utf-8")
-    (destination/"manifest.json").write_text('{"tiles":"districts.json"}\n',encoding="utf-8")
+    manifest = {
+        "tiles": "districts.json",
+        "fog": {"near": 220, "far": 1630},
+        "lighting": {
+            "sky": "#b4cde1",
+            "ambient": {"sky": "#d7eaff", "ground": "#6b6250", "intensity": 1.28},
+            "sun": {"directionENU": [-.76, -.56, .68], "color": "#fff0d6", "intensity": 2.5},
+            "shadows": {"span": 152, "size": 1536},
+        },
+    }
+    (destination/"manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

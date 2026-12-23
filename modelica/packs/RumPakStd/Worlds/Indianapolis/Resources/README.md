@@ -30,6 +30,34 @@ Information Office. The source JPEG, capture bounds, and attribution are kept
 with the [road deck input](Source/road-deck.json).
 [Indiana orthoimagery](https://registry.opendata.aws/in-imagery/)
 
+## Street-level materials
+
+The near tiles use measured-scale, photographed asphalt, concrete, and
+ground textures with glTF normal, roughness, and occlusion maps. The facade
+bake makes separate storefronts, masonry, siding, warehouse panels, and
+glazed towers from the inferred building types. The window glass color and
+surface response are baked into shared atlases. The buildings keep the
+surveyed footprints and estimated heights documented above.
+
+The tree bake uses three original broadleaf silhouettes with bark and
+alpha-cut leaves. Each near tile instances the silhouettes through
+[EXT_mesh_gpu_instancing](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/EXT_mesh_gpu_instancing).
+The far tiles keep simple solid materials and omit the detailed vegetation.
+An Indianapolis daylight profile specifies color, sun direction, haze, and
+shadow coverage. The Three.js renderer updates the local sun shadow when
+the car moves or a tile changes.
+
+The offline source snapshots in [Source/materials](Source/materials) are
+CC0 assets from Poly Haven.
+
+| Input | Attribution |
+| --- | --- |
+| Asphalt | [Asphalt 01](https://polyhaven.com/a/asphalt_01) by Charlotte Baglioni and Dario Barresi |
+| Pavers | [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) by Charlotte Baglioni |
+| Ground cover | [Leafy Grass](https://polyhaven.com/a/leafy_grass) by Charlotte Baglioni |
+| Masonry | [Brick Wall 02](https://polyhaven.com/a/brick_wall_02) by Dimitrios Savva |
+| Bark and leaf maps | [Tree Small 02](https://polyhaven.com/a/tree_small_02) by Rico Cilliers |
+
 ## Rebuild
 
 From this directory, use Python with NumPy, Pillow, and Shapely 2.1 or newer.
