@@ -1107,7 +1107,7 @@ jobs:
           work="${RUNNER_TEMP:?}/sim-runtime"
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
-          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs
+          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
           "$rumoca" compile modelica/Rumoca/package.mo --source-root modelica \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \

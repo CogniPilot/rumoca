@@ -104,11 +104,15 @@ export async function cityPage(viewer) {
 
 // The pages and modules that carry the site's version in every address they
 // load a module or stylesheet from: the pages and modules beside the entry
-// page, the board's, every world's, the two FMI loader modules, and each generated runtime's
-// worker, which imports modules of the page. A browser then never mixes
-// modules of two deployments, however long it caches a file.
+// page, the board's, every world's, the vendored libraries, SITL's page and
+// workers, the two FMI loader modules, and each generated runtime's worker,
+// which imports modules of the page. A browser then never mixes modules of two
+// deployments, however long it caches a file. A module these import is
+// imported by them with the version, so it has one address and one copy. A
+// classic script, such as SITL's service worker, keeps its one address.
 export const oceanRuntimeWorker = path => /^[^/]+\/ocean-world-worker\.mjs$/.test(path);
 export const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^(board|worlds)\/.+\.(html|m?js)$/.test(path)
+  || /^(vendor|sitl)\/.+\.(html|mjs)$/.test(path)
   || path === 'fmi3/instance.mjs' || path === 'fmi3/co-simulation.mjs' || oceanRuntimeWorker(path);
 
 export function withVersion(path, text, version) {
