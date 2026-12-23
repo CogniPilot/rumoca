@@ -376,6 +376,114 @@ fn conn_008_dimension_mismatch_rejected() {
     );
 }
 
+// CONN-008, named elements: "the same named component elements ...
+// recursively down to the primitive components" (MLS §9.3).
+
+#[test]
+fn conn_008_member_names_mismatch_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        connector Pin
+            Real v;
+            flow Real i;
+        end Pin;
+        connector HeatPort
+            Real T;
+            flow Real Q_flow;
+        end HeatPort;
+        model Test
+            Pin a;
+            HeatPort b;
+        equation
+            connect(a, b);
+        end Test;
+    "#,
+        "Test",
+        FailedPhase::Flatten,
+        "EF002",
+    );
+}
+
+#[test]
+fn conn_008_primitive_connected_to_connector_with_elements_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        connector RealOutput = output Real;
+        connector Pin
+            Real v;
+            flow Real i;
+        end Pin;
+        model Test
+            RealOutput y;
+            Pin p;
+        equation
+            connect(y, p);
+            y = 1;
+        end Test;
+    "#,
+        "Test",
+        FailedPhase::Flatten,
+        "EF002",
+    );
+}
+
+#[test]
+fn conn_008_nested_member_mismatch_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        record Inner
+            Real x;
+        end Inner;
+        record OtherInner
+            Real y;
+        end OtherInner;
+        connector Outer
+            Inner s;
+            flow Real f;
+        end Outer;
+        connector OtherOuter
+            OtherInner s;
+            flow Real f;
+        end OtherOuter;
+        model Test
+            Outer a;
+            OtherOuter b;
+        equation
+            connect(a, b);
+        end Test;
+    "#,
+        "Test",
+        FailedPhase::Flatten,
+        "EF002",
+    );
+}
+
+#[test]
+fn conn_008_nested_same_named_members_accepted() {
+    expect_success(
+        r#"
+        record Inner
+            Real x;
+        end Inner;
+        connector Outer
+            Inner s;
+            flow Real f;
+        end Outer;
+        model Test
+            Outer a;
+            Outer b;
+            Real x_offset;
+            Real f_offset;
+        equation
+            connect(a, b);
+            a.s.x + x_offset = 1;
+            b.f + f_offset = 0;
+        end Test;
+    "#,
+        "Test",
+    );
+}
+
 // =============================================================================
 // CONN-027: potentialRoot priority
 // "Priority p for potentialRoot must be p >= 0"
@@ -518,6 +626,12 @@ fn conn_028_parameter_member_connected_to_parameter_member_accepted() {
 ///
 /// OMC rejects the same model outright: "The connectors in connect(a, b) are
 /// not type compatible."
+// `PlainPort` also lacks `StreamPort`'s `p`. MLS §9.3 refuses that first
+// (CONN-008, `EF002`), before any member pair is classified. A name-matched
+// pair cannot reach `EF027` here: every non-stream counterpart of a stream
+// member is one more potential variable, so one of the two connectors fails
+// the MLS §9.3.1 balance check in resolve. The classifier's `EF027` is pinned
+// directly by `connections::tests::member_pairing_tests`.
 #[test]
 fn conn_030_stream_member_matched_with_non_stream_member_rejected() {
     expect_failure_in_phase_with_code(
@@ -543,7 +657,7 @@ fn conn_030_stream_member_matched_with_non_stream_member_rejected() {
     "#,
         "Test",
         FailedPhase::Flatten,
-        "EF027",
+        "EF002",
     );
 }
 
