@@ -7,6 +7,7 @@ import {cameraSystem, modelCameraComponents} from '../viewer/camera-system.mjs';
 import {createAudioSystem} from '../viewer/audio-system.mjs';
 import {telemetryAudio} from '../viewer/model-audio.mjs';
 import {mirrorView} from '../viewer/planar-mirrors.mjs';
+import {mountDaylight} from '../viewer/worlds/city/daylight.mjs';
 
 const presentation = JSON.parse(await readFile(new URL(
   '../../../modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
@@ -76,6 +77,37 @@ test('a planar mirror reflects the eye and clips at its own glass', () => {
   assert.ok(Math.abs(upperLeft.x + 1) < 1e-12 && Math.abs(upperLeft.y - 1) < 1e-12);
   assert.ok(upperLeft.z < -1, 'the glass itself is just outside the near plane');
   assert.equal(view.place(glass, glass.localToWorld(new THREE.Vector3(0, 0, -.8)), .4, .2, 150), false);
+});
+
+test('the sun shadow follows even small body and wheel movements', () => {
+  const scene = new THREE.Scene();
+  const daylight = mountDaylight(scene, {shadowMap: {}});
+  const sun = scene.children.find(node => node.isDirectionalLight);
+  const direction = new THREE.Vector3(-.76, .68, .56);
+  daylight.configure({
+    sky: '#b4cde1',
+    ambient: {sky: '#d7eaff', ground: '#6b6250', intensity: 1.28},
+    sun: {directionENU: [direction.x, -direction.z, direction.y], color: '#fff0d6', intensity: 2.5},
+    shadows: {span: 152, size: 1536},
+  });
+  const frame = (east, wheel) => {
+    sun.shadow.needsUpdate = false;
+    daylight.follow(east, 0, 0, Float64Array.of(east, wheel));
+    return sun.shadow.needsUpdate;
+  };
+  assert.equal(frame(0, 0), true);
+  assert.equal(frame(0, 0), false, 'parked vehicle reuses the map');
+  assert.equal(frame(.12, 0), true, 'motion smaller than the former threshold updates the map');
+  assert.equal(frame(.12, .05), true, 'the wheels can move without moving the chassis');
+  assert.equal(frame(.12, .05), false);
+  assert.equal(frame(18, .05), true, 'travelling far enough recenters the map');
+  const texel = 152 / 1536;
+  const shadowRight = new THREE.Vector3(0, 1, 0).cross(direction).normalize();
+  const shadowUp = direction.clone().cross(shadowRight).normalize();
+  for (const axis of [shadowRight, shadowUp]) {
+    const grid = sun.target.position.dot(axis) / texel;
+    assert.ok(Math.abs(grid - Math.round(grid)) < 1e-10);
+  }
 });
 
 function testAudioContext() {

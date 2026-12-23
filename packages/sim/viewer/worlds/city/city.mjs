@@ -329,7 +329,7 @@ async function run() {
     const mirroredBody = cameraPane.draw();
     const {r, q} = entityPose(layout, values, followed);
     const yaw = yawOf(q);
-    daylight.follow(r[0], r[2], -r[1], yaw);
+    daylight.follow(r[0], r[2], -r[1], values.subarray(0, layout.names.length));
     if (districts) {
       const speed = values[scalarAt.speed] ?? 0;
       const lead = Math.max(-200, Math.min(200, 4 * speed));

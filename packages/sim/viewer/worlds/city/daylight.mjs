@@ -7,8 +7,9 @@ export function mountDaylight(scene, renderer) {
   sun.position.set(40, 80, 30);
   scene.add(ambient, sun, sun.target);
 
-  const direction = new Vector3(), target = new Vector3(), lastCaster = new Vector3(Infinity, Infinity, Infinity);
-  let shadowCell = 0, lastYaw = 0, lastUpdate = 0;
+  const direction = new Vector3(), target = new Vector3();
+  const shadowRight = new Vector3(), shadowUp = new Vector3();
+  let recenterDistance = 0, texelSize = 0, lastPose;
 
   function invalidate() {
     if (sun.castShadow) sun.shadow.needsUpdate = true;
@@ -28,7 +29,12 @@ export function mountDaylight(scene, renderer) {
       sun.position.copy(direction);
       if (!profile.shadows) return;
       const {span, size} = profile.shadows;
-      shadowCell = span / 24;
+      recenterDistance = span / 24;
+      texelSize = span / size;
+      shadowRight.set(0, 1, 0).cross(direction);
+      if (shadowRight.lengthSq() < 1e-6) shadowRight.set(1, 0, 0);
+      shadowRight.normalize();
+      shadowUp.crossVectors(direction, shadowRight).normalize();
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = PCFSoftShadowMap;
       sun.castShadow = true;
@@ -42,23 +48,25 @@ export function mountDaylight(scene, renderer) {
       invalidate();
     },
     invalidate,
-    follow(east, up, south, yaw) {
-      if (!shadowCell) return;
-      const cell = coordinate => Math.round(coordinate / shadowCell) * shadowCell;
-      target.set(cell(east), cell(up), cell(south));
-      const movedCell = !target.equals(sun.target.position);
-      if (movedCell) {
+    follow(east, up, south, pose) {
+      if (!recenterDistance) return;
+      target.set(east, up, south);
+      if (target.distanceToSquared(sun.target.position) >= recenterDistance ** 2) {
+        for (const axis of [shadowRight, shadowUp]) {
+          const offset = target.dot(axis);
+          target.addScaledVector(axis, Math.round(offset / texelSize) * texelSize - offset);
+        }
         sun.target.position.copy(target);
         sun.position.copy(target).add(direction);
+        invalidate();
       }
-      const now = performance.now();
-      if (!movedCell && now - lastUpdate < 50) return;
-      if (!movedCell && Math.hypot(lastCaster.x - east, lastCaster.y - up, lastCaster.z - south) < .3
-          && Math.abs(yaw - lastYaw) < .08) return;
-      lastCaster.set(east, up, south);
-      lastYaw = yaw;
-      lastUpdate = now;
-      invalidate();
+
+      // Moving meshes both cast and receive these shadows. A reused map
+      // belongs to the same rendered pose, including the moving links.
+      if (!lastPose || lastPose.length !== pose.length || pose.some((value, index) => value !== lastPose[index])) {
+        lastPose = pose.slice();
+        invalidate();
+      }
     },
   };
 }
