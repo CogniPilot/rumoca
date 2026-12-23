@@ -36,9 +36,38 @@ pub(super) struct Linker<'a, 'table> {
     /// independent workers (`prove_fold_workers`) and whose work pays for a
     /// fork, by enclosing program address and operation index.
     pub(super) parallel_folds: std::collections::BTreeMap<(usize, usize), u64>,
+    /// Per owner: where it is called and what its body holds
+    /// (`SolvePureCallTable::loop_callees`).
+    pub(super) loop_callees: Vec<solve::SolveLoopCallee>,
 }
 
 impl<'table> Linker<'_, 'table> {
+    /// Whether the entry printed for `family` is placed at its call sites:
+    /// one of its owners is called inside a loop, and the entry is short:
+    /// either the body itself or a unilateral prefix's dispatch to its
+    /// issued kernel and its separately printed fallback. The owners of one
+    /// family share one body, so they differ only in where they are called.
+    fn family_placed_at_calls(&self, family: usize) -> bool {
+        let dispatch = self.packed.unilateral_prefix(family).is_some();
+        self.symbols
+            .iter()
+            .zip(&self.loop_callees)
+            .any(|(&id, callee)| {
+                id as usize == family && callee.called_in_loop && (callee.short_body || dispatch)
+            })
+    }
+
+    /// Whether a specialized entry of `source_owner` is placed at its call
+    /// sites. It prints that owner's body with fewer outputs or bound
+    /// inputs, so it is no longer than the body the fact measured: it is
+    /// placed when that owner is. A packed entry is printed without a body,
+    /// and a specialized entry has no unilateral dispatch.
+    fn specialized_placed_at_calls(&self, source_owner: usize) -> bool {
+        self.loop_callees
+            .get(source_owner)
+            .is_some_and(|callee| callee.placed_at_calls())
+    }
+
     pub(super) fn family(&self, owner: usize) -> Result<usize, CodegenError> {
         self.symbols
             .get(owner)
@@ -99,6 +128,9 @@ impl<'table> Linker<'_, 'table> {
             if !directional && let Some(plan) = self.packed.unilateral_prefix(family) {
                 view["unilateral_prefix"] = serde_json::to_value(plan)
                     .map_err(|error| CodegenError::template(error.to_string()))?;
+            }
+            if !directional && self.family_placed_at_calls(family) {
+                view["placed_at_calls"] = Json::Bool(true);
             }
             entry.forwarded_call = forwarded_call(view);
             entry.body(family, body, &mut view["body"], &Outputs::all())?;
@@ -219,6 +251,9 @@ impl<'table> Linker<'_, 'table> {
             && self.attach_packed_context(index, &mut view)?
         {
             return Ok((view, specialized_bytes));
+        }
+        if !demand.directional && self.specialized_placed_at_calls(source_owner) {
+            view["placed_at_calls"] = Json::Bool(true);
         }
         if let Some(count) = status_call_demands::supplied_value_pointers(outputs, &reads) {
             view["scalar_output_pointer_count"] = Json::from(count);

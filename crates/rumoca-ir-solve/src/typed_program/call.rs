@@ -50,7 +50,7 @@ pub(super) use recursion::visit_calls;
 pub use recursion::{
     SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SpecializedFrames,
 };
-pub use sites::SolveCallSiteCount;
+pub use sites::{SolveCallSiteCount, SolveLoopCallee};
 pub(super) use view::SolvePureCallTableView;
 
 pub(in crate::typed_program) fn assertion_message_outputs(
@@ -1636,6 +1636,7 @@ mod tests {
     mod execution_reads;
     mod integer_tensors;
     mod lane_printing;
+    mod loop_callees;
     mod observation_aliases;
     mod observation_records;
     mod recursion;
