@@ -18,6 +18,7 @@ mod private_unread_results;
 mod reductions;
 #[cfg(target_os = "linux")]
 mod shared_selections;
+#[cfg(target_os = "linux")]
 mod staged_call_output;
 
 use std::num::NonZeroU64;
