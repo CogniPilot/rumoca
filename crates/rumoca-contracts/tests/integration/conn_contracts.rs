@@ -230,6 +230,56 @@ fn conn_017_unbalanced_connector_fails() {
     );
 }
 
+/// MLS §9.3.1 counts as potential variables those "neither parameter,
+/// constant, input, output, stream nor flow": one flow and one potential
+/// balance, whatever parameter, constant and causal members the connector has.
+#[test]
+fn conn_017_parameter_constant_and_causal_members_are_not_potentials() {
+    expect_success(
+        r#"
+        connector Port
+            Real v;
+            flow Real i;
+            parameter Real R = 1;
+            constant Real k = 2;
+            input Real u;
+            output Real y;
+        end Port;
+        model Test
+            Port p;
+            Real v_bias;
+        equation
+            p.v + v_bias = 1.0;
+            p.i = 0.0;
+            p.y = p.R * p.u + p.k;
+        end Test;
+    "#,
+        "Test",
+    );
+}
+
+/// The same rule refuses a connector whose causal member would otherwise make
+/// up for a missing potential variable: two flows against one potential.
+#[test]
+fn conn_017_causal_member_does_not_balance_a_flow() {
+    expect_resolve_failure_with_code(
+        r#"
+        connector BadPin
+            Real v;
+            flow Real i;
+            flow Real j;
+            input Real u;
+        end BadPin;
+        model Test
+            BadPin p;
+        equation
+        end Test;
+    "#,
+        "Test",
+        "ER028",
+    );
+}
+
 // =============================================================================
 // CONN-026: Flow sign convention
 // "Flow sign is +1 for inside connectors and -1 for outside connectors"
@@ -376,6 +426,114 @@ fn conn_008_dimension_mismatch_rejected() {
     );
 }
 
+// CONN-008, named elements: "the same named component elements ...
+// recursively down to the primitive components" (MLS §9.3).
+
+#[test]
+fn conn_008_member_names_mismatch_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        connector Pin
+            Real v;
+            flow Real i;
+        end Pin;
+        connector HeatPort
+            Real T;
+            flow Real Q_flow;
+        end HeatPort;
+        model Test
+            Pin a;
+            HeatPort b;
+        equation
+            connect(a, b);
+        end Test;
+    "#,
+        "Test",
+        FailedPhase::Flatten,
+        "EF002",
+    );
+}
+
+#[test]
+fn conn_008_primitive_connected_to_connector_with_elements_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        connector RealOutput = output Real;
+        connector Pin
+            Real v;
+            flow Real i;
+        end Pin;
+        model Test
+            RealOutput y;
+            Pin p;
+        equation
+            connect(y, p);
+            y = 1;
+        end Test;
+    "#,
+        "Test",
+        FailedPhase::Flatten,
+        "EF002",
+    );
+}
+
+#[test]
+fn conn_008_nested_member_mismatch_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        record Inner
+            Real x;
+        end Inner;
+        record OtherInner
+            Real y;
+        end OtherInner;
+        connector Outer
+            Inner s;
+            flow Real f;
+        end Outer;
+        connector OtherOuter
+            OtherInner s;
+            flow Real f;
+        end OtherOuter;
+        model Test
+            Outer a;
+            OtherOuter b;
+        equation
+            connect(a, b);
+        end Test;
+    "#,
+        "Test",
+        FailedPhase::Flatten,
+        "EF002",
+    );
+}
+
+#[test]
+fn conn_008_nested_same_named_members_accepted() {
+    expect_success(
+        r#"
+        record Inner
+            Real x;
+        end Inner;
+        connector Outer
+            Inner s;
+            flow Real f;
+        end Outer;
+        model Test
+            Outer a;
+            Outer b;
+            Real x_offset;
+            Real f_offset;
+        equation
+            connect(a, b);
+            a.s.x + x_offset = 1;
+            b.f + f_offset = 0;
+        end Test;
+    "#,
+        "Test",
+    );
+}
+
 // =============================================================================
 // CONN-027: potentialRoot priority
 // "Priority p for potentialRoot must be p >= 0"
@@ -518,6 +676,9 @@ fn conn_028_parameter_member_connected_to_parameter_member_accepted() {
 ///
 /// OMC rejects the same model outright: "The connectors in connect(a, b) are
 /// not type compatible."
+// Every member has a counterpart, and both connectors balance (MLS §9.3.1
+// counts neither the stream nor the input member as a potential variable), so
+// the pair reaches the stream classifier.
 #[test]
 fn conn_030_stream_member_matched_with_non_stream_member_rejected() {
     expect_failure_in_phase_with_code(
@@ -528,8 +689,9 @@ fn conn_030_stream_member_matched_with_non_stream_member_rejected() {
             stream Real h_outflow;
         end StreamPort;
         connector PlainPort
-            Real h_outflow;
+            Real p;
             flow Real m_flow;
+            input Real h_outflow;
         end PlainPort;
         model Test
             StreamPort a;

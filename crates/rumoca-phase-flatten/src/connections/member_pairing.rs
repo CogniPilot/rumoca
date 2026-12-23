@@ -101,10 +101,12 @@
 //!   session). That validator owns the clause and reports it as `EF002`; this
 //!   classifier deliberately does not duplicate it.
 //! - **Members present on one connector only.** MLS §9.3 requires "the same
-//!   named component elements"; an unmatched member is silently dropped by
-//!   `connect_sub_variable`, because member matching returns no counterpart to
-//!   judge. Owned by connector type-compatibility checking
-//!   (`validate_expanded_connector_connection`), not by this classifier.
+//!   named component elements". Member matching returns no counterpart to judge,
+//!   so this classifier never sees such a member. Connector type-compatibility
+//!   checking owns it: `validate_expanded_connector_connection` refuses a
+//!   member either side lacks a counterpart for (`member_matching`), and
+//!   `validate_connections` refuses a primitive connector connected to one
+//!   with named elements, both as `EF002` before any equation is built.
 //! - **Causal (`input`/`output`) prefix pairing.** MLS §9.3's third clause is
 //!   not checked here; causality is judged by the §9.2 single-source contract
 //!   (CONN-004) in the resolve phase.

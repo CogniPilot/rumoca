@@ -93,6 +93,7 @@ use crate::path_utils::{segments as path_segments_of, strip_array_index};
 
 mod endpoint_subscripts;
 mod equation_generation;
+mod member_matching;
 mod member_pairing;
 mod path_index;
 mod stream_operators;
@@ -687,6 +688,12 @@ fn validate_connections(
         // Connector-level connection: validate matched primitive members after expansion.
         let subs_a = find_sub_variables_indexed(&path_a, prefix_children, var_index);
         let subs_b = find_sub_variables_indexed(&path_b, prefix_children, var_index);
+        // MLS §9.3: a primitive connector cannot match a connector with named elements.
+        if (a_is_primitive || a_subscript_prim) && !subs_b.is_empty()
+            || (b_is_primitive || b_subscript_prim) && !subs_a.is_empty()
+        {
+            return Err(FlattenError::incompatible_connectors(path_a, path_b, span));
+        }
         if !subs_a.is_empty() && !subs_b.is_empty() {
             let mut ctx = ExpandedValidationCtx {
                 path_a: &path_a,
@@ -915,6 +922,14 @@ fn validate_expanded_connector_connection(
     subs_b: &[rumoca_core::VarName],
     ctx: &mut ExpandedValidationCtx<'_>,
 ) -> Result<(), FlattenError> {
+    let unmatched = member_matching::unmatched_connector_members(
+        (ctx.path_a, subs_a),
+        (ctx.path_b, subs_b),
+        ctx.var_index,
+    );
+    if !unmatched.is_empty() {
+        return Err(unmatched.into_error(ctx.path_a, ctx.path_b, ctx.span));
+    }
     let sub_match_index = ConnectionSubMatchIndex::new(ctx.path_b, subs_b, ctx.var_index);
 
     for sub_a in subs_a {

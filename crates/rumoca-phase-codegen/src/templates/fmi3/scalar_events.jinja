@@ -812,26 +812,57 @@ static bool rmc_lanes_settled(const ModelInstance* m) {
     return true;
 }
 
-/* The discrete settle pass, as the schedule lists its steps (ME-EVENT-006). */
-static {{ prefix }}Status rmc_discrete_settle(ModelInstance* m, bool* changed_any) {
-    for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }}; ++pass) {
-        bool pass_changed = false;
+/* One discrete settle pass, as the schedule lists its steps (ME-EVENT-006).
+   `*settled` reports a pass that changed nothing; with `enable_clocked` false
+   no clock-owned owner runs. */
+static {{ prefix }}Status rmc_settle_pass(ModelInstance* m, bool enable_clocked, bool* settled) {
+    (void)enable_clocked;
+    bool pass_changed = false;
+    *settled = false;
 {%- for step in schedule.settle_pass %}
 {%- if step == "DiscreteOwners" %}
-        if (rmc_discrete_owners(m, &pass_changed, false, true) != {{ prefix }}OK) return {{ prefix }}Error;
+    if (rmc_discrete_owners(m, &pass_changed, false, enable_clocked) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "RuntimeAssignments" %}
-        if (rmc_runtime_assignments(m, &pass_changed) != {{ prefix }}OK) return {{ prefix }}Error;
+    if (rmc_runtime_assignments(m, &pass_changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "SettledIfUnchanged" %}
-        if (!pass_changed) return {{ prefix }}OK;
+    if (!pass_changed) { *settled = true; return {{ prefix }}OK; }
 {%- elif step == "AlgebraicProjection" %}
 {{- projection_step("pass_changed", prefix) }}
 {%- else %}{{ fail("unsupported-feature:fmi.c.settle-step " ~ step) }}{% endif %}
 {%- endfor %}
+    return {{ prefix }}OK;
+}
+
+/* The discrete settle, to its fixed point. */
+static {{ prefix }}Status rmc_discrete_settle(ModelInstance* m, bool* changed_any) {
+    for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }}; ++pass) {
+        bool settled = false;
+        if (rmc_settle_pass(m, true, &settled) != {{ prefix }}OK) return {{ prefix }}Error;
+        if (settled) return {{ prefix }}OK;
         *changed_any = true;
     }
     RMC_LOG(m, "the discrete event iteration stalled; the coupled event Newton solve is not rendered in C");
     return {{ prefix }}Error;
 }
+{%- if ev.clock_partition|length > 0 %}
+
+/* tick_presettle.rs settle_unowned_rows_before_a_tick (MLS 8.5): the
+   equations active at one instant hold together. A tick's clocked owners run
+   once, over the values their pass enters with, so an unclocked owner that
+   sets its target at the tick's own instant (`when time >= c`) settles first,
+   or the tick reads the value of before the instant, one period late. Like
+   the runtime, the settle stops at the fixed-point cap without failing; the
+   event passes that follow settle the rest. */
+static {{ prefix }}Status rmc_settle_unclocked_before_a_tick(ModelInstance* m) {
+    if (!({% for step in ev.clock_partition %}{{ guarded_clock_ticks(ev.guarded_clocks[step.begin]) }}{% if not loop.last %} || {% endif %}{% endfor %})) return {{ prefix }}OK;
+    for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }}; ++pass) {
+        bool settled = false;
+        if (rmc_settle_pass(m, false, &settled) != {{ prefix }}OK) return {{ prefix }}Error;
+        if (settled) break;
+    }
+    return {{ prefix }}OK;
+}
+{%- endif %}
 
 /* relation_memory.rs on_relation_surface: an iteration that returns to the
    discrete values and relation memory of one of its last passes with the
@@ -1028,6 +1059,9 @@ static {{ prefix }}Status rmc_event_pass(ModelInstance* m, bool* changed) {
 static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canonicalize) {
     m->rmc_partition_ran = false;
 {{- entry_transfer(ev.entry.seed_history, "p") }}
+{%- if ev.clock_partition|length > 0 %}
+    if (rmc_settle_unclocked_before_a_tick(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
     bool settled = false;
 {%- if fmi.clocked_tick %}
     /* ME-CLOCK-001: with no relation override or parameter binding pending,
