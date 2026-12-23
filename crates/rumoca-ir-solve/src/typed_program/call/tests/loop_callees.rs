@@ -159,3 +159,35 @@ fn a_callee_of_a_placed_owner_is_called_in_its_loop() {
         "the inner owner is over the operation bound"
     );
 }
+
+/// A recursive owner is never placed, however short and wherever it is
+/// called: a C printer cannot force a call to itself inline.
+#[test]
+fn a_recursive_owner_called_in_a_loop_keeps_its_call() {
+    let callees = SolvePureCallTable::construct(profile(), |table| {
+        let member = SolveRecursiveMember::new(
+            identity(1),
+            vec![real()],
+            vec![SolvePureCallOutput::result(real())],
+            span(20),
+        );
+        let ids = table.add_recursive_group(vec![member], |_, ids, b, inputs, outputs| {
+            let x = b.load(inputs[0], span(21))?;
+            let called = b.call(ids[0], &[x], span(22))?;
+            b.store(outputs[0], called[0], span(23))
+        })?;
+        add_caller(table, 2, ids[0], true)?;
+        Ok(())
+    })
+    .unwrap()
+    .loop_callees();
+    assert_eq!(
+        callees[0],
+        SolveLoopCallee {
+            called_in_loop: false,
+            short_body: false,
+        },
+        "the recursive owner"
+    );
+    assert!(!callees.into_iter().any(SolveLoopCallee::placed_at_calls));
+}
