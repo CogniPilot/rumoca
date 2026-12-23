@@ -1055,8 +1055,21 @@ fn run_template_runtime_test(
     group: TemplateRuntimeTestGroup,
     filter: Option<&str>,
 ) -> Result<()> {
+    run_status(template_runtime_test_command(root, group, filter))
+}
+
+/// The tests build their Cargo hosts and components in `CARGO_TARGET_DIR`
+/// when it is set, and in a fresh per-test directory otherwise, which rebuilt
+/// the whole Wasmtime host once per test. Naming the build's own target
+/// directory lets every test share those dependencies.
+fn template_runtime_test_command(
+    root: &Path,
+    group: TemplateRuntimeTestGroup,
+    filter: Option<&str>,
+) -> Command {
     let mut cmd = Command::new("cargo");
-    cmd.arg("test")
+    cmd.env("CARGO_TARGET_DIR", cargo_target_dir(root))
+        .arg("test")
         .arg("--verbose")
         .arg("--jobs")
         .arg(TEMPLATE_RUNTIME_BUILD_JOBS)
@@ -1069,7 +1082,7 @@ fn run_template_runtime_test(
         cmd.arg(filter);
     }
     cmd.arg("--").arg("--nocapture").current_dir(root);
-    run_status(cmd)
+    cmd
 }
 
 /// The Cargo feature arguments a backend group's test build needs.
