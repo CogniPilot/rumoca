@@ -1050,32 +1050,52 @@ public
     input Real freePath[sheetSamples,3],lead[3],massPerLength,paidLength,chord;
     output Real path[sheetSamples,3],clewSupport[3];
   protected
-    // Bounds of the trampoline, aft/front crossbars, and port/starboard rails.
-    constant Real deck[5,5]=[-1.37,.39,-.99,.99,.425;
-      -1.475,-1.325,-1.075,1.075,.470;.38,.49,-1.075,1.075,.481;
-      -1.43,.44,.977,1.075,.446;-1.43,.44,-1.075,-.977,.446];
-    Real start[3],direction[3],low,high,x0,x1,t,delta,denominator,load,segment[3],unsupported;
+    // Shared bounds of the trampoline, aft/front crossbars, and port/starboard rails.
+    constant Real eastBounds[8]={-1.37,.39,-1.475,-1.325,.38,.49,-1.43,.44};
+    constant Real northBounds[6]={-.99,.99,-1.075,1.075,.977,-.977};
+    constant Integer eastEdges[5,2]=[1,2;3,4;5,6;7,8;7,8];
+    constant Integer northEdges[5,2]=[1,2;3,4;3,4;5,4;3,6];
+    constant Real deckHeight[5]={.425,.470,.481,.446,.446};
+    Real start[2],direction[2],eastCrossing[8],northCrossing[6],low,high,x0,x1,
+      t,delta,denominator,load,segment[3],unsupported;
+    Boolean parallelEast,parallelNorth;
     Integer lastContact;
   algorithm
     path:=freePath;clewSupport:=zeros(3);lastContact:=0;
     if paidLength>chord and min(freePath[:,3])+lead[3]<.481 then
       for span in 1:sheetSamples-1 loop
+        // Contact updates only the vertical coordinates. Shared horizontal edges
+        // intersect this span at the same parameter for every patch that uses them.
+        start:=lead[1:2]+freePath[span,1:2];
+        direction:=freePath[span+1,1:2]-freePath[span,1:2];
+        parallelEast:=abs(direction[1])<1e-9;
+        parallelNorth:=abs(direction[2])<1e-9;
+        eastCrossing:=if parallelEast then zeros(8) else (eastBounds-fill(start[1],8))/direction[1];
+        northCrossing:=if parallelNorth then zeros(6) else (northBounds-fill(start[2],6))/direction[2];
         for patch in 1:5 loop
-          start:=lead+path[span,:];direction:=path[span+1,:]-path[span,:];
           low:=0;high:=1;
-          for axis in 1:2 loop
-            if abs(direction[axis])<1e-9 then
-              if start[axis]<deck[patch,2*axis-1] or start[axis]>deck[patch,2*axis] then high:=-1;end if;
-            else
-              x0:=(deck[patch,2*axis-1]-start[axis])/direction[axis];
-              x1:=(deck[patch,2*axis]-start[axis])/direction[axis];
-              low:=max(low,min(x0,x1));high:=min(high,max(x0,x1));
+          if parallelEast then
+            if start[1]<eastBounds[eastEdges[patch,1]] or start[1]>eastBounds[eastEdges[patch,2]] then
+              high:=-1;
             end if;
-          end for;
+          else
+            x0:=eastCrossing[eastEdges[patch,1]];
+            x1:=eastCrossing[eastEdges[patch,2]];
+            low:=max(low,min(x0,x1));high:=min(high,max(x0,x1));
+          end if;
+          if parallelNorth then
+            if start[2]<northBounds[northEdges[patch,1]] or start[2]>northBounds[northEdges[patch,2]] then
+              high:=-1;
+            end if;
+          else
+            x0:=northCrossing[northEdges[patch,1]];
+            x1:=northCrossing[northEdges[patch,2]];
+            low:=max(low,min(x0,x1));high:=min(high,max(x0,x1));
+          end if;
           if low<=high then
             for edge in 1:2 loop
               t:=if edge==1 then low else high;
-              delta:=deck[patch,5]-lead[3]-(1-t)*path[span,3]-t*path[span+1,3];
+              delta:=deckHeight[patch]-lead[3]-(1-t)*path[span,3]-t*path[span+1,3];
               denominator:=(if span>1 then (1-t)^2 else 0)+(if span<sheetSamples-1 then t^2 else 0);
               if delta>0 and denominator>1e-7 then
                 if span>1 then path[span,3]:=path[span,3]+(1-t)*delta/denominator;end if;
