@@ -12,6 +12,7 @@ from shapely import STRtree, constrained_delaunay_triangles, make_valid, union_a
 from shapely.geometry import LineString, Point, Polygon, box
 
 from gltf import Scene, write
+from hydrography import draw_bank, load_water
 from road_deck import RoadDeck
 from materials import FACADE, GROUND_SCAN, STREET_LEVEL, material_library
 from vegetation import model_tree
@@ -140,7 +141,8 @@ def footprints(source):
     return entries
 
 
-def draw_surface(scene, terrain, geometry, material, rise, uv):
+def draw_surface(scene, terrain, geometry, material, rise, uv, elevation=None):
+    height = elevation or terrain.height
     for index in terrain.triangle_index.query(geometry, predicate="intersects"):
         clipped = geometry.intersection(terrain.triangle_index.geometries[index])
         for outline in polygons(clipped):
@@ -149,7 +151,7 @@ def draw_surface(scene, terrain, geometry, material, rise, uv):
                 if not triangle.exterior.is_ccw:
                     points.reverse()
                 scene.triangle(
-                    material, [(x, terrain.height(x, y) + rise, -y) for x, y in points],
+                    material, [(x, height(x, y) + rise, -y) for x, y in points],
                     [uv(x, y) for x, y in points]
                 )
 
@@ -295,6 +297,7 @@ def bake(source, destination, modelica):
     buildings=footprints(source)
     building_tree=STRtree([item[0].centroid for item in buildings])
     building_shapes=STRtree([item[0] for item in buildings])
+    waters, water_index = load_water(source, ORIGIN)
     landmarks=json.loads(Path(__file__).with_name("landmarks.json").read_text())
     tiles=[]
     for row in range(8):
@@ -307,6 +310,14 @@ def bake(source, destination, modelica):
             walk = paved.difference(asphalt)
             exposed = tile.difference(paved)
             common=Scene()
+            for k in sorted(water_index.query(tile, predicate="intersects")):
+                water = waters[k]
+                wet = union_all(list(polygons(exposed.intersection(water.outline))))
+                if wet.is_empty:
+                    continue
+                draw_surface(common, terrain, wet, "Water", 0, lambda x, y: (x / 4, -y / 4), water.elevation)
+                draw_bank(common, terrain, water, wet.boundary.difference(tile.boundary))
+                exposed = exposed.difference(wet)
             aerial = (col, row) == deck.aerial_tile
             draw_terrain(common, terrain, tile, exposed, aerial)
             if aerial:
@@ -343,7 +354,7 @@ def bake(source, destination, modelica):
                               far=key+"-far.glb",obstacles=collisions))
             print(key,len(collisions),flush=True)
     extent=[round(float(value),3) for value in terrain.extent.bounds]
-    profiles=json.loads(source.parents[1].joinpath("model.json").read_text())["spawns"]
+    profiles=json.loads(source.resolve().parents[1].joinpath("model.json").read_text())["spawns"]
     spawns = [dict(point, up=(deck.elevation if point.get("deck") else terrain.height)(
         point["east"], point["north"])) for point in profiles]
     result=dict(spawns=spawns,tiles=tiles,bounds=extent, origin=ORIGIN, buildings=len(buildings),roadSegments=len(center),

@@ -30,6 +30,20 @@ Information Office. The source JPEG, capture bounds, and attribution are kept
 with the [road deck input](Source/road-deck.json).
 [Indiana orthoimagery](https://registry.opendata.aws/in-imagery/)
 
+## Water
+
+The Central Canal and pond outlines are from the City of Indianapolis and
+Marion County through [IndyGIS Hydro](https://gis.indy.gov/server/rest/services/OpenData/OpenData_Hydro/MapServer).
+The portion of Pleasant Run inside the terrain is from the
+[IndianaMap National Hydrography Dataset](https://gisdata.in.gov/server/rest/services/Hosted/NHD_Local_Resolution_RO/FeatureServer/2).
+The [water snapshot](Source/water.json) records the projected polygons and
+surface elevations estimated from the
+[Indiana 2016–2020 1 m elevation model](https://www.in.gov/gis/geoinsights/posts/how-to-access-indianas-imagery-and-elevation-raster-datasets/).
+Water and banks are baked into both tile detail levels. The **Central Canal**
+camera shows the canal from above. Water is currently static scenery, and
+road crossings use the existing road elevations. The White River is west of
+this world's terrain.
+
 ## Street-level materials
 
 The near tiles use measured-scale, photographed asphalt, concrete, and
@@ -73,6 +87,9 @@ layers before baking. The checked-in snapshots support offline rebuilds.
 python3 Source/download.py Source
 gzip -nf Source/roads.json Source/buildings.json
 ```
+
+To refresh only the water outlines with the existing terrain extent, run
+`python3 Source/download.py Source --water-only`.
 
 The spawn coordinates are declared in [model.json](../model.json). The bake
 adds the corresponding ground elevations to the streamed tile index. The

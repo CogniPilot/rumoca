@@ -116,9 +116,12 @@ def write(scene, output, detail, shared_materials, prototypes, tile_textures=Non
             embedded[name].save(image, format="PNG")
             pbr.update(baseColorFactor=[1,1,1,1],
                        baseColorTexture=texture({"bufferView": view(image.getvalue()), "mimeType": "image/png"}))
-        elif detail and name in shared_materials:
+        elif name in shared_materials and (detail or name == "Water"):
             maps = shared_materials[name]
-            pbr.update(baseColorFactor=[1,1,1,1], baseColorTexture=texture({"uri": maps["color"]}))
+            if "color" in maps:
+                pbr.update(baseColorFactor=[1,1,1,1], baseColorTexture=texture({"uri": maps["color"]}))
+            if "roughness" in maps:
+                pbr["roughnessFactor"] = maps["roughness"]
             if "normal" in maps:
                 material["normalTexture"] = {**texture({"uri": maps["normal"]}), "scale": maps["normalScale"]}
             if "arm" in maps:

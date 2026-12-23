@@ -131,6 +131,15 @@ def relief_normal(image):
     return Image.fromarray(np.uint8((vectors * .5 + .5) * 255))
 
 
+def water_normal(destination):
+    t = np.linspace(0, 2 * np.pi, 128, endpoint=False)
+    x, y = np.meshgrid(t, t)
+    swell = np.sin(3 * x + 9 * y + 1.2 * np.sin(2 * x - y))
+    capillary = np.sin(11 * x - 19 * y + np.sin(4 * x + 2 * y))
+    height = Image.fromarray(np.uint8(126 + 19 * swell + 7 * capillary))
+    return save_image(relief_normal(height), destination, "indy-water-normal.png")
+
+
 def facade_images(style, masonry):
     size = (768, 256)
     rng = np.random.default_rng(9148 + list(FACADE).index(style))
@@ -165,6 +174,7 @@ def facade_images(style, masonry):
 def material_library(source, destination):
     textures = source / "materials"
     materials = ground_materials(textures, destination)
+    materials["Water"] = {"normal": water_normal(destination), "normalScale": .62, "roughness": .31}
     masonry = read_scan(textures, "brick_wall_02", "diff")
     for style in FACADE:
         stem = "indy-facade-" + style.lower().replace(" ", "-")
