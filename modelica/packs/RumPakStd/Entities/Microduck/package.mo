@@ -7,7 +7,7 @@ assembly: fifteen bodies from
 <a href=\"modelica://RumPakStd.Entities.Microduck.Components\">Components</a> joined by
 revolute servos whose reflected rotor inertia is the joint's
 <code>armature</code>, with sensor, camera and range-sensor mounts. Ground
-contact is <a href=\"modelica://Rumoca.MultiBodyLie.Contact\">Rumoca.MultiBodyLie.Contact</a>:
+contact is <a href=\"modelica://Rumoca.MultiBodyLie.Contact\">MultiBodyLie.Contact</a>:
 four sole spheres per foot and one sphere per body, against the plane z = 0
 with gravity along -z.</p>
 <p><a href=\"modelica://RumPakStd.Entities.Microduck.Stand\">Stand</a> raises the leg
@@ -22,6 +22,9 @@ advances the 15-hinge robot every 5 ms. A scene supplies gravity, applied loads 
 surface contacts for the current state. A scene that batches multiple physics steps
 can call <code>ArticulatedMechanics.motionSystem</code>, query contacts and loads
 at the returned body poses, and call <code>ContactDynamics.advance</code> at each step.
+<a href=\"modelica://RumPakStd.Entities.Microduck.FlatWalking\">FlatWalking</a>
+defines the sole geometry, observation order and reward for the flat-ground
+training example.
 <a href=\"modelica://RumPakStd.Entities.Microduck.ContinuousArticulatedPlant\">ContinuousArticulatedPlant</a>
 exposes the reduced-coordinate position and velocity equations for a solver selected by the host.</p>
 <p>Perception converts sixty-four beam intersections into simulated head ToF ranges and classifies

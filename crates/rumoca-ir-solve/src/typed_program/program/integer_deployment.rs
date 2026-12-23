@@ -2,9 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::fault_flow::FaultFlow;
 use super::register_uses::RegisterUses;
-use super::{SolveBinaryOperator, SolveIntegerIntervals, SolveOperation as Op, SolveRegisterId};
-use crate::SolveIntegerInterval;
+use super::{
+    SolveBinaryOperator, SolveIntegerIntervals, SolveOperation as Op, SolveRegisterId,
+    SolveScalarType, SolveStorageClass, TypedProgram,
+};
+use crate::{SolveIntegerDomain, SolveIntegerInterval};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +48,71 @@ impl SolveIntegerWidth {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct SolveIntegerFrame(std::collections::BTreeMap<usize, SolveIntegerWidth>);
+
+impl TypedProgram {
+    /// Whether a flat scalar Integer/Boolean body stays within an Integer
+    /// domain under the given input bounds. The caller establishes the input
+    /// bounds. All operands and intermediate values must fit.
+    #[must_use]
+    pub fn proves_scalar_integer_domain(
+        &self,
+        bounds: &[[i64; 2]],
+        domain: SolveIntegerDomain,
+    ) -> bool {
+        let input_slots = self
+            .slots()
+            .iter()
+            .filter(|slot| slot.storage() == SolveStorageClass::Input);
+        if input_slots.clone().count() != bounds.len()
+            || self.operations().iter().any(|row| {
+                !crate::typed_program::target_admission::regions(row.operation()).is_empty()
+            })
+        {
+            return false;
+        }
+        let inputs = input_slots
+            .zip(bounds)
+            .map(|(slot, &[low, high])| {
+                let value = slot.value_type();
+                let SolveScalarType::Integer(logical) = value.element_type() else {
+                    return None;
+                };
+                (value.dimensions().is_empty() && low <= high)
+                    .then(|| SolveIntegerInterval::span(logical, low, high))
+                    .flatten()
+                    .filter(|interval| interval.within(domain.minimum(), domain.maximum()))
+                    .map(Some)
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(inputs) = inputs else {
+            return false;
+        };
+        let flow = FaultFlow::of(
+            self.operations(),
+            self.register_types(),
+            self.slots(),
+            &inputs,
+        );
+        flow.region_class(self.operations(), self.slots())
+            .is_prunable()
+            && self
+                .register_types()
+                .iter()
+                .enumerate()
+                .all(|(index, value)| {
+                    value.dimensions().is_empty()
+                        && match value.element_type() {
+                            SolveScalarType::Boolean => true,
+                            SolveScalarType::Integer(_) => {
+                                flow.interval(SolveRegisterId(index as u32)).is_some_and(
+                                    |interval| interval.within(domain.minimum(), domain.maximum()),
+                                )
+                            }
+                            _ => false,
+                        }
+                })
+    }
+}
 
 impl SolveIntegerIntervals<'_> {
     /// Issued width of an Integer binary kernel whose original overflow and

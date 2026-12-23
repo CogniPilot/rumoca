@@ -100,6 +100,8 @@ pub struct TargetManifest {
     /// Enable checked packed literal-call plans in the Binary32 CUDA renderer.
     #[serde(default)]
     pub cuda_packed_calls: bool,
+    /// Launch policy kept outside the Solve construction profile.
+    pub cuda_maps: Option<rumoca_phase_codegen::CudaMapLaunch>,
     /// The proven folds this host target forks onto threads (`[host_forks]`).
     pub host_forks: Option<rumoca_ir_solve::SolveHostForks>,
     pub fmi_deployment: Option<rumoca_ir_solve::fmi::FmiDeploymentCapabilities>,
@@ -1476,6 +1478,12 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
             }))
     {
         bail!("cuda_packed_calls requires cuda-ode with nvptx-f32 arithmetic or a tile budget");
+    }
+    if let Some(launch) = manifest.cuda_maps {
+        if manifest.ir != TargetTemplateIr::Solve || manifest.name.as_deref() != Some("cuda-ode") {
+            bail!("[cuda_maps] requires the cuda-ode Solve target");
+        }
+        launch.validate()?;
     }
     Ok(())
 }

@@ -90,9 +90,18 @@ package NativeWalker "Native PPO training for flat-ground MicroDuck velocity tra
       Integer failed;
     algorithm
       (weights,meanReward,meanLoss,weightChange,headWeightChange,count,failed) :=
-        PPO.train(function NativeWalker.reset(command=command),
-          function NativeWalker.step(rig=rig,reference=reference,command=command),
-          walkerStateCount,Task.observations,A.hinges,hiddenCount,seed,worlds,rolloutSteps,updates,epochs);
+        PPO.train(
+          reset=function NativeWalker.reset(command=command),
+          step=function NativeWalker.step(rig=rig,reference=reference,command=command),
+          stateCount=walkerStateCount,
+          observationCount=Task.observations,
+          actionCount=A.hinges,
+          hiddenCount=hiddenCount,
+          seed=seed,
+          worlds=worlds,
+          rolloutSteps=rolloutSteps,
+          updates=updates,
+          epochs=epochs);
       transitions := count;
       failures := failed;
     end run;

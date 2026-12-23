@@ -2,7 +2,6 @@ Mechanics
 Components
 MatchedMechanics
 ArticulatedMechanics
-BamServos
 ContactDynamics
 SceneQuery
 FlatWalking

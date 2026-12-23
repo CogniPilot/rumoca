@@ -1,0 +1,51 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- if typed_pure_calls.owners|length != 1 %}
+  {{- fail("Expected one Modelica contact ordering key") }}
+{%- endif %}
+{%- set owner = typed_pure_calls.owners[0] %}
+{%- set ops = owner.body.operations|map(attribute="operation")|list %}
+{%- if ops|length != 5 or owner.inputs|length != 1 or owner.outputs|length != 1
+    or owner.inputs[0].scalar.kind != "integer" or owner.inputs[0].dimensions
+    or owner.outputs[0].value_type != owner.inputs[0] %}
+  {{- fail("Expected a scalar integer contact ordering key") }}
+{%- endif %}
+{%- set word, zero, sign, choose, result = ops %}
+{%- if word.operation != "load" or word.slot != 0
+    or zero.operation != "constant" or zero.value.kind.kind != "integer" or zero.value.kind.bits != 0
+    or sign.operation != "compare" or sign.operator != "less"
+    or sign.lhs != word.destination or sign.rhs != zero.destination
+    or choose.operation != "conditional" or choose.condition != sign.destination
+    or choose.captures != [word.destination] or choose.else_ifs or choose.destinations|length != 1
+    or result.operation != "store" or result.slot != 1 or result.source != choose.destinations[0] %}
+  {{- fail("Expected contact ordering to branch on the sign of the Float32 word") }}
+{%- endif %}
+{%- set negative = choose.if_true.body.operations|map(attribute="operation")|list %}
+{%- set nonnegative = choose.otherwise.body.operations|map(attribute="operation")|list %}
+{%- if negative|length != 5 or nonnegative|length != 4 %}
+  {{- fail("Unexpected branches in the Float32 total-order key") }}
+{%- endif %}
+{%- set left, one, minus_one, complement, negative_result = negative %}
+{%- set right, sign_bit, flip, nonnegative_result = nonnegative %}
+{%- if left.operation != "load" or left.slot != 0 or right.operation != "load" or right.slot != 0
+    or one.operation != "constant" or one.value.kind.kind != "integer" or one.value.kind.bits != 1
+    or minus_one.operation != "unary" or minus_one.operator != "negate" or minus_one.operand != one.destination
+    or complement.operation != "binary" or complement.operator != "subtract"
+    or complement.lhs != minus_one.destination or complement.rhs != left.destination
+    or negative_result.operation != "store" or negative_result.slot != 1 or negative_result.source != complement.destination
+    or sign_bit.operation != "constant" or sign_bit.value.kind.kind != "integer" or sign_bit.value.kind.bits != 2147483648
+    or flip.operation != "binary" or flip.operator != "subtract"
+    or flip.lhs != right.destination or flip.rhs != sign_bit.destination
+    or nonnegative_result.operation != "store" or nonnegative_result.slot != 1 or nonnegative_result.source != flip.destination %}
+  {{- fail("The checked Float32 key does not match the signed-word lowering") }}
+{%- endif %}
+
+// In the 32-bit launch ABI, subtracting the high bit is equivalent to flipping it.
+#define RMC_CONTACT_ORDER_KEY(word) \
+    const wp::int32 mask = {{ sign_bit.value.kind.bits }}; \
+    const wp::int32 zero = {{ zero.value.kind.bits }}; \
+    wp::uint32 masked = wp::bit_and(word, wp::uint32(mask)); \
+    bool negative = masked != wp::uint32(zero); \
+    wp::uint32 complemented = wp::invert(word); \
+    wp::uint32 flipped = wp::bit_xor(word, wp::uint32(mask)); \
+    return wp::where(negative, complemented, flipped)

@@ -71,6 +71,13 @@ int main(int argc, char** argv) {
     C(cuMemcpyHtoD(dcommands, commands.data(), sizeof(commands)));
     CUstream stream;
     C(cuStreamCreate(&stream, CU_STREAM_DEFAULT));
+    if constexpr (workspace_bytes_per_world > 0) {
+        CUdeviceptr workspace;
+        C(cuMemAlloc(&workspace, workspace_bytes_per_world * worlds));
+        CUfunction attach = function("_typed_workspace_attach");
+        void* attach_args[] = {&workspace};
+        C(cuLaunchKernel(attach, 1, 1, 1, 1, 1, 1, 0, stream, attach_args, nullptr));
+    }
     auto launch = [&](CUfunction entry, void** args) {
         C(cuLaunchKernel(entry, grid, 1, 1, block, 1, 1, 0, stream, args, nullptr));
     };

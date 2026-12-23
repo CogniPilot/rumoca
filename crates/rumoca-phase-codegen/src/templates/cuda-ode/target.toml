@@ -80,3 +80,7 @@ template = "device_support.cu.jinja"
 [[partials]]
 name = "cuda-cooperative-factor.cu.jinja"
 template = "cooperative_factor.cu.jinja"
+
+[[partials]]
+name = "cuda-map-dispatch.json.jinja"
+template = "map_dispatch.json.jinja"

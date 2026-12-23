@@ -1,0 +1,9 @@
+[
+  {
+    "id": "agibot",
+    "adapter": "agibot-training.mjs",
+    "export": "agibotTask",
+    "model": "RumPakStd.Entities.AgibotA3Ultra.VelocityTask",
+    "previewCapability": "agibotTraining"
+  }
+]

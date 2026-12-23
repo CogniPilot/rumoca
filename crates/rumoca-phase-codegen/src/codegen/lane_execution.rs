@@ -235,6 +235,33 @@ fn refresh_value(
     })
 }
 
+/// The ordered assignment runs used by a lane refresh, shared by executable
+/// entries and their deployment metadata. A projection owns its own refresh.
+pub(super) fn assignment_refresh_runs(
+    blocks: Value,
+    projection: Value,
+) -> Result<Value, minijinja::Error> {
+    let empty = || Value::from(Vec::<Value>::new());
+    if !projection.is_none() && projection.get_attr("blocks")?.len().unwrap_or(0) != 0 {
+        return Ok(empty());
+    }
+    let exact = blocks
+        .get_attr("continuous")?
+        .get_attr("algebraic_assignments")?;
+    if !exact.is_none() && !exact.is_undefined() {
+        let plan = exact.get_attr("scalar_plan")?;
+        if plan.get_attr("output_count")?.as_usize().unwrap_or(0) > 0 {
+            return plan.get_attr("device_runs");
+        }
+    }
+    let refresh = blocks.get_attr("lanes")?.get_attr("refresh")?;
+    if refresh.is_none() || refresh.is_undefined() {
+        Ok(empty())
+    } else {
+        refresh.get_attr("device_runs")
+    }
+}
+
 fn zero_domain(domain: solve::RootZeroDomain) -> i8 {
     match domain {
         solve::RootZeroDomain::Positive => 1,

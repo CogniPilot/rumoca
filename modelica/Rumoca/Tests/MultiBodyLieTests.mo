@@ -1,5 +1,26 @@
 within Rumoca.Tests;
 package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and ground contact of MultiBodyLie"
+  model CoupledJointProjection "Project inertia and effort through a shared independent coordinate"
+    import Coordinates = Rumoca.MultiBodyLie.AffineCoordinates;
+    constant Integer sourceRow[6]={1,2,2,3,3,3};
+    constant Integer sourceColumn[6]={1,1,2,1,2,3};
+    constant Integer coordinate[3]={1,1,2};
+    constant Integer slot[6]={1,1,1,2,2,3};
+    constant Real multiplicity[6]={1,2,1,1,1,1};
+    Real reducedMass[3];
+    Real reducedEffort[2];
+  initial equation
+    assert(Coordinates.validPackedProjection(sourceRow,sourceColumn,coordinate,
+      {1,2,4},{1,1,2},slot,multiplicity),"Identified off-diagonal inertia needs a factor of two");
+    assert(not Coordinates.validPackedProjection(sourceRow,sourceColumn,coordinate,
+      {1,2,4},{1,1,2},slot,ones(6)),"Reject a missing off-diagonal contribution");
+  equation
+    (reducedMass,reducedEffort)=Coordinates.projectPackedDynamics({2,1,4,3,-1,5},
+      {time,2,3},sourceRow,sourceColumn,coordinate,{1,2,1},slot,multiplicity,2,3);
+    assert(max(abs(reducedMass-{22,1,5})) < 1e-12 and
+      max(abs(reducedEffort-{time+4,3})) < 1e-12,"Match the reduced inertia and effort");
+  end CoupledJointProjection;
+
   model ShapeAppearance "Instances on one body can have independent visible and thermal appearance"
     inner MultiBodyLie.World world;
     MultiBodyLie.Geometry.VisualShapes shared(n=2,uri={"a","b"},bodyTemperature=285+time);
@@ -132,6 +153,70 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     assert(max(abs(shiftedForce-force))<1e-12 and max(abs(shiftedTorque-torque))<1e-12,
       "Translating the body and ground together must preserve contact");
   end TranslationInvariance;
+
+  model PackedBodyInertia "Packed projection agrees with dense inertia on a moving branched tree"
+    import Dynamics = Rumoca.MultiBodyLie.CenterOfMassFrame;
+    import Spatial = Rumoca.MultiBodyLie.Math;
+    import Tree = Rumoca.MultiBodyLie.TreeInertia;
+    constant Integer parent[4] = {0,1,2,1};
+    constant Integer coordinateParent[9] = Tree.coordinateParents(parent);
+    constant Integer start[10] = Tree.rowStarts(coordinateParent);
+    constant Integer entries = start[10]-1;
+    constant Integer row[entries] = Tree.rowIndices(start,entries);
+    constant Integer column[entries] = Tree.columnIndices(coordinateParent,entries,start);
+    constant Real localAxis[3,3] = {{1,0,0},{0,1,0},{0,0,1}};
+    constant Real inertia[4,6,6] = {Spatial.spatialInertia(i,{0.1*i,0.2,0.3},i*identity(3)) for i in 1:4};
+    constant Real armature[3] = {0.2,0.4,0.5};
+    constant Real speed[9] = {0.2,-0.3,0.4,0.5,-0.1,0.2,0.3,-0.4,0.5};
+    constant Real gravity[3] = {0,0,-9.81};
+    Real phase(start=0,fixed=true);
+    Real angle[3], jointRotation[3,3,3];
+    Real position[4,3], rotation[4,3,3], axis[3,3];
+    Real dense[9,9], denseBias[9], packed[entries], packedBias[9];
+  equation
+    der(phase) = 1;
+    angle = {phase,-phase,2*phase};
+    jointRotation = {Spatial.axisRotation(localAxis[i,:],angle[i]) for i in 1:3};
+    (position, rotation) = Spatial.revoluteTreePose(parent,localAxis,
+      {identity(3),identity(3),identity(3)},localAxis,angle,
+      {phase,2*phase,3*phase},Spatial.axisRotation({0,0,1},phase),jointRotation);
+    axis = {rotation[i+1,:,:]*localAxis[i,:] for i in 1:3};
+    (dense, denseBias) = Dynamics.massAndBias(parent,position,rotation,axis,inertia,armature,speed,gravity);
+    (packed, packedBias) = Dynamics.packedMassAndBias(parent,position,rotation,axis,inertia,armature,speed,gravity,row,column);
+    assert(max(abs(packed-Tree.packLower(dense,start,column))) < 1e-12,
+      "Independent packed entries must agree with the dense projection");
+    assert(max(abs(packedBias-denseBias)) < 1e-12, "Packed inertia must retain the dense bias");
+  end PackedBodyInertia;
+
+  model BranchKinematics "Branch ownership retains the parent-first pose of every body"
+    import Branches = Rumoca.MultiBodyLie.KinematicBranches;
+    import Spatial = Rumoca.MultiBodyLie.Math;
+    import Quat = Rumoca.LieGroups.SO3.Quat;
+    constant Integer parent[5] = {0,1,2,2,1};
+    constant Integer depth[5] = Branches.depths(parent);
+    constant Boolean leaf[5] = Branches.leaves(parent);
+    constant Integer path[3,3] = Branches.paths(parent,depth,leaf,3,3);
+    constant Integer owner[5] = Branches.owners(path,5);
+    constant Real offset[4,3] = {{1,0,0},{0,2,0},{0,0,3},{1,-1,0}};
+    constant Real axis[4,3] = {{0,0,1},{0,1,0},{1,0,0},{0,0,1}};
+    parameter Real mount[4,3,3] = {Spatial.axisRotation(axis[i,:],0.2*i) for i in 1:4}
+      annotation(Evaluate=false);
+    Real phase(start=0, fixed=true);
+    Real angle[4] = {phase, -2*phase, 0.5*phase, 3*phase};
+    Real rootPosition[3] = {phase,1+phase,2*phase};
+    Real rootRotation[3,3] = Spatial.axisRotation({1,0,0},phase);
+    Real jointRotation[4,3,3] = {Spatial.axisRotation(axis[i,:],angle[i]) for i in 1:4};
+    Real position[5,3], rotation[5,3,3], referencePosition[5,3], referenceRotation[5,3,3];
+  equation
+    der(phase) = 1;
+    (position, rotation) = Branches.pose(path,depth,owner,offset,
+      {Quat.product(Quat.from_DCM(mount[i,:,:]),Quat.exp_map(axis[i,:]*angle[i])) for i in 1:4},
+      rootPosition,Quat.exp_map({phase,0,0}));
+    (referencePosition, referenceRotation) = Spatial.revoluteTreePose(parent,offset,mount,
+      axis,angle,rootPosition,rootRotation,jointRotation);
+    assert(max(abs(position-referencePosition)) < 1e-12 and
+      max(abs(rotation-referenceRotation)) < 1e-12,"Branches must publish the parent-first pose");
+  end BranchKinematics;
 
   model SparseTreeInertia "A branching inertia factor can solve more than one generalized effort"
     import Inertia = Rumoca.MultiBodyLie.TreeInertia;
@@ -450,6 +535,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     HalfTurnResidue residue;
     FloatingTree tree;
     SparseTreeInertia sparseInertia;
+    CoupledJointProjection coupledJointProjection;
     DampedFloatingStep floatingStep;
     GroundSphere sphere;
     annotation(experiment(StartTime=0,StopTime=0.1,Interval=0.002,Tolerance=1e-8));

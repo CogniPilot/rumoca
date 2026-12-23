@@ -60,6 +60,38 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
       frictionLimit, warmAcceleration, lineSearchTolerance, scaledTolerance);
   end solve;
 
+  function solveAccelerationPrefix "Solve the active prefix of padded constraints"
+    input Real mass[:,size(mass,1)] "Symmetric positive-definite generalized mass";
+    input Real jacobian[:,size(mass,1)];
+    input Real regularization[size(jacobian,1)];
+    input Real reference[size(jacobian,1)];
+    input Real free[size(mass,1)];
+    input Integer activeRows "Rows after this prefix have zero Jacobian, target and force limit";
+    input Integer compactCapacity(min=1)=32;
+    input Real frictionLimit[size(jacobian,1)]=zeros(size(jacobian,1));
+    input Real scaledTolerance=0;
+    output Real acceleration[size(mass,1)];
+    output Boolean converged;
+  protected
+    Integer compact=min(compactCapacity,size(jacobian,1));
+  algorithm
+    assert(activeRows >= 0 and activeRows <= size(jacobian,1),
+      "Active constraints exceed the row capacity");
+    if activeRows == 0 then
+      acceleration := free;
+      converged := true;
+    elseif activeRows <= compact and compact < size(jacobian,1) then
+      (acceleration,,converged,) := Rumoca.Collision.UnilateralSolver.solveWithStatistics(
+        mass,jacobian[1:compact,:],regularization[1:compact],
+        reference[1:compact],free,frictionLimit=frictionLimit[1:compact],
+        scaledTolerance=scaledTolerance,activeRows=activeRows);
+    else
+      (acceleration,,converged,) := Rumoca.Collision.UnilateralSolver.solveWithStatistics(
+        mass,jacobian,regularization,reference,free,
+        frictionLimit=frictionLimit,scaledTolerance=scaledTolerance,activeRows=activeRows);
+    end if;
+  end solveAccelerationPrefix;
+
   function solveWithStatistics "Solve and report the accepted Newton steps"
     input Real mass[:, size(mass, 1)] "Symmetric positive-definite generalized mass";
     input Real jacobian[:, size(mass, 1)] "Normal or friction pyramid row Jacobians";
@@ -74,6 +106,7 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
       "Previous constrained acceleration, checked against the unconstrained start";
     input Real lineSearchTolerance = 1e-26 "Solver tolerance times the line search tolerance";
     input Real scaledTolerance = 0 "Positive to use inertia-scaled primal Newton termination";
+    input Integer activeRows = size(reference, 1) "Number of rows before inactive padding";
     output Real acceleration[size(free, 1)];
     output Real force[size(reference, 1)] "Unilateral or bounded dry friction multipliers";
     output Boolean converged;
@@ -84,12 +117,14 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     assert(maxIterations > 0 and tolerance > 0 and lineSearchTolerance >= 0,
       "The Newton iteration count and tolerance must be positive and the line search tolerance nonnegative");
     assert(scaledTolerance >= 0, "The scaled Newton tolerance must be nonnegative");
+    assert(activeRows >= 0 and activeRows <= size(reference, 1),
+      "Active constraints exceed the row capacity");
     warmSelected := useWarmAcceleration(mass, jacobian, regularization, reference,
-      free, frictionLimit, warmAcceleration);
+      free, frictionLimit, warmAcceleration, activeRows);
     (acceleration, force, converged, steps) := solveFromAcceleration(
       mass, jacobian, regularization, reference, free, tolerance, maxIterations,
       frictionLimit, if warmSelected then warmAcceleration else free,
-      lineSearchTolerance, scaledTolerance);
+      lineSearchTolerance, scaledTolerance, activeRows);
   end solveWithStatistics;
 
 protected
@@ -105,6 +140,7 @@ protected
     input Real initialAcceleration[size(free, 1)] = free;
     input Real lineSearchTolerance = 1e-26;
     input Real scaledTolerance = 0;
+    input Integer activeRows = size(reference, 1);
     output Real acceleration[size(free, 1)];
     output Real force[size(reference, 1)];
     output Boolean converged;
@@ -130,9 +166,9 @@ protected
   algorithm
     transition := regularization .* frictionLimit;
     acceleration := initialAcceleration;
-    residual := jacobian * acceleration - reference;
+    residual := rowProduct(jacobian, acceleration, activeRows) - reference;
     massCorrection := mass * (acceleration - free);
-    (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
+    (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual, activeRows);
     inertiaTrace := sum(mass[i,i] for i in 1:size(mass, 1));
     scale := 0;
     steps := 0;
@@ -160,6 +196,9 @@ protected
       end if;
       factorChanged := false;
       for row in 1:size(reference, 1) loop
+        if row > activeRows then
+          break;
+        end if;
         rowQuadratic := if transition[row] > 0 then abs(residual[row]) < transition[row] else residual[row] < 0;
         rowChange[row] := (if rowQuadratic then 1 else 0) - (if quadratic[row] then 1 else 0);
         factorChanged := factorChanged or rowChange[row] <> 0;
@@ -169,10 +208,10 @@ protected
       // solve. A row changes the Hessian only at a quadratic boundary.
       factorValid := iteration > 0;
       if factorValid and factorChanged then
-        (upper, factorValid) := updateNewtonFactor(upper, jacobian, regularization, rowChange);
+        (upper, factorValid) := updateNewtonFactor(upper, jacobian, regularization, rowChange, activeRows);
       end if;
       if not factorValid then
-        upper := factorNewtonMatrix(mass, jacobian, regularization, quadratic);
+        upper := factorNewtonMatrix(mass, jacobian, regularization, quadratic, activeRows);
       end if;
       direction := solveFactored(upper, -gradient);
       if scaledTolerance > 0 then
@@ -189,7 +228,7 @@ protected
       end if;
       (acceleration, residual, massCorrection, alpha, improvement) := newtonStep(
         mass, jacobian, regularization, frictionLimit, acceleration, direction, residual,
-        massCorrection, lineSearchTolerance * inertiaTrace);
+        massCorrection, lineSearchTolerance * inertiaTrace, activeRows);
       if scaledTolerance > 0 then
         if alpha == 0 then
           converged := true;
@@ -198,13 +237,13 @@ protected
         improvement := scale * improvement;
       end if;
       steps := steps + 1;
-      (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
+      (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual, activeRows);
     end for;
     // Check the returned state directly so rounding in the incremental
     // products cannot hide a failure to reach the requested tolerance.
-    residual := jacobian * acceleration - reference;
+    residual := rowProduct(jacobian, acceleration, activeRows) - reference;
     massCorrection := mass * (acceleration - free);
-    (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
+    (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual, activeRows);
     converged := max(abs(gradient)) <= tolerance;
     annotation(Documentation(info="<html>
 <p>Minimizes the generalized inertia-weighted departure from free acceleration
@@ -354,11 +393,15 @@ protected
     input Real free[size(mass, 1)];
     input Real frictionLimit[size(reference, 1)];
     input Real warmAcceleration[size(free, 1)];
+    input Integer activeRows = size(reference, 1);
     output Boolean selected;
   protected
     Real correction[size(free, 1)];
   algorithm
     for i in 1:size(reference, 1) loop
+      if i > activeRows then
+        break;
+      end if;
       assert(regularization[i] > 0, "Constraint regularization must be positive");
       assert(frictionLimit[i] >= 0, "Dry friction limits must be nonnegative");
     end for;
@@ -366,8 +409,9 @@ protected
     correction := warmAcceleration - free;
     if max(abs(correction)) > 0 then
       selected := 0.5 * (correction * (mass * correction)) + penaltyDifference(
-        jacobian * warmAcceleration - reference, jacobian * free - reference,
-        regularization, regularization .* frictionLimit) <= 0;
+        rowProduct(jacobian, warmAcceleration, activeRows) - reference,
+        rowProduct(jacobian, free, activeRows) - reference,
+        regularization, regularization .* frictionLimit, activeRows) <= 0;
     end if;
   end useWarmAcceleration;
 
@@ -379,11 +423,26 @@ protected
     projected := if transition > 0 then max(-transition, min(transition, residual)) else min(0, residual);
   end projectedResidual;
 
+  function rowProduct "Multiply the active Jacobian rows independently"
+    input Real jacobian[:, :];
+    input Real motion[size(jacobian, 2)];
+    input Integer activeRows;
+    output Real product[size(jacobian, 1)];
+  algorithm
+    if activeRows == size(jacobian, 1) then
+      product := jacobian * motion;
+    else
+      product := {if row <= activeRows then jacobian[row,:] * motion else 0
+        for row in 1:size(jacobian, 1)};
+    end if;
+  end rowProduct;
+
   function penaltyDifference
     input Real candidate[:];
     input Real current[size(candidate, 1)];
     input Real regularization[size(candidate, 1)];
     input Real transition[size(candidate, 1)];
+    input Integer activeRows;
     output Real difference;
   protected
     Real candidateProjection;
@@ -391,6 +450,9 @@ protected
   algorithm
     difference := 0;
     for i in 1:size(candidate, 1) loop
+      if i > activeRows then
+        break;
+      end if;
       candidateProjection := projectedResidual(candidate[i], transition[i]);
       currentProjection := projectedResidual(current[i], transition[i]);
       difference := difference + 0.5 * (
@@ -405,18 +467,26 @@ protected
     input Real transition[size(jacobian, 1)];
     input Real massCorrection[size(jacobian, 2)];
     input Real residual[size(jacobian, 1)];
+    input Integer activeRows;
     output Real force[size(residual, 1)];
     output Real gradient[size(massCorrection, 1)];
   protected
     Real generalizedForce;
   algorithm
+    force := zeros(size(residual, 1));
     for i in 1:size(residual, 1) loop
+      if i > activeRows then
+        break;
+      end if;
       force[i] := if transition[i] > 0 then -projectedResidual(residual[i], transition[i]) / regularization[i]
         else max(0, -residual[i] / regularization[i]);
     end for;
     for column in 1:size(jacobian, 2) loop
       generalizedForce := 0;
       for row in 1:size(jacobian, 1) loop
+        if row > activeRows then
+          break;
+        end if;
         generalizedForce := generalizedForce + jacobian[row, column] * force[row];
       end for;
       gradient[column] := massCorrection[column] - generalizedForce;
@@ -428,6 +498,7 @@ protected
     input Real jacobian[:, size(mass, 1)];
     input Real regularization[size(jacobian, 1)];
     input Boolean quadratic[size(jacobian, 1)];
+    input Integer activeRows;
     output Real upper[size(mass, 1), size(mass, 1)];
   protected
     Real hessian[size(mass, 1), size(mass, 2)];
@@ -440,6 +511,9 @@ protected
     hessian := mass;
     columns := fill(0, size(mass, 1));
     for row in 1:size(quadratic, 1) loop
+      if row > activeRows then
+        break;
+      end if;
       if quadratic[row] then
         // A dry friction row touches one coordinate, while a contact row only
         // touches its two ancestor chains. Accumulate the same rank-one term
@@ -473,6 +547,7 @@ protected
     input Real jacobian[:, size(upper, 1)];
     input Real regularization[size(jacobian, 1)];
     input Integer rowChange[size(jacobian, 1)];
+    input Integer activeRows;
     output Real factor[size(upper, 1), size(upper, 2)];
     output Boolean valid;
   protected
@@ -490,6 +565,9 @@ protected
     factor := upper;
     valid := true;
     for row in 1:size(jacobian, 1) loop
+      if row > activeRows then
+        break;
+      end if;
       if rowChange[row] <> 0 then
         change := rowChange[row];
         work := jacobian[row,:] * sqrt(1 / regularization[row]);
@@ -530,6 +608,7 @@ protected
     input Real residual[size(jacobian, 1)];
     input Real massCorrection[size(mass, 1)];
     input Real scaledLineTolerance;
+    input Integer activeRows;
     output Real candidate[size(acceleration, 1)];
     output Real nextResidual[size(residual, 1)];
     output Real nextMassCorrection[size(mass, 1)];
@@ -550,11 +629,12 @@ protected
       improvement := 0;
       return;
     end if;
-    rowDirection := jacobian * direction;
+    rowDirection := rowProduct(jacobian, direction, activeRows);
     massDirection := mass * direction;
     curvature := direction * massDirection;
     (alpha, improvement) := PrimalLineSearch.minimize(massCorrection * direction, curvature,
-      residual, rowDirection, regularization, frictionLimit, scaledLineTolerance * directionNorm);
+      residual, rowDirection, regularization, frictionLimit,
+      scaledLineTolerance * directionNorm, activeRows=activeRows);
     candidate := acceleration + alpha * direction;
     nextResidual := residual + alpha * rowDirection;
     nextMassCorrection := massCorrection + alpha * massDirection;

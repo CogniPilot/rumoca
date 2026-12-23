@@ -1,18 +1,35 @@
+{%- from "fmi-typed-arithmetic.jinja" import ctype, integer -%}
 {%- macro factor_observer(forwards_assertions) -%}
 typedef struct {
     void* scratch;
-    bool (*run)(void*);
+    const void* input;
+    void* output;
+    void* auxiliary;
+    bool (*run)(void*, const void*, void*, void*);
     bool accepted;
 } RmcCudaFactorWorker;
 #if defined(__CUDACC__) && (!defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 700)
 #define RMC_CUDA_FACTOR_WORKER
+// A caller may place an operand in lane zero's private frame. Cooperate
+// only for buffers that every lane in this warp can legally access.
+template <typename Real>
+static __device__ __forceinline__ void rmc_factor_copy(Real* output, const Real* input, size_t count) {
+    const bool shared_input = __isGlobal(input) || __isShared(input);
+    const bool shared_output = __isGlobal(output) || __isShared(output);
+    const unsigned stride = shared_input && shared_output ? 32 : 1;
+    const unsigned lane = threadIdx.x;
+    if (lane < stride) {
+        for (size_t k = lane; k < count; k += stride) output[k] = input[k];
+    }
+}
+
 // Both routes enter the same exchange from a full warp. A null command
 // retires the assisting lanes after the leading lane finishes its RHS.
 RMC_UNUSED static __device__ __noinline__ bool rmc_factor_exchange(RmcCudaFactorWorker* worker) {
     __syncwarp();
     const auto run = worker->run;
     if (!run) return false;
-    const bool accepted = run(worker->scratch);
+    const bool accepted = run(worker->scratch, worker->input, worker->output, worker->auxiliary);
     if (threadIdx.x == 0) worker->accepted = accepted;
     __syncwarp();
     return true;
@@ -25,6 +42,61 @@ typedef struct { void* context; bool forwarded; RmcCudaFactorWorker* factor_work
 {% endif -%}
 {%- endmacro %}
 
+{%- macro warp_map(name, op, types) -%}
+{% set plan = op.warp_map -%}
+{% set result = op.body.outputs[0] -%}
+#if defined(RMC_CUDA_FACTOR_WORKER)
+static __device__ bool {{ name }}_work(void* scratch, const void* inputs, void* output, void*) {
+    const auto* captured = static_cast<const void* const*>(inputs);
+    auto* result = reinterpret_cast<{{ ctype(result) }}*>(static_cast<unsigned char*>(scratch) + {{ plan.result_offset }}u * sizeof(uint64_t));
+{% if plan.worker_workspace_bytes -%}
+    alignas(uint64_t) unsigned char point_workspace[{{ plan.worker_workspace_bytes }}u];
+{% endif -%}
+    int64_t index;
+    const void* point_inputs[] = {
+{% for capture in op.captures -%}
+        captured[{{ loop.index0 }}],
+{% endfor -%}
+        &index
+    };
+    bool accepted = true;
+    for (size_t point = threadIdx.x; point < {{ plan.points }}u; point += 32) {
+        index = {{ integer(plan.stage_first) }} + (int64_t)point;
+        void* point_output[] = { result + point * {{ result.scalar_count }}u };
+        const int status = {{ name }}(point_inputs, point_output, nullptr, {% if plan.worker_workspace_bytes %}point_workspace{% else %}static_cast<unsigned char*>(scratch){% endif %});
+        accepted = accepted && status == 0;
+    }
+    if (!__all_sync(0xffffffffu, accepted)) return false;
+    __syncwarp();
+    rmc_factor_copy(static_cast<{{ ctype(result) }}*>(output), result, {{ plan.result_cells }}u);
+    return true;
+}
+
+static __device__ bool {{ name }}_try_warp(RmcCudaFactorWorker* worker, const void* const* in, void* out) {
+    auto* captured = static_cast<const void**>(worker->scratch);
+{% for capture in op.captures -%}
+    {
+        const void* source = in[{{ loop.index0 }}];
+        if (!(__isGlobal(source) || __isShared(source))) {
+            auto* staging = static_cast<unsigned char*>(worker->scratch) + {{ plan.capture_offsets[loop.index0] }}u * sizeof(uint64_t);
+            rmc_device_copy(staging, source, {{ plan.capture_lengths[loop.index0] }}u * sizeof({{ ctype(types[capture]) }}));
+            source = staging;
+        }
+        captured[{{ loop.index0 }}] = source;
+    }
+{% endfor -%}
+    worker->input = captured;
+    worker->output = out;
+    worker->auxiliary = nullptr;
+    worker->run = {{ name }}_work;
+    rmc_factor_exchange(worker);
+    // The warp publishes its scratch only on success. A fault replays the ordered loop and
+    // allows the ordinary first failing point to report its exact status.
+    return worker->accepted;
+}
+#endif
+{% endmacro %}
+
 {%- macro typed_copy() -%}
 /* Keep large typed copies as a counted walk. A sized memcpy here can
  * expand thousands of loads and stores into the caller's PTX. */
@@ -32,6 +104,29 @@ RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination
     unsigned char* dst = (unsigned char*)destination;
     const unsigned char* src = (const unsigned char*)source;
 #if defined(__CUDA_ARCH__)
+    /* The untyped pointer ABI leaves memcpy without an alignment guarantee.
+     * Two aligned words fit in one vector load and store. */
+    const size_t address_bits = (size_t)dst | (size_t)src;
+    if ((address_bits & 15u) == 0) {
+#pragma unroll 1
+        while (bytes >= 16u) {
+            asm volatile ("{ .reg .b64 lo, hi; ld.v2.b64 {lo, hi}, [%0]; st.v2.b64 [%1], {lo, hi}; }"
+                :: "l"(src), "l"(dst) : "memory");
+            src += 16u;
+            dst += 16u;
+            bytes -= 16u;
+        }
+    }
+    if ((address_bits & 7u) == 0) {
+#pragma unroll 1
+        while (bytes >= sizeof(uint64_t)) {
+            asm volatile ("{ .reg .b64 word; ld.b64 word, [%0]; st.b64 [%1], word; }"
+                :: "l"(src), "l"(dst) : "memory");
+            src += sizeof(uint64_t);
+            dst += sizeof(uint64_t);
+            bytes -= sizeof(uint64_t);
+        }
+    }
 #pragma unroll 1
 #endif
     while (bytes >= sizeof(uint64_t)) {

@@ -3,6 +3,8 @@ within RumPakStd.Entities.Microduck;
 package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trainer"
   import A = RumPakStd.Entities.Microduck.ArticulatedMechanics;
   import Quat = Rumoca.LieGroups.SO3.Quat;
+  import Tracking = Rumoca.ReinforcementLearning.VelocityTracking;
+  import Ground = Rumoca.Collision.MeshPlane;
 
   constant Integer observations = 9 + 3*RumPakStd.Entities.Microduck.ArticulatedMechanics.hinges;
   constant Integer pollenStateAndTwist = 9 + 3*A.hinges;
@@ -18,6 +20,10 @@ package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trai
   constant Real soleCorners[4,3](each unit="m") =
     {{-0.035,-0.020,0},{-0.035,0.020,0},{0.035,-0.020,0},{0.035,0.020,0}};
   constant Real soleRadius(unit="m") = 0.003;
+  constant Integer physicsSubsteps = 4 "Physics steps per policy action";
+  constant Real soleSamples[2,4,3] =
+    {{soleOffset+soleToBody[foot,:,:]*soleCorners[corner,:] for corner in 1:4} for foot in 1:2}
+    "Sole sphere centres in the two foot frames";
 
   record Commands "Commands in the Pollen mouth-v1 observation layout"
     Real twist[3] "Forward and lateral velocity and yaw rate";
@@ -81,7 +87,7 @@ package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trai
       configuration[8:A.positions]-A.home,0.05*velocity[7:A.dofs],previousAction);
   end observe;
 
-  function advance "Advance a 50 Hz control tick using four articulated contact solves"
+  partial function ControlStep "State and action for one control tick"
     input A.Geometry rig;
     input A.ReferenceInertia reference;
     input Real configuration[A.positions];
@@ -92,6 +98,22 @@ package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trai
     output Real nextVelocity[A.dofs];
     output Real nextAcceleration[A.dofs];
     output Boolean converged;
+  end ControlStep;
+
+  function advance "Advance one control tick using Newton contact and damped force Euler"
+    extends ControlStep;
+  algorithm
+    (nextConfiguration,nextVelocity,nextAcceleration,converged) :=
+      RumPakStd.Entities.Microduck.FlatWalking.advanceWith(
+        rig,reference,configuration,velocity,acceleration,action,
+        function Rumoca.Collision.UnilateralSolver.newton(),
+        function Rumoca.MultiBodyLie.Integration.dampedForceEulerVelocity());
+  end advance;
+
+  function advanceWith "Advance one control tick using the supplied contact and integration algorithms"
+    extends ControlStep;
+    input Rumoca.Collision.UnilateralSolver.Solve constraintSolver;
+    input Rumoca.MultiBodyLie.Integration.VelocityStep velocitySolver;
   protected
     Real mass[A.dofs,A.dofs];
     Real bias[A.dofs];
@@ -105,7 +127,6 @@ package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trai
     Real gap[8];
     Integer body[8];
     Integer contactCount;
-    Real centre[3];
     Real soleForce[2];
     Boolean solved;
   algorithm
@@ -113,35 +134,19 @@ package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trai
     nextVelocity := velocity;
     nextAcceleration := acceleration;
     converged := true;
-    normal := {{0.0,0.0,1.0} for i in 1:8};
-    for substep in 1:4 loop
+    for substep in 1:physicsSubsteps loop
       (mass,bias,servo,bodyPosition,bodyRotation,jointAxis,damping) :=
         A.motionSystem(rig,nextConfiguration,nextVelocity,action,false,A.home,{0,0,-9.80665});
-      point := zeros(8,3);
-      gap := zeros(8);
-      body := fill(1,8);
-      contactCount := 0;
-      for foot in 1:2 loop
-        for corner in 1:4 loop
-          centre := bodyPosition[footBody[foot],:] +
-            bodyRotation[footBody[foot],:,:]*(soleOffset+soleToBody[foot,:,:]*soleCorners[corner,:]);
-          if centre[3] < soleRadius then
-            contactCount := contactCount + 1;
-            gap[contactCount] := centre[3]-soleRadius;
-            point[contactCount,:] := {centre[1],centre[2],0.5*gap[contactCount]};
-            body[contactCount] := footBody[foot];
-          end if;
-        end for;
-      end for;
+      (point,normal,gap,body,contactCount) :=
+        Ground.groundSphereSamples(footBody,soleSamples,soleRadius,bodyPosition,bodyRotation);
       (nextConfiguration,nextVelocity,nextAcceleration,soleForce,solved) := ContactDynamics.advanceWith(
-        point,normal,gap,body,contactCount,controlStep/4,0.8,reference.body[:,1],
+        point,normal,gap,body,contactCount,controlStep/physicsSubsteps,0.8,reference.body[:,1],
         zeros(A.dofs),reference.coordinate,false,nextConfiguration,nextVelocity,nextAcceleration,
         true,bodyPosition,bodyRotation,jointAxis,mass,damping,servo-bias,true,
-        function Rumoca.Collision.UnilateralSolver.newton(),
-        function Rumoca.MultiBodyLie.Integration.dampedForceEulerVelocity());
+        constraintSolver,velocitySolver);
       converged := converged and solved;
     end for;
-  end advance;
+  end advanceWith;
 
   function reward "Score command tracking, posture and action changes at the end of a control tick"
     input Real configuration[A.positions];
@@ -153,17 +158,34 @@ package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trai
     output Boolean fallen;
   protected
     Real bodyToWorld[3,3];
-    Real linear[3];
-    Real up;
+    Real bodyVelocity[3];
+    Real trackingError[3];
+    Real uprightness;
+    Real speedScore;
+    Real yawScore;
+    Real uprightScore;
+    Real angularMotionPenalty;
+    Real actionChangePenalty;
   algorithm
     bodyToWorld := Quat.to_DCM(configuration[4:7]);
-    linear := transpose(bodyToWorld)*velocity[1:3];
-    up := bodyToWorld[3,3];
-    fallen := configuration[3] < spawnHeight/2 or up < 0.6;
-    score := controlStep*(2*exp(-sum((linear[1:2]-command[1:2]).^2)/0.1)
-      +2*exp(-(velocity[6]-command[3])^2/0.5)
-      +2*exp(-(1-up)^2/0.05)
-      -0.05*sum(velocity[4:5].^2)
-      -0.1*sum((action-previousAction).^2)) - (if fallen then 1 else 0);
+    bodyVelocity := transpose(bodyToWorld)*velocity[1:3];
+    trackingError := Tracking.error(bodyVelocity,velocity[4:6],command);
+    uprightness := bodyToWorld[3,3];
+    fallen := configuration[3] < spawnHeight/2 or uprightness < 0.6;
+    speedScore := 2*exp(-sum(trackingError[1:2].^2)/0.1);
+    yawScore := 2*exp(-trackingError[3]^2/0.5);
+    uprightScore := 2*exp(-(1-uprightness)^2/0.05);
+    angularMotionPenalty := 0.05*sum(velocity[4:5].^2);
+    actionChangePenalty := 0.1*sum((action-previousAction).^2);
+    score := controlStep*(speedScore+yawScore+uprightScore-angularMotionPenalty-actionChangePenalty)
+      - (if fallen then 1 else 0);
   end reward;
+
+  annotation(Documentation(info="<html>
+<p>The task defines the sole sphere geometry, policy observations and rewards.
+Use <code>observe</code> and <code>reward</code> to connect the task to a
+controller. Call <code>advance</code> to use the default contact and integration
+methods or pass your own methods to <code>advanceWith</code>. The action is
+held for one 20 ms control tick.</p>
+</html>"));
 end FlatWalking;

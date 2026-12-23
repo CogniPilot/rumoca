@@ -14,3 +14,7 @@ MicroduckBatteryTests
 MicroduckSceneTests
 MicroduckTests
 ReinforcementLearningTests
+AgibotDynamicsTests
+AgibotSensorTests
+SonicActuatorTests
+ImplicitJointDriveTests

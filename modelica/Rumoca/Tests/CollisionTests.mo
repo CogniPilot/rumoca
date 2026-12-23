@@ -1,5 +1,78 @@
 within Rumoca.Tests;
 package CollisionTests "Collision scene tables, the plane-sphere pair and the shared contact force law"
+  model RelativePointJacobians "Preserve the ground signs and cancel shared motion in self-contact"
+    function contactJacobiansAt
+      input Integer first;
+      input Real point[3];
+      output Real linear[3,7];
+      output Real angular[3,7];
+    algorithm
+      (linear,angular) := Collision.PyramidalContact.relativePointJacobians(
+        first,3,7,{0,1,2},{0,1,7},{0,6,1},{0,0,1},zeros(3,3),
+        {identity(3),identity(3),identity(3)},[0,0,0],[0,0,1],point);
+    end contactJacobiansAt;
+    Real groundLinear[3,7];
+    Real groundAngular[3,7];
+    Real fixedLinear[3,7];
+    Real fixedAngular[3,7];
+    Real relativeLinear[3,7];
+    Real relativeAngular[3,7];
+  equation
+    (groundLinear,groundAngular) = contactJacobiansAt(0,{time,0,0});
+    (fixedLinear,fixedAngular) = contactJacobiansAt(1,{time,0,0});
+    (relativeLinear,relativeAngular) = contactJacobiansAt(2,{time,0,0});
+    assert(max(abs(groundLinear-fixedLinear)) == 0 and
+      max(abs(groundAngular-fixedAngular)) == 0 and
+      max(abs(groundLinear[:,1:3]-identity(3))) == 0,
+      "The fixed world index or fixed world body leaves the moving Jacobian unchanged");
+    assert(max(abs(relativeLinear[:,1:6])) == 0 and max(abs(relativeAngular[:,1:6])) == 0 and
+      max(abs(relativeLinear[:,7]-{0,time,0})) == 0 and max(abs(relativeAngular[:,7]-{0,0,1})) == 0,
+      "Relative contact keeps the hinge motion and cancels the shared base motion");
+  end RelativePointJacobians;
+
+  model PaddedConstraintPrefix "Ignore inactive padding without changing the coupled solution"
+    import Constraints = Rumoca.Collision.UnilateralSolver;
+    constant Real mass[2,2]=[2,0.25;0.25,3];
+    constant Real jacobian[4,2]=[1,0;0,1;0,0;0,0];
+    constant Real regularization[4]={0.2,0.3,1,1};
+    constant Real frictionLimit[4]={0,0.3,0,0};
+    Real free[2]={-0.5+time,-1-time};
+    Real full[2];
+    Real compact[2];
+    Real retained[2];
+    Real unconstrained[2];
+    Real warm[2];
+    Real warmPrefix[2];
+    Real warmForce[4];
+    Real prefixForce[4];
+    Boolean warmConverged;
+    Boolean prefixConverged;
+    Integer warmSteps;
+    Integer prefixSteps;
+  equation
+    (full,,)=Constraints.solve(mass,jacobian,regularization,{0.1,0,0,0},free,
+      frictionLimit=frictionLimit,scaledTolerance=1e-13);
+    (compact,)=Constraints.solveAccelerationPrefix(mass,jacobian,regularization,
+      {0.1,0,0,0},free,2,compactCapacity=2,frictionLimit=frictionLimit,scaledTolerance=1e-13);
+    (retained,)=Constraints.solveAccelerationPrefix(mass,jacobian,regularization,
+      {0.1,0,0,0},free,2,compactCapacity=1,frictionLimit=frictionLimit,scaledTolerance=1e-13);
+    (unconstrained,)=Constraints.solveAccelerationPrefix(mass,zeros(4,2),
+      ones(4),zeros(4),free,0);
+    (warm,warmForce,warmConverged,warmSteps) = Constraints.solveWithStatistics(
+      mass,jacobian,regularization,{0.1,0,0,0},free,frictionLimit=frictionLimit,
+      warmAcceleration={0.2,0.3},scaledTolerance=1e-13);
+    (warmPrefix,prefixForce,prefixConverged,prefixSteps) = Constraints.solveWithStatistics(
+      mass,jacobian,regularization,{0.1,0,0,0},free,frictionLimit=frictionLimit,
+      warmAcceleration={0.2,0.3},scaledTolerance=1e-13,activeRows=2);
+    assert(max(abs(compact-full)) < 1e-12 and
+      max(abs(retained-full)) < 1e-12,"Both capacity routes must solve the same contact problem");
+    assert(max(abs(unconstrained-free)) == 0,
+      "An empty constraint prefix leaves the free acceleration intact");
+    assert(max(abs(warm-warmPrefix)) < 1e-12 and max(abs(warmForce-prefixForce)) < 1e-12
+      and warmConverged == prefixConverged and warmSteps == prefixSteps,
+      "The active prefix preserves Newton results and the warm-start decision");
+  end PaddedConstraintPrefix;
+
   model FiniteConvexGap "Separation, overlap and tilted edge contact under the same query"
     import Rumoca.Collision.ConvexPolytope;
     constant Real c = sqrt(2) / 2;
@@ -49,6 +122,26 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
         "Contact query must retain penetration depth and both witnesses");
       passed := true;
     end checkContactCertificate;
+    function checkVertexPrefixes
+      output Boolean passed;
+    protected
+      Real gap;
+      Real pointA[3];
+      Real pointB[3];
+      Real normal[3];
+      Boolean converged;
+      Real verticesA[9,3];
+      Real verticesB[10,3];
+    algorithm
+      verticesA := cat(1, ConvexPolytope.boxVertices(zeros(3), identity(3), fill(0.5,3)), {{10,0,0}});
+      verticesB := cat(1, ConvexPolytope.boxVertices({0.75,0,0}, identity(3), fill(0.5,3)),
+        {{-10,0,0},{10,0,0}});
+      (gap,pointA,pointB,normal,converged,,) := ConvexPolytope.signedDistanceWithFeatures(
+        verticesA,verticesB,{-0.75,0,0},vertexCountA=8,vertexCountB=8);
+      assert(converged and abs(gap+0.25)<1e-10 and
+        max(abs(pointA-pointB-gap*normal))<1e-10, "Inactive vertices must not affect penetration witnesses");
+      passed := true;
+    end checkVertexPrefixes;
     function checkShallowContact
       output Boolean passed;
     protected
@@ -83,6 +176,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     assert(check({0.6, 0.6, 0.1}, rotation, {0.2, 0.2, 0.25}, 0.2 * c - 0.2, {-c, -c, 0}),
       "Rotated boxes contacting across a corner");
     assert(checkContactCertificate(), "Contact-only query certificates");
+    assert(checkVertexPrefixes(), "Active vertex prefixes define the collision hulls");
     assert(checkShallowContact(), "Shallow interior triangle penetration");
   end FiniteConvexGap;
 
@@ -845,6 +939,9 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     miss=Geometry.triangleConvex([1.2,0,0;1.3,0.1,0;1.2,0,0.1],planes,zeros(3));
     assert(Geometry.sphereBoundsOverlap({0,0,0},1,{2,0,0},1)
       and not Geometry.sphereBoundsOverlap({0,0,0},1,{2.01,0,0},1),"Bounding spheres include touching candidates");
+    assert(Geometry.sphereBoundsOverlap({0,0,0},1,{1.99,0,0},1,includeTouching=false)
+      and not Geometry.sphereBoundsOverlap({0,0,0},1,{2,0,0},1,includeTouching=false),
+      "A strict bounding-sphere scan excludes touching candidates");
     assert(Geometry.aabbOverlap(fill(-1,3),fill(1,3),{1,-1,-1},{2,1,1})
       and not Geometry.aabbOverlap(fill(-1,3),fill(1,3),{1.01,-1,-1},{2,1,1}),"Box bounds include touching candidates");
     assert(abs(Geometry.boundsProjectionMin(fill(-1,3),fill(1,3),{-2,3,0})+5)<1e-12,
@@ -858,6 +955,38 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       and max(abs(rejected.armB-{1,1.5,0}))<1e-12,"An early rejection retains the first separating plane's witness");
     assert(clipped.gap<0 and abs(miss.gap)<1e-12,"Clipping admits the crossing triangle and rejects the separated one");
   end BoundsAndMesh;
+
+  model ConvexPairOrder "Rejected candidate pairs leave the contact prefix intact"
+    import Pairs = Rumoca.Collision.ConvexPairs;
+    parameter Pairs.Colliders colliders(shapes=4,maxVertices=2,pairs=4,
+      body={1,2,3,4},pair={{1,2},{1,3},{2,3},{1,4}},center=zeros(4,3),
+      bound=fill(0.5,4),sweep=fill(0.5,4),vertices=zeros(4,2,3));
+    parameter Pairs.Colliders packed(shapes=4,maxVertices=2,pairs=4,packedVertexCount=4,
+      body=colliders.body,pair=colliders.pair,center=colliders.center,bound=colliders.bound,
+      sweep=colliders.sweep,vertices=zeros(1,2,3),packedVertices=zeros(5,3),
+      vertexStart={1,2,3,4,5});
+    parameter Real position[4,3]={{0,0,0},{3,0,0},{0.75,0,0},{-0.25,0,0}};
+    parameter Real rotation[4,3,3]={identity(3) for body in 1:4};
+    Real point[3,3], normal[3,3], gap[3];
+    Integer body[3], other[3], count;
+    Real packedPoint[3,3], packedNormal[3,3], packedGap[3];
+    Integer packedBody[3], packedOther[3], packedCount;
+  equation
+    (point,normal,gap,body,other,count)=Pairs.appendSelfContacts(colliders,position,rotation,1,
+      zeros(3,3),{{0,0,1},{0,0,0},{0,0,0}},{0.1,0,0},{2,0,0},{0,0,0});
+    (packedPoint,packedNormal,packedGap,packedBody,packedOther,packedCount)=
+      Pairs.appendSelfContacts(packed,position,rotation,1,
+        zeros(3,3),{{0,0,1},{0,0,0},{0,0,0}},{0.1,0,0},{2,0,0},{0,0,0});
+    assert(count==3 and body[1]==2 and body[2]==1 and body[3]==1
+      and other[1]==0 and other[2]==3 and other[3]==4,
+      "The scan skips separated pairs and retains the order after terrain contacts");
+    assert(abs(gap[1]-0.1)<1e-12 and abs(gap[2]+0.25)<1e-12 and abs(gap[3]+0.75)<1e-12,
+      "The terrain gap and each pair's signed gap are preserved");
+    assert(packedCount==count and max(abs(packedBody-body))==0 and max(abs(packedOther-other))==0
+      and max(abs(packedGap-gap))<1e-12 and max(abs(packedPoint-point))<1e-12
+      and max(abs(packedNormal-normal))<1e-12,
+      "The packed one-vertex sphere uses the same endpoints as the padded hull");
+  end ConvexPairOrder;
 
   model SurfaceWitnesses "Closest points on segments and two-sided triangles"
     import Geometry = Rumoca.Collision;
@@ -1027,6 +1156,8 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end CylinderBoxWitnesses;
 
   model Suite "Plane pairs and the scene tables against the ground wrench; sphere and capsule pairs against analytic cases and at their degenerate poses; two bodies against their pairs; a falling body on both contact models and two colliding bodies"
+    RelativePointJacobians relativePointJacobians;
+    PaddedConstraintPrefix paddedConstraintPrefix;
     StandaloneGeometry standaloneGeometry;
     BoundsAndMesh boundsAndMesh;
     SurfaceWitnesses surfaceWitnesses;

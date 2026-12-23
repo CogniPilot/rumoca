@@ -73,6 +73,7 @@ DynamicsTests
 MicFusionCameraTests
 ExposureClockTests
 NeuralTests
+SonicNetworkTests
 GroundVehicleTests
 AidingQueueTests
 SemiDirectBiasReplay
@@ -101,6 +102,7 @@ WorldContactTests
 ParsingTests
 MeshContactTests
 CruiserDownfloodingTests
+MeshPlaneWitnessTests
 SailingTacticsTests
 SailVortexLatticeTests
 UnsteadyVortexLatticeTests

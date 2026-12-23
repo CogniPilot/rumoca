@@ -7,7 +7,7 @@ use serde::{Serialize, Serializer};
 use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
 
 use super::super::TypedProgram;
-use super::{SolveFrameCells, SolveSlotPlacement, SolveValueType};
+use super::{SolveFrameCells, SolveRegisterPlacement, SolveSlotPlacement, SolveValueType};
 
 const CELL_BYTES: usize = 8;
 
@@ -84,7 +84,7 @@ struct SolveHostFrameRequest {
 impl SolveHostFrameRequest {
     fn new(
         slots: &[SolveSlotPlacement],
-        registers: &[SolveValueType],
+        registers: &[SolveRegisterPlacement],
         assigned: &[SolveValueType],
         cells: Option<&SolveFrameCells>,
         local_budget: u64,
@@ -93,13 +93,13 @@ impl SolveHostFrameRequest {
             SolveSlotPlacement::Argument { .. } => 0,
             SolveSlotPlacement::Frame { extent, .. } => array_width(*extent),
         });
-        let register_widths = registers
-            .iter()
-            .map(|ty| array_width(ty.scalar_count()))
-            .collect::<Vec<_>>();
+        let register_widths = registers.iter().map(|register| match register {
+            SolveRegisterPlacement::View { .. } => 0,
+            SolveRegisterPlacement::Frame { extent } => array_width(*extent),
+        });
         let payload_widths = assigned.iter().map(|ty| array_width(ty.scalar_count()));
         let widths = slot_widths
-            .chain(register_widths.iter().copied())
+            .chain(register_widths)
             .chain(payload_widths)
             .collect::<Vec<_>>();
         let local = local_arrays(&widths, local_budget);
@@ -214,7 +214,7 @@ impl TypedProgram {
             };
             let request = SolveHostFrameRequest::new(
                 storage.slots(),
-                body.register_types(),
+                storage.registers(),
                 body.assigned_state_types(),
                 cells.as_ref(),
                 local_budget,
@@ -265,7 +265,12 @@ mod tests {
             extent: 6,
             argument: None,
         }];
-        let registers = [real(3), real(1), real(2)];
+        let registers = [
+            SolveRegisterPlacement::Frame { extent: 3 },
+            SolveRegisterPlacement::Frame { extent: 1 },
+            SolveRegisterPlacement::Frame { extent: 2 },
+            SolveRegisterPlacement::View { slot: 0 },
+        ];
         let payloads = [real(2)];
         let place = |request: &SolveHostFrameRequest| {
             let mut next = 0;
@@ -284,6 +289,7 @@ mod tests {
         let frame = place(&all);
         assert_eq!(frame.child_offset, (6 + 3 + 2 + 2) * CELL_BYTES);
         assert!(frame.registers[1].is_none());
+        assert!(frame.registers[3].is_none());
         // The two-cell register and payload fit 32 bytes and stay local.
         let some = SolveHostFrameRequest::new(&slots, &registers, &payloads, None, 32).unwrap();
         let frame = place(&some);

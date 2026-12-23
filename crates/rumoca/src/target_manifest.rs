@@ -1335,7 +1335,7 @@ fn render_target_completion_message(
 mod capability_gate;
 mod lane_validation;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "scheduled-sim"))]
 use capability_gate::validate_target_requirements;
 use capability_gate::{ValidatedTarget, validate_target_bundle_requirements};
 #[cfg(feature = "scheduled-sim")]
@@ -1370,3 +1370,7 @@ mod deployment_admission_tests {
 
 #[cfg(all(test, feature = "scheduled-sim"))]
 mod tests;
+
+#[cfg(test)]
+#[path = "target_manifest/tests/cuda_map_stages.rs"]
+mod cuda_map_stage_tests;

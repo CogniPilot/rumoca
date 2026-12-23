@@ -656,16 +656,23 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
     end if;
     annotation(Inline=false,Documentation(info="<html><p>Clips the triangle successively against the outer planes using the method in Sutherland and Hodgman (1974), <a href=\"https://doi.org/10.1145/360767.360802\">Reentrant Polygon Clipping</a>. The centroid of the surviving polygon is the witness on the triangle.</p></html>"));
   end triangleConvex;
-  function sphereBoundsOverlap "Cheap inclusive test for two enclosing spheres"
+  function sphereBoundsOverlap "Test for overlap of two enclosing spheres"
     input Real centreA[3](each unit="m"),radiusA(unit="m");
     input Real centreB[3](each unit="m"),radiusB(unit="m");
+    input Boolean includeTouching=true "Count tangent spheres as overlapping";
     output Boolean overlap;
   protected
     Real delta[3];
+    Real distanceSquared(unit="m2");
+    Real combinedRadius(unit="m");
+    Real combinedRadiusSquared(unit="m2");
   algorithm
     delta:=centreA-centreB;
-    overlap:=delta*delta<=(radiusA+radiusB)^2;
-    annotation(Documentation(info="<html><p>Compares squared centre distance with the squared sum of the radii. Equality is a candidate. See Ericson, <a href=\"https://realtimecollisiondetection.net/books/rtcd/toc/index.html\">Real-Time Collision Detection</a>, section 4.3.</p></html>"));
+    distanceSquared:=delta*delta;
+    combinedRadius:=radiusA+radiusB;
+    combinedRadiusSquared:=combinedRadius*combinedRadius;
+    overlap:=if includeTouching then distanceSquared<=combinedRadiusSquared else distanceSquared<combinedRadiusSquared;
+    annotation(Documentation(info="<html><p>Compares squared centre distance with the squared sum of the radii. By default, touching spheres are candidates. Set <code>includeTouching=false</code> for strict overlap. See Ericson, <a href=\"https://realtimecollisiondetection.net/books/rtcd/toc/index.html\">Real-Time Collision Detection</a>, section 4.3.</p></html>"));
   end sphereBoundsOverlap;
 
   function yawBoxRotation "World-to-box rotation of a box row: centre[3], half extents[3], then yaw about the world z axis"

@@ -1,0 +1,57 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- macro find_owner(table, ids, inputs, output, found) %}
+  {%- set matches = namespace(owners=[]) %}
+  {%- for owner in table if owner.symbol|default(owner.id, true) in ids %}
+    {%- set shape = namespace(inputs=[]) %}
+    {%- for input in owner.inputs %}{% set shape.inputs = shape.inputs + [input.dimensions] %}{% endfor %}
+    {%- if shape.inputs == inputs and owner.outputs|length == 1 and owner.outputs[0].value_type.dimensions == output %}
+      {%- set matches.owners = matches.owners + [owner] %}
+    {%- endif %}
+  {%- endfor %}
+  {%- if matches.owners|length != 1 %}{{ fail("Expected one checked Euler angular owner for " ~ inputs ~ " -> " ~ output) }}{% endif %}
+  {%- set found.owner = matches.owners[0] %}
+{%- endmacro %}
+{%- macro find_callee(table, caller, inputs, output, found) %}
+  {%- set calls = namespace(ids=[]) %}
+  {%- for row in caller.body.operations if row.operation.operation == "call" %}
+    {%- set calls.ids = calls.ids + [row.operation.callee_symbol|default(row.operation.owner)] %}
+  {%- endfor %}
+  {{- find_owner(table, calls.ids, inputs, output, found) }}
+{%- endmacro %}
+{%- set table = typed_pure_calls.owners %}
+{%- set roots = namespace(raw=[], ids=[]) %}
+{%- for owner in table if owner.symbol|default(none) is none %}{% set roots.raw = roots.raw + [owner.id] %}{% endfor %}
+{%- set rotation = namespace(owner=none) %}
+{{- find_owner(table, roots.raw, [[4], [3], [], []], [4], rotation) }}
+{%- set integration = namespace(owner=none) %}
+{{- find_callee(table, rotation.owner, [[4], [3], []], [4], integration) }}
+{%- for name, inputs, output in [
+    ("rumoca_scale_angular_velocity", [[3], []], [3]),
+    ("rumoca_angular_speed", [[3]], []),
+    ("rumoca_rotation_increment", [[], [3]], [4]),
+    ("rumoca_normalize_rotation", [[4]], [4]),
+] %}
+  {%- set found = namespace(owner=none) %}
+  {{- find_callee(table, rotation.owner if loop.first else integration.owner, inputs, output, found) }}
+  {%- set key = found.owner.symbol|default(found.owner.id, true) %}
+  {%- set roots.ids = roots.ids + [key] %}
+#define {{ name }} rumoca_warp_angular_{{ key }}
+{%- endfor %}
+{{ functions(table, roots.ids, "rumoca_warp_angular_", guard_final_select=true) }}
+{%- set axis = namespace(owner=none) %}
+{{- find_callee(table, integration.owner, [[], [3]], [3], axis) }}
+{%- set body = axis.owner.body %}
+{%- set choice = body.operations[-2].operation %}
+{%- set store = body.operations[-1].operation %}
+{%- if store.operation != "store" or store.slot != 2 or choice.operation != "select"
+    or store.source != choice.destination %}
+{{ fail("Expected the checked Euler axis selection as the final result") }}
+{%- endif %}
+{%- set input = [["speed"], ["v[0]", "v[1]", "v[2]"]] %}
+static __device__ __forceinline__ wp::vec3 rumoca_angular_axis(float speed, wp::vec3 v)
+{
+    return {{ component(table, body, input, choice.condition, 0) }}
+        ? wp::vec3({% for i in range(3) %}{{ component(table, body, input, choice.if_true, i) }}{{ ", " if not loop.last }}{% endfor %})
+        : wp::vec3({% for i in range(3) %}{{ component(table, body, input, choice.if_false, i) }}{{ ", " if not loop.last }}{% endfor %});
+}

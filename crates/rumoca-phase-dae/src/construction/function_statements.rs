@@ -433,8 +433,39 @@ pub(in crate::construction) fn lower_function_multi_output_call<'dae>(
     call: FunctionMultiOutputCall<'_>,
 ) -> Result<(), dae::DaeConstructionError> {
     let provenance = dae::DaeProvenance::source(call.span)?;
-    let binders = symbols.binders;
     function_body::require_proven_function_reads(construction, symbols, body, call.argument_reads)?;
+    let assignments = lower_function_tuple_receivers(
+        construction,
+        symbols,
+        body,
+        symbols.binders,
+        &call,
+        provenance,
+    )?;
+    construction.functions(|owner| owner.assign_all(body, &assignments, provenance))?;
+    for plan in call.outputs.iter().flatten() {
+        function_formal_extents::lower_tuple_extent_checks(
+            construction,
+            symbols,
+            body,
+            plan.target(),
+            function_value_coordinate(symbols.coordinates, plan.target()),
+            provenance,
+        )?;
+    }
+    Ok(())
+}
+
+/// Evaluate the RHS from the entry state. Evaluate each receiver index against
+/// the preceding writes, and compose one result per target before publication.
+pub(super) fn lower_function_tuple_receivers<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    symbols: FunctionSymbols<'_, 'dae>,
+    body: &dae::FunctionBody<'dae>,
+    binders: &HashMap<VarName, dae::DomainBinderId<'dae>>,
+    call: &FunctionMultiOutputCall<'_>,
+    provenance: dae::DaeProvenance,
+) -> Result<Vec<(dae::FunctionValueId<'dae>, dae::ExprId<'dae>)>, dae::DaeConstructionError> {
     let operands = lower_call_operands(
         construction,
         LoweringSymbols {
@@ -462,6 +493,8 @@ pub(in crate::construction) fn lower_function_multi_output_call<'dae>(
         selected.iter().map(|(ordinal, _)| *ordinal),
         provenance,
     )?;
+    let mut pending = HashMap::new();
+    let mut positions = HashMap::new();
     let mut assignments = Vec::with_capacity(selected.len());
     for ((_, plan), mut value) in selected.iter().zip(results) {
         let target = function_value_coordinate(symbols.coordinates, plan.target());
@@ -474,12 +507,12 @@ pub(in crate::construction) fn lower_function_multi_output_call<'dae>(
                         functions: symbols.functions,
                         shapes: symbols.shapes,
                         function_body: Some(body),
-                        values: None,
+                        values: Some(&pending),
                         owner_clock: None,
                         source_comprehension_binders: None,
                     },
                     binders,
-                    base: None,
+                    base: pending.get(plan.target()).copied(),
                     target,
                     subscripts: plan.subscripts(),
                     value,
@@ -487,20 +520,15 @@ pub(in crate::construction) fn lower_function_multi_output_call<'dae>(
                 },
             )?;
         }
-        assignments.push((target, value));
+        pending.insert(plan.target().clone(), value);
+        let position = *positions.entry(target).or_insert_with(|| {
+            let position = assignments.len();
+            assignments.push((target, value));
+            position
+        });
+        assignments[position].1 = value;
     }
-    construction.functions(|owner| owner.assign_all(body, &assignments, provenance))?;
-    for ((_, plan), &(target, _)) in selected.iter().zip(&assignments) {
-        function_formal_extents::lower_tuple_extent_checks(
-            construction,
-            symbols,
-            body,
-            plan.target(),
-            target,
-            provenance,
-        )?;
-    }
-    Ok(())
+    Ok(assignments)
 }
 
 pub(in crate::construction) fn lower_function_record_multi_output_assembly<'dae>(

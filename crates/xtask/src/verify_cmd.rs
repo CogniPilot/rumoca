@@ -598,6 +598,14 @@ pub(crate) enum VerifyCommand {
     },
     /// Run the pinned MicroDuck CUDA replay and optionally compare it against Warp.
     MicroduckCuda(crate::benchmark_cmd::microduck_cuda::MicroduckCudaArgs),
+    /// Run the pinned MicroDuck CPU replay and compare it against MuJoCo.
+    MicroduckCpu(crate::benchmark_cmd::microduck_cpu::Args),
+    /// Compile and compare the pinned AgiBot free and collision physics steps.
+    AgibotSpeed(crate::benchmark_cmd::agibot_speed::Args),
+    /// Verify the order and results of generated, device-resident Map stages.
+    CudaMapStages(crate::benchmark_cmd::cuda_map_stages::Args),
+    /// Check MicroDuck replay timing, trajectory agreement and an optional baseline.
+    MicroduckSpeedGate(crate::benchmark_cmd::microduck_speed::Args),
     /// Architecture-hardening gates (env-var registry, file-size, layering)
     Architecture,
     /// Rust formatting, traversal policy, and clippy
@@ -828,6 +836,14 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         }
         VerifyCommand::EstimatorManifest(args) => crate::benchmark_cmd::manifest::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
+        VerifyCommand::MicroduckCpu(args) => crate::benchmark_cmd::microduck_cpu::run(root, &args),
+        VerifyCommand::AgibotSpeed(args) => crate::benchmark_cmd::agibot_speed::run(root, &args),
+        VerifyCommand::CudaMapStages(args) => {
+            crate::benchmark_cmd::cuda_map_stages::run(root, &args)
+        }
+        VerifyCommand::MicroduckSpeedGate(args) => {
+            crate::benchmark_cmd::microduck_speed::run(&args)
+        }
         VerifyCommand::Lint => run_lint_job(root),
         VerifyCommand::Clippy => test_cmd::run_workspace_clippy(root),
         VerifyCommand::Kani(args) => kani::run(root, &args),

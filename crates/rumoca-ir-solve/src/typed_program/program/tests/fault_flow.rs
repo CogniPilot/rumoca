@@ -65,6 +65,32 @@ fn integer_arithmetic_over_an_unbounded_input_may_fault() {
 }
 
 #[test]
+fn scalar_domain_proof_checks_intermediates_even_when_the_result_fits() {
+    let arithmetic =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let input = builder.declare_slot(
+            integer(arithmetic),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(0),
+        )?;
+        let value = builder.load(input, span(1))?;
+        let one = builder.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(2))?;
+        let next = builder.binary(SolveBinaryOperator::Add, value, one, span(3))?;
+        builder.binary(SolveBinaryOperator::Subtract, next, one, span(4))?;
+        Ok(())
+    })
+    .unwrap();
+    let maximum = i64::from(i32::MAX);
+    let word = SolveIntegerDomain::construct(i32::MIN.into(), maximum).unwrap();
+    assert!(program.proves_scalar_integer_domain(&[[0, maximum - 1]], word));
+    assert!(!program.proves_scalar_integer_domain(&[[0, maximum]], word));
+    assert!(program.proves_scalar_integer_domain(&[[0, maximum]], SolveIntegerDomain::FULL));
+    assert!(!program.proves_scalar_integer_domain(&[[1, 0]], word));
+}
+
+#[test]
 fn real_arithmetic_cannot_fault_and_a_store_always_runs() {
     let arithmetic = profile();
     let real = SolveValueType::scalar(SolveScalarType::real(arithmetic));

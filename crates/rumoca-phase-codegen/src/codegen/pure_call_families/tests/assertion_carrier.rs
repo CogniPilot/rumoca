@@ -353,6 +353,7 @@ fn formatted_control(level: solve::SolveAssertionLevel) {
         true,
         None,
         None,
+        None,
     )
     .unwrap();
     solve::validate_problem_pure_call_sites(&problem, &table).unwrap();

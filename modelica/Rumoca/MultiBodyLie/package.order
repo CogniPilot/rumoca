@@ -9,10 +9,12 @@ Forces
 Contact
 Collision
 Geometry
+AffineCoordinates
 Integration
 FloatingStepSensitivity
 FreeRigidBody
 TreeInertia
+KinematicBranches
 TreeConstraints
 CenterOfMassFrame
 ArticulatedBody

@@ -4,6 +4,11 @@
 {%- macro device_qualifier(device, exported=false) -%}
 {{ "RMC_UNUSED static" if device == "host_unit" else ("RMC_UNUSED static __device__" if device else ("RMC_API" if exported else "static")) }}
 {%- endmacro %}
+{#- The checked tables are only read. CUDA stores them in device global memory
+    so a model's assembled tables do not exhaust the constant bank. -#}
+{%- macro read_only_table_storage(device) -%}
+{{ "static __device__" if device and device != "host_unit" else "static const" }}
+{%- endmacro %}
 {#- A memcmp that compares whole aligned words first: the kernel compares
     doubles bit for bit, and some C libraries compare a byte at a time. The
     bytes of the first word that differs give the order, as memcmp does. -#}
@@ -161,12 +166,12 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {#- Immutable tables for the literal inputs a call reads where they are
     (`solve::passed_constant_call_inputs`); their `Const` operations are not
     emitted. #}
-{%- macro scalar_call_literal_tables(op, typed=false) -%}
+{%- macro scalar_call_literal_tables(op, typed=false, device=false) -%}
 {% for source in op.passed_inputs|default([]) -%}
 {% if source and source.constants is defined and typed and source.real32 %}
-    static const float {{ source.constants }}_f32[{{ source.real32|length }}] = { {% for bits in source.real32 %}{{ bits|c_hex_real(true) }},{% endfor %} };
+    {{ read_only_table_storage(device) }} float {{ source.constants }}_f32[{{ source.real32|length }}] = { {% for bits in source.real32 %}{{ bits|c_hex_real(true) }},{% endfor %} };
 {%- elif source and source.constants is defined %}
-    static const double {{ source.constants }}[{{ source.values|length }}] = { {% for value in source.values %}{{ scalar_const(value) }},{% endfor %} };
+    {{ read_only_table_storage(device) }} double {{ source.constants }}[{{ source.values|length }}] = { {% for value in source.values %}{{ scalar_const(value) }},{% endfor %} };
 {%- endif %}
 {%- endfor %}
 {%- endmacro %}

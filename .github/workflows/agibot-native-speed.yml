@@ -1,0 +1,70 @@
+name: AgiBot native speed
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agibot-native-speed-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  benchmark:
+    name: Native AgiBot vs MuJoCo and MuJoCo Warp
+    if: >-
+      vars.MICRODUCK_GPU_RUNNER != '' && vars.AGIBOT_BENCHMARK_ASSETS != '' &&
+      vars.AGIBOT_BENCHMARK_MSL != '' &&
+      (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ${{ vars.MICRODUCK_GPU_RUNNER }}
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+      RUST_TEST_THREADS: 2
+      RAYON_NUM_THREADS: 2
+      ASSETS: ${{ vars.AGIBOT_BENCHMARK_ASSETS }}
+      MSL: ${{ vars.AGIBOT_BENCHMARK_MSL }}
+      BASELINE: ${{ vars.AGIBOT_SPEED_BASELINE_REPORT }}
+      BENCHMARK_CORE: ${{ vars.AGIBOT_BENCHMARK_CORE }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+      - name: Install the pinned reference engines
+        run: |
+          python3 -m venv "$RUNNER_TEMP/agibot-reference"
+          "$RUNNER_TEMP/agibot-reference/bin/python" -m pip install mujoco==4.1.0 mujoco-warp==4.1.0 warp-lang==1.20.1
+      - name: Build the compiler
+        run: nix develop .#ci-template-wasm --command cargo build --locked --profile msl-fast -p rumoca --bin rumoca
+      - name: Compare both backends and contact conditions
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$BENCHMARK_CORE" ]]; then args+=(--core "$BENCHMARK_CORE"); fi
+          if [[ -n "$BASELINE" ]]; then
+            args+=(--baseline "$BASELINE")
+            if [[ "$EVENT" != workflow_dispatch ]]; then args+=(--regression-only); fi
+          fi
+          nix develop .#ci-template-cuda --command cargo xtask verify agibot-speed \
+            target/msl-fast/rumoca "$MSL" "$ASSETS" "$RUNNER_TEMP/agibot-speed" \
+            --python "$RUNNER_TEMP/agibot-reference/bin/python" "${args[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: agibot-native-speed
+          path: |
+            ${{ runner.temp }}/agibot-speed/gate.json
+            ${{ runner.temp }}/agibot-speed/*/*.log
+            ${{ runner.temp }}/agibot-speed/*/rollout.solve.json

@@ -41,7 +41,7 @@ fn shared_scalar_selections_emit_one_branch_and_preserve_selection_order() {
     let mut source = env
         .get_template("shared_selections")
         .unwrap()
-        .render(minijinja::context! { table => families.owners_value() })
+        .render(minijinja::context! { table => families.owners_value(), device => false })
         .unwrap();
     assert_eq!(source.matches("if (r0[0]) {").count(), 1, "{source}");
     assert!(source.contains("(r1[0] ?"), "{source}");
@@ -67,6 +67,43 @@ int main(void) {
     super::assertion_carrier::compile_and_execute(&source);
 }
 
+#[test]
+fn cuda_tensor_selection_selects_values_within_the_checked_extent() {
+    let at = span(1);
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let vector =
+        solve::SolveValueType::tensor(solve::SolveScalarType::real(profile()), vec![3]).unwrap();
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(1),
+            vec![boolean, vector.clone(), vector.clone()],
+            vec![solve::SolvePureCallOutput::result(vector)],
+            at,
+            |builder, inputs, outputs| {
+                let guard = builder.load(inputs[0], at)?;
+                let left = builder.load(inputs[1], at)?;
+                let right = builder.load(inputs[2], at)?;
+                let selected = builder.select(guard, left, right, at)?;
+                builder.store(outputs[0], selected, at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("cuda_selection", EMIT).unwrap();
+    let source = env
+        .get_template("cuda_selection")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value(), device => true })
+        .unwrap();
+    assert!(
+        source.contains("for (size_t k=0; k<3; ++k) {\nr3[k] = r0[0] ? r1[k] : r2[k];"),
+        "{source}"
+    );
+}
+
 const EMIT: &str = r#"{% from "fmi-typed-functions.jinja" import functions, function_prototypes %}
 #include <assert.h>
 #include <stdbool.h>
@@ -76,6 +113,6 @@ const EMIT: &str = r#"{% from "fmi-typed-functions.jinja" import functions, func
 #include <math.h>
 #define RMC_API
 typedef struct ModelInstance ModelInstance;
-{{ function_prototypes(table) }}
-{{ functions(table) }}
+{{ function_prototypes(table, device=device) }}
+{{ functions(table, device=device) }}
 "#;

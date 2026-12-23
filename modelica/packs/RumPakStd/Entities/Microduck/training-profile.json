@@ -1,0 +1,7 @@
+[
+  {
+    "id": "microduck",
+    "adapter": "microduck-training.mjs",
+    "export": "microduckTask"
+  }
+]

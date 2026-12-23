@@ -325,6 +325,121 @@ fn binds_only_a_sole_call_consumer_with_the_complete_point_count() {
     );
 }
 
+#[test]
+fn issues_standalone_stages_only_for_complete_total_maps() {
+    let total = table(PointBody::Total, None);
+    let (plans, _) = prepare_map_stages(&total);
+    let [plan] = plans.as_slice() else {
+        panic!("one standalone map must be issued");
+    };
+    assert_eq!(plan.owner(), total.owners()[2].id());
+    assert_eq!(plan.operation(), 1);
+    assert_eq!(plan.points(), 8);
+    assert!(
+        prepare_map_stages(&table(PointBody::CheckedGather, None))
+            .0
+            .is_empty()
+    );
+    assert!(
+        prepare_map_stages(&table(PointBody::Total, Some(8)))
+            .0
+            .is_empty()
+    );
+    assert!(
+        prepare_map_stages(&table(PointBody::DeviceArithmetic, None))
+            .0
+            .is_empty()
+    );
+}
+
+#[test]
+fn composition_binds_invocations_and_publications_by_value() {
+    let source = Span::from_offsets(SourceId::from_source_name("composition.mo"), 1, 2);
+    let profile = SolveArithmeticProfile::BINARY64;
+    let real = SolveScalarType::real(profile);
+    let values = SolveValueType::tensor(real, vec![4]).unwrap();
+    let mut builder = SolvePureCallTable::builder(profile);
+    let stage = builder
+        .add_owner(
+            identity(1),
+            vec![values.clone(), values.clone()],
+            vec![SolvePureCallOutput::result(values.clone())],
+            source,
+            |body, inputs, outputs| {
+                let domain = StructuredIndexDomain {
+                    binders: vec![StructuredIndexBinder {
+                        provenance: IndexBinderProvenance::Generated,
+                        id: 0,
+                        display_name: "point".into(),
+                        lower: 1,
+                        upper: 4,
+                        step: 1,
+                    }],
+                };
+                let left = body.load(inputs[0], source)?;
+                let right = body.load(inputs[1], source)?;
+                let mapped = body.map(
+                    domain,
+                    &[left, right],
+                    SolveValueType::scalar(real),
+                    source,
+                    |point, captures, binders, out| {
+                        let index = point.load(binders[0], source)?;
+                        let left = point.load(captures[0], source)?;
+                        let left = point.project_element_dynamic(left, &[index], source)?;
+                        let right = point.load(captures[1], source)?;
+                        let right = point.project_element_dynamic(right, &[index], source)?;
+                        let sum = point.binary(SolveBinaryOperator::Add, left, right, source)?;
+                        point.store(out, sum, source)
+                    },
+                )?;
+                body.store(outputs[0], mapped, source)
+            },
+        )
+        .unwrap();
+    let root = builder
+        .add_owner(
+            identity(2),
+            vec![values.clone(), values.clone()],
+            vec![
+                SolvePureCallOutput::result(values.clone()),
+                SolvePureCallOutput::result(values),
+            ],
+            source,
+            |body, inputs, outputs| {
+                let left = body.load(inputs[0], source)?;
+                let right = body.load(inputs[1], source)?;
+                let shared = body.call(stage, &[right, left], source)?[0];
+                let second = body.call(stage, &[shared, right], source)?[0];
+                body.store(outputs[1], second, source)?;
+                let first = body.call(stage, &[shared, second], source)?[0];
+                body.store(outputs[0], first, source)
+            },
+        )
+        .unwrap();
+    let table = builder.finish();
+    let (_, compositions) = prepare_map_stages(&table);
+    let [composition] = compositions.as_slice() else {
+        panic!("expected one composition");
+    };
+    use SolveMapInput::{Argument, Stage};
+    assert_eq!(composition.owner(), root);
+    assert_eq!(composition.results(), [2, 1]);
+    let inputs: Vec<_> = composition
+        .stages()
+        .iter()
+        .map(SolveMapInvocation::inputs)
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            &[Argument(1), Argument(0)],
+            &[Stage(0), Argument(1)],
+            &[Stage(0), Stage(1)]
+        ]
+    );
+}
+
 /// `y[i] := 2 * y[i]` over `i` in `1..=4`, a fold whose passes each write
 /// their own element of the carry.
 fn doubling_fold_table() -> SolvePureCallTable {

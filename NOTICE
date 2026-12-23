@@ -34,10 +34,24 @@ MuJoCo Warp and NVIDIA Warp numerical reference routines
 --------------------------------------------------------
 Copyright 2025 The Newton Developers
 Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright 2026 CogniPilot Foundation (Rumoca ports and replay code)
 
 Benchmarks/MuJoCo/Warp/ adapts the arithmetic order of MuJoCo Warp 4.1.0,
-including the Newton and conjugate-gradient solves. UpperCholesky.mo
-follows the scalar tile reference in NVIDIA Warp 1.20.1. The adapted
+including the Newton and conjugate-gradient solves. The AgiBot reference
+replays in examples/benchmarks/agibot_speed/ adapt branch kinematics,
+attachment frames, motor actuation, rigid-body forces, subtree momentum,
+sensor publication, external wrenches, sparse Hessian and augmented blocked Newton solves, center-of-mass and sparse
+mass assembly, indexed inertia tiles, Euler updates, broadphase filters,
+plane-capsule contacts, convex support arithmetic, mesh traversal, GJK
+iteration and simplex arithmetic, CCD geometry setup, pair evaluation, phase dispatch and witness inflation,
+convex contact frames, material selection and publication, EPA seeding, expansion, face projection and witness
+reconstruction, manifold features, candidate normals and traversal, box and
+mesh face reconstruction, polygon clipping, manifold scheduling, margin
+adjustment, contact reduction, sparse rigid-contact and joint constraint assembly, deterministic
+contact and sparse row ordering,
+sparse Newton initialization, gradient and force updates, and the Newton
+line search. UpperCholesky.mo follows
+the scalar tile reference in NVIDIA Warp 1.20.1. The adapted
 routines are licensed under the Apache License, Version 2.0.
 https://github.com/google-deepmind/mujoco_warp/tree/v4.1.0
 https://github.com/NVIDIA/warp/tree/v1.20.1

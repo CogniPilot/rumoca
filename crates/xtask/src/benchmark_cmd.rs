@@ -2,9 +2,23 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
+pub(crate) mod agibot_speed;
+pub(crate) mod cuda_map_stages;
 pub(crate) mod manifest;
+pub(crate) mod microduck_cpu;
 pub(crate) mod microduck_cuda;
+pub(crate) mod microduck_speed;
 pub(crate) mod neural;
+
+fn first_allowed_core() -> Result<usize> {
+    fs::read_to_string("/proc/self/status")?
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .and_then(|list| list.trim().split([',', '-']).next())
+        .context("cannot determine the benchmark CPU affinity")?
+        .parse()
+        .context("invalid benchmark CPU affinity")
+}
 
 #[derive(Deserialize)]
 struct Source {

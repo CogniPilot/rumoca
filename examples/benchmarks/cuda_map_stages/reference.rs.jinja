@@ -1,0 +1,29 @@
+{%- from "rust-typed-owners.jinja" import owners %}
+#![allow(dead_code, non_snake_case)]
+
+use std::io::{self, Read, Write};
+
+#[derive(Debug)]
+enum SolveError { FunctionFault }
+
+{{ real_extremum_prelude("rust") }}
+{{ owners(typed_pure_calls) }}
+
+fn main() -> io::Result<()> {
+    let mut source = Vec::new();
+    io::stdin().read_to_end(&mut source)?;
+    let mut output = io::BufWriter::new(io::stdout());
+    let worlds = source.chunks_exact(128 * std::mem::size_of::<f64>());
+    assert!(worlds.remainder().is_empty());
+    for world in worlds {
+        let cells = world.chunks_exact(8).map(|cell| {
+            f64::from_le_bytes(cell.try_into().expect("eight bytes"))
+        }).collect::<Vec<_>>();
+        let (values,) = pure_{{ (typed_pure_calls.cuda_map_compositions | first).family }}(&cells)
+            .expect("ordinary Solve execution");
+        for value in values {
+            output.write_all(&value.to_le_bytes())?;
+        }
+    }
+    output.flush()
+}

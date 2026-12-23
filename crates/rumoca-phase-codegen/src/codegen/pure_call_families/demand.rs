@@ -287,8 +287,10 @@ impl PureCallFamilies {
         artifacts: &solve::SolveArtifacts,
         emit_directional: bool,
         host_forks: Option<&solve::SolveHostForks>,
-        target: Option<&solve::SolveTargetProfile>,
+        packed_target: Option<&solve::SolveTargetProfile>,
+        map_target: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
     ) -> Result<Self, CodegenError> {
+        let target = packed_target.or(map_target.map(|(profile, _)| profile));
         let (families, packed) = rayon::join(
             || {
                 let reachable =
@@ -298,9 +300,9 @@ impl PureCallFamilies {
                         })?;
                 Self::new_for_forms(table, emit_directional, 0, Some(&reachable))
             },
-            || prepare_cuda_packed_calls(table, problem, artifacts, target),
+            || prepare_cuda_packed_calls(table, problem, artifacts, packed_target),
         );
-        let (mut families, _) = families?.link_model_calls(
+        let (mut families, frames) = families?.link_model_calls(
             table,
             problem,
             artifacts,
@@ -312,13 +314,26 @@ impl PureCallFamilies {
             PreparedCalls {
                 host_forks,
                 packed: Arc::new(packed),
-                packed_expansion: target
+                packed_expansion: packed_target
                     .map_or(0, solve::SolveTargetProfile::max_unrolled_operations),
                 ..PreparedCalls::default()
             },
         )?;
-        if target.is_some() {
+        if packed_target.is_some() {
             families.mark_typed_literal_entries(problem, artifacts);
+            let (literals, callees) =
+                super::super::typed_literal_calls::LaneIntegerLiterals::prepare(
+                    table, problem, artifacts,
+                );
+            super::super::typed_literal_calls::mark_integer_entries(
+                Arc::make_mut(&mut families.owners).as_mut_slice(),
+                &callees,
+                &families.symbols,
+            );
+            families.lane_integer_literals = Arc::new(literals);
+        }
+        if let Some((profile, launch)) = map_target {
+            families.prepare_cuda_maps(table, profile, &frames, launch)?;
         }
         Ok(families)
     }
@@ -566,6 +581,7 @@ impl PureCallFamilies {
         let symbols = self.symbols.clone();
         let variants = self.variants.clone();
         let ranges = self.value_entry_ranges.clone();
+        let integer_literals = Arc::clone(&self.lane_integer_literals);
         minijinja::Value::from_function(
             move |owner: usize,
                   observation: bool,
@@ -576,11 +592,20 @@ impl PureCallFamilies {
                 let symbol = if observation {
                     format!("rumoca_scalar_observe_{family}")
                 } else {
-                    lane_value_symbol(family, demand, bindings, &variants)?
+                    lane_value_symbol(family, demand, bindings.clone(), &variants)?
                 };
                 let full = [[0, count]];
                 let published = ranges.get(&symbol).map_or(full.as_slice(), Vec::as_slice);
-                Some(minijinja::context! { symbol => symbol, published => published })
+                let integer_inputs = (!observation)
+                    .then(|| bindings.get_attr("literals").ok())
+                    .flatten()
+                    .and_then(|value| {
+                        let call = value.downcast_object_ref::<ScalarPackedCallView>()?;
+                        integer_literals.input_symbols(&call.0)
+                    });
+                Some(minijinja::context! {
+                    symbol => symbol, published => published, integer_inputs => integer_inputs,
+                })
             },
         )
     }

@@ -51,6 +51,38 @@ package PyramidalContact "Constraint rows for point contacts between articulated
     end for;
   end pointJacobians;
 
+  function relativePointJacobians
+    "Linear and angular point Jacobians of the second contact body relative to the first"
+    input Integer first "One-based body index, or zero for the fixed world";
+    input Integer second "One-based body index";
+    input Integer dofs;
+    input Integer parent[:];
+    input Integer firstDof[size(parent, 1)];
+    input Integer dofCount[size(parent, 1)];
+    input Integer joint[size(parent, 1)];
+    input Real bodyPosition[size(parent, 1), 3];
+    input Real bodyRotation[size(parent, 1), 3, 3];
+    input Real jointAnchor[:, 3];
+    input Real jointAxis[size(jointAnchor, 1), 3];
+    input Real point[3];
+    output Real linear[3, dofs];
+    output Real angular[3, dofs];
+  protected
+    Real firstLinear[3, dofs];
+    Real firstAngular[3, dofs];
+  algorithm
+    (linear, angular) := pointJacobians(second, dofs, parent, firstDof, dofCount,
+      joint, bodyPosition, bodyRotation, jointAnchor, jointAxis, point);
+    if first > 0 then
+      if parent[first] <> 0 or dofCount[first] <> 0 then
+        (firstLinear, firstAngular) := pointJacobians(first, dofs, parent, firstDof,
+          dofCount, joint, bodyPosition, bodyRotation, jointAnchor, jointAxis, point);
+        linear := linear - firstLinear;
+        angular := angular - firstAngular;
+      end if;
+    end if;
+  end relativePointJacobians;
+
   function restInverseWeights "Constraint weights of a floating hinge tree at its reference configuration"
     input Real inverseMass[:,size(inverseMass,1)];
     input Integer parent[:];
@@ -257,8 +289,6 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
     Real distance;
     Real direction;
     Integer dof;
-    Real linearA[3, size(velocity, 1)];
-    Real angularA[3, size(velocity, 1)];
     Real relativeLinear[3, size(velocity, 1)];
     Real relativeAngular[3, size(velocity, 1)];
     Real jacobianAtPoint[10, size(velocity, 1)];
@@ -309,16 +339,8 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
     for index in 1:contactCount loop
       first := bodyPair[index, 1];
       second := bodyPair[index, 2];
-      (relativeLinear, relativeAngular) := pointJacobians(second, dofs, parent, firstDof, dofCount,
+      (relativeLinear, relativeAngular) := relativePointJacobians(first, second, dofs, parent, firstDof, dofCount,
         joint, bodyPosition, bodyRotation, jointAnchor, jointAxis, point[index, :]);
-      // A fixed root has no velocity coordinates. Ground contacts can reuse
-      // the moving body's point Jacobian directly.
-      if parent[first] <> 0 or dofCount[first] <> 0 then
-        (linearA, angularA) := pointJacobians(first, dofs, parent, firstDof, dofCount,
-          joint, bodyPosition, bodyRotation, jointAnchor, jointAxis, point[index, :]);
-        relativeLinear := relativeLinear - linearA;
-        relativeAngular := relativeAngular - angularA;
-      end if;
       (jacobianAtPoint, used) := rows(relativeLinear, relativeAngular,
         basis[index, :, :], friction[index, :], contactDimension[index]);
       assert(activeRows + used <= rowCapacity, "Point contacts exceed the constraint capacity");

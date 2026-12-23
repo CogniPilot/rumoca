@@ -4629,6 +4629,7 @@ dependencies = [
  "rumoca-ir-solve",
  "rumoca-phase-codegen",
  "rumoca-phase-solve",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.18",
 ]
@@ -7811,6 +7812,7 @@ dependencies = [
  "clap_complete",
  "lsp-types",
  "num_cpus",
+ "quick-xml",
  "rumoca-msl-quality",
  "rustc-demangle",
  "serde",

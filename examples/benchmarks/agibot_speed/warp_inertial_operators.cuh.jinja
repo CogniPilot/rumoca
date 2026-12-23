@@ -1,0 +1,84 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- macro light_normalization(owner) %}
+{%- set ops = owner.body.operations|map(attribute="operation")|list %}
+{%- if ops|length != 11 %}
+  {{- fail("Expected a guarded vector normalization for Warp light frames") }}
+{%- endif %}
+{%- set direction, dot, length, divide, minimum, short, first, second, fallback, choose, result = ops %}
+{%- if direction.operation != "load" or direction.slot != 0
+    or dot.operation != "matrix_multiply" or dot.lhs != direction.destination or dot.rhs != direction.destination
+    or length.operation != "unary" or length.operator != "sqrt" or length.operand != dot.destination
+    or divide.operation != "broadcast_binary" or divide.operator != "divide" or divide.scalar_on_lhs
+    or divide.aggregate != direction.destination or divide.scalar != length.destination
+    or minimum.operation != "constant" or minimum.value.kind.kind != "real32"
+    or short.operation != "compare" or short.operator != "less"
+    or short.lhs != length.destination or short.rhs != minimum.destination
+    or first.operation != "constant" or first.value.kind.kind != "real32"
+    or second.operation != "constant" or second.value.kind.kind != "real32"
+    or fallback.operation != "construct_aggregate"
+    or fallback.elements != [first.destination, second.destination, second.destination]
+    or choose.operation != "select" or choose.condition != short.destination
+    or choose.if_true != fallback.destination or choose.if_false != divide.destination
+    or result.operation != "store" or result.slot != 1 or result.source != choose.destination %}
+  {{- fail("Unexpected checked operations for Warp light normalization") }}
+{%- endif %}
+
+// Keep the vector merge in the CUDA body to preserve the pinned warp schedule.
+#define RMC_WARP_LIGHT_NORMALIZE(direction) \
+    wp::float32 magnitude; \
+    const wp::float32 minimum = __builtin_bit_cast(float, {{ minimum.value.kind.bits }}u); \
+    bool short_direction; \
+    const wp::float32 first = __builtin_bit_cast(float, {{ first.value.kind.bits }}u); \
+    const wp::float32 second = __builtin_bit_cast(float, {{ second.value.kind.bits }}u); \
+    wp::vec3 fallback; \
+    wp::vec3 normalized; \
+    wp::vec3 result; \
+    magnitude = wp::length(direction); \
+    short_direction = magnitude < minimum; \
+    if (short_direction) { \
+        fallback = wp::vec3(first, second, second); \
+    } else { \
+        normalized = wp::div(direction, magnitude); \
+    } \
+    result = wp::where(short_direction, fallback, normalized); \
+    return result
+{% endmacro %}
+{%- set roots = namespace(direction=[], translation=[], orientation=[], difference=[], normalize=[]) %}
+{%- for owner in typed_pure_calls.owners %}
+  {%- if owner.symbol|default(none) is none and owner.inputs|length == 2 and owner.outputs|length == 1 %}
+    {%- if owner.inputs[0].dimensions == [3] and owner.inputs[1].dimensions == [4]
+       and owner.outputs[0].value_type.dimensions == [3] %}
+      {%- set roots.direction = roots.direction + [owner.id] %}
+    {%- elif owner.inputs[0].dimensions == [3] and owner.inputs[1].dimensions == [3]
+       and owner.outputs[0].value_type.dimensions == [3] and owner.body.operations|length == 4
+       and owner.body.operations[2].operation.operation == "binary" %}
+      {%- set operator = owner.body.operations[2].operation.operator %}
+      {%- if operator == "add" %}
+        {%- set roots.translation = roots.translation + [owner.id] %}
+      {%- elif operator == "subtract" %}
+        {%- set roots.difference = roots.difference + [owner.id] %}
+      {%- endif %}
+    {%- elif owner.inputs[0].dimensions == [4] and owner.inputs[1].dimensions == [4]
+       and owner.outputs[0].value_type.dimensions == [4] %}
+      {%- set roots.orientation = roots.orientation + [owner.id] %}
+    {%- endif %}
+  {%- elif owner.symbol|default(none) is none and owner.inputs|length == 1 and owner.inputs[0].dimensions == [3]
+     and owner.outputs|length == 1 and owner.outputs[0].value_type.dimensions == [3] %}
+    {%- set roots.normalize = roots.normalize + [owner] %}
+  {%- endif %}
+
+{%- endfor %}
+{%- if roots.direction|length != 1 or roots.translation|length != 1 or roots.orientation|length != 1 %}
+{{ fail("Expected direction, translation, and orientation owners for Warp inertial frames") }}
+{%- endif %}
+{%- if roots.difference|length != 1 or roots.normalize|length != 1 %}
+{{ fail("Expected offset and normalization owners for Warp light frames") }}
+{%- endif %}
+
+#define RMC_WARP_INERTIAL_DIRECTION rumoca_warp_compact_{{ roots.direction[0] }}
+#define RMC_WARP_INERTIAL_TRANSLATION rumoca_warp_compact_{{ roots.translation[0] }}
+#define RMC_WARP_INERTIAL_ORIENTATION rumoca_warp_compact_{{ roots.orientation[0] }}
+#define RMC_WARP_LIGHT_OFFSET rumoca_warp_compact_{{ roots.difference[0] }}
+{{ functions(typed_pure_calls.owners, roots.direction + roots.translation + roots.orientation + roots.difference) }}
+{{ light_normalization(roots.normalize[0]) }}

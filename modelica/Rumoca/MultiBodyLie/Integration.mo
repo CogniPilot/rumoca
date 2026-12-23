@@ -79,6 +79,18 @@ package Integration "Discrete updates for mechanical systems"
     output Boolean solved;
   protected
     Real effectiveMass[size(packedMass,1)];
+  algorithm
+    effectiveMass := packedEffectiveInertia(packedMass,rowStart,damping,step);
+    (increment,solved) := TreeInertia.solve(effectiveMass,rightHandSide,rowStart,column);
+  end packedVelocityIncrement;
+
+  function packedEffectiveInertia "Add implicit diagonal damping to an ancestry-pattern inertia"
+    input Real packedMass[:];
+    input Integer rowStart[:];
+    input Real damping[size(rowStart,1)-1];
+    input Real step(unit="s");
+    output Real effectiveMass[size(packedMass,1)];
+  protected
     Integer diagonal;
   algorithm
     assert(step > 0, "Damped integration requires a positive step");
@@ -88,8 +100,7 @@ package Integration "Discrete updates for mechanical systems"
       diagonal := rowStart[i+1]-1;
       effectiveMass[diagonal] := effectiveMass[diagonal]+step*damping[i];
     end for;
-    (increment,solved) := TreeInertia.solve(effectiveMass,rightHandSide,rowStart,column);
-  end packedVelocityIncrement;
+  end packedEffectiveInertia;
 
   partial function VelocityStep "Advance generalized velocities for a supplied mechanical state"
     input Integer dofs;

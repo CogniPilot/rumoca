@@ -57,6 +57,7 @@ struct ProgramMetadata {
         rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs,
     >,
     call_inputs: solve::BorrowedCallInputs,
+    lane_coordinates: OnceLock<BTreeMap<usize, Vec<Option<usize>>>>,
     call_results: OnceLock<CallResultViews>,
     output_count: usize,
     /// The width of the register file the program's operations name, in the
@@ -76,7 +77,7 @@ struct ProgramMetadata {
     /// (`solve::passed_constant_call_inputs`), and the `Const` operations
     /// that define them, which are not emitted.
     passed_constants: Vec<solve::PassedConstantInput>,
-    passed_constant_definitions: BTreeSet<usize>,
+    omitted_input_definitions: BTreeSet<usize>,
     /// Store groups issued from the checked assignment when first requested.
     deferred: OnceLock<Option<solve::DeferredStores>>,
 }
@@ -406,6 +407,20 @@ impl Object for PlanOpValue {
                     .arguments(self.op_index)
                     .map(Value::from_serialize);
             }
+            "lane_coordinate_inputs" => {
+                if !matches!(self.op(), solve::LinearOp::PureCall { .. }) {
+                    return None;
+                }
+                return metadata
+                    .lane_coordinates
+                    .get_or_init(|| {
+                        super::scalar_lane_inputs::coordinates(
+                            &self.block.programs()[self.program_index],
+                        )
+                    })
+                    .get(&self.op_index)
+                    .map(Value::from_serialize);
+            }
             "borrowed_call_results" | "retained_call_result" => {
                 return self.call_result_field(key.as_str()? == "borrowed_call_results");
             }
@@ -414,13 +429,7 @@ impl Object for PlanOpValue {
             }
             "passed_away" => {
                 return Some(Value::from(
-                    metadata
-                        .passed
-                        .iter()
-                        .any(|input| input.defined_by == self.op_index)
-                        || metadata
-                            .passed_constant_definitions
-                            .contains(&self.op_index),
+                    metadata.omitted_input_definitions.contains(&self.op_index),
                 ));
             }
             "passed_inputs" => {
@@ -625,17 +634,23 @@ fn build_program_metadata(
         renumbered,
         load_slots: Vec::new(),
         call_inputs: solve::BorrowedCallInputs::derive(program),
+        lane_coordinates: OnceLock::new(),
         call_results: OnceLock::new(),
         boolean_calls: ScalarBooleanCall::with_demands(program, &demands),
         packed_calls: rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs::in_program(
             program,
         ),
         call_demands: scalar_call_symbols(demands),
-        passed,
-        passed_constant_definitions: passed_constants
+        omitted_input_definitions: passed
             .iter()
-            .flat_map(|input| input.definitions.iter().copied())
+            .flat_map(|input| input.definitions.clone())
+            .chain(
+                passed_constants
+                    .iter()
+                    .flat_map(|input| input.definitions.iter().copied()),
+            )
             .collect(),
+        passed,
         passed_constants,
         deferred: OnceLock::new(),
     };

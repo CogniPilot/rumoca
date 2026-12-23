@@ -101,6 +101,18 @@ and integration (including event location and stopping at time events).
   bindings, `<model>_initialize_batch`), for a device build whose host
   initializes the lanes.
 
+## Ordered refresh launches
+
+A directory target can select a CUDA source template that sets
+`export_refresh_stages = true` before including `cuda-model-ode.cu.jinja`.
+For a checked assignment-only refresh, the template exports
+`<model>_refresh_stage_0` through `<model>_refresh_stage_N` in the order of
+the checked refresh runs used by the ordinary entry.
+Each takes the same arguments as `<model>_refresh_batch`. Submit all entries
+in order with the same time, buffers, strides, and lane layout. Keep those
+buffers resident and commit the resulting state after the last entry. A
+refresh with a shared projection kernel requires the ordinary batch entry.
+
 ## Fixed packed calls
 
 A directory target based on `cuda-ode` can set `cuda_packed_calls = true`
@@ -126,11 +138,20 @@ Solve first considers independent chains with a shared separator. For other
 ancestor-closed layouts, it can group independent destination cells by
 ancestry level while retaining each cell's original pivot reduction order.
 A failed phase restarts the checked scalar factor before publishing any
-results. For an explicit RHS the renderer also exports `<model>_rhs_warp_batch`
-with the same arguments as `<model>_rhs_batch`. Launch one 32-thread block per
-world. On compute capability 7.0 or later, lane zero executes the RHS and the
-warp joins it at each checked factor call. Earlier devices use lane zero for
-the whole RHS. The clock kernel invokes its scalar call entries.
+results. The renderer exports `<model>_refresh_warp_batch` and
+`<model>_rhs_warp_batch` with the arguments of their corresponding scalar
+batch entries. Launch one 32-thread block and allocate one workspace slice per
+world. Both entries index the workspace by block index. On compute capability
+7.0 or later, the warp joins lane zero at each checked factor call. Earlier
+devices run the whole entry on lane zero. The clock kernel uses its scalar
+call entries.
+
+`[cuda_maps]` can enable cooperative Maps with `warp_scratch_bytes`, which
+bounds bytes shared by the warp. `warp_local_bytes` bounds each worker's
+private storage, including the largest linked call frame. Omit it to use
+the specialization's local budget. Maps that exceed either limit use the
+ordered entry. A Map proved with portable arithmetic can use its issued
+Binary64 or Binary32 point type in the cooperative path.
 
 A directory target can extend `cuda-model-ode.cu.jinja` and override
 `cuda_periodic_execution` to substitute a checked clock implementation.
@@ -176,3 +197,54 @@ source generation.
 rumoca compile Ensemble.mo --model Ensemble --target cuda-ode --output generated
 nvcc -c generated/Ensemble_ode.cu
 ```
+
+For device profiling with a separate Clang/LLVM pipeline, emit device bitcode
+with `-O1 -Xclang -disable-llvm-passes -ffp-contract=off -gline-tables-only`,
+then run the LLVM optimization passes before emitting PTX. At `-O0`, Clang
+marks generated functions `noinline` even with `-disable-O0-optnone`. This
+prevents the later passes from inlining small regions and can increase
+thread-local memory traffic. The generated source still explicitly marks
+shared functions that need out-of-line emission.
+
+## Pointwise stages
+
+Add `[cuda_maps]` to a directory target to request separate CUDA entries
+for proved pointwise stages. `min_points` sets the minimum domain size
+and defaults to one. The entry `<model>_map_<family>_batch` defaults to one
+logical worker per point per world. Set `points_per_thread` to assign a
+strided set of points from the same world to each logical worker.
+
+A directory target can include `cuda-map-dispatch.json.jinja` in a second
+artifact. It prints each issued stage's family, workspace bytes per thread,
+worker and point counts per world, result type, and captured input positions
+and types. For a proved composition, it prints the stage families in
+dependency order. Launch them on one stream, passing each stage's result
+buffer as the next stage's sole input. For stage inputs, pass a device array
+of pointers to tightly packed, world-major buffers. Use disjoint storage for
+inputs, results, and workspace. If statuses are requested, allocate one
+status cell per point.
+
+Use a one-dimensional grid. `block_threads` defaults to 128.
+Divide the logical worker count across all worlds by that width and round up
+to get the full grid size. For a positive `occupancy_waves` (default
+eight), cap the grid at that many times the loaded kernel's maximum resident
+blocks across the device. Threads in the capped grid stride through the
+logical workers. Allocate workspace for the smaller of the logical worker
+count and the launched thread count, and skip the launch for zero worlds.
+These initial settings follow the launch choices in [MuJoCo Warp 4.1.0's
+pair broad phase](https://github.com/google-deepmind/mujoco_warp/blob/f102bd8578f182d8352fe251d4102dfaacfeaf5c/mujoco_warp/_src/collision_driver.py#L1075-L1115).
+
+A caller can place the stage in a CUDA graph before the first consumer of its
+result. Rust hosts can bind the emitted symbol with
+`CudaDriver::bind_pointwise_map`, allocate its reported workspace, and
+enqueue it with resident buffers. A model's ordinary refresh evaluates the
+original Map as part of its body.
+
+Set `warp_scratch_bytes` in `[cuda_maps]` to also admit a standalone Map
+inside `<model>_refresh_warp_batch` or `<model>_rhs_warp_batch`. The
+setting bounds the per-world shared storage for captures and a private
+result. The plan uses one warp per world and disjoint point results.
+An index fault discards the private result and runs the original ordered
+loop to report the first failing point. Maps outside the declared scratch
+and local-frame budgets keep the ordered loop. A value of zero leaves this
+mode disabled.

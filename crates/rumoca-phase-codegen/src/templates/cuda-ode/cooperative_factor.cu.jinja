@@ -1,8 +1,9 @@
+{%- from "fmi-c-kernel.jinja" import read_only_table_storage -%}
 {% set factor = cooperative_factor -%}
 #if defined(__CUDACC__)
 namespace {{ name }}_cooperative_tables {
 {% for table in factor.tables -%}
-static __device__ const size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
+{{ read_only_table_storage(true) }} size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
 {% endfor -%}
 }
 {% for phase in factor.phases -%}
@@ -34,23 +35,31 @@ static __device__ bool {{ name }}_warp_phases({{ real_type() }}* matrix, {{ real
     return accepted;
 }
 #if defined(RMC_CUDA_FACTOR_WORKER)
-static __device__ bool {{ name }}_warp_work(void* scratch) {
+static __device__ bool {{ name }}_warp_work(void* scratch, const void* input, void* factor_out, void* inverse_out) {
     auto* matrix = static_cast<{{ real_type() }}*>(scratch);
     auto* inverse = matrix + {{ factor.matrix_cells }}u;
-    return {{ name }}_warp_phases(matrix, inverse, inverse + {{ factor.inverse_cells }}u);
+    const auto* source = static_cast<const {{ real_type() }}*>(input);
+    auto* packed = static_cast<{{ real_type() }}*>(factor_out);
+    auto* reciprocal = static_cast<{{ real_type() }}*>(inverse_out);
+    rmc_factor_copy(matrix, source, {{ factor.matrix_cells }}u);
+    if (!{{ name }}_warp_phases(matrix, inverse, inverse + {{ factor.inverse_cells }}u)) return false;
+    if (packed) {
+        rmc_factor_copy(packed, matrix, {{ factor.matrix_cells }}u);
+        __syncwarp();
+    }
+    if (reciprocal) {
+        rmc_factor_copy(reciprocal, inverse, {{ factor.inverse_cells }}u);
+    }
+    return true;
 }
 
 static __device__ bool {{ name }}_try_warp(RmcCudaFactorWorker* worker, const void* const in[], void* const out[]) {
-    auto* matrix = static_cast<{{ real_type() }}*>(worker->scratch);
-    auto* inverse = matrix + {{ factor.matrix_cells }}u;
-    auto* source = static_cast<const {{ real_type() }}*>(in[0]);
-#pragma unroll 1
-    for (size_t k = 0; k < {{ factor.matrix_cells }}u; ++k) matrix[k] = source[k];
+    worker->input = in[0];
+    worker->output = out[0];
+    worker->auxiliary = out[1];
     worker->run = {{ name }}_warp_work;
     rmc_factor_exchange(worker);
     if (!worker->accepted) return false;
-    if (out[0]) memcpy(out[0], matrix, {{ factor.matrix_cells }}u * sizeof(*matrix));
-    if (out[1]) memcpy(out[1], inverse, {{ factor.inverse_cells }}u * sizeof(*inverse));
     if (out[2]) *static_cast<bool*>(out[2]) = true;
     return true;
 }

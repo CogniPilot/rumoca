@@ -33,21 +33,24 @@ jobs:
         with:
           determinate: false
       - name: Check performance gate rejection rules
-        run: python3 -m unittest discover -s examples/benchmarks/microduck_gate -p test_gate.py
+        run: nix develop .#ci-template-wasm --command cargo test -p xtask --bin xtask benchmark_cmd::microduck_speed
       - name: Build compiler
         run: nix develop .#ci-template-wasm --command cargo build --locked --profile msl-fast -p rumoca --bin rumoca
       - name: Replay pinned CPU scenes
+        env:
+          BASELINE_JSON: ${{ vars.MICRODUCK_CPU_BASELINE_JSON }}
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/microduck-cpu-python"
           "$RUNNER_TEMP/microduck-cpu-python/bin/python" -m pip install --target "$RUNNER_TEMP/microduck-wheel" mujoco==4.1.0
-          core=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
-          nix develop .#benchmarks --command \
-            env CC=clang LLD=ld.lld PYTHON="$RUNNER_TEMP/microduck-cpu-python/bin/python" \
-            SAME_PROCESS_ONLY=1 SAME_PROCESS_PAIRS=12 CORES="$core" \
-            bash examples/benchmarks/microduck_cpu/run.sh target/msl-fast/rumoca \
-            "$RUNNER_TEMP/microduck-wheel/mujoco" "$RUNNER_TEMP/microduck-cpu" "$core"
-          python3 examples/benchmarks/microduck_gate/gate.py cpu "$RUNNER_TEMP/microduck-cpu"
+          baseline=()
+          if [[ -n "$BASELINE_JSON" ]]; then
+            printf '%s\n' "$BASELINE_JSON" > "$RUNNER_TEMP/microduck-cpu-baseline.json"
+            baseline+=(--baseline "$RUNNER_TEMP/microduck-cpu-baseline.json")
+          fi
+          nix develop .#benchmarks --command cargo xtask verify microduck-cpu \
+            target/msl-fast/rumoca "$RUNNER_TEMP/microduck-wheel/mujoco" \
+            "$RUNNER_TEMP/microduck-cpu" "${baseline[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -58,6 +61,7 @@ jobs:
             ${{ runner.temp }}/microduck-cpu/manifest.txt
             ${{ runner.temp }}/microduck-cpu/*-same-process.tsv
             ${{ runner.temp }}/microduck-cpu/same-process.tsv
+            ${{ runner.temp }}/microduck-cpu/*.log
             ${{ runner.temp }}/microduck-cpu/rumoca/*.log
 
   gpu:
@@ -84,10 +88,17 @@ jobs:
             -o "$RUNNER_TEMP/microduck-msl.zip"
           unzip -q "$RUNNER_TEMP/microduck-msl.zip" -d "$RUNNER_TEMP/microduck-msl"
       - name: Replay pinned CUDA scenes
+        env:
+          BASELINE_JSON: ${{ vars.MICRODUCK_GPU_BASELINE_JSON }}
         run: |
+          baseline=()
+          if [[ -n "$BASELINE_JSON" ]]; then
+            printf '%s\n' "$BASELINE_JSON" > "$RUNNER_TEMP/microduck-gpu-baseline.json"
+            baseline+=(--baseline "$RUNNER_TEMP/microduck-gpu-baseline.json")
+          fi
           nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
             target/msl-fast/rumoca "$RUNNER_TEMP/microduck-msl" "$RUNNER_TEMP/microduck-gpu" \
-            --compare-warp --python "$RUNNER_TEMP/microduck-gpu-python/bin/python"
+            --compare-warp --python "$RUNNER_TEMP/microduck-gpu-python/bin/python" "${baseline[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

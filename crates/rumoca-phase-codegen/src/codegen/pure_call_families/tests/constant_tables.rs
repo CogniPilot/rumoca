@@ -93,17 +93,14 @@ fn render_for_target(table: &solve::SolvePureCallTable, bytes: u64, device: bool
 }
 
 #[test]
-fn a_device_literal_table_uses_one_shared_read_only_array() {
+fn a_device_literal_table_uses_global_storage_and_a_read_only_view() {
     let source = render_for_target(&lookup_table(false, false), 0, true);
-    assert!(
-        source.contains("static __device__ const double"),
-        "{source}"
-    );
+    assert!(source.contains("static __device__ double"), "{source}");
     assert!(source.contains("const auto& r"), "{source}");
     assert!(source.contains("-0x0.0000000000000p-1022"), "{source}");
     assert!(!source.contains("rumoca_real64(UINT64_C(9223372036854775808))"));
     let mutable = render_for_target(&lookup_table(true, false), 0, true);
-    assert!(!mutable.contains("static __device__ const double"));
+    assert!(!mutable.contains("static __device__ double"));
 }
 
 #[test]
@@ -134,11 +131,43 @@ fn a_literal_aggregate_can_be_returned_from_the_device_table() {
     })
     .unwrap();
     let source = render_for_target(&table, 0, true);
-    assert!(
-        source.contains("static __device__ const int64_t"),
-        "{source}"
-    );
+    assert!(source.contains("static __device__ int64_t"), "{source}");
     assert!(source.contains("if (out[0]) rmc_device_copy("), "{source}");
+}
+
+#[test]
+fn a_large_device_select_uses_a_wide_copy() {
+    let profile = profile();
+    let at = span(1979);
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let vector =
+        solve::SolveValueType::tensor(solve::SolveScalarType::real(profile), vec![57]).unwrap();
+    let table = solve::SolvePureCallTable::construct(profile, |table| {
+        table.add_owner(
+            identity(1979),
+            vec![boolean, vector.clone(), vector.clone()],
+            vec![solve::SolvePureCallOutput::result(vector)],
+            at,
+            |builder, inputs, outputs| {
+                let condition = builder.load(inputs[0], at)?;
+                let yes = builder.load(inputs[1], at)?;
+                let no = builder.load(inputs[2], at)?;
+                let value = builder.select(condition, yes, no, at)?;
+                builder.store(outputs[0], value, at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    for (device, copy) in [(true, "rmc_device_copy(r"), (false, "memcpy(r")] {
+        let source = render_for_target(&table, 0, device);
+        assert!(
+            source
+                .lines()
+                .any(|line| line.starts_with(copy) && line.contains(" ? ")),
+            "{source}"
+        );
+    }
 }
 
 #[test]

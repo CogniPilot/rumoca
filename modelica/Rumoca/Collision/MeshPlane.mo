@@ -20,6 +20,142 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     frame[3,:] := cross(n, frame[2,:]);
   end contactFrame;
 
+  function groundSphereSamples "Ordered contact witnesses for body-mounted spheres against z = 0"
+    input Integer attachment[:] "One body index per set of spheres";
+    input Real sample[size(attachment,1),:,3] "Sphere centres in each body's coordinates";
+    input Real radius(min=0,unit="m") "Common sphere radius";
+    input Real origin[:,3] "World-space body origins";
+    input Real rotation[size(origin,1),3,3] "Body-to-world orientations";
+    output Real point[size(sample,1)*size(sample,2),3] "Midpoints of the sphere and ground witnesses";
+    output Real normal[size(point,1),3];
+    output Real gap[size(point,1)] "Signed sphere-to-plane distances";
+    output Integer body[size(point,1)];
+    output Integer count;
+  protected
+    Real centre[3];
+  algorithm
+    point := zeros(size(point,1),3);
+    normal := {{0.0,0.0,1.0} for i in 1:size(point,1)};
+    gap := zeros(size(gap,1));
+    body := fill(1,size(body,1));
+    count := 0;
+    for setIndex in 1:size(attachment,1) loop
+      for sampleIndex in 1:size(sample,2) loop
+        centre := origin[attachment[setIndex],:]
+          + rotation[attachment[setIndex],:,:]*sample[setIndex,sampleIndex,:];
+        if centre[3] < radius then
+          count := count + 1;
+          gap[count] := centre[3]-radius;
+          point[count,:] := {centre[1],centre[2],0.5*gap[count]};
+          body[count] := attachment[setIndex];
+        end if;
+      end for;
+    end for;
+  end groundSphereSamples;
+
+  function roundedHullWitness "Support point of a sphere-swept vertex hull against a plane"
+    input Real vertices[:,3] "Vertices in the collider's body frame";
+    input Real origin[3] "World position of the body frame";
+    input Real rotation[3,3] "Body-to-world rotation";
+    input Real normal[3] "Unit normal pointing out of the terrain";
+    input Real offset "Plane equation normal*p + offset = 0";
+    input Real radius(min=0) "Sweep radius, zero for a polytope";
+    input Integer firstVertex = 1;
+    input Integer lastVertex = size(vertices,1);
+    output Real point[3] "Hull-side witness in world coordinates";
+    output Real gap "Signed distance to the plane";
+  protected
+    Real bodyNormal[3];
+    Real projection;
+    Real minimum;
+    Integer support;
+  algorithm
+    assert(firstVertex>=1 and firstVertex<=lastVertex and lastVertex<=size(vertices,1),
+      "A collision hull needs a nonempty vertex range within its table");
+    bodyNormal := transpose(rotation)*normal;
+    support := firstVertex;
+    minimum := bodyNormal*vertices[firstVertex,:];
+    for i in firstVertex+1:lastVertex loop
+      projection := bodyNormal*vertices[i,:];
+      if projection < minimum then
+        support := i;
+        minimum := projection;
+      end if;
+    end for;
+    point := origin+rotation*vertices[support,:]-radius*normal;
+    gap := offset+normal*origin+minimum-radius;
+  end roundedHullWitness;
+
+  function roundedHullContacts "Collect the closest rounded hull witnesses against a fixed plane"
+    input Real vertices[:,:,3] "Body-local vertices, padding short hulls with their last vertex";
+    input Integer attachment[:] "One-based body index of each hull";
+    input Real center[size(attachment,1),3] "Body-local bounding sphere centers";
+    input Real bound[size(attachment,1)] "Bounding radii including the sweeps";
+    input Real sweep[size(attachment,1)] "Radius of each hull sweep";
+    input Real position[:,3];
+    input Real rotation[size(position,1),3,3];
+    input Real planeNormal[3] "Unit normal pointing out of the plane";
+    input Real offset "Plane equation planeNormal*p + offset = 0";
+    input Real margin(min=0);
+    input Integer capacity(min=1);
+    input Real minimumReportedGap = -Modelica.Constants.inf;
+    input Real packedVertices[:,3] = zeros(1,3) "Optional packed table with an unused sentinel row";
+    input Integer vertexStart[size(attachment,1)+1] = fill(1,size(attachment,1)+1)
+      "One-based start of each packed hull followed by an end sentinel";
+    output Real point[capacity,3];
+    output Real gap[capacity];
+    output Integer body[capacity];
+    output Integer count;
+    output Real minimumGap;
+  protected
+    Real lowerBound;
+    Real witness[3];
+    Real distance;
+    Integer link;
+    Integer slot;
+  algorithm
+    point := zeros(capacity,3);
+    gap := zeros(capacity);
+    body := fill(1,capacity);
+    count := 0;
+    minimumGap := Modelica.Constants.inf;
+    for i in 1:size(attachment,1) loop
+      link := attachment[i];
+      lowerBound := offset+planeNormal*(position[link,:]+rotation[link,:,:]*center[i,:])-bound[i];
+      if lowerBound <= margin or lowerBound < minimumGap then
+        if size(packedVertices,1)>1 then
+          (witness,distance) := roundedHullWitness(packedVertices,position[link,:],
+            rotation[link,:,:],planeNormal,offset,sweep[i],vertexStart[i],vertexStart[i+1]-1);
+        else
+          (witness,distance) := roundedHullWitness(vertices[i,:,:],position[link,:],
+            rotation[link,:,:],planeNormal,offset,sweep[i]);
+        end if;
+        minimumGap := min(minimumGap,distance);
+        if distance <= margin then
+          distance := max(minimumReportedGap,distance);
+          if count < capacity or distance < gap[capacity] then
+            count := min(count+1,capacity);
+            slot := count;
+            for preceding in capacity-1:-1:1 loop
+              if preceding < slot then
+                if distance >= gap[preceding] then
+                  break;
+                end if;
+                point[slot,:] := point[preceding,:];
+                gap[slot] := gap[preceding];
+                body[slot] := body[preceding];
+                slot := preceding;
+              end if;
+            end for;
+            point[slot,:] := witness;
+            gap[slot] := distance;
+            body[slot] := link;
+          end if;
+        end if;
+      end if;
+    end for;
+  end roundedHullContacts;
+
   function supportVertex "Maximize projection along a direction by climbing a convex hull's adjacency graph"
     input Real vertices[:, 3];
     input Real edgeStart[size(vertices, 1) + 1] "Exactly represented one-based adjacency offsets";

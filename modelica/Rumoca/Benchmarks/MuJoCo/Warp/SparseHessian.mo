@@ -6,6 +6,13 @@ package SparseHessian "Deterministic grouped sparse Newton Hessian in Warp order
   import Rumoca.Benchmarks.MuJoCo.Warp.BinnedSum;
   import Rumoca.MathUtilities.fusedMultiplyAdd;
 
+  function quadraticMember "Accumulate a quadratic row using the Warp group multiply order"
+    input Real left, right, inverseRegularization, sumSoFar;
+    output Real value;
+  algorithm
+    value := fusedMultiplyAdd(left*inverseRegularization, right, sumSoFar);
+  end quadraticMember;
+
   function assemble "Add the reduced constraint contributions to the padded upper inertia"
     input Real inertia[:, size(inertia, 1)] "Upper inertia including identity padding";
     input Real jacobian[:] "Packed sparse rows in reference column order";
@@ -175,7 +182,7 @@ protected
           address := rowAddress[row] - 1;
           a := jacobian[address + left];
           b := jacobian[address + right];
-          value := fusedMultiplyAdd(a*inverseRegularization[row], b, value);
+          value := quadraticMember(a, b, inverseRegularization[row], value);
         end if;
       end for;
     end if;

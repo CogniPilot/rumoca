@@ -103,6 +103,8 @@ for the expanding polytope algorithm used to recover penetration witnesses.</p>
     input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
     input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     input Real originB[3] = {0, 0, 0};
+    input Integer vertexCountA = size(verticesA, 1) "Active vertex prefix of A";
+    input Integer vertexCountB = size(verticesB, 1) "Active vertex prefix of B";
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -116,12 +118,14 @@ for the expanding polytope algorithm used to recover penetration witnesses.</p>
     Integer count;
   algorithm
     (gap, pointA, pointB, converged, simplexA, simplexB, count, normal) :=
-      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations, requireSeparationDistance, shapeA, rotationA, originA, shapeB, rotationB, originB);
+      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations, requireSeparationDistance,
+        shapeA, rotationA, originA, shapeB, rotationB, originB, vertexCountA, vertexCountB);
     featureA := zeros(3, 3);
     featureB := zeros(3, 3);
     if converged and gap == 0 and count > 1 then
       (gap, pointA, pointB, normal, converged, featureA, featureB) :=
-        epa(verticesA, verticesB, simplexA, simplexB, count, pointA, pointB, tolerance, maxIterations, shapeA, rotationA, originA, shapeB, rotationB, originB);
+        epa(verticesA, verticesB, simplexA, simplexB, count, pointA, pointB, tolerance,
+          maxIterations, shapeA, rotationA, originA, shapeB, rotationB, originB, vertexCountA, vertexCountB);
     end if;
   end signedDistanceWithFeatures;
 
@@ -130,6 +134,7 @@ protected
     input Real vertices[:, 3];
     input Real direction[3];
     input Integer previous;
+    input Integer vertexCount;
     output Integer index;
   protected
     Real projection;
@@ -138,6 +143,9 @@ protected
     index := previous;
     best := direction * vertices[index,:];
     for i in 1:size(vertices, 1) loop
+      if i > vertexCount then
+        break;
+      end if;
       projection := direction * vertices[i,:];
       if projection > best then
         index := i;
@@ -251,11 +259,12 @@ protected
 
   function shapeSupport "Extreme point of a vertex hull, or of a sphere, box or cylinder placed in the query frame"
     input Real vertices[:, 3];
-    input Real shape[7] "Collision.axialSolidSupport descriptor, or kind -2 for the hull of the vertices";
+    input Real shape[7] "Collision.axialSolidSupport descriptor, or kind -2 for a vertex hull swept by radius shape[4]";
     input Real rotation[3, 3] "Rotation from the solid's frame to the query frame";
     input Real origin[3] "Origin of the solid's frame in the query frame";
     input Real direction[3];
     input Integer previous "Previous hull vertex, kept on a tie";
+    input Integer vertexCount;
     output Integer index "Hull vertex, or previous for a solid";
     output Real point[3];
   protected
@@ -265,8 +274,9 @@ protected
   algorithm
     kind := integer(shape[7]);
     if kind == -2 then
-      index := supportVertex(vertices, direction, previous);
-      point := vertices[index,:];
+      index := supportVertex(vertices, direction, previous, vertexCount);
+      length := sqrt(direction*direction);
+      point := vertices[index,:] + (if shape[4] > 0 and length > 0 then (shape[4]/length)*direction else zeros(3));
     else
       assert(shape[7] == kind and kind >= -1 and kind <= 3,
         "Unknown convex shape kind " + String(shape[7]) + ": expected -2 (vertex hull), -1 (sphere), 0 (box) or 1, 2, 3 (cylinder axis)");
@@ -290,6 +300,8 @@ protected
     input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
     input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     input Real originB[3] = {0, 0, 0};
+    input Integer vertexCountA = size(verticesA, 1);
+    input Integer vertexCountB = size(verticesB, 1);
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -311,8 +323,9 @@ protected
     Integer indexB;
     Integer nextCount;
   algorithm
-    assert(size(verticesA, 1) > 0 and size(verticesB, 1) > 0 and tolerance > 0 and maxIterations > 0,
-      "Convex distance requires two nonempty hulls and positive stopping limits");
+    assert(vertexCountA > 0 and vertexCountA <= size(verticesA, 1) and
+      vertexCountB > 0 and vertexCountB <= size(verticesB, 1) and tolerance > 0 and maxIterations > 0,
+      "Convex distance requires valid nonempty vertex prefixes and positive stopping limits");
     nearest := if centerDifference * centerDifference > 0 then centerDifference else {1, 0, 0};
     indexA := 1;
     indexB := 1;
@@ -325,8 +338,8 @@ protected
     normal := zeros(3);
     converged := false;
     for iteration in 1:maxIterations loop
-      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, -nearest, indexA);
-      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, nearest, indexB);
+      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, -nearest, indexA, vertexCountA);
+      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, nearest, indexB, vertexCountB);
       support := supportA - supportB;
       lastGap := sqrt(nearest * nearest);
       separatingProjection := nearest * support;
@@ -382,6 +395,8 @@ protected
     input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
     input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     input Real originB[3] = {0, 0, 0};
+    input Integer vertexCountA;
+    input Integer vertexCountB;
     output Real seedA[5, 3];
     output Real seedB[5, 3];
     output Integer seedCount;
@@ -429,8 +444,8 @@ protected
       if simplexCount + i > seedCount then
         break;
       end if;
-      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, directions[i,:], indexA);
-      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, -directions[i,:], indexB);
+      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, directions[i,:], indexA, vertexCountA);
+      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, -directions[i,:], indexB, vertexCountB);
       seedA[simplexCount + i,:] := supportA;
       seedB[simplexCount + i,:] := supportB;
     end for;
@@ -621,6 +636,8 @@ protected
     input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
     input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     input Real originB[3] = {0, 0, 0};
+    input Integer vertexCountA;
+    input Integer vertexCountB;
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -653,7 +670,8 @@ protected
     Real lowerBound;
     Real upperBound;
   algorithm
-    (seedA, seedB, seedCount) := seedPolytope(verticesA, verticesB, simplexA, simplexB, simplexCount, shapeA, rotationA, originA, shapeB, rotationB, originB);
+    (seedA, seedB, seedCount) := seedPolytope(verticesA, verticesB, simplexA, simplexB,
+      simplexCount, shapeA, rotationA, originA, shapeB, rotationB, originB, vertexCountA, vertexCountB);
     (initialFaces, remainder, valid) := initialTetrahedron(seedA - seedB, seedCount);
     pointA := gjkPointA;
     pointB := gjkPointB;
@@ -695,8 +713,8 @@ protected
         end for;
       end if;
       vertexCount := vertexCount + 1;
-      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, direction, indexA);
-      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, -direction, indexB);
+      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, direction, indexA, vertexCountA);
+      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, -direction, indexB, vertexCountB);
       pointsA[vertexCount,:] := supportA;
       pointsB[vertexCount,:] := supportB;
       points[vertexCount,:] := pointsA[vertexCount,:] - pointsB[vertexCount,:];

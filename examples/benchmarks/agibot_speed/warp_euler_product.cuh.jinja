@@ -1,0 +1,19 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set roots = namespace(owners=[]) %}
+{%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+  {%- if owner.inputs|length == 2 and owner.inputs[0].dimensions == [4]
+     and owner.inputs[1].dimensions == [4] and owner.outputs|length == 1
+     and owner.outputs[0].value_type.dimensions == [4] %}
+    {%- set roots.owners = roots.owners + [owner] %}
+  {%- endif %}
+{%- endfor %}
+{%- if roots.owners|length != 1 %}{{ fail("Expected one Euler quaternion product owner") }}{% endif %}
+{%- set arguments = [["left[0]", "left[1]", "left[2]", "left[3]"], ["right[0]", "right[1]", "right[2]", "right[3]"]] %}
+static __device__ __forceinline__ wp::quat rumoca_multiply_rotations(wp::quat left, wp::quat right)
+{
+    return wp::quat(
+    {%- for index in range(4) %}
+        {{ result(typed_pure_calls.owners, roots.owners[0], arguments, index) }}{{ "," if not loop.last }}
+    {%- endfor %});
+}

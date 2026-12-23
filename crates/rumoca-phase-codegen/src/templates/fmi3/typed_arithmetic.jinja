@@ -37,8 +37,13 @@
 {%- macro real_math(name, ty) -%}{{ name }}{{ "f" if binary32(ty) else "" }}{%- endmacro %}
 {%- macro real_extremum(name, ty) -%}{{ real_extremum_name(name, true if binary32(ty) else false) }}{%- endmacro %}
 
-{%- macro copy(dst, src) -%}
-memcpy({{ dst }}, {{ src }}, sizeof({{ dst }}));
+{%- set device_wide_copy_min_cells = 32 %}
+{%- macro typed_copy(destination, source, bytes, cells, device) -%}
+{{ "rmc_device_copy" if device and device != "host_unit" and cells >= device_wide_copy_min_cells else "memcpy" }}({{ destination }}, {{ source }}, {{ bytes }});
+{% endmacro %}
+
+{%- macro copy(dst, src, cells=0, device=false) -%}
+{{ typed_copy(dst, src, "sizeof(" ~ dst ~ ")", cells, device) -}}
 {% endmacro %}
 
 {%- macro domain_check(dst, ty) -%}
@@ -208,13 +213,13 @@ r{{ result }}[0] = {{ real_math("fma", program.register_types[result]) }}(r{{ op
 {% set result = op.destinations[0] -%}
 {% set a = op.operands[0] -%}
 {% if op.body.ptx == "reciprocal_square_root" -%}
-__asm__("rsqrt.approx.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
+asm("rsqrt.approx.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
 {% elif op.body.ptx == "square_root_ftz" -%}
-__asm__("sqrt.approx.ftz.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
+asm("sqrt.approx.ftz.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
 {% elif op.body.ptx == "divide_ftz" -%}
-__asm__("div.approx.ftz.f32 %0, %1, %2;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]), "f"(r{{ op.operands[1] }}[0]));
+asm("div.approx.ftz.f32 %0, %1, %2;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]), "f"(r{{ op.operands[1] }}[0]));
 {% elif op.body.ptx == "subtract_quotient_ftz" -%}
-__asm__("{ .reg .f32 q; div.approx.ftz.f32 q, %2, %3; sub.ftz.f32 %0, %1, q; }"
+asm("{ .reg .f32 q; div.approx.ftz.f32 q, %2, %3; sub.ftz.f32 %0, %1, q; }"
     : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]), "f"(r{{ op.operands[1] }}[0]), "f"(r{{ op.operands[2] }}[0]));
 {% else -%}
 {{ fail("unrecognized PTX arithmetic operation") }}

@@ -222,6 +222,18 @@ fn tuple_loop_mls_repeated_and_disjoint_array_receivers_keep_source_order() {
     assert_eq!(actual, vec![16.0, 15.0, 16.0]);
 }
 
+#[test]
+fn straight_line_tuple_preserves_all_updated_array_elements() {
+    let source = REPEATED_SOURCE.replace("  for i in 1:3 loop\n", "").replace("  end for;\n", "");
+    let actual = execute(
+        &source,
+        "TupleRepeatedLoop",
+        &[],
+        &["x[1]", "x[2]", "state"],
+    );
+    assert_eq!(actual, vec![10.0, 9.0, 10.0]);
+}
+
 const INDEX_SOURCE: &str = r#"
 function IndexStep
   input Integer previous;
@@ -269,6 +281,18 @@ fn later_receiver_index_observes_earlier_receiver_but_rhs_uses_old_index() {
         &["observed[1]", "observed[2]", "observed[3]", "observed[4]"],
     );
     assert_eq!(actual, vec![11.0, 12.0, 13.0, 3.0]);
+}
+
+#[test]
+fn straight_line_tuple_uses_the_new_index_only_for_the_receiver() {
+    let source = INDEX_SOURCE.replace("  for i in 1:3 loop\n", "").replace("  end for;\n", "");
+    let actual = execute(
+        &source,
+        "TupleIndexLoop",
+        &[("seed", 1.0)],
+        &["observed[1]", "observed[2]", "observed[3]", "observed[4]"],
+    );
+    assert_eq!(actual, vec![0.0, 12.0, 0.0, 2.0]);
 }
 
 const MIXED_SOURCE: &str = r#"

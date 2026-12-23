@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.ReinforcementLearning;
+package VelocityTracking "Common command convention for walking tasks"
+  function error "Measured forward speed, left speed and yaw rate minus their commands"
+    input Real bodyVelocity[3](each unit="m/s") "Body-frame linear velocity";
+    input Real bodyAngularVelocity[3](each unit="rad/s") "Body-frame angular velocity";
+    input Real command[3] "Forward and left speed in m/s, then yaw rate in rad/s";
+    output Real trackingError[3] "Linear errors in m/s, yaw-rate error in rad/s";
+  algorithm
+    trackingError := {bodyVelocity[1],bodyVelocity[2],bodyAngularVelocity[3]} - command;
+  end error;
+
+  annotation(Documentation(info="<html><p>Walking tasks share the command order:
+forward speed, left speed and yaw rate. Express both measured velocity vectors
+in the robot's body frame before evaluating the error. Each task chooses how
+to scale and reward those three errors.</p></html>"));
+end VelocityTracking;

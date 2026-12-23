@@ -1,0 +1,31 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set word = [-2147483648, 2147483647] %}
+{%- set row_index = [0, 2147483646] %}
+{%- for name, parameters, bounds in [
+    ("rows_within_capacity", ["rows", "used", "capacity"], [word, word, word]),
+    ("pyramidal_row_count", ["dimension"], [[0, 6]]),
+    ("previous_group_row", ["row", "preceding"], [row_index, row_index]),
+] %}
+  {%- set matches = namespace(owners=[]) %}
+  {%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+    {%- if owner.inputs|length == parameters|length and owner.outputs|length == 1
+          and owner.outputs[0].value_type.scalar.kind == "integer" and not owner.outputs[0].value_type.dimensions %}
+      {%- set matches.owners = matches.owners + [owner] %}
+    {%- endif %}
+  {%- endfor %}
+  {%- if matches.owners|length != 1 %}{{ fail("Expected one checked owner for " ~ name) }}{% endif %}
+  {%- if not scalar_integer_word(matches.owners[0].id, bounds) %}
+    {{- fail("The intermediates of " ~ name ~ " do not fit the signed word ABI") }}
+  {%- endif %}
+  {%- set inputs = namespace(values=[]) %}
+  {%- for slot in matches.owners[0].inputs %}
+    {%- if slot.scalar.kind != "integer" or slot.dimensions %}{{ fail("Expected signed scalar arguments") }}{% endif %}
+    {%- set inputs.values = inputs.values + [["wp::int32(" ~ parameters[loop.index0] ~ ")"]] %}
+  {%- endfor %}
+static __device__ __forceinline__ wp::int32 rumoca_{{ name }}(
+    {%- for parameter in parameters %}wp::int32 {{ parameter }}{{ ", " if not loop.last }}{% endfor %})
+{
+    return wp::int32({{ result(typed_pure_calls.owners, matches.owners[0], inputs.values, 0, word=true) }});
+}
+{% endfor %}

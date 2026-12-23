@@ -1,0 +1,143 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation
+   Render checked inertial-frame operators using Warp's vector ABI. #}
+{%- macro cpp_type(ty) -%}
+  {%- if ty.scalar.kind == "boolean" and ty.dimensions == [] -%}
+bool
+  {%- elif ty.scalar.kind == "real" and ty.scalar.profile.format == "binary32"
+       and ty.dimensions in [[], [2], [3], [4]] -%}
+{{ {1: "float", 2: "wp::vec2", 3: "wp::vec3", 4: "wp::quat"}[ty.scalar_count] }}
+  {%- else -%}
+{{ fail("Unsupported type in Warp compact owner") }}
+  {%- endif -%}
+{%- endmacro %}
+{%- macro signature(owner, prefix, region_name=none) -%}
+  {%- if owner.outputs|length != 1 or (region_name is none and owner.outputs[0].role.kind != "result") %}
+    {{- fail("Expected one value output in Warp compact owner") }}
+  {%- endif -%}
+static __device__ __forceinline__ {{ cpp_type(owner.outputs[0].value_type if region_name is none else owner.outputs[0]) }}
+{{ region_name if region_name is not none else prefix ~ owner.symbol|default(owner.id, true) }}(
+  {%- for slot in owner.inputs %}{{ cpp_type(slot) }} a{{ loop.index0 }}{{ ", " if not loop.last }}{% endfor -%}
+)
+{%- endmacro %}
+{%- macro op_expression(op, registers, prefix, region) %}
+  {%- set operators = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"} %}
+  {%- set unary = {"sin": "sinf", "cos": "cosf", "sqrt": "sqrtf"} %}
+  {%- if op.operation == "load" %}a{{ op.slot }}
+  {%- elif op.operation == "project_element" and op.indices|length == 1 %}r{{ op.aggregate }}[{{ op.indices[0] }}]
+  {%- elif op.operation == "construct_aggregate" and op.elements|length in [2, 3, 4] %}
+    {{- cpp_type(registers[op.destination]) }}(r{{ op.elements|join(", r") }})
+  {%- elif op.operation == "constant" and op.value.kind.kind == "real32" %}
+    {{- "__uint_as_float(" ~ op.value.kind.bits ~ "u)" }}
+  {%- elif op.operation == "constant" and op.value.kind.kind == "boolean" %}
+    {{- "true" if op.value.kind.bits else "false" }}
+  {%- elif op.operation == "matrix_multiply" and registers[op.destination].dimensions == []
+     and registers[op.lhs].dimensions == [3] and registers[op.rhs].dimensions == [3] %}
+    {{- "wp::dot(r" ~ op.lhs ~ ", r" ~ op.rhs ~ ")" }}
+  {%- elif op.operation == "cross" %}wp::cross(r{{ op.lhs }}, r{{ op.rhs }})
+  {%- elif op.operation == "scale" %}r{{ op.aggregate }} * r{{ op.scalar }}
+  {%- elif op.operation == "binary" and op.operator in operators %}
+    {{- "r" ~ op.lhs ~ " " ~ operators[op.operator] ~ " r" ~ op.rhs }}
+  {%- elif op.operation == "compare" and op.operator == "greater" %}
+    {{- "r" ~ op.lhs ~ " > r" ~ op.rhs }}
+  {%- elif op.operation == "unary" and op.operator == "negate" %}-r{{ op.operand }}
+  {%- elif op.operation == "unary" and op.operator in unary %}{{ unary[op.operator] }}(r{{ op.operand }})
+  {%- elif op.operation == "select" %}r{{ op.condition }} ? r{{ op.if_true }} : r{{ op.if_false }}
+  {%- elif op.operation == "conditional" and not op.else_ifs and op.destinations|length == 1 %}
+    {%- set captures = ("r" ~ op.captures|join(", r")) if op.captures else "" %}
+    {{- "r" ~ op.condition ~ " ? " ~ region ~ "_true(" ~ captures ~ ") : " ~ region ~ "_false(" ~ captures ~ ")" }}
+  {%- elif op.operation == "call" and op.destinations|length == 1 and not op.assertion_forwarding
+       and not op.state_arguments and not op.state_destinations and not op.runtime_arguments %}
+    {{- prefix ~ op.callee_symbol|default(op.owner) ~ "(r" ~ op.arguments|join(", r") ~ ")" }}
+  {%- elif op.operation == "native" and op.body == "fused_multiply_add" and op.destinations|length == 1 %}
+    {{- "fmaf(r" ~ op.operands|join(", r") ~ ")" }}
+  {%- else %}
+    {{- fail("Unsupported Warp compact operation " ~ op.operation) }}
+  {%- endif %}
+{%- endmacro %}
+
+{%- macro call_closure(table, body, found) %}
+  {%- for row in body.operations %}
+    {%- set op = row.operation %}
+    {%- if op.operation == "call" %}
+      {{- owner_closure(table, op.callee_symbol|default(op.owner), found) }}
+    {%- elif op.operation == "conditional" and not op.else_ifs %}
+      {{- call_closure(table, op.if_true.body, found) }}
+      {{- call_closure(table, op.otherwise.body, found) }}
+    {%- endif %}
+  {%- endfor %}
+{%- endmacro %}
+{%- macro owner_closure(table, key, found) %}
+  {%- if key not in found.ids %}
+    {%- set info = namespace(owner=none) %}
+    {%- for owner in table if owner.symbol|default(owner.id, true) == key %}
+      {%- set info.owner = owner %}
+    {%- endfor %}
+    {%- if info.owner is none %}{{ fail("Missing checked Warp compact callee " ~ key) }}{% endif %}
+    {%- set found.ids = found.ids + [key] %}
+    {{- call_closure(table, info.owner.body, found) }}
+  {%- endif %}
+{%- endmacro %}
+{%- macro function_body(owner, prefix, region_name=none, guard_final_select=false) %}
+{%- set name = region_name if region_name is not none else prefix ~ owner.symbol|default(owner.id, true) %}
+{%- for row in owner.body.operations if row.operation.operation == "conditional" and not row.operation.else_ifs %}
+  {%- set op = row.operation %}
+  {%- set region = name ~ "_r" ~ op.destinations[0] %}
+  {{- function_body(op.if_true, prefix, region ~ "_true") }}
+  {{- function_body(op.otherwise, prefix, region ~ "_false") }}
+{%- endfor %}
+{%- set emitted = namespace(select=none, guard_seen=false, fallback_seen=false) %}
+{%- if guard_final_select and owner.body.operations|length >= 2 %}
+  {#- Preserve the division guard when returning a normalized CUDA vector.
+      The checked result must select a precomputed fallback or a pure arithmetic suffix. -#}
+  {%- set tail = owner.body.operations[-2].operation %}
+  {%- set store = owner.body.operations[-1].operation %}
+  {%- if tail.operation == "select" and store.operation == "store" and store.source == tail.destination %}
+    {%- set emitted.select = tail %}
+  {%- endif %}
+{%- endif %}
+{{ signature(owner, prefix, region_name) }}
+{
+{%- for entry in owner.body.operations %}
+  {%- set op = entry.operation %}
+  {%- if op.operation == "store" %}
+    {%- if not loop.last or op.slot != owner.inputs|length %}
+      {{- fail("Expected one final result store in Warp compact owner") }}
+    {%- endif %}
+    {%- if emitted.select is none %}
+    return r{{ op.source }};
+    {%- endif %}
+  {%- elif emitted.select is not none and op.destination|default(none) == emitted.select.destination %}
+    {%- if not emitted.guard_seen or not emitted.fallback_seen %}
+      {{- fail("Expected a guarded final Warp result with a precomputed fallback") }}
+    {%- endif %}
+        return r{{ emitted.select.if_true }};
+    }
+    return r{{ emitted.select.if_false }};
+  {%- else %}
+    {%- set dst = op.destination if op.destination is defined else op.destinations[0] %}
+    {%- if emitted.guard_seen and op.operation not in ["project_element", "binary", "construct_aggregate", "scale"] %}
+      {{- fail("Unsupported operation in the guarded Warp result: " ~ op.operation) }}
+    {%- endif %}
+    {{ "    " if emitted.guard_seen else "" }}const {{ cpp_type(owner.body.register_types[dst]) }} r{{ dst }} = {{ op_expression(op, owner.body.register_types, prefix, name ~ "_r" ~ dst)|trim }};
+    {%- if emitted.select is not none %}
+      {%- if dst == emitted.select.if_false and not emitted.guard_seen %}{%- set emitted.fallback_seen = true %}{%- endif %}
+      {%- if dst == emitted.select.condition %}
+    if (r{{ dst }}) {
+        {%- set emitted.guard_seen = true %}
+      {%- endif %}
+    {%- endif %}
+  {%- endif %}
+{%- endfor %}
+}
+{% endmacro %}
+{%- macro functions(table, roots, prefix="rumoca_warp_compact_", guard_final_select=false) %}
+{%- set selected = namespace(ids=[]) %}
+{%- for root in roots %}{{ owner_closure(table, root, selected) }}{% endfor %}
+{% for owner in table if owner.symbol|default(owner.id, true) in selected.ids %}
+{{ signature(owner, prefix) }};
+{%- endfor %}
+{% for owner in table if owner.symbol|default(owner.id, true) in selected.ids %}
+{{ function_body(owner, prefix, guard_final_select=guard_final_select) }}
+{% endfor %}
+{% endmacro %}

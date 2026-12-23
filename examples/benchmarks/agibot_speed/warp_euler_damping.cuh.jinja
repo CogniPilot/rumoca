@@ -1,0 +1,68 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set entries = [
+    ("RMC_SCALE_LINEAR_DAMPING", [[2]], []),
+    ("RMC_SCALE_POLYNOMIAL_DAMPING", [[2], []], [2]),
+    ("RMC_ACCUMULATE_LINEAR_DAMPING", [[2], []], []),
+    ("RMC_ACCUMULATE_POLYNOMIAL_DAMPING", [[2], [], [2]], [2]),
+    ("RMC_TOTAL_POLYNOMIAL_DAMPING", [[2], [2]], [2]),
+    ("RMC_TOTAL_LINEAR_DAMPING", [[], []], []),
+    ("RMC_SCALE_BY_STEP_SIZE", [[], []], []),
+] %}
+{%- set roots = namespace(ids=[]) %}
+{%- for name, inputs, output in entries %}
+  {%- set matched = namespace(ids=[]) %}
+  {%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+    {%- set shape = namespace(inputs=[], scalar_operator=none) %}
+    {%- for input in owner.inputs %}{% set shape.inputs = shape.inputs + [input.dimensions] %}{% endfor %}
+    {%- if owner.body.operations|length == 4 and owner.body.operations[2].operation.operation == "binary" %}
+      {%- set shape.scalar_operator = owner.body.operations[2].operation.operator %}
+    {%- endif %}
+    {%- if shape.inputs == inputs and owner.outputs|length == 1
+       and owner.outputs[0].value_type.dimensions == output
+       and (name != "RMC_TOTAL_LINEAR_DAMPING" or shape.scalar_operator == "add")
+       and (name != "RMC_SCALE_BY_STEP_SIZE" or shape.scalar_operator == "multiply") %}
+      {%- set matched.ids = matched.ids + [owner.id] %}
+    {%- endif %}
+  {%- endfor %}
+  {%- if matched.ids|length != 1 %}{{ fail("Expected one checked Euler damping owner for " ~ name) }}{% endif %}
+  {%- set roots.ids = roots.ids + matched.ids %}
+#define {{ name }} rumoca_warp_compact_{{ matched.ids[0] }}
+{%- endfor %}
+{{ functions(typed_pure_calls.owners, roots.ids) }}
+
+static __device__ __forceinline__ float rumoca_scale_linear_damping(float coefficient, float gear)
+{
+    return RMC_SCALE_LINEAR_DAMPING(wp::vec2(coefficient, gear));
+}
+
+static __device__ __forceinline__ wp::vec2 rumoca_scale_polynomial_damping(wp::vec2 coefficient, float gear)
+{
+    return RMC_SCALE_POLYNOMIAL_DAMPING(coefficient, gear);
+}
+
+static __device__ __forceinline__ float rumoca_accumulate_linear_damping(float coefficient, float gear, float previous)
+{
+    return RMC_ACCUMULATE_LINEAR_DAMPING(wp::vec2(coefficient, gear), previous);
+}
+
+static __device__ __forceinline__ wp::vec2 rumoca_accumulate_polynomial_damping(
+    wp::vec2 coefficient, float gear, wp::vec2 previous)
+{
+    return RMC_ACCUMULATE_POLYNOMIAL_DAMPING(coefficient, gear, previous);
+}
+
+static __device__ __forceinline__ float rumoca_total_linear_damping(float actuator, float joint)
+{
+    return RMC_TOTAL_LINEAR_DAMPING(actuator, joint);
+}
+
+static __device__ __forceinline__ wp::vec2 rumoca_total_polynomial_damping(wp::vec2 actuator, wp::vec2 joint)
+{
+    return RMC_TOTAL_POLYNOMIAL_DAMPING(actuator, joint);
+}
+
+static __device__ __forceinline__ float RMC_MICRODUCK_DAMPING_INCREMENT(float timestep, float rate)
+{
+    return RMC_SCALE_BY_STEP_SIZE(timestep, rate);
+}

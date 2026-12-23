@@ -43,14 +43,17 @@ count. `--environments` and `--iterations` record explicit overrides in
 the run manifest. `--seconds` starts at the first training update and saves
 a final checkpoint after the update that reaches the budget. Environment
 setup is measured separately. The runner defaults to two CPU cores and one CUDA GPU.
+Pass `--device cpu` to run the pinned Mjlab task on MuJoCo Warp's CPU device.
 Each task directory contains its config, TensorBoard events, checkpoints,
 and training log. `results.json` tracks progress and records failures as the
 suite runs. `--no-sync` reuses an installed pinned environment.
 Create `pause-after-task` inside the output directory to pause between tasks.
 Remove it and rerun with `--resume` to keep completed tasks and continue.
 
-The metrics report environment setup, training wall time, rollout time,
-and PPO update time. Wall time includes checkpoint writes. A smoke result or
+The metrics record the simulation device, package versions, environment setup,
+training wall time, rollout time, and PPO update time. Aggregate training
+throughput counts completed policy transitions across all environments per
+wall second. Wall time includes checkpoint writes. A smoke result or
 a fixed-update result measures throughput. The 10× target requires paired
 runs evaluated at a common policy score, with the same task, seed, and
 environment count.

@@ -11,6 +11,43 @@ is enough to run the whole job. The benchmark launcher also writes an ONNX
 actor, its observation and action metadata, and an importable Modelica policy.
 This short run checks that training works.
 
+## Configure a walking task
+
+For MicroDuck, extend the supplied training model and set the command and
+training parameters. Both robots accept forward speed and leftward speed in
+metres per second, followed by yaw rate in radians per second.
+
+```modelica
+model TrainMicroDuck
+  extends NativeWalker.Train(command={0.25,0,0}, worlds=2, updates=2);
+end TrainMicroDuck;
+```
+
+For AgiBot, bind the imported rig to the supplied walking plant. The rig
+provides the links, inertias, coupled joints and contact shapes.
+
+```modelica
+model WalkAgiBot
+  extends RumPakStd.Entities.AgibotA3Ultra.VelocityTrainingPlant(
+    rig=AgibotA3UltraP1.Data(selfColliders=Sonic089CollisionGeometry()),
+    command={0.4,0,0});
+end WalkAgiBot;
+```
+
+The AgiBot asset instructions show how to generate the two geometry classes.
+The simulator's AgiBot training profile runs this plant with the shared
+`HostedPPO` update model. Use `NativeWalker.Train` for the complete MicroDuck
+PPO run in Modelica.
+[AgiBot asset instructions](https://github.com/CogniPilot/rumoca/tree/main/modelica/packs/RumPakStd/Entities/AgibotA3Ultra)
+
+Edit `Microduck.FlatWalking.reward` or `AgibotA3Ultra.VelocityTask` to
+change what the robot learns. The articulated-body, contact and integration
+equations come from the library. To change which algorithms a plant uses,
+redeclare its solver functions. `AgibotA3Ultra.Plant` exposes `solveInertia`
+for the packed mass solve and `queryScene` for the terrain contact query.
+
+## Define an environment
+
 For another task, extend `Rumoca.ReinforcementLearning.PPO.Trainer` and set
 `stateCount`, `observationCount`, and `actionCount`. Redeclare two functions.
 
@@ -21,8 +58,10 @@ For another task, extend `Rumoca.ReinforcementLearning.PPO.Trainer` and set
 The environment owns the physics, observation features, rewards and action
 limits. PPO handles sampling, episode resets, advantage estimation and
 weight updates. Set `worlds`, `rolloutSteps`, `updates`, `epochs`, and
-`seed` in the training model. To use the learned policy, call `PPO.policy`
-with the saved weights and take its mean action.
+`seed` in the training model. For an environment with configurable geometry
+or commands, bind those values to the reset and step functions in the call
+to `PPO.train`, as `NativeWalker.Train` does. To use the learned policy, call
+`PPO.policy` with the saved weights and take its mean action.
 
 See the [ReinforcementLearning library reference](../../library/reference.html?class=Rumoca.ReinforcementLearning)
 for the Modelica interfaces and worked examples.

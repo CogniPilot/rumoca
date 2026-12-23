@@ -55,10 +55,13 @@ impl<'a> RegisterPackingRequest<'a> {
                 | LinearOp::PureCallObservation { input_starts, .. } => input_starts.len(),
                 _ => return None,
             };
-            if input.input >= inputs || input.defined_by >= input.call {
+            if input.input >= inputs
+                || input.definitions.is_empty()
+                || input.definitions.end > input.call
+            {
                 return None;
             }
-            omitted.operations.insert(input.defined_by);
+            omitted.operations.extend(input.definitions.clone());
             omitted.operands.insert((input.call, input.input));
         }
         Self::owning(program, omitted)

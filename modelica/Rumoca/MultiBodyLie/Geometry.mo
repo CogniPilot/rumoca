@@ -8,6 +8,11 @@ package Geometry "Mesh contact and independent visual attachments on a rigid bod
     Boolean closedConvex=false "True for a closed convex solid with all faces wound outward";
   end TriangleMesh;
 
+  record ConvexColliders = Rumoca.Collision.ConvexPairs.Colliders
+    "Body-local convex geometry attached to a multibody system";
+
+  function appendSelfContacts = Rumoca.Collision.ConvexPairs.appendSelfContacts;
+
   function closestTriangle "Nearest point on a nondegenerate triangle in the same frame as p"
     input Real p[3],a[3],b[3],c[3];
     output Real q[3];

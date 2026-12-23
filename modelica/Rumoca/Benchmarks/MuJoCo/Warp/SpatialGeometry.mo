@@ -70,11 +70,20 @@ package SpatialGeometry "Spatial inertias and motion axes at the root subtree ce
     output Real inertia[size(mass, 1), 10] "Diagonal, off-diagonal, first moments and mass";
   algorithm
     for body in 1:size(mass, 1) loop
-      inertia[body, :] := shiftInertia(mass[body], principal[body, :],
-        QuaternionKinematics.rotationMatrix(inertialOrientation[body, :]),
-        inertialPosition[body, :] - center[bodyRoot[body], :]);
+      inertia[body, :] := bodyInertia(inertialPosition[body, :], inertialOrientation[body, :],
+        mass[body], principal[body, :], center[bodyRoot[body], :]);
     end for;
   end bodyInertias;
+
+  function bodyInertia "Express one principal inertia at its root center"
+    input Real position[3], orientation[4];
+    input Real mass;
+    input Real principal[3], rootCenter[3];
+    output Real inertia[10];
+  algorithm
+    inertia := shiftInertia(mass, principal, QuaternionKinematics.rotationMatrix(orientation),
+      position - rootCenter);
+  end bodyInertia;
 
   function motionAxes "Express joint motion at the root center"
     input Real bodyOrientation[:, 4] "Scalar-first world quaternions";
@@ -93,7 +102,7 @@ package SpatialGeometry "Spatial inertias and motion axes at the root subtree ce
     Integer angularStart;
     Integer kind;
     Real offset[3];
-    Real rotation[3, 3];
+    Real rotationAxes[3, 6];
   algorithm
     axes := zeros(nAxis, 6);
     for joint in 1:size(jointAnchor, 1) loop
@@ -109,9 +118,9 @@ package SpatialGeometry "Spatial inertias and motion axes at the root subtree ce
           end for;
           angularStart := first + 3;
         end if;
-        rotation := QuaternionKinematics.rotationMatrix(bodyOrientation[body, :]);
+        rotationAxes := rotationalAxes(bodyOrientation[body, :], offset);
         for direction in 1:3 loop
-          axes[angularStart + direction - 1, :] := angularAxis(rotation[:, direction], offset);
+          axes[angularStart + direction - 1, :] := rotationAxes[direction, :];
         end for;
       elseif kind == 2 then
         axes[first, 4:6] := jointAxis[joint, :];
@@ -121,6 +130,18 @@ package SpatialGeometry "Spatial inertias and motion axes at the root subtree ce
       end if;
     end for;
   end motionAxes;
+
+  function rotationalAxes "Express free or ball joint rotation axes at their root center"
+    input Real bodyOrientation[4], offset[3];
+    output Real axes[3, 6];
+  protected
+    Real rotation[3, 3];
+  algorithm
+    rotation := QuaternionKinematics.rotationMatrix(bodyOrientation);
+    for direction in 1:3 loop
+      axes[direction, :] := angularAxis(rotation[:, direction], offset);
+    end for;
+  end rotationalAxes;
 
   function crossProduct "Cross product with Warp's contracted difference of products"
     input Real a[3];
@@ -132,16 +153,27 @@ package SpatialGeometry "Spatial inertias and motion axes at the root subtree ce
       fusedMultiplyAdd(a[1], b[2], -(a[2]*b[1]))};
   end crossProduct;
 
-protected
-  function centerFromMoment
+  function centerFromMoment "Divide the first moment by mass or use the local center"
     input Real moment[3];
     input Real mass;
     input Real fallback[3];
     output Real center[3];
   algorithm
-    center := if mass < 1e-15 then fallback else moment / mass;
+    for component in 1:3 loop
+      center[component] := if mass < 1e-15 then fallback[component] else moment[component] / mass;
+    end for;
   end centerFromMoment;
 
+  function angularAxis "Shift an angular motion axis to a displaced origin"
+    input Real direction[3];
+    input Real offset[3];
+    output Real axis[6];
+  algorithm
+    axis[1:3] := direction;
+    axis[4:6] := crossProduct(direction, offset);
+  end angularAxis;
+
+protected
   function shiftInertia
     input Real mass;
     input Real principal[3];
@@ -179,15 +211,6 @@ protected
   algorithm
     product := fusedMultiplyAdd(a[3], b[3], fusedMultiplyAdd(a[1], b[1], a[2]*b[2]));
   end inertiaDot;
-
-  function angularAxis
-    input Real direction[3];
-    input Real offset[3];
-    output Real axis[6];
-  algorithm
-    axis[1:3] := direction;
-    axis[4:6] := crossProduct(direction, offset);
-  end angularAxis;
 
   annotation(Documentation(info = "<html>
 <p>Consumes world body and joint frames, then constructs the spatial
