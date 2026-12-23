@@ -34,6 +34,22 @@
       "step": 0.05
     }
   ],
+  "audio": [
+    {
+      "clip": "audio/engine-inline-four.wav",
+      "output": "engineRPM",
+      "referenceDistance": 12,
+      "maxDistance": 95,
+      "curve": [[0, 0.45, 0], [650, 0.45, 0], [850, 0.472, 0.34], [1800, 1, 0.48], [6500, 3.61, 0.68]]
+    },
+    {
+      "clip": "audio/tire-roll.wav",
+      "output": "speed",
+      "referenceDistance": 8,
+      "maxDistance": 65,
+      "curve": [[0, 0.75, 0], [2, 0.82, 0.02], [12, 1, 0.18], [32, 1.37, 0.39], [60, 1.7, 0.47]]
+    }
+  ],
   "recordingCamera": {
     "offset": [1.18, 0, 1.98],
     "forward": [1, 0, -0.08],

@@ -39,6 +39,7 @@ export async function launchAssets(location,defaultManifest,readJSON,defaults={}
     runtime:assetAddress(drive.runtime,entity.base),
     model:drive.model,
     name:entity.row.name ?? entity.row.id,
+    ...(entity.row.metadata ? {metadata: assetAddress(entity.row.metadata, entity.base)} : {}),
     ...(visual ? {visual: {...visual, url: assetAddress(visual.glb, entity.base)}} : {}),
     ...(world.builtFrom ? {builtFrom:world.builtFrom} : {})
   };

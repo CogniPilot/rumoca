@@ -1,3 +1,4 @@
+import {telemetryAudio} from './model-audio.mjs';
 import {assetAddress} from './asset-pack-catalog.mjs';
 import {loadFmuIndex, openFmuSession} from './fmu-session.mjs';
 import {loadLinkedVisual, loadRenderedAsset} from './linked-visual.mjs';
@@ -69,7 +70,7 @@ export function bindPlacedObstacles(session, index) {
   }};
 }
 
-export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, placementCapacity = 0}) {
+export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, audio, placementCapacity = 0}) {
   const models = [];
   let selected;
   const neutral = new Float64Array(5);
@@ -111,9 +112,12 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, pl
       const obstacles = bindPlacedObstacles(session,index);
       const lighting = ['braking', 'gear'].every(name => index.variables.some(variable => variable.name === name));
       const hasSpeed = index.variables.some(variable => variable.name === 'speed');
-      const observation = session.bind_outputs(JSON.stringify([
-        ...layout.names, ...(lighting ? ['braking', 'gear'] : []), ...(hasSpeed ? ['speed'] : []),
-      ]));
+      const telemetry = [...(lighting ? ['braking', 'gear'] : []), ...(hasSpeed ? ['speed'] : [])];
+      const outputs = new Set(index.variables.filter(variable => variable.causality === 'output'
+        && !variable.dimensions?.length).map(variable => variable.name));
+      const definitions = audio ? (metadata.audio ?? []).filter(source => outputs.has(source.output)) : [];
+      const observationNames = [...layout.names, ...new Set([...telemetry, ...definitions.map(source => source.output)])];
+      const observation = session.bind_outputs(JSON.stringify(observationNames));
       const commands = metadata.spawn?.driverInputs;
       if (commands && commands.length !== neutral.length) throw Error('A drivable model needs the five driver inputs.');
       const control = commands && session.bind_inputs(JSON.stringify(commands));
@@ -126,7 +130,12 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, pl
       drawn.update(initial);
       const body = drawn.body(0);
       const model = {session, drawn, body, observation, control, box, obstacles, lighting: lighting && layout.names.length,
-        speedAt: hasSpeed ? layout.names.length + (lighting ? 2 : 0) : -1, speed: 0};
+        speedAt: observationNames.indexOf('speed'), speed: 0, values: initial};
+      if (definitions.length) {
+        const channels = new Map(definitions.map(source => [source.output, observationNames.indexOf(source.output)]));
+        audio.attach(telemetryAudio(definitions, file => assetAddress(file, choice.metadata), body,
+          name => model.values[channels.get(name)]));
+      }
       models.push(model);
       return {
         label: choice.name + ' ' + id, depth: 1,
@@ -168,7 +177,7 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, pl
     update(mode = 'auto', dark = false) {
       for (const model of models) {
         const {drawn, session, observation, lighting, speedAt} = model;
-        const values = session.read_bound(observation);
+        const values = model.values = session.read_bound(observation);
         model.speed = values[speedAt] ?? 0;
         drawn.update(values);
         if (lighting) drawn.lights(0, lampState(mode, dark, values[lighting], values[lighting + 1]));

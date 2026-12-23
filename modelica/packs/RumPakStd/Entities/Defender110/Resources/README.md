@@ -2,9 +2,11 @@
 
 The mesh and editable FreeCAD assembly come from CogniPilot Bundle Web
 revision `290dee1efb1553ff00ce9f72fdf5c6ac8f13d194` (Apache-2.0).
-`Visualization/defender-110.glb` is derived from
-`public/scenery/park-suv-cad.glb` with separate running and dipped-beam
-emitter materials and white reverse lenses. The chassis includes the cabin, glazing,
+The updated FreeCAD exporter produces `Visualization/defender-110.glb` with
+separate running and dipped-beam emitter materials and white reverse
+lenses. Each front housing has a recessed reflector, a convex projector
+lens, a signature running light, and two outer indicator cells under a
+clear cover. The chassis includes the cabin, glazing,
 and spare tire. The four named road wheels have independent pivots in
 front-left, front-right, rear-left, rear-right order, matching the Modelica
 render links. The exported GLB uses metres with Y up and −Z forward.
@@ -21,3 +23,10 @@ dipped-beam mode at Coastal Drive's dusk. Position lamps and dipped or main
 beam can also be selected manually. The stop lamps read the Modelica braking
 signal, and the white reverse lamps follow the engaged gear. [Defender exterior lights handbook](https://www.lrdefender.org/exterior_lights_overview-53.html)
 [Defender exterior lighting service description](https://www.lrdefender.org/exterior_lighting_description-857.html)
+
+The GLB export limits smoothing across sharp edges in the painted shell so
+the wheel-well cuts keep their own normals.
+
+The engine and rolling tire loops in `Audio/` are synthetic recordings.
+`Source/build-drive-audio.py` recreates them. The model's engine speed and
+vehicle speed control playback through the bindings in [model.json](../model.json).

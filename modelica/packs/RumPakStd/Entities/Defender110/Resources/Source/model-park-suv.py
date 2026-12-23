@@ -81,6 +81,10 @@ MATERIALS = [
     material("CabinDome", 0xC9BAA0, .44, emission=0xFFE0AE),
     material("LampBacking", 0x343D45, .45, .22),
     material("BrakeSteel", 0x697074, .63, .38),
+    material("HeadlampBezel", 0x434A51, .36, .16),
+    material("HeadlampReflector", 0xA6B1BC, .24, .24),
+    material("HeadlampOptics", 0x74929F, .2, .12, alpha=.46),
+    material("HeadlampCover", 0xC6D8E6, .15, alpha=.13),
 ]
 MATERIAL_INDEX = {surface["name"]: index for index, surface in enumerate(MATERIALS)}
 for name in ("Headlights", "DaytimeRunningLights", "ReverseLights", "TailLights",
@@ -331,6 +335,63 @@ def glazing(chassis):
         ]), (0, -1, 0)), False)
 
 
+def lamp_ring(outer, inner):
+    panels = []
+    for i, (a, b) in enumerate(zip(outer, outer[1:] + outer[:1])):
+        j = (i + 1) % len(outer)
+        panels.append(face([a, b, inner[j], inner[i]], (0, 1, 0)))
+    return Part.makeCompound(panels)
+
+
+def front_headlamp(chassis, side, fitted):
+    # The premium LED unit has a large circular optic tucked under a brow,
+    # and two stacked indicator cells outboard of it.
+    x, z = side * 673, 1048
+    outline = [(-146, 57), (-132, 77), (92, 82), (134, 73), (149, 54),
+               (147, -51), (131, -73), (101, -80), (-105, -82), (-137, -67), (-148, -44)]
+
+    def perimeter(scale, depth):
+        points = [(x + side * dx * scale, z + dz * scale) for dx, dz in outline]
+        return fitted(points, 1, depth)
+
+    def optic(radius, depth, center_x=None, center_z=None):
+        cx, cz = (x - side * 27 if center_x is None else center_x,
+                  z + 6 if center_z is None else center_z)
+        points = [(cx + radius * math.cos(math.radians(a)), cz + radius * math.sin(math.radians(a)))
+                  for a in range(0, 360, 15)]
+        return fitted(points, 1, depth)
+
+    def add(name, surface, shape):
+        chassis.add(f"{name} {side}", surface, shape, False)
+
+    add("Recessed headlamp shell", "LampBacking", face(perimeter(1, 10), (0, 1, 0)))
+    add("Beveled headlamp surround", "HeadlampBezel", lamp_ring(perimeter(1, 12), perimeter(.94, 37)))
+    add("Inset headlamp rim", "WheelPaint", lamp_ring(perimeter(.94, 37), perimeter(.87, 19)))
+    add("Circular reflector bowl", "HeadlampBezel", lamp_ring(optic(76, 31), optic(62, 20)))
+    add("Satin edge of reflector", "HeadlampReflector", lamp_ring(optic(65, 29), optic(55, 23)))
+    add("Inner reflector", "HeadlampReflector", lamp_ring(optic(52, 31), optic(34, 25)))
+    cx, cz = x - side * 27, z + 6
+    add("Projector light source", "Headlights", face(optic(34, 28), (0, 1, 0)))
+    add("Convex projector lens rim", "HeadlampOptics", lamp_ring(optic(36, 33), optic(24, 43)))
+    add("Convex projector lens centre", "HeadlampOptics", face(optic(24, 43), (0, 1, 0)))
+    angles = range(147, 394, 8)
+    arc = [(cx + 69 * math.cos(math.radians(a)), cz + 66 * math.sin(math.radians(a))) for a in angles]
+    add("Signature daytime running light", "DaytimeRunningLights", stroke(fitted(arc, 1, 38), 5.8))
+    brow = [(cx - 64, z + 53), (cx - 27, z + 54), (cx + 27, z + 54), (cx + 64, z + 53)]
+    add("Headlamp upper brow", "WheelPaint", stroke(fitted(brow, 1, 37), 4.8))
+
+    indicator = "LeftIndicators" if side < 0 else "RightIndicators"
+    for i, height in enumerate((-19, 20)):
+        px, pz = x + side * 95, z + height
+        add(f"Indicator reflector lip {i}", "HeadlampReflector",
+            lamp_ring(optic(22, 31, px, pz), optic(17, 23, px, pz)))
+        add(f"Indicator lens {i}", indicator, face(optic(17, 26, px, pz), (0, 1, 0)))
+    add("Clear polycarbonate outer cover", "HeadlampCover", face(perimeter(.93, 52), (0, 1, 0)))
+
+    source = fitted([(cx, cz)], 1, 64)[0]
+    Assembly("LeftHeadlampOrigin" if side < 0 else "RightHeadlampOrigin", source, chassis)
+
+
 def lamps(chassis, body):
     @lru_cache(maxsize=None)
     def skin(x, z, direction):
@@ -362,15 +423,7 @@ def lamps(chassis, body):
 
     for side in (-1, 1):
         indicator = "LeftIndicators" if side < 0 else "RightIndicators"
-        x = side * 683
-        lens(f"Square headlamp pocket {side}", "LampBacking", x, 1051, 301, 177, 1, 11)
-        arc = [(x + 65 * math.cos(math.radians(a)), 1060 + 62 * math.sin(math.radians(a)))
-               for a in range(180, 361, 15)]
-        chassis.add(f"U-shaped running light {side}", "DaytimeRunningLights", stroke(fitted(arc, 1, 24), 7))
-        lens(f"Projector {side}", "Headlights", x, 1065, 67, 33, 1, 26)
-        lens(f"Front marker {side}", indicator, side * 776, 1069, 31, 49, 1, 22)
-        Assembly("LeftHeadlampOrigin" if side < 0 else "RightHeadlampOrigin",
-                 (x, skin(abs(x), 1065, 1) + 34, 1065), chassis)
+        front_headlamp(chassis, side, fitted)
         x = side * 712
         lens(f"Vertical tail lamp trim {side}", "RoofPaint", x, 904, 157, 490, -1, 8)
         lens(f"Running tail light {side}", "TailLights", x, 1099, 76, 72, -1, 19)
@@ -524,33 +577,41 @@ def gl_normal(vector):
     return (vector.x, vector.z, -vector.y)
 
 
+def paint_normals(vertices, faces):
+    # Group only locally smooth faces. Sharp cut surfaces inside the wheel
+    # openings would otherwise pull the normals on the flat outer panel.
+    corners = [[] for _ in vertices]
+    for indices, area_normal in faces:
+        normal = area_normal / area_normal.Length
+        for a, b, c in (indices, indices[1:] + indices[:1], indices[2:] + indices[:2]):
+            angle = (vertices[b] - vertices[a]).getAngle(vertices[c] - vertices[a])
+            corners[a].append((normal, angle))
+    return corners
+
+
 def triangles(shape, smooth, assembly, painted):
     settings = {"Chassis": (4.5, .39), "SteeringWheel": (1.6, .29)}
     linear, angular = settings.get(assembly, (4.7, .46))
     mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=linear, AngularDeflection=angular, Relative=False)
     vertices, facets = mesh.Topology
-    normals = [V() for vertex in vertices]
+    normals = [V() for _ in vertices]
     faces = []
     for i, j, k in facets:
         normal = (vertices[j] - vertices[i]).cross(vertices[k] - vertices[i])
         if normal.Length < 1e-9:
             continue
         faces.append(((i, j, k), normal))
-        if smooth:
-            if painted:
-                # Long triangles around a wheel cut must not dominate the
-                # normals of the adjacent curved paint. Weight by corner angle.
-                unit = normal / normal.Length
-                for a, b, c in ((i, j, k), (j, k, i), (k, i, j)):
-                    angle = (vertices[b] - vertices[a]).getAngle(vertices[c] - vertices[a])
-                    normals[a] += unit * angle
-            else:
-                for index in (i, j, k):
-                    normals[index] += normal
-    for indices, face_normal in faces:
-        face_normal.normalize()
+        if smooth and not painted:
+            for index in (i, j, k):
+                normals[index] += normal
+    corners = paint_normals(vertices, faces) if smooth and painted else None
+    for indices, area_normal in faces:
+        face_normal = area_normal / area_normal.Length
         for index in indices:
             averaged = normals[index]
+            if corners is not None:
+                averaged = sum((normal * angle for normal, angle in corners[index]
+                                if normal.dot(face_normal) >= .92), V())
             normal = face_normal
             if smooth and averaged.Length > 1e-9:
                 averaged = averaged / averaged.Length

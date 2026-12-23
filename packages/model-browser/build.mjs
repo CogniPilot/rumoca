@@ -26,11 +26,18 @@ function add(pack, kind, dir, parts, entry, metadata) {
   const qualified = [pack, ...names];
   const vis = join(dir, 'Resources/Visualization');
   const assets = existsSync(vis) ? readdirSync(vis, {withFileTypes: true}).filter(f => f.isFile()).map(f => f.name) : [];
+  const audioFolder = join(dir, 'Resources/Audio');
+  const audio = existsSync(audioFolder) ? readdirSync(audioFolder, {withFileTypes: true})
+    .filter(file => file.isFile()).map(file => file.name) : [];
   const destination = join(out, 'models', id);
   mkdirSync(destination, {recursive: true});
   const name = metadata.name ?? title(folder);
   writeFileSync(join(destination, 'model.json'), JSON.stringify({...metadata, name}));
   for (const asset of assets) copyFileSync(join(vis, asset), join(destination, asset));
+  if (audio.length) {
+    mkdirSync(join(destination, 'audio'), {recursive: true});
+    for (const file of audio) copyFileSync(join(audioFolder, file), join(destination, 'audio', file));
+  }
   copyFileSync(source, join(destination, entry + '.mo'));
   const base = 'models/' + id + '/';
   const thumbnail = assets.find(a => /^preview\.(png|webp|jpg)$/.test(a));
@@ -52,7 +59,8 @@ function add(pack, kind, dir, parts, entry, metadata) {
   items.push({id, variants, kind, tags: metadata.tags ?? [], name, description,
     model: qualified.join('.'), source: base + entry + '.mo', thumbnail: thumbnail && base + thumbnail,
     repository, components, credits,
-    resources: assets.filter(a => a !== thumbnail).map(a => ({name:a, url:base + a}))});
+    resources: [...assets.filter(a => a !== thumbnail), ...audio.map(file => "audio/" + file)]
+      .map(file => ({name: file, url: base + file}))});
 }
 
 for (const root of packRoots) {

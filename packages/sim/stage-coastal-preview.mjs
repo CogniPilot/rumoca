@@ -225,6 +225,7 @@ const {name, visualization} = defenderMetadata;
 Object.assign(catalog.entities[0], {name, visualization});
 await writeFile(join(out, catalog.entities[0].metadata), JSON.stringify(defenderMetadata));
 await cp(join(defender, 'Resources/Visualization', visualization.glb), join(out, visualization.glb));
+await cp(join(defender, 'Resources/Audio'), join(out, 'audio'), {recursive: true});
 catalog.builtFrom={rumocaCommit:builtFrom.rumocaCommit,librarySha256:builtFrom.librarySha256};
 await writeFile(join(out,'pack.json'),JSON.stringify(catalog));
 await cp(join(city,'Resources/Visualization/City.glb'),join(out,'City.glb'));
@@ -232,7 +233,7 @@ await cp(runtime,join(out,'runtime'),{recursive:true});
 const viewer=join(here,'viewer');
 await cp(join(pack,'web'),out,{recursive:true});
 await mkdir(join(out,'vendor'),{recursive:true});
-for(const name of ['asset-pack-catalog.mjs','world-tile-streaming.mjs','fmu-session.mjs','breaker-motion.mjs','shore-motion.mjs',
+for(const name of ['asset-pack-catalog.mjs','audio-system.mjs','model-audio.mjs','world-tile-streaming.mjs','fmu-session.mjs','breaker-motion.mjs','shore-motion.mjs',
   'shore-cycle.mjs','vehicle-lights.mjs','street-lighting.mjs','model-explorer.mjs','model-explorer.css','entity-picker.mjs','spawned-models.mjs','runtime-inspector.mjs','linked-visual.mjs','rendered.mjs','render-system.mjs','frames.mjs','vendor/three.module.mjs','vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
   await cp(join(viewer,name),join(out,name));
 }

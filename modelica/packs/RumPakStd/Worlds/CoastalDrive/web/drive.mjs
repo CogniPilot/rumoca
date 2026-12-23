@@ -8,7 +8,8 @@ import {shoreEast} from './terrain.mjs';
 import {coastalScenery,drawRoute} from './scenery.mjs';
 import {loadLinkedVisual} from './linked-visual.mjs';
 import {renderedLayout, renderedScene} from './rendered.mjs';
-import {launchAssets} from './asset-pack-catalog.mjs';
+import {assetAddress, launchAssets} from './asset-pack-catalog.mjs';
+import {mountAudioEffects, telemetryAudio} from './model-audio.mjs';
 import {coastalGround} from './coastal-ground.mjs';
 import {mountModelExplorer} from './model-explorer.mjs';
 import {spawnChoices, spawnedModels} from './spawned-models.mjs';
@@ -80,9 +81,10 @@ function controls() {
 async function start() {
   const assets=await launchAssets(location.href,new URL('pack.json',world).href,fetchJSON,{world:'coastal-drive',entity:'defender-110'});
   const base=new URL('.',assets.runtime);
-  const [map,description,roads,createVisual]=await Promise.all([
+  const [map,description,roads,createVisual,metadata]=await Promise.all([
     fetchJSON(assets.map),fetchJSON(assets.runtime),fetchScene(assets.roads),
     assets.visual && loadLinkedVisual(assets.visual),
+    assets.metadata && fetchJSON(assets.metadata),
   ]);
   const index=await loadFmuIndex(new URL(description.index,base),description.sha256);
   if(assets.builtFrom && (!index.builtFrom ||
@@ -95,9 +97,17 @@ async function start() {
   const layout = renderedLayout(index.variables);
   const signalOutputs = map.signalOutputs ?? [];
   const signalOffsets = new Map(signalOutputs.map(({output}, i) => [output, layout.names.length + 4 + i]));
-  const output = sim.bind_outputs(JSON.stringify([
-    ...layout.names, 'attitude[1]', 'speed', 'braking', 'gear', ...signalOffsets.keys(),
-  ]));
+  const definitions = (metadata?.audio ?? []).filter(source =>
+    index.variables.some(variable => variable.name === source.output && variable.causality === 'output'
+      && !variable.dimensions?.length));
+  const outputNames = [...layout.names, 'attitude[1]', 'speed', 'braking', 'gear', ...signalOffsets.keys()];
+  const audioChannels = new Map();
+  for (const {output} of definitions) {
+    if (!outputNames.includes(output)) outputNames.push(output);
+    audioChannels.set(output, outputNames.indexOf(output));
+  }
+  const output = sim.bind_outputs(JSON.stringify(outputNames));
+  let values = sim.read_bound(output);
   const steer = controls(), vehicle = renderedScene(scene, layout, {visuals: [createVisual]});
   const driveState = values => ({
     east: values[layout.offsets.pose],
@@ -109,12 +119,21 @@ async function start() {
   });
   const lightMode = mountLightsMenu(document.querySelector('.drive-controls'));
   const lifetime = new AbortController();
+  const audio = mountAudioEffects(lifetime.signal);
+  audio.attach(telemetryAudio(definitions, file => assetAddress(file, assets.metadata), vehicle.body(0),
+    name => values[audioChannels.get(name)]));
+  const mute = document.querySelector('#mute-sound');
+  mute.addEventListener('click', () => {
+    const muted = mute.getAttribute('aria-pressed') !== 'true';
+    mute.setAttribute('aria-pressed', String(muted));
+    audio.setMuted(muted);
+  }, {signal: lifetime.signal});
   const spawned = spawnedModels(scene, {
     clock: sim.time,
     occupied: () => [[vehicle.body(0).position.x, -vehicle.body(0).position.z]],
     focus: () => { viewingSurf = false; showMode(); },
     redraw: () => {},
-    signal: lifetime.signal,
+    signal: lifetime.signal, audio,
   });
   function focusDriver() { spawned.deselect(); viewingSurf = false; showMode(); }
   scene.add(roads);
@@ -195,7 +214,7 @@ async function start() {
       spawned.step(step, inputs);
       accumulator -= step;
     }
-    const values=sim.read_bound(output);
+    values=sim.read_bound(output);
     const drive = driveState(values);
     vehicle.update(values);
     vehicle.lights(0, lampState(lightMode(), true, drive.braking, drive.gear));
@@ -218,6 +237,7 @@ async function start() {
     surf.update(camera,now/1000);
     downtownTile?.userData.updateDowntown(now / 1000, values);
     renderer.render(scene,camera);
+    audio.update(camera, ready && !viewingSurf);
     if(ticks%10===0){
       nav(east,-north,heading);
       const place=north<85?'Downtown':east<-75?'Pine Ridge':north<740?'Coast Highway':'South Beach';

@@ -22,6 +22,7 @@
   "fw/index.html": "named Rumoca Sim",
   "inboard-audio.mjs": "shares the loop crossfade with the Sea Ray bilge pump",
   "index.html": "named Rumoca Sim, added per-preset graphics switches and made the CRT filter opt-in",
+  "onrt-view.mjs": "bind the basin to the shared opt-in CRT filter",
   "microduck-model.mjs": "uses the common body-ordered mesh and transform helpers",
   "model-training.mjs": "shows AgiBot availability alongside the trainable models",
   "onrt.html": "named Rumoca Sim; without its link to the propeller page, which /sim does not publish",

@@ -1,3 +1,5 @@
+import {mountCrtFilter} from '../../crt-filter.mjs';
+import {mountAudioEffects, telemetryAudio} from '../../model-audio.mjs';
 import {mountBrowserBevyHud} from '../../browser-bevy-hud.mjs';
 import {cycleCameraOption} from '../../presentation-system.mjs';
 import {createBrowserViewport} from '../../browser-viewport.mjs';
@@ -156,6 +158,9 @@ function mountHud(system, name) {
   }
   const lifetime = new AbortController();
   addEventListener('pagehide', () => lifetime.abort(), {once: true});
+  const crtFilter = $('crtFilter');
+  controls.append(crtFilter.closest('label'));
+  mountCrtFilter(crtFilter, $('crtOverlay'), {signal: lifetime.signal});
   harborHud(lifetime.signal, 'car');
   const musicRadio = createMusicRadio($('theme'));
   musicRadio.mount(lifetime.signal);
@@ -254,6 +259,9 @@ async function run() {
   let values = session.read_bound(read);
   const visuals = [createVisual];
   const drawn = renderedScene(scene, layout, {visuals});
+  const audio = mountAudioEffects(hud.signal, hud.musicRadio);
+  audio.attach(telemetryAudio(metadata.audio ?? [], file => modelAssetUrl(modelId, file),
+    drawn.body(followed), output => values[scalarAt[output]]));
   if (map?.viewDistance) {
     camera.far = map.viewDistance;
     camera.updateProjectionMatrix();
@@ -297,7 +305,7 @@ async function run() {
   const placedObstacles = bindPlacedObstacles(session,index);
   const spawned = spawnedModels(scene, {
     clock: session.time, occupied: () => [[values[layout.offsets.pose], values[layout.offsets.pose + 1]]],
-    redraw: draw, signal: hud.signal,
+    redraw: draw, signal: hud.signal, audio,
     placementCapacity: placedObstacles?.capacity,
   });
   const cameraPane = mountSceneCamera($('view'), camera, {
@@ -334,6 +342,7 @@ async function run() {
       if (!seen.size) peerShown = undefined;
     }
     renderer.render(scene, camera);
+    audio.update(camera, !hud.paused);
 
     // The readout: the followed entity's pose, every scalar output by its own name, and the room.
     navigation?.setPose(r[0], r[1], yaw);

@@ -53,6 +53,7 @@ try {
   const until = (test, what) => page.waitForFunction(test, null, {timeout: 120000, polling: 250})
     .catch(async () => { throw new Error(what + ' did not happen; state ' + JSON.stringify(await state())); });
   await until(() => document.getElementById('startupScreen').hidden, 'the City page starting');
+  assert.equal(await page.locator('#crtOverlay').isVisible(), false, 'a fresh City uses the clean view');
   const start = await state();
   assert.ok(['Red', 'Amber', 'Green'].includes(start.northSouth) && ['Red', 'Amber', 'Green'].includes(start.eastWest), 'both signals show an aspect');
 
@@ -83,6 +84,8 @@ try {
   for (const [path, source] of sources) (bySource[source] ??= []).push(path);
   assert.deepEqual(Object.keys(bySource).sort(), ['library', 'runtime', 'sim'], 'unlabelled or foreign files: ' + JSON.stringify(Object.fromEntries(Object.entries(bySource).filter(([source]) => !['library', 'runtime', 'sim'].includes(source)))));
   assert.deepEqual(bySource.library.sort(), [
+    '/library/models/Entities.Defender110.Plant/audio/engine-inline-four.wav',
+    '/library/models/Entities.Defender110.Plant/audio/tire-roll.wav',
     '/library/models/Entities.Defender110.Plant/defender-110.glb',
     '/library/models/Entities.Defender110.Plant/model.json',
     '/library/models/Worlds.City.World/City.glb',

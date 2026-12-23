@@ -64,10 +64,11 @@ async function entry(path) {
   }
   if (path === '/wasm-gzip.js' || path === '/coi-serviceworker.js') return fileIn(playground, path.slice(1));
   if (path.startsWith('/library/audio/')) return fileIn(audio, path.slice('/library/audio/'.length));
-  const modelAsset = /^\/library\/models\/(Worlds|Entities)\.(\w+)\.\w+\/([^/]+)$/.exec(path);
+  const modelAsset = /^\/library\/models\/(Worlds|Entities)\.(\w+)\.\w+\/((?:audio\/)?[^/]+)$/.exec(path);
   if (modelAsset) {
     const [, kind, model, name] = modelAsset;
     const folder = join(content, kind, model);
+    if (name.startsWith('audio/')) return fileIn(join(folder, 'Resources/Audio'), name.slice(6));
     return fileIn(name === 'model.json' ? folder : join(folder, 'Resources/Visualization'), name);
   }
   if (!path.startsWith('/sim/')) return null;
