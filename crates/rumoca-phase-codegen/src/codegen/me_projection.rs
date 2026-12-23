@@ -674,6 +674,17 @@ pub(super) fn me_refresh_view(
         &mut tables,
         &mut seed_blocks,
     )?;
+    let owners = &problem.continuous.refresh_owners;
+    let trial_step = match (
+        owners.exact_assignment_schedule(owners.derivative().dynamic_causal_sequence),
+        component.derivative_trial_remainder(),
+    ) {
+        (Some(full), Some(trial)) => tables
+            .assignments
+            .trial_schedule(full, trial)?
+            .map(|(first, count)| [STEP_ASSIGN, first, count, 0, 0, 0, 0, 0]),
+        _ => None,
+    };
     let table = &mut tables.table;
     let switch_records = chart_records(component, &systems, (&implicits, seed_len), table)?;
     let variable_scales = scale_literals(component, y_len);
@@ -717,6 +728,7 @@ pub(super) fn me_refresh_view(
         derivative => charts[0].get_attr("derivative")?,
         algebraic => charts[0].get_attr("algebraic")?,
         derivative_remainder => charts[0].get_attr("derivative_remainder")?,
+        trial_step => trial_step,
         charts => charts,
         switching => switching.then(|| Value::from_serialize(&switch_records)),
         blocks => Value::from_serialize(&records),
