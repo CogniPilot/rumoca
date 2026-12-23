@@ -26,6 +26,19 @@ solve in five timed samples after one warm-up. The output gives best and worst
 sample times divided by the number of solves in a sample. Compilation, rendering,
 and event localization are outside the measured interval.
 
+Add `--julia julia` to the comparison command to include OrdinaryDiffEq's
+Tsit5 using the repository's pinned `infra/julia` project. Install the project
+dependencies once from the repository root.
+
+```bash
+julia --startup-file=no --project=infra/julia -e 'using Pkg; Pkg.instantiate()'
+```
+
+Julia uses the same initial step, exact solutions, and hard stops. Its default
+error controller can pick different steps, so compare matched checkpoint error
+across the tolerance sweep. Julia package loading and the warm-up solve are
+outside its timed samples.
+
 ## Additive Runge–Kutta comparison
 
 Build SUNDIALS at tag `v7.9.0` with a serial, double-precision static release

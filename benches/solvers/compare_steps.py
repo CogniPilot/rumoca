@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run the generated Modelica and Diffsol solvers on the same checkpoints."""
+"""Run Modelica and upstream solvers on the same checkpoints."""
 
 import argparse
 import json
@@ -12,10 +12,10 @@ MODELICA_METHODS = (
 DIFFSOL_METHODS = ("bdf", "trbdf2", "esdirk34", "tsit45")
 
 
-def measure(program, problem, method, name, tolerance, repeats):
-    command = [str(program.resolve()), problem, method, tolerance, str(repeats)]
+def measure(command, problem, name, tolerance, repeats, timeout=60):
     try:
-        run = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True)
+        run = subprocess.run([*command, tolerance, str(repeats)], capture_output=True, text=True,
+                             timeout=timeout, check=True)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         diagnostic = error.stderr or str(error)
         if isinstance(diagnostic, bytes):
@@ -38,20 +38,29 @@ def main():
     parser.add_argument("--stiff", type=Path, required=True)
     parser.add_argument("--oscillator", type=Path, required=True)
     parser.add_argument("--diffsol", type=Path, required=True)
+    parser.add_argument("--julia", metavar="EXECUTABLE", help="include upstream OrdinaryDiffEq Tsit5")
     parser.add_argument("--repeats", type=int, default=12)
     parser.add_argument("--tolerances", nargs="+", default=["1e-4", "1e-5", "1e-6", "1e-7", "1e-8"])
     args = parser.parse_args()
+    repo = Path(__file__).resolve().parents[2]
     programs = {"stiff": args.stiff, "oscillator": args.oscillator}
     results, failures = [], []
     for problem, program in programs.items():
         methods = [
-            (program, str(index), name) for index, name in enumerate(MODELICA_METHODS, 1)
+            ([str(program.resolve()), problem, str(index)], name, 60)
+            for index, name in enumerate(MODELICA_METHODS, 1)
         ] + [
-            (args.diffsol, method, f"Diffsol {method}") for method in DIFFSOL_METHODS
+            ([str(args.diffsol.resolve()), problem, method], f"Diffsol {method}", 60)
+            for method in DIFFSOL_METHODS
         ]
+        if args.julia:
+            upstream = Path(__file__).with_name("tsit5_upstream.jl").resolve()
+            julia = [args.julia, "--startup-file=no", f"--project={repo / 'infra/julia'}",
+                     str(upstream), problem]
+            methods.append((julia, "OrdinaryDiffEq Tsit5", 600))
         for tolerance in args.tolerances:
-            for executable, method, name in methods:
-                row, failure = measure(executable, problem, method, name, tolerance, args.repeats)
+            for command, name, timeout in methods:
+                row, failure = measure(command, problem, name, tolerance, args.repeats, timeout)
                 if failure is None:
                     results.append(row)
                 else:
