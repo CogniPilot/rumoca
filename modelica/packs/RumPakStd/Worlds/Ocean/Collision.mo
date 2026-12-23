@@ -15,8 +15,12 @@ model Collision "Ocean world collision system for registered vessel shells and s
   Rumoca.Simulation.Robotics.ObstacleBoxesSlot obstacles(nBoxes=18);
 equation
   for s in 1:nShells loop
-    shells[s].wrench=noEvent(if nHulls>0 then Harbor.meshObstacleLoad(shells[s].position,shells[s].rotation,
-      shells[s].velocity,shells[s].spin,hulls[s,:,:,:],hullFaces,obstacles.boxes,obstacles.velocities,hullRadius[s])
+    shells[s].wrench=noEvent(if nHulls>0 then
+      if min(shells[s].position[1:2]-obstacles.planarBounds[1,:])>=-hullRadius[s]-1e-9 and
+         max(shells[s].position[1:2]-obstacles.planarBounds[2,:])<=hullRadius[s]+1e-9 then
+        Harbor.meshObstacleLoad(shells[s].position,shells[s].rotation,shells[s].velocity,shells[s].spin,
+          hulls[s,:,:,:],hullFaces,obstacles.boxes,obstacles.velocities,hullRadius[s])
+      else zeros(6)
       elseif nSites>0 then Harbor.staticLoad(shells[s].position,shells[s].rotation,shells[s].velocity,
         shells[s].spin,sites[s,:,:],obstacles.boxes,siteRadius[s])
       else zeros(6));
