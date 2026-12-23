@@ -12,6 +12,7 @@ from shapely import STRtree, constrained_delaunay_triangles, make_valid, union_a
 from shapely.geometry import LineString, Point, Polygon, box
 
 from gltf import Scene, write
+from road_deck import RoadDeck
 
 ORIGIN = (572265, 4402241, 215)
 WIDTHS = dict(A=6.7, B=7.1, C=5.6, D=4.3, E=2.4, F=2)
@@ -93,7 +94,7 @@ def local(p):
 
 
 def roads(source):
-    lines, classes = [], []
+    lines, classes, identifiers = [], [], []
     for feature in read(source,"roads"):
         tags = feature["attributes"]
         if tags["OPER_STATUS"] != "BUILT":
@@ -103,7 +104,8 @@ def roads(source):
             if line is not None and line.length>2:
                 lines.append(line.simplify(.32))
                 classes.append(tags["STRCLASS"])
-    return lines,classes
+                identifiers.append(tags["OBJECTID"])
+    return lines, classes, identifiers
 
 
 def height_classification(shape, identifier):
@@ -148,12 +150,15 @@ def draw_surface(scene, terrain, geometry, material, rise, texture_scale):
                 )
 
 
-def draw_terrain(scene, terrain, tile):
+def draw_terrain(scene, terrain, tile, aerial=False):
+    west, south, east, north = tile.bounds
     for index in terrain.triangle_index.query(tile, predicate="covers"):
         triangle = terrain.triangle_index.geometries[index]
         points = list(triangle.exterior.coords)[:3]
-        scene.triangle("Grass", [(x, terrain.height(x, y) - .022, -y) for x, y in points],
-                       [(x / 11, y / 11) for x, y in points])
+        texture = [((x - west) / (east - west), (north - y) / (north - south)) for x, y in points] if aerial else [
+            (x / 11, y / 11) for x, y in points]
+        scene.triangle("Bates aerial" if aerial else "Grass",
+                       [(x, terrain.height(x, y) - .022, -y) for x, y in points], texture)
 
 
 def roof_and_walls(scene, outline, ground, top, material):
@@ -273,7 +278,10 @@ def bake(source, destination, modelica):
     terrain=Terrain(source)
     terrain.modelica(modelica)
     # Attribute snapshots are clipped for geometry; the tile index is also used for nearby static contacts.
-    center,types=roads(source)
+    deck = RoadDeck(source, terrain)
+    deck.modelica(modelica.with_name("RoadDeckData.mo"))
+    center, types, identifiers = roads(source)
+    aerial_texture = deck.aerial()
     road_geometry=[line.buffer(WIDTHS[kind],quad_segs=3) for line,kind in zip(center,types)]
     street_tree=STRtree(road_geometry)
     buildings=footprints(source)
@@ -284,11 +292,15 @@ def bake(source, destination, modelica):
     for row in range(8):
         for col in range(8):
             tile=terrain.tile(col,row)
-            street_keys=street_tree.query(tile,predicate="intersects")
+            street_keys = [k for k in street_tree.query(tile, predicate="intersects")
+                           if identifiers[k] not in deck.replaced_ids]
             asphalt=union_all([road_geometry[k].intersection(tile) for k in street_keys])
             walk=asphalt.buffer(1.35,quad_segs=2).intersection(tile).difference(asphalt)
             common=Scene()
-            draw_terrain(common, terrain, tile)
+            aerial = (col, row) == deck.aerial_tile
+            draw_terrain(common, terrain, tile, aerial)
+            if aerial:
+                deck.draw(common)
             # Clip all road layers at the elevation grid's triangle edges.
             draw_surface(common, terrain, asphalt, "Asphalt", .009, 5)
             draw_surface(common, terrain, walk, "Walks", .016, 5)
@@ -313,16 +325,18 @@ def bake(source, destination, modelica):
                 collisions.extend(add_landmark(scene,terrain,item) for item in tile_landmarks)
                 if detail:
                     street_trees(scene,terrain,tile,center,types,street_keys,asphalt,building_shapes)
-                write(scene,destination / (key+("-near.glb" if detail else "-far.glb")),detail)
+                write(scene, destination / (key+("-near.glb" if detail else "-far.glb")), detail,
+                      {"Bates aerial": aerial_texture} if aerial else None)
             tiles.append(dict(id=key,minX=a,minZ=-d,maxX=c,maxZ=-b,near=key+"-near.glb",
                               far=key+"-far.glb",obstacles=collisions))
             print(key,len(collisions),flush=True)
     extent=[round(float(value),3) for value in terrain.extent.bounds]
     profiles=json.loads(source.parents[1].joinpath("model.json").read_text())["spawns"]
-    spawns=[dict(point,up=terrain.height(point["east"],point["north"])) for point in profiles]
+    spawns = [dict(point, up=(deck.elevation if point.get("deck") else terrain.height)(
+        point["east"], point["north"])) for point in profiles]
     result=dict(spawns=spawns,tiles=tiles,bounds=extent, origin=ORIGIN, buildings=len(buildings),roadSegments=len(center),
                 viewDistance=3000, coordinates="Local NAD83 UTM zone 16N grid east, grid north, up in metres.",
-                attribution="City of Indianapolis and Marion County GIS · USGS 3DEP",
+                attribution="City of Indianapolis and Marion County GIS · USGS 3DEP · Indiana Geographic Information Office",
                 roadKilometres=round(sum(line.intersection(terrain.extent).length for line in center)/1000,1),
                 relief=round(float(np.ptp(terrain.heights)),1),
                 paths=[[(round(x,1),round(y,1)) for x,y in line.simplify(2.25).coords]

@@ -1,7 +1,12 @@
 within RumPakStd.Worlds.Indianapolis;
 model World "Surveyed downtown terrain and roads"
   extends Rumoca.Simulation.Robotics.EarthWorld(
-    redeclare function terrain = ground, redeclare function surface = ground);
+    redeclare function terrain = road, redeclare function surface = ground);
+  function road
+    extends Rumoca.Simulation.Core.Fields.ScalarField;
+  algorithm
+    value := Terrain.roadElevation(r);
+  end road;
   function ground
     extends Rumoca.Simulation.Core.Fields.ScalarField;
   algorithm

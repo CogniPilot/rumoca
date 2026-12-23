@@ -3203,6 +3203,8 @@ jobs:
             -m RumPakStd.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm -o "$work/indianapolis"
           node packages/sim/build-runtime.mjs "$work/indianapolis/RumPakStd_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+          node packages/sim/check-indianapolis-crossing.mjs "$work/city-runtime/indianapolis" \
+            modelica/packs/RumPakStd/Worlds/Indianapolis/Resources/Visualization/districts.json
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
           node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \

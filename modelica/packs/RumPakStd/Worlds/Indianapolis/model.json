@@ -4,7 +4,9 @@
   "spawns": [
     {"id": "washington", "label": "Washington Street", "east": -60, "north": 0, "heading": 1.570796327},
     {"id": "fountain-square", "label": "Fountain Square", "east": 1455, "north": -1621, "heading": 1.570796327},
-    {"id": "virginia-avenue", "label": "Virginia Avenue", "east": 475, "north": -504, "heading": 2.317713}
+    {"id": "virginia-avenue", "label": "Virginia Avenue", "east": 475, "north": -504, "heading": 2.317713},
+    {"id": "bates-overpass", "label": "Bates Street overpass", "east": 1045, "north": -436.2, "heading": 1.5914, "deck": true},
+    {"id": "i65-under-bates", "label": "I-65 below Bates Street", "east": 1140.2, "north": -502, "heading": 0.02}
   ],
   "cameras": [
     {

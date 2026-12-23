@@ -1,0 +1,17 @@
+{
+  "name": "Bates Street over I-65",
+  "sourceCenterlineIds": [228104, 199625, 178671, 307045],
+  "start": [1041.0, -436.1],
+  "end": [1239.8, -440.2],
+  "halfWidth": 4.3,
+  "shape": [[0.0, 0.0], [0.47, 1.0], [0.62, 1.0], [1.0, 0.0]],
+  "deckHeight": 11.5,
+  "aerialTile": [5, 4],
+  "aerial": {
+    "file": "bates-aerial.jpg",
+    "provider": "Indiana Geographic Information Office",
+    "service": "https://di-ingov.img.arcgis.com/arcgis/rest/services/DynamicWebMercator/Indiana_Current_Imagery/ImageServer",
+    "license": "CC0",
+    "bbox": [573210.6244092735, 4401797.4600782795, 573656.7933837429, 4402243.629052749]
+  }
+}

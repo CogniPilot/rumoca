@@ -3,7 +3,7 @@
 The surveyed area includes downtown, Virginia Avenue, Fountain Square, and the
 surrounding residential and industrial streets. The source snapshots and bake
 scripts in [Source](Source) reproduce the browser map, the two GLB detail
-levels per tile, and the elevation table used by the Modelica vehicle.
+levels per tile, and the elevation tables used by the Modelica vehicle.
 
 ## Source data
 
@@ -19,8 +19,16 @@ All simulation coordinates are in metres relative to NAD83 UTM zone 16N
 (EPSG:26916), with origin easting 572265, northing 4402241, and elevation
 215 m on the DEM's vertical datum. Building heights and façades are estimated
 from footprint size and location. The fuel station and some landmarks are
-authored scenery. Roads and highways follow the terrain surface, including
-where the source lines represent overpasses and ramps at different levels.
+authored scenery. The Bates Street pilot uses a separate generated deck above I-65.
+The authored approach and deck heights are estimates. The lower carriageway
+uses the elevation grid. The bridge and lower road have independent tire
+contact, while pier and underside collisions remain future work. Other ramps
+and overpasses follow the ground surface until they receive their own profiles.
+
+The first aerial ground tile uses CC0 orthoimagery from the Indiana Geographic
+Information Office. The source JPEG, capture bounds, and attribution are kept
+with the [road deck input](Source/road-deck.json).
+[Indiana orthoimagery](https://registry.opendata.aws/in-imagery/)
 
 ## Rebuild
 

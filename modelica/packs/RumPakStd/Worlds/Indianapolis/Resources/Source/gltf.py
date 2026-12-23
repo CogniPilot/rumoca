@@ -99,11 +99,13 @@ def linear(value):
     return fraction/12.92 if fraction <= .04045 else ((fraction+.055)/1.055)**2.4
 
 
-def write(scene, output, detail):
+def write(scene, output, detail, tile_textures=None):
     pack = dict(asset={"version":"2.0"}, scene=0, scenes=[{"nodes":[0]}], nodes=[{"mesh":0}],
                 meshes=[{"primitives":[]}], materials=[], textures=[], images=[], bufferViews=[], accessors=[])
     content = bytearray()
-    colors,textures = directory()
+    colors, textures = directory()
+    tile_textures = tile_textures or {}
+    textures = {**textures, **tile_textures}
 
     def view(data):
         padding = -len(content) % 4
@@ -130,7 +132,7 @@ def write(scene, output, detail):
     for name, rows in scene.triangles.items():
         rgb = colors.get(name, (255,255,255))
         pbr = {"baseColorFactor":[*map(linear,rgb),1],"roughnessFactor":.89,"metallicFactor":0}
-        if name in textures and (detail or name == "Fountain Fuel"):
+        if name in textures and (detail or name == "Fountain Fuel" or name in tile_textures):
             image = io.BytesIO()
             textures[name].save(image, format="PNG")
             pack["images"].append({"bufferView":view(image.getvalue()),"mimeType":"image/png"})
