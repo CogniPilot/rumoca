@@ -225,7 +225,7 @@ enum PlaygroundCommand {
     /// Build the playground WASM bundle
     Build(PlaygroundBuildArgs),
     /// Playground verification gate
-    Test,
+    Test(playground_cmd::PlaygroundTestArgs),
     /// Build and serve the playground
     Edit(PlaygroundEditArgs),
     /// Clean generated WASM artifacts
@@ -505,7 +505,7 @@ fn cmd_web(args: WebArgs) -> Result<()> {
 fn cmd_playground(args: PlaygroundArgs) -> Result<()> {
     match args.command {
         PlaygroundCommand::Build(args) => cmd_build_playground(args),
-        PlaygroundCommand::Test => playground_cmd::run_playground_test_suite(&repo_root()),
+        PlaygroundCommand::Test(args) => playground_cmd::run_test_gate(&repo_root(), args),
         PlaygroundCommand::Edit(args) => {
             let root = repo_root();
             let rayon = args.rayon;

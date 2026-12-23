@@ -658,7 +658,21 @@ fn cli_parses_playground_test() {
     let cli = Cli::try_parse_from(["xtask", "playground", "test"]).expect("parse playground test");
     match cli.command {
         Commands::Playground(args) => match args.command {
-            PlaygroundCommand::Test => {}
+            PlaygroundCommand::Test(args) => assert_eq!(args.part, None),
+            other => panic!("expected playground test, got {other:?}"),
+        },
+        other => panic!("expected playground command, got {other:?}"),
+    }
+    let cli = Cli::try_parse_from(["xtask", "playground", "test", "--part", "wasm-tests"])
+        .expect("parse playground test part");
+    match cli.command {
+        Commands::Playground(args) => match args.command {
+            PlaygroundCommand::Test(args) => {
+                assert_eq!(
+                    args.part,
+                    Some(crate::playground_cmd::PlaygroundTestPart::WasmTests)
+                );
+            }
             other => panic!("expected playground test, got {other:?}"),
         },
         other => panic!("expected playground command, got {other:?}"),

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use clap::{Args, ValueEnum};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -21,13 +22,47 @@ pub(crate) fn stage_playground_vendor_assets(root: &Path) -> Result<()> {
     copy_dir_recursive(&source, &target)
 }
 
-pub(crate) fn run_playground_test_suite(root: &Path) -> Result<()> {
+/// Options of `cargo xtask playground test`.
+#[derive(Debug, Args, Clone)]
+pub(crate) struct PlaygroundTestArgs {
+    /// Run one part of the gate; every part runs when omitted. Each part
+    /// makes its own build, so CI runs them as parallel jobs.
+    #[arg(long, value_enum)]
+    pub(crate) part: Option<PlaygroundTestPart>,
+}
+
+/// The parts of the playground gate, in the order a whole run takes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum PlaygroundTestPart {
+    /// The guide tests of `rumoca-bind-wasm` with its default features.
+    GuideTests,
+    /// Every `rumoca-bind-wasm` test with all its features.
+    WasmTests,
+    /// The web unit tests and the Node smoke tests of a release bundle.
+    Smoke,
+}
+
+pub(crate) fn run_test_gate(root: &Path, args: PlaygroundTestArgs) -> Result<()> {
+    let runs = |part| args.part.is_none_or(|selected| selected == part);
     let mut runtime = Command::new("node");
     runtime
         .arg("packages/playground/tests/require_wasm_runtime.mjs")
         .current_dir(root);
     run_status(runtime)?;
     crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
+    if runs(PlaygroundTestPart::GuideTests) {
+        run_guide_tests(root)?;
+    }
+    if runs(PlaygroundTestPart::WasmTests) {
+        run_wasm_tests(root)?;
+    }
+    if runs(PlaygroundTestPart::Smoke) {
+        run_playground_smoke_check(root)?;
+    }
+    Ok(())
+}
+
+fn run_guide_tests(root: &Path) -> Result<()> {
     let mut guide_tests = Command::new("cargo");
     guide_tests
         .args([
@@ -39,8 +74,10 @@ pub(crate) fn run_playground_test_suite(root: &Path) -> Result<()> {
             "user_guide_",
         ])
         .current_dir(root);
-    run_status(guide_tests)?;
+    run_status(guide_tests)
+}
 
+fn run_wasm_tests(root: &Path) -> Result<()> {
     let mut wasm_tests = Command::new("cargo");
     wasm_tests
         .arg("test")
@@ -49,9 +86,7 @@ pub(crate) fn run_playground_test_suite(root: &Path) -> Result<()> {
         .arg("--all-features")
         .arg("--verbose")
         .current_dir(root);
-    run_status(wasm_tests)?;
-
-    run_playground_smoke_check(root)
+    run_status(wasm_tests)
 }
 
 pub(crate) fn run_playground_smoke_check(root: &Path) -> Result<()> {
