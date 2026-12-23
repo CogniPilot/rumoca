@@ -247,6 +247,51 @@ fn file<'a>(files: &'a [RenderedTargetFile], suffix: &str) -> &'a str {
         .content
 }
 
+#[test]
+fn typed_calls_stage_tensor_arguments_and_results_in_order() {
+    let source = r#"
+model PackedCall
+  function packet
+    input Real factor;
+    input Real a[3];
+    input Real b[3];
+    output Real values[3];
+  algorithm
+    for i in 1:3 loop
+      values[i] := factor*a[i] + b[i];
+    end for;
+  end packet;
+  parameter Real a[3]={2,3,4};
+  parameter Real b[3]={5,6,7};
+  output Real values[3] = packet(time, a, b);
+end PackedCall;
+"#;
+    let files = render_source(source, "PackedCall").expect("tensor call renders");
+    let shader = file(&files, "_ode.wgsl");
+    let module = naga::front::wgsl::parse_str(shader)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+
+    let refresh = shader.split_once("fn refresh_algebraics()").unwrap().1;
+    let argument_cells = refresh
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("rmc_stf("))
+        .map(|args| args.split_once("u,").unwrap().0)
+        .collect::<Vec<_>>();
+    let result_cells = refresh
+        .lines()
+        .filter_map(|line| line.split_once(" = rmc_ldf("))
+        .map(|(_, args)| args.strip_suffix("u);").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(argument_cells, ["0", "1", "2", "3", "4", "5"]);
+    assert_eq!(result_cells, ["6", "7", "8"]);
+}
+
 /// An LU solve of a Map-built influence matrix and a while loop print as
 /// WGSL functions with their loops, which naga accepts, and the refresh
 /// calls the owner on the published workspace.

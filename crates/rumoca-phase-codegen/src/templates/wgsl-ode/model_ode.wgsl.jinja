@@ -17,9 +17,9 @@
     exactly. -#}
 {%- macro lane_const(op) -%}
 {%- if op.value_class == "finite" -%}f32({{ op.value }})
-{%- elif op.value_class == "positive_infinity" -%}bitcast<f32>(0x7f800000u)
-{%- elif op.value_class == "negative_infinity" -%}bitcast<f32>(0xff800000u)
-{%- else -%}bitcast<f32>(0x7fc00000u)
+{%- elif op.value_class == "positive_infinity" -%}rmc_nonfinite(0x7f800000u)
+{%- elif op.value_class == "negative_infinity" -%}rmc_nonfinite(0xff800000u)
+{%- else -%}rmc_nonfinite(0x7fc00000u)
 {%- endif -%}
 {%- endmacro %}
 {%- macro lane_unary(operator, a) -%}
@@ -67,6 +67,11 @@
         let lr{{ op.dst }}: f32 = solved_y[{{ op.index }}];
 {%- elif op.kind == "LoadP" %}
         let lr{{ op.dst }}: f32 = p[{{ op.index }}];
+{%- elif op.kind == "TensorLoad" and op.lanes == 1 %}
+{%- set source = {"Y": "solved_y", "P": "p"}[op.input] %}
+{%- for k in range(op.count) %}
+        let lr{{ op.dst + k }}: f32 = {{ source }}[{{ op.input_start + k }}];
+{%- endfor %}
 {%- elif op.kind == "Move" %}
         let lr{{ op.dst }}: f32 = lr{{ op.src }};
 {%- elif op.kind == "Unary" %}
@@ -79,6 +84,10 @@
         let lr{{ op.dst }}: f32 = select(lr{{ op.if_false }}, lr{{ op.if_true }}, lr{{ op.cond }} != 0.0);
 {%- elif op.kind == "StoreOutput" %}
         solved_y[{{ op.output_index }}] = lr{{ op.src }};
+{%- elif op.kind == "StoreOutputRange" %}
+{%- for output_index in op.output_indices %}
+        solved_y[{{ output_index }}] = lr{{ op.start + loop.index0 * op.stride }};
+{%- endfor %}
 {%- elif op.kind == "PureCall" %}
 {#- The scalar wrapper of `op.owner`: array inputs and outputs stage at the
     cells Solve publishes, the owner's frame follows them, and a failed call
@@ -89,15 +98,16 @@
 {%- set results = namespace(count=0) %}
 {%- for output in owner.outputs %}{% set results.count = results.count + output.value_type.scalar_count %}{% endfor %}
 {%- for offset in range(results.count) %}
-        var lr{{ op.dst + offset }}: f32 = bitcast<f32>(0x7fc00000u);
+        var lr{{ op.dst + offset }}: f32 = rmc_nonfinite(0x7fc00000u);
 {%- endfor %}
         {
             var ok = true;
 {%- for ty in owner.inputs %}
 {%- set start = op.input_starts[loop.index0] %}
 {%- if ty.scalar_count > 1 %}
+{%- set input_base = staging.inputs[loop.index0] %}
 {%- for k in range(ty.scalar_count) %}
-            rmc_st{{ tag(ty) }}({{ staging.inputs[loop.index0] + k }}u, {{ import_scalar(ty, "lr" ~ (start + k)) }});
+            rmc_st{{ tag(ty) }}({{ input_base + k }}u, {{ import_scalar(ty, "lr" ~ (start + k)) }});
 {%- endfor %}
 {%- else %}
             let la{{ loop.index0 }} = {{ import_scalar(ty, "lr" ~ start) }};
@@ -121,8 +131,9 @@
 {%- for output in owner.outputs %}
 {%- set ty = output.value_type %}
 {%- if ty.scalar_count > 1 %}
+{%- set output_base = staging.outputs[loop.index0] %}
 {%- for k in range(ty.scalar_count) %}
-                lr{{ cursor.value + k }} = {{ export_scalar(ty, "rmc_ld" ~ tag(ty) ~ "(" ~ (staging.outputs[loop.index0] + k) ~ "u)") }};
+                lr{{ cursor.value + k }} = {{ export_scalar(ty, "rmc_ld" ~ tag(ty) ~ "(" ~ (output_base + k) ~ "u)") }};
 {%- endfor %}
 {%- else %}
                 lr{{ cursor.value }} = {{ export_scalar(ty, "lb" ~ loop.index0) }};
@@ -148,6 +159,10 @@
 // model: {{ name }}
 {% set printed_body %}
 {{ wgsl_real_power_prelude() }}
+{%- if lane_refresh %}
+// Keep nonfinite bit patterns out of WGSL constant evaluation.
+fn rmc_nonfinite(bits: u32) -> f32 { return bitcast<f32>(bits); }
+{%- endif %}
 const ROWS: u32 = {{ derivative.output_count }}u;
 const Y_LEN: u32 = {{ solve.layout.y_scalars }}u;
 const P_LEN: u32 = {{ solve.layout.p_scalars }}u;
