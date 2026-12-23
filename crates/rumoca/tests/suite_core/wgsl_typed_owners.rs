@@ -292,6 +292,47 @@ end PackedCall;
     assert_eq!(result_cells, ["6", "7", "8"]);
 }
 
+#[test]
+fn nested_typed_calls_emit_only_the_lane_workspace_owner() {
+    let source = r#"
+model NestedTypedCall
+  function pairValues
+    input Real x;
+    input Boolean copyExtra;
+    output Real first;
+    output Real extra[2];
+  algorithm
+    first := sin(x) + 3;
+    for i in 1:2 loop
+      extra[i] := if copyExtra then x*i else -x*i;
+    end for;
+  end pairValues;
+
+  function firstOnly
+    input Real x;
+    output Real y;
+  algorithm
+    y := pairValues(x, false);
+  end firstOnly;
+
+  input Real x=1;
+  output Real y=firstOnly(x);
+end NestedTypedCall;
+"#;
+    let files = render_source(source, "NestedTypedCall").expect("nested typed call renders");
+    let shader = file(&files, "_ode.wgsl");
+    let module = naga::front::wgsl::parse_str(shader)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    assert_eq!(shader.matches("fn rmc_pure_0(").count(), 1);
+    assert!(shader.contains("let status = rmc_pure_0(cf,"));
+}
+
 /// An LU solve of a Map-built influence matrix and a while loop print as
 /// WGSL functions with their loops, which naga accepts, and the refresh
 /// calls the owner on the published workspace.
