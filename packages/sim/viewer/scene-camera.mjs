@@ -48,6 +48,7 @@ export function mountSceneCamera(canvas, camera, {world, signal, redraw}) {
   controls.append(targetLabel, label, actions);
   panel.append(summary, controls);
 
+  const defaultNear = camera.near;
   const scopes = new WeakMap();
   const worldScope = {views: world.views};
   let scope;
@@ -113,7 +114,7 @@ export function mountSceneCamera(canvas, camera, {world, signal, redraw}) {
     const {rig, selected, views} = scope;
     const view = views.get(selected);
     const {mount} = rig.select(selected);
-    rig.projection(view.fovDegrees);
+    rig.projection(view.fovDegrees, view.near ?? defaultNear);
     rig.place(view);
     rig.apply(view.orbit?.distance ?? mount.range, 0, false);
   }};

@@ -29,7 +29,7 @@ const plan = {
   ],
   // The drive's own outputs, and everything its Render System gives the page
   // (rendered.mjs), wherever the world puts it.
-  outputs: '^(chassisENU|wheelsENU|attitude|wheelSteer|wheelSpin)\\[|^(speed|engineRPM|gear|braking|northSouthSignal|eastWestSignal)$'
+  outputs: '^(chassisENU|wheelsENU|attitude|wheelSteer|wheelSpin|tireSlipRatio|tireSlipAngle)\\[|^(speed|engineRPM|gear|braking|tireSlipSpeed|engineStarts|suspensionBottomOuts|northSouthSignal|eastWestSignal)$'
     + '|(^|\\.)render\\.(id|meshId|pose|nLinks|linkPose)\\[',
 };
 // How far the two runs may differ, per output family, with the unit. The
@@ -43,9 +43,11 @@ const tolerance = [
   [/^attitude\[/, 1e-9, 'rad'],
   [/^wheelSteer\[/, 1e-9, 'rad'],
   [/^wheelSpin\[/, 1e-9, 'rad'],
-  [/^speed$/, 1e-9, 'm/s'],
+  [/^tireSlipRatio\[/, 1e-9, ''],
+  [/^tireSlipAngle\[/, 1e-9, 'rad'],
+  [/^(speed|tireSlipSpeed)$/, 1e-9, 'm/s'],
   [/^engineRPM$/, 1e-6, 'rev/min'],
-  [/^(gear|braking|northSouthSignal|eastWestSignal)$/, 0, ''],
+  [/^(gear|braking|engineStarts|suspensionBottomOuts|northSouthSignal|eastWestSignal)$/, 0, ''],
   // The Render System's rows: positions in metres, quaternions unitless, ids and counts exact.
   [/render\.pose\[\d+,[123]\]$/, 1e-9, 'm'],
   [/render\.pose\[\d+,[4567]\]$/, 1e-9, ''],
@@ -108,7 +110,7 @@ assert.deepEqual(component.inputNames.filter(name=>!name.startsWith('placedObsta
   'the runtime takes the five driver inputs');
 assert.ok(component.inputNames.includes('placedObstacles[1,7]'), 'the runtime accepts world-space placement boxes');
 const renderNames = names.filter(name => /render\./.test(name));
-assert.equal(names.length - renderNames.length, 3 + 3 + 12 + 4 + 2 + 1 + 1 + 1 + 1 + 2, 'the runtime has the drive outputs and the two signal aspects');
+assert.equal(names.length - renderNames.length, 3 + 3 + 12 + 4 + 2 + 4 + 4 + 7 + 2, 'the runtime has the drive outputs and the two signal aspects');
 // The Defender is one entity with four wheel rows: id, meshId, pose[7], nLinks and linkPose[4,7].
 assert.equal(renderNames.length, 1 + 1 + 7 + 1 + 4 * 7, 'the runtime renders the Defender and its four wheels: ' + renderNames.length);
 assert.ok(names.every(name => tolerance.some(([pattern]) => pattern.test(name))), 'every output has a tolerance');

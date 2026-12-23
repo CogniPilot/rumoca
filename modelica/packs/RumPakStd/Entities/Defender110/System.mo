@@ -11,8 +11,13 @@ model System "World-coupled Defender110 with driver commands"
   input Real steering=0 "Steering wheel, -1 full left to 1 full right";
   input Real boost=0 "Share of the remaining engine torque, 0 to 1";
   input Real reverseRequest=0 "Above 0.5 selects reverse once the vehicle has stopped";
+  output Real engineStarts(start=0,fixed=true) "Engine start event count";
+  output Real suspensionBottomOuts(start=0,fixed=true) "Suspension impact event count";
   discrete Real held[21](start=initialState,each fixed=true);
 protected
+  discrete Boolean atBumpStop[4](each start=false,each fixed=true);
+  discrete Real impactCooldown(unit="s",start=0,fixed=true);
+  discrete Boolean newImpact(start=false,fixed=true);
   Real wheelSteer[4]={plant.wheelSteer[1],plant.wheelSteer[2],0,0} "Steer angle of each wheel; the rear wheels don't steer";
 public
   Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive*min(1,max(0,drivePowerLimit)),brake=brake,
@@ -20,6 +25,12 @@ public
 equation
   when sample(stepTime,stepTime) then
     held=pre(plant.state);
+    atBumpStop={pre(plant.bumpStopClearance[k])<=0 for k in 1:4};
+    newImpact=sum(if atBumpStop[k] and not pre(atBumpStop[k]) then 1 else 0 for k in 1:4)>0;
+    engineStarts=pre(engineStarts)+(if pre(held[11])<500 and pre(plant.engineRPM)>=500 then 1 else 0);
+    suspensionBottomOuts=pre(suspensionBottomOuts)+(if newImpact and pre(impactCooldown)<=0 then 1 else 0);
+    impactCooldown=if pre(suspensionBottomOuts)<suspensionBottomOuts then .22
+      else max(0,pre(impactCooldown)-stepTime);
   end when;
   sites=plant.groundSites;
   // The Rendered pose: the chassis origin, and the rotation of the body's forward,

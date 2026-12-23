@@ -36,11 +36,11 @@
   ],
   "audio": [
     {
-      "clip": "audio/engine-inline-four.wav",
+      "clip": "audio/engine-loop.opus",
       "output": "engineRPM",
       "referenceDistance": 12,
       "maxDistance": 95,
-      "curve": [[0, 0.45, 0], [650, 0.45, 0], [850, 0.472, 0.34], [1800, 1, 0.48], [6500, 3.61, 0.68]]
+      "curve": [[0, 0.05, 0], [600, 0.229008, 0], [850, 0.324427, 0.42], [2620, 1, 0.55], [6500, 2.480916, 0.66]]
     },
     {
       "clip": "audio/tire-roll.wav",
@@ -48,6 +48,29 @@
       "referenceDistance": 8,
       "maxDistance": 65,
       "curve": [[0, 0.75, 0], [2, 0.82, 0.02], [12, 1, 0.18], [32, 1.37, 0.39], [60, 1.7, 0.47]]
+    },
+    {
+      "clip": "audio/tire-skid.opus",
+      "output": "tireSlipSpeed",
+      "referenceDistance": 10,
+      "maxDistance": 75,
+      "curve": [[0, 0.86, 0], [0.4, 0.86, 0], [0.75, 0.93, 0.22], [1.5, 1, 0.55], [3.5, 1.17, 0.72]]
+    },
+    {
+      "clip": "audio/engine-start.opus",
+      "output": "engineStarts",
+      "mode": "once",
+      "referenceDistance": 12,
+      "maxDistance": 95,
+      "curve": [[0, 1, 0], [1, 1, 0.64]]
+    },
+    {
+      "clip": "audio/suspension-impact.opus",
+      "output": "suspensionBottomOuts",
+      "mode": "once",
+      "referenceDistance": 8,
+      "maxDistance": 65,
+      "curve": [[0, 1, 0], [1, 1, 0.75]]
     }
   ],
   "recordingCamera": {
@@ -89,7 +112,9 @@
       "frame": "root",
       "forward": [1, 0, 0],
       "up": [0, 0, 1],
-      "offset": [0.68, 0.48, 1.66],
+      "offset": [0.02, 0.426, 1.63],
+      "lockPosition": true,
+      "near": 0.035,
       "fovDegrees": 69
     },
     {

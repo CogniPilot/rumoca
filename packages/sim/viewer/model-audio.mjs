@@ -13,10 +13,15 @@ function playback(curve, reading) {
 
 export function telemetryAudio(definitions, clipUrl, transform, read) {
   return {
-    emitters: definitions.map(({clip, referenceDistance, maxDistance, output, curve}) => ({
+    emitters: definitions.map(({clip, referenceDistance, maxDistance, output, curve, mode = 'loop'}) => ({
       transform,
-      settings: {clip: clipUrl(clip), spatial: true, mode: 'loop', referenceDistance, maxDistance},
-      sample: () => playback(curve, read(output)),
+      settings: {clip: clipUrl(clip), spatial: true, mode, referenceDistance, maxDistance},
+      sample() {
+        const value = read(output);
+        const sample = playback(curve, value);
+        if (mode === 'once' && Number.isFinite(value) && value > 0) sample.trigger = value;
+        return sample;
+      },
     })),
   };
 }

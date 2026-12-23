@@ -5,6 +5,7 @@ import * as THREE from '../viewer/vendor/three.module.mjs';
 import {actionForKey, bindCameraViews} from '../viewer/presentation-system.mjs';
 import {cameraSystem, modelCameraComponents} from '../viewer/camera-system.mjs';
 import {createAudioSystem} from '../viewer/audio-system.mjs';
+import {telemetryAudio} from '../viewer/model-audio.mjs';
 
 const presentation = JSON.parse(await readFile(new URL(
   '../../../modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
@@ -35,6 +36,30 @@ test('one AgiBot camera definition works with both world bases', () => {
     else assert.ok(cityPose[1].distanceTo(new THREE.Vector3(1, 0, 0)) < 1e-12);
   }
   assert.equal(actionForKey(presentation.actions, 'KeyV'), 'cycleCamera');
+});
+
+test('the locked driver view can look and zoom without leaving the seat', () => {
+  const root = new THREE.Group();
+  root.position.set(50, 12, 2);
+  root.rotation.z = 0.4;
+  const view = {mode: 'firstPerson', lockPosition: true, anchor: root, frame: root,
+    offset: [.02, .426, 1.63], up: [0, 0, 1], forward: [1, 0, 0]};
+  const camera = new THREE.PerspectiveCamera(55, 1, .3, 3000);
+  const rig = cameraSystem(THREE, camera, () => modelCameraComponents(view));
+  rig.select('driver');
+  rig.place(view);
+  const seat = camera.position.clone();
+  const straightAhead = camera.getWorldDirection(new THREE.Vector3());
+  rig.pan(600, 100, 850);
+  rig.keys.add('Numpad8');
+  rig.turn(.28, .13);
+  rig.zoom(.85);
+  rig.projection(69, .035);
+  rig.place(view);
+  rig.apply(1, .5, false);
+  assert.ok(camera.position.distanceTo(seat) < 1e-10);
+  assert.ok(camera.getWorldDirection(new THREE.Vector3()).distanceTo(straightAhead) > .1);
+  assert.equal(camera.near, .035);
 });
 
 function testAudioContext() {
@@ -85,10 +110,10 @@ test('a one-shot event remains pending while its clip loads and only plays once'
   const audio = createAudioSystem({load: async () => ({duration: 1})});
   audio.setOutput(context, {});
   let trigger = 1;
-  audio.attach({emitters: [{
-    settings: {mode: 'once', clip: 'impact.ogg', spatial: false},
-    sample: () => ({volume: .5, trigger}),
-  }]});
+  audio.attach(telemetryAudio([{
+    mode: 'once', clip: 'impact.opus', output: 'impacts', referenceDistance: 1, maxDistance: 20,
+    curve: [[0, 1, 0], [1, 1, .5]],
+  }], name => name, listener, () => trigger));
   audio.update(listener);
   await Promise.resolve();
   context.currentTime = .04;

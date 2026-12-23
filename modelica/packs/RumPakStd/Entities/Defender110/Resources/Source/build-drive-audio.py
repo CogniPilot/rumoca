@@ -1,9 +1,10 @@
-"""Synthesize loopable four-cylinder engine and tire recordings for Defender 110."""
+"""Encode Defender sound effects and synthesize the rolling tire loop."""
 
 from array import array
 import math
 from pathlib import Path
 import random
+import subprocess
 import sys
 import wave
 
@@ -20,22 +21,12 @@ def write_loop(directory, name, samples):
         output.writeframes(pcm.tobytes())
 
 
-def engine():
-    # Four combustion pulses per two crankshaft revolutions, at 1800 rpm.
-    randomizer = random.Random(5811)
-    for i in range(SAMPLE_RATE * DURATION):
-        time = i / SAMPLE_RATE
-        cycle = time * 15 % 1
-        texture = randomizer.uniform(-1, 1)
-        firing = 0
-        for cylinder, strength in enumerate((1.0, .86, .96, .91)):
-            phase = (cycle * 4 - cylinder) % 4
-            firing += strength * (math.exp(-phase * 11) - .58 * math.exp(-phase * 6))
-        exhaust = math.sin(math.tau * 60 * time + .17 * math.sin(math.tau * 15 * time))
-        harmonics = .13 * math.sin(math.tau * 120 * time) + .08 * math.sin(math.tau * 180 * time)
-        mechanical = .035 * math.sin(math.tau * 390 * time + .25 * math.sin(math.tau * 30 * time))
-        envelope = 1 + .055 * math.sin(math.tau * 2 * time)
-        yield envelope * (.29 * exhaust + harmonics + .62 * firing + mechanical + .045 * texture)
+def opus(source, destination, filters):
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(source),
+        "-ac", "1", "-ar", "48000", "-af", filters, "-c:a", "libopus",
+        "-application", "audio", "-b:a", "64k", "-map_metadata", "-1", str(destination),
+    ], check=True)
 
 
 def tires():
@@ -55,9 +46,18 @@ def tires():
 
 
 def main():
-    destination = Path(__file__).resolve().parent.parent / "Audio"
+    source = Path(__file__).resolve().parent
+    destination = source.parent / "Audio"
     destination.mkdir(exist_ok=True)
-    write_loop(destination, "engine-inline-four.wav", engine())
+    engine = source / "engine-loop-1.wav"
+    opus(engine, destination / "engine-loop.opus", "highpass=f=25,volume=12dB")
+    opus(engine, destination / "engine-start.opus",
+         "atrim=start=1:end=1.195,asetpts=PTS-STARTPTS,highpass=f=35,asetrate=30720,"
+         "volume=14dB,afade=d=0.065,afade=t=out:st=0.36:d=0.24")
+    opus(source / "tires_squal_loop.wav", destination / "tire-skid.opus",
+         "highpass=f=90,volume=-5dB")
+    opus(source / "door_closing.wav", destination / "suspension-impact.opus",
+         "highpass=f=55,lowpass=f=2200,volume=-3dB")
     write_loop(destination, "tire-roll.wav", tires())
 
 

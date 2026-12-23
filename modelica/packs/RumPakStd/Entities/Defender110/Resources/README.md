@@ -1,4 +1,4 @@
-# Defender 110 visualization
+# Defender 110 visualization and audio
 
 The mesh and editable FreeCAD assembly come from CogniPilot Bundle Web
 revision `290dee1efb1553ff00ce9f72fdf5c6ac8f13d194` (Apache-2.0).
@@ -27,6 +27,27 @@ signal, and the white reverse lamps follow the engaged gear. [Defender exterior 
 The GLB export limits smoothing across sharp edges in the painted shell so
 the wheel-well cuts keep their own normals.
 
-The engine and rolling tire loops in `Audio/` are synthetic recordings.
-`Source/build-drive-audio.py` recreates them. The model's engine speed and
-vehicle speed control playback through the bindings in [model.json](../model.json).
+## Driving audio
+
+The Defender's Modelica plant supplies engine RPM and an estimate of tire slip
+from the requested longitudinal and lateral forces and each wheel's normal load.
+The slip estimate covers the rising region of the tire force curve up to peak
+grip. Wheel rotation and vehicle motion still use the kinematic drive model.
+The Modelica system publishes event counts for engine startup and suspension
+bottom-out. The latter fires when a wheel first reaches maximum compression.
+
+[model.json](../model.json) binds those outputs to the common audio system.
+The engine loop plays at its recorded pitch at 2620 RPM, calibrated from the
+approximately 87 Hz firing tone for a four-cylinder engine. The skid loop
+fades in as predicted tread slip speed rises. The engine-start and
+suspension-impact clips play once per event.
+
+The source recordings are in `Source/`. Run `python3 Source/build-drive-audio.py`
+with FFmpeg and libopus installed to regenerate the effects. The rolling tire
+loop is synthesized in the same script.
+
+| Asset | Creator and source | License | Changes |
+| --- | --- | --- | --- |
+| Engine loop and start | [Car Engine Loop 96kHz, 4s by Iwan “qubodup” Gabovitch](https://opengameart.org/content/car-engine-loop-96khz-4s) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | Mixed to mono, filtered, level-adjusted, and encoded as Opus. A slowed, faded excerpt supplies the startup transient. |
+| Tire skid | [Car Tire Squeal Skid Loop by qubodup](https://opengameart.org/content/car-tire-squeal-skid-loop), from [a recording by audible-edge](https://freesound.org/people/audible-edge/sounds/71739/) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | Filtered, level-adjusted, and encoded as mono Opus. |
+| Suspension impact | [Car_door_SFX by looneybits](https://opengameart.org/content/cardoorsfx) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | Door-close take filtered, level-adjusted, and encoded as mono Opus. |

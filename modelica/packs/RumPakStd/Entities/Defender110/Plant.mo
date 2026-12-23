@@ -13,6 +13,10 @@ model Plant "Defender 110 P300 S with four wheel terrain-height inputs"
   output Real state[21], wheelsENU[4,3], wheelSpin[4], wheelSteer[2];
   output Real chassisENU[3], attitude[3], cameraENU[3];
   output Real engineRPM, gear, braking;
+  output Real tireSlipRatio[4] "Longitudinal slip in wheel order, positive for forward wheel overspeed";
+  output Real tireSlipAngle[4](each unit="rad") "Lateral tire slip angle in wheel order";
+  output Real tireSlipSpeed(unit="m/s") "Largest estimated tread slip speed among loaded wheels";
+  output Real bumpStopClearance[4](each unit="m") "Remaining compression before the mechanical limit";
   output Real suspensionENU[4,3], wheelNormal[4], driveBrakeENU[2,3];
   output Real groundSites[4,3](each unit="m")
     "Wheel centers at rest in the previous sample's pose: where the ground input is read";
@@ -48,6 +52,8 @@ protected
   constant Real bumpEngagement(unit="m")=.042;
   constant Real bumpRate(unit="N/m")=220000;
   constant Real shiftDuration(unit="s")=.26;
+  constant Real roadFriction=.97;
+  constant Real peakTireSlip[2]={.12,.15} "Dry-road calibration of slip ratio and tangent of slip angle at peak force";
   constant Real idleRPM=850;
   constant Real launchRPM=2150;
   final parameter Real along[4]={wheelbase/2,wheelbase/2,-wheelbase/2,-wheelbase/2};
@@ -68,7 +74,9 @@ protected
   Real wallNormal[2] "Plan push out of that solid";
   Real verticalScale, unconstrainedHeight, unconstrainedHeaveRate, pitchMoment, rollMoment;
   Real previousGear, nextGear, direction, previousSpeed, averageSpeed;
-  Real steerAtWheel[4];
+  Real steerAtWheel[4], wheelSpeed[4];
+  Real tireDemand[2](each unit="N"), tireSlip[4,2];
+  Real treadSlipSpeed[4](each unit="m/s");
   Real driveEnabled;
   constant Real cornerLoad(unit="N")=sprungMass*gravity/4;
 
@@ -140,7 +148,7 @@ equation
   roadRoll = atan((ground[1]+ground[3]-ground[2]-ground[4])/(4*halfTrack));
   roadForce = .013*curbMass*gravity*min(1,previousSpeed/.45)+
     .5*1.225*1.23*previousSpeed^2+direction*curbMass*gravity*sin(roadPitch);
-  traction = .97*curbMass*gravity*cos(roadPitch);
+  traction = roadFriction*curbMass*gravity*cos(roadPitch);
   torque = throttle*engineTorque(engineRPM)*torqueGain*shiftTorque*governor;
   driveRatio = finalDrive*noEvent(if direction<0 then reverseRatio
     else sum(noEvent(if abs(g-nextGear)<.5 then gearRatios[g] else 0) for g in 1:8));
@@ -160,6 +168,10 @@ equation
   yaw = previous[3]+dt*turnRate;
   midYaw = (yaw+previous[3])/2;
   averageSpeed = (speed+previous[4])/2;
+  // Estimate each tire's share of the bicycle model's commanded forces.
+  // The body center is midway between the axles, so the static demand is
+  // split evenly. Each corner's grip uses its own suspension reaction.
+  tireDemand = {direction*(driveForce-brakeForce),curbMass*speed*turnRate}/4;
   // Solids stop the body inelastically: it is moved out along the shallowest separating
   // axis, and a speed that would carry it back in is removed. Against another vehicle it
   // moves out by half the overlap, because that vehicle moves out by the other half in its
@@ -188,6 +200,7 @@ equation
       cos(previous[12])+along[k]*sin(previous[12]);
     wheelTravel[k] = (ground[k]+wheelRadius-previous[7]-previousWheelHeight[k])/previousVerticalScale;
     supportedTravel[k] = min(jounceLimit,wheelTravel[k]);
+    bumpStopClearance[k] = jounceLimit-wheelTravel[k];
     wheelVerticalRate[k] = previous[8]+along[k]*previous[13]-side[k]*previous[15];
     // A hanging wheel cannot transmit a tensile road reaction. The preload
     // balances gravity at nominal ride height, and cancels in the moments.
@@ -209,10 +222,20 @@ equation
     wheelsENU[k,:] = chassisENU+wheelRest[k,:]+wheelOffset[k,:];
     suspensionENU[k,:] = chassisENU+wheelRest[k,:];
     wheelNormal[k] = wheelForces[k];
-    state[k+17] = previous[k+17]+dt*((averageSpeed-side[k]*turnRate)*cos(steerAtWheel[k])
-      +along[k]*turnRate*sin(steerAtWheel[k]));
+    wheelSpeed[k] = (averageSpeed-side[k]*turnRate)*cos(steerAtWheel[k])
+      +along[k]*turnRate*sin(steerAtWheel[k]);
+    state[k+17] = previous[k+17]+dt*wheelSpeed[k];
     wheelSpin[k] = state[k+17]/wheelRadius;
+    tireSlip[k,:] = noEvent(Rumoca.RigidBody.Ground.estimateTireSlip(
+      {tireDemand[1]*cos(steerAtWheel[k])+tireDemand[2]*sin(steerAtWheel[k]),
+       -tireDemand[1]*sin(steerAtWheel[k])+tireDemand[2]*cos(steerAtWheel[k])},
+      roadFriction*wheelNormal[k],peakTireSlip));
+    tireSlipRatio[k] = tireSlip[k,1]*min(1,abs(wheelSpeed[k])/3);
+    tireSlipAngle[k] = atan(tireSlip[k,2]*min(1,abs(wheelSpeed[k])/3));
+    treadSlipSpeed[k] = abs(wheelSpeed[k])*min(1,abs(wheelSpeed[k])/3)*
+      sqrt(tireSlip[k,1]^2+tireSlip[k,2]^2);
   end for;
+  tireSlipSpeed = max(treadSlipSpeed);
   verticalScale = max(.1,cos(state[12])*cos(state[14]));
   unconstrainedHeaveRate = previous[8]+dt*(sum(wheelForces)/sprungMass-gravity);
   unconstrainedHeight = previous[7]+dt*unconstrainedHeaveRate;

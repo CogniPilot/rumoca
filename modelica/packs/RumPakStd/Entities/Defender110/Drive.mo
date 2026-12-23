@@ -20,6 +20,11 @@ model Drive "Defender110 driven through simulation inputs in a chosen world"
   output Real engineRPM=system.plant.engineRPM;
   output Real gear=system.plant.gear "-1 in reverse";
   output Real braking=system.plant.braking;
+  output Real tireSlipRatio[4]=system.plant.tireSlipRatio "Longitudinal slip in wheel order";
+  output Real tireSlipAngle[4](each unit="rad")=system.plant.tireSlipAngle "Lateral slip in wheel order";
+  output Real tireSlipSpeed(unit="m/s")=system.plant.tireSlipSpeed "Largest estimated tread slip speed";
+  output Real engineStarts=system.engineStarts "Engine start event count";
+  output Real suspensionBottomOuts=system.suspensionBottomOuts "Suspension impact event count";
   output Real body[8]=system.body "This vehicle's body row, to hand to the other vehicles";
   annotation(Documentation(info="<html><p>Redeclare Environment to place the vehicle in a world; the default is level ground. A simulation host sets the driver inputs each step and reads the outputs to draw the vehicle.</p></html>"));
 end Drive;

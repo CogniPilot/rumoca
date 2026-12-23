@@ -83,8 +83,11 @@ try {
   const bySource = {};
   for (const [path, source] of sources) (bySource[source] ??= []).push(path);
   assert.deepEqual(Object.keys(bySource).sort(), ['library', 'runtime', 'sim'], 'unlabelled or foreign files: ' + JSON.stringify(Object.fromEntries(Object.entries(bySource).filter(([source]) => !['library', 'runtime', 'sim'].includes(source)))));
-  assert.deepEqual(bySource.library.sort(), [
-    '/library/models/Entities.Defender110.Plant/audio/engine-inline-four.wav',
+  const maneuverEffects = new Set(['tire-skid.opus', 'suspension-impact.opus']
+    .map(name => '/library/models/Entities.Defender110.Plant/audio/' + name));
+  assert.deepEqual(bySource.library.filter(path => !maneuverEffects.has(path)).sort(), [
+    '/library/models/Entities.Defender110.Plant/audio/engine-loop.opus',
+    '/library/models/Entities.Defender110.Plant/audio/engine-start.opus',
     '/library/models/Entities.Defender110.Plant/audio/tire-roll.wav',
     '/library/models/Entities.Defender110.Plant/defender-110.glb',
     '/library/models/Entities.Defender110.Plant/model.json',
