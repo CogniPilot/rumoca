@@ -89,7 +89,8 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     extends Mission(race(bowSites=[1.39,.72,-.28;1.39,-.72,-.28],racerState={1,boat.yaw,boat.roll,-boat.pitch,boat.z,
       boat.velocityENU[1],boat.velocityENU[2],boat.yawRate,boat.vertical,boat.rollRate,-boat.pitchRate},
       hullStations=boat.hullStations,hullWidths=2*boat.halfStripBeam),world(localHull=true,hullHeading=boat.yaw,hullHeel=boat.roll,hullPitch=boat.pitch,
-      stations=boat.hullStations,hullBeam=boat.halfStripBeam,hullSeparation=.50,hullVolume=boat.stripVolume));
+      stations=boat.hullStations,hullBeam=boat.halfStripBeam,hullSeparation=.50,hullVolume=boat.stripVolume,
+      collision(nShells=1,nSites=42,sites={cat(2,boat.hull,fill(280.0,42,1))})));
     output Real bowSources[14,6]=boat.hullWake.sources,bowSpeed[2]=boat.hullWake.velocity,bowFrame[4]=boat.hullWake.frame;
     output Real sternFoamTrail[44,4]=boat.hullWake.foam;
     output Real buoyancyLoads[4,6]=boat.buoyancyLoads,propulsorLoads[1,6]=boat.propulsorLoads;
@@ -111,10 +112,9 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       initialEast=initialEast,initialNorth=initialNorth,initialHeading=initialHeading,
       initialRoll=initialRoll,initialPitch=initialPitch,initialBilgeLitres=initialBilgeLitres,
       throttleLever=throttleLever,helmLever=helmLever,bilgePump=bilgePump,lowerAnchor=lowerAnchor,omitWake=omitWake);
-    RumPakStd.Worlds.Ocean.Harbor.ShellCollision collision(nSites=42,sites=cat(2,boat.hull,fill(280.0,42,1)));
     Rumoca.Simulation.Systems.Render render(nEntities=1);
   equation
-    connect(boat.collider,collision.shell);
+    connect(boat.collider,world.collision.shells[1]);
     connect(boat.rendered,render.entities[1]);
     focus=boat.boatPose[1:3];
     committeeLoad=zeros(6);
@@ -126,7 +126,8 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     extends Mission(race(bowSites=[1.65,.62,-.46;1.65,-.62,-.46],racerState={1,boat.yaw,boat.roll,boat.pitch,boat.z,der(boat.east),der(boat.north),boat.yawRate,boat.vertical,boat.rollRate,boat.pitchRate},
       hullStations=boat.cruiserStations,hullWidths=2*boat.halfStripBeam),world(localHull=true,hullHeading=boat.yaw,hullHeel=boat.roll,hullPitch=boat.pitch,
       waves(pressureLoad=boat.planingLift),
-      stations=boat.cruiserStations,hullBeam=boat.halfStripBeam,hullSeparation=boat.stripOffset,hullVolume=boat.stripVolume));
+      stations=boat.cruiserStations,hullBeam=boat.halfStripBeam,hullSeparation=boat.stripOffset,hullVolume=boat.stripVolume,
+      collision(nShells=1,nSites=368,sites={boat.contactSites})));
     // Brochure displacement is 6,890 kg water-ready, including both drives.
     parameter Real referenceMass=6890;
     parameter Real cruiserStations[7]={-3.74,-2.77,-1.54,-.15,1.34,3.12,5.48};
@@ -207,9 +208,8 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       committeeVessel={1,race.committeeEast,race.committeeNorth,race.deckState[4],race.deckState[7],race.deckState[8],race.deckState[12],race.launchPose[1],3},
       committeeTilt={race.launchPose[2],-race.launchPose[3]},
       referenceMass=referenceMass,cruiserStations=cruiserStations,halfStripBeam=halfStripBeam,displacementFraction=displacementFraction,addedHeaveMass=addedHeaveMass,rollInertia=rollInertia,pitchInertia=pitchInertia,initialEast=initialEast,initialNorth=initialNorth,initialHeading=initialHeading,throttleLever=throttleLever,helmLever=helmLever,startEncounter=startEncounter,lowerAnchor=lowerAnchor,wiperSwitch=wiperSwitch,peerSubs=peerSubs,droneLandingLoad=droneLandingLoad,initialHoistLevel=initialHoistLevel,sternLiftGoal=sternLiftGoal,sternLiftOccupied=sternLiftOccupied,liftFormCd=liftFormCd,liftForkExposure=liftForkExposure,bilgePump=bilgePump,encounterTargets=encounterTargets,traffic=traffic,trafficTilt=trafficTilt,npcTilt=npcTilt,npcVessels=npcVessels,swimmerWater=swimmerWater,animalJoints=animalJoints,animalTraffic=animalTraffic,animals=animals,engineOffAfter=engineOffAfter,engineCrankTime=engineCrankTime,shaftRpmAhead=shaftRpmAhead,shaftRpmAstern=shaftRpmAstern);
-    RumPakStd.Worlds.Ocean.Harbor.ShellCollision collision(nSites=368,sites=boat.contactSites);
   equation
-    connect(boat.collider,collision.shell);
+    connect(boat.collider,world.collision.shells[1]);
     focus=boat.focus; committeeLoad={boat.committeeReaction[1],boat.committeeReaction[2],0,0,0,boat.committeeReaction[3]};
   end SeaRayCruise;
 
@@ -298,7 +298,9 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       windSpeed=windSpeed,windBearing=windBearing,seaState=seaState,epoch=epoch,
       focus={boat.east,boat.north,boat.heave},windProbe=windProbe,
       hullHeading=boat.heading,hullHeel=boat.heel,hullPitch=boat.pitch,
-      stations=boat.stationX,hullBeam=boat.beamHalf,hullSeparation=boat.halfSpacing,hullVolume=boat.sectionVolume);
+      stations=boat.stationX,hullBeam=boat.beamHalf,hullSeparation=boat.halfSpacing,hullVolume=boat.sectionVolume,
+      collision(nShells=1,nHulls=if hobie then 2 else 0,nHullVertices=96,hulls={boat.dockHulls},
+        nHullFaces=188,hullFaces=boat.contacts.pontoonContactFaces));
     RumPakStd.Worlds.Ocean.Regatta race(useFleetCourse=useFleetCourse,fleetBuoys=fleetBuoys,fleetCommittee=fleetCommittee,
       courseBuoyCount=courseBuoyCount,courseLayout=courseLayout,courseLength=courseLength,
       courseRoute=courseRoute,courseFinish=courseFinish,
@@ -309,6 +311,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       tide=world.boatWater.tide,swellHeight=boat.swellAmplitude,windBearing=prevailingBearing,utc=epoch+time,raceStart=raceStart,finishAllowed=finishAllowed,east=boat.east,north=boat.north,
       bowSources=boat.bowSources,bowFrame=boat.bowFrame,bowSpeed=boat.bowSpeed);
   equation
+    connect(boat.collider,world.collision.shells[1]);
     raceMarks=[race.pinEast,race.pinNorth;race.markEast[1],race.markNorth[1];race.markEast[2],race.markNorth[2]];
   end Race;
 

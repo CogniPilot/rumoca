@@ -204,6 +204,31 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     assert(max(abs(load))<1e-8,"No force alongside the deck");
     passed:=true;
   end checkDockLoad;
+  function checkHobieDockLoad "The two Hobie hulls hit the pontoon face and guide pile"
+    import Rumoca.Marine.Sailing.Shore;
+    import RumPakStd.Worlds.Ocean.Harbor;
+    output Boolean passed;
+  protected
+    constant Real pontoon[96,3]=Shore.pontoonVertices();
+    constant Integer triangles[188,3]=Shore.pontoonFaces();
+    constant Real rotation[3,3]=[0,-1,0;1,0,0;0,0,1];
+    Real hulls[2,96,3],boxes[18,7],load[6];
+  algorithm
+    boxes:=Harbor.jetty();
+    for h in 1:2 loop
+      for j in 1:96 loop
+        hulls[h,j,:]:=pontoon[j,:]+{0,(3-2*h)*1.02,0};
+      end for;
+    end for;
+    load:=Harbor.meshObstacleLoad({40,15.19,.46},rotation,{0,3,0},zeros(3),hulls,triangles,boxes,zeros(18,3),2.85);
+    assert(load[2]<-1000,"The seaward face stops an approaching Hobie");
+    load:=Harbor.meshObstacleLoad({35.81,15.34,.46},rotation,{0,3,0},zeros(3),hulls,triangles,
+      boxes[5:5,:],zeros(1,3),2.85);
+    assert(load[2]<-100,"A guide pile contacts the starboard hull");
+    load:=Harbor.meshObstacleLoad({33,15.19,.46},rotation,{0,3,0},zeros(3),hulls,triangles,boxes,zeros(18,3),2.85);
+    assert(max(abs(load))==0,"The approach alongside the dock remains open");
+    passed:=true;
+  end checkHobieDockLoad;
   function checkJettySurface "Crests overtop both spans and pile runup reverses with the wind"
     import RumPakStd.Worlds.Ocean.Harbor.jettySurface;
     output Boolean passed;
@@ -221,6 +246,7 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
 initial algorithm
     assert(checkJettySurface(),"Jetty surface response");
     assert(checkDockLoad(),"Harbor shell and jetty contacts");
+    assert(checkHobieDockLoad(),"Hobie dock obstacle collision");
     assert(checkBowWaves(),"Hobie bow and wind waves");
     assert(checkPontoonMark(),"Pontoon contact with race marks");
     assert(checkMovingHoist(),"Moving davit capture and release");

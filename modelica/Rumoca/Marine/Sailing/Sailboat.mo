@@ -365,6 +365,7 @@ model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
     heading=heading,wind={windEast,windNorth},velocity=landingDeck[7:9],
     omega=landingDeck[10:12],waterLevel=waveHeight-heave);
   Real surfaceContactWrench[6];
+  input Real obstacleWrench[6]=zeros(6) "World collision load on the hull in ENU";
   input Real sceneTraffic[6,9]=zeros(6,9) "Five shared NPCs and the anchored launch";
   input Real navigationMarks[8,9]=zeros(8,9) "Course marks supplied to the navigator as stationary obstacles";
   output Real sceneForce[3],sceneContact[6],committeeReaction[3];
@@ -1928,7 +1929,7 @@ equation
   sceneForce=contacts.sceneForce;
   sceneContact=contacts.sceneContact;
   committeeReaction=contacts.committeeReaction;
-  surfaceContactWrench=windage.wrench+(droneLoad+contacts.animalWrench)+rigPeerWrench+rigSceneWrench;
+  surfaceContactWrench=windage.wrench+(droneLoad+contacts.animalWrench)+rigPeerWrench+rigSceneWrench+obstacleWrench;
   swellForce=hullSwellForce[1,:]+(if catamaran then hullSwellForce[2,:] else zeros(2));
   der(surge)=((wakeEast+surfaceContactWrench[1]+peerForce[1]+sceneForce[1])*cos(heading)+(wakeNorth+surfaceContactWrench[2]+peerForce[2]+sceneForce[2])*sin(heading)+fx+shoreWrench[1]+sum(foilAxial)+skinDrag+swellForce[1])/totalMass+yawRate*sway;
   der(sway)=(-(wakeEast+surfaceContactWrench[1]+peerForce[1]+sceneForce[1])*sin(heading)+(wakeNorth+surfaceContactWrench[2]+peerForce[2]+sceneForce[2])*cos(heading)+fy+shoreWrench[2]+sum(foilSide)+swellForce[2]-80*sway*abs(sway)-40*sway)/totalMass-yawRate*surge;
