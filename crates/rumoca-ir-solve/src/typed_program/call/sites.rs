@@ -63,7 +63,7 @@ pub struct SolveLoopCallee {
     /// in the body of an owner placed in such a loop, so the call repeats on
     /// every pass of that loop.
     pub called_in_loop: bool,
-    /// The body holds at most [`LOOP_CALLEE_OPERATIONS`] operations through
+    /// The body holds at most `LOOP_CALLEE_OPERATIONS` operations through
     /// every nested region, so placing it at each call copies little.
     pub short_body: bool,
 }
