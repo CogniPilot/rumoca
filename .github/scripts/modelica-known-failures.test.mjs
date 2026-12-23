@@ -19,9 +19,12 @@ function check(checks, known, env = {}) {
     copyFileSync(new URL('check_with_rumoca.sh', source), join(dir, 'check_with_rumoca.sh'));
     writeFileSync(join(dir, 'rumoca-checks.txt'), checks);
     writeFileSync(join(dir, 'rumoca-known-failures.txt'), known);
+    // This suite exercises check classification with a stub compiler.
+    const library = join(repo, 'library');
+    mkdirSync(library);
     const cli = join(repo, 'cli');
     writeFileSync(cli, '#!/bin/sh\ncase "$*" in *Broken*) echo "error[E1]: broken"; exit 1 ;; *Slow*) exec sleep 60 ;; *Killed*) kill -9 $$ ;; esac\n', { mode: 0o755 });
-    const result = spawnSync('bash', [join(dir, 'check_with_rumoca.sh'), cli, repo], { encoding: 'utf8', env: { ...process.env, ...env } });
+    const result = spawnSync('bash', [join(dir, 'check_with_rumoca.sh'), cli, repo, library], { encoding: 'utf8', env: { ...process.env, ...env } });
     return { status: result.status, text: result.stdout + result.stderr };
   } finally {
     rmSync(repo, { recursive: true, force: true });
