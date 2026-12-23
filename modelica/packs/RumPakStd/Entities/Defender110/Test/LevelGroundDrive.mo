@@ -10,6 +10,9 @@ model LevelGroundDrive "Pull away, turn right, brake to a stop and reverse on le
   Real north(unit="m")=system.plant.chassisENU[2];
   Real heading(unit="rad")=system.plant.attitude[1] "Clockwise from north";
   Real speed(unit="m/s")=system.plant.state[4] "Negative in reverse";
+  Real forward[3]=Rumoca.LieGroups.SO3.Quat.rotate(system.rendered.pose.q,{1,0,0});
+  Real axleForward[4]={sum(forward .* Rumoca.LieGroups.SO3.Quat.rotate(
+    system.rendered.linkPose[k,4:7],{0,1,0})) for k in 1:4};
 equation
   // Each check falls between two plant steps, just before the commands change.
   when time>=2.99 then
@@ -18,6 +21,8 @@ equation
   end when;
   when time>=5.99 then
     assert(heading>1.5 and east>30,"Right steering turns the vehicle clockwise, toward the east");
+    assert(min(axleForward[1:2])>.01,"The rendered front wheels point into the right turn");
+    assert(max(abs(axleForward[3:4]))<1e-6,"The rear wheels stay aligned with the chassis");
   end when;
   when time>=11.99 then
     assert(speed==0,"Full brake stops the vehicle and holds it");

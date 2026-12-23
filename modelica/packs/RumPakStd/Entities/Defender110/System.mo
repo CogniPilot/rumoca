@@ -32,11 +32,12 @@ equation
   // The four wheels are link rows, in the plant's wheel order: the wheel centre, and
   // the chassis attitude turned by the steer angle about up (front wheels only) and
   // then by the rolled angle about the axle, which is the body's left axis.
+  // The plant's steer angle is clockwise, so it is negative about body up.
   rendered.nLinks=4;
   for k in 1:4 loop
     rendered.linkPose[k,:]=cat(1,plant.wheelsENU[k,:],Rumoca.LieGroups.SO3.Quat.product(
       Rumoca.LieGroups.SO3.Quat.product(rendered.pose.q,
-        {cos(0.5*wheelSteer[k]),0,0,sin(0.5*wheelSteer[k])}),
+        {cos(0.5*wheelSteer[k]),0,0,-sin(0.5*wheelSteer[k])}),
       {cos(0.5*plant.wheelSpin[k]),0,sin(0.5*plant.wheelSpin[k]),0}));
   end for;
   annotation(Documentation(info="<html><p>The four sites are the wheel centers at rest in the previous sample's pose, and the world's terrain elevation at each one is the road height under that wheel for the next step. The driver commands default to a parked vehicle. Bind them where the system is instantiated, or use Drive to set them as the inputs of a simulation.</p></html>"));
