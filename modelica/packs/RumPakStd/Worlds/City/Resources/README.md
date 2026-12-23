@@ -1,6 +1,6 @@
 # City
 
-The scene contains a 126-metre avenue, a 90-metre cross street, and four blocks with continuous street-facing frontage. The four-lane road and junction tiles share the same curb and sidewalk cross-section. `Layout.mo` sets the road extents. The Modelica world represents dry road elevations with optional uniform wind. The origin is the center of the intersection. The mapping from Modelica ENU to glTF is east, up, negative north.
+The scene contains a 126-metre avenue, a 90-metre cross street, and four blocks with continuous street-facing frontage. The four-lane road and junction tiles share the same curb and sidewalk cross-section. `Layout.mo` sets the road extents. The Modelica world models dry road elevations and a configurable ambient wind with gusts. The origin is the center of the intersection. The mapping from Modelica ENU to glTF is east, up, negative north.
 
 [Open the GLB](Visualization/City.glb) · [Scene manifest](Visualization/manifest.json)
 
@@ -49,3 +49,17 @@ rumoca sim "$rumoca_library/packs/RumPakStd/Systems/TrafficLights.mo" --model Ru
   --t-end 120 --dt 0.25 -o "$tools_dir/signal-cycle.csv"
 node build-signal-cycle.mjs "$tools_dir/signal-cycle.csv" Visualization/signal-cycle.json
 ```
+## City wind study
+
+`export-wind-surface.py` reads the actual building triangles from `Visualization/City.glb`. It samples the roof profile at one-metre spacing and closes each footprint to the ground, including small diagonal gaps between sampled columns. This produces a watertight exterior surface for the mesher while preserving the street layout and roof heights. Trees, traffic fixtures, and façade openings are outside the resolution of this case.
+
+From an empty study directory, set `city_resources` to the absolute path of this directory. Create the input surface with Blender, then simulate `RumPakStd.Worlds.City.WindStudy` with the Rumoca, RumPakStd, and Modelica libraries loaded in OpenModelica.
+
+```sh
+mkdir -p cityWind
+blender --background --python-exit-code 1 \
+  --python "$city_resources/export-wind-surface.py" -- \
+  "$city_resources/Visualization/City.glb" "$PWD/cityWind/buildings.stl"
+```
+
+The study calls `Rumoca.Meshing.buildSTL` and the finite-volume pressure projection, then writes an OpenFOAM `constant/polyMesh` and cell-centred `velocity.csv` under `cityWind`. The output is the initial pressure-balanced velocity at the prescribed inlet. It uses a nominal 6 × 6 × 3 m cell size and a flat ground boundary.
