@@ -61,6 +61,7 @@ fn reviewed(entry: &Entry) -> bool {
             "codegen/custom-targets.md"
                 | "codegen/optimal-control.md"
                 | "language/support-status.md"
+                | "simulation/ecs-worlds.md"
                 | "simulation/inspect.md",
             "project-template-bash"
         ) | (
@@ -99,7 +100,7 @@ fn reviewed(entry: &Entry) -> bool {
 
 #[test]
 fn bash_sources_have_valid_syntax() {
-    assert_eq!(entries("syntax").len(), 74);
+    assert_eq!(entries("syntax").len(), 75);
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn cli_commands_use_declared_teaching_contexts() {
     teaching_projects::execute(&entries);
     teaching_projects::first_model();
     teaching_projects::aca01(&entries);
-    eprintln!("74 reviewed bash spans; {parsed} original CLI argv parsed");
+    eprintln!("75 reviewed bash spans; {parsed} original CLI argv parsed");
 }
 
 fn execution_owner(entry: &Entry) -> &'static str {
@@ -166,6 +167,9 @@ fn execution_owner(entry: &Entry) -> &'static str {
         }
         ("codegen/galec-efmi.md", "executable-command-bash") => {
             "required guide actual GALEC model export"
+        }
+        ("simulation/ecs-worlds.md", _) => {
+            "Bevy host argv; caller supplies the FMU the Bevy host guide builds"
         }
         (_, _) if entry.profile == "project-template-bash" => {
             "original CLI argv; caller supplies model/library/configuration paths"

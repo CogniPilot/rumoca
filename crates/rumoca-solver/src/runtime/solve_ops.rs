@@ -14,6 +14,14 @@ pub enum RuntimeSolveError {
         span: Option<rumoca_core::Span>,
     },
 
+    /// A value projection (an algebraic projection, or the settle loop of the
+    /// initialization view) ran out of iterations short of its tolerance at
+    /// the point it was given: a numerical convergence failure at that point,
+    /// not a model or contract fault. A line search that meets it at a trial
+    /// point rejects the trial.
+    #[error("solve-IR evaluation failed: {message}")]
+    ProjectionNotConverged { message: String },
+
     /// An admitted compiled operation executed and failed. This is not a
     /// backend-admission decline or a numerical convergence failure.
     #[error("compiled {context} execution failed: {message}")]

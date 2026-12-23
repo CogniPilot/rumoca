@@ -574,6 +574,7 @@ impl From<crate::runtime::solve_ops::RuntimeSolveError> for MeError {
                     },
                 }
             }
+            Runtime::ProjectionNotConverged { message } => Self::Evaluation { message },
             Runtime::UnsupportedModel { reason } => Self::UnsupportedModel { reason },
             unassignable @ Runtime::RefreshTargetUnassignable { .. } => Self::Evaluation {
                 message: unassignable.to_string(),

@@ -62,6 +62,8 @@ struct Walking {
     paused: bool,
     frame: Option<Arc<Frame>>,
     timing: LoopTiming,
+    /// Log average loop timings every report (`--timings`).
+    log_timings: bool,
 }
 
 #[derive(Default)]
@@ -154,6 +156,7 @@ pub fn launch(
     preview: &Path,
     presentation: &Path,
     executable: &Path,
+    log_timings: bool,
 ) -> ViewerResult<()> {
     let scene = SceneSetup::open(world, preview, presentation)?;
     let asset_path = scene
@@ -167,6 +170,7 @@ pub fn launch(
         paused: false,
         frame: None,
         timing: LoopTiming::default(),
+        log_timings,
     };
     let exit = App::new()
         .insert_resource(scene)
@@ -488,7 +492,7 @@ fn report_timing(
     window.title = format!(
         "{WINDOW} · {status} · {frames:.0} FPS · {realtime:.2}× realtime | WASD walk · V camera · R respawn"
     );
-    if std::env::var_os("RUMOCA_BEVY_TIMINGS").is_some() {
+    if walking.log_timings {
         let timing = &walking.timing;
         info!(
             fps = frames,

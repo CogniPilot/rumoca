@@ -8,7 +8,7 @@
 //! the mixed Integer-operand promotion, and pin that an Integer-result
 //! function executes through the checked exact Integer quotient operation.
 
-use rumoca::Compiler;
+use rumoca::{Compiler, CompilerError, TemplateIr};
 use rumoca_sim::{SimOptions, SimResult, simulate_dae_with_diagnostics};
 
 fn series<'a>(result: &'a SimResult, name: &str) -> &'a [f64] {
@@ -357,5 +357,41 @@ fn homotopy_in_function_body_keeps_its_typed_rejection() {
             .to_string()
             .contains("pure-call argument or slot interface is invalid"),
         "expected the typed pure-call rejection, got: {error}"
+    );
+}
+
+#[test]
+fn solve_json_reports_a_lowering_refusal_at_its_source() {
+    // `--emit solve-json` lowers the problem simulation lowers. Its refusal is
+    // the lowering's located diagnostic, not a serialization error.
+    let compiled = Compiler::new()
+        .model("HomotopyInFunction")
+        .compile_str(HOMOTOPY_IN_FUNCTION, "HomotopyInFunction.mo")
+        .expect("the homotopy fixture constructs its DAE");
+    let error = compiled
+        .to_ir_json(TemplateIr::Solve)
+        .expect_err("function-body homotopy has no Solve IR to dump");
+    let CompilerError::SourceDiagnosticsError {
+        summary,
+        diagnostics,
+        ..
+    } = &error
+    else {
+        panic!("expected a located Solve lowering diagnostic, got: {error}");
+    };
+    assert!(
+        summary.contains("pure-call argument or slot interface is invalid"),
+        "the summary names the lowering's cause: {summary}"
+    );
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one diagnostic for one refusal, got {diagnostics:?}");
+    };
+    let [label] = diagnostic.labels.as_slice() else {
+        panic!("the refusal carries its source span, got {diagnostic:?}");
+    };
+    let located = &HOMOTOPY_IN_FUNCTION[label.span.start.0..label.span.end.0];
+    assert!(
+        located.contains("blended"),
+        "the span covers the refused call: {located:?}"
     );
 }

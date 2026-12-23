@@ -513,3 +513,85 @@ fn a_for_loop_that_breaks_is_one_fold_with_a_continuation() {
         );
     });
 }
+
+const BRANCH_AFTER_BREAK: &str = r#"
+function weightedUntil
+  input Real x[:];
+  input Real limit;
+  output Real s;
+  output Real n;
+algorithm
+  s := 0;
+  n := 0;
+  for i in 1:size(x, 1) loop
+    if s > limit then
+      break;
+    end if;
+    if x[i] > 4 then
+      s := s + x[i];
+    elseif x[i] > 2 then
+      s := s - 0.5*x[i];
+    else
+      for k in 1:2 loop
+        s := s + 0.25*x[i];
+      end for;
+    end if;
+    n := i;
+  end for;
+end weightedUntil;
+"#;
+
+fn weighted_until(point: Point) -> Vec<f64> {
+    let (mut s, mut n) = (0.0, 0.0);
+    for (i, value) in point.x.iter().enumerate() {
+        if s > point.limit {
+            break;
+        }
+        if *value > 4.0 {
+            s += *value;
+        } else if *value > 2.0 {
+            s -= 0.5 * *value;
+        } else {
+            for _ in 0..2 {
+                s += 0.25 * *value;
+            }
+        }
+        n = (i + 1) as f64;
+    }
+    vec![s, n]
+}
+
+/// After the `break`, a conditional whose `else` owns a loop runs that loop as
+/// guarded statements and keeps one conditional with a branch per remaining
+/// selection and no `else`. The loop's exit state selects every one of those
+/// branches, so the fold keeps its continuation and stops at the pass after
+/// the `break`, with the values that pass left.
+#[test]
+fn a_break_followed_by_a_conditional_whose_else_owns_a_loop_keeps_the_continuation() {
+    let fixture = Fixture::compile(
+        BRANCH_AFTER_BREAK,
+        "  Real s;\n  Real n;\n",
+        &format!("  (s, n) = weightedUntil({SAMPLES}, limit);\n"),
+        &["s", "n"],
+    );
+    fixture.check(&search_points(), weighted_until);
+    fixture.compiled.dae.inspect(|view| {
+        let function = (0..view.function_count())
+            .filter_map(|index| view.function_id(index).and_then(|id| view.function(id)))
+            .find(|function| function.name().as_str().ends_with("weightedUntil"))
+            .expect("the function remains visible");
+        let folds = function
+            .statements()
+            .filter_map(|statement| match statement {
+                dae::FunctionStatementView::For { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .filter_map(|fold| view.function_fold(fold))
+            .collect::<Vec<_>>();
+        assert_eq!(folds.len(), 1, "the outer loop is one compact fold");
+        assert!(
+            folds[0].continuation().is_some(),
+            "the fold carries its break as a continuation"
+        );
+    });
+}

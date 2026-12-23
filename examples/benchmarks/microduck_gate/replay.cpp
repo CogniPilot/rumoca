@@ -49,6 +49,15 @@ int main(int argc, char** argv) {
     CUfunction tick = function("_clock_tick_batch");
     CUfunction set_actions;
     C(cuModuleGetFunction(&set_actions, actions, "set_actions"));
+    // The typed functions keep their arrays in a per-world workspace, attached
+    // once before any other kernel runs.
+    CUdeviceptr workspace;
+    C(cuMemAlloc(&workspace, typed_workspace_bytes * worlds));
+    {
+        void* args[] = {&workspace};
+        C(cuLaunchKernel(function("_typed_workspace_attach"), 1, 1, 1, 1, 1, 1, 0, nullptr, args, nullptr));
+        C(cuCtxSynchronize());
+    }
     CUdeviceptr y, p, passes, status, dcommands;
     C(cuMemAlloc(&y, sizeof(double) * worlds * ystride));
     C(cuMemAlloc(&p, sizeof(double) * worlds * pstride));

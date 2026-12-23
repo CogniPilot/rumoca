@@ -298,6 +298,7 @@ mod index_reduction_derivative_chain;
 mod index_reduction_event_guards;
 mod index_reduction_fill_sum;
 mod index_reduction_geometry;
+mod index_reduction_hidden_block_constraint;
 mod index_reduction_inert_states;
 mod index_reduction_input_derivatives;
 mod index_reduction_linear_dependence;
