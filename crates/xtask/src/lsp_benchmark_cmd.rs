@@ -19,7 +19,9 @@ mod render;
 mod runtime;
 mod surface_contracts;
 mod types;
-pub(crate) use msl_completion::run_lsp_msl_completion_timings;
+#[cfg(test)]
+pub(crate) use msl_completion::LspMslGatePart;
+pub(crate) use msl_completion::{LspMslTimingsArgs, run_lsp_msl_completion_timings};
 pub(crate) use render::{display_output_path, short_bool_label};
 use surface_contracts::{SurfaceCoverageSpec, VSCODE_SURFACE_SPECS, WASM_SURFACE_SPECS};
 pub(crate) use types::*;
@@ -1187,6 +1189,7 @@ fn run_wasm_runtime_smoke(
     msl_archive_root: &Path,
     report_dir: &Path,
     require_runtimes: bool,
+    package: wasm_smoke::WasmSmokePackage,
 ) -> Result<RuntimeSmokeReport> {
     if !wasm_smoke::can_launch_wasm_browser_msl_smoke() {
         ensure_editor_runtime_optional(
@@ -1200,7 +1203,7 @@ fn run_wasm_runtime_smoke(
         ));
     }
     let summary =
-        wasm_smoke::run_wasm_browser_msl_smoke_report(root, msl_archive_root, report_dir)?;
+        wasm_smoke::run_wasm_browser_msl_smoke_report(root, msl_archive_root, report_dir, package)?;
     Ok(build_wasm_runtime_report(&summary))
 }
 

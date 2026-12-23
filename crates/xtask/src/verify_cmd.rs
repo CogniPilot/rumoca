@@ -615,7 +615,7 @@ pub(crate) enum VerifyCommand {
     /// Real VS Code extension-host MSL smoke check
     VscodeMsl(VerifyEditorRuntimeArgs),
     /// Full-MSL LSP timings plus headless VS Code and WASM runtime smoke
-    LspMslCompletionTimings(VerifyEditorRuntimeArgs),
+    LspMslCompletionTimings(lsp_benchmark_cmd::LspMslTimingsArgs),
     /// Real browser-hosted WASM editor MSL smoke check
     WasmEditorMsl,
     /// Real VS Code and WASM editor MSL smoke checks
@@ -835,9 +835,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::TemplateRuntimes(args) => run_template_runtime_checks(root, args),
         VerifyCommand::Examples => run_examples_smoke(root),
         VerifyCommand::VscodeMsl(args) => run_vscode_editor_msl_smoke(root, args.install_prereqs),
-        VerifyCommand::LspMslCompletionTimings(args) => {
-            run_lsp_msl_completion_timings(root, args.install_prereqs, args.require_runtimes)
-        }
+        VerifyCommand::LspMslCompletionTimings(args) => run_lsp_msl_completion_timings(root, args),
         VerifyCommand::WasmEditorMsl => run_wasm_editor_msl_smoke(root),
         VerifyCommand::EditorMsl(args) => run_editor_msl_smoke(root, args.install_prereqs),
         VerifyCommand::Architecture => test_cmd::run_architecture_gates(root),
@@ -1458,16 +1456,10 @@ fn extract_msl_release_zip(data: &[u8], msl_root: &Path) -> Result<()> {
 
 fn run_lsp_msl_completion_timings(
     root: &Path,
-    install_prereqs: bool,
-    require_runtimes: bool,
+    args: lsp_benchmark_cmd::LspMslTimingsArgs,
 ) -> Result<()> {
     let msl_root = cached_msl_source_root(root)?;
-    lsp_benchmark_cmd::run_lsp_msl_completion_timings(
-        root,
-        &msl_root,
-        install_prereqs,
-        require_runtimes,
-    )
+    lsp_benchmark_cmd::run_lsp_msl_completion_timings(root, &msl_root, args)
 }
 
 fn run_lint_policy_checks(root: &Path) -> Result<()> {

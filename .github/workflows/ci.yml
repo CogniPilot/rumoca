@@ -1128,9 +1128,11 @@ jobs:
     if: github.event.action != 'closed'
     name: Full-MSL LSP/Editor Gate
     runs-on: ubuntu-24.04
-    # This gate runs full-MSL LSP probes, VS Code smoke, and a WASM browser
-    # smoke. Hosted runners can exhaust 30 minutes before the browser smoke
-    # finishes its playground build on a cold wasm cache.
+    # This gate's editor part runs the full-MSL LSP probes and the VS Code
+    # smoke; its WASM browser part is the editor-wasm-browser-smoke job. A
+    # manual run checks out the v0.10.3 recovery source, whose gate has no
+    # parts, so there this job runs all of it, WASM browser smoke included.
+    # Hosted runners can exhaust 30 minutes on a cold build.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -1149,14 +1151,14 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          rustup target add wasm32-unknown-unknown
           rustup component add rust-src
 
-      - name: Install wasm-pack (prebuilt)
-        # The gate's WASM smoke needs wasm-pack; installing the prebuilt binary
-        # here lets xtask's ensure_wasm_pack find it on PATH (it checks
-        # `wasm-pack --version` == 0.15.0) and skip its `cargo install wasm-pack`
-        # — a ~3min from-source build every run.
+      - name: Install the WASM target for the v0.10.3 recovery gate
+        if: github.event_name == 'workflow_dispatch'
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack (prebuilt) for the v0.10.3 recovery gate
+        if: github.event_name == 'workflow_dispatch'
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack@0.15.0
@@ -1174,24 +1176,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: xvfb xauth libudev-dev
-
-      - name: Select headless browser
-        shell: bash
-        run: |
-          set -euo pipefail
-          if command -v google-chrome >/dev/null 2>&1; then
-            browser=google-chrome
-          elif command -v chromium >/dev/null 2>&1; then
-            browser=chromium
-          elif command -v chromium-browser >/dev/null 2>&1; then
-            browser=chromium-browser
-          else
-            echo "::error::Missing Chrome/Chromium for headless WASM smoke."
-            exit 1
-          fi
-          # xtask auto-detects the headless browser; this step only fails fast
-          # when none is installed.
-          "$browser" --version
 
       - name: Authenticate cargo's GitHub git dependencies
         uses: ./.github/actions/github-git-dependencies
@@ -1261,14 +1245,125 @@ jobs:
           echo "== disk after cleanup =="
           df -h . / /tmp || true
 
-      - name: Run unified full-MSL LSP/editor gate
-        run: cargo xtask verify lsp-msl-completion-timings --require-runtimes
+      - name: Run the editor part of the full-MSL LSP/editor gate
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # The v0.10.3 recovery source's gate has no parts: run all of it.
+            cargo xtask verify lsp-msl-completion-timings --require-runtimes
+          else
+            cargo xtask verify lsp-msl-completion-timings --require-runtimes --part editor
+          fi
 
       - name: Upload full-MSL LSP/editor report
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: lsp-msl-benchmark-report
+          path: target/lsp-msl-benchmark
+          if-no-files-found: warn
+          retention-days: 7
+
+  editor-wasm-browser-smoke:
+    # The WASM browser part of the full-MSL LSP/editor gate, run against the
+    # release full-web package the npm job builds instead of a second build.
+    # On a manual run (the v0.10.3 recovery source) the editor job runs the
+    # whole gate, and this job only says so, so the recovery deploy still
+    # finds it green. It runs when the npm job it needs succeeds.
+    if: github.event.action != 'closed'
+    name: Full-MSL WASM Browser Editor Gate
+    needs: [wasm-npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Install Rust nightly
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Select headless browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null 2>&1; then
+            browser=google-chrome
+          elif command -v chromium >/dev/null 2>&1; then
+            browser=chromium
+          elif command -v chromium-browser >/dev/null 2>&1; then
+            browser=chromium-browser
+          else
+            echo "::error::Missing Chrome/Chromium for headless WASM smoke."
+            exit 1
+          fi
+          # xtask auto-detects the headless browser; this step only fails fast
+          # when none is installed.
+          "$browser" --version
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
+      - name: Rust cache (editor wasm browser)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: editor-wasm-browser
+          cache-targets: false
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache MSL
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: target/msl/ModelicaStandardLibrary-4.1.0
+          key: msl-v4.1.0-release-zip-layout-v3
+
+      - name: Ensure MSL
+        if: github.event_name != 'workflow_dispatch'
+        shell: bash
+        run: .github/scripts/ensure-msl-release-zip.sh
+
+      - uses: actions/download-artifact@v8
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          name: wasm-npm-full-web
+
+      - name: Unpack the full-web npm package
+        if: github.event_name != 'workflow_dispatch'
+        run: tar -xzf wasm-npm-full-web.tgz && rm wasm-npm-full-web.tgz
+
+      - name: Run the WASM browser part of the full-MSL LSP/editor gate
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "The editor job runs the whole v0.10.3 full-MSL LSP/editor gate."
+          else
+            cargo xtask verify lsp-msl-completion-timings --require-runtimes --part wasm-browser --skip-wasm-build
+          fi
+
+      - name: Upload full-MSL WASM browser report
+        if: always() && github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: lsp-msl-wasm-browser-report
           path: target/lsp-msl-benchmark
           if-no-files-found: warn
           retention-days: 7
@@ -4265,7 +4360,7 @@ jobs:
     # sites only when every test, gate, and build job has passed, so we never
     # publish to one site off a partially red run. A publish step failing is the
     # only thing that can leave a partial deploy.
-    needs: [detect-release-tag, musl-setup-smoke, fmt, lint, test, coverage-gate, kani, nix-checks, msl-merge, modelicatest-gate, modelica-models-gate, editor-msl-smoke, template-runtime-tests, docs, vscode, deploy-pages, playground, build-wasm, build-rust-binaries, build-python-wheels, build-python-sdist]
+    needs: [detect-release-tag, musl-setup-smoke, fmt, lint, test, coverage-gate, kani, nix-checks, msl-merge, modelicatest-gate, modelica-models-gate, editor-msl-smoke, editor-wasm-browser-smoke, template-runtime-tests, docs, vscode, deploy-pages, playground, build-wasm, build-rust-binaries, build-python-wheels, build-python-sdist]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

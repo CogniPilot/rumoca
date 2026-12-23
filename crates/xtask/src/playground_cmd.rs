@@ -91,6 +91,19 @@ fn wasm_tests_command(root: &Path) -> Command {
     wasm_tests
 }
 
+/// The release full-web bundle the playground serves when no build runs.
+pub(crate) fn ensure_built_playground_bundle(root: &Path, pkg_subdir: &str) -> Result<()> {
+    let bundle = crate::wasm_package_dist_dir(root)
+        .join(pkg_subdir)
+        .join("rumoca_bind_wasm.js");
+    anyhow::ensure!(
+        bundle.is_file(),
+        "serving the playground without a build requires a built package; missing {}",
+        bundle.display()
+    );
+    Ok(())
+}
+
 pub(crate) fn run_playground_smoke_check(root: &Path) -> Result<()> {
     stage_playground_vendor_assets(root)?;
     check_playground_js_syntax(root)?;
@@ -367,6 +380,26 @@ mod tests {
         let path = root.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "").unwrap();
+    }
+
+    /// Serving without a build refuses a missing bundle, naming it, and
+    /// accepts a built one.
+    #[test]
+    fn serving_without_a_build_requires_the_built_bundle() {
+        let root = tempfile::tempdir().unwrap();
+        let error = ensure_built_playground_bundle(root.path(), "release-full-web")
+            .expect_err("a missing bundle is refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("release-full-web") && message.contains("rumoca_bind_wasm.js"),
+            "{message}"
+        );
+        write(
+            root.path(),
+            "packages/rumoca/dist/release-full-web/rumoca_bind_wasm.js",
+        );
+        ensure_built_playground_bundle(root.path(), "release-full-web")
+            .expect("a built bundle is served");
     }
 
     /// Only `*.test.mjs` files are collected, from both directories, sorted.

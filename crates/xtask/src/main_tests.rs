@@ -243,7 +243,35 @@ fn cli_parses_verify_lsp_msl_completion_timings_job() {
     .expect("parse verify lsp-msl-completion-timings");
     match cli.command {
         Commands::Verify(args) => match args.command {
-            VerifyCommand::LspMslCompletionTimings(args) => assert!(args.install_prereqs),
+            VerifyCommand::LspMslCompletionTimings(args) => {
+                assert!(args.runtime.install_prereqs);
+                assert_eq!(args.part, None);
+                assert!(!args.skip_wasm_build);
+            }
+            other => panic!("expected lsp-msl-completion-timings args, got {other:?}"),
+        },
+        other => panic!("expected verify command, got {other:?}"),
+    }
+    let cli = Cli::try_parse_from([
+        "xtask",
+        "verify",
+        "lsp-msl-completion-timings",
+        "--require-runtimes",
+        "--part",
+        "wasm-browser",
+        "--skip-wasm-build",
+    ])
+    .expect("parse verify lsp-msl-completion-timings part");
+    match cli.command {
+        Commands::Verify(args) => match args.command {
+            VerifyCommand::LspMslCompletionTimings(args) => {
+                assert!(args.runtime.require_runtimes);
+                assert_eq!(
+                    args.part,
+                    Some(crate::lsp_benchmark_cmd::LspMslGatePart::WasmBrowser)
+                );
+                assert!(args.skip_wasm_build);
+            }
             other => panic!("expected lsp-msl-completion-timings args, got {other:?}"),
         },
         other => panic!("expected verify command, got {other:?}"),
