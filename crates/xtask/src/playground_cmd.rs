@@ -51,10 +51,10 @@ pub(crate) fn run_test_gate(root: &Path, args: PlaygroundTestArgs) -> Result<()>
     run_status(runtime)?;
     crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
     if runs(PlaygroundTestPart::GuideTests) {
-        run_guide_tests(root)?;
+        run_status(guide_tests_command(root))?;
     }
     if runs(PlaygroundTestPart::WasmTests) {
-        run_wasm_tests(root)?;
+        run_status(wasm_tests_command(root))?;
     }
     if runs(PlaygroundTestPart::Smoke) {
         run_playground_smoke_check(root)?;
@@ -62,7 +62,8 @@ pub(crate) fn run_test_gate(root: &Path, args: PlaygroundTestArgs) -> Result<()>
     Ok(())
 }
 
-fn run_guide_tests(root: &Path) -> Result<()> {
+/// The guide tests of `rumoca-bind-wasm` with its default features.
+fn guide_tests_command(root: &Path) -> Command {
     let mut guide_tests = Command::new("cargo");
     guide_tests
         .args([
@@ -74,10 +75,11 @@ fn run_guide_tests(root: &Path) -> Result<()> {
             "user_guide_",
         ])
         .current_dir(root);
-    run_status(guide_tests)
+    guide_tests
 }
 
-fn run_wasm_tests(root: &Path) -> Result<()> {
+/// Every `rumoca-bind-wasm` test with all its features.
+fn wasm_tests_command(root: &Path) -> Command {
     let mut wasm_tests = Command::new("cargo");
     wasm_tests
         .arg("test")
@@ -86,7 +88,7 @@ fn run_wasm_tests(root: &Path) -> Result<()> {
         .arg("--all-features")
         .arg("--verbose")
         .current_dir(root);
-    run_status(wasm_tests)
+    wasm_tests
 }
 
 pub(crate) fn run_playground_smoke_check(root: &Path) -> Result<()> {
@@ -299,6 +301,67 @@ fn ensure_any_file_contains(root: &Path, files: &[&str], needle: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn argv(command: &Command) -> Vec<String> {
+        std::iter::once(command.get_program())
+            .chain(command.get_args())
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_test_parts_build_rumoca_bind_wasm_with_their_own_features() {
+        let root = Path::new("/workspace");
+        let guide = guide_tests_command(root);
+        assert_eq!(
+            argv(&guide),
+            [
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "rumoca-bind-wasm",
+                "--lib",
+                "user_guide_"
+            ]
+        );
+        assert_eq!(guide.get_current_dir(), Some(root));
+        let wasm = wasm_tests_command(root);
+        assert_eq!(
+            argv(&wasm),
+            [
+                "cargo",
+                "test",
+                "-p",
+                "rumoca-bind-wasm",
+                "--all-features",
+                "--verbose"
+            ]
+        );
+        assert_eq!(wasm.get_current_dir(), Some(root));
+    }
+
+    /// Every part runs the Node runtime check first, so a checkout without it
+    /// stops the gate there, before any library fetch or build.
+    #[test]
+    fn every_part_stops_at_a_failed_runtime_check() {
+        let root = tempfile::tempdir().unwrap();
+        let parts = [
+            None,
+            Some(PlaygroundTestPart::GuideTests),
+            Some(PlaygroundTestPart::WasmTests),
+            Some(PlaygroundTestPart::Smoke),
+        ];
+        for part in parts {
+            let error = run_test_gate(root.path(), PlaygroundTestArgs { part })
+                .expect_err("the runtime check script is missing");
+            assert!(
+                format!("{error:#}").contains("require_wasm_runtime.mjs"),
+                "{part:?}: {error:#}"
+            );
+            assert!(!root.path().join("target").exists(), "{part:?}");
+        }
+    }
 
     fn write(root: &Path, rel: &str) {
         let path = root.join(rel);
