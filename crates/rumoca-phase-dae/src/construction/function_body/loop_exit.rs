@@ -23,6 +23,14 @@
 //! not: a test an outer selection guards may fault where that selection is
 //! false. The selection itself stays in the body, so the continuation only
 //! ends the fold early.
+//!
+//! A conjunct counts as common to sibling branches or statements only when it
+//! is the same expression node, since `Expression` equality includes the
+//! span. Separate source text in two siblings never matches, so a common
+//! conjunct comes from one generated capture both siblings read (in practice
+//! a break or convergence state set before them). Comparing conjuncts
+//! structurally instead would let a test one sibling guards be evaluated where
+//! the other sibling's guard is false, breaking this fault order.
 
 use super::*;
 use rumoca_core::{BuiltinFunction, Expression, Literal, OpBinary, OpUnary, Statement};
