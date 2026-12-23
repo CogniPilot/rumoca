@@ -1,4 +1,6 @@
 mod assertion_carrier;
+#[cfg(target_os = "linux")]
+mod branch_output;
 mod constant_tables;
 #[cfg(target_os = "linux")]
 mod fold_edit;
@@ -16,7 +18,6 @@ mod private_unread_results;
 mod reductions;
 #[cfg(target_os = "linux")]
 mod shared_selections;
-#[cfg(target_os = "linux")]
 mod staged_call_output;
 
 use std::num::NonZeroU64;

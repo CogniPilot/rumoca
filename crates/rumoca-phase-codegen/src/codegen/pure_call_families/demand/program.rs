@@ -869,7 +869,54 @@ impl<'table> Entry<'_, 'table> {
             demand,
             prune_regions,
             entered(1 + 2 * else_ifs.len())?,
-        )
+        )?;
+        self.attach_branch_outputs((if_true, else_ifs, otherwise), view, demand)
+    }
+
+    /// Let each arm build its forwarded result in the conditional's fresh
+    /// destination. Only a destination the demand reads is a cell the caller
+    /// passes; an identity result's destination is an input's cells instead.
+    fn attach_branch_outputs(
+        &self,
+        (if_true, else_ifs, otherwise): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
+        view: &mut Json,
+        demand: &Outputs,
+    ) -> Result<(), CodegenError> {
+        let Some(plans) = self.private_outputs else {
+            return Ok(());
+        };
+        if self.directional
+            || self.transitions != 0
+            || view
+                .get("identity_outputs")
+                .and_then(Json::as_array)
+                .is_some_and(|outputs| !outputs.is_empty())
+        {
+            return Ok(());
+        }
+        let forward = |arm: &solve::TypedProgram, body: &mut Json| {
+            let Some(plan) = plans.branch_output(arm) else {
+                return Ok(());
+            };
+            if !demand.wants(plan.caller_output()) || body["identity_aliases"].is_object() {
+                return Ok(());
+            }
+            body["private_staged_call_output"] = serde_json::to_value(plan)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+            Ok::<_, CodegenError>(())
+        };
+        forward(if_true.body(), &mut view["if_true"]["body"])?;
+        for (index, arm) in else_ifs.iter().enumerate() {
+            forward(
+                arm.body().body(),
+                &mut view["else_ifs"][index]["body"]["body"],
+            )?;
+        }
+        forward(otherwise.body(), &mut view["otherwise"]["body"])
     }
 
     fn call(

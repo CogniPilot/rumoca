@@ -52,6 +52,12 @@ pub struct StagedCallOutput {
 }
 
 impl StagedCallOutput {
+    /// The caller output the forwarded result is built in.
+    #[must_use]
+    pub const fn caller_output(&self) -> usize {
+        self.caller_output
+    }
+
     /// At an ordinary call boundary, inputs and outputs can alias, so only
     /// the first output may be forwarded and later stores need private data.
     fn prepare(body: &TypedProgram) -> Option<Self> {

@@ -47,6 +47,7 @@ pub enum LocalCallResult {
 pub struct PrivateStagedOutputs<'a> {
     updates: BTreeMap<usize, BoundUpdates>,
     transitions: BTreeMap<usize, BTreeMap<usize, StagedCallOutput>>,
+    branches: BTreeMap<usize, StagedCallOutput>,
     in_place: BTreeMap<usize, BTreeMap<usize, InPlaceCarry>>,
     early_outputs: BTreeMap<usize, BTreeMap<usize, EarlyFoldOutputs>>,
     local_call_results: BTreeMap<usize, BTreeMap<usize, LocalCallResult>>,
@@ -83,6 +84,12 @@ impl<'a> PrivateStagedOutputs<'a> {
         self.transitions
             .get(&std::ptr::from_ref(parent).addr())?
             .get(&operation)
+    }
+
+    /// The result a conditional arm builds directly in the conditional's
+    /// destination, when that destination is a fresh private cell.
+    pub fn branch_output(&self, branch: &TypedProgram) -> Option<&StagedCallOutput> {
+        self.branches.get(&std::ptr::from_ref(branch).addr())
     }
 
     pub fn early_outputs(
@@ -194,6 +201,11 @@ impl SolveVisitor for Collector<'_, '_> {
                 self.0.in_place.insert(key, in_place);
             }
             self.0.transitions.insert(key, folds);
+        }
+        for issued in program.operations() {
+            self.0
+                .branches
+                .extend(branch_outputs(program, issued.operation()));
         }
         Ok(())
     }
@@ -402,14 +414,82 @@ fn private_transition(parent: &TypedProgram, ordinal: usize) -> Option<(usize, u
     ) {
         return None;
     }
+    let (output, child) =
+        largest_forwarded_output(body, operation, results, destinations.len(), |source| {
+            body.register_types()[source.index()]
+                .dimensions()
+                .is_empty()
+        })?;
+    Some((operation, output, child))
+}
+
+/// The plans of a conditional's arms, keyed by each arm body's address.
+fn branch_outputs(program: &TypedProgram, operation: &Op) -> Vec<(usize, StagedCallOutput)> {
+    let Op::Conditional {
+        destinations,
+        if_true,
+        else_ifs,
+        otherwise,
+        ..
+    } = operation
+    else {
+        return Vec::new();
+    };
+    if !fresh_destinations(program, destinations) {
+        return Vec::new();
+    }
+    std::iter::once(&**if_true)
+        .chain(else_ifs.iter().map(|arm| arm.body()))
+        .chain(std::iter::once(&**otherwise))
+        .filter_map(|arm| {
+            let plan = private_branch(arm.body(), destinations.len())?;
+            Some((std::ptr::from_ref(arm.body()).addr(), plan))
+        })
+        .collect()
+}
+
+/// A conditional arm builds its largest final call result in the
+/// conditional's destination. The destination is a fresh cell of the parent,
+/// disjoint from every capture, so no arm input observes it early, and the
+/// arm's other results are its own frame arrays, so any of them may be stored
+/// after. A nested conditional is not forwarded: that would print its arms
+/// with staged outputs in place of the bound outputs they have now.
+fn private_branch(body: &TypedProgram, outputs: usize) -> Option<StagedCallOutput> {
+    if !body.assigned_state_types().is_empty() || body.runtime_tensor_count() != 0 {
+        return None;
+    }
+    let (operation, results) = last_producer(body)?;
+    if !matches!(body.operations()[operation].operation(), Op::Call { .. }) {
+        return None;
+    }
+    let (caller_output, child_output) =
+        largest_forwarded_output(body, operation, results, outputs, |_| true)?;
+    Some(StagedCallOutput {
+        operation,
+        caller_output,
+        child_output,
+    })
+}
+
+/// The largest output whose final value is a result of `operation`, read
+/// only by its store, after which the body only stores completed values. A
+/// value stored after the forwarded one must be a frame array the `tail`
+/// admits.
+fn largest_forwarded_output(
+    body: &TypedProgram,
+    operation: usize,
+    results: &[Reg],
+    outputs: usize,
+    tail: impl Fn(Reg) -> bool + Copy,
+) -> Option<(usize, usize)> {
     let mut selected = None;
-    for output in 0..destinations.len() {
+    for output in 0..outputs {
         let Some((store, source)) = final_output(body, output) else {
             continue;
         };
         if store <= operation
             || body.register_sole_read(source) != Some(store)
-            || !private_tail(body, operation, source)
+            || !private_tail(body, operation, source, tail)
         {
             continue;
         }
@@ -421,7 +501,18 @@ fn private_transition(parent: &TypedProgram, ordinal: usize) -> Option<(usize, u
             selected = Some((extent, output, child_output));
         }
     }
-    selected.map(|(_, output, child)| (operation, output, child))
+    selected.map(|(_, output, child)| (output, child))
+}
+
+/// Every destination is a frame array of its own cells. The frame gives a
+/// region operation's captures and destinations disjoint storage, as both
+/// stay live for its whole span.
+fn fresh_destinations(body: &TypedProgram, destinations: &[Reg]) -> bool {
+    let homes = body.storage_plan().aliases().registers();
+    private_carries(body, destinations)
+        && destinations
+            .iter()
+            .all(|register| homes[register.index()] == Home::Own)
 }
 
 fn private_carries(body: &TypedProgram, destinations: &[Reg]) -> bool {
@@ -436,7 +527,12 @@ fn private_carries(body: &TypedProgram, destinations: &[Reg]) -> bool {
     })
 }
 
-fn private_tail(body: &TypedProgram, last: usize, forwarded: Reg) -> bool {
+fn private_tail(
+    body: &TypedProgram,
+    last: usize,
+    forwarded: Reg,
+    admits: impl Fn(Reg) -> bool,
+) -> bool {
     let placement = body.storage_plan().registers();
     body.operations()
         .iter()
@@ -447,9 +543,7 @@ fn private_tail(body: &TypedProgram, last: usize, forwarded: Reg) -> bool {
                     body.slots()[slot.index()].storage(),
                     Storage::Output | Storage::MethodLocal
                 ) && (source == forwarded
-                    || body.register_types()[source.index()]
-                        .dimensions()
-                        .is_empty()
+                    || admits(source)
                         && matches!(
                             placement[source.index()],
                             SolveRegisterPlacement::Frame { .. }
