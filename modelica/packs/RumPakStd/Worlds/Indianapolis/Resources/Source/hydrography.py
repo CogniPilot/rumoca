@@ -2,6 +2,8 @@
 
 import json
 
+import numpy as np
+
 from shapely import STRtree
 from shapely.affinity import translate
 from shapely.geometry import shape
@@ -14,8 +16,12 @@ class Water:
         self.north, self.datum, self.grade = row["level"]
         self.north -= origin[1]
         self.datum -= origin[2]
+        self.stations = np.asarray(row.get("stations", ()), dtype=float).reshape(-1, 2)
+        self.stations -= origin[1:]
 
     def elevation(self, _east, north):
+        if len(self.stations):
+            return float(np.interp(north, self.stations[:, 0], self.stations[:, 1]))
         return self.datum + self.grade * (north - self.north)
 
 

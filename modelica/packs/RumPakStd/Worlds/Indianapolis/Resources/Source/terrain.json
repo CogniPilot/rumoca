@@ -1,1 +1,19 @@
-{"href": "https://elevation.nationalmap.gov/arcgis/rest/directories/elevation_output/3DEPElevation_ImageServer/_ags_620ffede_ecf4_4b9b_bdfa_1d47e179aec6.tif", "width": 257, "height": 257, "extent": {"xmin": 570972.8081467038, "ymin": 4400005.812790179, "xmax": 574556.1027229063, "ymax": 4403589.107366381, "spatialReference": {"wkid": 26916, "latestWkid": 26916}}, "scale": 0}
+{
+  "west": 566071.9208177731,
+  "south": 4398674.277256998,
+  "spacing": 55.771121808599524,
+  "tileOrigin": [
+    -11,
+    -3
+  ],
+  "extent": {
+    "xmin": 566044.0352568688,
+    "ymin": 4398646.391696093,
+    "xmax": 576807.8617659286,
+    "ymax": 4406287.035383871,
+    "spatialReference": {
+      "wkid": 26916,
+      "latestWkid": 26916
+    }
+  }
+}

@@ -120,65 +120,6 @@ function stormRain(T,scene,water,mobile){
  const rain=new T.LineSegments(geometry,material);rain.frustumCulled=false;rain.visible=false;rain.renderOrder=2;
  scene.add(rain);return rain;
 }
-// Shared sky radiance for the dome and the water reflection. World Z is up.
-const skyNoiseGLSL=`float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.54);}
-float noise2(vec2 p){vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
-float cloud(vec2 p){return noise2(p)*.53+noise2(p*2.1)*.27+noise2(p*4.3)*.13+noise2(p*8.9)*.07;}
-`;
-const skyGLSL=cloudsGLSL=>`
-uniform vec3 sunDir;
-uniform vec3 moonDir;
-uniform float tm;
-uniform float storm;
-uniform vec2 cloudTravel,lightning;
-${skyNoiseGLSL}
-${cloudsGLSL}
-vec4 skyRadiance(vec3 d){
- float day=smoothstep(-.12,.18,sunDir.z), dusk=1.-smoothstep(.03,.48,abs(sunDir.z));
- float h=1.-exp(-3.6*pow(max(d.z,0.),.83));
- vec3 horizon=mix(vec3(.022,.041,.077),mix(vec3(.56,.72,.86),vec3(1.,.46,.21),dusk),day);
- vec3 zenith=mix(vec3(.002,.006,.025),vec3(.038,.181,.438),day);
- vec3 c=mix(horizon,zenith,h);
- float sd=max(dot(d,sunDir),0.),md=max(dot(d,moonDir),0.);
- c+=day*vec3(1.,.82,.62)*(.36*pow(sd,18.)+.86*pow(sd,160.)+2.5*pow(sd,1400.));
- c+=vec3(.72,.81,1.)*smoothstep(.99989,.99996,md)*smoothstep(0.,.025,moonDir.z)
-    *(0.65+0.35*noise2(d.xy*430.));
- c+=vec3(.6,.76,.96)*step(.9986,hash(floor(d.xy/(.7+abs(d.z))*650.)))*(1.-day)*smoothstep(.05,.3,d.z);
- vec2 field=d.xy/max(.045,d.z)*1.45+-cloudTravel*.001;
- float clouds=smoothstep(.51-.14*storm,.72-.18*storm,cloud(field))*smoothstep(.025,.22,d.z);
- vec3 vapor=mix(vec3(.028,.04,.065),mix(vec3(.87,.91,.92),vec3(1.,.71,.48),dusk),day);
- vec3 fair=mix(c,vapor,clouds*.81);
- if(storm<.001)return oceanDetail<.5?vec4(fair,1.-clouds*.81):fairWeather(d,c,vapor,day);
- // Trace a curved layer. Finite grazing paths leave a misty horizon.
- vec3 view=normalize(vec3(d.xy,max(0.,d.z)));
- float earth=160.,mu=view.z*earth;
- float entry=-mu+sqrt(mu*mu+2.*earth*.68+.68*.68);
- float exitRay=-mu+sqrt(mu*mu+2.*earth*1.52+1.52*1.52);
- float stepLen=(exitRay-entry)/12.,through=1.;
- vec3 scatter=vec3(0.);
- for(int i=0;i<12;i++){
-   vec3 q=view*(entry+(float(i)+.5)*stepLen);
-   float altitude=(length(q+vec3(0.,0.,earth))-earth-.68)/.84;
-   vec3 coord=q*vec3(.65,.65,1.7)+-vec3(cloudTravel*.001,0.);
-   float density=stormDensity(coord,altitude);
-   float shade=exp(-2.6*density-1.4*stormDensity(coord+sunDir*.32,altitude+.18));
-   vec3 light=mix(vec3(.036,.051,.071),vec3(.39,.43,.45)+dusk*vec3(.34,.14,.025),shade);
-   float absorbed=1.-exp(-density*stepLen*6.);
-   scatter+=through*absorbed*light;through*=1.-absorbed;
- }
- vec3 base=scatter+through*mix(horizon,zenith,.7*h);
- float haze=exp(-max(d.z,0.)*15.);
- base=mix(base,vec3(.22,.28,.30),haze*.79);
- float shelf=1.-through;
- float blink=lightning.y,az=atan(d.y,d.x),strike=lightning.x;
- float epoch=floor(tm/14.);
- float line=strike+.034*sin(d.z*63.+epoch)+.009*sin(d.z*174.);
- float bolt=exp(-abs(atan(sin(az-line),cos(az-line)))*500.)*smoothstep(.004,.025,d.z)*(1.-smoothstep(.18,.24,d.z));
- float arc=atan(sin(az-strike),cos(az-strike));
- base+=blink*(vec3(.72,.76,.95)*exp(-5.*arc*arc-8.*pow(d.z-.22,2.))*shelf+vec3(2.8,2.7,2.5)*bolt);
- return vec4(mix(fair,base*(.45+.55*day),storm),(1.-clouds*.81)*(1.-storm));
-}
-`;
 // Rasterize the disturbed stern water in current-relative coordinates.
 function sternFoamField(uniforms){
  const size=256,bytes=new Uint8Array(size*size*4);
@@ -569,47 +510,9 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  U.nearHousing={value:0};
  U.islandBedMap={value:islandBed.texture};U.islandBedBounds={value:islandBed.bounds};
  const swimmerWater=makeSwimmerWater(THREE,U);
- U.vaporField={value:oceanSurface.cloudField(THREE)};
- const skyTarget=new THREE.WebGLRenderTarget(512,192,{type:THREE.HalfFloatType});
- skyTarget.texture.wrapS=THREE.RepeatWrapping;
- skyTarget.texture.generateMipmaps=true;
- skyTarget.texture.minFilter=THREE.LinearMipmapLinearFilter;
- U.skyMap={value:skyTarget.texture};U.oceanDetail={value:0};
- const lookup=`uniform sampler2D skyMap;uniform vec3 sunDir,moonDir;uniform float tm,storm;
- vec2 skyUV(vec3 d){
-   return vec2(atan(d.y,d.x)/6.2831853+.5,(asin(clamp(d.z,-1.,1.))+.09)/1.66079633);
- }
- vec4 sampleSky(vec3 d){return textureLod(skyMap,skyUV(d),0.);}
- vec3 skyColor(vec3 d){
-   vec4 sky=sampleSky(d);
-   float separation=length(d-sunDir);
-   float edge=max(.00005,.5*fwidth(separation));
-   float disc=1.-smoothstep(.00465-edge,.00465+edge,separation);
-   return sky.rgb+vec3(5.,3.6,2.1)*disc*sky.a*step(0.,d.z);
- }`;
- const skyPass=new THREE.Scene(),skyEye=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
- skyPass.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:U,depthTest:false,depthWrite:false,
- vertexShader:'varying vec2 p;void main(){p=uv;gl_Position=vec4(position.xy,0.,1.);}',
- fragmentShader:skyGLSL(oceanSurface.clouds).replace('vec4 skyRadiance',`
- float cloudNoise(vec3 p){
-   float layer=floor(p.z),z=fract(p.z);
-   vec2 offset=vec2(31.19,17.71);
-   return mix(noise2(p.xy+layer*offset),noise2(p.xy+(layer+1.)*offset),z*z*(3.-2.*z));
- }
- float stormDensity(vec3 q,float h){
-   float v=.54*cloudNoise(q)+.27*cloudNoise(q*2.09+9.)+.13*cloudNoise(q*4.27-13.)+.06*cloudNoise(q*8.5+21.);
-   return smoothstep(.28,.70,v)*smoothstep(0.,.26,h)*(1.-smoothstep(.78,1.,h));
- }
- vec4 skyRadiance`)+'varying vec2 p;void main(){float a=(p.x-.5)*6.2831853,h=p.y*1.66079633-.09;gl_FragColor=skyRadiance(vec3(cos(a)*cos(h),sin(a)*cos(h),sin(h)));}'})));
- let lastSky=-Infinity,skyKey='';
- function updateSky(renderer,time,key){
-   if(key===skyKey && time-lastSky<(U.storm.value>.3?.075:.35))return;
-   lastSky=time;skyKey=key;renderer.setRenderTarget(skyTarget);renderer.render(skyPass,skyEye);renderer.setRenderTarget(null);
- }
- const dome=new THREE.Mesh(new THREE.SphereGeometry(280,40,24),new THREE.ShaderMaterial({uniforms:U,side:THREE.BackSide,depthTest:false,depthWrite:false,
- vertexShader:'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
- fragmentShader:lookup+'varying vec3 dir;void main(){gl_FragColor=vec4(skyColor(normalize(dir)),1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'}));
- dome.renderOrder=-1;scene.add(dome);
+ const sky=oceanSurface.createOceanSky(THREE,scene,U,oceanSurface);
+ const {dome,updateSky}=sky;
+ const {skyLookupGLSL:lookup,skyNoiseGLSL}=oceanSurface;
  const spectrumBytes=new Uint8Array(64*64*4),spectrumTexture=new THREE.DataTexture(spectrumBytes,64,64);
  spectrumTexture.wrapS=spectrumTexture.wrapT=THREE.RepeatWrapping;
  spectrumTexture.minFilter=spectrumTexture.magFilter=THREE.LinearFilter;
@@ -904,37 +807,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  uniform vec2 transmissionSize;uniform float airCapture;
  uniform sampler2D islandBedMap;uniform vec4 islandBedBounds;
 
- const float waterIOR=1.333;
+ ${oceanSurface.waterOpticsGLSL}
  const vec3 waterExtinction=vec3(.22,.085,.055);
- float dielectricFresnel(float cosine,float eta){
-   float transmitted=1.-(1.-cosine*cosine)/(eta*eta);
-   if(transmitted<=0.)return 1.;
-   float t=sqrt(transmitted);
-   float s=(cosine-eta*t)/(cosine+eta*t);
-   float p=(eta*cosine-t)/(eta*cosine+t);
-   return .5*(s*s+p*p);
- }
- // GGX distribution with height-correlated Smith visibility. The
- // unresolved slopes contribute to the lobe instead of flickering.
- float sunReflection(vec3 n,vec3 eye,float slopeVariance){
-   float nl=dot(n,sunDir),nv=dot(n,eye);
-   if(sunDir.z<=0.)return 0.;
-   // A grazing pixel spans both visible and masked facets. Use a smooth
-   // projected area and its visible fraction at both ends of the light ray.
-   vec2 cosine=vec2(nl,nv);
-   vec2 width=sqrt(cosine*cosine+.5*slopeVariance);
-   vec2 visible=.5+.5*cosine/width;
-   nl=.5*(nl+width.x);
-   nv=.5*(nv+width.y);
-   vec3 h=normalize(sunDir+eye);
-   float nh=max(0.,dot(n,h)),vh=clamp(dot(eye,h),0.,1.);
-   float f=dielectricFresnel(vh,waterIOR);
-   float q=1.+(slopeVariance-1.)*nh*nh;
-   float d=slopeVariance/(3.14159265*q*q);
-   float v=.5/(nl*sqrt(slopeVariance+(1.-slopeVariance)*nv*nv)
-                   +nv*sqrt(slopeVariance+(1.-slopeVariance)*nl*nl));
-   return f*d*v*nl*visible.x*visible.y;
- }
  float viewDepth(float z){return cameraRange.x*cameraRange.y/(cameraRange.y-z*(cameraRange.y-cameraRange.x));}
  float reflectionCoverage(vec2 uv,vec3 surface,vec3 ray,float onMiss){
    float depth=texture2D(reflectionDepth,uv).r;
@@ -1904,7 +1778,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    water.material.defines.OCEAN_DETAIL=profile.detail;
    U.oceanDetail.value=profile.detail;
    water.material.needsUpdate=true;
-   skyTarget.setSize(Math.round(768*profile.sky),Math.round(192*profile.sky));lastSky=-Infinity;
+   sky.resize(Math.round(768*profile.sky),Math.round(192*profile.sky));
    if(profile.skipCaptures){reflectRT.dispose();throughRT.dispose();return;}
    if(!allowRefraction)throughRT.dispose();
    captureScale=profile.capture;
@@ -1922,9 +1796,9 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    throughRT.setSize(baseThroughWidth,baseThroughHeight);U.transmissionSize.value.set(baseThroughWidth,baseThroughHeight);
  }
  function dispose(){
-   for(const target of [...airTargets,reflectRT,throughRT,skyTarget])target.dispose();
-   for(const mesh of [water,dome,skyPass.children[0]]){mesh.geometry.dispose();mesh.material.dispose();}
-   U.vaporField.value.dispose();spray?.dispose();whitecaps.dispose();U.foamTexture.value.dispose();swimmerFoam.dispose();sternField.dispose();
+   for(const target of [...airTargets,reflectRT,throughRT])target.dispose();
+   water.geometry.dispose();water.material.dispose();sky.dispose();
+   spray?.dispose();whitecaps.dispose();U.foamTexture.value.dispose();swimmerFoam.dispose();sternField.dispose();
  }
  return {U,dome,water,readIncidentWaveFrame,updateWhalers,lightField,shortWaves,foamPatchGLSL,breakerShader:oceanSurface.sunShadow+field+shortWaves,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
 }

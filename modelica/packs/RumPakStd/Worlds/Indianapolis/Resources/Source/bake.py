@@ -1,20 +1,21 @@
 """Bake the georeferenced Indianapolis terrain, road surfaces and building tiles."""
 
+import argparse
 import gzip
 import json
 import math
 from pathlib import Path
-import sys
 
 import numpy as np
 from PIL import Image
 from shapely import STRtree, constrained_delaunay_triangles, make_valid, union_all
 from shapely.geometry import LineString, Point, Polygon, box
 
+from buildings import HOUSE_STYLES, WINDOW, load_city_window, place_house, place_windows, residential_prototypes, variation
 from gltf import Scene, write
 from hydrography import draw_bank, load_water
 from road_deck import RoadDecks
-from materials import FACADE, GROUND_SCAN, STREET_LEVEL, material_library
+from materials import FACADE, STREET_LEVEL, SURFACE_SPANS, material_library
 from vegetation import model_tree
 
 ORIGIN = (572265, 4402241, 215)
@@ -35,19 +36,21 @@ class Terrain:
     def __init__(self, source):
         meta = json.loads(source.joinpath("terrain.json").read_text())
         image = np.asarray(Image.open(source / "terrain.tif"))
-        if image.shape != (257,257) or not np.isfinite(image).all() or np.min(image) < 100:
-            raise ValueError("Expected the downtown 257 × 257 3DEP elevation raster")
-        self.heights = np.round(np.flipud(image[::4,::4]) - ORIGIN[2], 3)
-        extent = meta["extent"]
-        pixel = (extent["xmax"] - extent["xmin"]) / image.shape[0]
-        self.west = extent["xmin"] + pixel/2 - ORIGIN[0]
-        self.south = extent["ymin"] + pixel/2 - ORIGIN[1]
-        self.step = pixel * 4
-        self.size = len(self.heights)
-        self.extent = box(self.west,self.south,self.west+64*self.step,self.south+64*self.step)
-
-        xs = [self.west + i * self.step for i in range(self.size)]
-        ys = [self.south + i * self.step for i in range(self.size)]
+        if not np.isfinite(image).all() or np.min(image) < 100:
+            raise ValueError("Invalid 3DEP elevation raster")
+        self.heights = np.round(np.flipud(image) - ORIGIN[2], 3)
+        self.west = meta["west"] - ORIGIN[0]
+        self.south = meta["south"] - ORIGIN[1]
+        self.step = meta["spacing"]
+        self.col_start, self.row_start = meta["tileOrigin"]
+        self.rows, self.columns = self.heights.shape
+        if any((count - 1) % CELLS_PER_TILE for count in self.heights.shape):
+            raise ValueError("The terrain must contain an integral number of tiles")
+        self.col_stop = self.col_start + (self.columns - 1) // CELLS_PER_TILE
+        self.row_stop = self.row_start + (self.rows - 1) // CELLS_PER_TILE
+        xs = [self.west + i * self.step for i in range(self.columns)]
+        ys = [self.south + i * self.step for i in range(self.rows)]
+        self.extent = box(xs[0], ys[0], xs[-1], ys[-1])
         triangles = []
         for south, north in zip(ys, ys[1:]):
             for west, east in zip(xs, xs[1:]):
@@ -58,9 +61,9 @@ class Terrain:
         self.triangle_index = STRtree(triangles)
 
     def height(self, x, y):
-        u = min(self.size-1,max(0,(x-self.west)/self.step))
-        v = min(self.size-1,max(0,(y-self.south)/self.step))
-        i, j = min(int(u),self.size-2), min(int(v),self.size-2)
+        u = min(self.columns-1,max(0,(x-self.west)/self.step))
+        v = min(self.rows-1,max(0,(y-self.south)/self.step))
+        i, j = min(int(u),self.columns-2), min(int(v),self.rows-2)
         u,v = u-i,v-j
         a,b = self.heights[j,i:i+2]
         c,d = self.heights[j+1,i:i+2]
@@ -70,21 +73,23 @@ class Terrain:
         table = ";\n    ".join(",".join(f"{h:.3f}" for h in row) for row in self.heights)
         output.write_text(f'''within RumPakStd.Worlds.Indianapolis;
 package TerrainData "Baked USGS 3DEP elevation samples. Regenerate with Resources/Source/bake.py"
-  constant Integer count={self.size};
+  constant Integer rows={self.rows};
+  constant Integer columns={self.columns};
   constant Real west={self.west:.9f};
   constant Real south={self.south:.9f};
   constant Real spacing={self.step:.9f};
-  constant Real height[count,count]=[
+  constant Real height[rows,columns]=[
     {table}];
 end TerrainData;
 ''')
 
     def tile(self, col, row):
-        west = self.west + col * CELLS_PER_TILE * self.step
-        south = self.south + row * CELLS_PER_TILE * self.step
-        east = self.west + (col + 1) * CELLS_PER_TILE * self.step
-        north = self.south + (row + 1) * CELLS_PER_TILE * self.step
-        return box(west, south, east, north)
+        col -= self.col_start
+        row -= self.row_start
+        span = CELLS_PER_TILE * self.step
+        return box(self.west + col * span, self.south + row * span,
+                   self.west + (col + 1) * span, self.south + (row + 1) * span)
+
 
 
 def read(source, name):
@@ -137,7 +142,8 @@ def footprints(source):
             continue
         for outline in polygons(solid.simplify(.6,preserve_topology=True)):
             if outline.area>18:
-                entries.append((outline,*height_classification(outline, feature["attributes"]["OBJECTID"])))
+                identifier = feature["attributes"]["OBJECTID"]
+                entries.append((outline, *height_classification(outline, identifier), identifier))
     return entries
 
 
@@ -162,7 +168,7 @@ def draw_terrain(scene, terrain, tile, exposed, aerial):
     def uv(x, y):
         if aerial:
             return (x - west) / (east - west), (north - y) / (north - south)
-        span = GROUND_SCAN["Grass"][1]
+        span = SURFACE_SPANS["Grass"]
         return x / span, -y / span
 
     draw_surface(scene, terrain, exposed, "Bates aerial" if aerial else "Grass", 0, uv)
@@ -205,28 +211,19 @@ def collision_row(poly, ground, height):
                                 math.dist(b,c)/2,height/2,math.atan2(b[1]-a[1],b[0]-a[0]))]
 
 
-def draw_building(scene, terrain, outline, height, material, detail):
-    n=outline.centroid.coords[0]
-    ground=terrain.height(*n)
-    top=ground+height
-    for wall in polygons(outline if detail else outline.simplify(2.25,preserve_topology=True)):
-        roof_and_walls(scene,wall,ground-1.1,top,material,detail)
-    if detail and material.startswith("House"):
-        bound=outline.minimum_rotated_rectangle
-        a,b,c=list(bound.exterior.coords)[:3]
-        short,long=(np.array(b)-a,np.array(c)-b)
-        if np.linalg.norm(short)>np.linalg.norm(long):
-            short,long=long,short
-        center=np.array(bound.centroid.coords[0])
-        corners=[center+a*long*.52+b*short*.53 for a,b in [(-1,-1),(1,-1),(1,1),(-1,1)]]
-        ridge=[center+a*long*.52 for a in (-1,1)]
-        positions=[(x,top-.08,-y) for x,y in corners]
-        high=[(x,top+min(2.5,np.linalg.norm(short)*.29),-y) for x,y in ridge]
-        scene.quad("Dark roof",[positions[0],positions[1],high[1],high[0]])
-        scene.quad("Dark roof",[positions[3],positions[2],high[1],high[0]])
-        scene.triangle(material,[positions[0],positions[3],high[0]])
-        scene.triangle(material,[positions[1],positions[2],high[1]])
-    return collision_row(outline,ground,height)
+def draw_building(scene, terrain, outline, height, material, identifier, detail, appearance_seed):
+    ground = terrain.height(*outline.centroid.coords[0])
+    bounds = collision_row(outline, ground, height)
+    variant = variation(identifier, appearance_seed)
+    if material in HOUSE_STYLES:
+        material = HOUSE_STYLES[variant % len(HOUSE_STYLES)]
+        if place_house(scene, outline, bounds, ground - 1.1, height + 1.1, material, variant >> 8):
+            return bounds
+    for wall in polygons(outline if detail else outline.simplify(2.25, preserve_topology=True)):
+        roof_and_walls(scene, wall, ground - 1.1, ground + height, material, detail)
+    if detail and material in {"Loft", "Office"} and 9 < height < 24 and variant % 13 < 3:
+        place_windows(scene, outline, ground + .45, variant)
+    return bounds
 
 
 def add_landmark(scene, terrain, row):
@@ -277,14 +274,18 @@ def street_trees(scene,terrain,tile,centers,types,keys,asphalt,building_shapes):
                 used.add(cell)
 
 
-def bake(source, destination, modelica):
+def bake(source, destination, modelica, appearance_seed):
     destination.mkdir(parents=True, exist_ok=True)
     material_maps = material_library(source, destination)
-    trees = {}
+    near_assets = residential_prototypes(True)
+    far_assets = residential_prototypes(False)
+    city = Path(__file__).resolve().parents[3] / "City" / "Resources/Visualization/City.glb"
+    near_assets[WINDOW], kit_materials = load_city_window(city, destination)
+    material_maps.update(kit_materials)
     for name, seed in (("Linden", 202), ("Elm", 115), ("Maple", 893)):
         tree = Scene()
         model_tree(tree, seed)
-        trees[name] = tree
+        near_assets[name] = tree
     terrain=Terrain(source)
     terrain.modelica(modelica)
     # Attribute snapshots are clipped for geometry; the tile index is also used for nearby static contacts.
@@ -296,14 +297,14 @@ def bake(source, destination, modelica):
     road_geometry=[line.buffer(WIDTHS[kind],quad_segs=3) for line,kind in zip(center,types)]
     decks.build_mesh([footprint for key, footprint in zip(identifiers, road_geometry) if key not in decks.replaced_ids])
     street_tree=STRtree(road_geometry)
-    buildings=footprints(source)
+    buildings=[entry for entry in footprints(source) if terrain.extent.covers(entry[0].centroid)]
     building_tree=STRtree([item[0].centroid for item in buildings])
     building_shapes=STRtree([item[0] for item in buildings])
     waters, water_index = load_water(source, ORIGIN)
     landmarks=json.loads(Path(__file__).with_name("landmarks.json").read_text())
     tiles=[]
-    for row in range(8):
-        for col in range(8):
+    for row in range(terrain.row_start, terrain.row_stop):
+        for col in range(terrain.col_start, terrain.col_stop):
             tile=terrain.tile(col,row)
             street_keys = [k for k in street_tree.query(tile, predicate="intersects")
                            if identifiers[k] not in decks.replaced_ids]
@@ -324,7 +325,7 @@ def bake(source, destination, modelica):
             draw_terrain(common, terrain, tile, exposed, aerial)
             # Road and ground share the grid's elevations and touch only at their edges.
             for footprint, material in ((asphalt, "Asphalt"), (walk, "Walks")):
-                span = GROUND_SCAN[material][1]
+                span = SURFACE_SPANS[material]
                 draw_surface(common, terrain, footprint, material, 0, lambda x, y: (x / span, -y / span))
             for k in street_keys:
                 if types[k] not in "ABC":
@@ -345,13 +346,13 @@ def bake(source, destination, modelica):
             for detail in (False,True):
                 scene=Scene()
                 scene.triangles.update({name:rows.copy() for name,rows in common.triangles.items()})
-                collisions=[draw_building(scene,terrain,*buildings[k],detail) for k in occupied]
+                collisions=[draw_building(scene, terrain, *buildings[k], detail, appearance_seed) for k in occupied]
                 collisions.extend(add_landmark(scene,terrain,item) for item in tile_landmarks)
                 collisions.extend(decks.obstacles(tile))
                 if detail:
                     street_trees(scene,terrain,tile,center,types,street_keys,asphalt,building_shapes)
                 write(scene, destination / (key+("-near.glb" if detail else "-far.glb")), detail,
-                      material_maps, trees, {"Bates aerial": aerial_texture} if aerial else None)
+                      material_maps, near_assets if detail else far_assets, {"Bates aerial": aerial_texture} if aerial else None)
             tiles.append(dict(id=key,minX=a,minZ=-d,maxX=c,maxZ=-b,near=key+"-near.glb",
                               far=key+"-far.glb",obstacles=collisions))
             print(key,len(collisions),flush=True)
@@ -359,16 +360,17 @@ def bake(source, destination, modelica):
     profiles=json.loads(source.resolve().parents[1].joinpath("model.json").read_text())["spawns"]
     spawns = [dict(point, up=(decks.spawn_height if point.get("deck") else terrain.height)(
         point["east"], point["north"])) for point in profiles]
-    result=dict(spawns=spawns,tiles=tiles,bounds=extent, origin=ORIGIN, buildings=len(buildings),roadSegments=len(center),
-                viewDistance=3000, coordinates="Local NAD83 UTM zone 16N grid east, grid north, up in metres.",
+    result=dict(spawns=spawns,tiles=tiles,bounds=extent, origin=ORIGIN, buildings=len(buildings),roadSegments=sum(terrain.extent.intersects(line) for line in center),
+                viewDistance=3000, appearanceSeed=appearance_seed, coordinates="Local NAD83 UTM zone 16N grid east, grid north, up in metres.",
                 attribution="City of Indianapolis and Marion County GIS · USGS 3DEP · Indiana Geographic Information Office",
                 roadKilometres=round(sum(line.intersection(terrain.extent).length for line in center)/1000,1),
                 relief=round(float(np.ptp(terrain.heights)),1),
                 paths=[[(round(x,1),round(y,1)) for x,y in line.simplify(2.25).coords]
-                       for line,kind in zip(center,types) if kind in "ABCD"])
+                       for line,kind in zip(center,types) if kind in "ABCD" and terrain.extent.intersects(line)])
     (destination/"districts.json").write_text(json.dumps(result,separators=(",",":")),encoding="utf-8")
     manifest = {
         "tiles": "districts.json",
+        "environment": {"wind": 4.2},
         "fog": {"near": 220, "far": 1630},
         "lighting": {
             "sky": "#b4cde1",
@@ -381,4 +383,10 @@ def bake(source, destination, modelica):
 
 
 if __name__ == "__main__":
-    bake(*map(Path,sys.argv[1:4]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("modelica", type=Path)
+    parser.add_argument("--appearance-seed", type=int, default=0)
+    args = parser.parse_args()
+    bake(args.source, args.destination, args.modelica, args.appearance_seed)

@@ -42,7 +42,7 @@ function sharedTileLoader(signal) {
   return new GLTFLoader(manager);
 }
 
-export function mountDistricts(scene, map, assetUrl, signal, sceneChanged) {
+export function mountDistricts(scene, map, assetUrl, signal, sceneChanged, prepareTile) {
   const loader = sharedTileLoader(signal);
   const tiles = streamTiles(map.tiles, {
     async load(tile, level, signal) {
@@ -61,6 +61,7 @@ export function mountDistricts(scene, map, assetUrl, signal, sceneChanged) {
           }
         }
       });
+      prepareTile?.(tileScene);
       return tileScene;
     },
     mount(tile) {

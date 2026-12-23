@@ -55,7 +55,7 @@ def directory():
         "Centerline": (237,192,76), "Concrete": (151,144,133), "Stone": (182,173,152),
         "Roof": (83,82,78), "Dark roof": (63,67,66), "Copper": (95,120,110),
         "Canopy": (42,101,106), "Fuel": (215,215,202), "Trim": (234,222,199),
-        "House brick": (158,107,91), "House siding": (174,178,158), "Loft": (153,116,100),
+        "House door": (52,56,57), "House brick": (158,107,91), "House siding": (174,178,158), "Loft": (153,116,100),
         "Glass tower": (111,134,147), "Office": (167,160,140), "Warehouse": (153,146,129),
         "Tree bark": (89,72,54), "Leaves": (94,125,67), "Retail": (135,116,96),
     }
@@ -116,7 +116,7 @@ def write(scene, output, detail, shared_materials, prototypes, tile_textures=Non
             embedded[name].save(image, format="PNG")
             pbr.update(baseColorFactor=[1,1,1,1],
                        baseColorTexture=texture({"bufferView": view(image.getvalue()), "mimeType": "image/png"}))
-        elif name in shared_materials and (detail or name == "Water"):
+        elif name in shared_materials and (detail or name in {"Water", "Grass"}):
             maps = shared_materials[name]
             if "color" in maps:
                 pbr.update(baseColorFactor=[1,1,1,1], baseColorTexture=texture({"uri": maps["color"]}))
@@ -139,10 +139,16 @@ def write(scene, output, detail, shared_materials, prototypes, tile_textures=Non
         pos,norm,uv = zip(*rows)
         packed = np.column_stack((pos,norm,uv)).astype("<f4")
         unique, indices = np.unique(packed,axis=0,return_inverse=True)
-        return {
-            "material": material_id(name), "indices": index_buffer(indices, len(unique)), "attributes": {
-                "POSITION": accessor(unique[:, :3], True), "NORMAL": accessor(unique[:, 3:6]),
-                "TEXCOORD_0": accessor(unique[:, 6:])}}
+        attributes = {"POSITION": accessor(unique[:, :3], True), "NORMAL": accessor(unique[:, 3:6]),
+                      "TEXCOORD_0": accessor(unique[:, 6:])}
+        if name == "Grass":
+            east, _, south = unique[:, :3].T
+            # The broad vegetation pattern is continuous across tile edges and detail levels.
+            field = np.sin(east * .029 + south * .007) * np.sin(south * .047 - east * .008)
+            shade = .86 + field * .13
+            attributes["COLOR_0"] = accessor(np.column_stack((shade * .98, shade, shade * .92)))
+        return {"material": material_id(name), "indices": index_buffer(indices, len(unique)),
+                "attributes": attributes}
 
     pack["meshes"][0]["primitives"] = [primitive(name, rows) for name, rows in scene.triangles.items()]
     if scene.instances:

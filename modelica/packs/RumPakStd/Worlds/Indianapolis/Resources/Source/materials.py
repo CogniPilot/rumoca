@@ -2,14 +2,16 @@
 
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 
 GROUND_SCAN = {
     "Asphalt": ("asphalt_01", 2.1, (.93, .95, .98)),
     "Walks": ("concrete_pavement", 1.8, (1.17, 1.15, 1.12)),
-    "Grass": ("leafy_grass", 2.0, (.81, .99, .84)),
 }
+
+SURFACE_SPANS = {name: data[1] for name, data in GROUND_SCAN.items()}
+SURFACE_SPANS.update(Grass=5.8, Concrete=3.2)
 
 # The atlas spans four bays and one storey, at dimensions measured in metres.
 FACADE = {
@@ -49,7 +51,7 @@ def ground_materials(source, destination):
         channels = {}
         for role, image in (("color", color), ("normal", normal), ("arm", arm)):
             channels[role] = save_image(image, destination, f"{stem}-{role}.jpg", 85)
-        channels["normalScale"] = {"Asphalt": .55, "Walks": .65, "Grass": .68}[surface]
+        channels["normalScale"] = {"Asphalt": .55, "Walks": .65}[surface]
         materials[surface] = channels
     return materials
 
@@ -140,6 +142,32 @@ def water_normal(destination):
     return save_image(relief_normal(height), destination, "indy-water-normal.png")
 
 
+def surface_maps(source, destination, name, roughness, normal_scale):
+    with Image.open(source / f"{name}.png") as image:
+        color = np.asarray(image.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS),
+                           dtype=np.float32)
+    # Blend opposite edges in a narrow band before deriving the matching linear maps.
+    for axis in (0, 1):
+        tile = np.swapaxes(color, 0, axis)
+        ramp = (.5 * np.cos(np.linspace(0, np.pi / 2, 40)) ** 2)[:, None, None]
+        blend = (tile[-40:][::-1] - tile[:40]) * ramp
+        tile[:40] += blend
+        tile[-40:] -= blend[::-1]
+    albedo = Image.fromarray(np.uint8(np.clip(color, 0, 255)))
+    luma = albedo.convert("L")
+    smooth = np.asarray(luma.filter(ImageFilter.GaussianBlur(3)), dtype=np.float32)
+    relief = (np.asarray(luma, dtype=np.float32) - smooth) / 255
+    height = Image.fromarray(np.uint8(np.clip(127 + relief * 490, 0, 255)))
+    arm = np.stack((.97 + relief * .65, roughness + relief * .45, np.zeros_like(relief)), axis=-1)
+    channels = {
+        "color": (albedo, "jpg"),
+        "normal": (relief_normal(height), "png"),
+        "arm": (Image.fromarray(np.uint8(np.clip(arm, 0, 1) * 255)), "png"),
+    }
+    return {**{role: save_image(image, destination, f"indy-{name}-{role}.{suffix}")
+               for role, (image, suffix) in channels.items()}, "normalScale": normal_scale}
+
+
 def facade_images(style, masonry):
     size = (768, 256)
     rng = np.random.default_rng(9148 + list(FACADE).index(style))
@@ -174,6 +202,8 @@ def facade_images(style, masonry):
 def material_library(source, destination):
     textures = source / "materials"
     materials = ground_materials(textures, destination)
+    materials["Grass"] = surface_maps(textures, destination, "verge-grass", .88, .48)
+    materials["Concrete"] = surface_maps(textures, destination, "bridge-concrete", .79, .29)
     materials["Water"] = {"normal": water_normal(destination), "normalScale": .62, "roughness": .31}
     masonry = read_scan(textures, "brick_wall_02", "diff")
     for style in FACADE:

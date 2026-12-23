@@ -6,17 +6,18 @@ package Terrain "Ground in local grid-aligned east, north, and up metres"
   protected
     Real x,y,u,v,a,b,c,d;
     Integer i,j;
+    Real grid[TerrainData.rows,TerrainData.columns]=TerrainData.height;
   algorithm
-    x:=min(TerrainData.count-1,max(0,(east-TerrainData.west)/TerrainData.spacing));
-    y:=min(TerrainData.count-1,max(0,(north-TerrainData.south)/TerrainData.spacing));
-    i:=min(TerrainData.count-1,integer(floor(x))+1);
-    j:=min(TerrainData.count-1,integer(floor(y))+1);
+    x:=min(TerrainData.columns-1,max(0,(east-TerrainData.west)/TerrainData.spacing));
+    y:=min(TerrainData.rows-1,max(0,(north-TerrainData.south)/TerrainData.spacing));
+    i:=min(TerrainData.columns-1,integer(floor(x))+1);
+    j:=min(TerrainData.rows-1,integer(floor(y))+1);
     u:=x-(i-1);
     v:=y-(j-1);
-    a:=TerrainData.height[j,i];
-    b:=TerrainData.height[j,i+1];
-    c:=TerrainData.height[j+1,i];
-    d:=TerrainData.height[j+1,i+1];
+    a:=grid[j,i];
+    b:=grid[j,i+1];
+    c:=grid[j+1,i];
+    d:=grid[j+1,i+1];
     height:=if u+v<=1 then a+u*(b-a)+v*(c-a) else d+(1-u)*(c-d)+(1-v)*(b-d);
   end elevation;
   function roadElevation "Highest reachable ground or road beneath a wheel"

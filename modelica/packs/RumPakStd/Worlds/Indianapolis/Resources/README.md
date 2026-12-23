@@ -1,7 +1,7 @@
 # Downtown Indianapolis
 
-The surveyed area includes downtown, Virginia Avenue, Fountain Square, and the
-surrounding residential and industrial streets. The source snapshots and bake
+The surveyed area spans roughly 10.7 by 7.6 km from the west side and White
+River through downtown to Fountain Square and beyond the North Split. The source snapshots and bake
 scripts in [Source](Source) reproduce the browser map, the two GLB detail
 levels per tile, and the elevation tables used by the Modelica vehicle.
 
@@ -70,19 +70,25 @@ The portion of Pleasant Run inside the terrain is from the
 The [water snapshot](Source/water.json) records the projected polygons and
 surface elevations estimated from the
 [Indiana 2016–2020 1 m elevation model](https://www.in.gov/gis/geoinsights/posts/how-to-access-indianas-imagery-and-elevation-raster-datasets/).
-Water and banks are baked into both tile detail levels. The **Central Canal**
-camera shows the canal from above. Water is currently static scenery, and
-road crossings use the existing road elevations. The White River is west of
-this world's terrain.
+The wider extent includes White River, Eagle Creek, and Fall Creek polygons
+from IndyGIS, with water levels estimated from the 3DEP grid. Water and banks
+are baked into both tile detail levels. The browser shades bounded water with
+ocean sky reflections and wind ripples. Road crossings keep their authored
+surface elevations. The **Central Canal** camera shows the canal from above.
 
 ## Street-level materials
 
-The near tiles use measured-scale, photographed asphalt, concrete, and
-ground textures with glTF normal, roughness, and occlusion maps. The facade
+The near tiles use measured-scale asphalt, paving, and bridge concrete
+with glTF normal, roughness, and occlusion maps. Grass adds broad variation
+across the terrain with the same color treatment in both detail levels. The facade
 bake makes separate storefronts, masonry, siding, warehouse panels, and
 glazed towers from the inferred building types. The window glass color and
-surface response are baked into shared atlases. The buildings keep the
-surveyed footprints and estimated heights documented above.
+surface response are baked into shared atlases. Complex buildings keep mapped outlines and estimated heights. Rectangular
+residential footprints reuse six siding or brick house prototypes with flat,
+gable, and hip roofs. Far houses keep their roof silhouettes and drop door
+and trim geometry. Near urban façades reuse a window assembly from the
+City world, sourced from Quaternius Downtown City MegaKit.
+[Quaternius Downtown City MegaKit (CC0)](https://quaternius.com/packs/downtowncitymegakit.html)
 
 The tree bake uses three original broadleaf silhouettes with bark and
 alpha-cut leaves. Each near tile instances the silhouettes through
@@ -92,14 +98,14 @@ An Indianapolis daylight profile specifies color, sun direction, haze, and
 shadow coverage. The Three.js renderer updates the local sun shadow when
 the car moves or a tile changes.
 
-The offline source snapshots in [Source/materials](Source/materials) are
-CC0 assets from Poly Haven.
+The photographed source maps listed below are CC0 assets from Poly Haven.
+The [material source directory](Source/materials) also holds the original
+verge grass and bridge concrete color maps used to derive the surface relief.
 
 | Input | Attribution |
 | --- | --- |
 | Asphalt | [Asphalt 01](https://polyhaven.com/a/asphalt_01) by Charlotte Baglioni and Dario Barresi |
 | Pavers | [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) by Charlotte Baglioni |
-| Ground cover | [Leafy Grass](https://polyhaven.com/a/leafy_grass) by Charlotte Baglioni |
 | Masonry | [Brick Wall 02](https://polyhaven.com/a/brick_wall_02) by Dimitrios Savva |
 | Bark and leaf maps | [Tree Small 02](https://polyhaven.com/a/tree_small_02) by Rico Cilliers |
 
@@ -111,12 +117,18 @@ From this directory, use Python with NumPy, Pillow, and Shapely 2.1 or newer.
 python3 Source/bake.py Source Visualization ../TerrainData.mo
 ```
 
-To refresh the geographic inputs, run the downloader and compress the JSON
-layers before baking. The checked-in snapshots support offline rebuilds.
+The default appearance seed is zero. Pass `--appearance-seed 42` to the bake
+to produce a repeatable variant. The seed changes house style, roof,
+orientation of the entry details, and window placement. Survey coordinates,
+building height estimates, and vehicle collision boxes are independent of
+the seed. The tile manifest records the chosen seed.
+
+To refresh the geographic inputs, run the downloader. The pinned downtown
+inputs retain the verified road profiles and the terrain at their joins.
+The checked-in snapshots support offline rebuilds.
 
 ```sh
 python3 Source/download.py Source
-gzip -nf Source/roads.json Source/buildings.json
 ```
 
 To refresh only the water outlines with the existing terrain extent, run

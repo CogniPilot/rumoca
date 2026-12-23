@@ -1,5 +1,8 @@
 {
   "tiles": "districts.json",
+  "environment": {
+    "wind": 4.2
+  },
   "fog": {
     "near": 220,
     "far": 1630

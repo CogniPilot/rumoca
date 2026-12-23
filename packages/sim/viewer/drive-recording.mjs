@@ -82,7 +82,7 @@ function createReadback(renderer, eye, calibration) {
   return {read,dispose};
 }
 
-function writeRecording(records, calibration, {world, coordinates, origin}) {
+function writeRecording(records, calibration, {world, coordinates, origin, appearanceSeed}) {
   const {width,height,fovDegrees,near,far,rate} = calibration;
   const f = height/(2*Math.tan(T.MathUtils.degToRad(fovDegrees/2)));
   const intrinsics = {
@@ -91,6 +91,7 @@ function writeRecording(records, calibration, {world, coordinates, origin}) {
     poses:'camera-to-world quaternion in scalar-first order. Optical axes are right, down, forward.',
     world:coordinates,
     origin,
+    appearanceSeed,
   };
   const csv = ['frame,time_s,east_m,north_m,up_m,qw,qx,qy,qz'];
   const files = [['calibration.json',JSON.stringify(intrinsics,null,2)+'\n']];

@@ -194,3 +194,60 @@ Install the released pack from scratch, drive both floors of
 the first crossing, complete the highway loop, and replay the recorded route
 offline in the supported hosts. Rebuild one district with an independent
 author's checkout and verify the published asset and source provenance.
+
+## Beltway coverage
+
+Scale the downtown world toward the complete 53-mile I-465 beltway. Use
+INDOT's interchange inventory to track mainline directions, ramps, loop
+connections, overpasses, and underpasses. Keep full-resolution assets for
+selected streets and landmarks. Render the rest from reusable buildings and
+materials placed on GIS footprints. Reuse the same lane, contact, and
+collision data across visual LODs. Deliver caches by region so the simulator
+can start with downtown installed and download the beltway in sections.
+
+The acceptance run drives both directions around I-465 and uses representative
+entrances and exits from each sector. Capture tile availability, p95 frame
+time, peak memory, and simulation time against distance traveled. Repeat the
+same routes from a cold and warm cache. Keep the map-wide routing graph and
+locally required contact data available while visual tiles load or unload.
+[INDOT mile markers](https://www.in.gov/indot/resources/maps/interstate-routes-mile-markers-and-exit-numbering/)
+· [INDOT I-465 interchange drawings](https://www.in.gov/indot/resources/maps/interchange-book/i-465-indianapolis/)
+
+## CARLA asset reuse and benchmark maps
+
+Use finished CARLA streets as a street-level benchmark for silhouette and
+material detail, sensible placement of roadside props, sight lines at
+intersections, vegetation, and wet weather. Keep the visual comparison
+separate from the benchmark for calibrated sensors, repeatable traffic, and
+simulation performance. Use fixed simulation ticks and match RGB, depth,
+camera pose and, when available, lidar and semantic labels by frame ID.
+Evaluate the same route and seed with traffic, weather, and appearance
+variation controlled independently.
+[CARLA synchrony and fixed time steps](https://carla.readthedocs.io/en/latest/adv_synchrony_timestep/)
+
+Start individual asset imports with small generic static props such as
+benches, bins, and bus shelters. Use CARLA's public content repository at
+a pinned revision. Keep source paths, upstream credit, CC BY 4.0 notice,
+and conversion changes alongside the portable GLB. Use the matching Unreal
+Editor for packages that need the material graph baked. Establish a visual
+triangle budget and simplified collision before adding a prop to more than
+one tile. Verify asset-level provenance for third-party content.
+[CARLA content license](https://bitbucket.org/carla-simulator/carla-content/src/master/LICENSE)
+· [CARLA props catalogue](https://carla.readthedocs.io/en/latest/catalogue_props/)
+· [Unreal glTF export](https://dev.epicgames.com/documentation/en-us/unreal-engine/how-the-gltf-exporter-handles-unreal-engine-content)
+
+A whole CARLA town can be a separate Rumoca pack. The public Town01 OpenDRIVE
+file at content revision `2ff5d92bd388ed4171df637cb44c2c9f5ee9b4ed` contains
+122 road records and 12 junctions. Import the
+OpenDRIVE file for lanes, junctions, grades, and landmarks. Export the
+corresponding level geometry and material textures to GLB tiles in the same
+coordinate frame. Convert collision and actor placement independently. Verify
+one intersection and a closed drive against the same map in CARLA before
+expanding to larger towns. The acceptance run checks lane routing, grade
+continuity, camera projection, semantic IDs, and the alignment of geometry
+with the OpenDRIVE road definition. CARLA's digital twin pipeline already
+writes per-tile GLBs and a manifest before opening Unreal, which makes that
+output suitable for exercising the same importer.
+[CARLA digital twin pipeline](https://github.com/carla-simulator/carla/blob/ue58-dev/Docs/content_authoring_maps_digital_twin.md)
+· [CARLA map and OpenDRIVE API](https://carla.readthedocs.io/en/latest/core_map/)
+· [CARLA large-map input format](https://carla.readthedocs.io/en/latest/large_map_import/)

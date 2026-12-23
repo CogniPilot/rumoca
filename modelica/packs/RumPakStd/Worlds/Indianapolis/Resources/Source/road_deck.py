@@ -10,6 +10,7 @@ from shapely import STRtree, box
 from shapely.geometry import Point, Polygon
 
 from gltf import Scene
+from materials import SURFACE_SPANS
 from road_profile import RoadProfile
 
 
@@ -20,7 +21,14 @@ def facets(quad):
 
 def strip(scene, material, quad):
     world = [(east, up, -north) for east, north, up in quad]
-    uv = [(east / 2.1, -north / 2.1) for east, north, _ in quad]
+    span = SURFACE_SPANS.get(material, 2.1)
+    uv = [(east / span, -north / span) for east, north, _ in quad]
+    if material == "Concrete":
+        a, b, c, _ = np.asarray(quad)
+        east, north, up = np.cross(b - a, c - a)
+        if abs(up) < max(abs(east), abs(north)):
+            axis = 1 if abs(east) > abs(north) else 0
+            uv = [(point[axis] / span, -point[2] / span) for point in quad]
     scene.quad(material, world, uv)
 
 

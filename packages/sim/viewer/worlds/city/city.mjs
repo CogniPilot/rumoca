@@ -7,6 +7,7 @@ import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
 import {mountDistricts} from './districts.mjs';
+import {boundedOcean} from '../../ocean-surface.mjs';
 import {mountDaylight} from './daylight.mjs';
 import {mountDriveRecording} from '../../drive-recording.mjs';
 import {mountDistrictMap} from './district-map.mjs';
@@ -81,7 +82,7 @@ async function loadScene(scene, daylight) {
   scene.add(city);
   setStreetlights(city, manifest.streetlights === true);
   const map = manifest.tiles && await (await fetch(modelAssetUrl(model, manifest.tiles))).json();
-  return {city, signals, updateTraffic: bindTrafficLights(city, signals), metadata, map, model};
+  return {city, signals, updateTraffic: bindTrafficLights(city, signals), metadata, map, model, environment: manifest.environment, sun: manifest.lighting?.sun.directionENU};
 }
 
 function addGround(scene, {size,color,grid}) {
@@ -250,7 +251,7 @@ async function run() {
       'system.initialState[7]': point.up,
     });
   });
-  const [{session, index}, {signals, updateTraffic, metadata: worldMetadata, map, model}, createVisual] = await Promise.all([
+  const [{session, index}, {signals, updateTraffic, metadata: worldMetadata, map, model, environment, sun}, createVisual] = await Promise.all([
     runtime,
     landscape,
     visual && loadLinkedVisual({...visual, url: modelAssetUrl(modelId, visual.glb)}),
@@ -273,11 +274,14 @@ async function run() {
     camera.far = map.viewDistance;
     camera.updateProjectionMatrix();
   }
+  const surface = environment && boundedOcean(T, scene, renderer.captureRenderer, sun, environment, hud.signal);
   const districts = map && mountDistricts(scene, map, file => modelAssetUrl(model, file), hud.signal,
-    daylight.invalidate);
+    daylight.invalidate, surface?.apply);
   const navigation = map && mountDistrictMap(map, map.spawns);
   const recording = map && metadata.recordingCamera && mountDriveRecording(renderer.captureRenderer ?? renderer,
-    scene, drawn.body(followed), metadata.recordingCamera, {world, coordinates: map.coordinates, origin: map.origin}, hud.signal);
+    scene, drawn.body(followed), metadata.recordingCamera, {
+      world, coordinates: map.coordinates, origin: map.origin, appearanceSeed: map.appearanceSeed,
+    }, hud.signal);
 
   // With an invitation in the address, join its room; other players are drawn as their poses arrive.
   const frame = renderFrame(layout.maxLinks);
@@ -350,6 +354,7 @@ async function run() {
       for (const [id, peer] of others) if (!seen.has(id)) { peer.remove(); others.delete(id); }
       if (!seen.size) peerShown = undefined;
     }
+    surface?.draw(camera,session.time());
     renderer.render(scene, camera, mirroredBody);
     audio.update(camera, !hud.paused);
 

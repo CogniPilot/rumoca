@@ -3,6 +3,7 @@
   "tags": ["Outdoor", "Robotics"],
   "spawns": [
     {"id": "washington", "label": "Washington Street", "east": -60, "north": 0, "heading": 1.570796327},
+    {"id": "west-washington", "label": "West Washington Street", "east": -3100, "north": -67, "heading": 1.428309},
     {"id": "fountain-square", "label": "Fountain Square", "east": 1455, "north": -1621, "heading": 1.570796327},
     {"id": "virginia-avenue", "label": "Virginia Avenue", "east": 475, "north": -504, "heading": 2.317713},
     {"id": "bates-overpass", "label": "Bates Street overpass", "east": 1045, "north": -436.2, "heading": 1.5914, "deck": true},
@@ -21,6 +22,13 @@
       "orbit": {"angle": -0.77, "tilt": 0.58, "distance": 440, "minDistance": 15, "maxDistance": 3500},
       "near": 5,
       "fovDegrees": 49
+    },
+    {
+      "id": "white-river", "label": "White River", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [-1540, 12, -7.6],
+      "orbit": {"angle": -1.16, "tilt": 0.59, "distance": 330, "minDistance": 15, "maxDistance": 2200},
+      "near": 2,
+      "fovDegrees": 53
     },
     {
       "id": "central-canal", "label": "Central Canal", "mode": "orbit", "anchor": "root", "frame": "root",
