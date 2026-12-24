@@ -1272,12 +1272,12 @@ impl ScalarExecutionView<'_> {
         row_filter: EventUpdateRowFilter,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
         let events = &self.model.problem.events;
-        let mut action_p = event_action_params(events, p, event_pre_p)?;
         // A clock ticks in the passes that run its rows: a pass settling only
         // unowned rows (the initialization instant before a phase-zero tick,
         // a coincident root's right limit) or a held right limit reads every
         // clock lane, owner and `when` leaf alike, as not ticking.
-        let clocks_tick = self.write_event_pass_clock_params(&mut action_p, t, row_filter);
+        let clocks_tick = row_filter.accepts(crate::EventPreMode::EventEntry, true);
+        let action_p = event_action_params(&self.model, p, event_pre_p, clocks_tick.then_some(t))?;
         let mut values = vec![0.0; events.actions.len()];
         let observations = self.event_observations();
         let context = RowEvalContext {

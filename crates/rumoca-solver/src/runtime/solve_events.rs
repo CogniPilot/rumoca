@@ -1,7 +1,8 @@
 use rumoca_eval_solve as solve_eval;
 use rumoca_ir_solve as solve;
+use std::borrow::Cow;
 
-use super::solve_ops::write_clock_activation_params;
+use super::solve_ops::clock_activation_values;
 
 use crate::{
     EventActionOutcome, RuntimeEventStop, RuntimeSolveError, SolveStopSchedule,
@@ -133,8 +134,7 @@ pub fn eval_event_actions_with_context(
     context: RowEvalContext<'_>,
 ) -> Result<EventActionOutcome, RuntimeSolveError> {
     let events = &model.problem.events;
-    let mut action_p = event_action_params(events, p, event_pre_p)?;
-    write_clock_activation_params(model, &mut action_p, t);
+    let action_p = event_action_params(model, p, event_pre_p, Some(t))?;
     match solve_eval::eval_event_action_request(events, y, &action_p, t, context)? {
         solve_eval::EventActionRequest::Continue => Ok(EventActionOutcome::Continue),
         solve_eval::EventActionRequest::AssertionFailed { message } => {
@@ -146,26 +146,48 @@ pub fn eval_event_actions_with_context(
     }
 }
 
-pub(crate) fn event_action_params(
-    events: &solve::SolveEventPartition,
-    p: &[f64],
+pub(crate) fn event_action_params<'a>(
+    model: &solve::SolveModel,
+    p: &'a [f64],
     event_pre_p: &[f64],
-) -> Result<Vec<f64>, RuntimeSolveError> {
-    let mut action_p = runtime_event_copy_values(p, "event action parameters")?;
-    for &index in &events.condition_memory_parameter_indices {
+    tick_time: Option<f64>,
+) -> Result<Cow<'a, [f64]>, RuntimeSolveError> {
+    let mut action_p = Cow::Borrowed(p);
+    for &index in &model.problem.events.condition_memory_parameter_indices {
         let previous = event_pre_p.get(index).copied().ok_or_else(|| {
             RuntimeSolveError::solve_ir(format!(
                 "event-entry condition-memory parameter index {index} is out of bounds"
             ))
         })?;
-        let slot = action_p.get_mut(index).ok_or_else(|| {
+        action_p.get(index).ok_or_else(|| {
             RuntimeSolveError::solve_ir(format!(
                 "current condition-memory parameter index {index} is out of bounds"
             ))
         })?;
-        *slot = previous;
+        set_event_action_parameter(&mut action_p, index, previous)?;
+    }
+    for (index, value) in clock_activation_values(model, &action_p, tick_time) {
+        set_event_action_parameter(&mut action_p, index, value)?;
     }
     Ok(action_p)
+}
+
+fn set_event_action_parameter(
+    params: &mut Cow<'_, [f64]>,
+    index: usize,
+    value: f64,
+) -> Result<(), RuntimeSolveError> {
+    if params[index].to_bits() == value.to_bits() {
+        return Ok(());
+    }
+    if let Cow::Borrowed(values) = params {
+        *params = Cow::Owned(runtime_event_copy_values(
+            values,
+            "event action parameters",
+        )?);
+    }
+    params.to_mut()[index] = value;
+    Ok(())
 }
 
 fn visible_value_with_context(
@@ -321,6 +343,27 @@ mod tests {
             rumoca_core::ClockLattice::from_seconds(period, phase).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn event_action_parameters_borrow_only_when_history_and_clocks_match() {
+        let mut model = solve::SolveModel::default();
+        model.problem.events.condition_memory_parameter_indices = vec![0];
+        model.problem.clocks.periodic_event_schedules = vec![periodic(0.1, 0.0)];
+        model.problem.clocks.activation_parameter_indices = vec![1];
+        model.problem.solve_layout.initial_event_parameter_index = Some(2);
+        let current = [0.0, 1.0, 0.0];
+        let unchanged = event_action_params(&model, &current, &[0.0], Some(0.1)).unwrap();
+        assert!(matches!(unchanged, Cow::Borrowed(_)));
+
+        let held = event_action_params(&model, &current, &[-0.0], None).unwrap();
+        assert_eq!(held[0].to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(held[1].to_bits(), 0.0_f64.to_bits());
+        assert_eq!(current.map(f64::to_bits), [0.0, 1.0, 0.0].map(f64::to_bits));
+
+        let initializing = [0.0, 1.0, 1.0];
+        let on_initial = event_action_params(&model, &initializing, &[0.0], Some(0.1)).unwrap();
+        assert_eq!(&*on_initial, &[0.0, 0.0, 1.0]);
     }
 
     #[test]

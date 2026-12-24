@@ -373,25 +373,44 @@ pub fn event_eval_params_for_pre_mode(
 /// are inactive during initialization, §8.6), so while the `initial()` flag is
 /// set every lane reads cleared.
 pub fn write_clock_activation_params(model: &solve::SolveModel, p: &mut [f64], t: f64) {
+    for (index, value) in clock_activation_values(model, p, Some(t)) {
+        p[index] = value;
+    }
+}
+
+pub(super) fn clock_activation_values<'a>(
+    model: &'a solve::SolveModel,
+    p: &[f64],
+    tick_time: Option<f64>,
+) -> impl Iterator<Item = (usize, f64)> + use<'a> {
     let initializing = model
         .problem
         .solve_layout
         .initial_event_parameter_index
         .and_then(|index| p.get(index))
         .is_some_and(|flag| *flag != 0.0);
-    if initializing {
-        write_observation_clock_activation_params(model, p);
-        return;
-    }
-    for (schedule, &index) in model
-        .problem
-        .clocks
-        .periodic_event_schedules
+    let tick_time = tick_time.filter(|_| !initializing);
+    let clocks = &model.problem.clocks;
+    let written = if tick_time.is_some() {
+        clocks
+            .activation_parameter_indices
+            .len()
+            .min(clocks.periodic_event_schedules.len())
+    } else {
+        clocks.activation_parameter_indices.len()
+    };
+    clocks.activation_parameter_indices[..written]
         .iter()
-        .zip(&model.problem.clocks.activation_parameter_indices)
-    {
-        p[index] = f64::from(crate::timeline::periodic_schedule_matches_time(schedule, t));
-    }
+        .enumerate()
+        .map(move |(clock, &index)| {
+            let active = tick_time.is_some_and(|t| {
+                crate::timeline::periodic_schedule_matches_time(
+                    &clocks.periodic_event_schedules[clock],
+                    t,
+                )
+            });
+            (index, f64::from(active))
+        })
 }
 
 /// Project periodic-clock leaves into one public observation coordinate.

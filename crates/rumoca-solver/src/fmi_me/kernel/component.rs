@@ -1745,6 +1745,9 @@ impl SolveMeKernel {
         &mut self,
         root_indices: &[usize],
     ) -> Result<(), MeError> {
+        if root_indices.is_empty() {
+            return Ok(());
+        }
         clear_scheduled_root_relation_memory(
             self.runtime.model(),
             root_indices,
