@@ -17,6 +17,10 @@ Build on the existing checked Map composition and sparse ancestry schedules. Gen
 
 Each region carries its work domain, live inputs and outputs, access and ownership facts, and any valid static bounds. For sparse work, carry checked index ranges and the evidence that omitted entries are zero. Preserve arithmetic order and precision unless an explicit numerical contract permits a change. Validate any FP32 variant against the original precision for residuals, contact decisions, and rollout tolerances. For bounded compaction, check ownership of output ranges, ordering where observable, and capacity behavior. Unknown bounds stay unknown. CPU and GPU consumers share these facts. Standalone and FMI workloads with the same prepared physics entry points reuse the generated implementation through their respective runtime adapters.
 
+MicroDuck's two contact workloads exercise the same generated Float32 ordering key at different capacities. The eight-row fixture traverses constraint rows to compute each contact's stable rank. The walking task has 1,500 rows per world and uses rank and merge passes. Both deployments preserve stable order, checked integer bounds, and live-row ownership. A target profile can select the passes and their launch geometry using the declared capacity. The equation and its integer-domain proof are reusable across those choices. [MicroDuck GPU gate](../../../../examples/benchmarks/microduck_gate/README.md)
+
+AgiBot's manifold clipper writes reference and incident witnesses into distinct destinations and applies the geometry permutation at publication. Keeping that output ownership explicit reduced local memory in four convex entries. A prepared schedule can use the same rule when a region computes independent values and the final publication supplies their ordering. It needs an ownership check for destination aliasing and a publication check for failure paths. [AgiBot GPU benchmark](../../../../examples/benchmarks/agibot_speed/README.md#cuda-machine-code-comparison)
+
 ## Steps to AgiBot parity
 
 | Milestone | What to implement | Evidence required |

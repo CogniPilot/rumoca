@@ -17,20 +17,19 @@ static CUDA_CALLABLE void ccd_seed_epa(
     RMC_SUPPORT_GEOM left, RMC_SUPPORT_GEOM right, int type_left, int type_right)
 {
     if (result.dim == 2 || result.dim == 4) {
-        RMC_CCD_RESULT triangle;
+        RMC_CCD_RESULT triangle{};
         if (result.dim == 2) {
-            RMC_CCD_SEGMENT(polytope, result.simplex, result.simplex1, result.simplex2,
-                            result.simplex_index1, result.simplex_index2, left, right, type_left, type_right,
-                            polytope, triangle);
+            seed_epa_segment(polytope, triangle, result.simplex, result.simplex1, result.simplex2,
+                             result.simplex_index1, result.simplex_index2, left, right, type_left, type_right);
         } else {
-            RMC_CCD_TETRA(polytope, result.simplex, result.simplex1, result.simplex2,
-                          result.simplex_index1, result.simplex_index2, polytope, triangle);
+            seed_epa_tetra(polytope, triangle, result.simplex, result.simplex1, result.simplex2,
+                           result.simplex_index1, result.simplex_index2);
         }
         if (polytope.status == -1) ccd_use_triangle(result, triangle);
     }
     if (result.dim == 3) {
-        polytope = RMC_CCD_TRIANGLE(polytope, result.dist, result.simplex, result.simplex1, result.simplex2,
-                                    result.simplex_index1, result.simplex_index2, left, right, type_left, type_right);
+        seed_epa_triangle(polytope, result.dist, result.simplex, result.simplex1, result.simplex2,
+                          result.simplex_index1, result.simplex_index2, left, right, type_left, type_right);
     }
 }
 

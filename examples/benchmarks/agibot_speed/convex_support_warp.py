@@ -395,8 +395,7 @@ def substitute_ccd_phase(source):
     inflate, = CCD_INFLATE.finditer(source)
     gjk, = CCD_GJK_PHASE.finditer(source)
     epa, = CCD_EPA_PHASE.finditer(source)
-    callbacks = {"GJK": r"gjk_\d+", "INFLATE": r"_inflate_\d+", "EPA": r"_epa_\d+",
-                 "SEGMENT": r"_polytope2_\d+", "TRIANGLE": r"_polytope3_\d+", "TETRA": r"_polytope4_\d+"}
+    callbacks = {"GJK": r"gjk_\d+", "INFLATE": r"_inflate_\d+", "EPA": r"_epa_\d+"}
     definitions = [f"#define RMC_CCD_RESULT {gjk['result']}", f"#define RMC_CCD_POLYTOPE {epa['polytope']}"]
     for name, pattern in callbacks.items():
         symbol, = set(re.findall(rf"\b{pattern}(?=\()", (gjk if name in ("GJK", "INFLATE") else epa)[0]))

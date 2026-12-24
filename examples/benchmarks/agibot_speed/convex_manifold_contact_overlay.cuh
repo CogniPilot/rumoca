@@ -139,11 +139,12 @@ static CUDA_CALLABLE void generated_manifold_contact(
             if (plan[test_left ? 2 : 3] == 0.0f) {
                 continue;
             }
-            auto& edge = test_left ? left : right;
-            const auto& target = test_left ? right : left;
-            const int edges = find_manifold_edges(edge, mesh, scratch, test_left ? x1 : x2, box_pair);
+            // Keep each side's mutable view tied to its own storage.
+            const int edges = test_left ? find_manifold_edges(left, mesh, scratch, x1, box_pair)
+                                        : find_manifold_edges(right, mesh, scratch, x2, box_pair);
             const float tolerance = trial == 0 ? 1e-15f : limits[0];
-            RMC_MANIFOLD_ALIGN_EDGE(scratch.edges, edges, target.normals, target.normal_count,
+            RMC_MANIFOLD_ALIGN_EDGE(scratch.edges, edges, test_left ? right.normals : left.normals,
+                                    test_left ? right.normal_count : left.normal_count,
                                     test_left ? direction : opposite, tolerance, found, match);
             if (found) {
                 edge_side = test_left ? 0 : 1;
@@ -167,21 +168,21 @@ static CUDA_CALLABLE void generated_manifold_contact(
     const Vec3 plane = swapped ? *wp::address(right.normals, j) : *wp::address(left.normals, edge_side == 1 ? j : i);
     const Vec3 witness_direction = edge_side != -1 ? wp::neg(plane) : *wp::address(right.normals, j);
     const Vec3 normal = edge_side == 0 ? witness_direction : edge_side == 1 ? plane : wp::neg(witness_direction);
-    FaceWitnesses left_clipped, right_clipped;
+    // The clipper always writes reference and incident witnesses in clip order.
+    FaceWitnesses reference, incident;
     FaceDistances clipped_distances;
     int nclipped;
     generated_polygon_clip(scratch.plane_normals, scratch.plane_distances,
                            swapped ? right.face : left.face, swapped ? nright : nleft,
                            swapped ? left.face : right.face, swapped ? nleft : nright,
                            plane, witness_direction, uninflated[2], scratch.polygon, scratch.clipped,
-                           nclipped, swapped ? right_clipped : left_clipped,
-                           swapped ? left_clipped : right_clipped, clipped_distances);
+                           nclipped, reference, incident, clipped_distances);
     if (nclipped > 0) {
-        generated_manifold_margins(nclipped, left_clipped, right_clipped, clipped_distances,
-                                   normal, uninflated[0], uninflated[1], uninflated[2]);
         count = nclipped;
-        first = left_clipped;
-        second = right_clipped;
+        first = swapped ? incident : reference;
+        second = swapped ? reference : incident;
         distances = clipped_distances;
+        generated_manifold_margins(count, first, second, distances,
+                                   normal, uninflated[0], uninflated[1], uninflated[2]);
     }
 }

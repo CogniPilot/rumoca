@@ -1161,6 +1161,29 @@ Rumoca's blocked Newton initialization and iteration kernels took
 10.8 ms combined. Sort and reduction kernels still accounted for most
 of the total kernel time in both graphs.
 
+The manifold path now dispatches edge recovery directly to each side.
+Clipping writes separate reference and incident witnesses and publishes
+them in geometry order after the clip. EPA seeding updates the existing
+polytope through the same generated operations. The 320-world replay
+matched all 5,438 live contacts and passed the overlap, margin, and
+scratch-capacity probes. The 1,024-world frozen-input replay matched
+17,446 live contacts with Warp's default determinism settings.
+
+| Convex entry | Stock local bytes/thread | Previous Rumoca | Direct manifold destinations | With direct EPA seeding |
+| --- | ---: | ---: | ---: | ---: |
+| Sphere–mesh | 960 | 2,896 | 2,896 | 2,624 |
+| Capsule–mesh | 1,288 | 4,816 | 3,216 | 2,912 |
+| Box–box | 1,288 | 4,768 | 3,376 | 3,088 |
+| Box–mesh | 1,416 | 4,896 | 3,408 | 3,136 |
+| Mesh–mesh | 1,584 | 4,896 | 3,312 | 3,040 |
+
+On a frozen self-contact step with 320 live capsule–mesh records, the
+median of 60 alternating launches per variant was 192 µs before the
+two changes, 172 µs with both enabled, and 85 µs for Warp. The launches
+used identical inputs and matched the published contacts bitwise. The
+generated convex entries still differ from Warp in machine code and
+resource use.
+
 ### Contact manifold clipping
 
 `--manifold-clip` generates FP32 clipping planes, edge intersections, margin
