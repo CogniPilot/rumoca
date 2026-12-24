@@ -146,11 +146,11 @@ test('the model browser publishes the library recordings as files, byte for byte
 test('the reference indexes Git source revisions and the catalog browses flat pack classes', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-model-reference-'));
   try {
-    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out]);
+    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--main-ref', 'HEAD']);
     const versions = JSON.parse(readFileSync(join(out, 'versions.json'), 'utf8'));
     assert.equal(versions[0].name, 'main');
     for (const {name,revision} of versions) {
-      const ref = name === 'main' ? process.env.RUMOCA_DOCS_MAIN_REF ?? 'HEAD' : 'refs/tags/' + name;
+      const ref = name === 'main' ? 'HEAD' : 'refs/tags/' + name;
       assert.equal(revision, execFileSync('git', ['rev-parse', ref+'^{commit}'], {cwd:repo,encoding:'utf8'}).trim());
       const sources = JSON.parse(readFileSync(join(out,'ref',revision+'.json'),'utf8'));
       assert.ok(sources.includes('modelica/Rumoca/package.mo'));

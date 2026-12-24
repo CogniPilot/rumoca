@@ -3235,10 +3235,11 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
         run: |
           git fetch --tags --depth=1 --filter=blob:none origin refs/heads/main:refs/remotes/origin/main
+          main_ref=HEAD
           if [[ "${{ github.event_name }}" != pull_request ]]; then
-            export RUMOCA_DOCS_MAIN_REF=refs/remotes/origin/main
+            main_ref=refs/remotes/origin/main
           fi
-          nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library
+          nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library --main-ref "$main_ref"
 
       - name: Build /sim into the Pages tree
         # After the library: the radio plays the library's recordings, and the
