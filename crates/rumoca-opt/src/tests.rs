@@ -108,7 +108,18 @@ fn reverse_rhs_mse_gradient_matches_the_modelica_ppo_loss() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../modelica/packs/RumPakStd"
     );
+    // RumPakStd builds on the Modelica Standard Library, which CI's test legs
+    // always provide; a missing copy fails here instead of skipping.
+    let msl = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/msl/ModelicaStandardLibrary-4.1.0"
+    );
+    assert!(
+        std::path::Path::new(msl).is_dir(),
+        "MSL 4.1.0 missing at {msl}; run cargo xtask repo modelica-deps ensure"
+    );
     let result = Compiler::new()
+        .source_root(msl)
         .source_root(library)
         .source_root(standard)
         .model("RumPakStd.Tests.ReinforcementLearningTests.LossSlope")
