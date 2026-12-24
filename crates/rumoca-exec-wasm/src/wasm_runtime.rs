@@ -1,9 +1,23 @@
 //! Direct browser-engine execution sharing the caller's wasm_bindgen memory.
 
+mod arena;
+
+use std::rc::Rc;
+
+use js_sys::WebAssembly;
+
 use crate::{WasmCompileError, emit::MathImport};
+
+pub(crate) use arena::enter_arena;
+
+pub(crate) struct BrowserInstance {
+    instance: WebAssembly::Instance,
+    pub(crate) arena: Option<Rc<WebAssembly::Memory>>,
+}
 
 pub(super) struct WasmKernelRuntime {
     eval_function: js_sys::Function,
+    arena: Option<Rc<WebAssembly::Memory>>,
     /// The module's trial-fault global, when its helpers can record one.
     trial_fault: Option<js_sys::WebAssembly::Global>,
 }
@@ -32,6 +46,7 @@ impl WasmKernelRuntime {
             .map(|export| {
                 Ok(Self {
                     eval_function: exported_function(&instance, export.as_ref())?,
+                    arena: instance.arena.clone(),
                     trial_fault: trial_fault.clone(),
                 })
             })
@@ -54,6 +69,7 @@ impl WasmKernelRuntime {
         seed: Option<&[f64]>,
         out: &mut [f64],
     ) -> Result<(), WasmCompileError> {
+        let _arena = enter_arena(self.arena.is_some())?;
         let _call = rumoca_core::browser_profile::Span::new("kernel_bridge_call");
         use wasm_bindgen::JsValue;
 
@@ -103,6 +119,7 @@ impl WasmKernelRuntime {
         output: &mut [u64],
         scratch: &mut [u64],
     ) -> Result<u32, WasmCompileError> {
+        let _arena = enter_arena(self.arena.is_some())?;
         let _call = rumoca_core::browser_profile::Span::new("kernel_bridge_call");
         use wasm_bindgen::JsValue;
         let input_ptr = ptr_to_wasm_i32(input.as_ptr())?;
@@ -128,6 +145,7 @@ impl WasmKernelRuntime {
         scratch: &mut [u64],
         lanes: &mut [u64],
     ) -> Result<u32, WasmCompileError> {
+        let _arena = enter_arena(self.arena.is_some())?;
         let _call = rumoca_core::browser_profile::Span::new("kernel_bridge_call");
         use wasm_bindgen::JsValue;
         let y_ptr = ptr_to_wasm_i32(y.as_ptr())?;
@@ -160,6 +178,7 @@ impl WasmKernelRuntime {
         time: f64,
         scratch: &mut [f64],
     ) -> Result<u32, WasmCompileError> {
+        let _arena = enter_arena(self.arena.is_some())?;
         let _call = rumoca_core::browser_profile::Span::new("kernel_bridge_call");
         use wasm_bindgen::JsValue;
         let y_ptr = ptr_to_wasm_i32(y.as_ptr())?;
@@ -181,9 +200,7 @@ impl WasmKernelRuntime {
     }
 }
 
-pub(crate) fn instantiate(
-    module_bytes: &[u8],
-) -> Result<js_sys::WebAssembly::Instance, WasmCompileError> {
+pub(crate) fn instantiate(module_bytes: &[u8]) -> Result<BrowserInstance, WasmCompileError> {
     instantiate_imports(module_bytes, None)
 }
 
@@ -191,23 +208,24 @@ pub(crate) fn instantiate(
 pub(crate) fn instantiate_with_operations(
     module_bytes: &[u8],
     operations: &js_sys::Object,
-) -> Result<js_sys::WebAssembly::Instance, WasmCompileError> {
+) -> Result<BrowserInstance, WasmCompileError> {
     instantiate_imports(module_bytes, Some(operations))
 }
 
 fn instantiate_imports(
     module_bytes: &[u8],
     operations: Option<&js_sys::Object>,
-) -> Result<js_sys::WebAssembly::Instance, WasmCompileError> {
+) -> Result<BrowserInstance, WasmCompileError> {
     let _instantiate =
         rumoca_core::browser_profile::Span::new("kernel_module_compile_and_instantiate");
     use js_sys::Object;
     use js_sys::Reflect;
     use js_sys::Uint8Array;
-    use js_sys::WebAssembly;
     use wasm_bindgen::JsValue;
 
-    let wasm_bytes = Uint8Array::from(module_bytes);
+    let linked = crate::browser_arena::link_arena(module_bytes)
+        .map_err(|err| WasmCompileError::Backend(format!("arena module link failed: {err}")))?;
+    let wasm_bytes = Uint8Array::from(linked.as_ref().map_or(module_bytes, |code| &code.bytes));
     let module = WebAssembly::Module::new(&wasm_bytes.into())
         .map_err(|err| WasmCompileError::Backend(format!("module create failed: {err:?}")))?;
 
@@ -215,6 +233,10 @@ fn instantiate_imports(
     let env = Object::new();
     Reflect::set(&env, &JsValue::from_str("memory"), &wasm_bindgen::memory())
         .map_err(|err| WasmCompileError::Backend(format!("memory import set failed: {err:?}")))?;
+    let arena = linked
+        .as_ref()
+        .map(|code| arena::install(&env, code.pages))
+        .transpose()?;
     install_math_abi(&env)?;
 
     Reflect::set(&imports, &JsValue::from_str("env"), &env)
@@ -225,8 +247,9 @@ fn instantiate_imports(
             WasmCompileError::Backend(format!("operation import set failed: {err:?}"))
         })?;
     }
-    WebAssembly::Instance::new(&module, &imports)
-        .map_err(|err| WasmCompileError::Backend(format!("module instantiate failed: {err:?}")))
+    let instance = WebAssembly::Instance::new(&module, &imports)
+        .map_err(|err| WasmCompileError::Backend(format!("module instantiate failed: {err:?}")))?;
+    Ok(BrowserInstance { instance, arena })
 }
 
 pub(crate) fn status_value(result: wasm_bindgen::JsValue) -> Result<u32, WasmCompileError> {
@@ -273,11 +296,11 @@ pub(crate) fn ptr_to_wasm_i32<T>(ptr: *const T) -> Result<u32, WasmCompileError>
 
 /// The function keeps its original Wasm instance alive, including direct imports.
 pub(crate) fn exported_function(
-    instance: &js_sys::WebAssembly::Instance,
+    instance: &BrowserInstance,
     export: &str,
 ) -> Result<js_sys::Function, WasmCompileError> {
     use wasm_bindgen::{JsCast, JsValue};
-    let value = js_sys::Reflect::get(&instance.exports(), &JsValue::from_str(export))
+    let value = js_sys::Reflect::get(&instance.instance.exports(), &JsValue::from_str(export))
         .map_err(|err| WasmCompileError::Backend(format!("missing eval export: {err:?}")))?;
     value.dyn_into::<js_sys::Function>().map_err(|_| {
         WasmCompileError::Backend(format!("{export} export is not a callable function"))
@@ -286,11 +309,11 @@ pub(crate) fn exported_function(
 
 /// The instance's exported trial-fault global, if its module declares one.
 pub(crate) fn trial_fault_global(
-    instance: &js_sys::WebAssembly::Instance,
+    instance: &BrowserInstance,
 ) -> Option<js_sys::WebAssembly::Global> {
     use wasm_bindgen::{JsCast, JsValue};
     js_sys::Reflect::get(
-        &instance.exports(),
+        &instance.instance.exports(),
         &JsValue::from_str(crate::typed_call::TRIAL_FAULT_EXPORT),
     )
     .ok()?

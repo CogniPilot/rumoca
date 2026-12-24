@@ -65,6 +65,8 @@ mod retained_native_program;
 ))]
 #[doc(hidden)]
 pub use retained_native_program::{LinkedNativeGuestModel, receive_fixed_native_guest_model};
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+mod browser_arena;
 #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
 mod host_runtime;
 #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
