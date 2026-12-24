@@ -144,6 +144,31 @@ package Examples "Native Modelica rendering of ECS entity data"
     annotation(experiment(StopTime=1,Interval=0.02));
   end OccludingPanel;
 
+  model MeshOccluder "Moving triangle edge sampled with and without a nearer occluder"
+    MeshEdgeSample view(nTriangles=3);
+    MeshEdgeSample hidden(nTriangles=3);
+  protected
+    Real offset;
+    constant Real colors[3,3]={{0.82,0.10,0.02},{0.02,0.20,0.92},{0.19,0.80,0.11}};
+    constant Real back[3,3]={{-4,-3,3},{4,-3,3},{0,7,3}};
+    constant Real cover[3,3]={{-4,-3,1},{4,-3,1},{0,7,1}};
+  equation
+    offset = 0.4*time-0.2;
+    view.pixel = {0,0};
+    hidden.pixel = view.pixel;
+    view.background = zeros(3);
+    hidden.background = view.background;
+    view.colors = colors;
+    hidden.colors = colors;
+    view.vertices[1,:,:] = {{offset,2,2},{offset,-2,2},{-3,0,2}};
+    view.vertices[2,:,:] = back;
+    view.vertices[3,:,:] = cover + [10,0,0;10,0,0;10,0,0];
+    hidden.vertices[1,:,:] = view.vertices[1,:,:];
+    hidden.vertices[2,:,:] = back;
+    hidden.vertices[3,:,:] = cover;
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end MeshOccluder;
+
   model Pixel "Sphere and plane proof for one GPU invocation"
     input Real width(min=1)=64;
     input Real height(min=1)=48;

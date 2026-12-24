@@ -6,6 +6,7 @@ TextureSample
 SilhouetteSample
 StraightEdgeCoverage
 VisibilityEdge
+MeshEdgeSample
 ViewportVertex
 OceanEnvironment
 OceanReflection
