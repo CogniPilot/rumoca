@@ -4,7 +4,10 @@
 //! defaults its bases declare (`final smoothModel = true` over the interface's
 //! `smoothModel = false`). Every element of an array reads them like a scalar
 //! beside it, and the value does not depend on the order the components are
-//! declared in, which is the order their scopes are visited.
+//! declared in, which is the order their scopes are visited. A package a
+//! base's extends clause redeclares (`Mid extends Base(redeclare package Sub =
+//! Smooth)`) is the one its constants read, unless a clause nearer the
+//! package redeclared it first.
 
 use rumoca_ir_ast as ast;
 use rumoca_ir_flat as flat;
@@ -114,6 +117,78 @@ package P
     FlowPipe pipe(redeclare package Medium = Medium);
     Boundary sink(redeclare package Medium = Medium);
   end OnePhaseLoop;
+
+  // A package redeclared in a middle package's extends clause, read through
+  // a package whose own extends clause modifies a constant.
+  package Redeclared
+    package Rough
+      constant Boolean smoothModel = false;
+    end Rough;
+    package Smooth
+      constant Boolean smoothModel = true;
+    end Smooth;
+    partial package Base
+      replaceable package Sub = Rough;
+      constant Boolean own = false;
+      model State
+        Real x;
+        Real fromSmooth = 1;
+        Real fromBase = 2;
+      equation
+        if Sub.smoothModel then
+          x = fromSmooth;
+        else
+          x = fromBase;
+        end if;
+      end State;
+    end Base;
+    package Mid
+      extends Base(redeclare package Sub = Smooth, own = true);
+    end Mid;
+    package MidOnlyRedeclare
+      extends Base(redeclare package Sub = Smooth);
+    end MidOnlyRedeclare;
+    package ResetOwn
+      extends Mid(own = false);
+    end ResetOwn;
+    package RepeatOwn
+      extends Mid(own = true);
+    end RepeatOwn;
+    package AddOwn
+      extends MidOnlyRedeclare(own = true);
+    end AddOwn;
+    package OuterRough
+      extends Mid(redeclare package Sub = Rough, own = true);
+    end OuterRough;
+    package InnerRough
+      extends Base(redeclare package Sub = Rough);
+    end InnerRough;
+    package NearerSmooth
+      extends InnerRough(redeclare package Sub = Smooth);
+    end NearerSmooth;
+    package NearerSmoothTop
+      extends NearerSmooth(own = true);
+    end NearerSmoothTop;
+    model Holder
+      replaceable package Medium = Base;
+      Medium.State medium;
+    end Holder;
+
+    model RedeclaredInBase
+      ResetOwn.State resetOwn;
+      RepeatOwn.State repeatOwn;
+      AddOwn.State addOwn;
+    end RedeclaredInBase;
+
+    model RedeclaredInBaseThroughSlot
+      Holder holder(redeclare package Medium = RepeatOwn);
+    end RedeclaredInBaseThroughSlot;
+
+    model NearestRedeclare
+      OuterRough.State outerRough;
+      NearerSmoothTop.State nearerSmooth;
+    end NearestRedeclare;
+  end Redeclared;
 end P;
 "#;
 
@@ -204,4 +279,37 @@ fn a_final_modifier_replaces_a_default_two_packages_up() {
             "{scope} reads PartialTwoPhase's default instead of OnePhase's final value"
         );
     }
+}
+
+#[test]
+fn a_package_a_base_clause_redeclares_survives_a_modified_extends() {
+    let model = flatten("P.Redeclared.RedeclaredInBase");
+    for scope in ["resetOwn", "repeatOwn", "addOwn"] {
+        assert!(
+            reads_smooth_branch(&model, scope),
+            "{scope} reads Base's Sub instead of the Smooth its middle package redeclares"
+        );
+    }
+}
+
+#[test]
+fn a_package_selected_for_a_slot_reads_the_package_its_base_redeclares() {
+    let model = flatten("P.Redeclared.RedeclaredInBaseThroughSlot");
+    assert!(
+        reads_smooth_branch(&model, "holder.medium"),
+        "holder.medium reads Base's Sub instead of the Smooth Mid redeclares"
+    );
+}
+
+#[test]
+fn the_package_redeclaration_nearest_the_package_wins() {
+    let model = flatten("P.Redeclared.NearestRedeclare");
+    assert!(
+        !reads_smooth_branch(&model, "outerRough"),
+        "Mid's redeclaration replaced OuterRough's own"
+    );
+    assert!(
+        reads_smooth_branch(&model, "nearerSmooth"),
+        "InnerRough's redeclaration replaced NearerSmooth's"
+    );
 }

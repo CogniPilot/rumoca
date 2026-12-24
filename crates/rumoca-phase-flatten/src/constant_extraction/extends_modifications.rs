@@ -5,13 +5,44 @@ use super::*;
 
 /// Recursively extract constants from an extends chain, using a prefix alias.
 /// Uses scope-based resolution for relative extends names.
+///
+/// MLS 3.7 section 7.3: a package an inner clause of the chain redeclares
+/// (`Mid extends Base(redeclare package Sub = SubB)`) is the one the chain's
+/// constants read, unless a clause nearer `ext` redeclared it first.
 pub(crate) fn extract_extends_chain_constants(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    alias: &str,
+    (owner, ext): (&ast::ClassDef, &rumoca_ir_ast::Extend),
+    resolve_context: &str,
+    ctx: &mut Context,
+) {
+    let redeclared = redeclared_packages(ext)
+        .map(|(alias_name, _)| alias_name.to_string())
+        .collect();
+    walk_extends_chain(
+        tree,
+        class_index,
+        alias,
+        (owner, &ext.base_name.to_string()),
+        resolve_context,
+        ctx,
+        Some(redeclared),
+    );
+}
+
+/// The chain walk of [`extract_extends_chain_constants`]. `redeclared` holds
+/// the aliases a clause nearer the start redeclared; `None` walks a
+/// redeclared package's own chain, whose clauses' redeclarations are not
+/// applied.
+fn walk_extends_chain(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     alias: &str,
     (owner, base_name): (&ast::ClassDef, &str),
     resolve_context: &str,
     ctx: &mut Context,
+    redeclared: Option<std::collections::HashSet<String>>,
 ) {
     // MLS §7.1: the package whose extends clause starts the chain inherits
     // every constant the chain declares, and their bindings name its members.
@@ -22,6 +53,7 @@ pub(crate) fn extract_extends_chain_constants(
     let mut walk = ExtendsChainWalk {
         visited: std::collections::HashSet::new(),
         exposing_package,
+        redeclared,
     };
     extract_extends_chain_constants_inner(
         tree,
@@ -34,11 +66,13 @@ pub(crate) fn extract_extends_chain_constants(
     );
 }
 
-/// The state of one extends-chain walk: the classes already visited and the
-/// package that inherits their constants.
+/// The state of one extends-chain walk: the classes already visited, the
+/// package that inherits their constants, and the package aliases a clause
+/// already redeclared (`None` when redeclarations are not applied).
 pub(crate) struct ExtendsChainWalk<'a> {
     visited: std::collections::HashSet<String>,
     exposing_package: Option<(&'a str, rumoca_core::DefId)>,
+    redeclared: Option<std::collections::HashSet<String>>,
 }
 
 pub(crate) fn extract_extends_chain_constants_inner(
@@ -74,6 +108,16 @@ pub(crate) fn extract_extends_chain_constants_inner(
     );
     for ext in &base_class.extends {
         extract_inner_extends_modification_constants(tree, class_index, alias, ext, &qname, ctx);
+        if let Some(redeclared) = walk.redeclared.as_mut() {
+            extract_inner_extends_redeclare_package_constants(
+                tree,
+                class_index,
+                alias,
+                (ext, &qname),
+                redeclared,
+                ctx,
+            );
+        }
         extract_extends_chain_constants_inner(
             tree,
             class_index,
@@ -83,6 +127,32 @@ pub(crate) fn extract_extends_chain_constants_inner(
             ctx,
             walk,
         );
+    }
+}
+
+/// The packages an inner clause `ext` of a chain redeclares, in `prefix`,
+/// except the aliases a clause nearer the start of the chain redeclared
+/// (`redeclared`, to which this clause's are added): the nearest
+/// redeclaration wins (MLS 3.7 section 7.2.4).
+fn extract_inner_extends_redeclare_package_constants(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    prefix: &str,
+    (ext, resolve_context): (&rumoca_ir_ast::Extend, &str),
+    redeclared: &mut std::collections::HashSet<String>,
+    ctx: &mut Context,
+) {
+    for (alias_name, package_name) in redeclared_packages(ext) {
+        if redeclared.insert(alias_name.to_string()) {
+            apply_redeclared_package_constants(
+                tree,
+                class_index,
+                prefix,
+                (alias_name, &package_name),
+                resolve_context,
+                ctx,
+            );
+        }
     }
 }
 
@@ -745,76 +815,86 @@ pub(crate) fn extract_extends_redeclare_package_constants(
     resolve_context: &str,
     ctx: &mut Context,
 ) {
-    for ext_mod in &ext.modifications {
-        if !ext_mod.redeclare {
-            continue;
-        }
-        let ast::Expression::Modification { target, value, .. } = &ext_mod.expr else {
-            continue;
-        };
-        if target.parts.len() != 1 {
-            continue;
-        }
+    for (alias_name, package_name) in redeclared_packages(ext) {
+        apply_redeclared_package_constants(
+            tree,
+            class_index,
+            prefix,
+            (alias_name, &package_name),
+            resolve_context,
+            ctx,
+        );
+    }
+}
 
-        let alias_name = target.parts[0].ident.text.as_ref();
-        if !alias_name.starts_with(char::is_uppercase) {
-            continue;
-        }
+/// The package redeclarations of an extends clause: `(Alias, package name)`
+/// for each `redeclare package Alias = SomePackage` modifier.
+fn redeclared_packages(ext: &rumoca_ir_ast::Extend) -> impl Iterator<Item = (&str, String)> {
+    ext.modifications
+        .iter()
+        .filter(|ext_mod| ext_mod.redeclare)
+        .filter_map(|ext_mod| {
+            let ast::Expression::Modification { target, value, .. } = &ext_mod.expr else {
+                return None;
+            };
+            let [part] = target.parts.as_slice() else {
+                return None;
+            };
+            let alias_name = part.ident.text.as_ref();
+            if !alias_name.starts_with(char::is_uppercase) {
+                return None;
+            }
+            let package_name = match value.as_ref() {
+                ast::Expression::ClassModification { target, .. } => target.to_string(),
+                ast::Expression::ComponentReference(cr) => cr.to_string(),
+                _ => return None,
+            };
+            Some((alias_name, package_name))
+        })
+}
 
-        let package_name = match value.as_ref() {
-            ast::Expression::ClassModification { target, .. } => target.to_string(),
-            ast::Expression::ComponentReference(cr) => cr.to_string(),
-            _ => continue,
-        };
+/// Inject the constants of the package `package_name` that a clause
+/// redeclares as `alias_name`, in `prefix` and in `prefix.alias_name`.
+fn apply_redeclared_package_constants(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    prefix: &str,
+    (alias_name, package_name): (&str, &str),
+    resolve_context: &str,
+    ctx: &mut Context,
+) {
+    let package_class = resolve_class_in_scope_indexed(class_index, package_name, resolve_context)
+        .0
+        .or_else(|| class_index.get_by_qualified_name(package_name));
+    let Some(package_class) = package_class else {
+        return;
+    };
+    if !matches!(package_class.class_type, rumoca_core::ClassType::Package) {
+        return;
+    }
 
-        let package_class =
-            resolve_class_in_scope_indexed(class_index, &package_name, resolve_context)
-                .0
-                .or_else(|| class_index.get_by_qualified_name(&package_name));
-        let Some(package_class) = package_class else {
-            continue;
-        };
-        if !matches!(package_class.class_type, rumoca_core::ClassType::Package) {
-            continue;
-        }
+    let alias_scope = make_prefixed_name(prefix, alias_name);
+    extract_constants_from_class_with_prefix(class_index, &alias_scope, package_class, ctx);
+    extract_constants_from_class_with_prefix(class_index, prefix, package_class, ctx);
 
-        let alias_scope = make_prefixed_name(prefix, alias_name);
-        extract_constants_from_class_with_prefix(class_index, &alias_scope, package_class, ctx);
-        extract_constants_from_class_with_prefix(class_index, prefix, package_class, ctx);
-
-        for pkg_ext in &package_class.extends {
+    for pkg_ext in &package_class.extends {
+        for scope in [alias_scope.as_str(), prefix] {
             extract_extends_modification_constants(
                 tree,
                 class_index,
-                &alias_scope,
+                scope,
                 pkg_ext,
                 resolve_context,
                 ctx,
             );
-            extract_extends_chain_constants(
+            walk_extends_chain(
                 tree,
                 class_index,
-                &alias_scope,
+                scope,
                 (package_class, &pkg_ext.base_name.to_string()),
                 resolve_context,
                 ctx,
-            );
-
-            extract_extends_modification_constants(
-                tree,
-                class_index,
-                prefix,
-                pkg_ext,
-                resolve_context,
-                ctx,
-            );
-            extract_extends_chain_constants(
-                tree,
-                class_index,
-                prefix,
-                (package_class, &pkg_ext.base_name.to_string()),
-                resolve_context,
-                ctx,
+                None,
             );
         }
     }
