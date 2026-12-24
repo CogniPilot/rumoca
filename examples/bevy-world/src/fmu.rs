@@ -198,14 +198,6 @@ fn render_layout(model: &NativeModel, variables: &Variables<'_, '_>) -> Result<(
         .ok_or_else(|| io::Error::other("No ECS Render table with id, meshId and [n,7] pose"))??)
 }
 
-fn index(value: f64) -> Result<u32> {
-    if value.is_finite() && value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value) {
-        Ok(value as u32)
-    } else {
-        Err(io::Error::other(format!("Invalid ECS identifier {value}")).into())
-    }
-}
-
 impl Simulation {
     pub fn open(path: &Path) -> Result<Self> {
         let archive = tempfile::tempdir()?;
@@ -319,12 +311,7 @@ impl Simulation {
         let (meshes, positions) = rest.split_at(self.entities);
         self.poses.clear();
         for ((id, mesh), row) in ids.iter().zip(meshes).zip(positions.chunks_exact(7)) {
-            self.poses.push(EntityPose {
-                id: index(*id)?,
-                mesh: index(*mesh)?,
-                position: row[..3].try_into()?,
-                quaternion: row[3..].try_into()?,
-            });
+            self.poses.push(EntityPose::from_enu_row(*id, *mesh, row)?);
         }
         Ok(&self.poses)
     }

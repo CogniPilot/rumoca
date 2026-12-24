@@ -1,13 +1,31 @@
 // The one pose frame change (viewer/frames.mjs): ENU poses land where the
 // worlds have always drawn them, and the quaternion's scalar-first order is held.
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {enuQuaternionToScene, enuToScene, linkToScene, poseToScene, sceneQuaternionToEnu, sceneToEnu} from '../viewer/frames.mjs';
+import {renderedEntity, renderedLayout} from '../viewer/render-system.mjs';
 
 const close = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-12, `${what}: ${a} vs ${b}`);
 // A quaternion and its negation are the same rotation.
 const sameRotation = (a, b, what) => close(Math.abs(a.dot(b)), 1, what);
+
+test('the shared ENU replay matches the Bevy scene', async () => {
+  const fixture = new URL('../../../examples/bevy-world/tests/render-replay.json', import.meta.url);
+  const layout = renderedLayout([
+    {name: 'render.id', dimensions: [1]}, {name: 'render.pose', dimensions: [1, 7]},
+    {name: 'render.meshId', dimensions: [1]},
+  ]);
+  for (const {row: [id, meshId, ...pose], translation, forward} of JSON.parse(await readFile(fixture, 'utf8'))) {
+    const frame = renderedEntity(layout, Float64Array.of(id, ...pose, meshId), 0);
+    const object = poseToScene(frame, new T.Object3D());
+    assert.equal(frame.id, id);
+    assert.equal(frame.meshId, meshId);
+    assert.ok(object.position.distanceTo(new T.Vector3(...translation)) < 1e-12);
+    assert.ok(new T.Vector3(1, 0, 0).applyQuaternion(object.quaternion).distanceTo(new T.Vector3(...forward)) < 1e-12);
+  }
+});
 
 test('an ENU point lands where City draws it: east, up, minus north', () => {
   const point = enuToScene(3, 4, 5);

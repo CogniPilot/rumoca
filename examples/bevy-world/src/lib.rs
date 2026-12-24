@@ -40,6 +40,29 @@ pub fn enu_vector(vector: [f32; 3]) -> Vec3 {
 }
 
 impl EntityPose {
+    /// Decode one Render system pose in ENU metres with a scalar-first quaternion.
+    pub fn from_enu_row(id: f64, mesh: f64, row: &[f64]) -> Result<Self> {
+        fn identifier(value: f64) -> Result<u32> {
+            if value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value) {
+                Ok(value as u32)
+            } else {
+                Err(io::Error::other(format!("Invalid ECS identifier {value}")).into())
+            }
+        }
+        let [e, n, u, w, x, y, z] = row else {
+            return Err(io::Error::other(
+                "ECS pose needs seven ENU position and quaternion values",
+            )
+            .into());
+        };
+        Ok(Self {
+            id: identifier(id)?,
+            mesh: identifier(mesh)?,
+            position: [*e, *n, *u],
+            quaternion: [*w, *x, *y, *z],
+        })
+    }
+
     fn transform(&self) -> Result<Transform> {
         let position = enu_vector(self.position.map(|value| value as f32));
         let [w, x, y, z] = self.quaternion.map(|value| value as f32);

@@ -5,6 +5,36 @@ use rumoca_bevy_world::{
 };
 use std::collections::BTreeMap;
 
+#[derive(serde::Deserialize)]
+struct ReplayPose {
+    row: [f64; 9],
+    translation: [f32; 3],
+    forward: [f32; 3],
+}
+
+#[test]
+fn shared_enu_replay_matches_the_browser_scene() {
+    let replay: Vec<ReplayPose> = serde_json::from_str(include_str!("render-replay.json")).unwrap();
+    let mut world = World::new();
+    for frame in replay {
+        let pose = EntityPose::from_enu_row(frame.row[0], frame.row[1], &frame.row[2..]).unwrap();
+        apply_frame(&mut world, &[pose]).unwrap();
+        let mut query = world.query::<(&SimulationEntity, &Transform)>();
+        let (entity, transform) = query.single(&world).unwrap();
+        assert_eq!(f64::from(entity.id), frame.row[0]);
+        assert_eq!(f64::from(entity.mesh), frame.row[1]);
+        assert!(
+            transform
+                .translation
+                .distance(Vec3::from_array(frame.translation))
+                < 1e-6
+        );
+        assert!((transform.rotation * Vec3::X).distance(Vec3::from_array(frame.forward)) < 1e-6);
+    }
+    assert!(EntityPose::from_enu_row(1.5, 2.0, &[0.0; 7]).is_err());
+    assert!(EntityPose::from_enu_row(1.0, 2.0, &[0.0; 6]).is_err());
+}
+
 fn pose(id: u32, x: f64) -> EntityPose {
     EntityPose {
         id,
