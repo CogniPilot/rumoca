@@ -202,10 +202,14 @@ fn commit_lanes(
     count: usize,
     tol: f64,
 ) -> bool {
-    let mut changed = false;
-    for offset in 0..count {
-        changed |= update_slot(&mut params[dest + offset], source[start + offset], tol);
+    // A short caller buffer may omit even the first lane of this run.
+    if count == 0 {
+        return false;
     }
+    let source = &source[start..start + count];
+    let destination = &mut params[dest..dest + count];
+    let changed = crate::runtime_values_changed(destination, source, tol);
+    destination.copy_from_slice(source);
     changed
 }
 
@@ -218,10 +222,12 @@ fn commit_lanes_in_place(
     count: usize,
     tol: f64,
 ) -> bool {
-    let mut changed = false;
-    for offset in 0..count {
-        let value = params[start + offset];
-        changed |= update_slot(&mut params[dest + offset], value, tol);
+    if count == 0 {
+        return false;
     }
+    let source = start..start + count;
+    let changed =
+        crate::runtime_values_changed(&params[dest..dest + count], &params[source.clone()], tol);
+    params.copy_within(source, dest);
     changed
 }

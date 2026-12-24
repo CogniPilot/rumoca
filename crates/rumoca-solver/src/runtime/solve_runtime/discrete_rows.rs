@@ -1870,8 +1870,6 @@ impl ScalarExecutionView<'_> {
     ) -> Result<bool, RuntimeSolveError> {
         let mut changed_any = false;
         for event_iteration in 0..max_iters {
-            let mut eval_p = self.scalar.observation_refresh_p_scratch.borrow_mut();
-            copy_runtime_values_into(&mut eval_p, p, "observation refresh P snapshot")?;
             let snapshot = DiscretePreSnapshot {
                 row_filter: EventUpdateRowFilter::All,
                 root_relation_overrides: &[],
@@ -1892,15 +1890,16 @@ impl ScalarExecutionView<'_> {
                     "observation refresh row values",
                 )?;
             }
+            // Each observation evaluates against the same entry buffers.
+            // Only success at every row publishes the staged writes below.
             self.collect_uncoupled_scalar_observation_values(
                 y,
-                &eval_p,
+                p,
                 t,
                 &snapshot,
                 &mut eval_p_cache,
                 &mut values,
             )?;
-            drop(eval_p);
             let mut changed = false;
             for (target, value) in values.iter().copied() {
                 changed |= solve_eval::apply_scalar_slot_value_exact(target, value, y, p)?;

@@ -621,7 +621,6 @@ impl SolveRuntime {
             root_condition_plan,
             discrete_rhs,
             observation_refresh_scalar_rows,
-            observation_refresh_p_scratch: RefCell::new(Vec::new()),
             observation_refresh_values_scratch: RefCell::new(Vec::new()),
             clock_partition_intermediates: prepare(
                 |primary| &primary.clock_partition_intermediates,

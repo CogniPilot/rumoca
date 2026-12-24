@@ -390,7 +390,6 @@ struct ScalarExecutionInventory {
     discrete_rhs: PreparedScalarProgramBlock,
     /// Compiler-selected scalar rows for public observation, indexed once.
     observation_refresh_scalar_rows: Box<[usize]>,
-    observation_refresh_p_scratch: RefCell<Vec<f64>>,
     observation_refresh_values_scratch: RefCell<Vec<(solve::ScalarSlot, f64)>>,
     /// SOLVE-C57 intermediate-definition refresh rows (private work state only).
     clock_partition_intermediates: PreparedScalarProgramBlock,

@@ -169,3 +169,30 @@ fn seed_matches_the_binding_walk_including_its_first_error() {
         );
     }
 }
+
+#[test]
+fn bulk_commit_copies_unchanged_lanes_and_preserves_the_change_test() {
+    let model = model(vec![
+        ordinary(2, y(0)),
+        ordinary(3, y(1)),
+        ordinary(4, p(0)),
+        ordinary(5, p(1)),
+    ]);
+    let plan = PreBindingPlan::new(bindings(&model));
+    let y = [-0.0, 2.0];
+    for (start, tol) in [
+        ([-0.0, 1.0, 0.0, 2.125, 0.0, 1.0], 0.1),
+        ([-0.0, f64::INFINITY, 0.0, f64::NAN, 0.0, 1.0], 0.1),
+    ] {
+        let mut expected = start;
+        let mut actual = start;
+        assert_eq!(
+            plan.commit_after_event_at(&model, &y, &mut actual, None, tol),
+            commit_pre_params_after_event_at(&model, &y, &mut expected, None, tol),
+        );
+        assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+    }
+
+    let mut no_destinations = [0.0, 1.0];
+    assert!(!plan.commit_after_event_at(&model, &y, &mut no_destinations, None, 0.0));
+}
