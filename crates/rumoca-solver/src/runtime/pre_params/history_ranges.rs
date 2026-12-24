@@ -6,11 +6,18 @@ mod tests;
 use super::*;
 use crate::runtime::event_history::{EventIterationRange, copy_validated_event_iteration_ranges};
 
-struct HistoryRange<'a> {
-    current: &'a [f64],
+struct HistorySpan {
+    source: solve::PreParamSource,
     destination: usize,
+    count: usize,
     value_kind: solve::EventIterationValueKind,
     fixed_point: bool,
+}
+
+struct CheckedHistory<'current, 'pre> {
+    current: &'current [f64],
+    pre: &'pre [f64],
+    same_bits: bool,
 }
 
 pub(super) fn settled(
@@ -77,7 +84,7 @@ fn paired_slices<'a>(
     p: &'a [f64],
 ) -> Option<(&'a [f64], &'a [f64])> {
     let binding = bindings.get(start..)?.get(..count)?.first()?;
-    let (source, base) = binding_source(binding, y, p);
+    let (source, base) = binding_source(&binding.source, y, p);
     Some((
         source.get(base..)?.get(..count)?,
         p.get(binding.dest_p_index..)?.get(..count)?,
@@ -95,6 +102,42 @@ fn settled_lane(
     Ok(current == pre)
 }
 
+/// Advance ordinary history from the parameter buffer of the just-completed
+/// pass. The Solve contract proves all current lanes are P-backed and disjoint
+/// from every history destination and from the initial-event flag.
+pub(crate) fn advance_in_place(
+    model: &solve::SolveModel,
+    y: &[f64],
+    params: &mut [f64],
+) -> Result<bool, RuntimeSolveError> {
+    let runs = &model.problem.discrete.event_iteration_plan.runs;
+    let mut copies = Vec::with_capacity(runs.len());
+    let mut changed = false;
+    for (index, run) in runs.iter().enumerate() {
+        let Some(span) = history_span(model, run, index)? else {
+            continue;
+        };
+        let values = span.checked_slices(y, params, params, index)?;
+        if span.fixed_point && !values.same_bits {
+            changed = changed || values.current != values.pre;
+            copies.push(span);
+        }
+    }
+    for span in copies {
+        let count = span.count;
+        let destination = span.destination;
+        match span.source {
+            solve::PreParamSource::P { index } => {
+                params.copy_within(index..index + count, destination);
+            }
+            solve::PreParamSource::Y { index } => {
+                params[destination..destination + count].copy_from_slice(&y[index..index + count]);
+            }
+        }
+    }
+    Ok(changed)
+}
+
 pub(super) fn advance(
     model: &solve::SolveModel,
     source_y: &[f64],
@@ -110,43 +153,41 @@ pub(super) fn advance(
         .iter()
         .enumerate()
     {
-        if let Some(range) = history_range(model, run, index, source_y, source_p, params)? {
-            owners.push(range);
+        if let Some(span) = history_span(model, run, index)? {
+            let values = span.checked_slices(source_y, source_p, params, index)?;
+            owners.push((span, values.current));
         }
     }
-    owners.sort_by_key(|range| range.destination);
+    owners.sort_by_key(|(span, _)| span.destination);
     let mut ranges = Vec::with_capacity(owners.len());
     let mut remaining = params;
     let mut cursor = 0;
-    for owner in owners {
-        let offset = owner
+    for (span, current) in owners {
+        let offset = span
             .destination
             .checked_sub(cursor)
             .ok_or_else(|| RuntimeSolveError::solve_ir("event-iteration history ranges overlap"))?;
         let (_, tail) = remaining.split_at_mut(offset);
-        let (pre, tail) = tail.split_at_mut(owner.current.len());
+        let (pre, tail) = tail.split_at_mut(span.count);
         remaining = tail;
-        cursor = owner.destination + owner.current.len();
+        cursor = span.destination + span.count;
         ranges.push(EventIterationRange {
-            current: owner.current,
+            current,
             pre,
-            value_kind: owner.value_kind,
-            fixed_point: owner.fixed_point,
+            value_kind: span.value_kind,
+            fixed_point: span.fixed_point,
         });
     }
-    // history_range validated every current and pre value of every run, with
+    // checked_slices validated every current and pre value of every run, with
     // equal extents, before any write; validating again would only repeat it.
     Ok(copy_validated_event_iteration_ranges(&mut ranges))
 }
 
-fn history_range<'a>(
+fn history_span(
     model: &solve::SolveModel,
     run: &solve::EventIterationRun,
     index: usize,
-    source_y: &'a [f64],
-    source_p: &'a [f64],
-    params: &[f64],
-) -> Result<Option<HistoryRange<'a>>, RuntimeSolveError> {
+) -> Result<Option<HistorySpan>, RuntimeSolveError> {
     let storage = &model.problem.solve_layout.variable_storage_runs[run.variable];
     let fixed_point = event_iteration_run_iterates(model, run)?;
     if storage.scalar_count == 0 {
@@ -162,36 +203,74 @@ fn history_range<'a>(
                 "event-iteration run {index} binding range is out of bounds"
             ))
         })?;
-    let (source, base) = binding_source(binding, source_y, source_p);
-    let current = checked_range(source, base, storage.scalar_count, index, "current")?;
-    let pre = checked_range(
-        params,
-        binding.dest_p_index,
-        storage.scalar_count,
-        index,
-        "pre",
-    )?;
     let value_kind = storage
         .event_iteration_kind()
         .expect("validated event plan references a typed discrete variable");
-    for (&current, &pre) in current.iter().zip(pre) {
-        validate_event_iteration_value(value_kind, current, index, "current")?;
-        validate_event_iteration_value(value_kind, pre, index, "pre")?;
-    }
-    Ok(Some(HistoryRange {
-        current,
+    Ok(Some(HistorySpan {
+        source: binding.source.clone(),
         destination: binding.dest_p_index,
+        count: storage.scalar_count,
         value_kind,
         fixed_point,
     }))
 }
 
+impl HistorySpan {
+    fn checked_slices<'a, 'b>(
+        &self,
+        y: &'a [f64],
+        p: &'a [f64],
+        params: &'b [f64],
+        index: usize,
+    ) -> Result<CheckedHistory<'a, 'b>, RuntimeSolveError> {
+        let (source, base) = binding_source(&self.source, y, p);
+        let current = checked_range(source, base, self.count, index, "current")?;
+        let pre = checked_range(params, self.destination, self.count, index, "pre")?;
+        if self.value_kind == solve::EventIterationValueKind::Real
+            && self.count >= 16
+            && let Some(same_bits) = finite_history_bits_equal(current, pre)
+        {
+            return Ok(CheckedHistory {
+                current,
+                pre,
+                same_bits,
+            });
+        }
+        for (&current, &pre) in current.iter().zip(pre) {
+            validate_event_iteration_value(self.value_kind, current, index, "current")?;
+            validate_event_iteration_value(self.value_kind, pre, index, "pre")?;
+        }
+        Ok(CheckedHistory {
+            current,
+            pre,
+            same_bits: false,
+        })
+    }
+}
+
+/// A valid, bit-equal range already holds the required history. Comparing
+/// bits preserves the transfer of a changed sign of zero without reporting
+/// a numerical change. Invalid input returns to the ordered diagnostic walk.
+fn finite_history_bits_equal(current: &[f64], pre: &[f64]) -> Option<bool> {
+    let (valid, different) =
+        current
+            .iter()
+            .zip(pre)
+            .fold((true, 0), |(valid, different), (&a, &b)| {
+                (
+                    valid & a.is_finite() & b.is_finite(),
+                    different | (a.to_bits() ^ b.to_bits()),
+                )
+            });
+    valid.then_some(different == 0)
+}
+
 fn binding_source<'a>(
-    binding: &solve::PreParamBinding,
+    source: &solve::PreParamSource,
     y: &'a [f64],
     p: &'a [f64],
 ) -> (&'a [f64], usize) {
-    match binding.source {
+    match *source {
         solve::PreParamSource::Y { index } => (y, index),
         solve::PreParamSource::P { index } => (p, index),
     }

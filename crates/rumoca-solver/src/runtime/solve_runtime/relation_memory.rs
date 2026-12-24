@@ -424,14 +424,7 @@ impl ScalarExecutionView<'_> {
             let mut changed = if event_iteration == 0 {
                 false
             } else {
-                // Appendix B takes the history of the prior complete pass.
-                // Capture it before changing the live parameters.
-                let iter_pre_p = copy_runtime_values(p, "projected event iteration p snapshot")?;
-                // MLS §8.6: `initial()` holds for the initialization pass
-                // only; every later pass at this instant is the event
-                // iteration that must follow it.
-                self.set_initial_event_flag(p, false);
-                advance_event_iteration_pre_params(&self.model, y, iter_pre_p.as_slice(), p)?
+                self.advance_completed_event_pass(y, p)?
             };
             changed |= self.run_event_pass(
                 &mut DiscreteRowsSettleInput {
@@ -488,6 +481,22 @@ impl ScalarExecutionView<'_> {
         Err(RuntimeSolveError::solve_ir(format!(
             "event update iteration did not converge at t={t}"
         )))
+    }
+
+    fn advance_completed_event_pass(
+        &self,
+        y: &[f64],
+        p: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        // MLS §8.6 clears initial() after the initialization pass. History
+        // must still read the values of that completed pass.
+        if self.runtime.event_history_in_place {
+            self.set_initial_event_flag(p, false);
+            return advance_event_iteration_pre_params_in_place(&self.model, y, p);
+        }
+        let prior_p = copy_runtime_values(p, "projected event iteration p snapshot")?;
+        self.set_initial_event_flag(p, false);
+        advance_event_iteration_pre_params(&self.model, y, &prior_p, p)
     }
 
     /// Execute a non-event continuation without advancing Appendix-B memory.

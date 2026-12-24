@@ -2,6 +2,7 @@ mod binding_runs;
 mod history_ranges;
 
 pub(crate) use binding_runs::PreBindingPlan;
+pub(crate) use history_ranges::advance_in_place as advance_event_iteration_pre_params_in_place;
 
 use rumoca_ir_solve as solve;
 

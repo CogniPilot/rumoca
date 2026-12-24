@@ -21,7 +21,8 @@ use std::{
 
 use crate::runtime::delay::{DelayRuntime, DelayRuntimeSnapshot};
 use crate::runtime::pre_params::{
-    PreBindingPlan, advance_event_iteration_pre_params, event_iteration_plan_settled,
+    PreBindingPlan, advance_event_iteration_pre_params,
+    advance_event_iteration_pre_params_in_place, event_iteration_plan_settled,
 };
 use crate::runtime::projection::{
     ImplicitProjectionModel, ManifoldProjectionModel, project_algebraic_seed_with_plan,
@@ -291,6 +292,7 @@ pub struct SolveRuntime {
     clock_activation_cache: RefCell<ClockActivationCache>,
     /// The model's `pre()` bindings as copy runs, built once at construction.
     pre_bindings: PreBindingPlan,
+    event_history_in_place: bool,
     /// Which inputs a same-instant write can carry into an event owner,
     /// derived from this runtime's own model on first use.
     input_event_reach: std::cell::OnceCell<solve_eval::refresh_plan::InputEventReach>,

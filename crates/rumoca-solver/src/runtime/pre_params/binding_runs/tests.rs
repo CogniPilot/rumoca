@@ -118,12 +118,22 @@ fn an_aliased_binding_keeps_the_post_event_snapshot() {
     let model = model(vec![ordinary(1, y(0)), ordinary(2, p(1))]);
     let plan = PreBindingPlan::new(bindings(&model));
     assert!(plan.aliased);
+    assert!(!plan.can_advance_in_place(None));
     let mut expected = [0.0, 5.0, 6.0];
     commit_pre_params_after_event_at(&model, &[9.0], &mut expected, None, 0.0);
     let mut actual = [0.0, 5.0, 6.0];
     plan.commit_after_event_at(&model, &[9.0], &mut actual, None, 0.0);
     assert_eq!(actual, expected);
     assert_eq!(actual, [0.0, 9.0, 5.0]);
+}
+
+#[test]
+fn initialization_flag_must_be_disjoint_from_event_history_copies() {
+    let model = mixed();
+    let plan = PreBindingPlan::new(bindings(&model));
+    assert!(plan.can_advance_in_place(Some(3)));
+    assert!(!plan.can_advance_in_place(Some(1)));
+    assert!(!plan.can_advance_in_place(Some(11)));
 }
 
 #[test]

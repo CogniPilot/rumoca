@@ -81,10 +81,30 @@ impl PreBindingPlan {
             .iter()
             .map(|binding| binding.dest_p_index)
             .collect::<std::collections::HashSet<_>>();
-        let aliased = bindings.iter().any(|binding| {
-            matches!(binding.source, solve::PreParamSource::P { index } if destinations.contains(&index))
-        });
+        let aliased = destinations.len() != bindings.len()
+            || bindings.iter().any(|binding| {
+                matches!(binding.source, solve::PreParamSource::P { index } if destinations.contains(&index))
+            });
         Self { runs, aliased }
+    }
+
+    /// Standalone runtimes can be constructed from caller-owned layouts.
+    /// Preserve snapshot reads if their bindings overlap a write in the pass.
+    pub(crate) fn can_advance_in_place(&self, initial_flag: Option<usize>) -> bool {
+        !self.aliased
+            && initial_flag.is_none_or(|flag| {
+                self.runs.iter().all(|run| {
+                    let within = |start| {
+                        flag.checked_sub(start)
+                            .is_some_and(|offset| offset < run.len)
+                    };
+                    let is_source = matches!(
+                        run.source,
+                        solve::PreParamSource::P { index } if within(index)
+                    );
+                    !within(run.dest) && !is_source
+                })
+            })
     }
 
     /// `seed_event_entry_pre_params`, one copy per run.
