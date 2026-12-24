@@ -255,6 +255,10 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     Real minX[rows],maxX[rows],minZ[rows],maxZ[rows];
     Real panelArea,attachedArea,maxBoundLoad,boundMagnitude,chord[3],airArea,airNormalLoad,clewRise;
   algorithm
+    relaxation:=0;
+    wireStart:=zeros(3);
+    wireEnd:=zeros(3);
+    direction:=0;
     p:=old;v:=oldV;mass:=fill(.0001,n);nodal:=zeros(n,3);force:=zeros(3);moment:=zeros(3);wetArea:=0;
     pressureJump:=zeros((rows-1)*(cols-1));
     for row in 0:rows-2 loop

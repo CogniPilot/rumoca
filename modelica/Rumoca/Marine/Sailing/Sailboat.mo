@@ -208,6 +208,8 @@ model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
     Real lateralWidth,verticalWidth,angle,dragArea,sideForceRatio,amplitude,overlap,cutoff;
     Real fraction,total,loss[2];
   algorithm
+    height:=0;
+    area:=0;
     total:=0;
     loss:=zeros(2);
     for p in 1:size(traffic,1) loop

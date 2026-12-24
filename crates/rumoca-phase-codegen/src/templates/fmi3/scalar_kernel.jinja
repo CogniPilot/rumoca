@@ -1511,9 +1511,11 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             /* First same as last: the last stage is the derivative at the
                accepted state. */
             for (size_t i = 0; i < n; ++i) k[0][i] = k[{{ stages }}][i];
-            derivative_at_endpoint = last;
             if (!last) m->rmc_cs_substep = h * factor;
             t = last ? end : t + h;
+            /* The final stage also reaches the endpoint when the accepted
+               time rounds to end after the step clipping comparison. */
+            derivative_at_endpoint = t == end;
 {%- if fmi.accepted_assertions and not fmi.scalar_events %}
             /* The last stage settled the accepted point. */
             if (m->assertions_initialized && check_accepted_assertions_at(m, false) != {{ prefix }}OK) { RMC_LOG(m, "Co-Simulation step failed an assertion at an accepted substep"); return {{ prefix }}Error; }
