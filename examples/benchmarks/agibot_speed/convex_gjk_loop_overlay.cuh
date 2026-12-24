@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // GJK control flow adapted from MuJoCo Warp 4.1.0, collision_gjk.py.
 // Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 
 using GjkMatrix = wp::mat_t<4, 3, wp::float32>;
 using GjkWeights = wp::vec_t<4, wp::float32>;
@@ -10,8 +11,12 @@ static CUDA_CALLABLE RMC_GJK_RESULT generated_gjk(
     float tolerance, int iterations, RMC_SUPPORT_GEOM left, RMC_SUPPORT_GEOM right,
     Vec3 seed_left, Vec3 seed_right, int type_left, int type_right, float cutoff, bool discrete)
 {
-    GjkMatrix simplex{}, simplex_left{}, simplex_right{};
-    GjkIndices indices_left{}, indices_right{};
+    RMC_GJK_RESULT result{};
+    GjkMatrix& simplex = result.simplex;
+    GjkMatrix& simplex_left = result.simplex1;
+    GjkMatrix& simplex_right = result.simplex2;
+    GjkIndices& indices_left = result.simplex_index1;
+    GjkIndices& indices_right = result.simplex_index2;
     GjkWeights weights(1.0f, 0.0f, 0.0f, 0.0f);
     int active = 0;
     float initial[6];
@@ -48,12 +53,12 @@ static CUDA_CALLABLE RMC_GJK_RESULT generated_gjk(
             break;
         }
         if (support_state[3] == 2.0f) {
-            RMC_GJK_RESULT result{};
-            result.separated = true;
-            result.dist = 1e30f;
-            result.index1 = left.index;
-            result.index2 = right.index;
-            return result;
+            RMC_GJK_RESULT cutoff_result{};
+            cutoff_result.separated = true;
+            cutoff_result.dist = 1e30f;
+            cutoff_result.index1 = left.index;
+            cutoff_result.index2 = right.index;
+            return cutoff_result;
         }
 
         weights = generated_simplex_weights(active + 1, simplex, type_left == 3 && left.size[0] == 0.0f);
@@ -83,7 +88,6 @@ static CUDA_CALLABLE RMC_GJK_RESULT generated_gjk(
         }
     }
 
-    RMC_GJK_RESULT result{};
     result.x1 = active == 0 ? seed_left : RMC_GJK_COMBINE(active, weights, simplex_left);
     result.x2 = active == 0 ? seed_right : RMC_GJK_COMBINE(active, weights, simplex_right);
     if (distance > 0.0f) {
@@ -98,11 +102,6 @@ static CUDA_CALLABLE RMC_GJK_RESULT generated_gjk(
     const int64_t count = active;
     RMC_SUPPORT_EVAL(RMC_SUPPORT_GJK_DISTANCE, &result.dist, &distance, &count, &result.separated);
     result.dim = active;
-    result.simplex = simplex;
-    result.simplex1 = simplex_left;
-    result.simplex2 = simplex_right;
-    result.simplex_index1 = indices_left;
-    result.simplex_index2 = indices_right;
     result.index1 = left.index;
     result.index2 = right.index;
     return result;

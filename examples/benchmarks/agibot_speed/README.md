@@ -1191,6 +1191,419 @@ replay again matched all 5,438 live contacts. On MicroDuck, a 1,024-world
 repeat matched 225,491,611 values over 96 physics substeps and retained
 the twelve entry machine-code and CUDA driver resource matches.
 
+The triangle simplex projection now selects fixed coordinate pairs and
+visits the three edges in Warp's order. The isolated simplex, witness,
+and affine replay matched 1,027 cases, including three recorded inputs.
+The 320-world replay matched all 5,438 live contacts and the five
+overlap families. The capsule–mesh entry dropped from 41,525 to 27,675
+static instructions. Its local stores increased from 3,187 to 3,342
+and local storage increased from 2,848 to 2,880 bytes per thread.
+On the 320-contact frozen launch the median over 60 paired samples
+was 179.2 µs before the triangle change, 165.9 µs after it, and 85.0 µs
+for Warp. In the five controlled probes, 16 worlds in the 320-world
+launch had forced overlaps. Those launches each ran 3–8% slower than
+the preceding Rumoca build. With only the edge search changed, the
+live capsule–mesh launch took 163.8 µs versus 173.1 µs before that
+change, and the controlled overlap took 565.2 µs versus 535.6 µs.
+Changing only the coordinate selection took 174.1 versus 169.0 µs
+for the live launch and 539.6 versus 535.6 µs for the overlap.
+
+With both changes, the 320-world, 24-step rollout matched 48,998,424
+physics values, 2,945,328 constraint fields, and 1,117,038 sorted
+contact fields. Two paired PPO runs matched actor and critic weights
+after 5,120 policy transitions per engine per run. Median throughput
+was 202.11 transitions/s for the Rumoca substitutions and 202.17
+for Warp.
+
+A segment projection trial carried the selected axis and signed
+component difference through two fixed comparisons in Warp's order.
+It matched the 1,027 simplex cases and both frozen contact outputs.
+The 60-sample median live time rose from 160.8 to 214.0 µs, and the
+controlled overlap rose from 564.3 to 571.4 µs. The measured build
+retains the segment projection loop.
+
+Nsight Compute counters below cover one frozen capsule–mesh launch
+per variant on the RTX 3090, with 480 blocks of 64 threads. The live
+launch made 320 contacts. The controlled launch made 30 contacts in
+16 active worlds within the same 320-world grid. The table reports
+executed warp instructions and local-memory sectors. Timings above
+come from the separate alternating launch experiment.
+
+| Variant | Live instructions | Live local load sectors | Live local store sectors | Overlap instructions | Overlap local load sectors | Overlap local store sectors |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Warp | 4,932,990 | 247,793 | 344,389 | 234,346 | 3,468 | 9,827 |
+| Before fixed triangle branches | 6,398,484 | 509,057 | 1,764,241 | 230,225 | 4,179 | 14,966 |
+| Fixed triangle branches | 6,078,933 | 441,405 | 1,678,686 | 237,646 | 8,483 | 30,526 |
+| Fixed triangle branches with reused pair geometry | 5,436,078 | 270,951 | 1,290,124 | 228,929 | 3,110 | 13,559 |
+| Geometry constructed after rotation | 5,474,874 | 318,581 | 654,710 | 227,701 | 3,384 | 12,103 |
+
+Instruction-level source attribution assigned 617,211 theoretical
+local-store sectors to geometry setup and 936,900 to the evaluator
+call in the live fixed-triangle launch. The corresponding stock Warp
+counts were 6,160 and 265,971. Adding CUDA line information to the
+separate disassembly builds preserved the executable bytes on both sides.
+
+The pair evaluator now keeps one private geometry value for each side
+through GJK. EPA and manifold recovery read the geometry GJK updated.
+The isolated phase replay matched all 1,024 cases. The 320-world
+deterministic and 1,024-world default-configured frozen replays
+matched 5,438 and 17,446 live contacts respectively. Local bytes per
+thread fell from 2,624, 2,880, 2,864, 2,976, and 2,992 to 1,984,
+2,224, 2,336, 2,400, and 2,320 in the shape order above. All five
+convex entries still differ from Warp in machine code.
+
+The live capsule–mesh launch took 122.9 µs after geometry reuse,
+170.0 µs in the pushed build before the triangle rewrite, and
+82.9 µs in Warp. All five controlled overlap launches became faster
+than the pushed build. Capsule–mesh took 521.2 µs versus 528.4 µs
+before the triangle rewrite and 507.9 µs in Warp. Each median uses
+60 alternating launches per variant.
+
+The combined 320-world rollout again matched 48,998,424 physics values,
+2,945,328 constraint fields, and 1,117,038 sorted contact fields across
+24 steps. Both captures had 361 kernel nodes and 754 dependency edges.
+In two paired PPO runs of 5,120 transitions per engine, the median was
+206.00 transitions/s with the Rumoca substitutions and 203.11 with
+Warp. Final actor and critic weights matched bitwise in both pairs.
+Some stages in the substituted graph still run Warp kernels.
+
+Constructing the geometry record after the generated Modelica rotation
+reduced capsule–mesh local storage from 2,224 to 1,792 bytes per thread.
+Warp uses 1,288 bytes. Live local-store traffic fell by 49%. Source
+attribution on the new entry counted 16,146 theoretical local-store
+sectors at pair setup and 559,015 at the evaluator call. The line-info
+build preserved the entry's executable bytes. A diagnostic that also
+substituted the captured Warp rotation changed all 320 live contact
+distances by two FP32 ULPs, so the measured build keeps the Modelica
+rotation.
+
+In the 60-sample alternating launch comparison, the live capsule–mesh
+median was 97.3 µs, down from 122.9 µs with geometry reuse alone. Warp
+took 80.9 µs in the same comparison. Across the five controlled overlap
+launches, medians moved by at most 1.0% from the geometry reuse build.
+The five generated entries still differ from Warp in machine code.
+
+The new build matched all 5,438 and 17,444 live contacts in the
+320-world deterministic and 1,024-world default frozen fixtures,
+respectively. The 24-step rollout matched the same physics, constraint
+and sorted contact fields as the geometry reuse build. Each CUDA
+graph still had 361 kernel nodes and 754 dependency edges. The
+median of two paired 5,120-transition PPO runs was 205.76 transitions/s
+with Rumoca substitutions and 205.52 with Warp. Both pairs matched
+the final actor and critic weights bitwise.
+
+Using the private GJK result's simplex fields as loop storage removed
+the final copies of the three vertex arrays and two index arrays. The
+cutoff exit still publishes an empty simplex. Local allocation across
+the five entries changed from 1,520, 1,792, 1,840, 1,936, and 1,888 to
+1,456, 1,728, 1,840, 1,920, and 1,840 bytes per thread in the shape
+order above. In the live capsule–mesh profile, executed warp
+instructions fell from 5,474,874 to 5,339,663. Local load sectors fell
+from 318,581 to 305,722 and local store sectors rose from 654,710 to
+664,122. The separate 60-sample alternating comparison measured
+88.1 µs for both Rumoca builds and 77.8 µs for Warp. All five
+controlled overlap medians moved by less than 0.5%.
+
+Giving GJK the caller's EPA seed as its direct destination increased
+capsule–mesh local allocation to 3,632 bytes per thread. Calling
+the generated triangle operator separately from the variable-arity
+simplex operator used 3,824 bytes and raised the live median to
+123.4 µs in a comparison where the geometry construction build
+measured 92.2 µs. The replayed contact fields matched in both
+experiments. The benchmark uses the private GJK result and the
+variable-arity simplex operator.
+
+The private-result build matched 5,438 and 17,444 live contacts in
+the frozen 320- and 1,024-world fixtures. The 1,024-case phase
+replay also matched the complete EPA seed, including all simplex
+vertices and indices. The 320-world rollout
+matched the prior physics, constraint, and sorted contact fields.
+Its CUDA graph matched Warp's 361 kernel launch triples and 754
+dependency edges. Two paired 5,120-transition PPO runs measured
+median throughput of 205.52 transitions/s with Rumoca substitutions
+and 206.09 with Warp, with bitwise-identical final actor and critic
+weights. All five convex entries still differ in machine code.
+
+The typed-call renderer now passes a null assertion observer through
+nested calls when the parent has none. The generated checks still
+return their failure statuses. A CUDA probe exercised successful and
+failed calls with and without an observer and confirmed that failed
+calls left the result field untouched. All 102 typed-call tests
+passed, including the 12 assertion-carrier tests.
+
+In the production build, the 60-sample live capsule–mesh median fell
+from 96.3 to 94.2 µs, with Warp at 85.0 µs in the same comparison.
+Across all five controlled overlap launches the medians changed by
+less than 1%. Capsule–mesh local allocation fell from 1,728 to 1,712
+bytes per thread. Mesh–mesh local allocation rose from 1,840 to
+1,872 bytes. The live Nsight profile counted 5,273,763 executed
+warp instructions, 276,112 local load sectors, and 636,086 local
+store sectors. All three regenerated MicroDuck Euler and contact
+ordering headers were byte-identical to the previous build.
+
+The regenerated AgiBot branch kinematics matched 4,554,240 values
+bitwise in its independent replay. With both affected stages rebuilt,
+the 320-world combined rollout and final PPO weights remained
+bitwise-identical. Two paired PPO runs of 5,120 transitions per engine
+measured median throughput of 205.75 transitions/s with Rumoca
+substitutions and 205.03 with Warp. The captures matched all 361
+kernel launch triples and 754 dependency edges. The substituted graph
+still includes 180 native CUB kernel nodes. All five convex entries
+still differ from Warp in machine code.
+
+Expanding all four tetrahedron faces into explicit Modelica branches
+increased the live launch from 91.1 to 128.0 µs in a separate
+comparison. Restricting the change to gathers or publication kept
+the result within roughly 1 µs of the control. Leaving the
+generated simplex-weight call out of line also slowed the live
+launch. The checked variable-arity simplex equations remain in
+the measured build.
+
+### Deterministic scatter publication
+
+The publication uses three checked Modelica operators. They form the
+anchor differences and carry units in Binary32, sum the terms in
+Warp's Binary64 order, and add the rounded Binary32 result to the
+destination. The Binary64 profile admits explicit fused multiply-add
+through the target's declared C operation capability. The adapter
+widens and narrows the boundary values and uses the captured
+accumulator layout, destination indices, and launch dimensions.
+
+Build the CUDA module with [the standalone binned scatter command](#standalone-binned-force-scatter).
+Pass `--binned-apply-cubin "$BUILD/binned/binned_apply.cubin"`
+to `inertia_rollout.py` with the deterministic deployment and the
+same AgiBot stage arguments. It replaces the scalar and component
+publication entries in the main graph and conditional bodies before
+instantiation. Warp still provides the preceding sort, reduction,
+and accumulator buffers.
+
+The isolated native-graph replay matched all 15,000 outputs bitwise
+across scalar, three-component, and six-component buffers, including
+subnormals, signed zeros, infinities, and NaNs. The same captured
+block size of 256 ran both variants. CUDA 13.4.92 produced 2,432-byte
+sm86 executable sections for both generated entries. Warp's scalar
+and component sections were 5,632 and 5,760 bytes. The generated
+entries use 26 and 23 registers per thread, respectively, with zero
+local bytes. Machine code still differs.
+
+Three runs each alternated 60 timed launches per variant on frozen
+buffers from 128,000 records and 21,600 destinations. The median of
+the three run medians was 8.69 µs for the scalar launch, 9.01 µs for
+the last launch of the three-component case, and 8.19 µs for the last
+launch of the six-component case. Warp measured 8.19 µs in each case.
+On the same frozen scalar workload, Nsight Compute counted 12,132
+executed FP64 warp instructions with mixed-precision reconstruction,
+22,242 with the previous all-Binary64 reconstruction, and 10,784
+with Warp. All three had zero local store sectors.
+
+The AgiBot capture replaced nine scalar and twelve component
+publication nodes, including three scalar nodes inside the
+conditional solver graph. Launch geometry and all 754 dependency
+edges matched the stock graph. The 320-world, 24-step rollout
+matched 48,998,424 physics values, 2,945,328 constraint fields, and
+1,117,038 sorted contact fields bitwise. Two paired PPO runs of
+5,120 transitions per engine measured medians of 206.01
+transitions/s with Rumoca substitutions and 205.26 with Warp.
+The final actor and critic weights matched bitwise in both pairs.
+The isolated graph replay measured 905.50 and 905.91 world-steps/s,
+respectively. The graph still has 21 native CUB binned initialization
+launches and 21 native binned reduce-by-key launches, both at 128
+threads per block.
+
+### Deterministic reduce-by-key arithmetic
+
+The following measurements used the initial comparison build, which
+substituted Modelica's Binary32 deposit and merge owners into the pinned Warp
+translation unit. The Rust build now emits both scalar and component
+modules independently using CUDA 13.4.92 and CCCL 3.4.3. See
+[the standalone build and robot verification](#standalone-binned-force-scatter).
+
+Record indexing, prefix accumulation, counter range checks, counter
+subtraction, and replay comparison use generated Integer arithmetic.
+The Modelica destination projection removes the low-word remainder
+before division. Solve proves that this equals signed floor division
+by `2^32`, allowing the word deployment to select a single high-word
+projection while keeping Integer inputs and outputs unchanged.
+The CUDA target uses the pinned CUB scheduling templates and emits the
+conditional diagnostic call.
+
+The isolated replay compared 47,382 fields bitwise, including all
+destination values and the keys and six Binary32 accumulator words
+in the last reduction of each scalar or component graph. A direct
+native-buffer probe also checked 524,288 deposits and 262,144 merges
+over finite, subnormal, and nonfinite inputs. The probe checked the
+accumulator words before final rounding.
+
+Recompiling Warp's unchanged source with the pinned compiler and
+CCCL headers reproduced both captured reduce-by-key text sections
+byte for byte. The stock sections were 455,424 bytes for scalar
+inputs and 455,936 bytes for components. Inlining the generated arithmetic
+made those sections 832,128 and 832,640 bytes. Keeping the merge as
+a device call that takes accumulator values reduced the sections to
+100,992 and 101,504 bytes, plus the separate merge routines.
+This used 108 registers per thread, down from 128 with inlining.
+Stock Warp used 80. A lower register cap increased spilling, and
+keeping the device call by reference used 440 local bytes per thread
+in the scalar screen. The by-value call used 24.
+The current normalization owner moves the two high significand
+digits into each carry using the Binary32 encoding. It replaces a
+floating-point division and Integer conversion for each digit.
+The byte comparison resolves full function names through ELF
+symbols because CUDA truncates the CUB section names.
+
+```sh
+python "$B/compare_cuda_assembly.py" "$WARP_NATIVE_CUBIN" "$BUILD/binned-reduce/deterministic.cubin" \
+  --warp-entry "$WARP_ENTRY" --rumoca-entry "$RUMOCA_ENTRY" --entry-and-calls
+```
+
+Use the full names from `readelf -Ws` for each binned scalar and
+component entry. The check reports the first code difference and
+fails when an entry or resolved device call differs.
+For replay validation, use `--entry-code` and check the indirect
+`vprintf` relocation in `.rel.nv.constant4` at offset `0x200`
+with `readelf -Wr`.
+
+In the 320-world collision workload, 21 reduce-by-key launches
+and 21 publication launches used generated arithmetic. Four scatter
+record-index launches, two counter prefix scans, and two each of
+counter state construction, prefix scatter, counter writeback, and
+replay validation used the generated Integer owners. The six distinct
+counter entries had identical sm86 instruction bytes. The validation
+kernel's indirect diagnostic call loaded the same `vprintf` binding
+from constant storage. All 361 kernel launch descriptors and 754
+dependency edges matched. Over 24 steps
+the run matched all 48,998,424 checked physics values,
+2,945,328 constraint fields, and 1,117,038 sorted contact fields
+bitwise. Both paired PPO runs matched actor and critic weights.
+Median throughput was 209.35 transitions/s with the generated
+stages and 204.42 with stock Warp over two paired runs.
+An Nsight Systems trace of physics step five recorded 39 binned
+reduce-by-key invocations per engine, including solver-loop repeats.
+With Binary32 encoding normalization, the 39 generated launches
+totaled 193.34 ms and the matched Warp launches totaled 199.66 ms.
+Arithmetic normalization took 350.47 ms when inlined and 281.66 ms
+with a by-value call. The scalar and component
+reduce-by-key entries still differ from stock Warp at the instruction
+level.
+
+### Standalone scatter radix sort
+
+`RadixSortParity.mo` defines a stable, eight-pass permutation of signed
+64-bit scatter keys. The CUDA target emits the checked digit body using
+the unsigned word and contiguous mask supplied by the pinned radix
+deployment. The CUDA library uses CCCL for tiling, scanning and
+scattering. The build and replay use Rust and the native CUDA runtime.
+
+```sh
+cargo xtask verify cuda-radix "$RUMOCA" "$MSL_ROOT" "$BUILD/radix" \
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDA_LIB" --check
+```
+
+`CCCL_INCLUDE` contains `cub/` from CCCL 3.4.3. Use NVCC 13.4.92 and
+point `CUDA_LIB` at the CUDA runtime library directory. The command emits
+`librumoca_radix.so`, its API header and `radix_sort.cubin`. The replay
+checks both payload types with repeated keys, signed extremes, and exact
+payload bits. It also runs the generated Modelica permutation and emits
+`radix_graph.dot` for the native CUDA graph. The shared library and
+replay run independently of Warp.
+
+To compare against the Warp reference, extract the sm86 image from the
+shared library with `cuobjdump -xelf all`. Compare each radix entry and
+its resolved calls using `compare_cuda_assembly.py --entry-and-calls`.
+The two signed-key specializations use Integer index and Binary32 payloads.
+
+### Standalone counter prefixes and writeback
+
+`WarpScatterIntegers.mo` defines thread indexing, destination decoding,
+counter arithmetic and a sequential reference for exclusive prefixes and
+final totals. The Rust probe captures record index initialization, the
+standalone signed radix sort, counter preparation, CCCL inclusive scan,
+prefix publication, writeback and replay validation in one CUDA graph.
+
+```sh
+cargo xtask verify cuda-counter "$RUMOCA" "$MSL_ROOT" "$BUILD/counter" \
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDA_LIB" \
+  --check --radix "$BUILD/radix"
+```
+
+The build emits `librumoca_counter.so`, its API header and `counter.cubin`.
+The check runs the generated Modelica reference for 16 records and tests
+native replay for 16 and 65,539 records, including signed extremes,
+out-of-range destinations and replay divergence. It saves
+`counter_graph.dot`. The probe uses the independently built radix library
+and links to the CUDA runtime.
+
+On the RTX 3090, six counter and scan entry sections in the embedded cubin
+matched the pinned Warp reference byte for byte. The validation entry
+differed in three bytes that select constant-storage addresses. The
+relocations resolved to the same `vprintf` call and diagnostic string.
+
+The same module supplies aligned Integer32 and Integer64 fills and the
+strided Integer32 scan used by contact and constraint preparation. The
+Modelica target supplies the index, stride, and addition expressions.
+The Rust check covers fill boundaries, inclusive and exclusive scans,
+and untouched lanes in a strided output. The five new entry sections
+in the loaded image match the pinned Warp machine code byte for byte.
+
+### Standalone binned force scatter
+
+The Rust build compiles Modelica owners for Binary32 deposits, bin merges,
+carry handling, Binary64 reconstruction and Binary32 publication. CUB
+reduces adjacent records with the same destination after sorting. The Rust
+replay captures the generated radix sort, reduction and publication in one
+CUDA graph. Component scatter sorts record indices once and uses the same
+order for each component.
+
+```sh
+cargo xtask verify cuda-binned "$RUMOCA" "$MSL_ROOT" "$BUILD/binned" \
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDA_LIB" \
+  --check --radix "$BUILD/radix" --counter "$BUILD/counter"
+```
+
+This command emits `binned_reduce.cubin`, `binned_apply.cubin`, and their
+CUDA shared libraries. The Rust probe checks one, three and six components,
+for 16 and 65,539 input records, and saves `binned_graph.dot`.
+
+Pass `--reference-warp "$WARP_LIBRARY"` with the Warp 1.20.1 native shared
+library to compare the same inputs through its CUDA ABI. The reference
+comparison adds a mixed-magnitude fixture with signed zero, subnormals,
+infinities and NaNs. It saves `binned_reference_graph.dot` and checks
+15,000 Binary32 destination fields bitwise. Both the build and the
+comparison run without Python. The candidate libraries link against CUDA
+and can be used independently of the reference shared library. For the
+65,539-record six-component case, the captured graphs matched 29 kernel
+launches, 10 buffer operations and 38 dependency edges after normalizing
+kernel names. Reduction and publication instruction bytes still differ
+from Warp's.
+
+The same build emits `librumoca_scatter_graph.so`. In the robot reference
+harness, the Rust library binds the standalone radix, counter, reduction
+and publication modules to the captured launches after checking each
+kernel argument's count, offset and size. It keeps the captured launch
+dimensions, buffers and graph dependencies. To exercise these modules on
+the AgiBot collision rollout or the MicroDuck walking and PPO checks, add
+the following options to the pinned reference command.
+
+```sh
+--native-scatter "$BUILD/binned/librumoca_scatter_graph.so" \
+--scatter-radix-cubin "$BUILD/radix/radix_sort.cubin" \
+--scatter-counter-cubin "$BUILD/counter/counter.cubin" \
+--binned-reduce-cubin "$BUILD/binned/binned_reduce.cubin" \
+--binned-apply-cubin "$BUILD/binned/binned_apply.cubin"
+```
+
+The robot harnesses still capture the surrounding physics graph with
+MuJoCo Warp. This verifies the independent scatter modules on actual
+robot data while the remaining physics stages are migrated.
+
+On the RTX 3090, an AgiBot collision replay with 320 worlds and 24 physics
+steps matched 48,998,424 state values, 2,945,328 constraint fields and
+1,117,038 sorted contact fields bitwise. The Rust binder replaced 130
+radix launches and 21 each of reduction initialization, reduction and
+publication. The complete graph matched all 361 kernel launch
+descriptors and 754 dependency edges. Both paired PPO runs matched the
+actor and critic weights bitwise.
+
 ### Contact manifold clipping
 
 `--manifold-clip` generates FP32 clipping planes, edge intersections, margin

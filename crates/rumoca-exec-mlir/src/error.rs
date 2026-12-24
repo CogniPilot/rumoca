@@ -72,6 +72,21 @@ impl MlirError {
     }
 }
 
+impl From<rumoca_exec_cuda::CudaError> for MlirError {
+    fn from(error: rumoca_exec_cuda::CudaError) -> Self {
+        use rumoca_exec_cuda::CudaError;
+
+        match error {
+            CudaError::ToolNotFound { tool, source } => Self::ToolNotFound { tool, source },
+            CudaError::ToolFailed { tool, code, stderr } => Self::ToolFailed { tool, code, stderr },
+            CudaError::MissingSymbol(symbol) => Self::MissingSymbol(symbol),
+            CudaError::InvalidInput { operation, message } => {
+                Self::InvalidInput { operation, message }
+            }
+        }
+    }
+}
+
 impl From<rumoca_eval_solve::ScalarizeError> for MlirError {
     fn from(value: rumoca_eval_solve::ScalarizeError) -> Self {
         Self::Scalarization {

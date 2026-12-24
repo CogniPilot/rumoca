@@ -85,14 +85,14 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
             .arg("-o")
             .arg(&generated),
     )?;
-    let ptx = generated.join("row.ptx");
+    let cubin = generated.join("row.cubin");
     checked(
         command(Path::new("nvcc"))
             .arg(format!("-arch={}", args.cuda_arch))
-            .args(["--fmad=false", "--ptx"])
+            .args(["--fmad=false", "--cubin"])
             .arg(generated.join("RowPipeline_ode.cu"))
             .arg("-o")
-            .arg(&ptx),
+            .arg(&cubin),
     )?;
     let executable = output.join("reference");
     let driver = Path::new("/run/opengl-driver/lib");
@@ -117,13 +117,13 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
                 "--locked",
                 "-j1",
                 "-p",
-                "rumoca-exec-mlir",
+                "rumoca-exec-cuda",
                 "--example",
                 "cuda_map_stages",
                 "--",
             ])
             .arg(generated.join("dispatch.json"))
-            .arg(ptx)
+            .arg(cubin)
             .arg(executable),
     )
 }

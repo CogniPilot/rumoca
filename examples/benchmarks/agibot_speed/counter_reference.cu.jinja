@@ -1,0 +1,53 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set found = namespace(owners=[]) %}
+{%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+  {%- if owner.inputs|length == 4
+      and owner.inputs|map(attribute="scalar.kind")|list == ["integer", "integer", "integer", "integer"]
+      and owner.inputs[0].dimensions|length == 1 and owner.inputs[3].dimensions|length == 1
+      and owner.inputs[1].dimensions == owner.inputs[0].dimensions
+      and owner.inputs[2].dimensions == owner.inputs[0].dimensions
+      and owner.outputs|length == 1 and owner.outputs[0].role.kind == "result"
+      and owner.outputs[0].value_type.scalar.kind == "integer"
+      and owner.outputs[0].value_type.dimensions == [owner.inputs[0].dimensions[0] + owner.inputs[3].dimensions[0]] %}
+    {%- set found.owners = found.owners + [owner] %}
+  {%- endif %}
+{%- endfor %}
+{%- if found.owners|length != 1 %}{{ fail("Expected one checked Modelica counter replay") }}{% endif %}
+#include <cuda_runtime_api.h>
+#include "WarpScatterIntegers_ode.cu"
+
+static __global__ void counter_reference(
+    const int64_t* keys, const int64_t* values, const int64_t* order, const int64_t* bases,
+    int64_t* counters, unsigned char* workspace)
+{
+    const void* inputs[] = {keys, values, order, bases};
+    void* outputs[] = {counters};
+    RmcTypedLane instance{workspace};
+    if (rumoca_pure_{{ found.owners[0].id }}(inputs, outputs, nullptr RMC_TYPED_ROOT(&instance))) {
+        asm volatile("trap;");
+    }
+}
+
+extern "C" size_t rumoca_counter_reference_records()
+{
+    return {{ found.owners[0].inputs[0].dimensions[0] }};
+}
+
+extern "C" size_t rumoca_counter_reference_destinations()
+{
+    return {{ found.owners[0].inputs[3].dimensions[0] }};
+}
+
+extern "C" size_t rumoca_counter_reference_workspace()
+{
+    return WARPSCATTERINTEGERS_TYPED_WORKSPACE_BYTES;
+}
+
+extern "C" cudaError_t rumoca_counter_reference_enqueue(
+    const int64_t* keys, const int64_t* values, const int64_t* order, const int64_t* bases,
+    int64_t* counters, unsigned char* workspace, cudaStream_t stream)
+{
+    counter_reference<<<1, 1, 0, stream>>>(keys, values, order, bases, counters, workspace);
+    return cudaGetLastError();
+}

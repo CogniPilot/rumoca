@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Geometry loads adapted from MuJoCo Warp 4.1.0, collision_core.py.
 // Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 
 struct CcdMeshViews {
     wp::array_t<wp::int32> vertadr, vertnum, graphadr, polynum, polyadr;
@@ -33,13 +34,13 @@ static CUDA_CALLABLE RMC_SUPPORT_GEOM ccd_pair_geometry(
     const wp::array_t<wp::quat_t<wp::float32>>& orientations, const wp::array_t<Vec3>& sizes,
     const wp::array_t<wp::int32>& data_ids, const CcdMeshViews& mesh)
 {
-    RMC_SUPPORT_GEOM geometry{};
-    geometry.pos = *wp::address(positions, world, index);
-    geometry.size = ccd_material_value(sizes, world, index);
+    const Vec3 position = *wp::address(positions, world, index);
     const auto q = *wp::address(orientations, world, index);
     const float orientation[4] = {q[0], q[1], q[2], q[3]};
-    RMC_SUPPORT_EVAL(RMC_SUPPORT_CCD_GEOM_ROTATION, &geometry.rot.data[0][0], orientation, &second_geometry);
-    geometry.normal = geometry.rot.get_col(2);
+    wp::mat_t<3, 3, wp::float32> rotation;
+    RMC_SUPPORT_EVAL(RMC_SUPPORT_CCD_GEOM_ROTATION, &rotation.data[0][0], orientation, &second_geometry);
+    // Keep the geometry record out of the Modelica rotation call's live state.
+    RMC_SUPPORT_GEOM geometry(position, rotation, rotation.get_col(2), ccd_material_value(sizes, world, index));
     if (type == 7) ccd_attach_mesh(geometry, ccd_material_value(data_ids, world, index), mesh);
     geometry.index = -1;
     return geometry;

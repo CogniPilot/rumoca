@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Support and simplex arithmetic adapted from MuJoCo Warp 4.1.0, collision_gjk.py.
 // Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 model Agibot089ConvexSupport "Sphere, capsule, box, and mesh support arithmetic"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
   import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics.rotationMatrix;
@@ -1126,17 +1127,28 @@ model Agibot089ConvexSupport "Sphere, capsule, box, and mesh support arithmetic"
     value := fusedMultiplyAdd(-1, b[1]*a[2], value);
   end signedArea;
 
+  function triangleEdgeWeights
+    input Real first[3], second[3];
+    output Real edge[2], distanceSquared;
+  protected
+    Real point[3];
+  algorithm
+    edge := segmentWeights(first, second);
+    for component in 1:3 loop
+      point[component] := fusedMultiplyAdd(edge[1], first[component], edge[2]*second[component]);
+    end for;
+    distanceSquared := projection(point, point);
+  end triangleEdgeWeights;
+
   function triangleWeights
     input Real a[3], b[3], c[3];
     input Integer face = 0 "One-based tetrahedron face, or zero for a triangle simplex";
     input Boolean capsuleWithoutRadius = false;
     output Real weights[3];
   protected
-    constant Integer pair[3, 2] = [2,3; 1,3; 1,2];
-    Real projected[3], vertices[4, 3], minor[3], cofactor[3], minorMax;
-    Real edge[2], candidate[4], point[3], distanceSquared, best;
-    Boolean degenerate, firstTwoFaces, insetCapsuleFirstFace, contractFirstPair;
-    Integer axis, i, j;
+    Real projected[3], minorYZ, minorXZ, minorXY, cofactor[3], minorMax;
+    Real planeA[2], planeB[2], planeC[2], planeOrigin[2], edge[2], distanceSquared, best;
+    Boolean degenerate, firstTwoFaces, insetCapsuleFirstFace, useXZ, useXY, inside[3];
   algorithm
     (projected, degenerate) := planeProjection(a, b, c);
     if degenerate then
@@ -1147,59 +1159,56 @@ model Agibot089ConvexSupport "Sphere, capsule, box, and mesh support arithmetic"
       // cofactors. Its first two face evaluations also use a different area contraction.
       firstTwoFaces := face == 1 or face == 2;
       insetCapsuleFirstFace := capsuleWithoutRadius and face == 1;
-      for k in 1:3 loop
-        i := pair[k, 1];
-        j := pair[k, 2];
-        if insetCapsuleFirstFace then
-          // The inset capsule reuses rounded products in the first tetrahedron face.
-          minor[k] := planeMinor({a[i],a[j]}, {b[i],b[j]}, {c[i],c[j]}, true, false, k == 1);
-        else
-          contractFirstPair := k > 1 or (face > 0 and face < 4);
-          // The inset capsule rounds both leading products in the last two XY minors.
-          contractFirstPair := contractFirstPair and not (capsuleWithoutRadius and face >= 3 and k == 3);
-          minor[k] := planeMinor({a[i],a[j]}, {b[i],b[j]}, {c[i],c[j]}, contractFirstPair, k > 1);
-        end if;
-      end for;
-      axis := 1;
-      for k in 2:3 loop
-        if abs(minor[k]) > abs(minor[axis]) then
-          axis := k;
-        end if;
-      end for;
-      i := pair[axis, 1];
-      j := pair[axis, 2];
-      minorMax := minor[axis];
-      cofactor[1] := signedArea({projected[i],projected[j]}, {b[i],b[j]}, {c[i],c[j]}, false, true, true);
-      cofactor[2] := signedArea({projected[i],projected[j]}, {c[i],c[j]}, {a[i],a[j]},
-        firstTwoFaces or (capsuleWithoutRadius and face == 0), true, true);
-      cofactor[3] := signedArea({projected[i],projected[j]}, {a[i],a[j]}, {b[i],b[j]}, false, false, not firstTwoFaces);
-      if sameSign(minorMax, cofactor[1]) and sameSign(minorMax, cofactor[2]) and sameSign(minorMax, cofactor[3]) then
+      minorYZ := planeMinor(a[2:3], b[2:3], c[2:3], face > 0 and face < 4, false, insetCapsuleFirstFace);
+      minorXZ := planeMinor({a[1],a[3]}, {b[1],b[3]}, {c[1],c[3]}, true, not insetCapsuleFirstFace);
+      minorXY := planeMinor(a[1:2], b[1:2], c[1:2],
+        not (capsuleWithoutRadius and face >= 3), not insetCapsuleFirstFace);
+      useXZ := abs(minorXZ) > abs(minorYZ);
+      minorMax := if useXZ then minorXZ else minorYZ;
+      useXY := abs(minorXY) > abs(minorMax);
+      if useXY then
+        minorMax := minorXY;
+        planeA := a[1:2];
+        planeB := b[1:2];
+        planeC := c[1:2];
+        planeOrigin := projected[1:2];
+      elseif useXZ then
+        planeA := {a[1],a[3]};
+        planeB := {b[1],b[3]};
+        planeC := {c[1],c[3]};
+        planeOrigin := {projected[1],projected[3]};
+      else
+        planeA := a[2:3];
+        planeB := b[2:3];
+        planeC := c[2:3];
+        planeOrigin := projected[2:3];
+      end if;
+      cofactor[1] := signedArea(planeOrigin, planeB, planeC, false, true, true);
+      cofactor[2] := signedArea(planeOrigin, planeC, planeA, firstTwoFaces or (capsuleWithoutRadius and face == 0), true, true);
+      cofactor[3] := signedArea(planeOrigin, planeA, planeB, false, false, not firstTwoFaces);
+      inside := {sameSign(minorMax, cofactor[1]), sameSign(minorMax, cofactor[2]), sameSign(minorMax, cofactor[3])};
+      if inside[1] and inside[2] and inside[3] then
         weights := cofactor/minorMax;
       else
-        vertices := zeros(4, 3);
-        vertices[1,:] := a;
-        vertices[2,:] := b;
-        vertices[3,:] := c;
         best := 1e30;
         weights := zeros(3);
-        for k in 1:3 loop
-          if not sameSign(minorMax, cofactor[k]) then
-            i := pair[k, 1];
-            j := pair[k, 2];
-            edge := segmentWeights(vertices[i,:], vertices[j,:]);
-            for component in 1:3 loop
-              point[component] := fusedMultiplyAdd(edge[1], vertices[i,component], edge[2]*vertices[j,component]);
-            end for;
-            distanceSquared := projection(point, point);
-            if k == 1 or distanceSquared < best then
-              best := distanceSquared;
-              candidate := zeros(4);
-              candidate[i] := edge[1];
-              candidate[j] := edge[2];
-              weights := candidate[1:3];
-            end if;
+        if not inside[1] then
+          (edge, best) := triangleEdgeWeights(b, c);
+          weights := {0, edge[1], edge[2]};
+        end if;
+        if not inside[2] then
+          (edge, distanceSquared) := triangleEdgeWeights(a, c);
+          if distanceSquared < best then
+            best := distanceSquared;
+            weights := {edge[1], 0, edge[2]};
           end if;
-        end for;
+        end if;
+        if not inside[3] then
+          (edge, distanceSquared) := triangleEdgeWeights(a, b);
+          if distanceSquared < best then
+            weights := {edge[1], edge[2], 0};
+          end if;
+        end if;
       end if;
     end if;
   end triangleWeights;

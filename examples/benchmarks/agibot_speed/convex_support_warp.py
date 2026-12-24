@@ -86,8 +86,8 @@ CCD_INFLATE = re.compile(
     r"^(static CUDA_CALLABLE void (?P<entry>_inflate_\d+)\(.*?\)\n\{\n).*?^}", re.MULTILINE | re.DOTALL,
 )
 CCD_GJK_PHASE = re.compile(
-    r"^(static CUDA_CALLABLE void (?P<entry>gjk_phase_\d+)\(.*?^    (?P<result>GJKResult_\w+) & ret_5,"
-    r".*?\)\n\{\n).*?^}", re.MULTILINE | re.DOTALL,
+    r"^(static CUDA_CALLABLE void (?P<entry>gjk_phase_\d+)\(.*?^    (?P<result>GJKResult_\w+) & ret_5"
+    r"(?:,\n    Geom_\w+ & ret_6,\n    Geom_\w+ & ret_7)?\)\n\{\n).*?^}", re.MULTILINE | re.DOTALL,
 )
 CCD_EPA_PHASE = re.compile(
     r"^(static CUDA_CALLABLE void (?P<entry>epa_phase_\d+)\(.*?\)\n\{\n).*?^    "
@@ -391,7 +391,7 @@ def replace_direct_manifold_gate(source):
     return source[:gate.start()] + code + source[gate.end():]
 
 
-def substitute_ccd_phase(source):
+def substitute_ccd_phase(source, reuse_pair_geometry=False):
     inflate, = CCD_INFLATE.finditer(source)
     gjk, = CCD_GJK_PHASE.finditer(source)
     epa, = CCD_EPA_PHASE.finditer(source)
@@ -416,16 +416,23 @@ def substitute_ccd_phase(source):
     ret_2 = Vec3(contact[4], contact[5], contact[6]);
 }}
 """
+    gjk_signature = gjk[1]
+    geometry_results = "    ret_6 = var_geom1;\n    ret_7 = var_geom2;\n"
+    if reuse_pair_geometry:
+        # The pair evaluator owns both values and uses them after this call.
+        gjk_signature, inputs = re.subn(r"(?m)^(    Geom_\w+) (var_geom[12],)$", r"\1& \2", gjk_signature)
+        gjk_signature, outputs = re.subn(r",\n    Geom_\w+ & ret_6,\n    Geom_\w+ & ret_7", "", gjk_signature)
+        if inputs != 2 or outputs != 1:
+            raise RuntimeError("Expected two private geometry values in the captured GJK phase")
+        definitions.append("#define RMC_CCD_PRIVATE_GJK_GEOMETRY")
+        geometry_results = ""
     gjk_code = "\n".join(definitions) + "\n" + (SOURCE / "convex_ccd_phase_overlay.cuh").read_text() + "\n"
-    gjk_code += gjk[1] + """
+    gjk_code += gjk_signature + """
     ret_5 = {};
     ret_0 = ccd_gjk_phase(var_tolerance, var_cutoff, var_gjk_iterations, var_geomtype1, var_geomtype2,
                           var_x_1, var_x_2, var_geom1, var_geom2, ret_5, ret_1, ret_3, ret_4);
     ret_2 = 1;
-    ret_6 = var_geom1;
-    ret_7 = var_geom2;
-}
-"""
+""" + geometry_results + "}\n"
     epa_code = (SOURCE / "convex_ccd_epa_overlay.cuh").read_text() + "\n"
     epa_code += epa[1] + """
     RMC_CCD_POLYTOPE polytope{};
@@ -934,7 +941,7 @@ def export(args, report):
         if args.epa_loop:
             code = substitute_epa_loop(code)
         if args.ccd_phase:
-            code = substitute_ccd_phase(code)
+            code = substitute_ccd_phase(code, reuse_pair_geometry=args.ccd_pair)
         if args.ccd_publish:
             code = substitute_ccd_publication(code)
         if args.ccd_pair:

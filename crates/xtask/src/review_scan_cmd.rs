@@ -301,6 +301,7 @@ fn is_allowed_unsafe_boundary_path(path: &str) -> bool {
     path.starts_with("crates/rumoca-exec-cranelift/")
         || path.starts_with("crates/rumoca-allocator/")
         || path.starts_with("crates/rumoca-exec-mlir/")
+        || path.starts_with("crates/rumoca-exec-cuda/")
         || path.starts_with("crates/rumoca-exec-wasm/")
         || path == "crates/rumoca-sim/src/scheduled_sim/executor.rs"
 }

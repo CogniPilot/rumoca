@@ -157,6 +157,42 @@ updates per engine. Use independent runs to measure throughput. The
 paired comparison includes RNG synchronization and reads training
 signals from both engines on every policy step.
 
+Pass `--binned-apply-cubin "$BUILD/binned-apply/single/generated/binned_apply_warp.cubin"`
+to both walking checks to use the [AgiBot binned publication build](../agibot_speed/README.md#deterministic-scatter-publication).
+The same cubin replaced four scalar and six component launches in the
+MicroDuck step graph. The graph matched all 294 kernel launch descriptors
+and 627 dependency edges. The 1,024-world walking check still matched all
+1,806,918,645 values, and the six-update PPO check matched all training
+signals and network weights. The two binned publication entry points
+have different machine code from Warp.
+
+Two alternating pairs of independent six-update runs used the same
+realized model tensors, task and PPO configuration, seed, and batch size.
+Median throughput was 7,580.36 transitions/s with the Euler, ordering, and
+binned publication replacements and 7,580.50 with stock Warp. Each run
+completed 147,456 transitions and had nonzero actor and critic gradients.
+
+With the [standalone Rust scatter deployment](../agibot_speed/README.md#standalone-binned-force-scatter),
+the walking and PPO checks also bind generated radix, counter and
+reduce-by-key initialization and arithmetic. The 1,024-world step
+graph replaced 90 radix launches and 10 binned reductions. It matched
+294 kernel descriptors and 627 dependency edges. The 192-step walking
+run checked 1,806,918,645 values bitwise, and the PPO comparison
+matched six updates and 147,456 policy transitions per engine.
+Weight parity was checked in the synchronized run.
+
+Both checks also accept `--binned-reduce-cubin "$BUILD/binned-reduce/deterministic.cubin"`
+with the publication cubin. [Reduction build](../agibot_speed/README.md#deterministic-reduce-by-key-arithmetic)
+Using the same cubin as AgiBot replaced ten reduce-by-key launches,
+five record-index launches, four counter prefix scans, and four each
+of counter state construction, prefix scatter, writeback, and replay
+validation in the 1,024-world walking step graph. The launch
+descriptors, rollout values, and six PPO updates still matched.
+Two alternating pairs of independent runs measured 7,642.94
+transitions/s with the generated stages and 7,535.58 with stock Warp.
+Each run completed 147,456 transitions with the same realized model
+tensors, task, and PPO configuration.
+
 ## Watch a run
 
 Open TensorBoard for live reward, loss, and throughput charts.

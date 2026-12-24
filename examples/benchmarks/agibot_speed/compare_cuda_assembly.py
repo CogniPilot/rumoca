@@ -17,7 +17,7 @@ SECTION = re.compile(
     re.MULTILINE,
 )
 FUNCTION = re.compile(
-    r"^\s*\d+:\s+([0-9a-fA-F]+)\s+(\d+)\s+FUNC\s+\S+\s+\S+(?:\s+\[<other>:\s*[0-9a-fA-F]+\])?"
+    r"^\s*\d+:\s+([0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+|\d+)\s+FUNC\s+\S+\s+\S+(?:\s+\[<other>:\s*[0-9a-fA-F]+\])?"
     r"\s+(\d+)\s+(\S+)\s*$",
     re.MULTILINE,
 )
@@ -27,12 +27,26 @@ def executable_sections(path, readelf):
     return executable_image(path, readelf)[0]
 
 
+def function_symbols(path, readelf):
+    listing = subprocess.run([readelf, "-Ws", str(path)], text=True, capture_output=True, check=True).stdout
+    return FUNCTION.findall(listing)
+
+
 def executable_image(path, readelf):
     listing = subprocess.run([readelf, "-SW", str(path)], text=True, capture_output=True, check=True).stdout
     binary = path.read_bytes()
     sections = {}
     indices = {}
+    # CUDA truncates long CUB template names in section headers.
+    # The function symbol keeps its complete name and ELF section index.
+    entry_names = {}
+    for address, _, index, symbol in function_symbols(path, readelf):
+        if int(address, 16) == 0:
+            entry_names.setdefault(index, []).append(f".text.{symbol}")
     for index, name, offset, size in SECTION.findall(listing):
+        full_names = [entry for entry in entry_names.get(index, ()) if entry.startswith(name)]
+        if len(full_names) == 1:
+            name = full_names[0]
         start, size = int(offset, 16), int(size, 16)
         data = binary[start:start + size]
         if name in sections or len(data) != size:
@@ -45,13 +59,12 @@ def executable_image(path, readelf):
 
 
 def executable_functions(path, readelf, sections, indices):
-    listing = subprocess.run([readelf, "-Ws", str(path)], text=True, capture_output=True, check=True).stdout
     functions = {}
-    for address, length, index, symbol in FUNCTION.findall(listing):
+    for address, length, index, symbol in function_symbols(path, readelf):
         section = indices.get(index)
         if section is None:
             continue
-        start, size = int(address, 16), int(length)
+        start, size = int(address, 16), int(length, 16 if length.startswith("0x") else 10)
         code = sections[section][start:start + size]
         if not size or len(code) != size or symbol in functions:
             raise ValueError(f"Invalid executable function {symbol} in {path}")
@@ -217,7 +230,7 @@ def graph_candidates(report, cache, directory, scene, prefixes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("report", type=Path, help="JSON report from warp_deployment.py")
+    parser.add_argument("reference", type=Path, help="Reference cubin or JSON report from warp_deployment.py")
     parser.add_argument("candidate", type=Path, help="Candidate cubin, cubin directory, Warp cache, or deployment report")
     parser.add_argument("--warp-entry", help="Reference entry for a single candidate cubin")
     parser.add_argument("--rumoca-entry", help="Candidate entry for a single candidate cubin")
@@ -233,12 +246,15 @@ def main():
                         help="Require identical bytes for the entry and its resolved direct calls")
     parser.set_defaults(check="machine_code_matches")
     args = parser.parse_args()
+    direct_reference = args.reference.suffix == ".cubin"
+    if direct_reference and (args.graphs or not args.warp_entry or not args.rumoca_entry):
+        parser.error("A reference cubin requires one explicit --warp-entry and --rumoca-entry")
     if args.entry_prefix and not args.graphs:
         parser.error("--entry-prefix requires --graphs")
     if args.graphs:
         if not args.entry_prefix or args.warp_entry or args.rumoca_entry or not args.candidate.is_dir():
             parser.error("Graph matching requires a single replay cache directory and at least one --entry-prefix")
-        candidates = list(graph_candidates(args.report, args.candidate, args.graphs, args.scene,
+        candidates = list(graph_candidates(args.reference, args.candidate, args.graphs, args.scene,
                                            tuple(args.entry_prefix)))
     elif args.warp_entry or args.rumoca_entry:
         if not (args.warp_entry and args.rumoca_entry and args.candidate.is_file()):
@@ -256,14 +272,19 @@ def main():
         candidates = [(path, path.stem, path.stem, None) for path in sorted(args.candidate.glob("*.cubin"))]
         if not candidates:
             parser.error("The candidate directory contains no cubins")
-    references = reference_cubins(args.report, {entry for _, entry, _, _ in candidates})
+    references = {} if direct_reference else reference_cubins(
+        args.reference, {entry for _, entry, _, _ in candidates},
+    )
     results = []
     for candidate, entry, candidate_entry, launches in candidates:
-        if entry not in references:
-            parser.error(f"No captured cubin for {entry}")
-        reference, digest = references[entry]
-        if hashlib.sha256(reference.read_bytes()).hexdigest() != digest:
-            parser.error(f"Captured cubin hash mismatch for {reference}")
+        if direct_reference:
+            reference = args.reference
+        else:
+            if entry not in references:
+                parser.error(f"No captured cubin for {entry}")
+            reference, digest = references[entry]
+            if hashlib.sha256(reference.read_bytes()).hexdigest() != digest:
+                parser.error(f"Captured cubin hash mismatch for {reference}")
         result = compare(reference, candidate, entry, args.readelf, args.nvdisasm, candidate_entry)
         if launches is not None:
             result["replaced_launches"] = launches

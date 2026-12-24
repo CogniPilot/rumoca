@@ -12,14 +12,17 @@ import warp as wp
 from warp._src import build, context
 
 
-def emit_cuda(args, fixture, name, artifacts, extra_manifest="", *, integer_deployment="wide"):
+def emit_cuda(args, fixture, name, artifacts, extra_manifest="", *, integer_deployment="wide",
+              call_precision="f32"):
     root = Path(__file__).resolve().parents[3]
     target = args.output / "target"
     shutil.copytree(root / "crates/rumoca-phase-codegen/src/templates/cuda-ode", target)
     manifest_path = target / "target.toml"
-    manifest = manifest_path.read_text().replace('ir = "solve"', 'ir = "solve"\ncall_precision = "f32"')
-    manifest = manifest.replace('dtypes = ["f64"]', 'dtypes = ["f64", "f32"]')
-    manifest += f"""
+    manifest = manifest_path.read_text()
+    if call_precision == "f32":
+        manifest = manifest.replace('ir = "solve"', 'ir = "solve"\ncall_precision = "f32"')
+        manifest = manifest.replace('dtypes = ["f64"]', 'dtypes = ["f64", "f32"]')
+        manifest += f"""
 
 [specialization]
 schema_version = 2
@@ -33,6 +36,8 @@ local_budget_bytes = 4096
 max_unrolled_operations = 1024
 max_unrolled_passes = 32
 """
+    elif call_precision != "f64":
+        raise ValueError(f"Unexpected call precision {call_precision!r}")
     for filename, template in artifacts.items():
         template_name = filename + ".jinja"
         (target / template_name).write_text(template)
@@ -70,8 +75,9 @@ def is_scalar_binary_owner(owner, operator):
 
 
 def emit_resident_operators(args, fixture, target_name, prefix, signatures, result_kind="real",
-                            predicate_owners=(), scalar_binary_operators=None, extra_artifacts=None):
-    """Render and bind inline CUDA entry points for checked Float32 Modelica owners."""
+                            predicate_owners=(), scalar_binary_operators=None, extra_artifacts=None,
+                            call_precision="f32"):
+    """Render and bind inline CUDA entry points for checked Modelica owners."""
     scalar_binary_operators = scalar_binary_operators or {}
     args.output = args.output.resolve()
     args.output.mkdir()
@@ -80,11 +86,18 @@ def emit_resident_operators(args, fixture, target_name, prefix, signatures, resu
         args, fixture, target_name,
         {"operators.json": '{{ typed_pure_calls.owners|tojson }}', "resident_operators.cuh": operators}
         | (extra_artifacts or {}),
+        call_precision=call_precision,
     )
     owners = json.loads((generated / "operators.json").read_text())
     definitions = []
-    real = {"kind": "real", "profile": {"format": "binary32"}}
-    result = real if result_kind == "real" else {"kind": result_kind}
+    real_format = {"f32": "binary32", "f64": "binary64"}[call_precision]
+    real = {"kind": "real", "profile": {"format": real_format}}
+    if result_kind == "real":
+        result = real
+    elif result_kind == "integer":
+        result = {"kind": "integer", "profile": {"minimum": -(1 << 63), "maximum": (1 << 63) - 1}}
+    else:
+        result = {"kind": result_kind}
     for name, inputs, output in signatures:
         operator = scalar_binary_operators.get(name)
         matches = []
@@ -103,7 +116,7 @@ def emit_resident_operators(args, fixture, target_name, prefix, signatures, resu
             raise RuntimeError(f"Expected one resident Modelica owner for {name}, found {len(matches)}")
         owner, = matches
         if any(slot["scalar"] != real for slot in owner["inputs"] if slot["scalar"]["kind"] == "real"):
-            raise RuntimeError(f"Expected Float32 real inputs for {name}")
+            raise RuntimeError(f"Expected {real_format} real inputs for {name}")
         value, *predicates = owner["outputs"]
         if value["role"]["kind"] != "result" or value["value_type"]["scalar"] != result:
             raise RuntimeError(f"Unexpected result type for {name}")

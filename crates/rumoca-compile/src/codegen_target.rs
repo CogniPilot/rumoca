@@ -1427,8 +1427,19 @@ fn admitted_native_bodies(manifest: &TargetManifest) -> AdmittedNativeBodies {
     let nvptx = manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
     });
+    let typed_c_fma = manifest.ir == TargetTemplateIr::Solve
+        && manifest.typed_owner_language() == Some(TypedOwnerLanguage::C)
+        && manifest
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.typed_operations.as_ref())
+            .is_some_and(|operations| {
+                operations
+                    .iter()
+                    .any(|op| op == "native.fused_multiply_add")
+            });
     AdmittedNativeBodies {
-        fused_multiply_add: manifest.ir == TargetTemplateIr::Fmi || nvptx,
+        fused_multiply_add: manifest.ir == TargetTemplateIr::Fmi || nvptx || typed_c_fma,
         ptx: nvptx,
     }
 }

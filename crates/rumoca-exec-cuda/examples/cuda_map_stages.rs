@@ -1,6 +1,6 @@
 //! Compare generated CUDA stages with the ordinary generated Rust function.
 
-use rumoca_exec_mlir::cuda_driver::{CUdeviceptr, CudaDriver, CudaMapBuffers, CudaMapEntry};
+use rumoca_exec_cuda::{CUdeviceptr, CudaDriver, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage};
 use serde_json::Value;
 use std::{
     error::Error,
@@ -90,7 +90,11 @@ fn stage_inputs(
 }
 
 #[allow(unsafe_code)]
-fn execute(plan: &Value, ptx: &[u8], input: &[f64]) -> Result<Vec<f64>, Box<dyn Error>> {
+fn execute(
+    plan: &Value,
+    cubin: &Path,
+    batches: &[Vec<f64>],
+) -> Result<Vec<Vec<f64>>, Box<dyn Error>> {
     let maps = plan["maps"].as_array().ok_or("missing map entries")?;
     let compositions = plan["compositions"]
         .as_array()
@@ -102,13 +106,12 @@ fn execute(plan: &Value, ptx: &[u8], input: &[f64]) -> Result<Vec<f64>, Box<dyn 
         .as_array()
         .ok_or("missing stage order")?;
     let driver = CudaDriver::new()?;
-    let module = driver.load_ptx(ptx)?;
+    let module = driver.load_cubin(cubin)?;
     let stream = driver.stream_create()?;
     let argument = DeviceValues {
-        ptr: driver.alloc::<f64>(input.len())?,
+        ptr: driver.alloc::<f64>(INPUT_CELLS * WORLDS as usize)?,
         width: INPUT_CELLS,
     };
-    driver.copy_h2d(argument.ptr, input)?;
     let mut results = Vec::with_capacity(stages.len());
     let mut ready = Vec::with_capacity(stages.len());
     for invocation in stages {
@@ -156,7 +159,16 @@ fn execute(plan: &Value, ptx: &[u8], input: &[f64]) -> Result<Vec<f64>, Box<dyn 
             workspace: driver.alloc_bytes(kernel.workspace_bytes())?,
             status,
         };
-        ready.push((kernel, buffers, status_bytes));
+        let mut predecessors = invocation["inputs"]
+            .as_array()
+            .ok_or("missing arguments")?
+            .iter()
+            .filter_map(|binding| binding.get("stage"))
+            .map(|index| number(index).map(|index| index as usize))
+            .collect::<Result<Vec<_>, _>>()?;
+        predecessors.sort_unstable();
+        predecessors.dedup();
+        ready.push((kernel, buffers, status_bytes, predecessors));
         results.push(DeviceValues { ptr: output, width });
     }
     let published = composition["results"]
@@ -171,46 +183,63 @@ fn execute(plan: &Value, ptx: &[u8], input: &[f64]) -> Result<Vec<f64>, Box<dyn 
     if result.width != OUTPUT_CELLS || stages.len() != 2 {
         return Err("unexpected final layout or stage count".into());
     }
-    for (kernel, buffers, _) in &ready {
-        // The setup above keeps every buffer live. Submission on one stream
-        // publishes each predecessor's result before its consumer reads it.
-        unsafe { kernel.enqueue(buffers, stream)? };
-    }
-    driver.stream_synchronize(stream)?;
-    for (_, buffers, bytes) in ready {
-        let mut observed = vec![0; bytes];
-        driver.copy_bytes_d2h(&mut observed, buffers.status)?;
-        if observed.iter().any(|code| *code != 0) {
-            return Err("generated CUDA stage reported a fault".into());
+    let graph_stages: Vec<_> = ready
+        .iter()
+        .map(|(map, buffers, _, predecessors)| CudaMapGraphStage {
+            map,
+            buffers,
+            predecessors,
+        })
+        .collect();
+    // The manifest provides the producer indices and the setup above keeps
+    // all module and buffer allocations live across replays.
+    let graph = unsafe { driver.build_pointwise_graph(&graph_stages)? };
+    let mut observations = Vec::with_capacity(batches.len());
+    for input in batches {
+        if input.len() != INPUT_CELLS * WORLDS as usize {
+            return Err("unexpected input layout".into());
         }
+        driver.copy_h2d(argument.ptr, input)?;
+        unsafe { graph.enqueue(stream)? };
+        driver.stream_synchronize(stream)?;
+        for (_, buffers, bytes, _) in &ready {
+            let mut observed = vec![0; *bytes];
+            driver.copy_bytes_d2h(&mut observed, buffers.status)?;
+            if observed.iter().any(|code| *code != 0) {
+                return Err("generated CUDA stage reported a fault".into());
+            }
+        }
+        let mut observed = vec![0.; OUTPUT_CELLS * WORLDS as usize];
+        driver.copy_d2h(&mut observed, result.ptr)?;
+        observations.push(observed);
     }
-    let mut observed = vec![0.; OUTPUT_CELLS * WORLDS as usize];
-    driver.copy_d2h(&mut observed, result.ptr)?;
+    drop(graph);
     driver.stream_destroy(stream)?;
-    Ok(observed)
+    Ok(observations)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = std::env::args_os().collect();
-    let [_, dispatch, ptx, cpu] = arguments.as_slice() else {
-        return Err("expected DISPATCH PTX RUST_REFERENCE".into());
+    let [_, dispatch, cubin, cpu] = arguments.as_slice() else {
+        return Err("expected DISPATCH CUBIN RUST_REFERENCE".into());
     };
     let input: Vec<_> = (0..INPUT_CELLS * WORLDS as usize)
         .map(|index| (i32::try_from(index % 257).expect("small fixture index") - 123) as f64 * 0.25)
         .collect();
-    let expected = reference(Path::new(cpu), &input)?;
+    let second = input.iter().rev().map(|cell| cell + 0.125).collect();
+    let batches = [input, second];
     let plan = serde_json::from_slice(&fs::read(dispatch)?)?;
-    let observed = execute(&plan, &fs::read(ptx)?, &input)?;
-    let bits: Vec<_> = observed
-        .iter()
-        .flat_map(|cell| cell.to_le_bytes())
-        .collect();
-    if bits != expected {
-        return Err(io::Error::other("CUDA and generated Rust results differ").into());
+    let observed = execute(&plan, Path::new(cubin), &batches)?;
+    for (input, replay) in batches.iter().zip(&observed) {
+        let expected = reference(Path::new(cpu), input)?;
+        let bits: Vec<_> = replay.iter().flat_map(|cell| cell.to_le_bytes()).collect();
+        if bits != expected {
+            return Err(io::Error::other("CUDA graph and generated Rust results differ").into());
+        }
     }
     println!(
-        "2 ordered launches, {WORLDS} worlds, {} exact results",
-        observed.len()
+        "2 ordered kernels per CUDA graph replay, {WORLDS} worlds, {} exact results",
+        observed.iter().map(Vec::len).sum::<usize>()
     );
     Ok(())
 }

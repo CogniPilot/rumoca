@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pair evaluation adapted from MuJoCo Warp 4.1.0, collision_convex.py.
 // Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 
 static CUDA_CALLABLE bool ccd_reserve_workspace(
     wp::array_t<wp::int32> requests, int capacity, int world, wp::array_t<wp::int32> overflow, int& slot)
@@ -26,20 +27,20 @@ static CUDA_CALLABLE bool ccd_reserve_workspace(
     var_geom1.margin = var_geom2.margin = var_margin;
     const float tolerance = *wp::address(var_opt_ccd_tolerance, var_worldid % var_opt_ccd_tolerance.shape[0]);
 
+    // EPA and the manifold consume the geometry updated by GJK in this pair.
     bool needs_epa;
     float inflated_distance;
     int contacts;
     Vec3 left, right;
     RMC_CCD_RESULT seed;
-    RMC_SUPPORT_GEOM geom1, geom2;
     RMC_CCD_PAIR_GJK(tolerance, placement[3], RMC_CCD_GJK_ITERATIONS, var_geom1, var_geom2,
                      RMC_CCD_TYPE_LEFT, RMC_CCD_TYPE_RIGHT, var_geom1.pos, var_geom2.pos,
-                     needs_epa, inflated_distance, contacts, left, right, seed, geom1, geom2);
+                     needs_epa, inflated_distance, contacts, left, right, seed);
 
     int slot = -1, face = -1;
     if (needs_epa) {
         if (!ccd_reserve_workspace(var_nccd_in, var_naccdmax_in, var_worldid, var_overflow_out, slot)) return;
-        RMC_CCD_PAIR_EPA(tolerance, RMC_CCD_EPA_ITERATIONS, seed, geom1, geom2, RMC_CCD_TYPE_LEFT, RMC_CCD_TYPE_RIGHT,
+        RMC_CCD_PAIR_EPA(tolerance, RMC_CCD_EPA_ITERATIONS, seed, var_geom1, var_geom2, RMC_CCD_TYPE_LEFT, RMC_CCD_TYPE_RIGHT,
                          wp::view(var_epa_vert_in, slot), wp::view(var_epa_vert_index_in, slot),
                          wp::view(var_epa_face_in, slot), wp::view(var_epa_pr_in, slot), wp::view(var_epa_norm2_in, slot),
                          wp::view(var_epa_horizon_in, slot), RMC_CCD_WARN_HORIZON, var_worldid, var_overflow_out,
@@ -60,7 +61,7 @@ static CUDA_CALLABLE bool ccd_reserve_workspace(
         face = RMC_CCD_PAIR_SIMPLEX_FACE(seed, wp::view(var_epa_vert_in, slot),
                                         wp::view(var_epa_vert_index_in, slot), wp::view(var_epa_face_in, slot));
     }
-    if ((RMC_CCD_TYPE_LEFT == 7 && geom1.mesh_polyadr < 0) || (RMC_CCD_TYPE_RIGHT == 7 && geom2.mesh_polyadr < 0)) {
+    if ((RMC_CCD_TYPE_LEFT == 7 && var_geom1.mesh_polyadr < 0) || (RMC_CCD_TYPE_RIGHT == 7 && var_geom2.mesh_polyadr < 0)) {
         face = -1;
     }
     if (face > -1) {
@@ -72,7 +73,7 @@ static CUDA_CALLABLE bool ccd_reserve_workspace(
             wp::view(var_multiccd_edge_in, slot), wp::view(var_multiccd_endvert_in, slot),
             wp::view(var_multiccd_face1_in, slot), wp::view(var_multiccd_face2_in, slot),
             wp::view(var_epa_vert_in, slot), wp::view(var_epa_vert_index_in, slot),
-            *wp::address(var_epa_face_in, slot, face), left, right, distance[0], geom1, geom2,
+            *wp::address(var_epa_face_in, slot, face), left, right, distance[0], var_geom1, var_geom2,
             RMC_CCD_TYPE_LEFT, RMC_CCD_TYPE_RIGHT, contacts, witness_left, witness_right, distance);
     }
 #endif

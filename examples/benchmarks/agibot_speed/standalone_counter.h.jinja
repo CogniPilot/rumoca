@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+#pragma once
+
+#include <cuda_runtime_api.h>
+#include <stdint.h>
+
+typedef struct RumocaCounterState {
+    int destination;
+    int sum;
+} RumocaCounterState;
+
+typedef struct RumocaCounterBuffers {
+    const int64_t* keys;
+    const int* indices;
+    const int* values;
+    const int* bases;
+    RumocaCounterState* states;
+    RumocaCounterState* inclusive;
+    int* prefixes;
+    int* totals;
+    int counter_count;
+    int record_count;
+} RumocaCounterBuffers;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+cudaError_t rumoca_counter_index(int* indices, int count, cudaStream_t stream);
+cudaError_t rumoca_counter_prepare(const RumocaCounterBuffers* buffers, cudaStream_t stream);
+cudaError_t rumoca_counter_scan(void* storage, size_t* bytes, const RumocaCounterBuffers* buffers, cudaStream_t stream);
+cudaError_t rumoca_counter_publish(const RumocaCounterBuffers* buffers, cudaStream_t stream);
+cudaError_t rumoca_counter_writeback(const int64_t* keys, int count, const int* totals, int* counters,
+                                    int counter_count, cudaStream_t stream);
+cudaError_t rumoca_counter_validate(const int* expected, const int* observed, int count, int* error,
+                                   int debug, cudaStream_t stream);
+cudaError_t rumoca_fill_i32(int32_t* destination, int32_t value, size_t count, cudaStream_t stream);
+cudaError_t rumoca_fill_i64(int64_t* destination, int64_t value, size_t count, cudaStream_t stream);
+// Strides count elements. The pinned Integer32 scan requires every partial sum
+// used by the scan to fit in a signed 32-bit word.
+cudaError_t rumoca_scan_i32(void* storage, size_t* bytes, const int32_t* input, int32_t* output,
+                           int count, int input_stride, int output_stride, int inclusive, cudaStream_t stream);
+
+#ifdef __cplusplus
+}
+#endif

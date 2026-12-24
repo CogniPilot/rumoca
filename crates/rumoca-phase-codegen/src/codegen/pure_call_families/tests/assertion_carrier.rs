@@ -581,6 +581,8 @@ int main(void) {
     const double* inputs[]={&condition, &index};
     assert(rumoca_scalar_pure_1(inputs, outputs, &forwarded)==2);
     assert(observations==1 && outputs[0]==91.0 && outputs[1]==92.0 && outputs[2]==93.0);
+    assert(rumoca_scalar_pure_1(inputs, outputs, NULL)==1);
+    assert(observations==1 && outputs[0]==91.0 && outputs[1]==92.0 && outputs[2]==93.0);
     binding.child=2;
     assert(rumoca_scalar_pure_1(inputs, outputs, &forwarded)==1);
     assert(observations==1 && outputs[0]==91.0 && outputs[1]==92.0 && outputs[2]==93.0);

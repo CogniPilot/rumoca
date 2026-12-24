@@ -22,6 +22,7 @@ from broadphase_warp import BroadphaseStage
 from center_of_mass_warp import CenterOfMassStage
 from connect_rows_warp import ConnectRowStage
 from constraint_force_warp import ConstraintForceStage
+from scatter_graph_reference import add_scatter_arguments, open_scatter_stage, validate_scatter_arguments
 from contact_jacobian_warp import ContactJacobianStage
 from contact_layout_warp import ContactLayoutStage
 from contact_order_warp import ContactOrderStage
@@ -74,7 +75,7 @@ def unpack(
     output[world, i] = wp.float32(source[world, offset + i])
 
 
-def capture_replacement(model, data, solver, layout, substitutions):
+def capture_replacement(model, data, solver, layout, substitutions, binned_apply=None):
     checks = ()
     if solver is not None:
         mass_offset = slot_range(layout, "mass", "P", 654).start
@@ -98,12 +99,15 @@ def capture_replacement(model, data, solver, layout, substitutions):
     with ExitStack() as stack:
         if solver is not None:
             stack.enter_context(patch.object(smooth, "factor_solve_i", replace))
+        branches = stack.enter_context(binned_apply.capture_branches()) if binned_apply is not None else ()
         capture = stack.enter_context(wp.ScopedCapture())
         for substitution in substitutions:
             stack.enter_context(substitution)
         mjw.step(model, data)
     if solver is not None and replacements != [True, False]:
         raise RuntimeError("Expected the smooth and damping-adjusted inertia solves")
+    if binned_apply is not None:
+        binned_apply.replace(capture.graph, branches)
     return capture.graph, checks
 
 
@@ -292,6 +296,8 @@ def replay(args, scene, description):
     newton_gradient = None
     newton_init = None
     line_search = None
+    binned_apply = None
+    graph = None
     substitutions = []
     try:
         if args.inertia_warp_cubin is not None:
@@ -403,7 +409,9 @@ def replay(args, scene, description):
             substitutions.append(contact_rows.replace())
         with wp.ScopedCapture() as capture:
             mjw.step(gpu_model, reference)
-        graph, checks = capture_replacement(gpu_model, candidate, solver, layout, substitutions)
+        if args.binned_apply_cubin is not None:
+            binned_apply = open_scatter_stage(args)
+        graph, checks = capture_replacement(gpu_model, candidate, solver, layout, substitutions, binned_apply)
         if args.graph_directory is not None:
             write_graph_dot(capture.graph, args.graph_directory / f"{scene}-warp.dot")
             write_graph_dot(graph, args.graph_directory / f"{scene}-rumoca.dot")
@@ -450,8 +458,10 @@ def replay(args, scene, description):
             training_start = start_state(model, scene) if args.self_contact and scene == "collision" else initial
             training_start.qvel[:] = 0
             training = train_pair(args, model, training_start, gpu_model, reference, candidate, capture.graph, graph)
-        del graph
     finally:
+        del graph
+        if binned_apply is not None:
+            binned_apply.close()
         if solver is not None:
             solver.close()
         if cooperative_inertia is not None:
@@ -531,6 +541,12 @@ def replay(args, scene, description):
         "newton_gradient_replaced": newton_gradient is not None,
         "newton_init_replaced": newton_init is not None,
         "line_search_replaced": line_search is not None,
+        "binned_apply_nodes_replaced": binned_apply.replacements if binned_apply is not None else 0,
+        "binned_reduce_nodes_replaced": binned_apply.reduction_replacements if binned_apply is not None else 0,
+        "binned_record_index_nodes_replaced": binned_apply.record_index_replacements if binned_apply is not None else 0,
+        "binned_counter_prefix_nodes_replaced": binned_apply.counter_prefix_replacements if binned_apply is not None else 0,
+        "binned_counter_nodes_replaced": binned_apply.counter_replacements if binned_apply is not None else {},
+        **(binned_apply.graph_counts() if args.native_scatter else {}),
         "action_seed": args.action_seed,
         "wrench_seed": args.wrench_seed,
         "self_contact": args.self_contact and scene == "collision",
@@ -586,6 +602,7 @@ def main():
     parser.add_argument("--newton-gradient", type=Path)
     parser.add_argument("--newton-init", type=Path)
     parser.add_argument("--line-search", type=Path)
+    add_scatter_arguments(parser)
     parser.add_argument("--deployment", "--newton-deployment", type=Path, help="Warp cooperative launch report")
     parser.add_argument("--action-seed", type=int, help="Apply seeded motor controls every four physics steps")
     parser.add_argument("--wrench-seed", type=int, help="Apply seeded external body wrenches every four physics steps")
@@ -605,6 +622,7 @@ def main():
     parser.add_argument("--profile-graph-step", type=int,
                         help="Bracket the Warp and Rumoca launches of one step with the CUDA profiler API")
     args = parser.parse_args()
+    validate_scatter_arguments(parser, args)
     if args.worlds < 1:
         parser.error("--worlds must be positive")
     if args.training_signals is not None and (

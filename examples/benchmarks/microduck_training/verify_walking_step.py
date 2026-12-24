@@ -4,6 +4,7 @@
 """Check generated ordering and Euler kernels on the Mjlab flat walking task."""
 
 import argparse
+from contextlib import closing, nullcontext
 from dataclasses import asdict, is_dataclass
 from hashlib import file_digest
 import json
@@ -16,11 +17,13 @@ from mujoco_warp._src.types import DeterminismType
 import warp as wp
 from mjlab.scripts import train
 
+from binned_reduce_warp import counter_entry, reduce_kind
 from compare_cuda_graphs import compare
 from contact_order_warp import ContactOrderStage
 from cuda_replay import write_graph_dot
 from microduck_euler_warp import replace_euler
 from reference import GPU_PACKAGES, check_gpu_versions
+from scatter_graph_reference import add_scatter_arguments, open_scatter_stage, validate_scatter_arguments
 from warp_deployment import module_artifacts
 
 TASK = "Mjlab-Velocity-Flat-MicroDuck"
@@ -77,7 +80,16 @@ def differing_fields(expected, actual):
     return different
 
 
-def capture_candidate(sim, args, *, replace_forward=False):
+def capture_motion(action, binned_apply):
+    capture_branches = binned_apply.capture_branches() if binned_apply is not None else nullcontext(())
+    with capture_branches as branches, wp.ScopedCapture() as capture:
+        action()
+    if binned_apply is not None:
+        binned_apply.replace(capture.graph, branches)
+    return capture.graph
+
+
+def capture_candidate(sim, args, *, replace_forward=False, binned_apply=None):
     reference = args.output / "contact-warp.dot"
     write_graph_dot(sim.step_graph, reference)
     launches = [
@@ -88,17 +100,48 @@ def capture_candidate(sim, args, *, replace_forward=False):
     ordering = ContactOrderStage(sim.wp_model, sim.wp_data, args.contact_order, deployment,
                                  args.constraint_primary)
     with replace_euler(args.euler, steps=1), ordering.replace():
-        with wp.ScopedCapture() as capture:
-            mjw.step(sim.wp_model, sim.wp_data)
+        step_graph = capture_motion(lambda: mjw.step(sim.wp_model, sim.wp_data), binned_apply)
         if replace_forward:
-            with wp.ScopedCapture() as forward:
-                mjw.forward(sim.wp_model, sim.wp_data)
-            sim.forward_graph = forward.graph
-    write_graph_dot(capture.graph, args.output / "contact-rumoca.dot")
+            sim.forward_graph = capture_motion(lambda: mjw.forward(sim.wp_model, sim.wp_data), binned_apply)
+    write_graph_dot(step_graph, args.output / "contact-rumoca.dot")
     graph = compare(args.output, "contact", include_entries=True)
-    if not graph["static_deployment_matches"] or len(graph["replaced_entries"]) != 12:
-        raise RuntimeError(f"Unexpected Euler and contact-order deployment: {graph}")
-    return capture.graph, graph
+    if not graph["static_deployment_matches"]:
+        raise RuntimeError(f"Unexpected walking graph deployment: {graph}")
+    replacements = graph["replaced_entries"]
+    binned = [row for row in replacements if row["rumoca"].startswith("rumoca_apply_binned_float_")]
+    reduced = [row for row in replacements if reduce_kind(row["rumoca"]) is not None]
+    indexed = [row for row in replacements if "rumoca_init_record_indices_kernel" in row["rumoca"]]
+    prefixes = [row for row in replacements if "DeviceScanKernel" in row["rumoca"] and "RumocaCounterPrefixOp" in row["rumoca"]]
+    counters = [row for row in replacements if counter_entry(row["rumoca"], generated=True) is not None]
+    auxiliary = [
+        row for row in replacements if args.native_scatter and (
+            "DeviceRadixSort" in row["rumoca"]
+            or ("DeviceCompactInitKernel" in row["rumoca"] and "Binned" in row["rumoca"])
+            or ("DeviceScanInitKernel" in row["rumoca"] and "RumocaCounterPrefixOp" in row["rumoca"])
+            or "rumoca_fill_value_kernel" in row["rumoca"]
+            or ("DeviceScan" in row["rumoca"] and "RumocaStridedIterator" in row["rumoca"])
+        )
+    ]
+    other_replacements = len(replacements) - sum(map(len, (binned, reduced, indexed, prefixes, counters, auxiliary)))
+    if other_replacements != 12 or bool(binned) != (binned_apply is not None):
+        raise RuntimeError(f"Unexpected walking kernel replacements: {graph}")
+    graph["binned_apply_nodes_replaced"] = sum(row["launches"] for row in binned)
+    graph["binned_reduce_nodes_replaced"] = sum(row["launches"] for row in reduced)
+    graph["binned_record_index_nodes_replaced"] = sum(row["launches"] for row in indexed)
+    graph["binned_counter_prefix_nodes_replaced"] = sum(row["launches"] for row in prefixes)
+    graph["binned_counter_nodes_replaced"] = {
+        counter_entry(row["rumoca"], generated=True): row["launches"] for row in counters
+    }
+    if args.native_scatter:
+        graph.update(
+            scatter_radix_nodes_replaced=sum(row["launches"] for row in auxiliary if "DeviceRadixSort" in row["rumoca"]),
+            binned_reduce_init_nodes_replaced=sum(row["launches"] for row in auxiliary if "DeviceCompactInitKernel" in row["rumoca"]),
+            binned_counter_scan_init_nodes_replaced=sum(row["launches"] for row in auxiliary if "DeviceScanInitKernel" in row["rumoca"] and "RumocaCounterPrefixOp" in row["rumoca"]),
+            buffer_fill_nodes_replaced=sum(row["launches"] for row in auxiliary if "rumoca_fill_value_kernel" in row["rumoca"]),
+            strided_scan_init_nodes_replaced=sum(row["launches"] for row in auxiliary if "DeviceScanInitKernel" in row["rumoca"] and "RumocaStridedIterator" in row["rumoca"]),
+            strided_scan_nodes_replaced=sum(row["launches"] for row in auxiliary if "DeviceScanKernel" in row["rumoca"] and "RumocaStridedIterator" in row["rumoca"]),
+        )
+    return step_graph, graph
 
 
 class StepComparison:
@@ -161,21 +204,26 @@ def replay(args, environment, policy):
     simulation.wp_model.opt.deterministic = DeterminismType.ALL
     simulation.create_graph()
     with wp.ScopedDevice(simulation.wp_device), torch.inference_mode():
-        candidate, graph = capture_candidate(simulation, args)
-        data = simulation.wp_data
-        check = StepComparison(data, simulation.step_graph, candidate)
-        simulation.step = check.step
-        resets = 0
-        completed = 0
-        try:
-            observation, _ = environment.unwrapped.reset(seed=args.seed)
-            for _ in range(args.steps):
-                observation, _, done, _ = environment.step(policy(observation))
-                resets += int(torch.count_nonzero(done))
-                completed += 1
-        except ArithmeticError:
-            if check.failure is None:
-                raise
+        stage = (
+            closing(open_scatter_stage(args))
+            if args.binned_apply_cubin else nullcontext()
+        )
+        with stage as binned_apply:
+            candidate, graph = capture_candidate(simulation, args, binned_apply=binned_apply)
+            data = simulation.wp_data
+            check = StepComparison(data, simulation.step_graph, candidate)
+            simulation.step = check.step
+            resets = 0
+            completed = 0
+            try:
+                observation, _ = environment.unwrapped.reset(seed=args.seed)
+                for _ in range(args.steps):
+                    observation, _, done, _ = environment.step(policy(observation))
+                    resets += int(torch.count_nonzero(done))
+                    completed += 1
+            except ArithmeticError:
+                if check.failure is None:
+                    raise
     return dict(task=TASK, seed=args.seed, world_count=data.nworld, policy_steps=completed,
                 substeps=check.substeps, bit_exact_values=check.bit_exact_values,
                 max_contacts=check.max_contacts, live_rows=check.live_rows, resets=resets,
@@ -188,6 +236,7 @@ def add_preamble_arguments(parser):
     parser.add_argument("--contact-order", type=Path, required=True)
     parser.add_argument("--constraint-primary", type=Path, required=True)
     parser.add_argument("--euler", type=Path, required=True)
+    add_scatter_arguments(parser)
 
 
 def main():
@@ -201,6 +250,7 @@ def main():
     parser.add_argument("--record-cubins", action="store_true",
                         help="Use a fresh Warp cache and record the reference cubin digests")
     args = parser.parse_args()
+    validate_scatter_arguments(parser, args)
     if args.worlds <= 0 or args.steps <= 0:
         parser.error("World and step counts must be positive")
     check_gpu_versions()
@@ -216,9 +266,12 @@ def main():
     if args.record_cubins:
         entries = [dict(kernel=row["warp"]) for row in report["graph"]["replaced_entries"]]
         report["warp_modules"] = module_artifacts(cache, entries, report["fixture"]["cuda_sm"])
-    for name in ("checkpoint", "contact_order", "constraint_primary", "euler"):
-        with getattr(args, name).open("rb") as stream:
-            report[f"{name}_sha256"] = file_digest(stream, "sha256").hexdigest()
+    for name in ("checkpoint", "contact_order", "constraint_primary", "euler", "binned_apply_cubin",
+                 "binned_reduce_cubin", "native_scatter", "scatter_radix_cubin", "scatter_counter_cubin"):
+        path = getattr(args, name)
+        if path is not None:
+            with path.open("rb") as stream:
+                report[f"{name}_sha256"] = file_digest(stream, "sha256").hexdigest()
     (args.output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report), flush=True)
     if report["failure"] or not report["max_contacts"] or not report["live_rows"]:

@@ -18,14 +18,20 @@ from cuda_replay import Kernel, dimensions
 from reference import check_gpu_versions
 
 
+PHASE_WORDS = 70
+INFLATION_WORDS = 7
+
+
 def compile_replay(source, path):
     gjk, = CCD_GJK_PHASE.finditer(source)
     inflate, = CCD_INFLATE.finditer(source)
     symbols = {
-        "CCD_TEST_GEOM": re.search(r"\b(Geom_\w+) var_geom1", gjk[1])[1],
+        "CCD_TEST_GEOM": re.search(r"\b(Geom_\w+)&? var_geom1", gjk[1])[1],
         "CCD_TEST_GJK_RESULT": gjk["result"],
         "CCD_TEST_GJK_PHASE": gjk["entry"],
         "CCD_TEST_INFLATE": inflate["entry"],
+        "CCD_TEST_PHASE_WORDS": str(PHASE_WORDS),
+        "CCD_TEST_INFLATION_WORDS": str(INFLATION_WORDS),
     }
     replay = Path(__file__).with_suffix(".cuh").read_text()
     for name, symbol in symbols.items():
@@ -80,18 +86,18 @@ def main():
         second = pool.submit(compile_replay, candidate, args.output / "rumoca.cu")
         first, second = first.result(), second.result()
     inputs = samples()
-    expected = np.empty((len(inputs), 26), dtype=np.uint32)
+    expected = np.empty((len(inputs), PHASE_WORDS + INFLATION_WORDS), dtype=np.uint32)
     actual = np.empty_like(expected)
     with wp.ScopedDevice("cuda:0"):
         # Warp's production CCD launches specialize on the geometry pair.
         for index, shape in enumerate(("sphere", "capsule", "box")):
             selected = slice(index, None, 3)
             device_inputs = wp.array(np.ascontiguousarray(inputs[selected]), dtype=wp.vec3)
-            expected[selected, :19] = evaluate(first, device_inputs, f"replay_ccd_{shape}", 19)
-            actual[selected, :19] = evaluate(second, device_inputs, f"replay_ccd_{shape}", 19)
+            expected[selected, :PHASE_WORDS] = evaluate(first, device_inputs, f"replay_ccd_{shape}", PHASE_WORDS)
+            actual[selected, :PHASE_WORDS] = evaluate(second, device_inputs, f"replay_ccd_{shape}", PHASE_WORDS)
         device_inputs = wp.array(inputs, dtype=wp.vec3)
-        expected[:, 19:] = evaluate(first, device_inputs, "replay_ccd_inflate", 7)
-        actual[:, 19:] = evaluate(second, device_inputs, "replay_ccd_inflate", 7)
+        expected[:, PHASE_WORDS:] = evaluate(first, device_inputs, "replay_ccd_inflate", INFLATION_WORDS)
+        actual[:, PHASE_WORDS:] = evaluate(second, device_inputs, "replay_ccd_inflate", INFLATION_WORDS)
     np.savez(args.output / "comparison.npz", expected=expected, actual=actual)
     gpu_epa = expected[:, 0].astype(bool)
     cutoff = expected[:, 2].view(np.float32) == np.float32(1e30)

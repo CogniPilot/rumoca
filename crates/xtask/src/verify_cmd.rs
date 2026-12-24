@@ -604,6 +604,14 @@ pub(crate) enum VerifyCommand {
     AgibotSpeed(crate::benchmark_cmd::agibot_speed::Args),
     /// Verify the order and results of generated, device-resident Map stages.
     CudaMapStages(crate::benchmark_cmd::cuda_map_stages::Args),
+    /// Build and replay the standalone Modelica scatter radix stage.
+    CudaRadix(crate::benchmark_cmd::cuda_radix::Args),
+    /// Build and replay the standalone Modelica counter prefix and writeback stages.
+    CudaCounter(crate::benchmark_cmd::cuda_radix::counter::CounterArgs),
+    /// Build and replay the standalone Modelica Binary32 reduction and publication stages.
+    CudaBinned(crate::benchmark_cmd::cuda_radix::binned::BinnedArgs),
+    /// Compile and replay the resident SONIC 089 free-motion prefix.
+    CudaSonicFreePrefix(crate::benchmark_cmd::cuda_radix::free_prefix::FreePrefixArgs),
     /// Check MicroDuck replay timing, trajectory agreement and an optional baseline.
     MicroduckSpeedGate(crate::benchmark_cmd::microduck_speed::Args),
     /// Architecture-hardening gates (env-var registry, file-size, layering)
@@ -840,6 +848,16 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::AgibotSpeed(args) => crate::benchmark_cmd::agibot_speed::run(root, &args),
         VerifyCommand::CudaMapStages(args) => {
             crate::benchmark_cmd::cuda_map_stages::run(root, &args)
+        }
+        VerifyCommand::CudaRadix(args) => crate::benchmark_cmd::cuda_radix::run(root, &args),
+        VerifyCommand::CudaCounter(args) => {
+            crate::benchmark_cmd::cuda_radix::counter::run(root, &args)
+        }
+        VerifyCommand::CudaBinned(args) => {
+            crate::benchmark_cmd::cuda_radix::binned::run(root, &args)
+        }
+        VerifyCommand::CudaSonicFreePrefix(args) => {
+            crate::benchmark_cmd::cuda_radix::free_prefix::run(root, &args)
         }
         VerifyCommand::MicroduckSpeedGate(args) => {
             crate::benchmark_cmd::microduck_speed::run(&args)

@@ -4,8 +4,9 @@
 """Compare two MicroDuck PPO runs with shared realized parameters and random draws."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import asdict
+from hashlib import file_digest
 import json
 from pathlib import Path
 import random
@@ -17,6 +18,7 @@ from mujoco_warp._src.types import DeterminismType
 from mjlab.scripts import train
 
 from reference import GPU_PACKAGES, check_gpu_versions
+from scatter_graph_reference import open_scatter_stage, validate_scatter_arguments
 from verify_walking_step import TASK, add_preamble_arguments, capture_candidate, differing_fields
 
 
@@ -139,6 +141,7 @@ def main():
     parser.add_argument("--updates", type=int, default=6)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    validate_scatter_arguments(parser, args)
     if args.worlds <= 0 or args.updates <= 0:
         parser.error("World and update counts must be positive")
     check_gpu_versions()
@@ -152,7 +155,18 @@ def main():
         candidate, _ = environment(args)
         cleanup.callback(candidate.close)
         share_realized_parameters(reference.sim, candidate.sim)
-        graph, report["graph"] = capture_candidate(candidate.sim, args, replace_forward=True)
+        binned_apply = None
+        if args.binned_apply_cubin is not None:
+            for name in ("binned_apply_cubin", "binned_reduce_cubin", "native_scatter",
+                         "scatter_radix_cubin", "scatter_counter_cubin"):
+                path = getattr(args, name)
+                if path is not None:
+                    with path.open("rb") as stream:
+                        report[f"{name}_sha256"] = file_digest(stream, "sha256").hexdigest()
+            with wp.ScopedDevice(candidate.sim.wp_device):
+                binned_apply = cleanup.enter_context(
+                    closing(open_scatter_stage(args)))
+        graph, report["graph"] = capture_candidate(candidate.sim, args, replace_forward=True, binned_apply=binned_apply)
         candidate.sim.step_graph = graph
         left, right = rollouts(reference, candidate, config)
         try:

@@ -1,0 +1,18 @@
+[package]
+name = "rumoca-exec-cuda"
+description = "CUDA device execution for compiled Rumoca deployments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+libloading = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 //! Resident CUDA launch for the compiler-issued packed gather ABI.
 
 use super::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, cuda_check};
-use crate::MlirError;
+use crate::CudaError;
 use std::ffi::c_void;
 
 /// The symbol and launch geometry issued in the packed gather manifest.
@@ -49,9 +49,9 @@ impl CudaDriver {
         module: CUmodule,
         entry: PackedGatherEntry<'_>,
         batch: PackedGatherBatch,
-    ) -> Result<CudaPackedGather<'_>, MlirError> {
+    ) -> Result<CudaPackedGather<'_>, CudaError> {
         let grid = gather_grid(batch.worlds, entry.vector_cells, entry.threads_per_block)
-            .ok_or_else(|| MlirError::InvalidInput {
+            .ok_or_else(|| CudaError::InvalidInput {
                 operation: "bind_packed_gather",
                 message: "packed gather dimensions exceed the CUDA launch domain".into(),
             })?;
@@ -78,7 +78,7 @@ impl CudaPackedGather<'_> {
     /// Coverage exemption: the resident MicroDuck CUDA replay enqueues this
     /// entry on a GPU host and verifies the output after synchronization.
     #[cfg_attr(coverage_nightly, coverage(off))]
-    pub unsafe fn enqueue(&self, stream: CUstream) -> Result<(), MlirError> {
+    pub unsafe fn enqueue(&self, stream: CUstream) -> Result<(), CudaError> {
         if self.grid == 0 {
             return Ok(());
         }

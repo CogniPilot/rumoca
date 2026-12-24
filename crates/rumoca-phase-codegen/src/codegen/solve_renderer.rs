@@ -363,6 +363,21 @@ impl SolveTemplateRenderer {
     #[must_use]
     pub fn with_integer_deployment(self, deployment: solve::SolveIntegerDeployment) -> Self {
         let owners = self.host.as_ref().map(|host| host.model.pure_calls.clone());
+        let floor_owners = owners.clone();
+        let scalar_integer_floor_shift = Value::from_function(move |owner: usize, index: usize| {
+            let shift = floor_owners
+                .as_ref()
+                .and_then(|table| table.owners().get(owner))
+                .and_then(|owner| owner.body().integer_floor_shifts(deployment).remove(&index));
+            Value::from_serialize(shift)
+        });
+        let mask_owners = owners.clone();
+        let scalar_integer_low_mask = Value::from_function(move |owner: usize| {
+            mask_owners
+                .as_ref()
+                .and_then(|table| table.owners().get(owner))
+                .is_some_and(|owner| owner.body().proves_low_word_mask(deployment))
+        });
         let word = solve::SolveIntegerDomain::construct(i32::MIN.into(), i32::MAX.into())
             .expect("the signed word domain is nonempty");
         let scalar_integer_word =
@@ -382,7 +397,12 @@ impl SolveTemplateRenderer {
                     })
             });
         Self {
-            context: minijinja::context! { scalar_integer_word, ..self.context },
+            context: minijinja::context! {
+                scalar_integer_word,
+                scalar_integer_floor_shift,
+                scalar_integer_low_mask,
+                ..self.context
+            },
             ..self
         }
     }

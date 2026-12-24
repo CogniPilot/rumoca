@@ -1,9 +1,12 @@
 //! Launch the compiler-issued pointwise Map with the target's occupancy budget.
 
-use std::ffi::c_void;
+use std::ptr;
 
-use super::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, cuda_check};
-use crate::MlirError;
+use super::{
+    CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelArgument,
+    CudaKernelStage, cuda_check,
+};
+use crate::CudaError;
 
 /// Launch fields from a compiled CUDA Map's dispatch manifest.
 pub struct CudaMapEntry<'symbol> {
@@ -20,6 +23,13 @@ pub struct CudaMapBuffers {
     pub results: CUdeviceptr,
     pub workspace: CUdeviceptr,
     pub status: CUdeviceptr,
+}
+
+/// A bound Map invocation and its predecessor indices in the prepared order.
+pub struct CudaMapGraphStage<'stage, 'device> {
+    pub map: &'stage CudaMap<'device>,
+    pub buffers: &'stage CudaMapBuffers,
+    pub predecessors: &'stage [usize],
 }
 
 /// A CUDA kernel and its physical launch dimensions for a fixed world count.
@@ -45,7 +55,7 @@ impl CudaDriver {
         module: CUmodule,
         entry: CudaMapEntry<'_>,
         worlds: u32,
-    ) -> Result<CudaMap<'_>, MlirError> {
+    ) -> Result<CudaMap<'_>, CudaError> {
         self.in_context(|| {
             let function = self.get_function(module, entry.symbol)?;
             let resident = if worlds == 0 || entry.occupancy_waves == 0 {
@@ -54,7 +64,7 @@ impl CudaDriver {
                 Some(self.resident_map_blocks(function, entry.block_threads)?)
             };
             let (blocks, workspace_bytes) =
-                map_grid(&entry, worlds, resident).ok_or_else(|| MlirError::InvalidInput {
+                map_grid(&entry, worlds, resident).ok_or_else(|| CudaError::InvalidInput {
                     operation: "bind_pointwise_map",
                     message: "Map dimensions exceed the CUDA launch or workspace domain".into(),
                 })?;
@@ -69,7 +79,7 @@ impl CudaDriver {
         })
     }
 
-    fn resident_map_blocks(&self, function: CUfunction, threads: u32) -> Result<u64, MlirError> {
+    fn resident_map_blocks(&self, function: CUfunction, threads: u32) -> Result<u64, CudaError> {
         const MULTIPROCESSOR_COUNT: i32 = 16;
         let mut processors = 0;
         let mut blocks = 0;
@@ -83,11 +93,60 @@ impl CudaDriver {
         )?;
         Ok(processors.max(0) as u64 * blocks.max(0) as u64)
     }
+
+    /// Build a resident graph from the checked Map composition.
+    ///
+    /// # Safety
+    ///
+    /// Every stage must satisfy the Map buffer contract. Modules and all device
+    /// buffers must stay alive through graph execution. Input table changes and
+    /// buffer reuse must be ordered with all graph launches. Dependencies must
+    /// cover each producer whose output the stage reads.
+    pub unsafe fn build_pointwise_graph(
+        &self,
+        stages: &[CudaMapGraphStage<'_, '_>],
+    ) -> Result<CudaGraph<'_>, CudaError> {
+        let args = stages
+            .iter()
+            .map(|stage| {
+                if !ptr::eq(self, stage.map.driver) {
+                    return Err(CudaError::InvalidInput {
+                        operation: "build_pointwise_graph",
+                        message: "graph stage belongs to another CUDA context".into(),
+                    });
+                }
+                Ok(stage.map.arguments(stage.buffers))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let kernels = stages
+            .iter()
+            .zip(&args)
+            .map(|(stage, args)| CudaKernelStage {
+                function: stage.map.function,
+                grid: [stage.map.blocks, 1, 1],
+                block: [stage.map.block_threads, 1, 1],
+                shared_bytes: 0,
+                arguments: args,
+                predecessors: stage.predecessors,
+            })
+            .collect::<Vec<_>>();
+        unsafe { self.build_kernel_graph(&kernels) }
+    }
 }
 
 impl CudaMap<'_> {
     pub fn workspace_bytes(&self) -> usize {
         self.workspace_bytes
+    }
+
+    fn arguments(&self, buffers: &CudaMapBuffers) -> [CudaKernelArgument; 5] {
+        [
+            CudaKernelArgument::Address(buffers.inputs),
+            CudaKernelArgument::Address(buffers.results),
+            CudaKernelArgument::Address(buffers.workspace),
+            CudaKernelArgument::Address(buffers.status),
+            CudaKernelArgument::Unsigned(self.worlds),
+        ]
     }
 
     /// Run the Map on resident device buffers.
@@ -104,17 +163,12 @@ impl CudaMap<'_> {
         &self,
         buffers: &CudaMapBuffers,
         stream: CUstream,
-    ) -> Result<(), MlirError> {
+    ) -> Result<(), CudaError> {
         if self.blocks == 0 {
             return Ok(());
         }
-        let mut arguments = [
-            (&raw const buffers.inputs).cast::<c_void>().cast_mut(),
-            (&raw const buffers.results).cast::<c_void>().cast_mut(),
-            (&raw const buffers.workspace).cast::<c_void>().cast_mut(),
-            (&raw const buffers.status).cast::<c_void>().cast_mut(),
-            (&raw const self.worlds).cast::<c_void>().cast_mut(),
-        ];
+        let values = self.arguments(buffers);
+        let mut arguments: [_; 5] = std::array::from_fn(|index| values[index].pointer());
         self.driver.in_context(|| {
             cuda_check(
                 unsafe {

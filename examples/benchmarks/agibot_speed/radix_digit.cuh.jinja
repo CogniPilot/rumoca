@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set found = namespace(count=0) -%}
+{%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none -%}
+  {%- if scalar_integer_low_mask(owner.id) -%}
+    {%- set found.count = found.count + 1 -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- if found.count != 1 -%}{{ fail("Expected one checked radix digit") }}{%- endif %}
+// The target supplies a uint32_t word and a contiguous low-bit mask.
+// With these operands, mod(word, mask + 1) equals word & mask.
+#define RMC_RADIX_DIGIT(word, mask) ((word) & (mask))

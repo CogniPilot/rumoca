@@ -19,6 +19,7 @@ required-mlir-cpu = []
 
 [dependencies]
 rumoca-core = { workspace = true }
+rumoca-exec-cuda = { workspace = true }
 rumoca-ir-solve = { workspace = true }
 rumoca-eval-solve = { workspace = true }
 rumoca-phase-codegen = { workspace = true }

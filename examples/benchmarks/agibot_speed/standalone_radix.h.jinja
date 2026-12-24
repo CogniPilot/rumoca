@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+#pragma once
+
+#include <cuda_runtime_api.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct RumocaRadixBuffers {
+    int64_t* keys[2];
+    void* payloads[2];
+    unsigned count;
+    unsigned selector;
+} RumocaRadixBuffers;
+
+// Pass null storage to query the temporary allocation size. A successful
+// enqueue publishes the common current-buffer selector for keys and payloads.
+cudaError_t rumoca_sort_indices(void* storage, size_t* bytes, RumocaRadixBuffers* buffers, cudaStream_t stream);
+cudaError_t rumoca_sort_values(void* storage, size_t* bytes, RumocaRadixBuffers* buffers, cudaStream_t stream);
+
+#ifdef __cplusplus
+}
+#endif

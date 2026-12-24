@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+// Target launch and double-buffer ABI for the checked radix digit deployment.
+#include "radix_digit.cuh"
+#include "standalone_radix.h"
+
+#include <cub/device/device_radix_sort.cuh>
+#include <cstdint>
+
+static_assert(CUB_VERSION == 300403, "The reference schedule uses CCCL 3.4.3.");
+
+template<typename T>
+static cudaError_t sort_pairs(void* storage, size_t* bytes, RumocaRadixBuffers* buffers, cudaStream_t stream)
+{
+    if (!bytes || !buffers || buffers->selector > 1) return cudaErrorInvalidValue;
+    cub::DoubleBuffer<int64_t> keys(buffers->keys[0], buffers->keys[1]);
+    cub::DoubleBuffer<T> payloads(static_cast<T*>(buffers->payloads[0]), static_cast<T*>(buffers->payloads[1]));
+    keys.selector = payloads.selector = buffers->selector;
+    const auto status = cub::DeviceRadixSort::SortPairs(storage, *bytes, keys, payloads, buffers->count, 0, 64, stream);
+    if (storage && status == cudaSuccess) buffers->selector = keys.selector;
+    return status;
+}
+
+cudaError_t rumoca_sort_indices(void* storage, size_t* bytes, RumocaRadixBuffers* buffers, cudaStream_t stream)
+{
+    return sort_pairs<int>(storage, bytes, buffers, stream);
+}
+
+cudaError_t rumoca_sort_values(void* storage, size_t* bytes, RumocaRadixBuffers* buffers, cudaStream_t stream)
+{
+    return sort_pairs<float>(storage, bytes, buffers, stream);
+}
