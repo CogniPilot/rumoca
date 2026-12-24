@@ -1,0 +1,447 @@
+{
+  "sionna_rt": "2.2.1",
+  "mitsuba": "3.9.1",
+  "drjit": "1.5.0",
+  "numpy": "2.5.5",
+  "variant": "llvm_ad_mono_polarized",
+  "seed": 42,
+  "wall": {
+    "x_m": 16,
+    "width_m": 10,
+    "height_m": 10
+  },
+  "cases": [
+    {
+      "scene": "empty",
+      "kind": "direct_link",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": null,
+      "analytic": {
+        "delay_s": 1.0674051046340865e-07,
+        "doppler_hz": 36.02492228140042,
+        "power_gain": 1.7154446545691822e-07,
+        "cir_at_zero": [
+          0.0002779406976249582,
+          -0.00030707235964943147
+        ]
+      },
+      "reference": {
+        "delay_s": 1.0674050798797907e-07,
+        "doppler_hz": 36.02492141723633,
+        "power_gain": 1.7154451687631412e-07,
+        "cir_at_zero": [
+          0.00027793043409474194,
+          -0.0003070817328989506
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "direct_link",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": null,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "direct_link",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": null,
+      "analytic": {
+        "delay_s": 1.0674051046340865e-07,
+        "doppler_hz": -24.016614854266948,
+        "power_gain": 1.7154446545691822e-07,
+        "cir_at_zero": [
+          0.0002779406976249582,
+          -0.00030707235964943147
+        ]
+      },
+      "reference": {
+        "delay_s": 1.0674050798797907e-07,
+        "doppler_hz": -24.01661491394043,
+        "power_gain": 1.7154451687631412e-07,
+        "cir_at_zero": [
+          0.00027793043409474194,
+          -0.0003070817328989506
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "direct_link",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": null,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": 3,
+      "analytic": {
+        "delay_s": 3.2022153139022595e-07,
+        "doppler_hz": 72.04984456280084,
+        "power_gain": 7.899927557154348e-12,
+        "cir_at_zero": [
+          -2.26091151943533e-06,
+          -1.6697923998027352e-06
+        ]
+      },
+      "reference": {
+        "delay_s": 3.2022151685850986e-07,
+        "doppler_hz": 72.04984283447266,
+        "power_gain": 7.89993032370504e-12,
+        "cir_at_zero": [
+          -2.260732117065345e-06,
+          -1.670036112955131e-06
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": 3,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": 3,
+      "analytic": {
+        "delay_s": 3.2022153139022595e-07,
+        "doppler_hz": -48.033229708533895,
+        "power_gain": 7.899927557154348e-12,
+        "cir_at_zero": [
+          -2.26091151943533e-06,
+          -1.6697923998027352e-06
+        ]
+      },
+      "reference": {
+        "delay_s": 3.2022151685850986e-07,
+        "doppler_hz": -48.03322982788086,
+        "power_gain": 7.89993032370504e-12,
+        "cir_at_zero": [
+          -2.260732117065345e-06,
+          -1.670036112955131e-06
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 1800000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": 3,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "direct_link",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": null,
+      "analytic": {
+        "delay_s": 1.0674051046340865e-07,
+        "doppler_hz": 70.04845999161194,
+        "power_gain": 4.537176065962573e-08,
+        "cir_at_zero": [
+          -0.0001785547769872374,
+          0.00011614625381243965
+        ]
+      },
+      "reference": {
+        "delay_s": 1.0674050798797907e-07,
+        "doppler_hz": 70.04846954345703,
+        "power_gain": 4.5371759586063165e-08,
+        "cir_at_zero": [
+          -0.0001785618660505861,
+          0.00011613535025389865
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "direct_link",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": null,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "direct_link",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": null,
+      "analytic": {
+        "delay_s": 1.0674051046340865e-07,
+        "doppler_hz": -46.698973327741285,
+        "power_gain": 4.537176065962573e-08,
+        "cir_at_zero": [
+          -0.0001785547769872374,
+          0.00011614625381243965
+        ]
+      },
+      "reference": {
+        "delay_s": 1.0674050798797907e-07,
+        "doppler_hz": -46.698978424072266,
+        "power_gain": 4.5371759586063165e-08,
+        "cir_at_zero": [
+          -0.0001785618660505861,
+          0.00011613535025389865
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "direct_link",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": null,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": 3,
+      "analytic": {
+        "delay_s": 3.2022153139022595e-07,
+        "doppler_hz": 140.09691998322387,
+        "power_gain": 2.08945022736164e-12,
+        "cir_at_zero": [
+          2.293525248115431e-07,
+          1.4271817146825453e-06
+        ]
+      },
+      "reference": {
+        "delay_s": 3.2022151685850986e-07,
+        "doppler_hz": 140.09693908691406,
+        "power_gain": 2.089450613790064e-12,
+        "cir_at_zero": [
+          2.2911633834610257e-07,
+          1.4272197859099833e-06
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": 3,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": 3,
+      "analytic": {
+        "delay_s": 3.2022153139022595e-07,
+        "doppler_hz": -93.39794665548257,
+        "power_gain": 2.08945022736164e-12,
+        "cir_at_zero": [
+          2.293525248115431e-07,
+          1.4271817146825453e-06
+        ]
+      },
+      "reference": {
+        "delay_s": 3.2022151685850986e-07,
+        "doppler_hz": -93.39795684814453,
+        "power_gain": 2.089450613790064e-12,
+        "cir_at_zero": [
+          2.2911633834610257e-07,
+          1.4272197859099833e-06
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 3500000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": 3,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "direct_link",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": null,
+      "analytic": {
+        "delay_s": 1.0674051046340865e-07,
+        "doppler_hz": 560.3876799328955,
+        "power_gain": 7.08933760306652e-10,
+        "cir_at_zero": [
+          -2.623441625385835e-06,
+          2.6496250948857745e-05
+        ]
+      },
+      "reference": {
+        "delay_s": 1.0674050798797907e-07,
+        "doppler_hz": 560.3877563476562,
+        "power_gain": 7.089337933659217e-10,
+        "cir_at_zero": [
+          -2.634978045534808e-06,
+          2.6495106794754975e-05
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "direct_link",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": null,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "direct_link",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": null,
+      "analytic": {
+        "delay_s": 1.0674051046340865e-07,
+        "doppler_hz": -373.5917866219303,
+        "power_gain": 7.08933760306652e-10,
+        "cir_at_zero": [
+          -2.623441625385835e-06,
+          2.6496250948857745e-05
+        ]
+      },
+      "reference": {
+        "delay_s": 1.0674050798797907e-07,
+        "doppler_hz": -373.5918273925781,
+        "power_gain": 7.089337933659217e-10,
+        "cir_at_zero": [
+          -2.634978045534808e-06,
+          2.6495106794754975e-05
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "direct_link",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 32,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": null,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": 3,
+      "analytic": {
+        "delay_s": 3.2022153139022595e-07,
+        "doppler_hz": 1120.775359865791,
+        "power_gain": 3.2647659802525627e-14,
+        "cir_at_zero": [
+          5.271783356881008e-08,
+          -1.7282502662038522e-07
+        ]
+      },
+      "reference": {
+        "delay_s": 3.2022151685850986e-07,
+        "doppler_hz": 1120.7755126953125,
+        "power_gain": 3.264766797157254e-14,
+        "cir_at_zero": [
+          5.328084995426252e-08,
+          -1.726523066736263e-07
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": -6,
+      "radar_cross_section_m2": 3,
+      "analytic": null,
+      "reference": null
+    },
+    {
+      "scene": "empty",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": 3,
+      "analytic": {
+        "delay_s": 3.2022153139022595e-07,
+        "doppler_hz": -747.1835732438606,
+        "power_gain": 3.2647659802525627e-14,
+        "cir_at_zero": [
+          5.271783356881008e-08,
+          -1.7282502662038522e-07
+        ]
+      },
+      "reference": {
+        "delay_s": 3.2022151685850986e-07,
+        "doppler_hz": -747.1836547851562,
+        "power_gain": 3.264766797157254e-14,
+        "cir_at_zero": [
+          5.328084995426252e-08,
+          -1.726523066736263e-07
+        ]
+      }
+    },
+    {
+      "scene": "wall",
+      "kind": "monostatic_point_reflector",
+      "carrier_hz": 28000000000.0,
+      "distance_m": 48,
+      "radial_velocity_m_per_s": 4,
+      "radar_cross_section_m2": 3,
+      "analytic": null,
+      "reference": null
+    }
+  ]
+}
