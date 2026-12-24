@@ -282,12 +282,12 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
   protected
     Real rowR[n],rowI[n],windR[n],windI[n],sourceR[n],sourceI[n],dx,kx,ky,k,omega,c,s,atten,along,across,ex,ny,a,b,amplitude,phase,slope;
     constant Integer signedMode[n]={if i<=div(n,2) then i-1 else i-1-n for i in 1:n};
-    Integer wetStrips,oppositeRow,oppositeColumn,opposite[n];
+    Integer wetStrips,oppositeRow,oppositeColumn,opposite[n],firstStripForPanel[6],kernelSource[12];
     Real km,peak,windSpeed,directional,seed,trial,gainX[n],gainY[n],rowGain[n];
     Real windModeR,windModeI;
     Real pressureR[div(n,2),n],pressureI[div(n,2),n],pr,piLoad,headVolume[12],kernel;
     Real sr,si,mr,mi,stripR,stripI,momentArm,crossTerm,forceScale;
-    Real cx[12,n],sx[12,n],cy[12,n],sy[12,n],ka,kb,weight;
+    Real cx[12,n],sx[12,n],cy[12,n],sy[12,n],ka,kb,weight,shapeKernel[12],phaseCosine,phaseSine;
     Real armAlong[12],armAcross[12],stripLength[12],stripWidth[12],stripDraft[12],sectionVolume[12];
     Real waveNumber[n],cosHeading,sinHeading,cosPitch,sinPitch,cosHeel,sinHeel;
     Real re[n,n],im[n,n],packedR[n,n],packedI[n,n],unused[n,n];
@@ -307,6 +307,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     // A dry hull strip gives exactly zero forcing and reaction. Pack the
     // wet strips once in hull order before evaluating the spectral modes.
     wetStrips:=0;headVolume:=zeros(12);
+    firstStripForPanel:=fill(0,6);kernelSource:=fill(1,12);shapeKernel:=zeros(12);
     pressureR:=zeros(div(n,2),n);pressureI:=zeros(div(n,2),n);
     waveNumber:={2*pi*(if i<=div(n,2) then i-1 else i-1-n)/L for i in 1:n};
     cosHeading:=cos(bearing);sinHeading:=sin(bearing);
@@ -319,6 +320,10 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
         for panel in 1:6 loop
           if vol[hull,panel]<>0 or loadN[hull,panel]<>0 then
             wetStrips:=wetStrips+1;
+            if firstStripForPanel[panel]==0 then
+              firstStripForPanel[panel]:=wetStrips;
+            end if;
+            kernelSource[wetStrips]:=firstStripForPanel[panel];
             along:=.5*(xs[panel]+xs[panel+1])*cosPitch+(3-2*hull)*sep*sinHeel*sinPitch;
             across:=(3-2*hull)*sep*cosHeel;
             armAlong[wetStrips]:=along;armAcross[wetStrips]:=across;
@@ -369,14 +374,21 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
                 if strip<=wetStrips then
                   // Match each strip's volume and rectangular second moments.
                   // Submerged sources radiate less energy at short wavelengths.
-                  kernel:=exp(-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24)/dx^2;
+                  // Both pontoons use the same length and beam at each station.
+                  // Each strip still supplies its own draft, phase and loads.
+                  if kernelSource[strip]==strip then
+                    shapeKernel[strip]:=exp(-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24)/dx^2;
+                  end if;
+                  kernel:=shapeKernel[kernelSource[strip]];
+                  phaseCosine:=cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j];
+                  phaseSine:=sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j];
                   weight:=sectionVolume[strip]*kernel*exp(-.5*k*stripDraft[strip]);
                   if headVolume[strip]>0 then
-                    pr:=pr+headVolume[strip]*kernel*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
-                    piLoad:=piLoad-headVolume[strip]*kernel*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
+                    pr:=pr+headVolume[strip]*kernel*phaseCosine;
+                    piLoad:=piLoad-headVolume[strip]*kernel*phaseSine;
                   end if;
-                  stripR:=weight*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
-                  stripI:=-weight*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
+                  stripR:=weight*phaseCosine;
+                  stripI:=-weight*phaseSine;
                   sr:=sr+stripR;si:=si+stripI;
                   momentArm:=armAlong[strip]*kb-armAcross[strip]*ka;
                   mr:=mr+momentArm*stripR;mi:=mi+momentArm*stripI;
