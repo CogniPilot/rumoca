@@ -32,6 +32,16 @@ layout for these operations, including tensor inputs borrowed by a function.
 Stateless models can dispatch just `refresh_algebraics` when that entry is
 present in the layout manifest.
 
+When the manifest includes `algebraic_batch`, a one-dimensional dispatch
+evaluates independent samples at the shared uniform time. The P buffer,
+solved Y buffer, and typed workspace contain consecutive samples with strides
+`p_len`, `y_len`, and `typed_workspace.cells_per_lane`, respectively. The
+binding ranges determine the number of complete samples. Dispatch the sample
+count divided by the advertised workgroup size, rounded up. Initialize the
+solved Y inputs before dispatch. Each invocation clears its own status cells
+and accesses only its own ranges. Large batches can be submitted in chunks
+that fit the device's storage binding and dispatch limits.
+
 ## Periodic updates
 
 For an explicit ODE with a single certified periodic clock, the manifest includes
@@ -62,7 +72,7 @@ kernel without tolerance-qualified differential evidence.
   scalar-row-sized.
 - `wgsl_typed_owners` validates fixed element reads, slices and concatenation
   on a typed function's matrix input, including concatenation along an inner
-  axis.
+  axis. It also validates the batch entry and its per-sample buffer strides.
 - `gpu_schedule.test.mjs` validates the host-side dispatch plan, while
   `book_live_smoke.mjs` is the hardware-dependent end-to-end WebGPU execution
   smoke for Wave2D, a sampled drive, and the connected RC circuit in

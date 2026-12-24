@@ -33,6 +33,9 @@
   {%- if algebraic or lane_refresh %}
   "algebraic_refresh": "refresh_algebraics",
   {%- endif %}
+  {%- if lane_refresh and derivative.output_count == 0 and solve.layout.y_scalars > 0 and not solve.clocks.periodic_event_schedules %}
+  "algebraic_batch": {"entry": "refresh_algebraics_batch", "workgroup_size": {{ workgroup_size }}},
+  {%- endif %}
   {%- if lane_refresh and typed_pure_calls.owners | length > 0 %}
   "typed_workspace": {"binding": {{ workspace_binding() }}, "cells_per_lane": {{ solve_blocks.lanes.workspace.cells }}},
   {%- set row_spans = namespace(items=[]) %}
