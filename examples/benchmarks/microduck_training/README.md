@@ -86,6 +86,77 @@ Run the two cases sequentially on an idle GPU and verify that the environment
 and agent hashes in `metrics.json` match. The candidate is recorded as
 `rumoca-implicit-mjlab` so these results identify the solver substitution.
 
+## Check the generated Euler and ordering kernels during walking
+
+Use the pinned Mjlab environment with MuJoCo Warp 4.1.0 and a checkpoint
+from the flat walking task. Generate the Euler and ordering preambles with
+the commands in the [MicroDuck GPU gate](../microduck_gate/README.md).
+The evaluator uses the task's usual actions, domain randomization, and
+resets, with Euler integration and all Warp determinism flags selected.
+
+```sh
+B=examples/benchmarks/agibot_speed
+PYTHONPATH="$B${PYTHONPATH:+:$PYTHONPATH}" python \
+  examples/benchmarks/microduck_training/verify_walking_step.py \
+  "$CHECKPOINT" "$BUILD/walking-parity" --worlds 1024 --steps 192 \
+  --contact-order "$BUILD/order/generated/contact_order.cuh" \
+  --constraint-primary "$BUILD/order/primary/generated/constraint_order.cuh" \
+  --euler "$BUILD/microduck-euler/generated/microduck_euler.cuh" --record-cubins
+
+python "$B/compare_cuda_assembly.py" "$BUILD/walking-parity/result.json" \
+  "$BUILD/walking-parity/warp-cache" --graphs "$BUILD/walking-parity" \
+  --scene contact --entry-and-calls --entry-prefix _compute_damping_deriv_ \
+  --entry-prefix _constraint_primary_ --entry-prefix _contact_ \
+  --entry-prefix _euler_damp_qfrc_ --entry-prefix _merge__ --entry-prefix _rank__ \
+  --entry-prefix _next_position_ --entry-prefix _next_time_
+python "$B/compare_cuda_assembly.py" "$BUILD/walking-parity/result.json" \
+  "$BUILD/walking-parity/warp-cache" --graphs "$BUILD/walking-parity" \
+  --scene contact --entry-code --entry-prefix _next_velocity_
+```
+
+Two separately initialized stock runs can realize different mass and
+inertia tensors even with the same seed. The step check runs both CUDA
+graphs against the same realized model, restores the device state to the
+start of each physics substep, and compares the outputs bitwise. It
+advances the walking task from the substituted graph's output. If a
+field differs, it repeats the stock graph from that snapshot and
+reports any difference in the stock repeat. The task selects the rank
+and merge path at 1,500 constraint rows per world. The small gate
+fixture selects Warp's eight-row path.
+
+The RTX 3090 run with 1,024 worlds matched 1,806,918,645 values across
+768 physics substeps, including 31,285,020 live constraint rows. The
+rollout processed 563 episode resets. The captured step graphs matched
+294 kernel nodes and 627 dependency edges with twelve substituted
+kernel entries. All twelve entries matched machine-code bytes and
+CUDA driver resource attributes. Eleven also passed the device-call
+comparison. For the velocity update,
+`readelf -Wr` showed matching constant relocations for the CUDA
+`vprintf` import and its warning string. The device-call checker
+reports the register-indirect call to this import as unresolved.
+The repeated captures and snapshots are outside the throughput benchmark.
+
+For a PPO comparison on the same workload, start fresh networks and pair
+the two environment and learner calls. Copy the realized startup
+parameters before either runner resets its environment. Both runners
+receive the same RNG state at each call. The comparison checks actions,
+observations, rewards, terminations, timeouts, PPO losses, and the actor
+and critic state at each update.
+
+```sh
+PYTHONPATH="$B${PYTHONPATH:+:$PYTHONPATH}" python \
+  examples/benchmarks/microduck_training/verify_walking_training.py \
+  "$BUILD/walking-ppo-parity" --worlds 1024 --updates 6 \
+  --contact-order "$BUILD/order/generated/contact_order.cuh" \
+  --constraint-primary "$BUILD/order/primary/generated/constraint_order.cuh" \
+  --euler "$BUILD/microduck-euler/generated/microduck_euler.cuh"
+```
+
+The synchronized run matched 147,456 policy transitions and six PPO
+updates per engine. Use independent runs to measure throughput. The
+paired comparison includes RNG synchronization and reads training
+signals from both engines on every policy step.
+
 ## Watch a run
 
 Open TensorBoard for live reward, loss, and throughput charts.
