@@ -513,9 +513,15 @@ pub struct FmiVariableInput {
 impl FmiVariable {
     /// Original declaration ingredients only; no derived local or VR proof.
     pub(crate) fn source_input(&self) -> Option<FmiVariableInput> {
-        Some(FmiVariableInput {
+        Some(self.storage_source_input(self.role()?))
+    }
+
+    /// [`Self::source_input`] of a variable whose storage role its caller
+    /// checked against the storage run.
+    pub(crate) fn storage_source_input(&self, role: SolveVariableStorageRole) -> FmiVariableInput {
+        FmiVariableInput {
             name: self.name.clone(),
-            role: self.role()?,
+            role,
             value_kind: self.value_kind,
             dimensions: self.dimensions.clone(),
             start: self.declaration_start.clone(),
@@ -538,7 +544,7 @@ impl FmiVariable {
                 .expect("checked storage declaration retains its source"),
             text_start: self.text_start.clone(),
             enumeration: self.enumeration.clone(),
-        })
+        }
     }
 }
 
