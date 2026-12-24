@@ -1,6 +1,7 @@
 //! Complete causal derivative control and private workspace from one FMI root.
 use super::*;
 use crate::{ExactRefreshAssignmentSchedule, IndexIntervals};
+use std::ops::Range;
 
 /// An original operation that this exact-assignment execution form cannot print.
 #[derive(Debug)]
@@ -34,6 +35,7 @@ pub struct FmiDerivativeCausalOperation<'source> {
     static_schedule: Option<&'source ExactRefreshAssignmentSchedule>,
     dynamic_schedule: Option<&'source ExactRefreshAssignmentSchedule>,
     static_targets: IndexIntervals,
+    rollback_ranges: Box<[Range<u32>]>,
     parameter_keys: Box<[usize]>,
     parameter_runs: Vec<(usize, usize, usize)>,
     kinematic: Result<super::FmiKinematicDerivativeOperation, super::FmiKinematicRefusal>,
@@ -70,6 +72,7 @@ impl<'source> FmiDerivativeOperationSource<'source> {
         }
         let static_targets =
             IndexIntervals::of(plan.static_causal_rows().iter().map(|r| r.target_index()));
+        let rollback_ranges = rollback_ranges(self.problem(), [static_schedule, dynamic_schedule])?;
         let parameter_keys = self
             .problem()
             .continuous
@@ -83,6 +86,7 @@ impl<'source> FmiDerivativeOperationSource<'source> {
             static_schedule,
             dynamic_schedule,
             static_targets,
+            rollback_ranges,
             parameter_keys,
             parameter_runs,
             kinematic,
@@ -102,6 +106,12 @@ impl<'source> FmiDerivativeCausalOperation<'source> {
     }
     pub fn static_targets(&self) -> &IndexIntervals {
         &self.static_targets
+    }
+    /// Byte spans of Y saved on entry and restored on a refresh failure.
+    /// Pure calls have private scratch, and the checked refresh helpers can
+    /// commit only the targets of their issued assignment programs.
+    pub fn rollback_ranges(&self) -> &[Range<u32>] {
+        &self.rollback_ranges
     }
     pub fn parameter_keys(&self) -> &[usize] {
         &self.parameter_keys
@@ -190,10 +200,57 @@ impl<'source> FmiDerivativeCausalOperation<'source> {
     }
 }
 
+fn rollback_ranges(
+    problem: &SolveProblem,
+    schedules: [Option<&ExactRefreshAssignmentSchedule>; 2],
+) -> Result<Box<[Range<u32>]>, FmiDerivativeCausalRefusal> {
+    // Merge short gaps to reduce the number of bulk copies. Bound generated
+    // code growth for layouts with many scattered assignments.
+    const COPY_GAP_BYTES: u32 = 31 * 8;
+    const MAX_COPY_RANGES: usize = 32;
+    let cells = problem.layout.y_scalars();
+    let extent = cells
+        .checked_mul(8)
+        .and_then(|size| u32::try_from(size).ok())
+        .ok_or_else(|| FmiDerivativeCausalRefusal::Storage("rollback extent overflows".into()))?;
+    let owners = &problem.continuous.refresh_owners;
+    let mut targets = Vec::new();
+    for schedule in schedules.into_iter().flatten() {
+        for &id in schedule.program_ids() {
+            let program = owners.exact_assignment_program(id).ok_or_else(|| {
+                FmiDerivativeCausalRefusal::Storage("missing rollback assignment owner".into())
+            })?;
+            targets.extend_from_slice(program.target_indices());
+        }
+    }
+    if targets.iter().any(|&lane| lane >= cells) {
+        return Err(FmiDerivativeCausalRefusal::Storage(
+            "rollback target exceeds the solver coordinate".into(),
+        ));
+    }
+    let targets = IndexIntervals::of(targets);
+    let mut ranges: Vec<Range<u32>> = Vec::new();
+    for interval in targets.intervals() {
+        let start = *interval.start() as u32 * 8;
+        let end = (*interval.end() as u32 + 1) * 8;
+        if let Some(previous) = ranges.last_mut()
+            && start - previous.end <= COPY_GAP_BYTES
+        {
+            previous.end = end;
+        } else {
+            ranges.push(start..end);
+        }
+    }
+    if ranges.len() > MAX_COPY_RANGES {
+        return Ok(std::iter::once(0..extent).collect());
+    }
+    Ok(ranges.into_boxed_slice())
+}
+
 /// Issued disjoint private regions. Words 0/4/8/12 are phase/native-status/
-/// nonfinite-index/cache-prepared. Refresh errors restore `snapshot`; value
-/// errors retain the refreshed Y. The complete value vector precedes finite
-/// validation, and only a zero final status is a successful operation.
+/// nonfinite-index/cache-prepared. Refresh errors restore the issued Y spans
+/// from `snapshot`; value errors retain the refreshed Y. The complete value
+/// vector precedes finite validation, and only a zero final status succeeds.
 #[derive(Clone, Copy, Debug)]
 pub struct FmiDerivativeWorkspace {
     bytes: u32,

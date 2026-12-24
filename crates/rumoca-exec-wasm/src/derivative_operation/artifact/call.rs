@@ -158,7 +158,11 @@ impl BoundFmiDerivativeOperation {
             )
         });
         if phase.is_some_and(Status::restores_coordinate)
-            && let Err(recovery) = super::runtime::restore_coordinate(frame, self.workspace)
+            && let Err(recovery) = super::runtime::restore_coordinate(
+                frame,
+                self.workspace.snapshot(),
+                &self.rollback_ranges,
+            )
         {
             error = WasmCompileError::Backend(format!(
                 "{error}; coordinate recovery failed: {recovery}"

@@ -142,21 +142,22 @@ impl DerivativeRuntime {
 /// The issuer's active phase is the only authority to request this recovery.
 pub(super) fn restore_coordinate(
     frame: &mut FmiDerivativeCall<'_>,
-    workspace: rumoca_ir_solve::fmi::FmiDerivativeWorkspace,
+    snapshot_offset: u32,
+    ranges: &[std::ops::Range<u32>],
 ) -> Result<(), WasmCompileError> {
     use wasm_bindgen::JsCast;
     let y = ptr_to_wasm_i32(frame.y.as_ptr())?;
     let work = ptr_to_wasm_i32(frame.workspace.as_ptr())?;
-    let start = work
-        .checked_add(workspace.snapshot())
-        .ok_or_else(|| WasmCompileError::Input("rollback start overflow".into()))?;
-    let bytes = workspace.y_bytes();
-    let end = start
-        .checked_add(bytes)
-        .ok_or_else(|| WasmCompileError::Input("rollback end overflow".into()))?;
+    let add = |base: u32, offset: u32| {
+        base.checked_add(offset)
+            .ok_or_else(|| WasmCompileError::Input("rollback address overflow".into()))
+    };
+    let snapshot = add(work, snapshot_offset)?;
     let memory = wasm_bindgen::memory().unchecked_into::<js_sys::WebAssembly::Memory>();
     let view = js_sys::Uint8Array::new(&memory.buffer());
-    let saved = view.subarray(start, end);
-    view.set(&saved, y);
+    for range in ranges {
+        let saved = view.subarray(add(snapshot, range.start)?, add(snapshot, range.end)?);
+        view.set(&saved, add(y, range.start)?);
+    }
     Ok(())
 }

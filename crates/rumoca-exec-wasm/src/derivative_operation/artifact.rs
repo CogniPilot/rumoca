@@ -29,6 +29,8 @@ pub struct BoundFmiDerivativeOperation {
     runtime: runtime::DerivativeRuntime,
     bytes: Vec<u8>,
     workspace: FmiDerivativeWorkspace,
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    rollback_ranges: Box<[std::ops::Range<u32>]>,
     // The refresh helpers are kept to explain a status their call returned,
     // which only the target with an engine can receive.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -87,7 +89,7 @@ impl PrecompiledFmiDerivativeOperation {
                 "precompiled FMI derivative differs from its issued emission: {mismatch}"
             )));
         }
-        self.bound(issued.workspace)
+        self.bound(&issued)
     }
 
     fn helpers(&self) -> impl Iterator<Item = (FmiDerivativeHelperRole, Option<&ProgramPayload>)> {
@@ -125,7 +127,7 @@ impl PrecompiledFmiDerivativeOperation {
 
     fn bound(
         &self,
-        workspace: FmiDerivativeWorkspace,
+        issued: &CompiledFmiDerivativeOperationWasm,
     ) -> Result<BoundFmiDerivativeOperation, WasmCompileError> {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let runtime = runtime::DerivativeRuntime::new(self)?;
@@ -133,7 +135,9 @@ impl PrecompiledFmiDerivativeOperation {
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             runtime,
             bytes: self.bytes.clone(),
-            workspace,
+            workspace: issued.workspace,
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            rollback_ranges: issued.rollback_ranges.clone(),
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             static_program: self.static_program.clone(),
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -149,7 +153,7 @@ impl CompiledFmiDerivativeOperationWasm {
     /// persisted bytes need the re-emission [`PrecompiledFmiDerivativeOperation::bind`]
     /// performs.
     pub fn bind(&self) -> Result<BoundFmiDerivativeOperation, WasmCompileError> {
-        PrecompiledFmiDerivativeOperation::from_compiled(self).bound(self.workspace)
+        PrecompiledFmiDerivativeOperation::from_compiled(self).bound(self)
     }
 }
 

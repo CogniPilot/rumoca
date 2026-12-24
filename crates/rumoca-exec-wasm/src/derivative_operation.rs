@@ -19,6 +19,12 @@ pub struct CompiledFmiDerivativeOperationWasm {
     source_key: String,
     bytes: Vec<u8>,
     workspace: FmiDerivativeWorkspace,
+    #[cfg(all(
+        feature = "precompiled-programs",
+        target_arch = "wasm32",
+        target_os = "unknown"
+    ))]
+    rollback_ranges: Box<[std::ops::Range<u32>]>,
     static_program: Option<CompiledNativeCallProgramWasm>,
     dynamic_program: Option<CompiledNativeCallProgramWasm>,
     values: CompiledNativeCallProgramWasm,
@@ -98,6 +104,12 @@ pub fn compile_fmi_derivative_operation_wasm(
         source_key,
         bytes,
         workspace,
+        #[cfg(all(
+            feature = "precompiled-programs",
+            target_arch = "wasm32",
+            target_os = "unknown"
+        ))]
+        rollback_ranges: operation.rollback_ranges().into(),
         static_program,
         dynamic_program,
         values,
