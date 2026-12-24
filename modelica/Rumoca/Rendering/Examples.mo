@@ -182,6 +182,24 @@ package Examples "Native Modelica rendering of ECS entity data"
     annotation(experiment(StopTime=1,Interval=0.025));
   end CornerCrossing;
 
+  model PartialOcclusion "Moving silhouette cut by a nearer triangle"
+    parameter Real offset = 0 "Horizontal translation of the rear triangle";
+    LayeredTrianglePixel view;
+    output Real red "Linear red channel of the partially occluded pixel";
+  protected
+    Real edgeX;
+  equation
+    edgeX = offset+0.4*time-0.2;
+    view.front = {{-2,0.1},{0,3},{2,0.1}};
+    view.rear = {{edgeX,2},{edgeX,-2},{-3,0}};
+    view.frontColor = {0.19,0.8,0.11};
+    view.rearColor = {0.82,0.1,0.02};
+    view.background = {0.02,0.2,0.92};
+    view.pixel = {0,0};
+    red = view.rgb[1];
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end PartialOcclusion;
+
   model Pixel "Sphere and plane proof for one GPU invocation"
     input Real width(min=1)=64;
     input Real height(min=1)=48;
