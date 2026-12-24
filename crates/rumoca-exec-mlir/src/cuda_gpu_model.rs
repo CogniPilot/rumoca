@@ -1,11 +1,10 @@
 use crate::compile::integer_columns;
 use crate::compiled::{IntegerSlots, stage_binary32};
-use crate::cuda_driver::{
-    CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, EvalDerivativeLaunch, GpuKernel,
-};
+use crate::cuda_driver::{CudaDriver, EvalDerivativeLaunch, GpuKernel};
 use crate::error::MlirError;
 use crate::gpu_blob::GpuCompiledBlob;
 use crate::options::MlirTarget;
+use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream};
 use rumoca_ir_solve::{SolveModel, SolveRealFormat};
 
 /// A single-trajectory ODE model whose derivative function runs on the GPU.

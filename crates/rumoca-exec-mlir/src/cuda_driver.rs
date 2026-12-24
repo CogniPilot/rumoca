@@ -5,11 +5,7 @@ use rumoca_ir_solve::SolveRealFormat;
 use std::ffi::c_void;
 use std::ops::Deref;
 
-pub use rumoca_exec_cuda::{
-    CUdeviceptr, CUfunction, CUmodule, CUstream, CudaGraph, CudaKernelArgument, CudaKernelStage,
-    CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage, CudaPackedGather, DeviceReal,
-    PackedGatherBatch, PackedGatherEntry,
-};
+use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream};
 
 /// A loaded kernel and the real it computes in, as its blob issued it.
 #[derive(Clone, Copy)]
