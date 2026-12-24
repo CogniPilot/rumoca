@@ -74,17 +74,21 @@ fn native_control(
     assert_eq!(output, expected);
 }
 
-fn no_capture_loop_table(level: solve::SolveAssertionLevel) -> solve::SolvePureCallTable {
+fn no_capture_loop_table(levels: &[solve::SolveAssertionLevel]) -> solve::SolvePureCallTable {
     let p = solve::SolveArithmeticProfile::construct(
         solve::SolveRealFormat::Binary64,
         solve::SolveIntegerDomain::FULL,
     );
     let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(p));
     let outputs = || {
-        vec![
-            solve::SolvePureCallOutput::result(integer.clone()),
-            solve::SolvePureCallOutput::assertion_predicate_at_level(level),
-        ]
+        std::iter::once(solve::SolvePureCallOutput::result(integer.clone()))
+            .chain(
+                levels
+                    .iter()
+                    .copied()
+                    .map(solve::SolvePureCallOutput::assertion_predicate_at_level),
+            )
+            .collect()
     };
     let mut table = solve::SolvePureCallTable::builder(p);
     let child = table
@@ -99,13 +103,25 @@ fn no_capture_loop_table(level: solve::SolveAssertionLevel) -> solve::SolvePureC
             |b, input, out| {
                 let value = b.load(input[0], span(2))?;
                 let condition = b.load(input[1], span(3))?;
-                let assertion = b.assertion_output(1, span(4))?;
-                b.check_assertion(assertion, condition, &[], span(4), |_, _, outputs| {
-                    assert!(outputs.is_empty());
-                    Ok(())
-                })?;
                 b.store(out[0], value, span(5))?;
-                b.store(out[1], condition, span(6))
+                for (index, output) in out.iter().enumerate().skip(1) {
+                    let at = span(3 + index);
+                    let condition = if index == 2 {
+                        let last = b.constant(solve::SolveValue::integer(p, 3).unwrap(), at)?;
+                        let earlier =
+                            b.compare(solve::SolveCompareOperator::Less, value, last, at)?;
+                        b.binary(solve::SolveBinaryOperator::Or, condition, earlier, at)?
+                    } else {
+                        condition
+                    };
+                    let assertion = b.assertion_output(index, at)?;
+                    b.check_assertion(assertion, condition, &[], at, |_, _, outputs| {
+                        assert!(outputs.is_empty());
+                        Ok(())
+                    })?;
+                    b.store(*output, condition, at)?;
+                }
+                Ok(())
             },
         )
         .unwrap();
@@ -138,14 +154,19 @@ fn no_capture_loop_table(level: solve::SolveAssertionLevel) -> solve::SolvePureC
                         let i = r.load(binders[0], span(33))?;
                         let holds = r.load(captures[0], span(33))?;
                         let call = r.emit_call(child, &[i, holds], span(34))?;
-                        let predicate = r.assertion_output(1, span(35))?;
-                        r.forward_assertion(&call, 1, predicate, span(36))?;
+                        for index in 1..=levels.len() {
+                            let predicate = r.assertion_output(index, span(35))?;
+                            r.forward_assertion(&call, index, predicate, span(36))?;
+                        }
                         r.store(outputs[0], call.registers()[0], span(37))
                     },
                 )?;
                 let inactive = b.constant(solve::SolveValue::boolean(true), span(38))?;
                 b.store(out[0], result[0], span(39))?;
-                b.store(out[1], inactive, span(40))
+                for output in &out[1..] {
+                    b.store(*output, inactive, span(40))?;
+                }
+                Ok(())
             },
         )
         .unwrap();
@@ -180,7 +201,7 @@ fn numeric_program(site: solve::SolvePureCallSite) -> solve::ScalarProgramBlock 
 
 #[test]
 fn private_numeric_no_capture_fold_keeps_scalar_boolean_conversion_and_input_atomicity() {
-    let table = no_capture_loop_table(solve::SolveAssertionLevel::Error);
+    let table = no_capture_loop_table(&[solve::SolveAssertionLevel::Error]);
     let site = table.owners()[1].call_site();
     let source = numeric_program(site.clone());
     let reference = rumoca_eval_solve::PreparedScalarProgramBlock::new(source.clone()).unwrap();
@@ -242,13 +263,19 @@ fn original_no_capture_loop_observation_keeps_fatal_stop_and_repeated_warnings()
         solve::SolveAssertionLevel::Error,
         solve::SolveAssertionLevel::Warning,
     ] {
-        let table = no_capture_loop_table(level);
+        let table = no_capture_loop_table(&[level]);
         let site = table.owners()[1].call_site();
         let program = invocation_program(site.clone());
         let actions = [action(site, level)];
         let checked =
             solve::CheckedAssertionInvocation::new(&table, &program, 1, &actions).unwrap();
         let compiled = compile_checked_assertion_wasm(checked).unwrap();
+        let capacity = if level == solve::SolveAssertionLevel::Error {
+            1
+        } else {
+            3
+        };
+        assert_eq!(compiled.carrier.as_ref().unwrap().capacity, capacity);
         let mut execution = IssuedExecution::new(&compiled);
         let observations = match execution.call(&compiled, &[0]) {
             CheckedAssertionWasmOutcome::Stopped { observations }
@@ -289,5 +316,34 @@ fn original_no_capture_loop_observation_keeps_fatal_stop_and_repeated_warnings()
             execution.call(&compiled, &[1]),
             CheckedAssertionWasmOutcome::Complete { observations, .. } if observations.is_empty()
         ));
+    }
+}
+
+#[test]
+fn fatal_record_follows_all_continuing_warnings_in_a_forwarded_fold() {
+    let levels = [
+        solve::SolveAssertionLevel::Warning,
+        solve::SolveAssertionLevel::Error,
+    ];
+    let table = no_capture_loop_table(&levels);
+    let site = table.owners()[1].call_site();
+    let program = invocation_program(site.clone());
+    let mut fatal = action(site.clone(), levels[1]);
+    fatal.assertion_projection = solve::SolveAssertionActionProjection::new(site.clone(), 2);
+    fatal.span = span(5);
+    let actions = [action(site, levels[0]), fatal];
+    let checked = solve::CheckedAssertionInvocation::new(&table, &program, 1, &actions).unwrap();
+    let compiled = compile_checked_assertion_wasm(checked).unwrap();
+    assert_eq!(compiled.carrier.as_ref().unwrap().capacity, 4);
+    let CheckedAssertionWasmOutcome::Stopped { observations } =
+        IssuedExecution::new(&compiled).call(&compiled, &[0])
+    else {
+        panic!("fold did not stop after its final warning");
+    };
+    assert_eq!(observations.len(), 4);
+    for (record, (index, pass)) in observations.iter().zip([(0, 1), (0, 2), (0, 3), (1, 3)]) {
+        assert_eq!(record.action().action_index(), index);
+        assert_eq!(record.frames()[0].domain_points(), &[vec![pass]]);
+        assert_eq!(record.source_span(), actions[index].span);
     }
 }
