@@ -1093,9 +1093,15 @@ impl MeSimulationSession<'_, '_> {
         cursor: &mut MeOutputCursor,
     ) -> Result<bool, MeSessionError> {
         let event_boundary = self.host.next_event_time;
-        let candidate =
-            self.run_with_derivatives_until(event_boundary, |backend| backend.advance(&request))?;
-        let proposal = MeStepProposal::bind(request, candidate, self.host.state_count)?;
+        let state_count = self.host.state_count;
+        // Bound inside the call, so a refused proposal is a failed call: after
+        // an acknowledged discard, any refusal here is reported as that
+        // discard, not as the proposal's own error. The case this is for:
+        // retries that shrank the step until it makes no progress ran out.
+        let proposal = self.run_with_derivatives_until(event_boundary, |backend| {
+            let candidate = backend.advance(&request)?;
+            MeStepProposal::bind(request, candidate, state_count)
+        })?;
         let (step, located) = self.accept_and_scan(proposal)?;
         if let Some(yield_time) = deferred_yield {
             let crossing = DeferredCrossing {

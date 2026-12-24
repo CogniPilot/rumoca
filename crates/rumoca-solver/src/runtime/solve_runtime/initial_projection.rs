@@ -431,6 +431,7 @@ impl InitialProjectionModel<'_> {
         }
         Err(RuntimeSolveError::ProjectionNotConverged {
             message: format!("initial residual evaluation view did not converge at t={t}"),
+            non_finite: false,
         })
     }
 

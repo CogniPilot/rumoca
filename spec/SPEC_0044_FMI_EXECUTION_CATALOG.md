@@ -516,6 +516,14 @@ trial was rejected without committing state. Otherwise it returns the common
 typed `MeIntegrationError::ComponentDiscard`; it MUST NOT turn the status or
 the library's exhaustion into a string.
 
+The derivative handle offers a refused trial as a discard in two cases. For
+every component, a trial whose state is not finite, or at which the component
+reports a state derivative or an algebraic value as not finite: an adaptive
+step may pass the time a live caller asked for, to a point its next input keeps
+the trajectory away from. For a component carrying a chart set, also any other
+failed evaluation (SPEC_0040 STRUCT-T07). Every other failure is latched. When
+the retries run out, the host reports the first discard of that call.
+
 Rumoca follows MLS 3.7 §3.7.2.1's variable-step guidance by respecting the
 current minimum positive delay time to avoid delay-buffer extrapolation. A
 delay-bearing `FmiComponent` therefore declares the optional FMI metadata and

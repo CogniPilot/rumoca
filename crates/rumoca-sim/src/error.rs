@@ -194,7 +194,7 @@ impl From<RuntimeSolveError> for SimError {
                 };
                 Self::SolveIr(message)
             }
-            RuntimeSolveError::ProjectionNotConverged { message } => Self::SolveIr(message),
+            RuntimeSolveError::ProjectionNotConverged { message, .. } => Self::SolveIr(message),
             RuntimeSolveError::UnsupportedModel { reason } => Self::SolveIr(reason),
             unassignable @ RuntimeSolveError::RefreshTargetUnassignable { .. } => {
                 Self::SolveIr(unassignable.to_string())
@@ -227,9 +227,9 @@ impl From<MeError> for SimError {
                 reason: error.to_string(),
             },
             MeError::NoContinuousStates => Self::EmptySystem,
-            MeError::UnsupportedModel { reason } | MeError::Evaluation { message: reason } => {
-                Self::SolveIr(reason)
-            }
+            MeError::UnsupportedModel { reason }
+            | MeError::Evaluation { message: reason }
+            | MeError::NonFiniteValue { message: reason } => Self::SolveIr(reason),
             MeError::NonFiniteDerivative { state_name } => Self::SolveIr(format!(
                 "non-finite derivative evaluation for state '{state_name}'"
             )),

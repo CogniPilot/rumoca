@@ -172,3 +172,80 @@ fn a_failed_torn_step_restores_its_coordinate() {
     };
     assert_restored(&TrialFault::new(1, Some(tearing), false, false), &[1.0]);
 }
+
+/// A row that stays NaN whatever the block's unknowns are, as `a - sqrt(x)`
+/// does past the domain of the root, is reported as a value that is not
+/// finite. A finite residual that no unknown settles is not.
+#[test]
+fn a_projection_that_ends_non_finite_names_its_value() {
+    struct Unsolvable {
+        plan: solve::AlgebraicProjectionPlan,
+        residual: f64,
+    }
+
+    impl ImplicitProjectionModel for Unsolvable {
+        fn eval_residual(
+            &self,
+            _y: &[f64],
+            _p: &[f64],
+            _t: f64,
+            out: &mut [f64],
+        ) -> Result<(), RuntimeSolveError> {
+            out.fill(self.residual);
+            Ok(())
+        }
+
+        fn eval_jacobian_v(
+            &self,
+            _y: &[f64],
+            _p: &[f64],
+            _t: f64,
+            _v: &[f64],
+            out: &mut [f64],
+        ) -> Result<(), RuntimeSolveError> {
+            out.fill(0.0);
+            Ok(())
+        }
+
+        fn implicit_target(&self, row: usize) -> Option<solve::ScalarSlot> {
+            Some(solve::scalar_slot_y(row))
+        }
+
+        fn target_name_for_row(&self, _row: usize) -> Option<String> {
+            Some("a".to_owned())
+        }
+
+        fn algebraic_projection_plan(&self) -> &solve::AlgebraicProjectionPlan {
+            &self.plan
+        }
+    }
+
+    let project = |residual| {
+        let model = Unsolvable {
+            plan: solve::AlgebraicProjectionPlan {
+                blocks: vec![block(1, None)].into(),
+            },
+            residual,
+        };
+        let args = AlgebraicProjectionArgs {
+            parameters: &[],
+            time: 0.0,
+            state_count: 0,
+            tolerance: 1.0e-12,
+        };
+        project_algebraics_with_plan(&model, &model.plan, &mut [1.0], args, 5)
+            .expect_err("no unknown settles the row")
+    };
+    assert!(matches!(
+        project(f64::NAN),
+        RuntimeSolveError::ProjectionNotConverged { message, non_finite: true }
+            if message.contains("target=a value=NaN")
+    ));
+    assert!(matches!(
+        project(1.0),
+        RuntimeSolveError::ProjectionNotConverged {
+            non_finite: false,
+            ..
+        }
+    ));
+}

@@ -75,6 +75,8 @@ mod error;
 mod fixed_step_session_tests;
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
 mod me_backend;
+#[cfg(all(test, feature = "native-solvers"))]
+mod nonfinite_trial_tests;
 #[cfg(all(test, feature = "solver-rk45"))]
 mod numerical_observation_tests;
 #[cfg(feature = "precompiled-runtime")]
