@@ -59,7 +59,8 @@ export function readScenario(source, worlds) {
   const match = source.trim().match(scenario);
   if (!match) throw new Error('Choose a scenario saved from Rumoca Sim.');
   const [, environment, model, multiplayer, spawnPoint] = match;
-  const world = worlds.find(candidate => candidate.model === environment);
+  const world = worlds.find(candidate => candidate.model === environment
+    || presented[candidate.id]?.previousModel === environment);
   if (!world) throw new Error('This scenario’s world is unavailable in this viewer.');
   for (const [system, boundModel] of world.bindings) {
     if (model === boundModel) return {world: world.id, system, multiplayer: multiplayer === 'true', spawnPoint};

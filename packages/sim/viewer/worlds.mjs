@@ -40,7 +40,8 @@ export const worlds = Object.freeze({
     },
   },
   indianapolis: {
-    model: 'RumPakStd.Worlds.Indianapolis.World',
+    model: 'RumPakCities.Worlds.Indianapolis.World',
+    previousModel: 'RumPakStd.Worlds.Indianapolis.World',
     page: './indianapolis.html',
     entities: {defender: 'Defender110'},
     solo: true,
@@ -111,6 +112,10 @@ export function stagedCoastalWorld() {
       return {id,...entry,name:model.name??model.id,labels};
     })
     .catch(()=>null);
+}
+
+export function catalogModelId(model) {
+  return model.replace(/^RumPakStd\./, '');
 }
 
 export function modelAssetUrl(id, file) {

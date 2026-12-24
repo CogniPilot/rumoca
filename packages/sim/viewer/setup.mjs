@@ -116,6 +116,12 @@ closeAdvanced.observe(dialog, {attributes: true, attributeFilter: ['open']});
 closeAdvanced.observe(fleet, {attributes: true, attributeFilter: ['aria-pressed']});
 
 function initialize(worlds) {
+  if (!worlds.some(candidate => candidate.id === 'indianapolis')) {
+    const cities = document.createElement('a');
+    cities.href = 'https://rumoca-site.jgoppert.workers.dev/sim/indianapolis.html';
+    cities.textContent = 'Drive in Downtown Indianapolis on Cloudflare';
+    advanced.append(cities);
+  }
   const initial = new URLSearchParams(location.search).get('choose') ?? world.value;
   const selected = () => worlds.find(candidate => candidate.id === world.value);
   for (const option of [...world.options]) {

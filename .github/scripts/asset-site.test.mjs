@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -79,35 +79,112 @@ test('the check passes on a host that serves the files as a page needs them, and
   assert.match(missing.text, /answered 404/);
 });
 
-test('only a push to main deploys the asset site, and it names a missing setting', () => {
-  const start = ci.indexOf('\n  deploy-assets:\n');
-  const job = ci.slice(start, ci.indexOf('\n  playground:\n', start));
-  assert.match(job, /\n    if: github\.event\.action != 'closed' && github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'\n/);
-  // The token reaches one step, the deployment, and no other job.
+test('the Cloudflare job publishes the same artifact as GitHub Pages', () => {
+  const job = ci.split('\n  deploy-cloudflare:\n')[1].split('\n  playground:\n')[0];
+  assert.match(job, /github\.event_name == 'push'/);
+  assert.match(job, /needs: \[detect-release-tag, build-wasm\]/);
+  assert.match(job, /group: deploy-cloudflare\n      cancel-in-progress: false/);
+  assert.match(job, /"\$main_sha" != "\$CI_SOURCE_SHA"/);
+  assert.match(job, /name: github-pages\n/);
+  assert.match(job, /tar -xf "\$RUNNER_TEMP\/pages-artifact\/artifact.tar"/);
+  assert.match(job, /wrangler deploy --config wrangler-mirror\.jsonc --assets "\$RUNNER_TEMP\/cloudflare-site"/);
+  assert.match(job, /check-worlds-open\.mjs https:\/\/rumoca-site\.jgoppert\.workers\.dev\//);
+  assert.doesNotMatch(job, /needs: \[[^\]]*deploy-pages/);
   assert.equal(ci.split('secrets.CLOUDFLARE_API_TOKEN').length, 2);
-  const deploy = job.slice(job.indexOf('      - name: Deploy the asset site\n'), job.indexOf('      - name: Check the asset site'));
-  assert.match(deploy, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
-  assert.match(deploy, /CLOUDFLARE_ACCOUNT_ID: \$\{\{ vars\.CLOUDFLARE_ACCOUNT_ID \}\}/);
-  assert.match(deploy, /::error::The repository secret CLOUDFLARE_API_TOKEN is not set/);
-  assert.match(deploy, /::error::The repository variable CLOUDFLARE_ACCOUNT_ID is not set/);
-  assert.match(deploy, /npx --no-install wrangler deploy\n/);
-  assert.ok(!/echo[^\n]*\$CLOUDFLARE_API_TOKEN|echo[^\n]*\$\{CLOUDFLARE_API_TOKEN/.test(job), 'the token is never printed');
-  assert.match(job, /persist-credentials: false/);
-  // Deployments run one at a time, and a commit main has moved past deploys nothing.
-  assert.match(job, /\n    concurrency:\n      group: deploy-assets\n      cancel-in-progress: false\n/);
-  const guard = job.indexOf('      - name: Check whether this commit is still main\'s head\n        id: main-head\n');
-  assert.ok(guard > 0 && guard < job.indexOf('actions/checkout'), 'the guard is the first step');
-  assert.match(job, /if \[\[ "\$main_sha" != "\$GITHUB_SHA" \]\]; then\n            echo "superseded=true" >> "\$GITHUB_OUTPUT"/);
-  for (const name of ['Build the asset site', 'Deploy the asset site', 'Check the asset site as a page would fetch it']) {
-    assert.ok(job.includes(`      - name: ${name}\n        if: steps.main-head.outputs.superseded != 'true'\n`), name);
+});
+
+test('the Cloudflare mirror preserves the site layout and checks asset limits', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rumoca-mirror-'));
+  try {
+    const missing = await run('prepare-mirror.mjs', root);
+    assert.notEqual(missing.code, 0);
+    assert.match(missing.text, /missing index\.html/);
+
+    for (const folder of ['', 'sim', 'library', 'user-guide', 'user-guide/nested', 'dev-guide']) {
+      const destination = join(root, folder);
+      mkdirSync(destination, {recursive: true});
+      writeFileSync(join(destination, 'index.html'), folder);
+    }
+    const button = '<button id="startupRetry" type="button" hidden>Reload simulator</button>';
+    const world = join(root, 'sim', 'ocean.html');
+    const indy = join(root, 'sim', 'indianapolis.html');
+    const model = join(root, 'sim', 'ocean.mjs');
+    writeFileSync(model, 'export const name = "Ocean";');
+    writeFileSync(world, button);
+    writeFileSync(indy, button);
+    const oversizedFile = join(root, 'oversized.wasm');
+    writeFileSync(oversizedFile, '');
+    truncateSync(oversizedFile, 25 * 1024 * 1024 + 1);
+    const oversized = await run('prepare-mirror.mjs', root);
+    assert.notEqual(oversized.code, 0);
+    assert.match(oversized.text, /larger than 25 MiB: oversized\.wasm/);
+    rmSync(oversizedFile);
+
+    const prepared = await run('prepare-mirror.mjs', root);
+    assert.equal(prepared.code, 0, prepared.text);
+    const rules = readFileSync(join(root, '_redirects'), 'utf8').split('\n');
+    assert.ok(rules.includes('/ /index.html 200'));
+    assert.ok(rules.includes('/sim /sim/ 308'));
+    assert.ok(rules.includes('/sim/ /sim/index.html 200'));
+    assert.ok(rules.includes('/user-guide/nested/ /user-guide/nested/index.html 200'));
+    assert.ok(rules.every(rule => !rule.includes('ocean.html')));
+    assert.equal(readFileSync(model, 'utf8'), 'export const name = "Ocean";');
+    assert.match(readFileSync(world, 'utf8'), /https:\/\/cognipilot.github.io\/rumoca\/sim\/ocean.html/);
+    assert.match(readFileSync(indy, 'utf8'), /href="https:\/\/cognipilot.github.io\/rumoca\/sim\/"/);
+    assert.match(readFileSync(join(root, '404.html'), 'utf8'), /Open GitHub Pages backup/);
+    const config = JSON.parse(readFileSync(join(repo, 'packages/asset-site/wrangler-mirror.jsonc'), 'utf8'));
+    assert.equal(config.assets.html_handling, 'none');
+  } finally {
+    rmSync(root, {recursive: true, force: true});
   }
-  assert.match(job, /node packages\/asset-site\/check\.mjs packages\/asset-site\/dist\.manifest\.json\n/);
-  // The deployed name and folder are the ones the build writes, and the address is the one the check asks.
-  const wrangler = readFileSync(join(repo, 'packages/asset-site/wrangler.jsonc'), 'utf8');
-  assert.match(wrangler, /"name": "rumoca-assets"/);
-  assert.match(wrangler, /"directory": "\.\/dist"/);
-  assert.match(job, /node packages\/asset-site\/build\.mjs packages\/asset-site\/dist\n/);
-  assert.match(origin, /^https:\/\/rumoca-assets\.[a-z0-9-]+\.workers\.dev$/);
+});
+
+test('an optional pack can be removed from the base and restored beside it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rumoca-site-packs-'));
+  const site = join(root, 'site');
+  const overlay = join(root, 'optional');
+  const standardModel = 'Worlds.City.World';
+  const citiesModel = 'RumPakCities.Worlds.Indianapolis.World';
+  const sampleTile = `library/models/${citiesModel}/tile.glb.gz`;
+  const reference = 'library/ref/' + 'a'.repeat(40) + '.json';
+  const sourcePaths = [
+    'modelica/Rumoca/package.mo',
+    'modelica/packs/RumPakStd/Worlds/City/World.mo',
+    'modelica/packs/RumPakStd/Worlds/Indianapolis/World.mo',
+    'modelica/packs/RumPakCities/Worlds/Indianapolis/World.mo',
+  ];
+  const catalog = [
+    {id: standardModel, model: 'RumPakStd.' + standardModel},
+    {id: citiesModel, model: citiesModel},
+  ];
+  try {
+    const original = {
+      'library/catalog.json': JSON.stringify(catalog),
+      [reference]: JSON.stringify(sourcePaths),
+      [`library/models/${standardModel}/model.json`]: '{}',
+      [sampleTile]: 'mesh',
+      'sim/indianapolis.html': 'Indianapolis',
+      'sim/runtime/indianapolis/manifest.json': '{}',
+    };
+    for (const [path, contents] of Object.entries(original)) {
+      mkdirSync(join(site, path, '..'), {recursive: true});
+      writeFileSync(join(site, path), contents);
+    }
+    const split = await run('split-site-packs.mjs', site, overlay);
+    assert.equal(split.code, 0, split.text);
+    assert.deepEqual(JSON.parse(readFileSync(join(site, 'library/catalog.json'))), catalog.slice(0, 1));
+    assert.deepEqual(JSON.parse(readFileSync(join(site, reference))), sourcePaths.slice(0, 2));
+    for (const path of [sampleTile, 'sim/indianapolis.html', 'sim/runtime/indianapolis/manifest.json']) {
+      assert.throws(() => readFileSync(join(site, path)), {code: 'ENOENT'});
+    }
+    const {cpSync} = await import('node:fs');
+    cpSync(overlay, site, {recursive: true});
+    for (const [path, contents] of Object.entries(original)) {
+      assert.equal(readFileSync(join(site, path), 'utf8'), contents, path);
+    }
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
 });
 
 test('every library file the asset manifest names is there, with its bytes, digest, sums line and attribution', async () => {

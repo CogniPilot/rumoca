@@ -1,0 +1,9 @@
+{
+  "name": "rumoca-site",
+  "compatibility_date": "2026-12-11",
+  "workers_dev": true,
+  "assets": {
+    "html_handling": "none",
+    "not_found_handling": "404-page"
+  }
+}

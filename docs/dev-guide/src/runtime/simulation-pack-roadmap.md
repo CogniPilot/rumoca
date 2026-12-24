@@ -80,6 +80,13 @@ installation after an interrupted replacement.
 
 ## 4. Discover and install from online catalogs
 
+The web deployment ships `RumPakStd` on GitHub Pages and adds `RumPakCities`
+on Cloudflare. The Model Browser and browser simulator use the hosted
+catalog to discover Indianapolis. The simulator streams its prebuilt
+scenery tiles as the vehicle moves. This is a first step toward the shared
+online catalog used by native and web hosts.
+
+
 - Fetch a compact index from configurable catalog URLs while showing local
   entries. The launcher's initial request should transfer metadata only.
   Display catalog provenance, available revisions, compatibility, and

@@ -1,4 +1,5 @@
 import {loadFmuIndex, openFmuSession} from '../../fmu-session.mjs';
+import {worlds} from '../../worlds.mjs';
 
 // City's runtime, as published with /sim: the City page drives it, and the
 // deploy smoke (check-worlds-open) opens it the same way without a page.
@@ -9,8 +10,7 @@ export async function openRuntime(world = 'city', parameters) {
   if (!reply.ok) throw new Error('This server has no runtime for ' + world + '.');
   const entry = await reply.json();
   const index = await loadFmuIndex(new URL(entry.index, base).href, entry.sha256);
-  const folder = {empty: 'Empty', city: 'City', indianapolis: 'Indianapolis'}[world];
-  const model = 'RumPakStd_Worlds_' + folder + '_DefenderDrive';
+  const model = worlds[world].model.replace(/\.World$/, '.DefenderDrive').replaceAll('.', '_');
   if (index.modelName !== model) throw new Error('The served runtime does not match ' + world + '.');
   return {session: await openFmuSession({index, base, parameters, instanceName: world}), index};
 }

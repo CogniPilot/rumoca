@@ -9,6 +9,8 @@ export const builtinSourcePacks = [
   fileURLToPath(new URL('./RumPakStd/source-pack.json', import.meta.url))
 ];
 
+export const citiesSourcePack = fileURLToPath(new URL('./RumPakCities/source-pack.json', import.meta.url));
+
 async function readPacks(manifests) {
   const packs = await Promise.all(manifests.map(async file => {
     const manifest = resolve(file);
@@ -63,11 +65,11 @@ export async function assembleLibrary(output, manifests = [], {includeTests = fa
   return packs.map(pack => pack.id);
 }
 
-export async function withBuiltinLibrary(run) {
+export async function withBuiltinLibrary(run, additionalPacks = []) {
   const scratch = await mkdtemp(join(tmpdir(), 'rumoca-library-'));
   const library = join(scratch, 'modelica');
   try {
-    await assembleLibrary(library, builtinSourcePacks, {includeTests: true});
+    await assembleLibrary(library, [...builtinSourcePacks, ...additionalPacks], {includeTests: true});
     return await run(library);
   } finally {
     await rm(scratch, {recursive: true, force: true});

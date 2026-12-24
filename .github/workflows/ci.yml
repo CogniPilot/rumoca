@@ -3210,13 +3210,15 @@ jobs:
           node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
-          target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm -o "$work/indianapolis"
-          node packages/sim/check-fmu-compliance.mjs "$work/indianapolis/RumPakStd_Worlds_Indianapolis_DefenderDrive.fmu"
-          node packages/sim/build-runtime.mjs "$work/indianapolis/RumPakStd_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
-            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+          cities_library="$work/cities-library"
+          node modelica/packs/assemble-library.mjs "$cities_library" --builtin modelica/packs/RumPakCities/source-pack.json
+          target/release/rumoca compile "$cities_library/Rumoca/package.mo" --source-root "$cities_library" \
+            -m RumPakCities.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm -o "$work/indianapolis"
+          node packages/sim/check-fmu-compliance.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu"
+          node packages/sim/build-runtime.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$cities_library"
           node packages/sim/check-indianapolis-crossing.mjs "$work/city-runtime/indianapolis" \
-            modelica/packs/RumPakStd/Worlds/Indianapolis/Resources/Visualization/districts.json
+            modelica/packs/RumPakCities/Worlds/Indianapolis/Resources/Visualization/districts.json
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
           node packages/sim/check-fmu-compliance.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu"
@@ -3261,10 +3263,6 @@ jobs:
           node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
           node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated" \
             --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers"
-          # Fail here, on a pull request too, when the library and /sim leave no
-          # room for what build-wasm stages later (the playground package, the two
-          # books and the examples: 176 MB on Dec 10 2026, counted as 200).
-          node packages/sim/site-size.mjs gh-pages 200
           EOS
 
       - name: Pack the library, runtimes, /sim inputs and compiler
@@ -3407,7 +3405,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|modelica/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca|asset-site)/|modelica/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
             echo "assemble=true" >> "$GITHUB_OUTPUT"
           else
             echo "assemble=false" >> "$GITHUB_OUTPUT"
@@ -3512,11 +3510,6 @@ jobs:
 
           echo "=== GitHub Pages content ==="
           find gh-pages -type f
-
-          # The whole site against the host's size limit, before it is uploaded.
-          if [ -f packages/sim/site-size.mjs ]; then
-            node packages/sim/site-size.mjs gh-pages
-          fi
           EOF
 
       # Before the site is uploaded: every ocean world opens from /sim's own module, in
@@ -3531,6 +3524,7 @@ jobs:
         if: hashFiles('packages/sim/check-worlds-open.mjs') != ''
         env:
           FULL_PAGES_STAGE: ${{ steps.site.outputs.assemble }}
+          SIM_SMOKE_CITIES: '1'
         run: |
           nix develop .#ci-sim-smoke --command bash <<'EOF'
           set -euo pipefail
@@ -3585,6 +3579,24 @@ jobs:
           name: wasm-package
           path: packages/rumoca/dist/
           retention-days: 7
+
+      - name: Stage optional packs and measure the GitHub Pages site
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/asset-site/split-site-packs.mjs') != ''
+        run: |
+          nix develop .#docs --command bash <<'EOF'
+          set -euo pipefail
+          node packages/asset-site/split-site-packs.mjs gh-pages "$RUNNER_TEMP/cloudflare-packs"
+          node packages/sim/site-size.mjs gh-pages
+          tar -cf "$RUNNER_TEMP/cloudflare-packs.tar" -C "$RUNNER_TEMP/cloudflare-packs" .
+          EOF
+
+      - name: Upload the Cloudflare-only packs
+        if: github.event_name == 'push' && hashFiles('packages/asset-site/split-site-packs.mjs') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: cloudflare-packs
+          path: ${{ runner.temp }}/cloudflare-packs.tar
+          retention-days: 1
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
@@ -3657,57 +3669,73 @@ jobs:
           EOF
 
   # ============================================================================
-  # Asset site
-  # ============================================================================
-  # Files of the published site that are too heavy for GitHub Pages are served
-  # from a second host (packages/asset-site). Only a push to main publishes
-  # there: a pull request has no token, and checks the site's files locally
-  # (.github/scripts/asset-site.test.mjs).
-  deploy-assets:
-    name: Deploy asset site
-    if: github.event.action != 'closed' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+  # Cloudflare publishes its own copy of the GitHub Pages artifact so the
+  # two public sites can serve a build independently.
+  deploy-cloudflare:
+    name: Deploy Cloudflare site
+    if: >-
+      github.event_name == 'push' && (
+      (github.ref == 'refs/heads/main' && needs.detect-release-tag.outputs.is_release == 'false') ||
+      (startsWith(github.ref, 'refs/tags/v') && needs.detect-release-tag.outputs.is_release == 'true'))
+    needs: [detect-release-tag, build-wasm]
     runs-on: ubuntu-24.04
-    # A deployment replaces the whole site, so two must never overlap, and an
-    # older commit must never deploy after a newer one: deployments run one at
-    # a time, and each first checks that main is still its commit.
+    permissions:
+      actions: read
+      contents: read
     concurrency:
-      group: deploy-assets
+      group: deploy-cloudflare
       cancel-in-progress: false
+    environment:
+      name: cloudflare
+      url: https://rumoca-site.jgoppert.workers.dev/
     steps:
-      - name: Check whether this commit is still main's head
+      - name: Check whether this build is still current
         id: main-head
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+          if [[ "$main_sha" != "$CI_SOURCE_SHA" ]]; then
             echo "superseded=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::main has moved to $main_sha; its own run deploys the asset site."
+            echo "::notice::main has moved to $main_sha; its own run deploys the Cloudflare site."
           fi
 
       - uses: actions/checkout@v5
+        if: steps.main-head.outputs.superseded != 'true'
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
           persist-credentials: false
 
-      - name: Verify source checkout identity
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
-          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5
+        if: steps.main-head.outputs.superseded != 'true'
         with:
           node-version: '22'
 
-      - name: Build the asset site
+      - name: Download the GitHub Pages artifact
+        if: steps.main-head.outputs.superseded != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/pages-artifact
+
+      - name: Download the Cloudflare-only packs
+        if: steps.main-head.outputs.superseded != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: cloudflare-packs
+          path: ${{ runner.temp }}/pages-artifact
+
+      - name: Prepare the complete Cloudflare site
         if: steps.main-head.outputs.superseded != 'true'
         run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          mkdir "$RUNNER_TEMP/cloudflare-site"
+          tar -xf "$RUNNER_TEMP/pages-artifact/artifact.tar" -C "$RUNNER_TEMP/cloudflare-site"
+          tar -xf "$RUNNER_TEMP/pages-artifact/cloudflare-packs.tar" -C "$RUNNER_TEMP/cloudflare-site"
+          node packages/asset-site/prepare-mirror.mjs "$RUNNER_TEMP/cloudflare-site"
           npm ci --prefix packages/asset-site --ignore-scripts --no-audit --no-fund
-          node packages/asset-site/build.mjs packages/asset-site/dist
 
-      - name: Deploy the asset site
+      - name: Deploy static files to Cloudflare
         if: steps.main-head.outputs.superseded != 'true'
         working-directory: packages/asset-site
         env:
@@ -3715,15 +3743,24 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: 'false'
         run: |
-          # Say which setting is missing; the CLI's own message for an absent
-          # token is a request to log in.
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::The repository secret CLOUDFLARE_API_TOKEN is not set, so the asset site cannot be deployed."; exit 1; }
-          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::The repository variable CLOUDFLARE_ACCOUNT_ID is not set, so the asset site cannot be deployed."; exit 1; }
-          npx --no-install wrangler deploy
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::Set the CLOUDFLARE_API_TOKEN repository secret."; exit 1; }
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Set the CLOUDFLARE_ACCOUNT_ID repository variable."; exit 1; }
+          npx --no-install wrangler deploy --config wrangler-mirror.jsonc --assets "$RUNNER_TEMP/cloudflare-site"
 
-      - name: Check the asset site as a page would fetch it
+      - name: Install Nix
         if: steps.main-head.outputs.superseded != 'true'
-        run: node packages/asset-site/check.mjs packages/asset-site/dist.manifest.json
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Smoke-test live Cloudflare worlds in Chromium and Firefox
+        if: steps.main-head.outputs.superseded != 'true'
+        run: |
+          nix develop .#ci-sim-smoke --command bash <<'EOF'
+          set -euo pipefail
+          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          SIM_SMOKE_CITIES=1 node packages/sim/check-worlds-open.mjs https://rumoca-site.jgoppert.workers.dev/
+          EOF
 
   # ============================================================================
   # PR playground / WASM contract (relocated out of the tag-only build-wasm)

@@ -4,7 +4,8 @@ import {readdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
-import {withBuiltinLibrary} from '../../modelica/packs/assemble-library.mjs';
+import {citiesSourcePack, withBuiltinLibrary} from '../../modelica/packs/assemble-library.mjs';
+import {worlds} from './viewer/worlds.mjs';
 import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
 
 // What /sim is made of. The development server answers requests from this
@@ -105,8 +106,8 @@ const oceanSceneScripts = '<script src="propulsion.js"></script><script src="sub
 // scene's. The HUD's markup has one home, the viewer page, until it becomes a
 // module of its own.
 export async function cityPage(viewer, world = 'city') {
-  const folder = {empty: 'Empty', city: 'City', indianapolis: 'Indianapolis'}[world];
-  const title = modelMetadata(join(packageDir, '../../modelica/packs/RumPakStd/Worlds', folder)).name;
+  const [pack, kind, folder] = worlds[world].model.split('.');
+  const title = modelMetadata(join(packageDir, '../../modelica/packs', pack, kind, folder)).name;
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>' + title + ' · Rumoca Sim</title>', 'title');
   page = replaceOnce(page, '<body>', '<body data-world="' + world + '">', 'body');
@@ -228,7 +229,12 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   add('ocean.html', {source: 'sim', text: () => oceanPage(shell)});
   add('city.html', {source: 'sim', text: () => cityPage(shell)});
   add('empty.html', {source: 'sim', text: () => cityPage(shell, 'empty')});
-  add('indianapolis.html', {source: 'sim', text: () => cityPage(shell, 'indianapolis')});
+  const citiesRuntime = join(resolve(runtime), 'indianapolis', 'manifest.json');
+  const hasCities = (await stat(citiesRuntime).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }))?.isFile();
+  if (hasCities) add('indianapolis.html', {source: 'sim', text: () => cityPage(shell, 'indianapolis')});
   add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: () => rumocaNotices()});
 
   const folder = resolve(generated);
@@ -246,10 +252,13 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
     for (const path of await filesUnder(resolve(folder))) add(published + path, {source: 'runtime', file: join(resolve(folder), path)});
   };
   await libraryRuntime(runtime, 'runtime/');
-  for (const world of ['empty', 'indianapolis']) {
+  for (const world of hasCities ? ['empty', 'indianapolis'] : ['empty']) {
     const folder = join(resolve(runtime), world);
     const manifest = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'));
-    requireBuiltFrom(manifest, built, 'The runtime in ' + folder);
+    const build = world === 'indianapolis'
+      ? {...built, librarySha256: await withBuiltinLibrary(librarySourceDigest, [citiesSourcePack])}
+      : built;
+    requireBuiltFrom(manifest, build, 'The runtime in ' + folder);
   }
   for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
   await libraryRuntime(microduck, libraryMicroduckRollers);

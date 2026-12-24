@@ -1,4 +1,4 @@
-within RumPakStd.Worlds.Indianapolis;
+within RumPakCities.Worlds.Indianapolis;
 model World "Surveyed downtown terrain and roads"
   extends Rumoca.Simulation.Robotics.EarthWorld(
     redeclare function terrain = road, redeclare function surface = ground);
