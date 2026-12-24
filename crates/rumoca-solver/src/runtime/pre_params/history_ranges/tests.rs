@@ -72,3 +72,28 @@ fn entry_preflight_rejects_invalid_tail_before_copying() {
     assert!(seed_event_entry_pre_params(&model, &[], &[2.0, 3.0], &mut params).is_err());
     assert_eq!(params, [1.0; 10]);
 }
+
+#[test]
+fn convergence_checks_typed_values_in_lane_order() {
+    let model = two_ranges();
+    let mut params = [-0.0, 3.0, 0.0, 0.0, 4.0, 5.0, 4.0, 5.0, 0.0, 3.0];
+    assert!(event_iteration_plan_settled(&model, &[], &params).unwrap());
+
+    params[9] = f64::NAN;
+    assert!(event_iteration_plan_settled(&model, &[], &params).is_err());
+    params[8] = 1.0;
+    assert!(!event_iteration_plan_settled(&model, &[], &params).unwrap());
+    assert!(!event_iteration_plan_settled(&model, &[], &params[..9]).unwrap());
+    params[8] = 0.0;
+    assert!(event_iteration_plan_settled(&model, &[], &params[..9]).is_err());
+}
+
+#[test]
+fn long_real_history_compares_numeric_zeros_and_rejects_infinity() {
+    let mut current = [-0.0; 32];
+    let mut pre = [0.0; 32];
+    assert!(finite_equal(&current, &pre));
+    current[31] = f64::INFINITY;
+    pre[31] = f64::INFINITY;
+    assert!(!finite_equal(&current, &pre));
+}

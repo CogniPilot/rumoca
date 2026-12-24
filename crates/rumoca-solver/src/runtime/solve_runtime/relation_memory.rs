@@ -421,33 +421,17 @@ impl ScalarExecutionView<'_> {
         let mut action_pre_p = std::borrow::Cow::Borrowed(event_pre_p);
         let mut history = std::collections::VecDeque::with_capacity(window + 1);
         for event_iteration in 0..self.event_schedule().fixed_point_cap() {
-            // Appendix B fixes `pre` for one complete equation pass, then
-            // advances ordinary event history atomically from that pass before
-            // starting the next one.  Capture the source before any runtime
-            // owner or algebraic projection can mutate the live view.
-            let iter_pre_y = if event_iteration == 0 {
-                event_pre_y.to_vec()
-            } else {
-                copy_runtime_values(y, "projected event iteration y snapshot")?
-            };
-            let iter_pre_p = if event_iteration == 0 {
-                event_pre_p.to_vec()
-            } else {
-                copy_runtime_values(p, "projected event iteration p snapshot")?
-            };
             let mut changed = if event_iteration == 0 {
                 false
             } else {
+                // Appendix B takes the history of the prior complete pass.
+                // Capture it before changing the live parameters.
+                let iter_pre_p = copy_runtime_values(p, "projected event iteration p snapshot")?;
                 // MLS §8.6: `initial()` holds for the initialization pass
                 // only; every later pass at this instant is the event
                 // iteration that must follow it.
                 self.set_initial_event_flag(p, false);
-                advance_event_iteration_pre_params(
-                    &self.model,
-                    iter_pre_y.as_slice(),
-                    iter_pre_p.as_slice(),
-                    p,
-                )?
+                advance_event_iteration_pre_params(&self.model, y, iter_pre_p.as_slice(), p)?
             };
             changed |= self.run_event_pass(
                 &mut DiscreteRowsSettleInput {

@@ -13,6 +13,88 @@ struct HistoryRange<'a> {
     fixed_point: bool,
 }
 
+pub(super) fn settled(
+    bindings: &[solve::PreParamBinding],
+    start: usize,
+    count: usize,
+    kind: solve::EventIterationValueKind,
+    run: usize,
+    y: &[f64],
+    p: &[f64],
+) -> Result<bool, RuntimeSolveError> {
+    if let Some((current, pre)) = paired_slices(bindings, start, count, y, p) {
+        if kind == solve::EventIterationValueKind::Real && finite_equal(current, pre) {
+            return Ok(true);
+        }
+        for (&current, &pre) in current.iter().zip(pre) {
+            if !settled_lane(kind, run, current, pre)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    // A short caller buffer can still contain an earlier unequal lane.
+    // Preserve the first result in lane order, including bounds diagnostics.
+    for index in start..start + count {
+        let binding = bindings.get(index).ok_or_else(|| {
+            RuntimeSolveError::solve_ir(format!(
+                "event-iteration run {run} binding {index} is out of bounds"
+            ))
+        })?;
+        let current = pre_binding_source_value(binding, y, p).ok_or_else(|| {
+            RuntimeSolveError::solve_ir(format!(
+                "event-iteration run {run} current source is out of bounds"
+            ))
+        })?;
+        let pre = p.get(binding.dest_p_index).copied().ok_or_else(|| {
+            RuntimeSolveError::solve_ir(format!(
+                "event-iteration run {run} pre parameter {} is out of bounds",
+                binding.dest_p_index
+            ))
+        })?;
+        if !settled_lane(kind, run, current, pre)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn finite_equal(current: &[f64], pre: &[f64]) -> bool {
+    let mut pairs = current.iter().zip(pre);
+    if current.len() < 16 {
+        return pairs.all(|(&a, &b)| a.is_finite() && a == b);
+    }
+    // A full reduction lets the compiler vectorize long, normally settled
+    // Real histories. The caller walks lanes in order if it finds a difference.
+    pairs.fold(true, |equal, (&a, &b)| equal & a.is_finite() & (a == b))
+}
+
+fn paired_slices<'a>(
+    bindings: &[solve::PreParamBinding],
+    start: usize,
+    count: usize,
+    y: &'a [f64],
+    p: &'a [f64],
+) -> Option<(&'a [f64], &'a [f64])> {
+    let binding = bindings.get(start..)?.get(..count)?.first()?;
+    let (source, base) = binding_source(binding, y, p);
+    Some((
+        source.get(base..)?.get(..count)?,
+        p.get(binding.dest_p_index..)?.get(..count)?,
+    ))
+}
+
+fn settled_lane(
+    kind: solve::EventIterationValueKind,
+    run: usize,
+    current: f64,
+    pre: f64,
+) -> Result<bool, RuntimeSolveError> {
+    validate_event_iteration_value(kind, current, run, "current")?;
+    validate_event_iteration_value(kind, pre, run, "pre")?;
+    Ok(current == pre)
+}
+
 pub(super) fn advance(
     model: &solve::SolveModel,
     source_y: &[f64],
@@ -80,10 +162,7 @@ fn history_range<'a>(
                 "event-iteration run {index} binding range is out of bounds"
             ))
         })?;
-    let (source, base) = match binding.source {
-        solve::PreParamSource::Y { index } => (source_y, index),
-        solve::PreParamSource::P { index } => (source_p, index),
-    };
+    let (source, base) = binding_source(binding, source_y, source_p);
     let current = checked_range(source, base, storage.scalar_count, index, "current")?;
     let pre = checked_range(
         params,
@@ -105,6 +184,17 @@ fn history_range<'a>(
         value_kind,
         fixed_point,
     }))
+}
+
+fn binding_source<'a>(
+    binding: &solve::PreParamBinding,
+    y: &'a [f64],
+    p: &'a [f64],
+) -> (&'a [f64], usize) {
+    match binding.source {
+        solve::PreParamSource::Y { index } => (y, index),
+        solve::PreParamSource::P { index } => (p, index),
+    }
 }
 
 fn checked_range<'a>(

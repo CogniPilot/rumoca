@@ -55,10 +55,8 @@ pub(crate) fn copy_validated_event_iteration_ranges(
     }));
     let mut changed = false;
     for range in ranges.iter_mut().filter(|range| range.fixed_point) {
-        for (current, pre) in range.current.iter().zip(range.pre.iter_mut()) {
-            changed |= current != pre;
-            *pre = *current;
-        }
+        changed = changed || range.current != range.pre;
+        range.pre.copy_from_slice(range.current);
     }
     changed
 }
