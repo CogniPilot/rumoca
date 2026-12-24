@@ -616,6 +616,10 @@ jobs:
       # Relies on the global CARGO_INCREMENTAL=0.
       - name: Cache compiled Rust crates
         uses: ./.github/actions/rust-compile-cache
+        with:
+          # The test build on each OS, and Windows' clippy and binaries. The
+          # writers' objects must fit the 10 GB cache beside its other entries.
+          writes: ${{ matrix.part == 'test' || (matrix.part == 'lint' && matrix.os == 'windows-2025') }}
 
       - name: Cache MSL
         uses: actions/cache@v5
@@ -1431,6 +1435,9 @@ jobs:
 
       - name: Cache compiled Rust crates
         uses: ./.github/actions/rust-compile-cache
+        with:
+          # Instrumented objects: no other job builds them.
+          writes: true
 
       - name: Install cargo-llvm-cov
         # Prebuilt binary via taiki-e (like nextest) instead of `cargo install
@@ -1594,14 +1601,15 @@ jobs:
           restore-keys: |
             openmodelica-cli-closure-v1-${{ runner.os }}-
 
+      # The exact key only. The entry is the output's runtime closure, not its
+      # build inputs, so an older output saves no build time; restoring it
+      # would only keep that ~2 GB entry recent in the cache's LRU.
       - name: Restore MSL artifacts closure cache
         id: msl-closure-cache
         uses: actions/cache/restore@v5
         with:
           path: target/nix-cache/msl-artifacts-closure.nar.zst
           key: msl-artifacts-closure-v2-${{ runner.os }}-${{ steps.nix-cache-keys.outputs.msl_artifacts }}
-          restore-keys: |
-            msl-artifacts-closure-v2-${{ runner.os }}-
 
       - name: Import cached Nix closures
         shell: bash
