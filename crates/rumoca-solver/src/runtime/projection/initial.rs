@@ -206,6 +206,7 @@ pub(super) fn projection_not_converged<M: ImplicitProjectionModel>(
 ) -> RuntimeSolveError {
     RuntimeSolveError::ProjectionNotConverged {
         message: projection_residual_report(model, message, rows, residual, row_scales, tolerance),
+        non_finite: !residual.iter().all(|value| value.is_finite()),
     }
 }
 

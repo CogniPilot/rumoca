@@ -475,6 +475,11 @@ pub enum MeError {
     #[error("non-finite derivative evaluation for state '{state_name}'")]
     NonFiniteDerivative { state_name: String },
 
+    /// Another value of the model is not finite at the requested point.
+    /// `message` names it and is already rendered.
+    #[error("{message}")]
+    NonFiniteValue { message: String },
+
     /// The value path is valid, but the local directional derivative required
     /// by a derivative-based importer does not exist.
     #[error("directional derivative is unavailable: {reason}")]
@@ -574,7 +579,11 @@ impl From<crate::runtime::solve_ops::RuntimeSolveError> for MeError {
                     },
                 }
             }
-            Runtime::ProjectionNotConverged { message } => Self::Evaluation { message },
+            Runtime::ProjectionNotConverged {
+                message,
+                non_finite: true,
+            } => Self::NonFiniteValue { message },
+            Runtime::ProjectionNotConverged { message, .. } => Self::Evaluation { message },
             Runtime::UnsupportedModel { reason } => Self::UnsupportedModel { reason },
             unassignable @ Runtime::RefreshTargetUnassignable { .. } => Self::Evaluation {
                 message: unassignable.to_string(),
@@ -586,7 +595,7 @@ impl From<crate::runtime::solve_ops::RuntimeSolveError> for MeError {
             Runtime::DirectionalDerivativeUnavailable { reason } => {
                 Self::DirectionalDerivativeUnavailable { reason }
             }
-            non_finite @ Runtime::NonFiniteValue { .. } => Self::Evaluation {
+            non_finite @ Runtime::NonFiniteValue { .. } => Self::NonFiniteValue {
                 message: non_finite.to_string(),
             },
             // The bracketed `[ES016]` code travels with the message, the

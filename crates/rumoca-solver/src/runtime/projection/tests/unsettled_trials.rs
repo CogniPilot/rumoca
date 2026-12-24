@@ -62,6 +62,7 @@ impl ImplicitProjectionModel for UnsettledBelowZero {
             return Err(match self.failure {
                 Failure::Unsettled => RuntimeSolveError::ProjectionNotConverged {
                     message: "the view does not settle below zero".to_owned(),
+                    non_finite: false,
                 },
                 Failure::Other => RuntimeSolveError::solve_ir("evaluation fault below zero"),
             });

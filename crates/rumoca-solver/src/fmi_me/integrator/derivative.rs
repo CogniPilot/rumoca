@@ -33,8 +33,8 @@ thread_local! {
 }
 
 /// Recoverable trial discards recorded on this thread since the last
-/// [`reset_trial_discard_count`]: failed evaluations of a chart-switching
-/// component that an integrator rejected and retried.
+/// [`reset_trial_discard_count`]: failed evaluations the handle offered the
+/// integrator to reject and retry instead of latching them.
 #[must_use]
 pub fn trial_discard_count() -> u64 {
     TRIAL_DISCARDS.with(Cell::get)
@@ -103,8 +103,9 @@ pub(in crate::fmi_me) trait MeDerivativeComponent {
         self.directional_derivative_into(time, states, event_boundary, seed, out)
     }
 
-    /// Whether a failed evaluation is a recoverable trial discard rather than a
-    /// failure: a component that switches reduced charts refuses a trial point
+    /// Whether every failed evaluation is a recoverable trial discard rather
+    /// than a failure, not only one that found a value that is not finite: a
+    /// component that switches reduced charts refuses a trial point
     /// its active chart cannot certify, and the plugin retries a smaller step
     /// (SPEC_0040 STRUCT-T07 constraint-fold chart rows).
     fn discards_failed_trials(&self) -> bool;
@@ -306,18 +307,20 @@ impl DerivativeCell {
         MeDerivativeRefused
     }
 
-    /// Route one failed evaluation: a component evaluation failure of a
-    /// discarding component is recorded as a recoverable trial discard for the
-    /// plugin to reject; every other failure is latched.
+    /// Route one failed evaluation. A value that is not finite, and any
+    /// evaluation failure of a discarding component, is recorded as a
+    /// recoverable trial discard for the plugin to reject; every other failure
+    /// is latched.
     fn fail(&self, error: MeIntegrationError) -> MeDerivativeRefused {
-        let trial = matches!(
-            &error,
-            MeIntegrationError::Component(failure) if matches!(
-                failure.kind(),
-                MeError::Evaluation { .. } | MeError::NonFiniteDerivative { .. }
-            )
-        );
-        if !(trial && self.component.discards_failed_trials()) {
+        let recoverable = match &error {
+            MeIntegrationError::Component(failure) => match failure.kind() {
+                MeError::NonFiniteDerivative { .. } | MeError::NonFiniteValue { .. } => true,
+                MeError::Evaluation { .. } => self.component.discards_failed_trials(),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !recoverable {
             return self.refuse(error);
         }
         let mut discard = self.discard.borrow_mut();
@@ -338,11 +341,10 @@ impl DerivativeCell {
         self.require_active("a state-derivative evaluation")?;
         self.forget_evaluated_point();
         // A method that retries after a discard can form its next trial from
-        // the discarded NaN values. For a discarding component that trial is
-        // one more point it cannot evaluate, not a contract failure.
-        if self.component.discards_failed_trials() && !states.iter().all(|value| value.is_finite())
-        {
-            return Err(MeIntegrationError::from(MeError::Evaluation {
+        // the discarded NaN values. That trial is one more point the component
+        // cannot evaluate, not a contract failure.
+        if !states.iter().all(|value| value.is_finite()) {
+            return Err(MeIntegrationError::from(MeError::NonFiniteValue {
                 message: format!("trial state at t={time} is not finite"),
             }));
         }
@@ -398,9 +400,8 @@ impl DerivativeCell {
         if !current {
             return Err(MeIntegrationError::NoEvaluatedPoint { time });
         }
-        if self.component.discards_failed_trials() && !states.iter().all(|value| value.is_finite())
-        {
-            return Err(MeIntegrationError::from(MeError::Evaluation {
+        if !states.iter().all(|value| value.is_finite()) {
+            return Err(MeIntegrationError::from(MeError::NonFiniteValue {
                 message: format!("trial state at t={time} is not finite"),
             }));
         }
@@ -1258,6 +1259,7 @@ mod tests {
     /// that cannot certify a trial point beyond its fold does.
     struct FoldingComponent {
         discards: bool,
+        failure: fn() -> MeError,
     }
 
     impl MeDerivativeComponent for FoldingComponent {
@@ -1273,9 +1275,7 @@ mod tests {
             out: &mut [f64],
         ) -> Result<(), MeError> {
             if states[0] > 1.0 {
-                return Err(MeError::Evaluation {
-                    message: "certified projection failed past the fold".to_owned(),
-                });
+                return Err((self.failure)());
             }
             out[0] = 1.0;
             Ok(())
@@ -1304,7 +1304,50 @@ mod tests {
     }
 
     fn folding(discards: bool) -> MeDerivativeController {
-        MeDerivativeController::over_component(Box::new(FoldingComponent { discards }))
+        failing_past_one(discards, || MeError::Evaluation {
+            message: "certified projection failed past the fold".to_owned(),
+        })
+    }
+
+    fn failing_past_one(discards: bool, failure: fn() -> MeError) -> MeDerivativeController {
+        MeDerivativeController::over_component(Box::new(FoldingComponent { discards, failure }))
+    }
+
+    /// A value that is not finite at a trial point is a discard for every
+    /// component, whether a state derivative or an algebraic value.
+    #[test]
+    fn a_component_without_charts_discards_a_non_finite_trial() {
+        let derivative: fn() -> MeError = || MeError::NonFiniteDerivative {
+            state_name: "x".to_owned(),
+        };
+        let algebraic: fn() -> MeError = || {
+            crate::RuntimeSolveError::NonFiniteValue {
+                name: "a".to_owned(),
+                kind: "NaN",
+                span: None,
+            }
+            .into()
+        };
+        for (failure, name) in [(derivative, "'x'"), (algebraic, "`a`")] {
+            let controller = failing_past_one(false, failure);
+            let handle = controller.issue_handle();
+            let _window = controller.activate();
+            let mut out = [0.0];
+            handle.derivatives_into(0.0, &[2.0], &mut out);
+            assert!(out[0].is_nan() && !handle.has_failed(), "{name}");
+            assert!(handle.take_discard(), "{name}");
+            // The library may form its next iterate from the NaN it was handed.
+            handle.derivatives_into(0.0, &[f64::NAN], &mut out);
+            assert!(!handle.has_failed() && handle.take_discard(), "{name}");
+            let cause = controller
+                .settle_discard(false)
+                .expect("the retries ran out")
+                .to_string();
+            assert!(
+                cause.contains("non-finite") && cause.contains(name),
+                "{cause}"
+            );
+        }
     }
 
     #[test]

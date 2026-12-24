@@ -18,9 +18,10 @@ pub enum RuntimeSolveError {
     /// initialization view) ran out of iterations short of its tolerance at
     /// the point it was given: a numerical convergence failure at that point,
     /// not a model or contract fault. A line search that meets it at a trial
-    /// point rejects the trial.
+    /// point rejects the trial. `non_finite` says that it ended on a residual
+    /// row that is not finite: the system has no value there.
     #[error("solve-IR evaluation failed: {message}")]
-    ProjectionNotConverged { message: String },
+    ProjectionNotConverged { message: String, non_finite: bool },
 
     /// An admitted compiled operation executed and failed. This is not a
     /// backend-admission decline or a numerical convergence failure.
