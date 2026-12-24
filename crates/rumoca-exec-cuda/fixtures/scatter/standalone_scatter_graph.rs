@@ -3,11 +3,8 @@
 
 //! Bind the independently built scatter kernels to reference CUDA graph nodes.
 
-#[path = "standalone_scatter_graph/driver.rs"]
 mod driver;
-#[path = "standalone_scatter_graph/entries.rs"]
 mod entries;
-#[path = "standalone_scatter_graph/library.rs"]
 pub(crate) mod library;
 
 use driver::{Driver, KernelParams, Module};

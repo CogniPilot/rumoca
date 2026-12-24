@@ -255,7 +255,7 @@ admits_nested_map_frames = false
 #[test]
 fn cuda_dispatch_links_the_producer_and_consumer_from_modelica() {
     let model = "RowPipeline";
-    let fixture = include_str!("../../../../../examples/benchmarks/cuda_map_stages/RowPipeline.mo");
+    let fixture = include_str!("../../../../examples/benchmarks/cuda_map_stages/RowPipeline.mo");
     let result = Compiler::new()
         .model(model)
         .compile_str(fixture, "RowPipeline.mo")

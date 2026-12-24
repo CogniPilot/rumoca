@@ -115,7 +115,7 @@ pub(crate) fn run(root: &Path, args: &BinnedArgs) -> Result<()> {
     checked(
         Command::new("rustc")
             .args(["--edition=2024", "-O", "--crate-type=cdylib"])
-            .arg(super::scatter_fixtures(root).join("standalone_scatter_graph.rs"))
+            .arg(super::scatter_fixtures(root).join("scatter_graph_library.rs"))
             .arg("-o")
             .arg(output.join("librumoca_scatter_graph.so")),
     )?;
