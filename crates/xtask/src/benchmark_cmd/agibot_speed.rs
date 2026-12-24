@@ -382,12 +382,12 @@ impl Benchmark<'_> {
             let mut rumoca = self.command(directory.join(format!("replay-{backend}")));
             rumoca.arg(directory.join("host.so"));
             if backend == "gpu" {
-                rumoca.arg(directory.join("device.cubin"));
-                if self.args.staged_gpu {
-                    rumoca.arg("--staged");
-                } else if !self.args.cooperative_gpu {
-                    rumoca.arg("--serial");
-                }
+                let launch = match (self.args.staged_gpu, self.args.cooperative_gpu) {
+                    (true, _) => Some("--staged"),
+                    (false, false) => Some("--serial"),
+                    _ => None,
+                };
+                rumoca.arg(directory.join("device.cubin")).args(launch);
             }
             let mut reference = self.command(&self.args.python);
             reference
@@ -574,11 +574,11 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
                 .and_then(|()| benchmark.compare(scene, backend, &directory));
             match comparison {
                 Ok((ratio, times)) => {
-                    if let Err(error) =
+                    gate.failures.extend(
                         check_ratio(&name, ratio, baseline.as_ref(), !args.regression_only)
-                    {
-                        gate.failures.push(error.to_string());
-                    }
+                            .err()
+                            .map(|error| error.to_string()),
+                    );
                     gate.medians_us.insert(name.clone(), times);
                     gate.ratios.insert(name, ratio);
                 }

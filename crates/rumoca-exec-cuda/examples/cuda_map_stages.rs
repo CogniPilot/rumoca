@@ -1,6 +1,9 @@
 //! Compare generated CUDA stages with the ordinary generated Rust function.
 
-use rumoca_exec_cuda::{CUdeviceptr, CudaDriver, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage};
+use rumoca_exec_cuda::{
+    CUdeviceptr, CUstream, CudaDriver, CudaGraph, CudaMap, CudaMapBuffers, CudaMapEntry,
+    CudaMapGraphStage,
+};
 use serde_json::Value;
 use std::{
     error::Error,
@@ -194,6 +197,24 @@ fn execute(
     // The manifest provides the producer indices and the setup above keeps
     // all module and buffer allocations live across replays.
     let graph = unsafe { driver.build_pointwise_graph(&graph_stages)? };
+    let observations = replay_batches(&driver, stream, &graph, &ready, argument, *result, batches)?;
+    drop(graph);
+    driver.stream_destroy(stream)?;
+    Ok(observations)
+}
+
+type BoundStage<'device> = (CudaMap<'device>, CudaMapBuffers, usize, Vec<usize>);
+
+#[allow(unsafe_code)]
+fn replay_batches(
+    driver: &CudaDriver,
+    stream: CUstream,
+    graph: &CudaGraph<'_>,
+    stages: &[BoundStage<'_>],
+    argument: DeviceValues,
+    output: DeviceValues,
+    batches: &[Vec<f64>],
+) -> Result<Vec<Vec<f64>>, Box<dyn Error>> {
     let mut observations = Vec::with_capacity(batches.len());
     for input in batches {
         if input.len() != INPUT_CELLS * WORLDS as usize {
@@ -202,7 +223,7 @@ fn execute(
         driver.copy_h2d(argument.ptr, input)?;
         unsafe { graph.enqueue(stream)? };
         driver.stream_synchronize(stream)?;
-        for (_, buffers, bytes, _) in &ready {
+        for (_, buffers, bytes, _) in stages {
             let mut observed = vec![0; *bytes];
             driver.copy_bytes_d2h(&mut observed, buffers.status)?;
             if observed.iter().any(|code| *code != 0) {
@@ -210,11 +231,9 @@ fn execute(
             }
         }
         let mut observed = vec![0.; OUTPUT_CELLS * WORLDS as usize];
-        driver.copy_d2h(&mut observed, result.ptr)?;
+        driver.copy_d2h(&mut observed, output.ptr)?;
         observations.push(observed);
     }
-    drop(graph);
-    driver.stream_destroy(stream)?;
     Ok(observations)
 }
 

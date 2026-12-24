@@ -382,19 +382,20 @@ impl SolveTemplateRenderer {
             .expect("the signed word domain is nonempty");
         let scalar_integer_word =
             Value::from_function(move |owner: usize, bounds: Vec<Vec<i64>>| {
-                let bounds = bounds
+                let Ok(bounds) = bounds
                     .into_iter()
                     .map(<[i64; 2]>::try_from)
-                    .collect::<Result<Vec<_>, _>>();
+                    .collect::<Result<Vec<_>, _>>()
+                else {
+                    return false;
+                };
                 deployment != solve::SolveIntegerDeployment::Wide
-                    && bounds.is_ok_and(|bounds| {
-                        owners
-                            .as_ref()
-                            .and_then(|table| table.owners().get(owner))
-                            .is_some_and(|owner| {
-                                owner.body().proves_scalar_integer_domain(&bounds, word)
-                            })
-                    })
+                    && owners
+                        .as_ref()
+                        .and_then(|table| table.owners().get(owner))
+                        .is_some_and(|owner| {
+                            owner.body().proves_scalar_integer_domain(&bounds, word)
+                        })
             });
         Self {
             context: minijinja::context! {
