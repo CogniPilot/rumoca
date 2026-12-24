@@ -79,3 +79,20 @@ test('every CI job is skipped for the PR-closed event', () => {
     );
   }
 });
+
+test('the compile cache installs one pinned sccache, the version its write-error kinds were checked against', () => {
+  // sccache names its GHA cache after its own version (src/cache/gha.rs), so
+  // an unpinned upgrade starts every leg cold. The statistics step's labels
+  // follow that version's write-error line; a bump re-checks them.
+  const action = readFileSync(new URL('../actions/rust-compile-cache/action.yml', import.meta.url), 'utf8');
+  const install = action.match(/uses: mozilla-actions\/sccache-action@\S+\n      with:\n(?:        .*\n)*?        version: (\S+)\n/);
+  assert.ok(install, 'the sccache-action step names a version');
+  assert.equal(install[1], 'v0.23.0');
+  const actions = new URL('../actions/', import.meta.url);
+  const files = [
+    ...readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).map(name => new URL(name, workflows)),
+    ...readdirSync(actions).map(name => new URL(`${name}/action.yml`, actions)),
+  ];
+  const installs = files.flatMap(file => readFileSync(file, 'utf8').match(/sccache-action@|cargo install[^\n]*sccache|cargo binstall[^\n]*sccache/g) ?? []);
+  assert.deepEqual(installs, ['sccache-action@'], 'sccache is installed only by the compile cache action');
+});

@@ -19,6 +19,11 @@ runs:
       id: sccache
       continue-on-error: true
       uses: mozilla-actions/sccache-action@v0.0.10
+      with:
+        # One pinned sccache: its version is part of the cache's key, so an
+        # unpinned upgrade starts every leg cold, and the statistics step
+        # counts the write-error lines of this version's server.
+        version: v0.23.0
 
     - name: Enable the sccache wrapper
       if: steps.sccache.outcome == 'success'
