@@ -1112,7 +1112,7 @@ jobs:
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
           node packages/sim/check-fmu-compliance.mjs "$SIM_TEST_FIXTURES/StandIn.fmu"
-          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
+          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/frame-queue.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
