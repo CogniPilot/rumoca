@@ -20,6 +20,10 @@ test('the MicroDuck benchmark runs on demand or against a pinned winner for main
   // job summary, so no workflow_run publisher with a write token is needed.
   const names = readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).sort();
   assert.deepEqual(names, ['agibot-native-speed.yml', 'ci.yml', 'microduck-benchmark.yml', 'microduck-native-speed.yml', 'nightly.yml']);
+  const agibot = readFileSync(new URL('agibot-native-speed.yml', workflows), 'utf8');
+  assert.deepEqual(jobs(agibot).map(job => job.name), ['benchmark']);
+  assert.match(agibot, /pull_request:\n    branches: \[main\]/);
+  assert.match(agibot, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
   const native = readFileSync(new URL('microduck-native-speed.yml', workflows), 'utf8');
   assert.deepEqual(jobs(native).map(job => job.name), ['cpu', 'gpu']);
   assert.match(native, /pull_request:\n    branches: \[main\]/);
