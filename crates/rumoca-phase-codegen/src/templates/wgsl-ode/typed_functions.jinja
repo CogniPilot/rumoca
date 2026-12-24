@@ -393,18 +393,22 @@ let s{{ slot.id }} = fb + {{ cell(frame.slots[loop.index0], cell_bytes) }}u;
 var s{{ slot.id }}: {{ wtype(slot.value_type) }};
 {% endif -%}
 {% endfor -%}
-{#- A register Solve issues no frame cell is a function local; one with a
-    cell is an array there, or reads its argument's cells in place. -#}
+{#- An array view register reads its slot's cells in place and has no cells
+    of its own. Otherwise a register Solve issues no frame cell is a function
+    local, and one with a cell is an array there. -#}
 {% for ty in program.register_types -%}
 {% set placement = program.storage.registers[loop.index0] -%}
 {% set cells = frame.registers[loop.index0] -%}
+{% if placement.placement == "view" and is_array(ty) == "1" -%}
+{% if cells is not none %}{{ fail("unsupported-feature:wgsl.typed-owner: an array view register has frame cells") }}{% endif -%}
+let r{{ loop.index0 }} = s{{ placement.slot }};
+{% else -%}
 {% if (cells is none) == (is_array(ty) == "1") %}{{ fail("unsupported-feature:wgsl.typed-owner: a register's issued storage class does not match its type") }}{% endif -%}
 {% if cells is none -%}
 var r{{ loop.index0 }}: {{ wtype(ty) }};
-{% elif placement.placement == "view" -%}
-let r{{ loop.index0 }} = s{{ placement.slot }};
 {% else -%}
 let r{{ loop.index0 }} = fb + {{ cell(cells, cell_bytes) }}u;
+{% endif -%}
 {% endif -%}
 {% endfor -%}
 {% for issued in program.operations -%}
