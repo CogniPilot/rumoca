@@ -156,6 +156,12 @@ pub enum MeIntegrationError {
     #[error("{reason}")]
     Contract { reason: String },
 
+    /// The plugin accepted a step that ends within roundoff of where it
+    /// started. After a trial discard this is the step the retries shrank, so
+    /// the host reports the discard's cause instead.
+    #[error("accepted step from t={from_time} to t={to_time} made no progress beyond roundoff")]
+    NoProgress { from_time: f64, to_time: f64 },
+
     /// The plugin requested a component derivative while the host had the
     /// retained capability deactivated.
     ///
@@ -736,10 +742,10 @@ impl MeStepProposal {
         let duration = accepted.time() - previous_time;
         let roundoff = accepted_step_roundoff(previous_time, duration);
         if duration <= roundoff {
-            return Err(MeIntegrationError::contract(format!(
-                "accepted step from t={previous_time} to t={} made no progress beyond roundoff",
-                accepted.time()
-            )));
+            return Err(MeIntegrationError::NoProgress {
+                from_time: previous_time,
+                to_time: accepted.time(),
+            });
         }
         let accepted = normalize_endpoint(accepted, &request, roundoff)?;
         let latest = request.latest_accepted_time();

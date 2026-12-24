@@ -169,6 +169,40 @@ fn a_solution_that_stops_being_finite_ends_with_the_components_error() {
     }
 }
 
+/// `der(z) = sqrt(|x - 0.5| - 0.001)` with `x = t`: the trajectory itself
+/// crosses a band, narrower than a step, where the model has no value. A
+/// retried step can cross it with no stage inside, so the accepted trajectory
+/// is evaluated at every refused time it covers, and the run still ends there
+/// with the component's error. The caller asks for the state every quarter
+/// second, so a step is not cut short at the band's edge.
+#[test]
+fn a_band_without_a_value_on_the_trajectory_ends_with_the_components_error() {
+    let states = "Real x(start=0, fixed=true); Real z(start=0, fixed=true);";
+    for (body, name) in [
+        (
+            "equation der(x)=1; der(z)=sqrt(abs(x-0.5)-0.001);",
+            "non-finite derivative evaluation for state 'z'",
+        ),
+        (
+            "Real a; equation der(x)=1; der(z)=a; a=sqrt(abs(x-0.5)-0.001);",
+            "NaN",
+        ),
+    ] {
+        for mode in RETRYING {
+            let mut session = session("Band", &format!("{states} {body}"), mode);
+            let failed = [0.25, 0.5, 0.75, 1.0]
+                .into_iter()
+                .find_map(|time| session.advance_to(time).err().map(|error| (time, error)));
+            let (time, error) = failed.unwrap_or_else(|| panic!("{mode:?}, {body}: completed"));
+            assert_eq!(time, 0.5, "{mode:?}, {body}: {error}");
+            assert!(
+                error.to_string().contains(name),
+                "{mode:?}, {body}: {error}"
+            );
+        }
+    }
+}
+
 /// The solvers that cannot retry report the component's error at their first
 /// refused step.
 #[test]

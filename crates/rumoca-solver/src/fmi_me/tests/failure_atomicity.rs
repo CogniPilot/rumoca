@@ -129,6 +129,10 @@ enum PluginFault {
     /// The arity comes from the linked component, so a plugin asserting its own
     /// cannot widen or narrow the checked point.
     ClaimsTheWrongStateArity,
+    /// Reject a trial the component refused as not finite, as a retrying
+    /// plugin does, and then report a candidate of the wrong width. The
+    /// discard explains a step that made no progress, not this.
+    RetriesThenClaimsTheWrongStateArity,
     /// Report a legal candidate whose native continuous extension does not agree
     /// with it at the accepted endpoint: the sampler stays frozen at the
     /// interval's left value.
@@ -272,6 +276,15 @@ impl me::MeIntegratorBackend for FaultyPlugin {
                 .is_ok();
             std::panic::panic_any(HostilePanic::AfterATrial { evaluated });
         }
+        if self.fault == PluginFault::RetriesThenClaimsTheWrongStateArity {
+            let handle = self.handle()?;
+            let mut refused = [0.0];
+            handle.derivatives_into(t0, &[f64::NAN], &mut refused);
+            assert!(
+                handle.take_discard(),
+                "a trial that is not finite is a discard"
+            );
+        }
         let slope = self.handle()?.derivatives(t0, &[y0])?[0];
         if self.fault == PluginFault::FailsAfterATrialEvaluation {
             // A trial the host never adopts, followed by a library failure.
@@ -296,7 +309,8 @@ impl me::MeIntegratorBackend for FaultyPlugin {
                     1,
                 ));
             }
-            PluginFault::ClaimsTheWrongStateArity => {
+            PluginFault::ClaimsTheWrongStateArity
+            | PluginFault::RetriesThenClaimsTheWrongStateArity => {
                 // A second state the one-state component does not have.
                 return Ok(me::MeStepCandidate::new(t1, vec![y1, y1], 1));
             }
@@ -845,7 +859,7 @@ fn a_replayed_candidate_is_refused_against_the_request_that_follows_it() {
     assert!(
         matches!(
             failure,
-            me::session::MeSessionError::Integration(me::MeIntegrationError::Contract { .. })
+            me::session::MeSessionError::Integration(me::MeIntegrationError::NoProgress { .. })
         ),
         "a replay is a typed plugin contract failure: {failure}"
     );
@@ -866,32 +880,38 @@ fn a_replayed_candidate_is_refused_against_the_request_that_follows_it() {
 /// it can become a checked point.
 #[test]
 fn a_candidate_cannot_assert_a_state_arity_the_component_does_not_have() {
-    let model = algebraic_branch_component(false);
-    let mut retained = retained_branch_component(&model);
-    let mut session = faulty_session(&mut retained, PluginFault::ClaimsTheWrongStateArity);
-    let mut cursor = me::session::MeOutputCursor::empty();
-    let before = session.verification_session_point();
+    // After a rejected trial too: the discard does not stand in for it.
+    for fault in [
+        PluginFault::ClaimsTheWrongStateArity,
+        PluginFault::RetriesThenClaimsTheWrongStateArity,
+    ] {
+        let model = algebraic_branch_component(false);
+        let mut retained = retained_branch_component(&model);
+        let mut session = faulty_session(&mut retained, fault);
+        let mut cursor = me::session::MeOutputCursor::empty();
+        let before = session.verification_session_point();
 
-    let failure = session
-        .advance_to(0.1, &mut cursor)
-        .expect_err("a two-state candidate cannot describe a one-state component");
-    assert!(
-        matches!(
-            failure,
-            me::session::MeSessionError::Integration(me::MeIntegrationError::Contract { .. })
-        ),
-        "a wrong-arity candidate is a typed plugin contract failure: {failure}"
-    );
-    assert!(
-        failure
-            .to_string()
-            .contains("reports 2 states for a component of width 1"),
-        "the component's own width decides: {failure}"
-    );
+        let failure = session
+            .advance_to(0.1, &mut cursor)
+            .expect_err("a two-state candidate cannot describe a one-state component");
+        assert!(
+            matches!(
+                failure,
+                me::session::MeSessionError::Integration(me::MeIntegrationError::Contract { .. })
+            ),
+            "{fault:?}: a wrong-arity candidate is a typed plugin contract failure: {failure}"
+        );
+        assert!(
+            failure
+                .to_string()
+                .contains("reports 2 states for a component of width 1"),
+            "{fault:?}: the component's own width decides: {failure}"
+        );
 
-    assert_eq!(session.verification_session_point(), before);
-    assert_eq!(session.verification_component_point(), before);
-    assert_split_session_is_refused(&mut session, me::session::MeSessionLoss::NumericalStep);
+        assert_eq!(session.verification_session_point(), before);
+        assert_eq!(session.verification_component_point(), before);
+        assert_split_session_is_refused(&mut session, me::session::MeSessionLoss::NumericalStep);
+    }
 }
 
 /// Ablation: a backend's native continuous extension contradicts the endpoint

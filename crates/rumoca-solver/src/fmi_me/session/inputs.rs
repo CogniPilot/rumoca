@@ -52,6 +52,9 @@ impl MeSimulationSession<'_, '_> {
             let _span = tracing::debug_span!("me_truncate_deferred").entered();
             self.truncate_deferred_at_observation()?;
         }
+        // The new input starts a trajectory the refused trial times of the old
+        // one say nothing about.
+        self.host.derivatives.clear_refused_times();
         self.clear_snapped_yield();
         let changed = references
             .iter()

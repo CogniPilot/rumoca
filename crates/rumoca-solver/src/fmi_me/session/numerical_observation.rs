@@ -109,7 +109,9 @@ fn integration_failure_category(error: &MeIntegrationError) -> FailureCategory {
         MeIntegrationError::ComponentDiscard { .. } => FailureCategory::ComponentDiscard,
         MeIntegrationError::StepSizeUnderflow { .. } => FailureCategory::StepSizeUnderflow,
         MeIntegrationError::Numerical { category, .. } => FailureCategory::Numerical(*category),
-        MeIntegrationError::Contract { .. } => FailureCategory::Contract,
+        MeIntegrationError::Contract { .. } | MeIntegrationError::NoProgress { .. } => {
+            FailureCategory::Contract
+        }
         MeIntegrationError::DerivativeCapabilityInactive { .. }
         | MeIntegrationError::NoEvaluatedPoint { .. }
         | MeIntegrationError::DerivativeRefused => FailureCategory::DerivativeCapability,
