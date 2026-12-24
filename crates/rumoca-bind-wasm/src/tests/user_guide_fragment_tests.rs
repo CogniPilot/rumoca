@@ -319,3 +319,82 @@ fn user_guide_meshing_fragments_match_the_native_preprocessing_context() {
     );
     assert!(parse_source_to_ast_with_errors(&source, "MeshCall.mo").is_ok());
 }
+
+/// The pinned Modelica Standard Library, which the library packs build on.
+const MSL: &str = "target/msl/ModelicaStandardLibrary-4.1.0";
+
+/// Load every Modelica file under the repository paths, keyed by repository
+/// path, as a reader's workspace at the repository root would.
+fn load_repository_modelica(paths: &[&str]) {
+    fn collect(path: &std::path::Path, sources: &mut std::collections::BTreeMap<String, String>) {
+        if path.is_dir() {
+            let mut entries: Vec<_> = std::fs::read_dir(path)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            entries.sort();
+            for entry in entries {
+                collect(&entry, sources);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "mo") {
+            let key = path.strip_prefix(repository_root()).unwrap();
+            sources.insert(
+                key.to_str().unwrap().to_string(),
+                std::fs::read_to_string(path).unwrap(),
+            );
+        }
+    }
+    let mut sources = std::collections::BTreeMap::new();
+    for path in paths {
+        let path = repository_root().join(path);
+        assert!(
+            path.exists(),
+            "{} missing; run cargo xtask repo modelica-deps ensure",
+            path.display()
+        );
+        collect(&path, &mut sources);
+    }
+    let loaded = load_source_roots(&serde_json::to_string(&sources).unwrap()).unwrap();
+    let loaded: serde_json::Value = serde_json::from_str(&loaded).unwrap();
+    assert_eq!(loaded["error_count"], 0, "{loaded}");
+}
+
+#[test]
+fn user_guide_microduck_training_compiles_with_the_native_walker() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().unwrap();
+    load_repository_modelica(&[
+        MSL,
+        "modelica/Rumoca",
+        "modelica/packs",
+        "examples/benchmarks/microduck_training/NativeWalker.mo",
+    ]);
+    compile_balanced(&fragment("native-walker").source, "TrainMicroDuck");
+    clear_source_root_cache().unwrap();
+}
+
+#[test]
+fn user_guide_agibot_walk_needs_only_the_two_generated_classes() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().unwrap();
+    load_repository_modelica(&[MSL, "modelica/Rumoca", "modelica/packs"]);
+    // The page has the reader generate the rig and the collision geometry
+    // from AgiBot's files. Everything else, including the plant and its `rig`
+    // and `command` modifiers, resolves from the library.
+    let error = compile(&fragment("agibot-walk").source, "WalkAgiBot")
+        .expect_err("the vendor rig is not in the repository")
+        .to_string();
+    let failures: Vec<_> = error
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            "- <resolve> [Resolve]: unresolved function call: 'AgibotA3UltraP1.Data'",
+            "- <resolve> [Resolve]: unresolved function call: 'Sonic089CollisionGeometry'",
+        ],
+        "{error}"
+    );
+    clear_source_root_cache().unwrap();
+}
