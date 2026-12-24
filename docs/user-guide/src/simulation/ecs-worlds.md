@@ -134,6 +134,31 @@ actions through the same host as the browser HUD. The map and settings
 remain shared browser panels. The HUD and renderer can be selected
 independently.
 
+### Preview render methods
+
+The Ocean preview exposes **Rendering method** when **Modelica (WebGPU)**
+is selected and the preview server has a compiled ray shader. **Rasterization**
+is the default. The ray-tracing preview uses the visible scene triangles for
+primary visibility, sun shadows, and one water reflection ray. It uses a
+bounded triangle snapshot and simplified optical materials. The WebGPU canvas
+records the simulation time used to render its completed frame. Changing the
+method keeps the current world and camera. High traces at the native viewport
+resolution. Medium and Low trace at 70% and 45% of that size on each axis.
+
+Compile `Rumoca.Rendering.RayTriangle` with the callable WGSL target and give
+the generated file to `serve-ocean-preview.mjs --modelica-ray-shader`.
+For the Empty World and Defender preview, compile
+`Rumoca.Rendering.ViewportVertex` with the same target and pass
+`--modelica-vertex-shader`. Selecting Modelica there loads the real Defender
+asset and renders the ECS poses without loading Three.js. Changing the
+renderer on that preview reloads the page.
+
+The offline `Rumoca.Rendering.Examples.PathFrame` model publishes a linear RGB
+array and lets callers choose the sample count and bounce limit. Its sphere
+scene demonstrates diffuse path transport. `TextureSample` exposes the
+fixed-mip bilinear sampler and its adjoints, and `SilhouetteSample` exposes a
+smooth coverage model for fitting an ellipsoid from orthographic masks.
+
 The shader target in `Rumoca.Rendering.Resources/Targets/wgsl-function`
 exports the checked stateless computation and named slots. Compile
 `Rumoca.Rendering.Surface` and `Rumoca.Rendering.OceanEnvironment` with that

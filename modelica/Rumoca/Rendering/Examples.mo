@@ -72,6 +72,54 @@ package Examples "Native Modelica rendering of ECS entity data"
     annotation(experiment(StopTime=0.25,Interval=0.25));
   end Frame;
 
+  model PathFrame "Optional offline path tracing of the Render system's articulated spheres"
+    extends Display(width=12,height=8);
+    parameter Integer raysPerPixel(min=1)=8 annotation(Evaluate=true);
+    parameter Integer maxBounces(min=0)=3 annotation(Evaluate=true);
+    output Real rgb[height,width,3] "Linear RGB";
+  protected
+    function average
+      input Real center[3];
+      input Real direction[3];
+      input Real vertical[3];
+      input Real sizeX, sizeY;
+      input Real spheres[:,3];
+      input Real radii[size(spheres,1)];
+      input Real albedo[size(spheres,1),3];
+      input Integer count, bounces;
+      input Integer pixel;
+      output Real color[3];
+    protected
+      Real origin[3];
+      Integer index;
+      Real variates[bounces,2];
+    algorithm
+      color := zeros(3);
+      for sample in 1:count loop
+        index := pixel*count+sample;
+        origin := center+{0,sizeX*(mod(index*0.754877666,1)-0.5),0}
+          +sizeY*(mod(index*0.569840291,1)-0.5)*vertical;
+        for bounce in 1:bounces loop
+          variates[bounce,1] := mod((index+bounce*count)*0.618033989,1);
+          variates[bounce,2] := mod((index+bounce*count)*0.414213562,1);
+        end for;
+        color := color+PathTracing.diffusePath(origin,direction,spheres,radii,albedo,
+          {0.74,0.82,0.89},variates);
+      end for;
+      color := color/count;
+    end average;
+  equation
+    for row in 1:height loop
+      for col in 1:width loop
+        rgb[row,col,:] = average(
+          eye+{0,(col-(width+1)/2)*1.9/width,0}+up*((height+1)/2-row)*1.55/height,
+          ray/sqrt(ray*ray),up,1.9/width,1.55/height,render.linkPose[1,:,1:3],
+          radius,colors,raysPerPixel,maxBounces,(row-1)*width+col);
+      end for;
+    end for;
+    annotation(experiment(StopTime=0.25,Interval=0.25));
+  end PathFrame;
+
   model Pixel "Sphere and plane proof for one GPU invocation"
     input Real width(min=1)=64;
     input Real height(min=1)=48;

@@ -1961,7 +1961,9 @@ async function run(saved=readReset(),carried){
   const diveTexturesReady=diveTextures.load();
   const bottom=island.userData.sand;
   bottom.material.dispose();
-  bottom.material=harborTerrainMaterial(T,caustics.uniforms,island.userData.terrainTextures,ocean.U.tide,diveTextures,{lightField:ocean.lightField});
+  bottom.material=harborTerrainMaterial(T,caustics.uniforms,island.userData.terrainTextures,ocean.U.tide,diveTextures,{
+    lightField:ocean.lightField,skyNoiseGLSL:oceanSurface.skyNoiseGLSL
+  });
   cleanup(()=>{bottom.geometry.dispose();bottom.material.dispose();});
   const reef=fringingReef(T,submergedScenery,island.userData.chartTerrain,mobile,renderer.capabilities.isWebGL2,signal,visitors.nearbyActors,fishWaterLimits,visitors.fishSchools,()=>collisionToggle.checked);
   cleanup(()=>reef.dispose());
@@ -5541,7 +5543,7 @@ async function run(saved=readReset(),carried){
       finishTest(`${rate.toFixed(2)}× simulation headroom · ${target}× target${rates} · ${(gaps.length/elapsed).toFixed(1)} FPS · p95 ${p95.toFixed(1)} ms`);
       return;
     }
-    const final=renderer.domElement;
+    const final=sharedViewport?.renderSize??renderer.domElement;
     const workerTime=world?world.workerMilliseconds-test.workerStart:0;
     const workerLoad=workerTime>0?' · physics worker '+Math.round(workerTime/(elapsed*10))+'% busy':'';
     const stalls=gaps.filter(gap=>gap>=100).length;
@@ -6966,7 +6968,8 @@ async function run(saved=readReset(),carried){
       try{
         if(drawOcean){
           if(gpuViewport){
-            const environment={tide:ocean.U.tide.value,sun:ocean.U.sunDir.value,sunLight:sun,seaState:$('seaState').valueAsNumber};
+            const environment={tide:ocean.U.tide.value,sun:ocean.U.sunDir.value,sunLight:sun,
+              seaState:$('seaState').valueAsNumber,simulationTime:t,quality:selector.value};
             if(modelicaOcean)Object.assign(environment,{
               eyeHeight,waveTime:opticalTime,waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,
               beacon:station?.beacon,rain:rain.visible?rain:undefined,breakers:profile.breakers,shafts:storm?0:profile.shafts,

@@ -1,4 +1,9 @@
 Software
+PathTracing
+RayTriangle
 Surface
+TextureSample
+SilhouetteSample
+ViewportVertex
 OceanEnvironment
 Examples

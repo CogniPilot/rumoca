@@ -113,7 +113,9 @@ export async function cityPage(viewer, world = 'city') {
   page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./worlds/city/city.css"><link rel="stylesheet" href="./model-explorer.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
   page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="' + title + ' simulation"', 'canvas label');
   page = replaceOnce(page, oceanSceneScripts, '', 'scene scripts');
-  return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>', '<script type="module" src="./worlds/city/city.mjs"></script>', 'module');
+  const module = world === 'empty' ? 'empty-entry' : 'city';
+  return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>',
+    '<script type="module" src="./worlds/city/' + module + '.mjs"></script>', 'module');
 }
 
 // The pages and modules that carry the site's version in every address they

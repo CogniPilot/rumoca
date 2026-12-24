@@ -1,4 +1,4 @@
-import {mountCrtFilter} from '../../crt-filter.mjs';
+import {mountHud} from './hud.mjs';
 import {mountAudioEffects, telemetryAudio} from '../../model-audio.mjs';
 import {mountBrowserBevyHud} from '../../browser-bevy-hud.mjs';
 import {cycleCameraOption} from '../../presentation-system.mjs';
@@ -16,8 +16,6 @@ import {mountModelExplorer} from '../../model-explorer.mjs';
 import {mountPlanarMirrors} from '../../planar-mirrors.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from '../../scene-camera.mjs';
 import {inspectParameters} from '../../runtime-inspector.mjs';
-import {harborHud} from '../../harbor-hud.mjs';
-import {createMusicRadio} from '../../music-radio.mjs';
 import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
 import {renderedScene} from '../../rendered.mjs';
 import {loadLinkedVisual} from '../../linked-visual.mjs';
@@ -124,68 +122,22 @@ function blendFrame(left, right, fraction, frame) {
   return blended;
 }
 
-// The parts of the shared HUD that belong to the Ocean's vessels and race,
-// hidden in City. check-static holds City's HUD to Ocean's less these.
-// Their controls, the harbor chart and the Ocean's settings are hidden too, as
-// City has none of them yet.
-export const oceanOnly = Object.freeze(['raceSidebar', 'hudRaceClock', 'hudRaceStatus', 'crewTrim', 'hobieQuickTrim', 'hobieTrimButton', 'hobieCockpit', 'dial',
-  'harborMapButton', 'settings', 'showPlayerNames', 'fleetButton', 'wreckFlowLink', 'hudPlayers']);
-
-// City's keys, shown under Controls in place of the Ocean vessels'.
-const keys = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake'], ['A D or ← →', 'Steer'], ['Shift', 'Boost'], ['R', 'Reverse'], ['P', 'Pause or resume']];
-
-// The shared HUD, for City's vehicle. Returns the pause state its Pause button keeps.
-function mountHud(system, name) {
-  // Each is marked, so a check can tell what City hides from what it lacks.
-  const hide = node => { node.hidden = true; node.dataset.worldHidden = ''; };
-  for (const id of oceanOnly) hide($(id));
-  // The page marks what only a boat uses; City has no compass either.
-  for (const node of document.querySelectorAll('[data-boat], #showCompass')) hide(node);
-  document.querySelector('body > header h1').textContent = name;
-  $('readout').textContent = 'Starting vehicle…';
-  const controls = $('vehicleControls');
-  for (const child of controls.children) child.hidden = true;
-  const list = document.createElement('dl');
-  list.id = 'cityKeys';
-  controls.append(list);
-  function mountKeys(entries) {
-    list.replaceChildren();
-    for (const [key, action] of entries) {
-      list.append(Object.assign(document.createElement('dt'), {textContent: key}),
-        Object.assign(document.createElement('dd'), {textContent: action}));
-    }
-  }
-  mountKeys(keys);
-  if (system === 'agibot') {
-    controls.querySelector('.control-grid').hidden = false;
-    $('cameraDepth').closest('label').hidden = false;
-  }
-  const lifetime = new AbortController();
-  addEventListener('pagehide', () => lifetime.abort(), {once: true});
-  const crtFilter = $('crtFilter');
-  controls.append(crtFilter.closest('label'));
-  mountCrtFilter(crtFilter, $('crtOverlay'), {signal: lifetime.signal});
-  harborHud(lifetime.signal, 'car');
-  const musicRadio = createMusicRadio($('theme'));
-  musicRadio.mount(lifetime.signal);
-  const state = {paused: false, musicRadio, mountKeys, signal: lifetime.signal};
-  const pause = () => { state.paused = !state.paused; $('play').textContent = state.paused ? 'Resume' : 'Pause'; };
-  $('play').onclick = pause;
-  addEventListener('keydown', event => event.code === 'KeyP' && !event.repeat && !event.target.closest?.('input, textarea') && pause());
-  $('mainMenu').onclick = () => location.assign('./');
-  $('resetSimulation').onclick = () => location.reload();
-  document.querySelector('[data-about-ocean]').onclick = () => $('aboutOcean').showModal();
-  return state;
-}
-
 function createRenderer(canvas, address, controls, signal) {
   const renderer = new T.WebGLRenderer({canvas, antialias: true});
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   document.body.dataset.renderer = 'three';
-  const hasNativeViewport = document.body.dataset.modelicaRenderer === 'true' || document.body.dataset.bevyHud === 'true';
-  if (hasNativeViewport) controls.append($('rendererControl'));
-  const native = hasNativeViewport && createBrowserViewport(canvas, $('sceneRenderer'), address, signal);
+  const standaloneModelica = document.body.dataset.modelicaEmpty === 'true';
+  const modelicaAvailable = !standaloneModelica && document.body.dataset.modelicaRenderer === 'true';
+  const hasNativeViewport = modelicaAvailable || document.body.dataset.bevyHud === 'true';
+  const menu = $('sceneRenderer');
+  const label = $('rendererControl');
+  if (hasNativeViewport || standaloneModelica) controls.append(label);
+  const native = hasNativeViewport && createBrowserViewport(canvas, menu, address, signal, {modelicaAvailable});
+  if (standaloneModelica) {
+    menu.querySelector('[value="modelica"]').disabled = false;
+    label.hidden = false;
+  }
   const mirrors = mountPlanarMirrors(renderer, signal);
   return {
     captureRenderer: renderer,

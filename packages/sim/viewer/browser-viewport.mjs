@@ -1,5 +1,6 @@
 export function createBrowserViewport(base, select, address, signal, {
   ocean = false, up = [0, 1, 0], modelicaAvailable = document.body.dataset.modelicaRenderer === 'true',
+  rayAvailable = ocean && document.body.dataset.modelicaRay === 'true',
 } = {}) {
   const bevyAvailable = document.body.dataset.bevyHud === 'true';
   if (!modelicaAvailable && !bevyAvailable) return null;
@@ -11,16 +12,22 @@ export function createBrowserViewport(base, select, address, signal, {
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none';
   canvas.setAttribute('aria-hidden', 'true');
+  const rayCanvas = rayAvailable ? canvas.cloneNode() : null;
+  const method = rayAvailable ? document.getElementById('sceneRenderingMethod') : null;
+  if (method) method.value = address.searchParams.get('method') === 'ray' ? 'ray' : 'raster';
   const status = document.createElement('output');
   status.className = 'hud-panel renderer-status';
   status.setAttribute('aria-live', 'polite');
   base.after(canvas, status);
+  if (rayCanvas) canvas.after(rayCanvas);
 
   const engines = {
     modelica: {name: 'Modelica', dataset: ocean ? 'modelica-ocean-webgpu' : 'modelica-webgpu'},
+    ray: {name: 'Modelica ray tracing', dataset: 'modelica-ocean-ray'},
     bevy: {name: 'Bevy', dataset: 'bevy-webgpu'},
   };
-  const selected = () => engines[select.value];
+  const selection = () => select.value === 'modelica' && method?.value === 'ray' ? 'ray' : select.value;
+  const selected = () => engines[selection()];
   const activeBackend = () => selected() && !selected().error ? select.value : 'three';
   const isPresented = entry => Boolean(entry?.renderer && (entry.renderer.presented ?? true));
   let presented;
@@ -37,6 +44,8 @@ export function createBrowserViewport(base, select, address, signal, {
     presented = isPresented(entry);
     base.style.opacity = presented ? '0' : '';
     canvas.hidden = entry !== engines.modelica || !presented;
+    if (rayCanvas) rayCanvas.hidden = entry !== engines.ray || !presented;
+    if (method) method.closest('label').hidden = select.value !== 'modelica';
     engines.bevy.renderer?.setVisible(entry === engines.bevy);
     status.hidden = !entry || presented;
     status.textContent = entry?.error ? entry.name + ' renderer unavailable. Showing Three.js.' :
@@ -48,6 +57,7 @@ export function createBrowserViewport(base, select, address, signal, {
 
   signal.addEventListener('abort', () => {
     canvas.remove();
+    rayCanvas?.remove();
     status.remove();
     base.style.opacity = '';
   }, {once: true});
@@ -64,6 +74,8 @@ export function createBrowserViewport(base, select, address, signal, {
   const open = {
     modelica: () => import('./modelica-raster.mjs').then(({createModelicaRaster}) =>
       createModelicaRaster(canvas, {up, ocean, signal, sampleCount: ocean && address.searchParams.get('msaa') !== '0' ? 4 : 1})),
+    ray: () => import('./modelica-rays.mjs').then(({createModelicaRayViewport}) =>
+      createModelicaRayViewport(rayCanvas, signal)),
     bevy: () => import('./browser-bevy-viewport.mjs').then(({createBrowserBevyViewport}) => createBrowserBevyViewport(base, signal)),
   };
   function selectRenderer() {
@@ -71,7 +83,7 @@ export function createBrowserViewport(base, select, address, signal, {
     if (!entry || entry.renderer || entry.pending) return updateView();
     entry.error = undefined;
     updateView();
-    entry.pending = open[select.value]().then(result => {
+    entry.pending = open[selection()]().then(result => {
       if (signal.aborted) return;
       entry.renderer = result;
       updateView();
@@ -81,6 +93,11 @@ export function createBrowserViewport(base, select, address, signal, {
 
   select.addEventListener('change', () => {
     address.searchParams.set('renderer', select.value);
+    history.replaceState(history.state, '', address);
+    selectRenderer();
+  }, {signal});
+  method?.addEventListener('change', () => {
+    address.searchParams.set('method', method.value);
     history.replaceState(history.state, '', address);
     selectRenderer();
   }, {signal});
@@ -97,6 +114,10 @@ export function createBrowserViewport(base, select, address, signal, {
     get backend() { return activeBackend(); },
     get selected() { return activeBackend() !== 'three'; },
     get presented() { return presented; },
+    get renderSize() {
+      if (!presented) return null;
+      return selection() === 'ray' ? rayCanvas : selection() === 'modelica' ? canvas : null;
+    },
     get label() { return selected()?.name; },
     async ready() {
       const entry = selected();
@@ -107,7 +128,8 @@ export function createBrowserViewport(base, select, address, signal, {
     draw(scene, camera, frame) {
       const entry = selected();
       if (!entry?.renderer) return;
-      entry.renderer.resizePixels(base.width, base.height);
+      if (entry === engines.ray) entry.renderer.resizePixels(base.clientWidth, base.clientHeight, frame?.quality);
+      else entry.renderer.resizePixels(base.width, base.height);
       entry.renderer.render(scene, camera, frame);
       if (presented !== isPresented(entry)) updateView();
     },
