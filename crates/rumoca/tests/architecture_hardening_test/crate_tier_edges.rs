@@ -21,15 +21,24 @@ use std::path::PathBuf;
 /// Pinned (not a "must not contain rumoca-solver" check) so that *any* new
 /// dependency on a Tier 4/5 crate is a deliberate, reviewable change rather
 /// than an accident.
+///
+/// `rmp-serde` is the MessagePack codec of the binary FMI wire. It is pinned
+/// optional, behind `fmi-binary-wire` alone: see
+/// [`EVAL_SOLVE_BINARY_WIRE_DEPENDENCY`].
 const EVAL_SOLVE_DEPENDENCIES: &[&str] = &[
     "faer",
     "indexmap",
     "nalgebra",
+    "rmp-serde",
     "rumoca-core",
     "rumoca-ir-solve",
     "serde",
     "tracing",
 ];
+
+/// The one `rumoca-eval-solve` dependency that only the binary FMI wire uses,
+/// and the one feature that may enable it.
+const EVAL_SOLVE_BINARY_WIRE_DEPENDENCY: (&str, &str) = ("rmp-serde", "fmi-binary-wire");
 
 fn read_manifest(crate_name: &str) -> String {
     let path = workspace_root()
@@ -57,6 +66,51 @@ fn test_eval_solve_dependency_set_is_pinned() {
         "rumoca-eval-solve [dependencies] must stay exactly {expected:?} \
 (faer is the pure numeric dense-SVD library, not a solver crate; SPEC_0029 Dependency Tiers: a Tier 3 evaluation crate may not depend on a \
 Tier 4/5 crate such as rumoca-solver). Found {names:?}."
+    );
+}
+
+/// A default build of the row evaluator carries no wire codec: `rmp-serde` is
+/// optional, and `fmi-binary-wire` is the only feature that turns it on.
+#[test]
+fn test_eval_solve_binary_wire_codec_is_optional_behind_its_feature() {
+    let (dependency, feature) = EVAL_SOLVE_BINARY_WIRE_DEPENDENCY;
+    let manifest: toml::Value = read_manifest("rumoca-eval-solve")
+        .parse()
+        .expect("rumoca-eval-solve manifest parses as TOML");
+    let declaration = manifest
+        .get("dependencies")
+        .and_then(|table| table.get(dependency))
+        .unwrap_or_else(|| panic!("rumoca-eval-solve declares {dependency} in [dependencies]"));
+    assert_eq!(
+        declaration.get("optional").and_then(toml::Value::as_bool),
+        Some(true),
+        "{dependency} must stay optional in rumoca-eval-solve, so a default build carries no wire codec"
+    );
+    let features = manifest
+        .get("features")
+        .and_then(toml::Value::as_table)
+        .expect("rumoca-eval-solve declares [features]");
+    let enabling: Vec<&str> = features
+        .iter()
+        .filter(|(_, members)| {
+            members.as_array().is_some_and(|members| {
+                members
+                    .iter()
+                    .filter_map(toml::Value::as_str)
+                    .any(|member| {
+                        member == format!("dep:{dependency}")
+                            || member == dependency
+                            || member.starts_with(&format!("{dependency}/"))
+                            || member.starts_with(&format!("{dependency}?/"))
+                    })
+            })
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        enabling,
+        [feature],
+        "only `{feature}` may enable {dependency} in rumoca-eval-solve"
     );
 }
 

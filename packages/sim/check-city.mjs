@@ -89,9 +89,9 @@ try {
     '/library/models/Entities.Defender110.Plant/audio/engine-loop.opus',
     '/library/models/Entities.Defender110.Plant/audio/engine-start.opus',
     '/library/models/Entities.Defender110.Plant/audio/tire-roll.wav',
-    '/library/models/Entities.Defender110.Plant/defender-110.glb',
+    '/library/models/Entities.Defender110.Plant/defender-110.glb.gz',
     '/library/models/Entities.Defender110.Plant/model.json',
-    '/library/models/Worlds.City.World/City.glb',
+    '/library/models/Worlds.City.World/City.glb.gz',
     '/library/models/Worlds.City.World/manifest.json',
     '/library/models/Worlds.City.World/model.json',
   ]);

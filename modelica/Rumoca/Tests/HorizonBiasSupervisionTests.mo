@@ -125,7 +125,7 @@ equation
     Tolerance=1.0e-8, Interval=0.001),
     Documentation(info="<html>
     <p>Simulated as a top-level model through
-    <code>Tests/run-horizon.mos</code>. Two supervision properties that have no
+    <code>RumPakStd/Tests/run-horizon.mos</code>. Two supervision properties that have no
     other home: the bias-move validity bound is REPORTED rather than clamped,
     and the drift the incremental path does not carry is bounded by a forced
     re-base rather than left to grow with flight time.</p>

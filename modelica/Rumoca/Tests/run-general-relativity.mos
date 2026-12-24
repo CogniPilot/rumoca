@@ -1,6 +1,6 @@
 // Rumoca.Tests.GeneralRelativityTests and the other Rumoca.Tests.GeneralRelativity* models are
 // simulated as top-level models rather than through RumPakStd.Tests.All: they are entirely
-// constant-foldable (see run-horizon.mos for why that matters) and they pass
+// constant-foldable (see RumPakStd/Tests/run-horizon.mos for why that matters) and they pass
 // functions as functional inputs, which the Rumoca lowering of RumPakStd.Tests.All need
 // not support.
 // The GeneralRelativity examples follow, each as a top-level model with its

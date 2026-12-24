@@ -27,7 +27,7 @@
   "model-training.mjs": "shows AgiBot availability alongside the trainable models",
   "onrt.html": "named Rumoca Sim; without its link to the propeller page, which /sim does not publish",
   "physics-view.mjs": "shows joints for flat, body-ordered multibody render rigs, shared hull section diagnostics",
-  "vehicle-assets.mjs": "apply shared Whaler finishes and load the sailing hull assembly from the shared Hobie GLB",
+  "vehicle-assets.mjs": "apply shared Whaler finishes and load the sailing hull assembly from the shared Hobie GLB, which the library publishes gzipped",
   "training-fleet-view.mjs": "load the Hobie hull assembly from the standard pack's shared GLB",
   "regatta.mjs": "textures the committee flag, drives the committee flag from wind and mast motion, renders inflated vinyl race marks with textured folds, loads rain, surf and pump recordings from the library and mixes AgiBot servo and switched Sea Ray bilge pump audio",
   "sailing-live.mjs": "named Rumoca Sim and runs the AgiBot preview, walking controls, sound, and shared multibody collision inspection, integrated adaptive graphics, shader warmup sun shadows and the south jetty, with a beach camera and shore breakers while keeping wake simulation independent of quality",

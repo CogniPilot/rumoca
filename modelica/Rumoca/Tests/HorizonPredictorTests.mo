@@ -298,8 +298,8 @@ equation
     variable here is constant-foldable, and when the model is instantiated as a
     component of <code>Tests.All</code> OpenModelica evaluates the whole thing
     away at translation, so none of these messages reach the generated code.
-    <code>Tests/run-horizon.mos</code> is the entry point that actually gates
+    <code>RumPakStd/Tests/run-horizon.mos</code> is the entry point that actually gates
     the properties; this is the same argument recorded in
-    <code>Tests/run-position-loop.mos</code>.</p>
+    <code>RumPakStd/Tests/run-position-loop.mos</code>.</p>
     </html>"));
 end HorizonPredictorTests;

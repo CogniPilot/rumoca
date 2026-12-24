@@ -4,7 +4,7 @@ import {mountBrowserBevyHud} from '../../browser-bevy-hud.mjs';
 import {cycleCameraOption} from '../../presentation-system.mjs';
 import {createBrowserViewport} from '../../browser-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
-import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
+import {loadModel} from '../../library-model.mjs';
 import {openRuntime} from './runtime.mjs';
 import {mountDistricts} from './districts.mjs';
 import {boundedOcean} from '../../ocean-surface.mjs';
@@ -78,7 +78,7 @@ async function loadScene(scene, daylight) {
   if (manifest.ground) addGround(scene, manifest.ground);
   if (manifest.fog) scene.fog = new T.Fog(scene.background, manifest.fog.near, manifest.fog.far);
   const signals = manifest.signalOutputs ?? [];
-  const city = manifest.scene ? (await new GLTFLoader().loadAsync(modelAssetUrl(model, manifest.scene).href)).scene : new T.Group();
+  const city = manifest.scene ? (await loadModel(modelAssetUrl(model, manifest.scene))).scene : new T.Group();
   scene.add(city);
   setStreetlights(city, manifest.streetlights === true);
   const map = manifest.tiles && await (await fetch(modelAssetUrl(model, manifest.tiles))).json();

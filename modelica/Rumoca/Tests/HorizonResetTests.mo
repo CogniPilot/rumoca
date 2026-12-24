@@ -109,7 +109,7 @@ equation
     Tolerance=1.0e-8, Interval=0.001),
     Documentation(info="<html>
     <p>Simulated as a top-level model through
-    <code>Tests/run-horizon.mos</code>. The property is the one thing a reset
+    <code>RumPakStd/Tests/run-horizon.mos</code>. The property is the one thing a reset
     can silently break and nothing else in the suite covers: the packet epoch
     is carried, not read off a clock, so the only place it can be anchored to
     wall time is the reset itself.</p>

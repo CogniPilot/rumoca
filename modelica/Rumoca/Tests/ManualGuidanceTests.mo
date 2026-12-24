@@ -217,7 +217,7 @@ model ManualGuidanceTests
   // discards any assertion inside it with the fold, and it logs and then
   // ignores an assertion inside a when-clause. Only an equation-section
   // assertion ends the run, so the functions above return numbers and the
-  // claims are made here. Tests/run-manual-guidance.mos simulates this model
+  // claims are made here. RumPakStd/Tests/run-manual-guidance.mos simulates this model
   // as a top-level model for the same reason.
   Real oddnessResidual;
   Real minimumSlope;

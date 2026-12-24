@@ -9,11 +9,11 @@ const packShells = {
 export function loadVehicleShell(name){
   if(shells.has(name))return;
   if(!pending.has(name)){
-    const request=import('./vendor/gltf-loader.mjs').then(async ({GLTFLoader})=>{
+    const request=import('./library-model.mjs').then(async ({loadModel})=>{
       const source=packShells[name];
       const asset=new URL(source?.asset ?? './assets/'+name+'.glb',import.meta.url);
       asset.search=new URL(import.meta.url).search;
-      const {scene}=await new GLTFLoader().loadAsync(asset.href);
+      const {scene}=await loadModel(asset);
       if(name==='boston-whaler-190')await finishWhaler(T,scene);
       let shell=scene;
       if(source?.node){

@@ -1,5 +1,5 @@
 import {Group, Vector3} from './vendor/three.module.mjs';
-import {GLTFLoader} from './vendor/gltf-loader.mjs';
+import {loadModel} from './library-model.mjs';
 import {vehicleLamps} from './vehicle-lights.mjs';
 
 // Modelica's body and link frames use +X forward in the Three.js scene.
@@ -29,7 +29,7 @@ export function linkedVisual(scene, {body, links}) {
 }
 
 export async function loadLinkedVisual({url, ...parts}) {
-  const {scene} = await new GLTFLoader().loadAsync(url.href);
+  const {scene} = await loadModel(url);
   if (parts.body === undefined) return () => ({body:scene.clone(true), links:[]});
   return linkedVisual(scene, parts);
 }
@@ -61,6 +61,6 @@ function bindCables(body, cables) {
 }
 
 export async function loadRenderedAsset(url, {links = [], cables = []} = {}) {
-  const {scene:body} = await new GLTFLoader().loadAsync(url.href);
+  const {scene:body} = await loadModel(url);
   return {body, poseLinks:links.map(name => namedNode(body,name)), update:bindCables(body,cables)};
 }
