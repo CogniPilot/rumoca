@@ -25,7 +25,7 @@ assert.throws(() => worldChannel(undefined, 'regatta', table), /does not present
 assert.throws(() => worldChannel('tunnel', 'regatta', table), /does not present a world/);
 assert.throws(() => worldChannel('toString', 'regatta', table), /does not present a world/);
 // A world that holds its vessel has no rooms.
-assert.deepEqual(Object.keys(table).filter(world => !worldRooms(world, table)), ['empty', 'coastal-drive', 'basin']);
+assert.deepEqual(Object.keys(table).filter(world => !worldRooms(world, table)), ['indianapolis', 'empty', 'coastal-drive', 'basin']);
 assert.throws(() => worldChannel('basin', 'regatta', table), /no multiplayer rooms/);
 assert.throws(() => worldChannel('ocean', '', table), /needs a name/);
 
