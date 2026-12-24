@@ -1184,6 +1184,13 @@ used identical inputs and matched the published contacts bitwise. The
 generated convex entries still differ from Warp in machine code and
 resource use.
 
+Emitting typed assignments for single-element aggregate entries in the
+shared CUDA renderer reduced local bytes per thread to 2,624, 2,848,
+3,008, 3,088, and 2,976 in the same shape order. The 320-world contact
+replay again matched all 5,438 live contacts. On MicroDuck, a 1,024-world
+repeat matched 225,491,611 values over 96 physics substeps and retained
+the twelve entry machine-code and CUDA driver resource matches.
+
 ### Contact manifold clipping
 
 `--manifold-clip` generates FP32 clipping planes, edge intersections, margin

@@ -123,7 +123,11 @@ memcpy(&{{ dst }}[{{ row }}{{ cursor.value }}], &r{{ operand }}[{{ src }}], {{ w
 {{ dst }}[{{ loop.index0 }}]=({{ ctype(ty, packed) }})r{{ element }}[0];
 {% else -%}
 {% set width = program.register_types[element].scalar_count -%}
+{% if device and device != "host_unit" and width == 1 -%}
+{{ dst }}[{{ loop.index0 }}]=r{{ element }}[0];
+{% else -%}
 memcpy(&{{ dst }}[{{ loop.index0 * width }}], r{{ element }}, {{ width if width > 0 else 1 }} * sizeof(r{{ element }}[0]));
+{% endif -%}
 {% endif -%}
 {% endfor -%}
 {% elif op.operation == "scale" -%}
