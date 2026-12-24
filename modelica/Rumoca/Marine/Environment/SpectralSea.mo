@@ -67,51 +67,6 @@ package SpectralSea "Directional, finite-depth Fourier sea on a periodic patch"
     (windHeight,period,amplitude):=seaPreset(state,11);
   end swellHeight;
 
-  function bitReversedIndices "Bit-reversed order for a power-of-two transform length"
-    input Integer size;
-    output Integer indices[size];
-  algorithm
-    indices:=fill(1,size);
-    for k in 1:size-1 loop
-      // Shifting k right removes the bit that becomes the high output bit.
-      indices[k+1]:=1+div(indices[div(k,2)+1]-1,2)+mod(k,2)*div(size,2);
-    end for;
-  end bitReversedIndices;
-  function inverseLine "Unnormalised inverse radix-two transform of Fourier series coefficients"
-    input Real re[N],im[N];
-    output Real x[N],y[N];
-  protected
-    constant Integer stages=integer(log(N)/log(2)+.5);
-    constant Integer shuffled[N]=bitReversedIndices(N);
-    constant Real twiddleCos[div(N,2)]={cos(2*pi*k/N) for k in 0:div(N,2)-1};
-    constant Real twiddleSin[div(N,2)]={sin(2*pi*k/N) for k in 0:div(N,2)-1};
-
-    Integer j,root,span,half,blocks,offset,base,left,right;
-    Real c,s,r,i;
-  algorithm
-    x:=zeros(N);y:=zeros(N);
-    for n in 1:N loop
-      j:=shuffled[n];x[n]:=re[j];y[n]:=im[j];
-    end for;
-    span:=2;
-    for stage in 1:stages loop
-      half:=div(span,2);
-      // Every radix-two stage performs N/2 independent butterflies.
-      blocks:=div(N,span);
-      for butterfly in 0:div(N,2)-1 loop
-        offset:=div(butterfly,blocks);
-        base:=mod(butterfly,blocks)*span;
-        root:=offset*blocks+1;
-        c:=twiddleCos[root]; s:=twiddleSin[root];
-        left:=base+offset+1; right:=left+half;
-        r:=c*x[right]-s*y[right]; i:=s*x[right]+c*y[right];
-        x[right]:=x[left]-r; y[right]:=y[left]-i;
-        x[left]:=x[left]+r; y[left]:=y[left]+i;
-      end for;
-      span:=2*span;
-    end for;
-  end inverseLine;
-
   function spectrumColumn "Construct one pair of conjugate columns in a real directional sea"
     input Integer ix;
     input Real t,cb,sb,depth,level,pos[3],peak;
@@ -164,7 +119,7 @@ package SpectralSea "Directional, finite-depth Fourier sea on a periodic patch"
     output Real probe[5] "Surface elevation, local wave velocity ENU, dynamic pressure head";
     output Real slope[2] "Surface derivative east and north";
   protected
-    Real re[N,N],im[N,N],columnA[N],columnB[N],tmpR[N],tmpI[N];
+    Real re[N,N],im[N,N];
     Real dk=2*pi/length;
     Real kx,ky,k,omega,peak,hs,amp,phase,atProbe,total=0,scale,level,period,unusedSwell;
     Real columnRe[N],columnIm[N],oppositeRe[N],oppositeIm[N],partProbe[5],partSlope[2],partVariance;
@@ -199,18 +154,6 @@ package SpectralSea "Directional, finite-depth Fourier sea on a periodic patch"
       omega*ky/k*cosh(k*level)/sinh(k*waterDepth)*cos(atProbe),
       omega*sinh(k*level)/sinh(k*waterDepth)*sin(atProbe),cosh(k*level)/cosh(k*waterDepth)*cos(atProbe)};
     slope:=slope-amp*sin(atProbe)*{kx,ky};
-    // Positive/negative north wavenumbers are conjugates after the east
-    // transform. DC is real and the Nyquist modes are identically zero.
-    for row in 1:div(N,2) loop
-      (tmpR,tmpI):=inverseLine(re[row,:],im[row,:]);
-      re[row,:]:=tmpR;im[row,:]:=tmpI;
-      if row>1 then re[N+2-row,:]:=tmpR;im[N+2-row,:]:=-tmpI;end if;
-    end for;
-    // Pack two real spatial columns into the real and imaginary parts of one
-    // complex inverse transform: F(a + i*b) = F(a) + i*F(b).
-    for col in 1:2:N loop
-      (columnA,columnB):=inverseLine(re[:,col]-im[:,col+1],im[:,col]+re[:,col+1]);
-      height[:,col]:=columnA;height[:,col+1]:=columnB;
-    end for;
+    height:=Rumoca.FFT.inverseHermitianSeriesSquare(re,im);
   end field;
 end SpectralSea;

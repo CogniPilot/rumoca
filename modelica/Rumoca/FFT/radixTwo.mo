@@ -5,11 +5,13 @@ function radixTwo "Unscaled complex transform with radix-2 butterflies and reusa
   input Real cosine[size(sourceR, 1)] "Real parts of the roots";
   input Real sine[size(sourceR, 1)] "Imaginary parts of the roots";
   input Integer order[size(sourceR, 1)] "Bit-reversed indices from bitReversedIndex";
+  input Boolean separateOppositeRoot = true "Evaluate each output with its own table root";
   output Real a[size(sourceR, 1)] "Real parts in frequency order";
   output Real b[size(sourceR, 1)] "Imaginary parts in frequency order";
 protected
   Integer n = size(sourceR, 1);
   Real lowerReal, lowerImaginary, upperReal, upperImaginary;
+  Real turnedReal, turnedImaginary;
   Integer halfSpan, span, stride, lower, upper, phase, oppositePhase;
 algorithm
   a := {sourceR[order[j]] for j in 1:n};
@@ -28,10 +30,19 @@ algorithm
         lowerImaginary := b[lower];
         upperReal := a[upper];
         upperImaginary := b[upper];
-        a[lower] := lowerReal + upperReal*cosine[phase] - upperImaginary*sine[phase];
-        b[lower] := lowerImaginary + upperReal*sine[phase] + upperImaginary*cosine[phase];
-        a[upper] := lowerReal + upperReal*cosine[oppositePhase] - upperImaginary*sine[oppositePhase];
-        b[upper] := lowerImaginary + upperReal*sine[oppositePhase] + upperImaginary*cosine[oppositePhase];
+        if separateOppositeRoot then
+          a[lower] := lowerReal + upperReal*cosine[phase] - upperImaginary*sine[phase];
+          b[lower] := lowerImaginary + upperReal*sine[phase] + upperImaginary*cosine[phase];
+          a[upper] := lowerReal + upperReal*cosine[oppositePhase] - upperImaginary*sine[oppositePhase];
+          b[upper] := lowerImaginary + upperReal*sine[oppositePhase] + upperImaginary*cosine[oppositePhase];
+        else
+          turnedReal := cosine[phase]*upperReal - sine[phase]*upperImaginary;
+          turnedImaginary := sine[phase]*upperReal + cosine[phase]*upperImaginary;
+          a[upper] := lowerReal - turnedReal;
+          b[upper] := lowerImaginary - turnedImaginary;
+          a[lower] := lowerReal + turnedReal;
+          b[lower] := lowerImaginary + turnedImaginary;
+        end if;
       end for;
     end for;
     halfSpan := span;
@@ -42,6 +53,8 @@ forward transform and exp(2&pi;i k/n) for the inverse.
 Divide the inverse result by the transform length for a round trip.
 The supplied roots for both butterfly outputs are evaluated in their
 stated arithmetic order, which lets callers reproduce an established
-transform's floating-point results.</p>
+transform's floating-point results. Set <code>separateOppositeRoot</code>
+to false to rotate the upper input once and use its sum and difference
+for the two outputs.</p>
 </html>"));
 end radixTwo;

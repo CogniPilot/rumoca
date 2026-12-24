@@ -48,59 +48,6 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       end for;
     end for;
   end sampleSections;
-  function transform "Separable two-dimensional FFT. The inverse divides by n squared."
-    input Real realPart[n,n],imagPart[n,n];
-    input Boolean inverse;
-    output Real re[n,n],im[n,n];
-  protected
-    Real rowsR[n,n],rowsI[n,n],lineR[n],lineI[n];
-    Real normalization,cosine[n],sine[n];
-    Integer order[n];
-  algorithm
-    order:={Rumoca.FFT.bitReversedIndex(j,n) for j in 1:n};
-    cosine:={cos(2*pi*j/n) for j in 0:n-1};
-    sine:={(if inverse then 1 else -1)*sin(2*pi*j/n) for j in 0:n-1};
-    normalization:=if inverse then n*n else 1;
-    for row in 1:n loop
-      (lineR,lineI):=Rumoca.FFT.radixTwo(realPart[row,:],imagPart[row,:],cosine,sine,order);
-      rowsR[row,:]:=lineR; rowsI[row,:]:=lineI;
-    end for;
-    for column in 1:n loop
-      (lineR,lineI):=Rumoca.FFT.radixTwo(rowsR[:,column],rowsI[:,column],cosine,sine,order);
-      re[:,column]:=lineR/normalization; im[:,column]:=lineI/normalization;
-    end for;
-  end transform;
-  function surfaceElevation "Real elevation from complex travelling-wave amplitudes"
-    input Real realPart[n,n],imagPart[n,n];
-    output Real z[n,n];
-  protected
-    constant Integer order[n]={Rumoca.FFT.bitReversedIndex(i,n) for i in 1:n};
-    constant Integer opposite[n]={1+mod(1-i,n) for i in 1:n};
-    constant Real cosine[n]={cos(2*pi*i/n) for i in 0:n-1};
-    constant Real sine[n]={sin(2*pi*i/n) for i in 0:n-1};
-    constant Integer folded[n]={min(i,opposite[i]) for i in 1:n};
-    constant Real signIm[n]={if i<=div(n,2)+1 then 1 else -1 for i in 1:n};
-    Real rowsR[div(n,2)+1,n],rowsI[div(n,2)+1,n],lineR[n],lineI[n];
-    Integer partner;
-  algorithm
-    // Project onto the Hermitian spectrum of the real elevation. After the
-    // east transform, conjugate north rows can be reconstructed exactly.
-    for row in 1:div(n,2)+1 loop
-      partner:=opposite[row];
-      (lineR,lineI):=Rumoca.FFT.radixTwo(
-        {.5*(realPart[row,i]+realPart[partner,opposite[i]]) for i in 1:n},
-        {.5*(imagPart[row,i]-imagPart[partner,opposite[i]]) for i in 1:n},
-        cosine,sine,order);
-      rowsR[row,:]:=lineR;rowsI[row,:]:=lineI;
-    end for;
-    // The inverse transform of A+iB returns two real water columns together.
-    for col in 1:2:n loop
-      (lineR,lineI):=Rumoca.FFT.radixTwo(
-        {rowsR[folded[i],col]-signIm[i]*rowsI[folded[i],col+1] for i in 1:n},
-        {signIm[i]*rowsI[folded[i],col]+rowsR[folded[i],col+1] for i in 1:n},cosine,sine,order);
-      z[:,col]:=lineR/(n*n);z[:,col+1]:=lineI/(n*n);
-    end for;
-  end surfaceElevation;
 
   function hullSource
     input Real x,y,bearing,heel,pitch,xs[7],sep,vol[2,6];
@@ -154,7 +101,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       end if;
     end for;
     if changed then
-      (re,im):=transform(grid,zeros(n,n),false);
+      (re,im):=Rumoca.FFT.realForwardGrid(grid);
     else
       re:=zeros(n,n);im:=zeros(n,n);
     end if;
@@ -202,7 +149,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     if needed then
       (nextR,nextI,active):=advancePeerModes(previousR,previousI,forcingR,forcingI,L,depth,dt,decay);
       if active then
-        (height,quadrature):=transform(nextR,nextI,true);
+        (height,quadrature):=Rumoca.FFT.radixTwoSquare(nextR,nextI,true);
       else
         height:=zeros(n,n);
       end if;
@@ -408,7 +355,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       // Split-step absorbing layer on both quadratures of the travelling field.
       // Distance is wrapped relative to the hull so the layer also works as
       // the hull crosses the FFT origin. Preserve the hull forcing history.
-      (tile,unused):=transform(wr,wi,true);
+      (tile,unused):=Rumoca.FFT.radixTwoSquare(wr,wi,true);
       // Damping decreases monotonically with distance. The more distant
       // coordinate supplies the smaller gain for this square window.
       gainX:=edgeGain(x,L,dt,edgeDamping);
@@ -418,14 +365,14 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
         tile[j,:]:=rowGain .* tile[j,:];
         unused[j,:]:=rowGain .* unused[j,:];
       end for;
-      (wr,wi):=transform(tile,unused,false);
+      (wr,wi):=Rumoca.FFT.radixTwoSquare(tile,unused,false);
       wake:=tile;
       return;
     end if;
     if ue==0 and un==0 then
       // The coupled boats receive wind waves from Wreck.Ocean. Here their
       // total and hull-only elevations are the same real inverse transform.
-      tile:=surfaceElevation(wr,wi);
+      tile:=Rumoca.FFT.realInverseRadixTwoSquare(wr,wi);
       wake:=tile;
       return;
     end if;
@@ -441,7 +388,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
         packedI[j,:]:={.5*(im[j,i]-im[oppositeRow,opposite[i]]+wr[j,i]+wr[oppositeRow,opposite[i]]) for i in 1:n};
       end for;
     end if;
-    (tile,unused):=transform(packedR,packedI,true);
+    (tile,unused):=Rumoca.FFT.radixTwoSquare(packedR,packedI,true);
     wake:=if active then unused else zeros(n,n);
   end step;
 equation
