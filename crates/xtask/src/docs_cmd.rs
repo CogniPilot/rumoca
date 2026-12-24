@@ -16,6 +16,19 @@ const DEV_GUIDE_URL: &str = "/docs/dev-guide/book/";
 const SOURCE_ROOTS_DIR: &str = "source-roots";
 const SOURCE_ROOT_CACHE_FILE: &str = "cache.bin.gz";
 const WORKSPACE_CONFIG_FILE: &str = "rumoca-workspace.toml";
+/// The library audio effects the guide's pages play, as (packaged effect,
+/// file in the built user guide). They are staged into the built book, so the
+/// guide's sources hold no copy of them.
+const USER_GUIDE_AUDIO: &[(&str, &str)] = &[
+    (
+        "modelica/packs/RumPakStd/Resources/Audio/Effects/mild-wind.ogg",
+        "docs/user-guide/book/assets/balloon/wind.ogg",
+    ),
+    (
+        "modelica/packs/RumPakStd/Resources/Audio/Effects/balloon-burner.ogg",
+        "docs/user-guide/book/assets/balloon/burner.ogg",
+    ),
+];
 
 struct DocsSourceRoot {
     key: &'static str,
@@ -136,7 +149,19 @@ fn build_books(root: &Path, book: DocsBook) -> Result<()> {
         if *book_dir == USER_GUIDE_DIR {
             stage_user_guide_repo_examples(root)?;
             stage_user_guide_prebuilt_example(root)?;
+            stage_user_guide_audio(root)?;
         }
+    }
+    Ok(())
+}
+
+fn stage_user_guide_audio(root: &Path) -> Result<()> {
+    for (effect, staged) in USER_GUIDE_AUDIO {
+        let target = root.join(staged);
+        fs::create_dir_all(target.parent().expect("a staged file has a directory"))
+            .with_context(|| format!("failed to create the directory of {staged}"))?;
+        fs::copy(root.join(effect), &target)
+            .with_context(|| format!("failed to stage {effect} as {staged}"))?;
     }
     Ok(())
 }
@@ -486,6 +511,27 @@ fn urls_for_book(book: DocsBook) -> Vec<(&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_guide_stages_each_packaged_effect_its_balloon_pages_play() {
+        let root = crate::util::workspace_root_from_manifest_dir(env!("CARGO_MANIFEST_DIR"));
+        let balloon = root.join("docs/user-guide/src/assets/balloon");
+        let pages = ["scene.js", "traffic.js"]
+            .map(|page| fs::read_to_string(balloon.join(page)).expect("a balloon page"))
+            .concat();
+        for (effect, staged) in USER_GUIDE_AUDIO {
+            assert!(root.join(effect).is_file(), "{effect} is packaged");
+            let name = Path::new(staged).file_name().unwrap().to_str().unwrap();
+            assert!(
+                pages.contains(&format!("'{name}'")),
+                "a balloon page plays {name}"
+            );
+            assert!(
+                !balloon.join(name).exists(),
+                "the guide sources hold no copy of {name}"
+            );
+        }
+    }
 
     #[test]
     fn staging_guide_examples_requires_scenarios_named_in_nested_pages() {
