@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod condition_batches;
 mod root_batches;
 #[cfg(test)]
 mod tests;
@@ -309,6 +310,7 @@ pub(super) struct CompiledLifecycle {
     runtime_assignments: CompiledPrograms,
     post_commit_assignments: CompiledPrograms,
     pub(super) guarded: Box<[Rc<dyn CompiledSolveExpression>]>,
+    pub(super) condition_memory: Option<condition_batches::ConditionMemoryBatch>,
 }
 
 impl CompiledLifecycle {
@@ -322,6 +324,10 @@ impl CompiledLifecycle {
         structured: &solve::ScalarProgramBlock,
         guarded: &[PreparedGuardedAssignmentProgram],
         backend: &dyn SolveExecutionBackend,
+        (discrete_rhs, coverage): (
+            &PreparedScalarProgramBlock,
+            &PreparedEventTransactionCoverage,
+        ),
     ) -> Result<Self, EvalSolveError> {
         let model = source.model();
         let discrete = &model.problem.discrete;
@@ -401,6 +407,12 @@ impl CompiledLifecycle {
                 &discrete.post_commit_assignment_rhs,
             )?,
             guarded,
+            condition_memory: condition_batches::ConditionMemoryBatch::prepare(
+                model,
+                discrete_rhs,
+                coverage,
+                backend,
+            )?,
         })
     }
 }

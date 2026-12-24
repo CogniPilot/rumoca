@@ -345,7 +345,7 @@ impl ScalarExecutionView<'_> {
 /// between event passes ([`ScalarExecutionView::advance_condition_memory`]) rather
 /// than settling inside one. A clocked buffer is written once on its own tick
 /// (MLS §16.5) by the clock partition, so it keeps that owner.
-fn advances_between_passes(
+pub(super) fn advances_between_passes(
     role: solve::DiscreteRowRole,
     clock_owner: Option<solve::PeriodicClockId>,
 ) -> bool {
@@ -1127,28 +1127,16 @@ impl ScalarExecutionView<'_> {
         let eval_p = &*p;
         let mut eval_p_cache = EventEvalParamCache::default();
         let mut writes = Vec::new();
-        for row_idx in 0..self.model.problem.discrete.rhs.len() {
-            if self.scalar.event_transaction_coverage.discrete_rows[row_idx]
-                || !advances_between_passes(
-                    self.model.problem.discrete.row_roles[row_idx],
-                    self.model.problem.discrete.clock_owners[row_idx],
-                )
-            {
-                continue;
-            }
-            let input = DiscreteRowEvalInput {
-                snapshot,
-                row_idx,
-                eval_y,
-                eval_p,
+        self.collect_condition_memory(
+            snapshot,
+            RowEvalPoint {
+                y: eval_y,
+                p: eval_p,
                 t,
-            };
-            if let Some(value) =
-                self.eval_discrete_row_for_pre_snapshot(input, &mut eval_p_cache)?
-            {
-                writes.push((self.model.problem.discrete.update_targets[row_idx], value));
-            }
-        }
+            },
+            &mut eval_p_cache,
+            &mut writes,
+        )?;
         for row in self.scalar.structured_discrete_rows.rows().iter().copied() {
             if self.scalar.event_transaction_coverage.structured_updates[row.update_index]
                 || !advances_between_passes(row.role, row.clock_owner)
@@ -1183,6 +1171,46 @@ impl ScalarExecutionView<'_> {
             )?;
         }
         Ok(changed)
+    }
+
+    fn collect_condition_memory(
+        &self,
+        snapshot: &DiscretePreSnapshot<'_>,
+        point: RowEvalPoint<'_>,
+        cache: &mut EventEvalParamCache,
+        writes: &mut Vec<DiscreteRowValue>,
+    ) -> Result<(), RuntimeSolveError> {
+        if !solve_eval::nan_trace::nan_trace_enabled()
+            && !tracing::enabled!(target: "rumoca_solver::discrete_rows", tracing::Level::TRACE)
+            && let Some(batch) = self
+                .scalar
+                .lifecycle()
+                .and_then(|code| code.condition_memory.as_ref())
+        {
+            return batch.evaluate(self, snapshot, point, cache, writes);
+        }
+        let discrete = &self.model.problem.discrete;
+        for row_idx in 0..discrete.rhs.len() {
+            if self.scalar.event_transaction_coverage.discrete_rows[row_idx]
+                || !advances_between_passes(
+                    discrete.row_roles[row_idx],
+                    discrete.clock_owners[row_idx],
+                )
+            {
+                continue;
+            }
+            let input = DiscreteRowEvalInput {
+                snapshot,
+                row_idx,
+                eval_y: point.y,
+                eval_p: point.p,
+                t: point.t,
+            };
+            if let Some(value) = self.eval_discrete_row_for_pre_snapshot(input, cache)? {
+                writes.push((discrete.update_targets[row_idx], value));
+            }
+        }
+        Ok(())
     }
 
     /// Evaluate every `reinit` active in the pass on the coordinate the pass

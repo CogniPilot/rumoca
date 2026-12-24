@@ -324,6 +324,10 @@ impl SolveRuntime {
         let visible_value_plan =
             visible_value_plan(&visible_rows, model.visible_projection.scalar_count());
         let root_condition_plan = root_condition_plan(model);
+        let discrete_rhs = prepare(
+            |primary| &primary.discrete_rhs,
+            model.problem.discrete.rhs.clone(),
+        )?;
         let compiled_lifecycle = execution_backend
             .as_ref()
             .map(|backend| {
@@ -334,6 +338,7 @@ impl SolveRuntime {
                     &structured_discrete_scalar_rhs,
                     &guarded_assignment_programs,
                     backend.as_ref(),
+                    (&discrete_rhs, &event_transaction_coverage),
                 )
             })
             .transpose()?;
@@ -614,10 +619,7 @@ impl SolveRuntime {
                 solve::ParameterAssertionReceipts::new(model),
             )),
             root_condition_plan,
-            discrete_rhs: prepare(
-                |primary| &primary.discrete_rhs,
-                model.problem.discrete.rhs.clone(),
-            )?,
+            discrete_rhs,
             observation_refresh_scalar_rows,
             observation_refresh_p_scratch: RefCell::new(Vec::new()),
             observation_refresh_values_scratch: RefCell::new(Vec::new()),

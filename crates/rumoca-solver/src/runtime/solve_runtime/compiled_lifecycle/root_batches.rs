@@ -18,11 +18,11 @@ pub(super) struct RootSelection {
 #[derive(Clone)]
 enum RootRun {
     Single(ProgramGroup),
-    Batch(RootBatch),
+    Batch(NumericBatch),
 }
 
 #[derive(Clone)]
-struct RootBatch {
+pub(super) struct NumericBatch {
     expression: Rc<dyn CompiledSolveExpression>,
     placements: Box<[(usize, usize)]>,
     spans: Box<[rumoca_core::Span]>,
@@ -49,7 +49,7 @@ impl RootSelection {
             .chunk_by(|(a, _), (b, _)| is_numeric(*a) && is_numeric(*b))
         {
             if run.len() > 1
-                && let Some(batch) = RootBatch::prepare(run, source, backend)?
+                && let Some(batch) = NumericBatch::prepare(run, source, backend)?
             {
                 runs.push(RootRun::Batch(batch));
                 has_batch = true;
@@ -74,7 +74,9 @@ impl RootSelection {
         let mut values = Vec::new();
         for run in &self.runs {
             match run {
-                RootRun::Batch(batch) => batch.call(point, tables, out)?,
+                RootRun::Batch(batch) => {
+                    batch.for_each_value(point, tables, |target, value| out[target] = value)?;
+                }
                 RootRun::Single((program, selected)) => {
                     if reuse_roots
                         && view.project_checked_root_program(*program, selected, point.p, out)?
@@ -90,8 +92,8 @@ impl RootSelection {
     }
 }
 
-impl RootBatch {
-    fn prepare(
+impl NumericBatch {
+    pub(super) fn prepare(
         groups: &[ProgramGroup],
         source: &solve::ScalarProgramBlock,
         backend: &dyn SolveExecutionBackend,
@@ -105,7 +107,7 @@ impl RootBatch {
             spans.push(
                 source
                     .program_span(*program)
-                    .expect("checked root program span"),
+                    .expect("checked lifecycle program span"),
             );
             placements.extend(
                 selected
@@ -122,7 +124,7 @@ impl RootBatch {
             })?;
         let expression = backend.compile_expression_batch(block).map_err(|error| {
             EvalSolveError::CompiledExecution {
-                message: format!("required compiled root batch could not be lowered: {error}"),
+                message: format!("compiled lifecycle batch could not be lowered: {error}"),
                 span: error.span(),
             }
         })?;
@@ -134,18 +136,18 @@ impl RootBatch {
         }))
     }
 
-    fn call(
+    pub(super) fn for_each_value(
         &self,
         point: RowEvalPoint<'_>,
         tables: &[rumoca_core::ExternalTableData],
-        out: &mut [f64],
+        mut publish: impl FnMut(usize, f64),
     ) -> Result<(), RuntimeSolveError> {
         let mut values = self.scratch.borrow_mut();
         self.expression
             .call(point.y, point.p, point.t, tables, &mut values)
             .map_err(|error| admitted_compiled_error("lifecycle program", &self.spans, error))?;
         for &(target, local) in &self.placements {
-            out[target] = values[local];
+            publish(target, values[local]);
         }
         Ok(())
     }
@@ -198,19 +200,19 @@ mod tests {
         )
         .unwrap();
         let selection = ProgramSelection::from_groups(vec![(0, vec![(1, 1)]), (1, vec![(2, 0)])]);
-        let batch = RootBatch::prepare(&selection.groups, &source, &BatchBackend)
+        let batch = NumericBatch::prepare(&selection.groups, &source, &BatchBackend)
             .unwrap()
             .unwrap();
         let mut out = [1.0; 3];
         batch
-            .call(
+            .for_each_value(
                 RowEvalPoint {
                     y: &[4.0, 7.0],
                     p: &[],
                     t: 3.0,
                 },
                 &[],
-                &mut out,
+                |target, value| out[target] = value,
             )
             .unwrap();
         assert_eq!(out, [1.0, 3.0, 7.0]);
