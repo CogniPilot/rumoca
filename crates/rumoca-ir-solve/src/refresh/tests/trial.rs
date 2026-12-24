@@ -1,8 +1,9 @@
 use super::*;
 use crate::BinaryOp;
 
-#[test]
-fn trial_remainder_skips_held_reads_but_keeps_time_and_state_dependencies() {
+/// Six derivative rows, the first static and the rest dynamic; each reads its
+/// own state and one other value (a constant, a parameter, states and time).
+fn trial_refresh() -> (ComputeBlock, ContinuousRefreshOwners) {
     let values = [
         LinearOp::Const { dst: 1, value: 2.0 },
         LinearOp::LoadP { dst: 1, index: 3 },
@@ -70,7 +71,7 @@ fn trial_remainder_skips_held_reads_but_keeps_time_and_state_dependencies() {
         rows,
         ..RefreshPlan::default()
     };
-    let mut owners = ContinuousRefreshOwners::checked_for_source(
+    let owners = ContinuousRefreshOwners::checked_for_source(
         &source,
         RefreshPlan::default(),
         derivative,
@@ -80,6 +81,12 @@ fn trial_remainder_skips_held_reads_but_keeps_time_and_state_dependencies() {
         Vec::new(),
     )
     .unwrap();
+    (source, owners)
+}
+
+#[test]
+fn trial_remainder_skips_held_reads_but_keeps_time_and_state_dependencies() {
+    let (source, mut owners) = trial_refresh();
     let remainder = owners.derivative_trial_remainder().unwrap();
     let targets = remainder
         .program_ids()
