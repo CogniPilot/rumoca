@@ -19,7 +19,7 @@ test('the MicroDuck benchmark runs on demand or against a pinned winner for main
   // their work now happens inside CI. A fork PR's MSL summary goes to its own
   // job summary, so no workflow_run publisher with a write token is needed.
   const names = readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).sort();
-  assert.deepEqual(names, ['ci.yml', 'microduck-benchmark.yml', 'microduck-native-speed.yml', 'nightly.yml']);
+  assert.deepEqual(names, ['agibot-native-speed.yml', 'ci.yml', 'microduck-benchmark.yml', 'microduck-native-speed.yml', 'nightly.yml']);
   const native = readFileSync(new URL('microduck-native-speed.yml', workflows), 'utf8');
   assert.deepEqual(jobs(native).map(job => job.name), ['cpu', 'gpu']);
   assert.match(native, /pull_request:\n    branches: \[main\]/);
