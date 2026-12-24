@@ -150,16 +150,34 @@ impl WasmExpression {
         if out.len() != self.source.output_count() {
             return Err("WASM ME output length differs from the original block".into());
         }
+        let dense = self.source.uses_local_contiguous_output_indices();
+        if dense && let [program] = self.selected.as_slice() {
+            // The guest owns the complete packed result. Only a successful
+            // call can publish it to the component.
+            let values = selected::invoke(program, &self.layout, inputs, tables, self.directional)?;
+            out.copy_from_slice(&values[..out.len()]);
+            return Ok(());
+        }
         let mut scratch = self.scratch.borrow_mut();
-        scratch.fill(0.0);
-        let mut values = Vec::new();
+        if !dense {
+            scratch.fill(0.0);
+        }
         let mut ordinal = 0;
-        for program in 0..self.selected.len() {
-            self.values_with_seed(program, inputs, tables, &mut values)?;
-            for value in &values {
-                scratch[self.source.output_indices()[ordinal]] = *value;
-                ordinal += 1;
+        for program in &self.selected {
+            let values = selected::invoke(program, &self.layout, inputs, tables, self.directional)?;
+            let count = program.0.output_count();
+            let end = ordinal + count;
+            if dense {
+                scratch[ordinal..end].copy_from_slice(&values[..count]);
+            } else {
+                for (&destination, &value) in self.source.output_indices()[ordinal..end]
+                    .iter()
+                    .zip(&values[..count])
+                {
+                    scratch[destination] = value;
+                }
             }
+            ordinal = end;
         }
         out.copy_from_slice(&scratch);
         Ok(())
@@ -203,8 +221,13 @@ impl rumoca_solver::CompiledSolveExpression for WasmExpression {
         if coordinate.1 >= code.0.output_count() {
             return Err("WASM source output offset exceeds its original program".into());
         }
-        let mut values = Vec::new();
-        self.selected_values(coordinate.0, y, p, t, tables, &mut values)?;
+        let values = selected::invoke(
+            code,
+            &self.layout,
+            rumoca_eval_solve::JacobianEvalInputs { y, p, t, seed: &[] },
+            tables,
+            self.directional,
+        )?;
         Ok(Some(values[coordinate.1]))
     }
 
