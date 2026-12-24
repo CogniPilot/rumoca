@@ -168,9 +168,9 @@ fn assertion_only_algorithm(
 /// Returns `false` for any other statement.
 ///
 /// A check inside branch `k` of an `if` chain runs when every earlier
-/// condition is false and `c_k` holds (MLS §11.2.6), so it asserts
-/// `guard implies condition` for that branch guard, the form initial
-/// algorithms give a guarded check too.
+/// condition is false and `c_k` holds (MLS §11.2.6), so it asserts its
+/// condition under that branch guard ([`guard_condition`]), as initial
+/// algorithms assert a guarded check too.
 fn statement_checks(
     flat: &flat::Model,
     statement: &rumoca_core::Statement,
@@ -225,39 +225,36 @@ fn statement_checks(
     }
 }
 
-/// Split the top-level checks of an algorithm from the statements that
-/// assign, when the algorithm has both and no check reads a value the
-/// algorithm writes.
+/// Split the checks of an algorithm from the statements that assign, when
+/// the algorithm has both and no check, nor any `if` condition guarding one,
+/// reads a value the algorithm writes.
 ///
 /// Such a check reads the same values wherever it stands in the section, so
 /// it is its own assertion section, and the assignments form the section that
-/// defines the algorithm's targets.
+/// defines the algorithm's targets. A check inside an `if` that also assigns
+/// keeps its branch: the assertion section holds the same `if` chain with
+/// only its checks (see [`split_statement_checks`]), so the check runs under
+/// the same branch guard it had (MLS §11.2.6).
 fn split_algorithm_checks(
     flat: &flat::Model,
     algorithm: &flat::Algorithm,
 ) -> Option<Vec<flat::Algorithm>> {
-    let origin = flat::EquationOrigin::Algorithm {
-        component: algorithm.origin.clone(),
-    };
     let targets = model_algorithm_targets(flat, algorithm)
         .into_iter()
         .collect::<HashSet<_>>();
     let mut checks = Vec::new();
     let mut assigning = Vec::new();
     for statement in &algorithm.statements {
-        let mut assertions = Vec::new();
-        if matches!(statement, rumoca_core::Statement::Empty { .. })
-            || !statement_checks(flat, statement, None, &origin, &mut assertions)
-        {
-            assigning.push(statement.clone());
-            continue;
+        let split = split_statement_checks(flat, statement);
+        if let Some(check) = split.checks {
+            let mut reads = Vec::new();
+            collect_statement_reads(&check, &mut reads);
+            if reads.iter().any(|read| targets.contains(read)) {
+                return None;
+            }
+            checks.push(check);
         }
-        let mut reads = Vec::new();
-        collect_statement_reads(statement, &mut reads);
-        if reads.iter().any(|read| targets.contains(read)) {
-            return None;
-        }
-        checks.push(statement.clone());
+        assigning.extend(split.rest);
     }
     if checks.is_empty() || assigning.is_empty() {
         return None;
@@ -266,6 +263,82 @@ fn split_algorithm_checks(
         flat::Algorithm::new(checks, algorithm.span, algorithm.origin.clone()),
         flat::Algorithm::new(assigning, algorithm.span, algorithm.origin.clone()),
     ])
+}
+
+/// One statement split into its checks and everything else.
+struct SplitStatement {
+    /// The statement's checks: an assertion, or an `if` with the same
+    /// conditions whose branches hold only the checks its branches held.
+    checks: Option<rumoca_core::Statement>,
+    /// The statement without its checks, when anything else is left.
+    rest: Option<rumoca_core::Statement>,
+}
+
+/// Split `statement` into its checks and the rest (see [`SplitStatement`]).
+/// A check is an assertion at the top of the statement or anywhere in its
+/// `if` branches; a statement of any other kind is all rest.
+fn split_statement_checks(
+    flat: &flat::Model,
+    statement: &rumoca_core::Statement,
+) -> SplitStatement {
+    if assertion_call(flat, statement).is_some() {
+        return SplitStatement {
+            checks: Some(statement.clone()),
+            rest: None,
+        };
+    }
+    let rumoca_core::Statement::If {
+        cond_blocks,
+        else_block,
+        span,
+    } = statement
+    else {
+        return SplitStatement {
+            checks: None,
+            rest: Some(statement.clone()),
+        };
+    };
+    let split_branch = |statements: &[rumoca_core::Statement]| {
+        let (mut checks, mut rest) = (Vec::new(), Vec::new());
+        for statement in statements {
+            let split = split_statement_checks(flat, statement);
+            checks.extend(split.checks);
+            rest.extend(split.rest);
+        }
+        (checks, rest)
+    };
+    let (mut check_blocks, mut rest_blocks) = (Vec::new(), Vec::new());
+    for block in cond_blocks {
+        let (checks, rest) = split_branch(&block.stmts);
+        check_blocks.push(rumoca_core::StatementBlock {
+            cond: block.cond.clone(),
+            stmts: checks,
+        });
+        rest_blocks.push(rumoca_core::StatementBlock {
+            cond: block.cond.clone(),
+            stmts: rest,
+        });
+    }
+    let (check_else, rest_else) = match else_block.as_deref() {
+        Some(fallback) => {
+            let (checks, rest) = split_branch(fallback);
+            (Some(checks), Some(rest))
+        }
+        None => (None, None),
+    };
+    let has_checks = check_blocks.iter().any(|block| !block.stmts.is_empty())
+        || check_else.as_ref().is_some_and(|checks| !checks.is_empty());
+    let has_rest = rest_blocks.iter().any(|block| !block.stmts.is_empty())
+        || rest_else.as_ref().is_some_and(|rest| !rest.is_empty());
+    let rebuild = |blocks, fallback: Option<Vec<_>>| rumoca_core::Statement::If {
+        cond_blocks: blocks,
+        else_block: fallback,
+        span: *span,
+    };
+    SplitStatement {
+        checks: has_checks.then(|| rebuild(check_blocks, check_else)),
+        rest: (has_rest || !has_checks).then(|| rebuild(rest_blocks, rest_else)),
+    }
 }
 
 fn analyze_event_tensor_loops(
