@@ -24,7 +24,7 @@ model All "Complete Modelica assertion suite"
   Rumoca.Tests.StrapdownUKFTests strapdownUKF;
   Rumoca.Tests.StrapdownPreintegrationTests strapdownPreintegration;
   Rumoca.Tests.StrapdownPreintegrationJacobianTests strapdownPreintegrationJacobians;
-  Rumoca.Tests.OpticalFlowPlaneTests opticalFlowPlane;
+  Tests.OpticalFlowPlaneTests opticalFlowPlane;
   Rumoca.Tests.SensorCorrectionTests sensorCorrections;
   Rumoca.Tests.HeadingConsiderTests headingConsider;
   Rumoca.Tests.MagneticVectorTests magneticVector;
@@ -41,8 +41,8 @@ model All "Complete Modelica assertion suite"
   Rumoca.Tests.OptimizationTests optimization;
   Rumoca.Tests.GeodesyTests geodesy;
   Rumoca.Tests.GNSSTests gnss;
-  Rumoca.Tests.MultirotorInnerLoopTests multirotorInnerLoop;
-  Rumoca.Tests.Cubs2EstimatorTests cubs2Estimator;
+  Tests.MultirotorInnerLoopTests multirotorInnerLoop;
+  Tests.Cubs2EstimatorTests cubs2Estimator;
   Rumoca.Tests.DynamicsTests.Suite dynamics;
   Rumoca.Tests.RevoluteArmatureTests.Suite revoluteArmature;
   Rumoca.Tests.MultiBodyLieTests.Suite multiBodyLie;

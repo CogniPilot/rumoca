@@ -885,12 +885,10 @@ fn checked_storage_inventory(
             value_reference_fmi3(inventory.variables.len())?,
         )?;
         if run.scalar_count == 0 {
-            inventory.empty_declarations.push((
-                index,
-                variable
-                    .source_input()
-                    .expect("checked empty storage retains its source declaration"),
-            ));
+            // `checked_variable` admitted the declaration only with the run's role.
+            inventory
+                .empty_declarations
+                .push((index, variable.storage_source_input(run.role)));
             continue;
         }
         if variable.role() == Some(SolveVariableStorageRole::State) {

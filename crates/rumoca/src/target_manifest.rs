@@ -1372,5 +1372,4 @@ mod deployment_admission_tests {
 mod tests;
 
 #[cfg(test)]
-#[path = "target_manifest/tests/cuda_map_stages.rs"]
 mod cuda_map_stage_tests;

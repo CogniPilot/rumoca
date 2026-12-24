@@ -37,6 +37,7 @@ end Example;
 
 | Package | |
 |---|---|
+| `Actuators` | Motor, drive, and transmission models |
 | `Avionics` | Pure-Modelica sensor and navigation contracts |
 | `Benchmarks` | Reference implementations for performance benchmarks |
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |

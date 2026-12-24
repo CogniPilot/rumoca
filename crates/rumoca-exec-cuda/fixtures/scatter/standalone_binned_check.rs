@@ -5,7 +5,6 @@
 
 mod standalone_cuda_check;
 mod standalone_scatter_graph;
-#[path = "standalone_binned_check/warp_reference.rs"]
 mod warp_reference;
 
 use standalone_cuda_check::{Device, Handle, Stream, check, dot_path};

@@ -1,4 +1,4 @@
-// Rumoca.Tests.ManualGuidanceTests and Rumoca.Tests.ManualGuidanceDynamics are simulated AS
+// Rumoca.Tests.ManualGuidanceTests and RumPakStd.Tests.ManualGuidanceDynamics are simulated AS
 // TOP-LEVEL MODELS, not through RumPakStd.Tests.All, for the reason recorded in
 // Tests/run-position-loop.mos: every variable of the first is
 // constant-foldable, so instantiated as a component of RumPakStd.Tests.All OpenModelica
@@ -7,17 +7,17 @@
 // so one entry point gates the whole manual-guidance property set.
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Rumoca) then
+if not loadModel(RumPakStd) then
   print(getErrorString());
   exit(1);
 end if;
 
-if not loadModel(Rumoca) then
+if not loadModel(RumPakStd) then
   print(getErrorString());
   exit(1);
 end if;
 
-if not loadModel(Rumoca) then
+if not loadModel(RumPakStd) then
   print(getErrorString());
   exit(1);
 end if;
@@ -42,10 +42,10 @@ if staticResultFile == "" then
   exit(1);
 end if;
 
-print(checkModel(Rumoca.Tests.ManualGuidanceDynamics));
+print(checkModel(RumPakStd.Tests.ManualGuidanceDynamics));
 print(getErrorString());
 dynamicResult := simulate(
-  Rumoca.Tests.ManualGuidanceDynamics,
+  RumPakStd.Tests.ManualGuidanceDynamics,
   startTime=0.0,
   stopTime=10.0,
   numberOfIntervals=2000,

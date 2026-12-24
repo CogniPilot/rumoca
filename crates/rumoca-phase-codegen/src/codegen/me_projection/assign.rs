@@ -87,7 +87,7 @@ impl AssignmentCatalog {
         let count = self.sequence.len() - first;
         if count == segments.len() {
             self.sequence.truncate(first);
-            return Ok(None);
+            return full_schedule_trial();
         }
         Ok(Some((first, count)))
     }
@@ -162,4 +162,10 @@ impl AssignmentCatalog {
             registers,
         ))
     }
+}
+
+/// A derivative trial whose live programs touch every segment runs the full
+/// schedule: no trial step is issued.
+fn full_schedule_trial() -> Result<Option<(usize, usize)>, CodegenError> {
+    Ok(Option::None)
 }

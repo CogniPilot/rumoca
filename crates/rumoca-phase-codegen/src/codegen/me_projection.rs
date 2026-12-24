@@ -674,17 +674,7 @@ pub(super) fn me_refresh_view(
         &mut tables,
         &mut seed_blocks,
     )?;
-    let owners = &problem.continuous.refresh_owners;
-    let trial_step = match (
-        owners.exact_assignment_schedule(owners.derivative().dynamic_causal_sequence),
-        component.derivative_trial_remainder(),
-    ) {
-        (Some(full), Some(trial)) => tables
-            .assignments
-            .trial_schedule(full, trial)?
-            .map(|(first, count)| [STEP_ASSIGN, first, count, 0, 0, 0, 0, 0]),
-        _ => None,
-    };
+    let trial_step = trial_step(component, &mut tables.assignments)?;
     let table = &mut tables.table;
     let switch_records = chart_records(component, &systems, (&implicits, seed_len), table)?;
     let variable_scales = scale_literals(component, y_len);
@@ -755,6 +745,26 @@ pub(super) fn me_refresh_view(
         emits_directional,
         retains_affine_factors,
     })
+}
+
+/// The assignment step a derivative trial runs: the dynamic causal schedule's
+/// remainder after the rows a trial holds, when Solve issues both.
+fn trial_step(
+    component: &impl RefreshSource,
+    assignments: &mut AssignmentCatalog,
+) -> Result<Option<[usize; 8]>, CodegenError> {
+    let owners = &component.problem().continuous.refresh_owners;
+    Ok(
+        match (
+            owners.exact_assignment_schedule(owners.derivative().dynamic_causal_sequence),
+            component.derivative_trial_remainder(),
+        ) {
+            (Some(full), Some(trial)) => assignments
+                .trial_schedule(full, trial)?
+                .map(|(first, count)| [STEP_ASSIGN, first, count, 0, 0, 0, 0, 0]),
+            _ => None,
+        },
+    )
 }
 
 fn scale_literals(component: &impl RefreshSource, solver_scalars: usize) -> Vec<String> {

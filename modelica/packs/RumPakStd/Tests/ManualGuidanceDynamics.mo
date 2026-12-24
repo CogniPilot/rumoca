@@ -1,4 +1,4 @@
-within Rumoca.Tests;
+within RumPakStd.Tests;
 
 model ManualGuidanceDynamics
   "Time-domain behaviour of the manual guidance source and the mode switch"
@@ -15,7 +15,7 @@ model ManualGuidanceDynamics
   final parameter Real relativePose[10] = cat(1,
     relativeTranslation_m,
     zeros(3),
-    LieGroups.SO3.EulerB321.to_Quat({relativeHeading_rad, 0.0, 0.0}))
+    Rumoca.LieGroups.SO3.EulerB321.to_Quat({relativeHeading_rad, 0.0, 0.0}))
     "The transform G relating the two stationary vehicles. Its velocity block
      is zero because a rigid transform of the world does not add speed.";
   Entities.Rdd2.ScriptedTransmitter transmitter(
@@ -64,11 +64,11 @@ protected
 
 equation
   stickCommand = {
-    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
-    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
-    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
+    Rumoca.Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
+    Rumoca.Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
+    Rumoca.Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
   throttleCommand =
-    Avionics.Radio.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
+    Rumoca.Avionics.Radio.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
   selector.switchPwm_us = transmitter.channelPwm_us_out[5];
 
   held.engaged = true;
@@ -93,24 +93,24 @@ equation
   entered.navigation.velocityWorldEnu_m_s = {cruiseSpeed_m_s, 0.0, 0.0};
   entered.navigation.quaternionWorldBody = {1.0, 0.0, 0.0, 0.0};
 
-  heldOffset_m = MathUtilities.norm(held.positionWorldEnu_m[1:2]);
-  heldSpeed_m_s = MathUtilities.norm(held.velocityWorldEnu_m_s[1:2]);
+  heldOffset_m = Rumoca.MathUtilities.norm(held.positionWorldEnu_m[1:2]);
+  heldSpeed_m_s = Rumoca.MathUtilities.norm(held.velocityWorldEnu_m_s[1:2]);
   expectedTransformedPose =
-    LieGroups.SE23.Quat.product(relativePose, held.extendedPose);
+    Rumoca.LieGroups.SE23.Quat.product(relativePose, held.extendedPose);
   equivarianceResidual = sqrt(
-    LieGroups.SE23.Quat.log_map(
-      LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.inverse(expectedTransformedPose),
+    Rumoca.LieGroups.SE23.Quat.log_map(
+      Rumoca.LieGroups.SE23.Quat.product(
+        Rumoca.LieGroups.SE23.Quat.inverse(expectedTransformedPose),
         transformed.extendedPose))
-    * LieGroups.SE23.Quat.log_map(
-      LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.inverse(expectedTransformedPose),
+    * Rumoca.LieGroups.SE23.Quat.log_map(
+      Rumoca.LieGroups.SE23.Quat.product(
+        Rumoca.LieGroups.SE23.Quat.inverse(expectedTransformedPose),
         transformed.extendedPose)));
-  enteredPositionError_m = MathUtilities.norm(
+  enteredPositionError_m = Rumoca.MathUtilities.norm(
     entered.positionWorldEnu_m - cruisePosition_m);
-  enteredSpeedError_m_s = MathUtilities.norm(
+  enteredSpeedError_m_s = Rumoca.MathUtilities.norm(
     entered.velocityWorldEnu_m_s - {cruiseSpeed_m_s, 0.0, 0.0});
-  enteredOffset_m = MathUtilities.norm(
+  enteredOffset_m = Rumoca.MathUtilities.norm(
     entered.positionWorldEnu_m[1:2] - cruisePosition_m[1:2]);
 
   // THE ASSERTIONS LIVE IN THE EQUATION SECTION. An assertion inside a

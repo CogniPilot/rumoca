@@ -16,17 +16,23 @@ This short run checks that training works.
 For MicroDuck, extend the supplied training model and set the command and
 training parameters. Both robots accept forward speed and leftward speed in
 metres per second, followed by yaw rate in radians per second.
+`NativeWalker` lives in `examples/benchmarks/microduck_training/NativeWalker.mo`,
+so compile this model from the repository root with that file loaded.
 
-```modelica
+```modelica,fragment,context-native-walker
 model TrainMicroDuck
   extends NativeWalker.Train(command={0.25,0,0}, worlds=2, updates=2);
 end TrainMicroDuck;
 ```
 
 For AgiBot, bind the imported rig to the supplied walking plant. The rig
-provides the links, inertias, coupled joints and contact shapes.
+provides the links, inertias, coupled joints and contact shapes. The repository
+does not ship it: first generate `AgibotA3UltraP1.mo` from AgiBot's model
+description and `Sonic089CollisionGeometry.mo` from its collision meshes, as the
+[AgiBot asset instructions](https://github.com/CogniPilot/rumoca/tree/main/modelica/packs/RumPakStd/Entities/AgibotA3Ultra)
+describe.
 
-```modelica
+```modelica,fragment,context-agibot-walk
 model WalkAgiBot
   extends RumPakStd.Entities.AgibotA3Ultra.VelocityTrainingPlant(
     rig=AgibotA3UltraP1.Data(selfColliders=Sonic089CollisionGeometry()),
@@ -34,11 +40,9 @@ model WalkAgiBot
 end WalkAgiBot;
 ```
 
-The AgiBot asset instructions show how to generate the two geometry classes.
 The simulator's AgiBot training profile runs this plant with the shared
 `HostedPPO` update model. Use `NativeWalker.Train` for the complete MicroDuck
 PPO run in Modelica.
-[AgiBot asset instructions](https://github.com/CogniPilot/rumoca/tree/main/modelica/packs/RumPakStd/Entities/AgibotA3Ultra)
 
 Edit `Microduck.FlatWalking.reward` or `AgibotA3Ultra.VelocityTask` to
 change what the robot learns. The articulated-body, contact and integration

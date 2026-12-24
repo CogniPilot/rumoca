@@ -68,8 +68,9 @@ This library follows the conventions used by the Modelica Standard Library
 
 ## What belongs in `modelica/`
 
-`modelica/` is a `MODELICAPATH` root that contains the single library directory `Rumoca/`; the
-rules are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`.
+`modelica/` is a `MODELICAPATH` root that holds the library directory `Rumoca/`, the content packs
+in `packs/` and a `README.md`, and nothing else; the architecture gate checks it. The rules are in
+`spec/SPEC_0055_NUMERICS_LIBRARY.md`.
 
 - Run-time numerical methods live in the numerics packages (`LinearAlgebra`,
   `MathUtilities`, `Optimization`, `Polynomials`) and nowhere else; no numerical method

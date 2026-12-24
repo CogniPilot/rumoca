@@ -18,3 +18,11 @@ AgibotDynamicsTests
 AgibotSensorTests
 SonicActuatorTests
 ImplicitJointDriveTests
+AidingHorizonTests
+Cubs2EstimatorTests
+ManualGuidanceDynamics
+MicroduckElectricalTests
+MultirotorInnerLoopTests
+OpticalFlowPlaneTests
+PositionLoopStabilityTests
+RotorVibrationHoverStudy

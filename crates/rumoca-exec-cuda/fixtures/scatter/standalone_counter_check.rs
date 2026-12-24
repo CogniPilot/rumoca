@@ -3,7 +3,6 @@
 
 //! Replay deterministic Modelica counters and their pinned CUDA schedule.
 
-#[path = "standalone_counter_check/integer_buffers.rs"]
 mod integer_buffers;
 mod standalone_cuda_check;
 

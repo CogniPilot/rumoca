@@ -1,4 +1,4 @@
-within Rumoca.Tests;
+within RumPakStd.Tests;
 
 model RotorVibrationHoverStudy
   "Inertial mechanization error of the RDD2 plant hovering under rotor vibration"
@@ -67,7 +67,7 @@ model RotorVibrationHoverStudy
       enableImuAntiAliasFilter = antiAliasFilter);
 
     final parameter Real wrenchToRotorThrust[4, 4] =
-      Control.Multirotor.Allocation.quadrotorWrenchToThrust(
+      Rumoca.Control.Multirotor.Allocation.quadrotorWrenchToThrust(
         rotorGeometry.positionBodyFlu_m,
         rotorGeometry.yawMomentPerThrust_m);
     final parameter Real hoverFundamental_Hz(unit = "Hz") =
@@ -136,7 +136,7 @@ model RotorVibrationHoverStudy
       - climbRateGain_1_s * plant.truth.velocityWorldEnu_m_s[3]));
     momentCommand_N_m = -attitudeMomentGain_N_m * plant.truth.eulerRpy_rad
       - rateMomentGain_N_m_s * plant.truth.angularVelocityBodyFlu_rad_s;
-    plant.commands.motor = Control.Multirotor.Allocation.rotorCommands(
+    plant.commands.motor = Rumoca.Control.Multirotor.Allocation.rotorCommands(
       4,
       thrustCommand_N,
       momentCommand_N_m,
@@ -147,9 +147,9 @@ model RotorVibrationHoverStudy
     der(referenceVelocity_m_s) = plant.truth.accelerationWorldEnu_m_s2
       + {0.0, 0.0, plant.gravity_m_s2};
     altitudeError_m = plant.truth.positionWorldEnu_m[3] - hoverAltitude_m;
-    sensedAngularVibration_rad_s = MathUtilities.norm(
+    sensedAngularVibration_rad_s = Rumoca.MathUtilities.norm(
       plant.rotorVibrationAngularVelocityBodyFlu_rad_s);
-    sensedSpecificForceVibration_m_s2 = MathUtilities.norm(
+    sensedSpecificForceVibration_m_s2 = Rumoca.MathUtilities.norm(
       plant.rotorVibrationSpecificForceBodyFlu_m_s2);
 
   algorithm
@@ -166,7 +166,7 @@ model RotorVibrationHoverStudy
          scratchVelocityAccelerometerJacobian,
          scratchPositionGyroscopeJacobian,
          scratchPositionAccelerometerJacobian) :=
-          Estimation.StrapdownINS.preintegrateImuStep(
+          Rumoca.Estimation.StrapdownINS.preintegrateImuStep(
             pre(zohDeltaPosition_m),
             pre(zohDeltaVelocity_m_s),
             pre(zohDeltaQuaternion),
@@ -182,7 +182,7 @@ model RotorVibrationHoverStudy
          scratchVelocityAccelerometerJacobian,
          scratchPositionGyroscopeJacobian,
          scratchPositionAccelerometerJacobian) :=
-          Estimation.StrapdownINS.preintegrateImuStep(
+          Rumoca.Estimation.StrapdownINS.preintegrateImuStep(
             pre(fohDeltaPosition_m),
             pre(fohDeltaVelocity_m_s),
             pre(fohDeltaQuaternion),
@@ -198,17 +198,17 @@ model RotorVibrationHoverStudy
         plant.imu.angularVelocityBodyFlu_rad_s;
       previousSpecificForceSample_m_s2 :=
         plant.imu.specificForceBodyFlu_m_s2;
-      zohAttitudeError_rad := MathUtilities.norm(
-        LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
-          LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
+      zohAttitudeError_rad := Rumoca.MathUtilities.norm(
+        Rumoca.LieGroups.SO3.Quat.log_map(Rumoca.LieGroups.SO3.Quat.product(
+          Rumoca.LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
           zohDeltaQuaternion)));
-      fohAttitudeError_rad := MathUtilities.norm(
-        LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
-          LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
+      fohAttitudeError_rad := Rumoca.MathUtilities.norm(
+        Rumoca.LieGroups.SO3.Quat.log_map(Rumoca.LieGroups.SO3.Quat.product(
+          Rumoca.LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
           fohDeltaQuaternion)));
-      zohVelocityError_m_s := MathUtilities.norm(
+      zohVelocityError_m_s := Rumoca.MathUtilities.norm(
         zohDeltaVelocity_m_s - referenceVelocity_m_s);
-      fohVelocityError_m_s := MathUtilities.norm(
+      fohVelocityError_m_s := Rumoca.MathUtilities.norm(
         fohDeltaVelocity_m_s - referenceVelocity_m_s);
     end when;
   end HoverCase;

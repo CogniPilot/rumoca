@@ -155,14 +155,6 @@ impl SolveTemplateRenderer {
 
     /// A CUDA lane whose initialization and refresh require no projection
     /// kernel still executes checked typed bodies through the same emitter.
-    pub fn new_owned_model_with_lane_calls(
-        model: std::sync::Arc<solve::SolveModel>,
-        dae_model: Option<&dae::Dae>,
-        target: Option<&solve::SolveTargetProfile>,
-    ) -> Result<Self, CodegenError> {
-        Self::new_owned_model_with_lane_maps(model, dae_model, target, None)
-    }
-
     pub fn new_owned_model_with_lane_maps(
         model: std::sync::Arc<solve::SolveModel>,
         dae_model: Option<&dae::Dae>,

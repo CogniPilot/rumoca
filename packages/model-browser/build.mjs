@@ -7,7 +7,14 @@ import { modelPackages, modelMetadata } from '../../modelica/packs/model-metadat
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '../..');
-const out = resolve(process.argv[2] || join(repo, 'target/model-browser'));
+// node build.mjs [out] [--catalog-only] [--main-ref <ref>]: --main-ref names
+// the commit the reference lists as `main` (default HEAD).
+const [outArg, ...flags] = process.argv.slice(2);
+const out = resolve(outArg || join(repo, 'target/model-browser'));
+const catalogOnly = flags.includes('--catalog-only');
+const mainRefAt = flags.indexOf('--main-ref');
+const mainRef = mainRefAt < 0 ? undefined : flags[mainRefAt + 1];
+if (mainRefAt >= 0 && (!mainRef || mainRef.startsWith('--'))) throw Error('--main-ref needs a Git ref');
 const standard = join(repo, 'modelica/packs/RumPakStd');
 const packRoots = readdirSync(join(repo,'modelica/packs'),{withFileTypes:true})
   .filter(entry => entry.isDirectory() && existsSync(join(repo,'modelica/packs',entry.name,'source-pack.json')))
@@ -98,6 +105,6 @@ writeFileSync(join(out,'catalog.json'),JSON.stringify(items));
 console.log('Built '+items.length+' catalog entries in '+out);
 // Packaging the static catalog does not require a native compiler. The
 // complete site also builds the API reference from the compiler's AST.
-if (process.argv[3] !== '--catalog-only') {
-  buildReference({repo, out, browserSource: here, mainRef: process.env.RUMOCA_DOCS_MAIN_REF});
+if (!catalogOnly) {
+  buildReference({repo, out, browserSource: here, mainRef});
 }

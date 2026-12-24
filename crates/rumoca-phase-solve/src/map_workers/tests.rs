@@ -326,7 +326,7 @@ fn binds_only_a_sole_call_consumer_with_the_complete_point_count() {
 }
 
 #[test]
-fn issues_standalone_stages_only_for_complete_total_maps() {
+fn issues_standalone_stages_only_for_complete_maps_with_their_completion() {
     let total = table(PointBody::Total, None);
     let (plans, _) = prepare_map_stages(&total);
     let [plan] = plans.as_slice() else {
@@ -335,11 +335,17 @@ fn issues_standalone_stages_only_for_complete_total_maps() {
     assert_eq!(plan.owner(), total.owners()[2].id());
     assert_eq!(plan.operation(), 1);
     assert_eq!(plan.points(), 8);
-    assert!(
-        prepare_map_stages(&table(PointBody::CheckedGather, None))
-            .0
-            .is_empty()
-    );
+    assert_eq!(plan.completion(), SolveMapCompletion::Infallible);
+    // A map that may fault is still a complete stage, since its in-call join
+    // replays an ordered fault. It carries that completion, so consumers that
+    // need a total map (graph edges, compositions) leave it out.
+    let gather = table(PointBody::CheckedGather, None);
+    let (plans, _) = prepare_map_stages(&gather);
+    let [plan] = plans.as_slice() else {
+        panic!("one standalone checked map must be issued");
+    };
+    assert_eq!(plan.owner(), gather.owners()[2].id());
+    assert_eq!(plan.completion(), SolveMapCompletion::OrderedFault);
     assert!(
         prepare_map_stages(&table(PointBody::Total, Some(8)))
             .0

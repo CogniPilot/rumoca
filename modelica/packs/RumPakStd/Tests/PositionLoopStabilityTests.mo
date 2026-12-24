@@ -1,4 +1,4 @@
-within Rumoca.Tests;
+within RumPakStd.Tests;
 
 model PositionLoopStabilityTests
   "Closed-loop stability of the log-linear horizontal position loop"
@@ -16,21 +16,21 @@ model PositionLoopStabilityTests
   protected
     Real quaternionWorldBody[4];
     Real error[9];
-    Control.Multirotor.LogLinear.OuterLoopResult result;
+    Rumoca.Control.Multirotor.LogLinear.OuterLoopResult result;
     Real angularVelocity[3];
   algorithm
     // Pitch about body y tilts world z toward world x, which is the axis the
     // east position loop closes through.
     quaternionWorldBody := {cos(0.5 * pitch_rad), 0.0, sin(0.5 * pitch_rad),
       0.0};
-    error := Control.Multirotor.LogLinear.stateError(
+    error := Rumoca.Control.Multirotor.LogLinear.stateError(
       {positionErrorEast_m, 0.0, 0.0},
       {velocityErrorEast_m_s, 0.0, 0.0},
       quaternionWorldBody,
       {0.0, 0.0, 0.0},
       {0.0, 0.0, 0.0},
       {1.0, 0.0, 0.0, 0.0});
-    result := Control.Multirotor.LogLinear.outerLoop(
+    result := Rumoca.Control.Multirotor.LogLinear.outerLoop(
       error,
       {0.0, 0.0, 0.0},
       quaternionWorldBody,
@@ -39,7 +39,7 @@ model PositionLoopStabilityTests
       thrustTrim,
       mass,
       gravity);
-    angularVelocity := Control.Multirotor.LogLinear.attitudeControl(
+    angularVelocity := Rumoca.Control.Multirotor.LogLinear.attitudeControl(
       attitudeGain, quaternionWorldBody, result.attitudeSetpoint)
       + result.angularVelocityCorrection;
     pitchRate_rad_s := angularVelocity[2];

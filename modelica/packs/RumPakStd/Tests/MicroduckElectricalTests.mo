@@ -1,4 +1,4 @@
-within Rumoca.Tests;
+within RumPakStd.Tests;
 model MicroduckElectricalTests "Rigid-jaw MicroDuck standing for 0.5 s with servo torque following the pack voltage"
   // Pinned from a run of this model. The proportional servo it replaced ended with the knee at 0.159 rad
   // and its torque at -0.090 N.m, both well outside these tolerances.

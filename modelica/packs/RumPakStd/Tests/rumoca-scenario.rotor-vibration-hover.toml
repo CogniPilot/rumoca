@@ -1,10 +1,10 @@
 source_roots = [
-  "../..",
+  "../../..",
 ]
 
 [model]
 file = "package.mo"
-name = "Rumoca.Tests.RotorVibrationHoverStudy"
+name = "RumPakStd.Tests.RotorVibrationHoverStudy"
 
 [rumoca]
 task = "simulate"

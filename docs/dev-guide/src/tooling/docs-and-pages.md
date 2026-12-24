@@ -28,6 +28,8 @@ and in Modelica tools.
 
 After building the native compiler, generate the same reference used by
 Pages with `node packages/model-browser/build.mjs target/model-browser`.
+The reference lists the checkout's `HEAD` as `main`; `--main-ref <ref>`
+names another commit, as Pages does with the fetched `main` on a push.
 Serve the generated directory over HTTP and open `reference.html`.
 A class can be linked directly with `reference.html?class=Rumoca.ReinforcementLearning`.
 
