@@ -630,6 +630,7 @@ impl SolveRuntime {
             clock_partition_structured_rows,
             clock_partition_work_y: RefCell::new(Vec::new()),
             clock_partition_work_p: RefCell::new(Vec::new()),
+            clock_partition_seed: discrete_rows::ClockSeedPlan::prepare(&model.problem),
             guarded_assignment_programs,
             guarded_rows_read_frozen_entry: guarded_assignments::can_read_frozen_event_entry(
                 &model.problem.discrete,

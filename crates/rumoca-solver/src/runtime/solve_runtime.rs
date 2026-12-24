@@ -401,6 +401,7 @@ struct ScalarExecutionInventory {
     /// Reused private work state for the issued SOLVE-C57 pass.
     clock_partition_work_y: RefCell<Vec<f64>>,
     clock_partition_work_p: RefCell<Vec<f64>>,
+    clock_partition_seed: Option<discrete_rows::ClockSeedPlan>,
     guarded_assignment_programs: Vec<PreparedGuardedAssignmentProgram>,
     guarded_rows_read_frozen_entry: bool,
     event_transaction_programs: Vec<PreparedEventTransactionProgram>,

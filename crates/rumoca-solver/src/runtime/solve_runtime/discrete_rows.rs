@@ -16,9 +16,11 @@ use super::support::{
     resize_runtime_values,
 };
 
+mod clock_seed;
 mod clock_sets;
 mod tick_presettle;
 
+pub(super) use clock_seed::ClockSeedPlan;
 pub(super) use clock_sets::clock_partition_clocks;
 
 #[derive(Clone)]
@@ -466,8 +468,17 @@ impl ScalarExecutionView<'_> {
         let mut work_p_cell = self.scalar.clock_partition_work_p.borrow_mut();
         let work_y = &mut *work_y_cell;
         let work_p = &mut *work_p_cell;
-        copy_runtime_values_into(work_y, eval_y, "clock partition work y")?;
-        copy_runtime_values_into(work_p, eval_p, "clock partition work p")?;
+        if let Some(seed) = &self.scalar.clock_partition_seed
+            && matches!(mode, ClockPartitionPassMode::Filtered { .. })
+            && seed.matches_extent(eval_y, eval_p)
+        {
+            seed.copy_at((eval_y, eval_p), (work_y, work_p), |clock| {
+                self.periodic_clock_active(clock, t, "clock partition")
+            })?;
+        } else {
+            copy_runtime_values_into(work_y, eval_y, "clock partition work y")?;
+            copy_runtime_values_into(work_p, eval_p, "clock partition work p")?;
+        }
         if let ClockPartitionPassMode::Filtered { snapshot, .. } = mode {
             self.seed_root_relation_overrides(snapshot, work_p);
         }
