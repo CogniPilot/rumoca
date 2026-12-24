@@ -48,52 +48,6 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       end for;
     end for;
   end sampleSections;
-  function reverseIndex "One-based index in radix-two digit-reversed order"
-    input Integer index,size;
-    output Integer reversed;
-  protected
-    Integer bits,remaining;
-  algorithm
-    bits:=index-1; remaining:=size; reversed:=0;
-    while remaining>1 loop
-      reversed:=2*reversed+mod(bits,2);
-      bits:=div(bits,2); remaining:=div(remaining,2);
-    end while;
-    reversed:=1+reversed;
-  end reverseIndex;
-
-  function transformLine "In-place radix-two butterflies in digit-reversed order"
-    input Real sourceR[n],sourceI[n],cosine[n],sine[n];
-    input Integer order[n];
-    output Real a[n],b[n];
-  protected
-    Real lowerReal,lowerImaginary,upperReal,upperImaginary;
-    Integer halfSpan,span,stride,lower,upper,phase,oppositePhase;
-  algorithm
-    a:={sourceR[order[j]] for j in 1:n};
-    b:={sourceI[order[j]] for j in 1:n};
-    halfSpan:=1;
-    while halfSpan<n loop
-      span:=2*halfSpan;
-      stride:=div(n,span);
-      for group in 0:stride-1 loop
-        for offset in 0:halfSpan-1 loop
-          lower:=1+span*group+offset;
-          upper:=lower+halfSpan;
-          phase:=1+offset*stride;
-          oppositePhase:=phase+halfSpan*stride;
-          lowerReal:=a[lower]; lowerImaginary:=b[lower];
-          upperReal:=a[upper]; upperImaginary:=b[upper];
-          a[lower]:=lowerReal+upperReal*cosine[phase]-upperImaginary*sine[phase];
-          b[lower]:=lowerImaginary+upperReal*sine[phase]+upperImaginary*cosine[phase];
-          a[upper]:=lowerReal+upperReal*cosine[oppositePhase]-upperImaginary*sine[oppositePhase];
-          b[upper]:=lowerImaginary+upperReal*sine[oppositePhase]+upperImaginary*cosine[oppositePhase];
-        end for;
-      end for;
-      halfSpan:=span;
-    end while;
-  end transformLine;
-
   function transform "Separable two-dimensional FFT. The inverse divides by n squared."
     input Real realPart[n,n],imagPart[n,n];
     input Boolean inverse;
@@ -103,16 +57,16 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     Real normalization,cosine[n],sine[n];
     Integer order[n];
   algorithm
-    order:={reverseIndex(j,n) for j in 1:n};
+    order:={Rumoca.FFT.bitReversedIndex(j,n) for j in 1:n};
     cosine:={cos(2*pi*j/n) for j in 0:n-1};
     sine:={(if inverse then 1 else -1)*sin(2*pi*j/n) for j in 0:n-1};
     normalization:=if inverse then n*n else 1;
     for row in 1:n loop
-      (lineR,lineI):=transformLine(realPart[row,:],imagPart[row,:],cosine,sine,order);
+      (lineR,lineI):=Rumoca.FFT.radixTwo(realPart[row,:],imagPart[row,:],cosine,sine,order);
       rowsR[row,:]:=lineR; rowsI[row,:]:=lineI;
     end for;
     for column in 1:n loop
-      (lineR,lineI):=transformLine(rowsR[:,column],rowsI[:,column],cosine,sine,order);
+      (lineR,lineI):=Rumoca.FFT.radixTwo(rowsR[:,column],rowsI[:,column],cosine,sine,order);
       re[:,column]:=lineR/normalization; im[:,column]:=lineI/normalization;
     end for;
   end transform;
@@ -120,7 +74,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     input Real realPart[n,n],imagPart[n,n];
     output Real z[n,n];
   protected
-    constant Integer order[n]={reverseIndex(i,n) for i in 1:n};
+    constant Integer order[n]={Rumoca.FFT.bitReversedIndex(i,n) for i in 1:n};
     constant Integer opposite[n]={1+mod(1-i,n) for i in 1:n};
     constant Real cosine[n]={cos(2*pi*i/n) for i in 0:n-1};
     constant Real sine[n]={sin(2*pi*i/n) for i in 0:n-1};
@@ -133,7 +87,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     // east transform, conjugate north rows can be reconstructed exactly.
     for row in 1:div(n,2)+1 loop
       partner:=opposite[row];
-      (lineR,lineI):=transformLine(
+      (lineR,lineI):=Rumoca.FFT.radixTwo(
         {.5*(realPart[row,i]+realPart[partner,opposite[i]]) for i in 1:n},
         {.5*(imagPart[row,i]-imagPart[partner,opposite[i]]) for i in 1:n},
         cosine,sine,order);
@@ -141,7 +95,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     end for;
     // The inverse transform of A+iB returns two real water columns together.
     for col in 1:2:n loop
-      (lineR,lineI):=transformLine(
+      (lineR,lineI):=Rumoca.FFT.radixTwo(
         {rowsR[folded[i],col]-signIm[i]*rowsI[folded[i],col+1] for i in 1:n},
         {signIm[i]*rowsI[folded[i],col]+rowsR[folded[i],col+1] for i in 1:n},cosine,sine,order);
       z[:,col]:=lineR/(n*n);z[:,col+1]:=lineI/(n*n);

@@ -5,6 +5,8 @@ realInverse
 amplitudesAndPhases
 transform
 powerOfTwo
+radixTwo
+bitReversedIndex
 mixedRadix
 twiddles
 factors

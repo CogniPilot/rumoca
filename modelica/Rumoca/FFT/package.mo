@@ -18,6 +18,9 @@ the outputs of <code>Modelica.Math.FastFourierTransform.rawRealFFT</code>.</li>
 <a href=\"modelica://Rumoca.FFT.twiddles\">twiddles</a> and
 <a href=\"modelica://Rumoca.FFT.factors\">factors</a>: the parts, for callers
 that reuse one table of roots.</li>
+<li><a href=\"modelica://Rumoca.FFT.radixTwo\">radixTwo</a> and
+<a href=\"modelica://Rumoca.FFT.bitReversedIndex\">bitReversedIndex</a>:
+radix-2 transforms with reusable roots and an explicit butterfly order.</li>
 </ul>
 <h4>Conventions</h4>
 <p>X[k] = sum<sub>j</sub> x[j] exp(-2&pi;i jk/n), unnormalized, with
