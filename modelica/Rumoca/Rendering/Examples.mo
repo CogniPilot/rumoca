@@ -200,6 +200,19 @@ package Examples "Native Modelica rendering of ECS entity data"
     annotation(experiment(StopTime=1,Interval=0.025));
   end PartialOcclusion;
 
+  model CrossingDepth "Two covering surfaces exchange depth order along a moving diagonal"
+    parameter Real offset = 0 "Proximity difference at the middle of the run";
+    LayeredTrianglePixel view(frontProximity={offset+time-0.5,1,1});
+  equation
+    view.front = {{-2,-2},{2,-2},{0,4}};
+    view.rear = {{0,4},{2,-2},{-2,-2}};
+    view.frontColor = {1,0,0};
+    view.rearColor = {0,1,0};
+    view.background = {0,0,1};
+    view.pixel = {0,0};
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end CrossingDepth;
+
   model Pixel "Sphere and plane proof for one GPU invocation"
     input Real width(min=1)=64;
     input Real height(min=1)=48;

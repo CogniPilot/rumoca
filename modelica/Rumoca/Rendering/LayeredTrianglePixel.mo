@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Rendering;
-model LayeredTrianglePixel "Box-filtered orthographic pixel with two opaque, depth-ordered triangles"
-  input Real front[3,2] "Nearer triangle in image-plane coordinates, either winding";
-  input Real rear[3,2] "Farther triangle in image-plane coordinates, either winding";
+model LayeredTrianglePixel "Box-filtered pixel with two projected opaque triangles"
+  input Real front[3,2] "First triangle in image-plane coordinates, either winding";
+  input Real rear[3,2] "Second triangle in image-plane coordinates, either winding";
   input Real frontColor[3], rearColor[3], background[3] "Constant linear RGB for each layer";
   input Real pixel[2] "Pixel centre in image-plane coordinates";
   input Real width(min=1e-9)=1, height(min=1e-9)=1 "Pixel footprint dimensions";
-  output Real frontCoverage "Visible fraction of the pixel covered by the nearer triangle";
-  output Real rearCoverage "Visible fraction of the pixel covered by the farther triangle";
+  input Real frontProximity[3]={1,0,0} "First triangle's proximity at the pixel centre and its u and v slopes";
+  input Real rearProximity[3]={0,0,0} "Second triangle's proximity at the pixel centre and its u and v slopes";
+  output Real frontCoverage "Visible fraction of the pixel covered by the first triangle";
+  output Real rearCoverage "Visible fraction of the pixel covered by the second triangle";
   output Real rgb[3] "Box-filtered linear RGB";
 protected
   function cross2 "Signed area of the parallelogram spanned by two image-plane vectors"
@@ -70,8 +72,34 @@ protected
     area := max(0,area);
   end clippedArea;
 
+  function frontOverlapArea "Clip the overlap where the first triangle is nearer"
+    input Real edges[:,4] "Counterclockwise edges of the overlap boundaries";
+    input Real difference[3] "First minus second proximity in pixel-local coordinates";
+    input Real width, height;
+    input Real overlap;
+    output Real area;
+  protected
+    Real span, scale;
+    Real normal[2], centre[2], tangent[2];
+  algorithm
+    span := (abs(difference[2])*width+abs(difference[3])*height)/2;
+    if difference[1] >= span then
+      area := overlap;
+    elseif difference[1] <= -span then
+      area := 0;
+    else
+      // Inside this branch the depth boundary intersects the pixel and has a nonzero normal.
+      scale := max(abs(difference[2]),abs(difference[3]));
+      normal := difference[2:3]/scale;
+      centre := -(difference[1]/scale)/(normal*normal)*normal;
+      tangent := (width+height)*{normal[2],-normal[1]};
+      area := clippedArea(cat(1,edges,[centre[1]-tangent[1],centre[2]-tangent[2],
+        2*tangent[1],2*tangent[2]]));
+    end if;
+  end frontOverlapArea;
+
   Real frontLocal[3,2], rearLocal[3,2], footprint[4,4], frontEdges[3,4], rearEdges[3,4];
-  Real frontWinding, rearWinding, overlap;
+  Real frontWinding, rearWinding, frontArea, rearArea, overlap, frontOverlap;
 equation
   for i in 1:3 loop
     frontLocal[i,:] = front[i,:]-pixel;
@@ -85,19 +113,25 @@ equation
   rearWinding = cross2(rearLocal[2,:]-rearLocal[1,:],rearLocal[3,:]-rearLocal[1,:]);
   frontEdges = triangleBoundary(frontLocal,frontWinding);
   rearEdges = triangleBoundary(rearLocal,rearWinding);
-  frontCoverage = noEvent(if abs(frontWinding) > 0 then
-    clippedArea(cat(1,footprint,frontEdges))/(width*height) else 0);
+  frontArea = noEvent(if abs(frontWinding) > 0 then
+    clippedArea(cat(1,footprint,frontEdges)) else 0);
+  rearArea = noEvent(if abs(rearWinding) > 0 then
+    clippedArea(cat(1,footprint,rearEdges)) else 0);
   overlap = noEvent(if abs(frontWinding) > 0 and abs(rearWinding) > 0 then
-    clippedArea(cat(1,footprint,frontEdges,rearEdges))/(width*height) else 0);
-  rearCoverage = noEvent(if abs(rearWinding) > 0 then
-    clippedArea(cat(1,footprint,rearEdges))/(width*height)-overlap else 0);
+    clippedArea(cat(1,footprint,frontEdges,rearEdges)) else 0);
+  frontOverlap = noEvent(if overlap > 0 then frontOverlapArea(cat(1,footprint,frontEdges,rearEdges),
+    frontProximity-rearProximity,width,height,overlap) else 0);
+  frontCoverage = (frontArea-overlap+frontOverlap)/(width*height);
+  rearCoverage = (rearArea-frontOverlap)/(width*height);
   rgb = background+frontCoverage*(frontColor-background)+rearCoverage*(rearColor-background);
   annotation(Documentation(info="<html>
 <p>Integrates two projected opaque triangles over a rectangular pixel.
-The front triangle lies in front over the entire region of overlap.
-Clip each triangle to the pixel, then subtract the portion of the rear
-triangle inside the front triangle. This gives the visible coverage of
-each layer even if their edges cross inside the pixel.</p>
+The proximity fields are linear in image-plane coordinates relative to the
+pixel centre. Higher proximity is nearer, with ties assigned to the first
+triangle. Supply negative depth for orthographic projection or reciprocal
+positive camera depth for perspective projection after near-plane clipping.
+The overlap is split along the line of equal proximity and each layer keeps
+its nearest portion. The defaults put the first triangle entirely in front.</p>
 <p>Within a fixed clipping topology the area depends smoothly on the
 vertices. At coincident edges and changes of clipping topology, the
 one-sided derivatives can differ. Vertices and dimensions are expressed
