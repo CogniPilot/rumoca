@@ -373,28 +373,61 @@ fn user_guide_microduck_training_compiles_with_the_native_walker() {
     clear_source_root_cache().unwrap();
 }
 
+// Stand-ins for the two classes the AgiBot page has the reader generate from
+// AgiBot's files: the library's own record types, with none of the vendor data.
+const AGIBOT_GENERATED_STAND_INS: &str = "package AgibotA3UltraP1\n  record Data = RumPakStd.Entities.AgibotA3Ultra.Geometry;\nend AgibotA3UltraP1;\nrecord Sonic089CollisionGeometry = Rumoca.MultiBodyLie.Geometry.ConvexColliders;\n";
+
+fn agibot_walk_error(source: &str) -> String {
+    compile(
+        &format!("{AGIBOT_GENERATED_STAND_INS}{source}"),
+        "WalkAgiBot",
+    )
+    .expect_err("the stand-ins carry no vendor data")
+    .to_string()
+}
+
 #[test]
 fn user_guide_agibot_walk_needs_only_the_two_generated_classes() {
     let _guard = session_test_guard();
     clear_source_root_cache().unwrap();
     load_repository_modelica(&[MSL, "modelica/Rumoca", "modelica/packs"]);
     // The page has the reader generate the rig and the collision geometry
-    // from AgiBot's files. Everything else, including the plant and its `rig`
-    // and `command` modifiers, resolves from the library.
-    let error = compile(&fragment("agibot-walk").source, "WalkAgiBot")
-        .expect_err("the vendor rig is not in the repository")
-        .to_string();
-    let failures: Vec<_> = error
-        .lines()
-        .filter(|line| line.starts_with("- "))
-        .collect();
-    assert_eq!(
-        failures,
-        [
-            "- <resolve> [Resolve]: unresolved function call: 'AgibotA3UltraP1.Data'",
-            "- <resolve> [Resolve]: unresolved function call: 'Sonic089CollisionGeometry'",
-        ],
+    // from AgiBot's files. With stand-ins for those two, the rest resolves
+    // from the library and every modifier is instantiated, the plant's `rig`
+    // and `command` and the rig's `selfColliders`: compiling stops only at
+    // type checking, where the stand-ins have no vendor sizes.
+    let source = fragment("agibot-walk").source;
+    let error = agibot_walk_error(&source);
+    assert!(
+        error.starts_with(
+            "Compilation error: WalkAgiBot failed in Typecheck: invalid array dimensions for 'rig."
+        ),
         "{error}"
     );
+    // A misspelled modifier is refused before that.
+    for (modifier, misspelled, refusal) in [
+        (
+            "rig=",
+            "rgi=",
+            "invalid modification path `rgi (not an element of the extended class)`",
+        ),
+        (
+            "command=",
+            "comand=",
+            "invalid modification path `comand (not an element of the extended class)`",
+        ),
+        (
+            "selfColliders=",
+            "selfColider=",
+            "record constructor `AgibotA3UltraP1.Data`: it has no input `selfColider`",
+        ),
+    ] {
+        assert_eq!(source.matches(modifier).count(), 1, "{modifier}");
+        let error = agibot_walk_error(&source.replacen(modifier, misspelled, 1));
+        assert_eq!(
+            error,
+            format!("Compilation error: WalkAgiBot failed in Instantiate: {refusal}")
+        );
+    }
     clear_source_root_cache().unwrap();
 }

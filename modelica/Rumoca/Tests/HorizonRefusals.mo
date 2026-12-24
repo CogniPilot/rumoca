@@ -102,7 +102,7 @@ package HorizonRefusals
   end Driver;
 
   annotation(Documentation(info="<html>
-    <p>NEGATIVE tests. <code>Tests/run-horizon.mos</code> builds and runs each
+    <p>NEGATIVE tests. <code>RumPakStd/Tests/run-horizon.mos</code> builds and runs each
     of these and requires it to FAIL: the rate lattice, the horizon length and
     the supervision budget are preconditions of the block. The first three used
     to be rounded silently and the fourth was not checked at all, and a

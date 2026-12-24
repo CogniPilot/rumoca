@@ -355,7 +355,7 @@ equation
     Tolerance=1.0e-8, Interval=0.001),
     Documentation(info="<html>
     <p>Simulated as a top-level model through
-    <code>Tests/run-horizon.mos</code>.</p>
+    <code>RumPakStd/Tests/run-horizon.mos</code>.</p>
     <p>The filter itself is a stand-in here, not an ESKF or a UKF. That is a
     limitation of the tool, not of the design: OpenModelica cannot build a
     simulation containing a bare

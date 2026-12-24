@@ -104,7 +104,7 @@ package AidingHorizonRefusals
 
   annotation(Documentation(info="<html>
     <p>One NEGATIVE model per precondition, run by
-    <code>Tests/run-horizon.mos</code>, where the requirement on each is that
+    <code>RumPakStd/Tests/run-horizon.mos</code>, where the requirement on each is that
     it does NOT run. A precondition written only in a comment is not one.</p>
     <p>There are two. One was five, and the missing three are worth naming. An
     earlier version of the block also asserted that each queue could hold one
