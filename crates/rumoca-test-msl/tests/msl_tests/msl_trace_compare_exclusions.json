@@ -293,6 +293,20 @@
       "retired_by": "event_instant_alignment"
     },
     {
+      "model_name": "Modelica.Fluid.Examples.HeatingSystem",
+      "kind": "reference_failure",
+      "reason": "OMC a96aa1a-cmake cannot initialize this model: its nonlinear initialization system 497 reaches a non-finite m_flow, global homotopy fails, and the simulation stops on an assertion at initialization, so OMC writes no result file and there is no reference to compare. Rumoca initializes and simulates the model to the experiment's StopTime of 6000 s. This is a reference-generation failure, not strict-high credit; retire the row once an OMC reference initializes.",
+      "evidence": {
+        "facts": [
+          "OMC log: LOG_NLS error residualFunc497: Iteration variable `m_flow` is inf or nan; Solving non-linear system 497 failed at time=0",
+          "OMC log: Failed to solve the initialization problem with global homotopy with equidistant step size; simulation terminated by an assertion at initialization",
+          "OMC simulate(Modelica.Fluid.Examples.HeatingSystem, outputFormat=\"csv\") returns resultFile = \"\"",
+          "Rumoca simulates to t = 6000 s (experiment StopTime): 503 time points, 584 variables"
+        ],
+        "artifact": "msl:Modelica.Fluid.Examples.HeatingSystem"
+      }
+    },
+    {
       "model_name": "Modelica.Fluid.Examples.PumpingSystem",
       "kind": "reference_failure",
       "reason": "Only pumps.mb_flow and pipe.flowModel.rhos_act[1] are non-high (215 of 217 channels high, all 217 high at initial conditions). No trustworthy reference exists for either. pumps.mb_flow is the pump's stored-mass rate, about zero for nearly incompressible water apart from brief spikes; with the same OMC model at 1e-10 as the converged reference, the default OMC trace differs by a mean 2.7e-5 kg/s (max 9.8e-3) on a 1.1e-6 p95-p05 range, while the unchanged Rumoca trace differs by a mean 3.0e-8 and Rumoca at 1e-10 by 3.2e-9. pipe.flowModel.rhos_act[1] is noEvent(if m_flows[1] > 0 then rhos[1] else rhos[2]) (Modelica.Fluid.Pipes, Pipes.mo:1026): while the pump is off the pipe flow is zero, and the selection flips between the two end densities (998.435 and 998.212 kg/m3) on the sign of numerical noise in both tools; OMC at its default tolerance and OMC at 1e-10 differ by a mean 9.0e-3 (max 0.22), so no tolerance resolves this observable. This is not strict-high credit.",

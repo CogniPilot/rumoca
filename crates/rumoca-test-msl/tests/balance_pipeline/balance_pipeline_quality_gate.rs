@@ -360,7 +360,16 @@ pub(super) struct MslParityGateInput {
     runtime_model_ratios: IndexMap<String, MslRuntimeModelRatio>,
     trace_accuracy_stats: Option<MslTraceAccuracyStatsBaseline>,
     omc_assertion_failure_models: usize,
-    omc_assertion_failure_examples: Vec<String>,
+    /// `None` when the payload carries no `omc_assertion_failures` block with
+    /// both its `model_count` and its `models` list, which the gate refuses.
+    omc_assertion_failures: Option<Vec<OmcAssertionFailure>>,
+}
+
+/// One model whose OMC reference run stopped on a Modelica assertion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OmcAssertionFailure {
+    model_name: String,
+    assertions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -727,53 +736,111 @@ pub(super) fn load_msl_parity_gate_input(path: &Path) -> io::Result<MslParityGat
         runtime_model_ratios: parse_runtime_model_ratios(&payload),
         trace_accuracy_stats: parse_trace_accuracy_stats(&payload),
         omc_assertion_failure_models: parse_omc_assertion_failure_models(&payload),
-        omc_assertion_failure_examples: parse_omc_assertion_failure_examples(&payload),
+        omc_assertion_failures: parse_omc_assertion_failures(&payload),
     })
 }
 
+/// The count the run recorded. A merged run sums its shards' counts here;
+/// `pipeline_progress` keeps the first shard's and is not read.
 fn parse_omc_assertion_failure_models(payload: &serde_json::Value) -> usize {
     payload
-        .pointer("/pipeline_progress/omc_assertion_failure_models")
+        .pointer("/omc_assertion_failures/model_count")
         .and_then(serde_json::Value::as_u64)
-        .or_else(|| {
-            payload
-                .pointer("/omc_assertion_failures/model_count")
-                .and_then(serde_json::Value::as_u64)
-        })
         .unwrap_or(0) as usize
 }
 
-fn parse_omc_assertion_failure_examples(payload: &serde_json::Value) -> Vec<String> {
-    let Some(examples) = payload
-        .pointer("/omc_assertion_failures/examples")
-        .and_then(serde_json::Value::as_array)
-    else {
-        return Vec::new();
-    };
-    examples
+fn parse_omc_assertion_failures(payload: &serde_json::Value) -> Option<Vec<OmcAssertionFailure>> {
+    payload
+        .pointer("/omc_assertion_failures/model_count")?
+        .as_u64()?;
+    payload
+        .pointer("/omc_assertion_failures/models")?
+        .as_array()?
         .iter()
-        .filter_map(|entry| {
-            let model = entry.get("model_name")?.as_str()?;
-            let assertions = entry
-                .get("assertions")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .take(3)
-                        .collect::<Vec<_>>()
-                        .join(" | ")
-                })
-                .unwrap_or_default();
+        .map(|entry| {
+            Some(OmcAssertionFailure {
+                model_name: entry.get("model_name")?.as_str()?.to_string(),
+                assertions: entry
+                    .get("assertions")?
+                    .as_array()?
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_string))
+                    .collect::<Option<_>>()?,
+            })
+        })
+        .collect()
+}
+
+/// The tracked typed trace exceptions, read from the workspace.
+pub(super) fn tracked_trace_exceptions()
+-> io::Result<BTreeMap<String, rumoca_test_msl::msl_tools::common::TraceException>> {
+    use rumoca_test_msl::msl_tools::common::{
+        TRACE_EXCLUSIONS_FILE_REL, load_trace_exclusions_file,
+    };
+    load_trace_exclusions_file(&rumoca_test_msl::repo_root().join(TRACE_EXCLUSIONS_FILE_REL))
+        .map_err(|error| io::Error::other(format!("{error:#}")))
+}
+
+/// Why the run's OMC assertion failures refuse the gate, if they do.
+///
+/// A model whose reference run stopped on a Modelica assertion is accepted
+/// only when the tracked exception list records that failure as a
+/// `reference_failure` row with its evidence. Any other model refuses, and so
+/// does a run that lists fewer assertion models than it counts, since an
+/// unlisted model cannot be shown to be tracked. A payload without the
+/// `omc_assertion_failures` block, its count or its model list refuses.
+pub(super) fn omc_assertion_failure_refusal(
+    parity: &MslParityGateInput,
+    tracked: &BTreeMap<String, rumoca_test_msl::msl_tools::common::TraceException>,
+) -> Option<String> {
+    let Some(failures) = parity.omc_assertion_failures.as_ref() else {
+        return Some(
+            "it has no `omc_assertion_failures` block with a `model_count` and a `models` list \
+             of names and assertions"
+                .to_string(),
+        );
+    };
+    let listed = failures.len();
+    if listed != parity.omc_assertion_failure_models {
+        return Some(format!(
+            "it counts {} Modelica assertion failure model(s) but lists {listed}",
+            parity.omc_assertion_failure_models
+        ));
+    }
+    let untracked = failures
+        .iter()
+        .filter(|failure| {
+            tracked.get(&failure.model_name).is_none_or(|exception| {
+                exception.kind != rumoca_msl_quality::TraceExceptionKind::ReferenceFailure
+            })
+        })
+        .collect::<Vec<_>>();
+    if untracked.is_empty() {
+        return None;
+    }
+    let examples = untracked
+        .iter()
+        .take(10)
+        .map(|failure| {
+            let assertions = failure
+                .assertions
+                .iter()
+                .take(3)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" | ");
             if assertions.is_empty() {
-                Some(model.to_string())
+                failure.model_name.clone()
             } else {
-                Some(format!("{model}: {assertions}"))
+                format!("{}: {assertions}", failure.model_name)
             }
         })
-        .take(10)
-        .collect()
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(format!(
+        "it contains {} Modelica assertion failure model(s) without a tracked `reference_failure` row: {examples}",
+        untracked.len()
+    ))
 }
 
 pub(super) fn load_current_msl_parity_gate_input_required(
@@ -794,17 +861,10 @@ pub(super) fn load_current_msl_parity_gate_input_required(
             path.display()
         )));
     }
-    if parity.omc_assertion_failure_models > 0 {
-        let examples = if parity.omc_assertion_failure_examples.is_empty() {
-            "no assertion examples recorded".to_string()
-        } else {
-            parity.omc_assertion_failure_examples.join("; ")
-        };
+    if let Some(refusal) = omc_assertion_failure_refusal(&parity, &tracked_trace_exceptions()?) {
         return Err(io::Error::other(format!(
-            "OMC parity file '{}' contains {} Modelica assertion failure model(s): {}",
-            path.display(),
-            parity.omc_assertion_failure_models,
-            examples
+            "OMC parity file '{}': {refusal}",
+            path.display()
         )));
     }
     let runtime_stats = parity.runtime_ratio_stats.as_ref().ok_or_else(|| {

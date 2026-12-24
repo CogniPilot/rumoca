@@ -292,7 +292,7 @@ fn current_quality_snapshot_records_parity_omc_version() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let snapshot = current_msl_quality_snapshot_json(
@@ -323,7 +323,7 @@ fn current_quality_snapshot_separates_reviewed_exceptions_from_unclassified_debt
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let snapshot = current_msl_quality_snapshot_json(
@@ -373,7 +373,7 @@ fn current_quality_snapshot_records_runtime_ratio_stats() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let snapshot = current_msl_quality_snapshot_json(
@@ -415,7 +415,7 @@ fn quality_context_reports_omc_version_mismatch_for_pinned_baseline() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let reason = msl_quality_context_mismatch_reason(gate_input, &baseline, Some(&parity))
@@ -440,7 +440,7 @@ fn quality_context_accepts_omc_package_rebuild_suffix_drift() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     assert_eq!(
@@ -1161,7 +1161,7 @@ fn runtime_ratio_regression_reason_triggers_on_large_drop() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1192,7 +1192,7 @@ fn msl_quality_regression_reasons_include_runtime_ratio_drop() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace_accuracy_baseline()),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let reasons =
@@ -1219,7 +1219,7 @@ fn runtime_ratio_gate_allows_observed_ci_runner_delta() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1270,7 +1270,7 @@ fn runtime_ratio_gate_uses_stable_baseline_cohort_when_successes_expand() {
         ]),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1303,7 +1303,7 @@ fn runtime_ratio_gate_requires_baseline_cohort_coverage() {
         )]),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1330,7 +1330,7 @@ fn trace_bucket_and_channel_regression_reasons_trigger_when_thresholds_are_excee
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace_accuracy_regressed()),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1363,7 +1363,7 @@ fn trace_channel_share_tolerances_allow_small_runner_drift() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace_accuracy_small_channel_drift()),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1396,7 +1396,7 @@ fn trace_near_to_high_promotion_does_not_trigger_regression() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace_accuracy_near_promoted_to_high()),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1423,7 +1423,7 @@ fn trace_deviation_to_near_migration_does_not_trigger_regression() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace_accuracy_deviation_migrated_to_near()),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1448,7 +1448,7 @@ fn trace_classified_count_regression_reason_triggers_on_real_drop() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace_accuracy_acceptable_band_regressed()),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1491,7 +1491,7 @@ fn reviewed_pointwise_exclusions_preserve_trace_accounting_ratchets() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(reviewed),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1537,7 +1537,7 @@ fn trace_fixed_denominator_gate_accepts_current_ci_delta() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(current_trace),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
 
     let mut reasons = Vec::new();
@@ -1612,7 +1612,7 @@ fn soundness_parity(trace: MslTraceAccuracyStatsBaseline) -> MslParityGateInput 
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     }
 }
 

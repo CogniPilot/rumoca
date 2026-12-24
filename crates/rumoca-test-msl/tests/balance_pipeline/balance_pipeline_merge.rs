@@ -1094,23 +1094,36 @@ fn merge_timing_payload(omc_payloads: &[Value]) -> Value {
     timing
 }
 
-fn merge_omc_assertion_failures(omc_payloads: &[Value]) -> Value {
-    let model_count = omc_payloads
-        .iter()
-        .filter_map(|payload| json_usize(payload, &["omc_assertion_failures", "model_count"]))
-        .sum::<usize>();
-    let examples = omc_payloads
-        .iter()
-        .filter_map(|payload| {
-            value_at(payload, &["omc_assertion_failures", "examples"])?.as_array()
-        })
-        .flatten()
-        .cloned()
-        .collect::<Vec<_>>();
-    json!({
+/// The shards' assertion failures as one run's: counts summed and every
+/// shard's model list kept, which the gate reads to tell tracked reference
+/// failures from untracked ones. A shard without its count or its list is
+/// refused rather than read as having none.
+fn merge_omc_assertion_failures(omc_payloads: &[Value]) -> Result<Value, String> {
+    let mut model_count = 0;
+    let mut assertion_count = 0;
+    let mut models = Vec::new();
+    for (shard, payload) in omc_payloads.iter().enumerate() {
+        let missing = |key: &str| {
+            format!("merge-shards: OMC shard {shard} has no `omc_assertion_failures.{key}`")
+        };
+        model_count += json_usize(payload, &["omc_assertion_failures", "model_count"])
+            .ok_or_else(|| missing("model_count"))?;
+        assertion_count += json_usize(payload, &["omc_assertion_failures", "assertion_count"])
+            .ok_or_else(|| missing("assertion_count"))?;
+        models.extend(
+            value_at(payload, &["omc_assertion_failures", "models"])
+                .and_then(Value::as_array)
+                .ok_or_else(|| missing("models"))?
+                .iter()
+                .cloned(),
+        );
+    }
+    Ok(json!({
         "model_count": model_count,
-        "examples": examples,
-    })
+        "assertion_count": assertion_count,
+        "examples": models.iter().take(10).collect::<Vec<_>>(),
+        "models": models,
+    }))
 }
 
 fn merge_omc_reference_payloads(
@@ -1159,7 +1172,7 @@ fn merge_omc_reference_payloads(
     root.insert("trace_comparison".to_string(), trace_summary.clone());
     root.insert(
         "omc_assertion_failures".to_string(),
-        merge_omc_assertion_failures(omc_payloads),
+        merge_omc_assertion_failures(omc_payloads)?,
     );
     root.insert("models".to_string(), Value::Object(omc_models));
     Ok(payload)
@@ -1321,6 +1334,49 @@ fn merge_shard_parity_artifacts(dir: &Path, results_dir: &Path) -> Result<(), St
         results_dir.display()
     );
     Ok(())
+}
+
+/// A merged run keeps every shard's assertion models, so the gate can judge a
+/// model from any shard, and sums the counts.
+#[test]
+fn merged_assertion_failures_keep_every_shards_models() {
+    let shard = |models: &[&str]| {
+        json!({ "omc_assertion_failures": {
+            "model_count": models.len(),
+            "assertion_count": models.len() * 2,
+            "examples": [],
+            "models": models.iter().map(|m| json!({ "model_name": m, "assertions": ["a", "b"] })).collect::<Vec<_>>(),
+        }})
+    };
+    let merged = merge_omc_assertion_failures(&[shard(&[]), shard(&["B", "C"]), shard(&["D"])])
+        .expect("every shard carries its block");
+    assert_eq!(merged["model_count"], 3);
+    assert_eq!(merged["assertion_count"], 6);
+    let names = merged["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["model_name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["B", "C", "D"]);
+    assert_eq!(merged["examples"].as_array().unwrap().len(), 3);
+
+    for key in ["model_count", "assertion_count", "models"] {
+        let mut incomplete = shard(&["E"]);
+        incomplete["omc_assertion_failures"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        let error = merge_omc_assertion_failures(&[shard(&["B"]), incomplete])
+            .expect_err("a shard without its count or list must refuse");
+        assert!(
+            error.contains(&format!("shard 1 has no `omc_assertion_failures.{key}`")),
+            "{error}"
+        );
+    }
+    let error = merge_omc_assertion_failures(&[shard(&["B"]), json!({})])
+        .expect_err("a shard without the block must refuse");
+    assert!(error.contains("shard 1"), "{error}");
 }
 
 /// Fan-in entry: load the shard partials, merge them, and run the real quality
@@ -1649,7 +1705,9 @@ fn shard_omc_reference_fixture(model: &str) -> Value {
         "models": { model: shard_omc_model_fixture() },
         "omc_assertion_failures": {
             "model_count": 0,
-            "examples": []
+            "assertion_count": 0,
+            "examples": [],
+            "models": []
         }
     })
 }

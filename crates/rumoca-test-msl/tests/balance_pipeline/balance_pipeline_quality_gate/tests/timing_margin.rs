@@ -62,7 +62,7 @@ fn timing_margin_models_leave_the_trace_floors() {
             runtime_model_ratios: IndexMap::new(),
             trace_accuracy_stats: Some(trace),
             omc_assertion_failure_models: 0,
-            omc_assertion_failure_examples: Vec::new(),
+            omc_assertion_failures: Some(Vec::new()),
         }
     };
     // allowed_drop is 1 over 10 models, so 6 is beyond the margin-held floor 7.

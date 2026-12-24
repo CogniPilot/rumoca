@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 mod init_xml;
 
@@ -57,7 +58,8 @@ fn valid_simulation_parity_payload() -> Value {
                 "total_omc_only_states": 0,
                 "max_model_state_set_difference": 0
             }
-        }
+        },
+        "omc_assertion_failures": { "model_count": 0, "models": [] }
     })
 }
 
@@ -90,16 +92,145 @@ fn simulation_parity_cache_requires_runtime_and_trace_metrics() {
     assert_cache_metric_check(&path, missing, false);
     assert_cache_metric_check(&path, valid_simulation_parity_payload(), true);
 
-    let mut assertion_failure = valid_simulation_parity_payload();
-    assertion_failure["pipeline_progress"] = json!({ "omc_assertion_failure_models": 1 });
-    assertion_failure["omc_assertion_failures"] = json!({
-        "model_count": 1,
-        "examples": [{
-            "model_name": "ModelicaTest.AssertDemo",
-            "assertions": ["assert | error | x > 0"]
-        }]
-    });
-    assert_cache_metric_check(&path, assertion_failure, false);
+    let assertion_failure = |model: &str| {
+        let mut payload = valid_simulation_parity_payload();
+        payload["omc_assertion_failures"] = json!({
+            "model_count": 1,
+            "models": [{ "model_name": model, "assertions": ["assert | error | x > 0"] }]
+        });
+        payload
+    };
+    assert_cache_metric_check(&path, assertion_failure("ModelicaTest.AssertDemo"), false);
+    // A payload without the block, or without its count or list, is not read as none.
+    let mut without = valid_simulation_parity_payload();
+    without
+        .as_object_mut()
+        .unwrap()
+        .remove("omc_assertion_failures");
+    assert_cache_metric_check(&path, without.clone(), false);
+    without["pipeline_progress"] = json!({ "omc_assertion_failure_models": 0 });
+    assert_cache_metric_check(&path, without, false);
+    for key in ["model_count", "models"] {
+        let mut incomplete = valid_simulation_parity_payload();
+        incomplete["omc_assertion_failures"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert_cache_metric_check(&path, incomplete, false);
+    }
+    // A merged run keeps the first shard's `pipeline_progress`; its count is not read.
+    let mut first_shard_says_none = assertion_failure("ModelicaTest.AssertDemo");
+    first_shard_says_none["pipeline_progress"] = json!({ "omc_assertion_failure_models": 0 });
+    assert_cache_metric_check(&path, first_shard_says_none, false);
+    // The tracked list records this one's failure as a reference failure.
+    assert_cache_metric_check(&path, assertion_failure(HEATING_SYSTEM), true);
+}
+
+const HEATING_SYSTEM: &str = "Modelica.Fluid.Examples.HeatingSystem";
+
+fn assertion_parity(count: usize, models: &[&str]) -> MslParityGateInput {
+    MslParityGateInput {
+        total_models: None,
+        omc_version: None,
+        runtime_context: None,
+        runtime_ratio_stats: None,
+        runtime_model_ratios: IndexMap::new(),
+        trace_accuracy_stats: None,
+        omc_assertion_failure_models: count,
+        omc_assertion_failures: Some(
+            models
+                .iter()
+                .map(|model| OmcAssertionFailure {
+                    model_name: (*model).to_string(),
+                    assertions: vec![
+                        "LOG_ASSERT | info | terminated at initialization".to_string(),
+                    ],
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn tracked_as(
+    model: &str,
+    kind: rumoca_msl_quality::TraceExceptionKind,
+) -> BTreeMap<String, rumoca_test_msl::msl_tools::common::TraceException> {
+    use rumoca_test_msl::msl_tools::common::{TraceException, TraceExceptionEvidence};
+    BTreeMap::from([(
+        model.to_string(),
+        TraceException {
+            kind,
+            reason: "r".to_string(),
+            evidence: TraceExceptionEvidence {
+                facts: vec!["f".to_string()],
+                commit: None,
+                artifact: None,
+            },
+            retired_by: None,
+        },
+    )])
+}
+
+/// An OMC assertion failure passes the gate only as a tracked reference
+/// failure; an untracked model, one tracked under another kind, and a run that
+/// lists fewer models than it counts each refuse.
+#[test]
+fn only_a_tracked_reference_failure_excuses_an_omc_assertion() {
+    use rumoca_msl_quality::TraceExceptionKind::{ModelIssue, ReferenceFailure};
+    let tracked = tracked_as("A", ReferenceFailure);
+    assert_eq!(
+        omc_assertion_failure_refusal(&assertion_parity(0, &[]), &tracked),
+        None
+    );
+    assert_eq!(
+        omc_assertion_failure_refusal(&assertion_parity(1, &["A"]), &tracked),
+        None
+    );
+
+    let refusal = omc_assertion_failure_refusal(&assertion_parity(2, &["A", "B"]), &tracked)
+        .expect("an untracked assertion must refuse");
+    assert!(
+        refusal.contains("1 Modelica assertion failure model(s)"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("B: LOG_ASSERT"), "{refusal}");
+    assert!(!refusal.contains("A: "), "{refusal}");
+
+    let other_kind = tracked_as("A", ModelIssue);
+    assert!(omc_assertion_failure_refusal(&assertion_parity(1, &["A"]), &other_kind).is_some());
+
+    let mut no_block = assertion_parity(0, &[]);
+    no_block.omc_assertion_failures = None;
+    let missing = omc_assertion_failure_refusal(&no_block, &tracked)
+        .expect("a payload without the assertion block must refuse");
+    assert!(
+        missing.contains("no `omc_assertion_failures` block"),
+        "{missing}"
+    );
+
+    let unlisted = omc_assertion_failure_refusal(&assertion_parity(2, &["A"]), &tracked)
+        .expect("an unlisted assertion model must refuse");
+    assert!(
+        unlisted.contains("counts 2") && unlisted.contains("lists 1"),
+        "{unlisted}"
+    );
+}
+
+/// The tracked list excuses HeatingSystem and nothing else in its kind's place.
+#[test]
+fn the_tracked_list_excuses_heating_system_as_a_reference_failure() {
+    let tracked = tracked_trace_exceptions().expect("tracked exceptions");
+    assert_eq!(
+        omc_assertion_failure_refusal(&assertion_parity(1, &[HEATING_SYSTEM]), &tracked),
+        None
+    );
+    assert!(
+        omc_assertion_failure_refusal(
+            &assertion_parity(1, &["Modelica.Fluid.Examples.HeatingSystemUntracked"]),
+            &tracked
+        )
+        .is_some()
+    );
 }
 
 #[test]
@@ -470,7 +601,7 @@ fn parity_total_models_guard_checks_stale_and_matching_counts() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
     let err = validate_parity_total_models(&path, &stale, 180).expect_err("must fail stale count");
     assert!(
@@ -485,7 +616,7 @@ fn parity_total_models_guard_checks_stale_and_matching_counts() {
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: None,
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     };
     validate_parity_total_models(&path, &matching, 180).expect("matching count should pass");
 }
