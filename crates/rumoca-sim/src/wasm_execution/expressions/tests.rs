@@ -121,6 +121,8 @@ fn selectable_expression_refuses_an_unlowered_program_before_any_execution() {
 
 #[test]
 fn complete_expression_owns_code_for_every_original_program() {
+    use rumoca_solver::CompiledSolveExpression;
+
     let span = Span::from_offsets(SourceId::from_source_name("supported_programs.mo"), 3, 17);
     let source = ScalarProgramBlock::with_output_indices(
         vec![
@@ -154,6 +156,14 @@ fn complete_expression_owns_code_for_every_original_program() {
             .selected
             .iter()
             .all(|entry| !entry.0.code().unwrap().module_bytes().is_empty())
+    );
+    let mut actual = [123.0; 8];
+    compiled
+        .call(&[0.0; 2], &[0.0], 0.0, &[], &mut actual)
+        .unwrap();
+    assert_eq!(
+        actual.map(f64::to_bits),
+        [0.0, 0.0, 9.0, 0.0, 0.0, 0.0, 0.0, -0.0].map(f64::to_bits)
     );
 }
 

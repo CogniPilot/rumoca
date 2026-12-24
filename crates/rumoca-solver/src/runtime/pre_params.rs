@@ -2,6 +2,7 @@ mod binding_runs;
 mod history_ranges;
 
 pub(crate) use binding_runs::PreBindingPlan;
+pub(crate) use history_ranges::advance_in_place as advance_event_iteration_pre_params_in_place;
 
 use rumoca_ir_solve as solve;
 
@@ -107,34 +108,17 @@ pub fn event_iteration_plan_settled(
         let value_kind = storage
             .event_iteration_kind()
             .expect("validated event plan references a typed discrete variable");
-        for binding_offset in 0..storage.scalar_count {
-            let binding_index = run.pre_binding_start + binding_offset;
-            let binding = model
-                .problem
-                .solve_layout
-                .pre_param_bindings
-                .get(binding_index)
-                .ok_or_else(|| {
-                    RuntimeSolveError::solve_ir(format!(
-                        "event-iteration run {run_index} binding {binding_index} is out of bounds"
-                    ))
-                })?;
-            let current = pre_binding_source_value(binding, y, p).ok_or_else(|| {
-                RuntimeSolveError::solve_ir(format!(
-                    "event-iteration run {run_index} current source is out of bounds"
-                ))
-            })?;
-            let pre = p.get(binding.dest_p_index).copied().ok_or_else(|| {
-                RuntimeSolveError::solve_ir(format!(
-                    "event-iteration run {run_index} pre parameter {} is out of bounds",
-                    binding.dest_p_index
-                ))
-            })?;
-            validate_event_iteration_value(value_kind, current, run_index, "current")?;
-            validate_event_iteration_value(value_kind, pre, run_index, "pre")?;
-            if current != pre {
-                return Ok(false);
-            }
+        let bindings = &model.problem.solve_layout.pre_param_bindings;
+        if !history_ranges::settled(
+            bindings,
+            run.pre_binding_start,
+            storage.scalar_count,
+            value_kind,
+            run_index,
+            y,
+            p,
+        )? {
+            return Ok(false);
         }
     }
     Ok(true)

@@ -9,6 +9,8 @@ library.</p>
 complex sequence of any length.</li>
 <li><a href=\"modelica://Rumoca.FFT.realForward\">realForward</a>: real
 sequence of even length, bins 0 to n/2.</li>
+<li><a href=\"modelica://Rumoca.FFT.realForwardGrid\">realForwardGrid</a>:
+real grid with an even number of columns, in full frequency order.</li>
 <li><a href=\"modelica://Rumoca.FFT.complexInverse\">complexInverse</a> and
 <a href=\"modelica://Rumoca.FFT.realInverse\">realInverse</a>: the inverses,
 scaled by 1/n so that a round trip returns its input.</li>
@@ -18,6 +20,13 @@ the outputs of <code>Modelica.Math.FastFourierTransform.rawRealFFT</code>.</li>
 <a href=\"modelica://Rumoca.FFT.twiddles\">twiddles</a> and
 <a href=\"modelica://Rumoca.FFT.factors\">factors</a>: the parts, for callers
 that reuse one table of roots.</li>
+<li><a href=\"modelica://Rumoca.FFT.radixTwo\">radixTwo</a> and
+<a href=\"modelica://Rumoca.FFT.bitReversedIndex\">bitReversedIndex</a>:
+radix-2 transforms with reusable roots and an explicit butterfly order.</li>
+<li><a href=\"modelica://Rumoca.FFT.radixTwoSquare\">radixTwoSquare</a>,
+<a href=\"modelica://Rumoca.FFT.realInverseRadixTwoSquare\">realInverseRadixTwoSquare</a>,
+and <a href=\"modelica://Rumoca.FFT.inverseHermitianSeriesSquare\">inverseHermitianSeriesSquare</a>:
+two-dimensional transforms and real Fourier-series synthesis.</li>
 </ul>
 <h4>Conventions</h4>
 <p>X[k] = sum<sub>j</sub> x[j] exp(-2&pi;i jk/n), unnormalized, with

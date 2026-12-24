@@ -108,19 +108,18 @@ impl SolveMeKernel {
         values: &[f64],
     ) {
         let mut cache = self.root_cache.borrow_mut();
-        if let Some(cached) = cache.as_mut() {
-            cached.time = time;
-            cached.state.clone_from_slice(state);
-            cached.parameters.clone_from_slice(parameters);
-            cached.values.clone_from_slice(values);
-        } else {
-            *cache = Some(CachedRootConditions {
-                time,
-                state: state.to_vec(),
-                parameters: parameters.to_vec(),
-                values: values.to_vec(),
-            });
-        }
+        let (mut retained_state, previous_parameters, mut retained_values) = match cache.take() {
+            Some(cached) => (cached.state, Some(cached.parameters), cached.values),
+            None => Default::default(),
+        };
+        overwrite(&mut retained_state, state);
+        overwrite(&mut retained_values, values);
+        *cache = Some(CachedRootConditions {
+            time,
+            state: retained_state,
+            parameters: self.retain_callback_parameters(parameters, previous_parameters),
+            values: retained_values,
+        });
     }
 
     /// Stamp the solver guess as the coordinate a derivative refresh settled
@@ -169,10 +168,10 @@ impl SolveMeKernel {
         kind: SettledCoordinateKind,
     ) {
         let mut cache = self.continuous_linearization_cache.borrow_mut();
-        let (mut retained_state, mut retained_parameters, retained_values) = match cache.take() {
+        let (mut retained_state, previous_parameters, retained_values) = match cache.take() {
             Some(cached) => (
                 cached.state,
-                cached.parameters,
+                Some(cached.parameters),
                 match cached.values {
                     SettledValues::Owned(values) => values,
                     SettledValues::Guess { .. } => Vec::new(),
@@ -191,14 +190,32 @@ impl SolveMeKernel {
             }
         };
         overwrite(&mut retained_state, state);
-        overwrite(&mut retained_parameters, parameters);
         *cache = Some(CachedContinuousLinearization {
             kind,
             values,
             time,
             state: retained_state,
-            parameters: retained_parameters,
+            parameters: self.retain_callback_parameters(parameters, previous_parameters),
         });
+    }
+
+    /// The canonical parameter vector is already an immutable version.
+    /// Delay or externally supplied coordinates retain their own values.
+    fn retain_callback_parameters(
+        &self,
+        parameters: &[f64],
+        previous: Option<Rc<Vec<f64>>>,
+    ) -> Rc<Vec<f64>> {
+        if std::ptr::eq(parameters, self.params.as_slice()) {
+            return Rc::clone(&self.params);
+        }
+        if let Some(mut previous) = previous
+            && let Some(buffer) = Rc::get_mut(&mut previous)
+        {
+            overwrite(buffer, parameters);
+            return previous;
+        }
+        Rc::new(parameters.to_vec())
     }
 
     /// The settled values `cached` names, unless its stamp is stale.

@@ -1,4 +1,4 @@
-//! Capacity follows execution, while source descriptors follow compact structure.
+//! Bound continuing warnings and collect every source, including fatal checks.
 use super::super::layout::FramePlan;
 use super::*;
 
@@ -67,7 +67,7 @@ impl ObservationPlan {
                     message_outputs,
                     spanned.provenance(),
                 )?;
-                Ok(1)
+                Ok(u32::from(!is_fatal(owner, *predicate_output)))
             }
             solve::SolveOperation::Call {
                 owner: child,
@@ -184,6 +184,7 @@ impl ObservationPlan {
             return Ok(0);
         };
         let prefix_bytes = add(mul(count(frame.loops.len())?, 8)?, child.input_bytes)?;
+        let mut fatal = false;
         for (tag, source) in observed.sources.iter().enumerate() {
             let binding = forwarding
                 .iter()
@@ -194,6 +195,8 @@ impl ObservationPlan {
             source.frames[0].arguments = child.input_types.clone();
             source.frames.insert(0, frame.clone());
             source.predicate = binding.parent_predicate();
+            // Checked forwarding preserves severity.
+            fatal |= source.stops_invocation(owner);
             source.projected_captures = owner
                 .outputs()
                 .iter()
@@ -217,7 +220,10 @@ impl ObservationPlan {
             self.sources.push(source);
             count(self.sources.len())?;
         }
-        Ok(observed.capacity)
+        observed
+            .capacity
+            .checked_sub(u32::from(fatal))
+            .ok_or(TypedCallCompileError::SiteMismatch)
     }
 
     fn arms(

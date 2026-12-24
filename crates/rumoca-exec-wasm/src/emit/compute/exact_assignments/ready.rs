@@ -29,7 +29,7 @@ impl Ready {
         checked_slot_count(layout.p_scalars())?;
         let plan = Plan::new(source, owners, schedule, layout)?;
         checked_source_prefixes(source, owners, schedule, layout)?;
-        Self::from_plan(plan, layout, table, layout.y_scalars(), None)
+        Self::from_plan(plan, layout, table, layout.y_scalars(), None, true)
     }
 
     pub(super) fn issued_rows(
@@ -40,7 +40,7 @@ impl Ready {
         checked_slot_count(layout.y_scalars())?;
         checked_slot_count(layout.p_scalars())?;
         let plan = Plan::issued_rows(rows, layout)?;
-        Self::from_plan(plan, layout, table, layout.y_scalars(), None)
+        Self::from_plan(plan, layout, table, layout.y_scalars(), None, false)
     }
 
     #[cfg(test)]
@@ -85,7 +85,7 @@ impl Ready {
         .map_err(|error| error.to_string())?;
         let plan = Plan::private(&block)?;
         let work = layout.y_scalars().max(plan.maximum_tuple);
-        Self::from_plan(plan, layout, source.table(), work, Some(source))
+        Self::from_plan(plan, layout, source.table(), work, Some(source), false)
     }
 
     /// Every refusal `private_entries` and entry emission can raise for this
@@ -111,7 +111,7 @@ impl Ready {
             &ready,
             layout,
             true,
-            0..1,
+            0..ready.plan.programs.len(),
             seed,
             super::Placement::STANDALONE,
         )?;
@@ -191,6 +191,7 @@ impl Ready {
         table: &solve::SolvePureCallTable,
         work: usize,
         event: Option<&solve::RetainedEventProgram>,
+        exact_refresh: bool,
     ) -> Result<Self, String> {
         // Every directional entry reads its seed from one shared extension,
         // unless the plan reads it from issued Y slots.
@@ -225,7 +226,11 @@ impl Ready {
             .map_err(|error| error.to_string())?;
         // A checked forced arena allocates source registers even for scalar-only tuples;
         // this is storage planning, never a synthetic tensor source operation.
-        let arena = storage_plan(&plan, &programs)?;
+        let arena = if exact_refresh {
+            arena::ArenaPlan::exact_refresh(&programs)?
+        } else {
+            storage_plan(&plan, &programs)?
+        };
         let calls = CallProgramPlan::new(&programs, &helpers, work, arena.last_integer_local())?;
         if plan
             .maximum_tuple

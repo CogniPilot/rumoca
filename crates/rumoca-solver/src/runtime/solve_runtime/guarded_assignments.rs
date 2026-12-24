@@ -6,6 +6,50 @@ use crate::RuntimeSolveError;
 
 use super::event_update::DiscretePreSnapshot;
 
+/// The ordered guarded row walk can read its immutable entry when no
+/// execution reads a preceding row's writes. Check complete execution reads
+/// (including branch guards and checked effects), not only output dependencies.
+pub(super) fn can_read_frozen_event_entry(discrete: &solve::DiscreteSolveSystem) -> bool {
+    let mut prior_y = solve::IndexIntervals::default();
+    let mut prior_p = solve::IndexIntervals::default();
+    let ordered_clocked = !discrete.clock_partition_order.is_empty();
+    for owner in &discrete.guarded_assignments {
+        if ordered_clocked && owner.is_clock_owned() {
+            continue;
+        }
+        if !prior_y.is_empty()
+            && !solve::StructuralPattern::derive_execution_y_dependency_ranges(
+                owner.program(),
+                Some(owner.span()),
+            )
+            .is_ok_and(|reads| reads.intersection(&prior_y).is_empty())
+        {
+            return false;
+        }
+        if !prior_p.is_empty()
+            && !solve::StructuralPattern::derive_execution_p_dependency_ranges(
+                owner.program(),
+                Some(owner.span()),
+            )
+            .is_ok_and(|reads| reads.intersection(&prior_p).is_empty())
+        {
+            return false;
+        }
+        for range in owner.target_ranges() {
+            let (writes, start) = match range.base() {
+                solve::ScalarSlot::Y { index, .. } => (&mut prior_y, index),
+                solve::ScalarSlot::P { index, .. } => (&mut prior_p, index),
+                _ => return false,
+            };
+            let Some(end) = start.checked_add(range.count()) else {
+                return false;
+            };
+            *writes = writes.union(&solve::IndexIntervals::range(start, end));
+        }
+    }
+    true
+}
+
 impl ScalarExecutionView<'_> {
     pub(super) fn guarded_assignment_active_at(
         &self,
@@ -72,11 +116,8 @@ impl ScalarExecutionView<'_> {
                 .map_err(|error| {
                     super::admitted_compiled_error("guarded assignment", &[prepared.span()], error)
                 })?;
-            return super::copy_runtime_values_into(
-                out,
-                &values,
-                "guarded assignment output commit",
-            );
+            *out = values;
+            return Ok(());
         }
         if let Some(compiled) = self
             .scalar
@@ -182,9 +223,28 @@ impl ScalarExecutionView<'_> {
                 owner.output_count()
             )));
         }
+        let bulk = root_relation_overrides.is_empty()
+            && !tracing::enabled!(target: "rumoca_solver::guarded_assignments", tracing::Level::TRACE);
         let mut changed = false;
         let mut output = 0usize;
         for range in owner.target_ranges() {
+            if bulk && let Some(target) = guarded_destination_range(*range, y, p) {
+                let end = output + range.count();
+                let source = &values[output..end];
+                if changed
+                    || target
+                        .iter()
+                        .zip(source)
+                        .any(|(target, source)| target.to_bits() != source.to_bits())
+                {
+                    target.copy_from_slice(source);
+                    changed = true;
+                }
+                output = end;
+                continue;
+            }
+            // A short caller coordinate still publishes the same valid
+            // prefix and reports the same first out-of-bounds lane.
             for offset in 0..range.count() {
                 let target = guarded_target_at(range.base(), offset)?;
                 let value = guarded_relation_override(
@@ -224,6 +284,19 @@ impl ScalarExecutionView<'_> {
     }
 }
 
+fn guarded_destination_range<'a>(
+    range: solve::GuardedAssignmentTargetRange,
+    y: &'a mut [f64],
+    p: &'a mut [f64],
+) -> Option<&'a mut [f64]> {
+    let (slots, start) = match range.base() {
+        solve::ScalarSlot::Y { index, .. } => (y, index),
+        solve::ScalarSlot::P { index, .. } => (p, index),
+        _ => return None,
+    };
+    slots.get_mut(start..start.checked_add(range.count())?)
+}
+
 pub(super) fn guarded_target_at(
     base: solve::ScalarSlot,
     offset: usize,
@@ -251,4 +324,98 @@ fn guarded_relation_override(
     overrides.iter().find_map(|&(root, value)| {
         (relation_targets.get(root).copied().flatten() == Some(target)).then_some(value)
     })
+}
+
+#[cfg(test)]
+mod frozen_event_entry_tests {
+    use super::*;
+    use crate::SolveRuntime;
+
+    fn reads_parameter(index: usize, destination: usize) -> solve::GuardedAssignmentProgram {
+        let span = rumoca_core::Span::from_offsets(
+            rumoca_core::SourceId::from_source_name("guarded_event_read.mo"),
+            1,
+            2,
+        );
+        solve::GuardedAssignmentProgram::checked(
+            vec![
+                solve::LinearOp::LoadP { dst: 0, index },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ],
+            span.require_provenance("guarded fixture").unwrap(),
+            [(solve::scalar_slot_p(destination), 1)],
+            solve::DiscreteRowRole::Equation,
+            solve::DiscreteEventPreMode::FollowCurrent,
+            false,
+            solve::IntegratorHistoryEffect::Preserve,
+            vec![],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn keeps_ordered_work_when_a_later_guarded_row_reads_an_earlier_write() {
+        let mut system = solve::DiscreteSolveSystem {
+            guarded_assignments: vec![reads_parameter(0, 2), reads_parameter(1, 3)],
+            ..Default::default()
+        };
+        assert!(can_read_frozen_event_entry(&system));
+        system.guarded_assignments[1] = reads_parameter(2, 3);
+        assert!(!can_read_frozen_event_entry(&system));
+    }
+
+    #[test]
+    fn guarded_range_publication_preserves_bits_and_the_short_buffer_prefix() {
+        let seed = reads_parameter(1, 1);
+        let owner = solve::GuardedAssignmentProgram::checked(
+            vec![
+                solve::LinearOp::Const { dst: 0, value: 0.0 },
+                solve::LinearOp::StoreOutput { src: 0 },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ],
+            seed.span()
+                .require_provenance("guarded range fixture")
+                .unwrap(),
+            [(solve::scalar_slot_p(1), 2)],
+            seed.role(),
+            seed.pre_mode(),
+            seed.observation_refresh(),
+            seed.integrator_history_effect(),
+            Vec::new(),
+        )
+        .unwrap();
+        let model = solve::SolveModel {
+            problem: solve::SolveProblem {
+                layout: solve::VarLayout::from_parts(indexmap::IndexMap::new(), 0, 4),
+                solve_layout: solve::SolveLayout {
+                    parameter_count: 4,
+                    compiled_parameter_len: 4,
+                    ..Default::default()
+                },
+                discrete: solve::DiscreteSolveSystem {
+                    guarded_assignments: vec![owner],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            parameters: vec![0.0; 4].into(),
+            ..Default::default()
+        };
+        let runtime = SolveRuntime::new_fixture(&model).unwrap();
+        let execution = runtime.scalar_execution().unwrap();
+        let values = [-0.0, f64::from_bits(0x7ff8_0000_0000_0001)];
+        let mut p = [1.0, 0.0, f64::from_bits(0x7ff8_0000_0000_0002), 2.0];
+        let publish =
+            |p: &mut [f64]| execution.apply_guarded_assignment_outputs(0, &values, &[], &mut [], p);
+        assert!(publish(&mut p).unwrap());
+        assert_eq!(
+            p.map(f64::to_bits),
+            [1.0, values[0], values[1], 2.0].map(f64::to_bits)
+        );
+        assert!(!publish(&mut p).unwrap());
+
+        let mut short = [1.0, 0.0];
+        assert!(publish(&mut short).is_err());
+        assert_eq!(short.map(f64::to_bits), [1.0, -0.0].map(f64::to_bits));
+    }
 }

@@ -337,7 +337,7 @@ fn a_raw_event_projection_checks_parameter_changes_made_by_its_callback() {
         Some(true)
     );
 
-    let pre = kernel.params.clone();
+    let pre = kernel.params.as_ref().clone();
     let mut params = pre.clone();
     let outcome = kernel
         .runtime
@@ -444,7 +444,7 @@ fn raw_binding_updates_do_not_publish_into_the_native_component() {
     let observation = kernel.observe().unwrap();
     kernel.report_warnings(&observation).unwrap();
     let stamp = observation.parameter_stamp;
-    let mut raw = kernel.params.clone();
+    let mut raw = kernel.params.as_ref().clone();
     raw[0] = -1.0;
     assert!(
         kernel

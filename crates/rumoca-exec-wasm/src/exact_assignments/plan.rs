@@ -25,7 +25,8 @@ impl Plan {
         Self::private_entries(&[(block, None)])
     }
 
-    /// One private entry per source; each keeps its own complete checked tuple.
+    /// One private entry per source. Each runs its complete programs in
+    /// order and concatenates their tuples without writing Y or P.
     pub(crate) fn private_entries(
         entries: &[(&ScalarProgramBlock, Option<usize>)],
     ) -> Result<Self, String> {
@@ -35,19 +36,32 @@ impl Plan {
             .map_err(|_| "WASM private entry plan allocation failed")?;
         let mut maximum_tuple = 0;
         for &(block, seed) in entries {
-            if block.programs().len() != 1 {
-                return Err("private entry requires one complete checked program".into());
-            }
             let count = block.stored_output_count();
             if count == 0 {
                 return Err("private entry has no checked output".into());
             }
             maximum_tuple = maximum_tuple.max(count);
-            programs.push(Program {
-                block: block.clone(),
-                targets: Vec::new(),
-                seed,
-            });
+            if block.programs().len() == 1 {
+                programs.push(Program {
+                    block: block.clone(),
+                    targets: Vec::new(),
+                    seed,
+                });
+                continue;
+            }
+            if seed.is_some() {
+                return Err(
+                    "directional private entry requires one complete checked program".into(),
+                );
+            }
+            for (ops, &span) in block.programs().iter().zip(block.program_spans()) {
+                programs.push(Program {
+                    block: ScalarProgramBlock::with_program_spans(vec![ops.clone()], vec![span])
+                        .map_err(|error| error.to_string())?,
+                    targets: Vec::new(),
+                    seed: None,
+                });
+            }
         }
         if programs.is_empty() {
             return Err("private module requires at least one entry".into());

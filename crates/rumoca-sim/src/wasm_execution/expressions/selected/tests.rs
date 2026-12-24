@@ -121,6 +121,33 @@ fn selected_numeric_fault_is_lazy_transactional_and_keeps_original_span() {
 }
 
 #[test]
+fn numeric_batch_preserves_tuples_and_the_first_checked_fault() {
+    let source = source(false);
+    let [first_fault, later_fault] = ["second_root.mo", "third_root.mo"]
+        .map(|name| Span::from_offsets(SourceId::from_source_name(name), 5, 9));
+    let mut programs = source.programs().to_vec();
+    programs.push(programs[1].clone());
+    let block =
+        ScalarProgramBlock::with_program_spans(programs, vec![span(), first_fault, later_fault])
+            .unwrap();
+    let backend = crate::wasm_execution::batch::ModuleBatch::new(
+        VarLayout::from_parts(Default::default(), 1, 0),
+        Rc::new(SolvePureCallTable::default()),
+    );
+    let code = compile_numeric_batch(block, &backend).unwrap().unwrap();
+    backend.finish();
+    let mut out = [19.0; 4];
+    let error = code.call(&[2.0], &[], 0.0, &[], &mut out).unwrap_err();
+    assert_eq!(error.source_span(), Some(first_fault));
+    assert_eq!(out, [19.0; 4]);
+    code.call(&[1.0], &[], 0.0, &[], &mut out).unwrap();
+    assert_eq!(
+        out.map(f64::to_bits),
+        [3.0, -0.0, 7.0, 7.0].map(f64::to_bits)
+    );
+}
+
+#[test]
 fn selected_directional_entry_retains_seed_contract_and_exact_source() {
     let source = source(true);
     let code = crate::wasm_execution::jacobians::WasmJacobian::compile(

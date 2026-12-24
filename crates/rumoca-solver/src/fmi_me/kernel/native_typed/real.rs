@@ -185,7 +185,7 @@ fn apply_native_float64_inputs(
         .set_float64_input_batches(batches)
         .map_err(super::transport_error)?;
     for &(base, values) in batches {
-        kernel.params[base..base + values.len()].copy_from_slice(values);
+        Rc::make_mut(&mut kernel.params)[base..base + values.len()].copy_from_slice(values);
     }
     kernel.clear_runtime_caches();
     #[cfg(test)]

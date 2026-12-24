@@ -1,4 +1,14 @@
 Software
+PathTracing
+RayTriangle
 Surface
+TextureSample
+SilhouetteSample
+StraightEdgeCoverage
+VisibilityEdge
+MeshEdgeSample
+LayeredTrianglePixel
+ViewportVertex
 OceanEnvironment
+OceanReflection
 Examples

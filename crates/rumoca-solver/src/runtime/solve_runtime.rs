@@ -21,7 +21,8 @@ use std::{
 
 use crate::runtime::delay::{DelayRuntime, DelayRuntimeSnapshot};
 use crate::runtime::pre_params::{
-    PreBindingPlan, advance_event_iteration_pre_params, event_iteration_plan_settled,
+    PreBindingPlan, advance_event_iteration_pre_params,
+    advance_event_iteration_pre_params_in_place, event_iteration_plan_settled,
 };
 use crate::runtime::projection::{
     ImplicitProjectionModel, ManifoldProjectionModel, project_algebraic_seed_with_plan,
@@ -291,6 +292,7 @@ pub struct SolveRuntime {
     clock_activation_cache: RefCell<ClockActivationCache>,
     /// The model's `pre()` bindings as copy runs, built once at construction.
     pre_bindings: PreBindingPlan,
+    event_history_in_place: bool,
     /// Which inputs a same-instant write can carry into an event owner,
     /// derived from this runtime's own model on first use.
     input_event_reach: std::cell::OnceCell<solve_eval::refresh_plan::InputEventReach>,
@@ -388,7 +390,6 @@ struct ScalarExecutionInventory {
     discrete_rhs: PreparedScalarProgramBlock,
     /// Compiler-selected scalar rows for public observation, indexed once.
     observation_refresh_scalar_rows: Box<[usize]>,
-    observation_refresh_p_scratch: RefCell<Vec<f64>>,
     observation_refresh_values_scratch: RefCell<Vec<(solve::ScalarSlot, f64)>>,
     /// SOLVE-C57 intermediate-definition refresh rows (private work state only).
     clock_partition_intermediates: PreparedScalarProgramBlock,
@@ -400,7 +401,9 @@ struct ScalarExecutionInventory {
     /// Reused private work state for the issued SOLVE-C57 pass.
     clock_partition_work_y: RefCell<Vec<f64>>,
     clock_partition_work_p: RefCell<Vec<f64>>,
+    clock_partition_seed: Option<discrete_rows::ClockSeedPlan>,
     guarded_assignment_programs: Vec<PreparedGuardedAssignmentProgram>,
+    guarded_rows_read_frozen_entry: bool,
     event_transaction_programs: Vec<PreparedEventTransactionProgram>,
     event_transaction_coverage: PreparedEventTransactionCoverage,
     /// Per event action, whether an accepted step checks it: an error-level
@@ -1332,7 +1335,7 @@ impl ScalarExecutionView<'_> {
                 RootConditionPlanEntry::Dynamic => 0.0,
             };
         }
-        self.eval_planned_root_rows(&plan.evaluated, y, params, t, out)
+        self.eval_planned_root_rows(plan, false, RowEvalPoint { y, p: params, t }, out)
     }
 
     fn write_planned_root_search_conditions(
@@ -1344,7 +1347,7 @@ impl ScalarExecutionView<'_> {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         self.write_planned_root_search_defaults(plan, params, t, out)?;
-        self.eval_planned_root_rows(&plan.search, y, params, t, out)
+        self.eval_planned_root_rows(plan, true, RowEvalPoint { y, p: params, t }, out)
     }
 
     fn write_planned_root_search_defaults(
@@ -1368,12 +1371,19 @@ impl ScalarExecutionView<'_> {
 
     fn eval_planned_root_rows(
         &self,
-        selection: &native_specialization::ProgramSelection,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
+        plan: &RootConditionPlan,
+        search_only: bool,
+        point: RowEvalPoint<'_>,
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        if let Some(result) = self.eval_batched_roots(search_only, point, out) {
+            return result;
+        }
+        let selection = if search_only {
+            &plan.search
+        } else {
+            &plan.evaluated
+        };
         self.eval_program_selection_with_native(
             SpecializedRows {
                 block: &self.scalar.root_condition_rows,
@@ -1381,7 +1391,7 @@ impl ScalarExecutionView<'_> {
                 failed: &self.scalar.failed_root_rows,
             },
             selection,
-            RowEvalPoint { y, p: params, t },
+            point,
             out,
         )
     }

@@ -2,8 +2,8 @@
 use super::call::{FmiDerivativeCall, FmiKinematicCall};
 use super::{PrecompiledFmiDerivativeOperation, WasmCompileError};
 use crate::wasm_runtime::{
-    exported_function, instantiate, instantiate_with_operations, ptr_to_wasm_i32, status_value,
-    take_trial_fault, trial_fault_global,
+    enter_arena, exported_function, instantiate, instantiate_with_operations, ptr_to_wasm_i32,
+    status_value, take_trial_fault, trial_fault_global,
 };
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 
@@ -45,11 +45,13 @@ pub(super) struct DerivativeRuntime {
     kinematic: Option<KinematicEntry>,
     /// The trial-fault global of each helper module that declares one.
     trial_faults: Vec<js_sys::WebAssembly::Global>,
+    arenas: Vec<std::rc::Rc<js_sys::WebAssembly::Memory>>,
 }
 impl DerivativeRuntime {
     pub(super) fn new(code: &PrecompiledFmiDerivativeOperation) -> Result<Self, WasmCompileError> {
         let operations = js_sys::Object::new();
         let mut trial_faults = Vec::new();
+        let mut arenas = Vec::new();
         for (name, payload, export) in [
             (
                 "static_refresh",
@@ -68,6 +70,7 @@ impl DerivativeRuntime {
                 let instance = instantiate(payload.module_bytes())?;
                 let entry = exported_function(&instance, export)?;
                 trial_faults.extend(trial_fault_global(&instance));
+                arenas.extend(instance.arena);
                 js_sys::Reflect::set(&operations, &JsValue::from_str(name), &entry).map_err(
                     |e| WasmCompileError::Backend(format!("derivative import {name}: {e:?}")),
                 )?;
@@ -80,10 +83,13 @@ impl DerivativeRuntime {
             .map(|_| exported_function(&instance, "eval_kinematic"))
             .transpose()?
             .map(JsCast::unchecked_into);
+        let entry = exported_function(&instance, "eval_derivatives")?.unchecked_into();
+        arenas.extend(instance.arena);
         Ok(Self {
-            entry: exported_function(&instance, "eval_derivatives")?.unchecked_into(),
+            entry,
             kinematic,
             trial_faults,
+            arenas,
         })
     }
 
@@ -96,6 +102,7 @@ impl DerivativeRuntime {
     }
 
     pub(super) fn call(&self, frame: &mut FmiDerivativeCall<'_>) -> Result<u32, WasmCompileError> {
+        let _arena = enter_arena(!self.arenas.is_empty())?;
         let _span = rumoca_core::browser_profile::Span::new("complete_derivative_bridge_call");
         let result = self.entry.invoke(
             &JsValue::NULL,
@@ -119,6 +126,7 @@ impl DerivativeRuntime {
         &self,
         frame: &mut FmiKinematicCall<'_>,
     ) -> Result<u32, WasmCompileError> {
+        let _arena = enter_arena(!self.arenas.is_empty())?;
         let entry = self
             .kinematic
             .as_ref()
@@ -142,21 +150,22 @@ impl DerivativeRuntime {
 /// The issuer's active phase is the only authority to request this recovery.
 pub(super) fn restore_coordinate(
     frame: &mut FmiDerivativeCall<'_>,
-    workspace: rumoca_ir_solve::fmi::FmiDerivativeWorkspace,
+    snapshot_offset: u32,
+    ranges: &[std::ops::Range<u32>],
 ) -> Result<(), WasmCompileError> {
     use wasm_bindgen::JsCast;
     let y = ptr_to_wasm_i32(frame.y.as_ptr())?;
     let work = ptr_to_wasm_i32(frame.workspace.as_ptr())?;
-    let start = work
-        .checked_add(workspace.snapshot())
-        .ok_or_else(|| WasmCompileError::Input("rollback start overflow".into()))?;
-    let bytes = workspace.y_bytes();
-    let end = start
-        .checked_add(bytes)
-        .ok_or_else(|| WasmCompileError::Input("rollback end overflow".into()))?;
+    let add = |base: u32, offset: u32| {
+        base.checked_add(offset)
+            .ok_or_else(|| WasmCompileError::Input("rollback address overflow".into()))
+    };
+    let snapshot = add(work, snapshot_offset)?;
     let memory = wasm_bindgen::memory().unchecked_into::<js_sys::WebAssembly::Memory>();
     let view = js_sys::Uint8Array::new(&memory.buffer());
-    let saved = view.subarray(start, end);
-    view.set(&saved, y);
+    for range in ranges {
+        let saved = view.subarray(add(snapshot, range.start)?, add(snapshot, range.end)?);
+        view.set(&saved, add(y, range.start)?);
+    }
     Ok(())
 }

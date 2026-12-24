@@ -48,105 +48,6 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       end for;
     end for;
   end sampleSections;
-  function reverseIndex "One-based index in radix-two digit-reversed order"
-    input Integer index,size;
-    output Integer reversed;
-  protected
-    Integer bits,remaining;
-  algorithm
-    bits:=index-1; remaining:=size; reversed:=0;
-    while remaining>1 loop
-      reversed:=2*reversed+mod(bits,2);
-      bits:=div(bits,2); remaining:=div(remaining,2);
-    end while;
-    reversed:=1+reversed;
-  end reverseIndex;
-
-  function transformLine "In-place radix-two butterflies in digit-reversed order"
-    input Real sourceR[n],sourceI[n],cosine[n],sine[n];
-    input Integer order[n];
-    output Real a[n],b[n];
-  protected
-    Real lowerReal,lowerImaginary,upperReal,upperImaginary;
-    Integer halfSpan,span,stride,lower,upper,phase,oppositePhase;
-  algorithm
-    a:={sourceR[order[j]] for j in 1:n};
-    b:={sourceI[order[j]] for j in 1:n};
-    halfSpan:=1;
-    while halfSpan<n loop
-      span:=2*halfSpan;
-      stride:=div(n,span);
-      for group in 0:stride-1 loop
-        for offset in 0:halfSpan-1 loop
-          lower:=1+span*group+offset;
-          upper:=lower+halfSpan;
-          phase:=1+offset*stride;
-          oppositePhase:=phase+halfSpan*stride;
-          lowerReal:=a[lower]; lowerImaginary:=b[lower];
-          upperReal:=a[upper]; upperImaginary:=b[upper];
-          a[lower]:=lowerReal+upperReal*cosine[phase]-upperImaginary*sine[phase];
-          b[lower]:=lowerImaginary+upperReal*sine[phase]+upperImaginary*cosine[phase];
-          a[upper]:=lowerReal+upperReal*cosine[oppositePhase]-upperImaginary*sine[oppositePhase];
-          b[upper]:=lowerImaginary+upperReal*sine[oppositePhase]+upperImaginary*cosine[oppositePhase];
-        end for;
-      end for;
-      halfSpan:=span;
-    end while;
-  end transformLine;
-
-  function transform "Separable two-dimensional FFT. The inverse divides by n squared."
-    input Real realPart[n,n],imagPart[n,n];
-    input Boolean inverse;
-    output Real re[n,n],im[n,n];
-  protected
-    Real rowsR[n,n],rowsI[n,n],lineR[n],lineI[n];
-    Real normalization,cosine[n],sine[n];
-    Integer order[n];
-  algorithm
-    order:={reverseIndex(j,n) for j in 1:n};
-    cosine:={cos(2*pi*j/n) for j in 0:n-1};
-    sine:={(if inverse then 1 else -1)*sin(2*pi*j/n) for j in 0:n-1};
-    normalization:=if inverse then n*n else 1;
-    for row in 1:n loop
-      (lineR,lineI):=transformLine(realPart[row,:],imagPart[row,:],cosine,sine,order);
-      rowsR[row,:]:=lineR; rowsI[row,:]:=lineI;
-    end for;
-    for column in 1:n loop
-      (lineR,lineI):=transformLine(rowsR[:,column],rowsI[:,column],cosine,sine,order);
-      re[:,column]:=lineR/normalization; im[:,column]:=lineI/normalization;
-    end for;
-  end transform;
-  function surfaceElevation "Real elevation from complex travelling-wave amplitudes"
-    input Real realPart[n,n],imagPart[n,n];
-    output Real z[n,n];
-  protected
-    constant Integer order[n]={reverseIndex(i,n) for i in 1:n};
-    constant Integer opposite[n]={1+mod(1-i,n) for i in 1:n};
-    constant Real cosine[n]={cos(2*pi*i/n) for i in 0:n-1};
-    constant Real sine[n]={sin(2*pi*i/n) for i in 0:n-1};
-    constant Integer folded[n]={min(i,opposite[i]) for i in 1:n};
-    constant Real signIm[n]={if i<=div(n,2)+1 then 1 else -1 for i in 1:n};
-    Real rowsR[div(n,2)+1,n],rowsI[div(n,2)+1,n],lineR[n],lineI[n];
-    Integer partner;
-  algorithm
-    // Project onto the Hermitian spectrum of the real elevation. After the
-    // east transform, conjugate north rows can be reconstructed exactly.
-    for row in 1:div(n,2)+1 loop
-      partner:=opposite[row];
-      (lineR,lineI):=transformLine(
-        {.5*(realPart[row,i]+realPart[partner,opposite[i]]) for i in 1:n},
-        {.5*(imagPart[row,i]-imagPart[partner,opposite[i]]) for i in 1:n},
-        cosine,sine,order);
-      rowsR[row,:]:=lineR;rowsI[row,:]:=lineI;
-    end for;
-    // The inverse transform of A+iB returns two real water columns together.
-    for col in 1:2:n loop
-      (lineR,lineI):=transformLine(
-        {rowsR[folded[i],col]-signIm[i]*rowsI[folded[i],col+1] for i in 1:n},
-        {signIm[i]*rowsI[folded[i],col]+rowsR[folded[i],col+1] for i in 1:n},cosine,sine,order);
-      z[:,col]:=lineR/(n*n);z[:,col+1]:=lineI/(n*n);
-    end for;
-  end surfaceElevation;
 
   function hullSource
     input Real x,y,bearing,heel,pitch,xs[7],sep,vol[2,6];
@@ -200,7 +101,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       end if;
     end for;
     if changed then
-      (re,im):=transform(grid,zeros(n,n),false);
+      (re,im):=Rumoca.FFT.realForwardGrid(grid);
     else
       re:=zeros(n,n);im:=zeros(n,n);
     end if;
@@ -248,7 +149,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     if needed then
       (nextR,nextI,active):=advancePeerModes(previousR,previousI,forcingR,forcingI,L,depth,dt,decay);
       if active then
-        (height,quadrature):=transform(nextR,nextI,true);
+        (height,quadrature):=Rumoca.FFT.radixTwoSquare(nextR,nextI,true);
       else
         height:=zeros(n,n);
       end if;
@@ -282,12 +183,12 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
   protected
     Real rowR[n],rowI[n],windR[n],windI[n],sourceR[n],sourceI[n],dx,kx,ky,k,omega,c,s,atten,along,across,ex,ny,a,b,amplitude,phase,slope;
     constant Integer signedMode[n]={if i<=div(n,2) then i-1 else i-1-n for i in 1:n};
-    Integer wetStrips,oppositeRow,oppositeColumn,opposite[n];
+    Integer wetStrips,oppositeRow,oppositeColumn,opposite[n],firstStripForPanel[6],kernelSource[12];
     Real km,peak,windSpeed,directional,seed,trial,gainX[n],gainY[n],rowGain[n];
     Real windModeR,windModeI;
     Real pressureR[div(n,2),n],pressureI[div(n,2),n],pr,piLoad,headVolume[12],kernel;
     Real sr,si,mr,mi,stripR,stripI,momentArm,crossTerm,forceScale;
-    Real cx[12,n],sx[12,n],cy[12,n],sy[12,n],ka,kb,weight;
+    Real cx[12,n],sx[12,n],cy[12,n],sy[12,n],ka,kb,weight,shapeKernel[12],phaseCosine,phaseSine;
     Real armAlong[12],armAcross[12],stripLength[12],stripWidth[12],stripDraft[12],sectionVolume[12];
     Real waveNumber[n],cosHeading,sinHeading,cosPitch,sinPitch,cosHeel,sinHeel;
     Real re[n,n],im[n,n],packedR[n,n],packedI[n,n],unused[n,n];
@@ -307,6 +208,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     // A dry hull strip gives exactly zero forcing and reaction. Pack the
     // wet strips once in hull order before evaluating the spectral modes.
     wetStrips:=0;headVolume:=zeros(12);
+    firstStripForPanel:=fill(0,6);kernelSource:=fill(1,12);shapeKernel:=zeros(12);
     pressureR:=zeros(div(n,2),n);pressureI:=zeros(div(n,2),n);
     waveNumber:={2*pi*(if i<=div(n,2) then i-1 else i-1-n)/L for i in 1:n};
     cosHeading:=cos(bearing);sinHeading:=sin(bearing);
@@ -319,6 +221,10 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
         for panel in 1:6 loop
           if vol[hull,panel]<>0 or loadN[hull,panel]<>0 then
             wetStrips:=wetStrips+1;
+            if firstStripForPanel[panel]==0 then
+              firstStripForPanel[panel]:=wetStrips;
+            end if;
+            kernelSource[wetStrips]:=firstStripForPanel[panel];
             along:=.5*(xs[panel]+xs[panel+1])*cosPitch+(3-2*hull)*sep*sinHeel*sinPitch;
             across:=(3-2*hull)*sep*cosHeel;
             armAlong[wetStrips]:=along;armAcross[wetStrips]:=across;
@@ -369,14 +275,21 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
                 if strip<=wetStrips then
                   // Match each strip's volume and rectangular second moments.
                   // Submerged sources radiate less energy at short wavelengths.
-                  kernel:=exp(-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24)/dx^2;
+                  // Both pontoons use the same length and beam at each station.
+                  // Each strip still supplies its own draft, phase and loads.
+                  if kernelSource[strip]==strip then
+                    shapeKernel[strip]:=exp(-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24)/dx^2;
+                  end if;
+                  kernel:=shapeKernel[kernelSource[strip]];
+                  phaseCosine:=cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j];
+                  phaseSine:=sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j];
                   weight:=sectionVolume[strip]*kernel*exp(-.5*k*stripDraft[strip]);
                   if headVolume[strip]>0 then
-                    pr:=pr+headVolume[strip]*kernel*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
-                    piLoad:=piLoad-headVolume[strip]*kernel*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
+                    pr:=pr+headVolume[strip]*kernel*phaseCosine;
+                    piLoad:=piLoad-headVolume[strip]*kernel*phaseSine;
                   end if;
-                  stripR:=weight*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
-                  stripI:=-weight*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
+                  stripR:=weight*phaseCosine;
+                  stripI:=-weight*phaseSine;
                   sr:=sr+stripR;si:=si+stripI;
                   momentArm:=armAlong[strip]*kb-armAcross[strip]*ka;
                   mr:=mr+momentArm*stripR;mi:=mi+momentArm*stripI;
@@ -442,7 +355,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       // Split-step absorbing layer on both quadratures of the travelling field.
       // Distance is wrapped relative to the hull so the layer also works as
       // the hull crosses the FFT origin. Preserve the hull forcing history.
-      (tile,unused):=transform(wr,wi,true);
+      (tile,unused):=Rumoca.FFT.radixTwoSquare(wr,wi,true);
       // Damping decreases monotonically with distance. The more distant
       // coordinate supplies the smaller gain for this square window.
       gainX:=edgeGain(x,L,dt,edgeDamping);
@@ -452,14 +365,14 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
         tile[j,:]:=rowGain .* tile[j,:];
         unused[j,:]:=rowGain .* unused[j,:];
       end for;
-      (wr,wi):=transform(tile,unused,false);
+      (wr,wi):=Rumoca.FFT.radixTwoSquare(tile,unused,false);
       wake:=tile;
       return;
     end if;
     if ue==0 and un==0 then
       // The coupled boats receive wind waves from Wreck.Ocean. Here their
       // total and hull-only elevations are the same real inverse transform.
-      tile:=surfaceElevation(wr,wi);
+      tile:=Rumoca.FFT.realInverseRadixTwoSquare(wr,wi);
       wake:=tile;
       return;
     end if;
@@ -475,7 +388,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
         packedI[j,:]:={.5*(im[j,i]-im[oppositeRow,opposite[i]]+wr[j,i]+wr[oppositeRow,opposite[i]]) for i in 1:n};
       end for;
     end if;
-    (tile,unused):=transform(packedR,packedI,true);
+    (tile,unused):=Rumoca.FFT.radixTwoSquare(packedR,packedI,true);
     wake:=if active then unused else zeros(n,n);
   end step;
 equation

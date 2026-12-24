@@ -754,7 +754,7 @@ pub(super) struct FunctionShapeCertificate {
     pub(super) parameters: Vec<FunctionValueShape>,
     pub(super) runtime_formal_extents: Vec<RuntimeFormalExtent>,
     pub(super) results: Vec<FunctionValueShape>,
-    pub(super) values: ShapeEnvironment,
+    pub(super) values: Arc<ShapeEnvironment>,
 }
 
 /// Constructor-proven MLS §12.4.6 projection of one array call onto its
@@ -819,7 +819,7 @@ impl FunctionShapeAnalysis {
         self.model_values.record_array_fields = Some(Arc::clone(&plans));
         self.attribute_values.record_array_fields = Some(Arc::clone(&plans));
         for certificate in &mut self.certificates {
-            certificate.values.record_array_fields = Some(Arc::clone(&plans));
+            Arc::make_mut(&mut certificate.values).record_array_fields = Some(Arc::clone(&plans));
         }
     }
 

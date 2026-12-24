@@ -64,13 +64,13 @@
 {%- elif op.kind == "LoadTime" %}
         let lr{{ op.dst }}: f32 = u.time;
 {%- elif op.kind == "LoadY" %}
-        let lr{{ op.dst }}: f32 = solved_y[{{ op.index }}];
+        let lr{{ op.dst }}: f32 = solved_y[y_base + {{ op.index }}u];
 {%- elif op.kind == "LoadP" %}
-        let lr{{ op.dst }}: f32 = p[{{ op.index }}];
+        let lr{{ op.dst }}: f32 = p[p_base + {{ op.index }}u];
 {%- elif op.kind == "TensorLoad" and op.lanes == 1 %}
-{%- set source = {"Y": "solved_y", "P": "p"}[op.input] %}
+{%- set source = {"Y": ["solved_y", "y_base"], "P": ["p", "p_base"]}[op.input] %}
 {%- for k in range(op.count) %}
-        let lr{{ op.dst + k }}: f32 = {{ source }}[{{ op.input_start + k }}];
+        let lr{{ op.dst + k }}: f32 = {{ source[0] }}[{{ source[1] }} + {{ op.input_start + k }}u];
 {%- endfor %}
 {%- elif op.kind == "Move" %}
         let lr{{ op.dst }}: f32 = lr{{ op.src }};
@@ -83,10 +83,10 @@
 {%- elif op.kind == "Select" %}
         let lr{{ op.dst }}: f32 = select(lr{{ op.if_false }}, lr{{ op.if_true }}, lr{{ op.cond }} != 0.0);
 {%- elif op.kind == "StoreOutput" %}
-        solved_y[{{ op.output_index }}] = lr{{ op.src }};
+        solved_y[y_base + {{ op.output_index }}u] = lr{{ op.src }};
 {%- elif op.kind == "StoreOutputRange" %}
 {%- for output_index in op.output_indices %}
-        solved_y[{{ output_index }}] = lr{{ op.start + loop.index0 * op.stride }};
+        solved_y[y_base + {{ output_index }}u] = lr{{ op.start + loop.index0 * op.stride }};
 {%- endfor %}
 {%- elif op.kind == "PureCall" %}
 {#- The scalar wrapper of `op.owner`: array inputs and outputs stage at the
@@ -107,7 +107,7 @@
 {%- if ty.scalar_count > 1 %}
 {%- set input_base = staging.inputs[loop.index0] %}
 {%- for k in range(ty.scalar_count) %}
-            rmc_st{{ tag(ty) }}({{ input_base + k }}u, {{ import_scalar(ty, "lr" ~ (start + k)) }});
+            rmc_st{{ tag(ty) }}(work_base + {{ input_base + k }}u, {{ import_scalar(ty, "lr" ~ (start + k)) }});
 {%- endfor %}
 {%- else %}
             let la{{ loop.index0 }} = {{ import_scalar(ty, "lr" ~ start) }};
@@ -120,12 +120,12 @@
 {%- endfor %}
             var site = {{ functions.argument_fault }}u;
             if (ok) {
-                site = bitcast<u32>(rmc_pure_{{ owner.id }}({{ frame }}u
-{%- for ty in owner.inputs %}, {% if ty.scalar_count > 1 %}{{ staging.inputs[loop.index0] }}u{% else %}la{{ loop.index0 }}{% endif %}{% endfor %}
-{%- for output in owner.outputs %}, {% if output.value_type.scalar_count > 1 %}{{ staging.outputs[loop.index0] }}u{% else %}&lb{{ loop.index0 }}{% endif %}{% endfor %}));
+                site = bitcast<u32>(rmc_pure_{{ owner.id }}(work_base + {{ frame }}u
+{%- for ty in owner.inputs %}, {% if ty.scalar_count > 1 %}work_base + {{ staging.inputs[loop.index0] }}u{% else %}la{{ loop.index0 }}{% endif %}{% endfor %}
+{%- for output in owner.outputs %}, {% if output.value_type.scalar_count > 1 %}work_base + {{ staging.outputs[loop.index0] }}u{% else %}&lb{{ loop.index0 }}{% endif %}{% endfor %}));
             }
             if (site != 0u) {
-                rmc_fault(site, {{ row }}u);
+                rmc_fault(work_base, site, {{ row }}u);
             } else {
 {%- set cursor = namespace(value=op.dst) %}
 {%- for output in owner.outputs %}
@@ -133,7 +133,7 @@
 {%- if ty.scalar_count > 1 %}
 {%- set output_base = staging.outputs[loop.index0] %}
 {%- for k in range(ty.scalar_count) %}
-                lr{{ cursor.value + k }} = {{ export_scalar(ty, "rmc_ld" ~ tag(ty) ~ "(" ~ (output_base + k) ~ "u)") }};
+                lr{{ cursor.value + k }} = {{ export_scalar(ty, "rmc_ld" ~ tag(ty) ~ "(work_base + " ~ (output_base + k) ~ "u)") }};
 {%- endfor %}
 {%- else %}
                 lr{{ cursor.value }} = {{ export_scalar(ty, "lb" ~ loop.index0) }};
@@ -308,18 +308,18 @@ fn periodic_tick() {
 // The lane's status: the number of faulted calls, then the first one's fault
 // site (1-based among the issued sites; {{ lane_functions.argument_fault }} for an argument that is
 // not an Integer or Boolean value) and its refresh row.
-fn rmc_fault(site: u32, row: u32) {
-    if (rmc_work[{{ workspace.status }}u] == 0u) {
-        rmc_work[{{ workspace.status + 1 }}u] = site;
-        rmc_work[{{ workspace.status + 2 }}u] = row;
+fn rmc_fault(work_base: u32, site: u32, row: u32) {
+    let status = work_base + {{ workspace.status }}u;
+    if (rmc_work[status] == 0u) {
+        rmc_work[status + 1u] = site;
+        rmc_work[status + 2u] = row;
     }
-    rmc_work[{{ workspace.status }}u] += 1u;
+    rmc_work[status] += 1u;
 }
 {%- endif %}
 
-// One invocation replays the staged refresh in issue order.
-@compute @workgroup_size(1)
-fn refresh_algebraics() {
+// Each sample replays the staged refresh in issue order.
+fn rmc_refresh(y_base: u32, p_base: u32, work_base: u32) {
     _ = u.time;
     _ = arrayLength(&p);
 {%- if has_functions %}
@@ -337,6 +337,39 @@ fn refresh_algebraics() {
 {%- endfor %}
 {%- endfor %}
 }
+
+@compute @workgroup_size(1)
+fn refresh_algebraics() {
+    rmc_refresh(0u, 0u, 0u);
+}
+{%- if derivative.output_count == 0 and solve.layout.y_scalars > 0 and not solve.clocks.periodic_event_schedules %}
+
+@compute @workgroup_size({{ workgroup_size }})
+fn refresh_algebraics_batch(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let sample = gid.x;
+    if (gid.y != 0u || gid.z != 0u || sample >= arrayLength(&solved_y) / Y_LEN) {
+        return;
+    }
+{%- if solve.layout.p_scalars > 0 %}
+    if (sample >= arrayLength(&p) / P_LEN) {
+        return;
+    }
+{%- endif %}
+{%- if has_functions %}
+    if (sample >= arrayLength(&rmc_work) / {{ workspace.cells }}u) {
+        return;
+    }
+    let work_base = sample * {{ workspace.cells }}u;
+    let status = work_base + {{ workspace.status }}u;
+    rmc_work[status] = 0u;
+    rmc_work[status + 1u] = 0u;
+    rmc_work[status + 2u] = 0u;
+{%- else %}
+    let work_base = 0u;
+{%- endif %}
+    rmc_refresh(sample * Y_LEN, sample * P_LEN, work_base);
+}
+{%- endif %}
 {%- endif %}
 
 {%- if algebraic %}

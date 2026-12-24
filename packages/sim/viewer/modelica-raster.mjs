@@ -1,3 +1,4 @@
+import {loadWaterOptics} from './modelica-water-optics.mjs';
 // Three.js supplies asset objects and transforms. WebGPU owns the draw and
 // Rumoca's generated Modelica function evaluates each shaded sample.
 import {BackSide, Color, FrontSide, Frustum, Matrix3, Matrix4, SRGBColorSpace, Vector3} from './vendor/three.module.mjs';
@@ -368,8 +369,8 @@ function writeObject(world, material, data, at, normalTransform, tint, receiveSh
 export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = false, signal, sampleCount = 1} = {}) {
   const shaderUrl = new URL('./assets/modelica-render/surface.wgsl', import.meta.url);
   const requests = [navigator.gpu?.requestAdapter({powerPreference: 'high-performance'}), fetch(shaderUrl)];
-  if (ocean) requests.push(fetch(new URL('./assets/modelica-render/ocean.wgsl', import.meta.url)));
-  const [adapter, response, oceanResponse] = await Promise.all(requests);
+  if (ocean) requests.push(fetch(new URL('./assets/modelica-render/ocean.wgsl', import.meta.url)), loadWaterOptics(signal));
+  const [adapter, response, oceanResponse, waterOptics] = await Promise.all(requests);
   if (!adapter) throw new Error('The Modelica renderer needs WebGPU. Select Three.js on this device.');
   if (!response.ok || (ocean && !oceanResponse?.ok)) throw new Error('The Modelica shader is unavailable.');
   const device = await adapter.requestDevice();
@@ -427,7 +428,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     depthStencil: {format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less'},
   });
   const environmentPipeline = ocean ? import('./modelica-environment.mjs').then(async ({createModelicaEnvironment}) =>
-    createModelicaEnvironment(device, format, await oceanResponse.text(), sampleCount)) : undefined;
+    createModelicaEnvironment(device, format, await oceanResponse.text(), waterOptics, sampleCount)) : undefined;
   const lightBeam = ocean && device.createRenderPipelineAsync({label: 'Modelica lighthouse beam', layout,
     vertex: {module, entryPoint: 'beacon_vertex'},
     fragment: {module, entryPoint: 'beacon_fragment', targets: [{format, blend: {
@@ -664,7 +665,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       } else frame[at + 11] = -1;
     }
   }
-  function render(scene, camera, {tide, sun, waves, bed, eyeHeight = 0, waveTime = 0, lights = [], sunLight, clouds, beacon, rain, breakers, shafts, reflectionScale = 0, refractionScale = 0} = {}) {
+  function render(scene, camera, {tide, sun, waves, bed, eyeHeight = 0, waveTime = 0, lights = [], sunLight, clouds, beacon, rain, breakers, shafts, water, reflectionScale = 0, refractionScale = 0} = {}) {
     if (!depth) setSize(canvas.clientWidth, canvas.clientHeight);
     camera.updateMatrixWorld();
     view.copy(camera.matrixWorldInverse);
@@ -674,7 +675,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     const refraction = transmission?.resize(Math.max(1, Math.round(512 * refractionScale)),
       Math.max(1, Math.round(320 * refractionScale)));
     environment?.update(projection, camera, {tide, sun, waves, bed, eyeHeight, waveTime, clouds,
-      reflection, refraction, refractionEnabled: refractionScale > 0, breakers, shafts});
+      reflection, refraction, refractionEnabled: refractionScale > 0, breakers, shafts, water});
     scene.background?.getRGB?.(background, SRGBColorSpace);
     if (sun) sun.toArray(frame, 20);
     if (tide !== undefined) frame[23] = tide;

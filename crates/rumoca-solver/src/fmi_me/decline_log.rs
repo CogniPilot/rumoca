@@ -199,6 +199,16 @@ impl SolveExecutionBackend for RecordingBackend {
             .observe("expression", self.inner.compile_expression(block))
     }
 
+    fn compile_expression_batch(
+        &self,
+        block: solve::ScalarProgramBlock,
+    ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, crate::CompileRefusal> {
+        self.log.observe(
+            "expression_batch",
+            self.inner.compile_expression_batch(block),
+        )
+    }
+
     fn compile_event_observation(
         &self,
         program: solve::RetainedEventProgram,
@@ -298,6 +308,13 @@ mod tests {
         ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
             Err("no expression compiler".into())
         }
+
+        fn compile_expression_batch(
+            &self,
+            _: solve::ScalarProgramBlock,
+        ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, crate::CompileRefusal> {
+            Err("no expression batch compiler".into())
+        }
     }
 
     #[test]
@@ -336,6 +353,18 @@ mod tests {
                 count: 1,
             }]
         );
+    }
+
+    #[test]
+    fn expression_batches_reach_the_inner_backend() {
+        let log = DeclineLog::default();
+        let backend = RecordingBackend::new(Rc::new(NoModelJacobian), log.clone());
+        assert!(
+            backend
+                .compile_expression_batch(solve::ScalarProgramBlock::default())
+                .is_err()
+        );
+        assert_eq!(log.snapshot()[0].program, "expression_batch");
     }
 
     fn map_block() -> solve::ComputeBlock {

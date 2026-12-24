@@ -519,16 +519,18 @@ pub fn ocean_view(values: &[f32]) {
 
 #[wasm_bindgen]
 pub fn ocean_entities(rows: &[f64]) {
-    let poses = rows
-        .chunks_exact(9)
-        .map(|row| EntityPose {
-            id: row[0] as u32,
-            mesh: row[1] as u32,
-            position: [row[2], row[3], row[4]],
-            quaternion: [row[5], row[6], row[7], row[8]],
-        })
+    let chunks = rows.chunks_exact(9);
+    if !chunks.remainder().is_empty() {
+        ERROR.with(|error| *error.borrow_mut() = Some("Incomplete ECS entity pose row".into()));
+        return;
+    }
+    let poses: crate::Result<Vec<_>> = chunks
+        .map(|row| EntityPose::from_enu_row(row[0], row[1], &row[2..]))
         .collect();
-    ENTITIES.with(|entities| *entities.borrow_mut() = Some(poses));
+    match poses {
+        Ok(poses) => ENTITIES.with(|entities| *entities.borrow_mut() = Some(poses)),
+        Err(cause) => ERROR.with(|error| *error.borrow_mut() = Some(cause.to_string())),
+    }
 }
 
 #[wasm_bindgen]

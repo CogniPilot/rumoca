@@ -421,33 +421,10 @@ impl ScalarExecutionView<'_> {
         let mut action_pre_p = std::borrow::Cow::Borrowed(event_pre_p);
         let mut history = std::collections::VecDeque::with_capacity(window + 1);
         for event_iteration in 0..self.event_schedule().fixed_point_cap() {
-            // Appendix B fixes `pre` for one complete equation pass, then
-            // advances ordinary event history atomically from that pass before
-            // starting the next one.  Capture the source before any runtime
-            // owner or algebraic projection can mutate the live view.
-            let iter_pre_y = if event_iteration == 0 {
-                event_pre_y.to_vec()
-            } else {
-                copy_runtime_values(y, "projected event iteration y snapshot")?
-            };
-            let iter_pre_p = if event_iteration == 0 {
-                event_pre_p.to_vec()
-            } else {
-                copy_runtime_values(p, "projected event iteration p snapshot")?
-            };
             let mut changed = if event_iteration == 0 {
                 false
             } else {
-                // MLS §8.6: `initial()` holds for the initialization pass
-                // only; every later pass at this instant is the event
-                // iteration that must follow it.
-                self.set_initial_event_flag(p, false);
-                advance_event_iteration_pre_params(
-                    &self.model,
-                    iter_pre_y.as_slice(),
-                    iter_pre_p.as_slice(),
-                    p,
-                )?
+                self.advance_completed_event_pass(y, p)?
             };
             changed |= self.run_event_pass(
                 &mut DiscreteRowsSettleInput {
@@ -504,6 +481,22 @@ impl ScalarExecutionView<'_> {
         Err(RuntimeSolveError::solve_ir(format!(
             "event update iteration did not converge at t={t}"
         )))
+    }
+
+    fn advance_completed_event_pass(
+        &self,
+        y: &[f64],
+        p: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        // MLS §8.6 clears initial() after the initialization pass. History
+        // must still read the values of that completed pass.
+        if self.runtime.event_history_in_place {
+            self.set_initial_event_flag(p, false);
+            return advance_event_iteration_pre_params_in_place(&self.model, y, p);
+        }
+        let prior_p = copy_runtime_values(p, "projected event iteration p snapshot")?;
+        self.set_initial_event_flag(p, false);
+        advance_event_iteration_pre_params(&self.model, y, &prior_p, p)
     }
 
     /// Execute a non-event continuation without advancing Appendix-B memory.
@@ -1279,12 +1272,12 @@ impl ScalarExecutionView<'_> {
         row_filter: EventUpdateRowFilter,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
         let events = &self.model.problem.events;
-        let mut action_p = event_action_params(events, p, event_pre_p)?;
         // A clock ticks in the passes that run its rows: a pass settling only
         // unowned rows (the initialization instant before a phase-zero tick,
         // a coincident root's right limit) or a held right limit reads every
         // clock lane, owner and `when` leaf alike, as not ticking.
-        let clocks_tick = self.write_event_pass_clock_params(&mut action_p, t, row_filter);
+        let clocks_tick = row_filter.accepts(crate::EventPreMode::EventEntry, true);
+        let action_p = event_action_params(&self.model, p, event_pre_p, clocks_tick.then_some(t))?;
         let mut values = vec![0.0; events.actions.len()];
         let observations = self.event_observations();
         let context = RowEvalContext {

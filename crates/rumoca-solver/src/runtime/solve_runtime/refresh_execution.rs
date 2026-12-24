@@ -357,18 +357,12 @@ impl ScalarExecutionView<'_> {
         solver_y: &mut [f64],
         params: &[f64],
     ) -> Result<(), RuntimeSolveError> {
-        let fully_cached = {
-            let cache = self.scalar.static_refresh_cache.borrow();
-            rows.iter()
-                .all(|row| cache.values.get(row.target_index()).is_some())
-        };
-        if fully_cached {
-            let _span = tracing::debug_span!("me_static_refresh_hit").entered();
-            let cache = self.scalar.static_refresh_cache.borrow();
-            for row in rows.iter() {
-                solver_y[row.target_index()] =
-                    cached_static_refresh_value(&cache, row.target_index())?;
-            }
+        if self
+            .scalar
+            .static_refresh_cache
+            .borrow_mut()
+            .replay(sequence, rows, solver_y)
+        {
             return Ok(());
         }
 

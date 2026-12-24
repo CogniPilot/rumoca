@@ -153,7 +153,7 @@ impl ShapeAnalyzer<'_> {
         let flat = self.flat;
         let certificate = &self.analysis.certificates[index];
         let function = &flat.functions[&certificate.key.function];
-        let values = certificate.values.clone();
+        let values = Arc::clone(&certificate.values);
         self.active_specializations.push(index);
         let result = self
             .discover_parameter_defaults(function, &values)

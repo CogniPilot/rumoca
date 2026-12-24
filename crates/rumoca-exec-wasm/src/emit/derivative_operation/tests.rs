@@ -71,7 +71,17 @@ impl Runner {
         for (index, (name, artifact, export)) in artifacts.into_iter().enumerate() {
             let Some(artifact) = artifact else { continue };
             if stub {
-                let targets = op.static_targets().iter().collect::<Vec<_>>();
+                let targets = match index {
+                    0 => op.static_targets().iter().collect(),
+                    1 => op
+                        .source()
+                        .dependencies()
+                        .dynamic_causal_rows()
+                        .iter()
+                        .map(|row| row.target_index())
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 let outputs = op.source().vector_extent();
                 install_stub(&mut linker, name, index, targets, outputs);
             } else {
@@ -266,7 +276,10 @@ fn refresh_faults_restore_y_but_later_value_faults_keep_refreshed_y() {
                 y.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
             );
         } else {
-            assert_eq!(r.bits(0, 1), [13.0f64.to_bits()]);
+            let coordinate = r.bits(0, y.len());
+            for row in op.source().dependencies().dynamic_causal_rows().iter() {
+                assert_eq!(coordinate[row.target_index()], 13.0f64.to_bits());
+            }
         }
     }
 }
@@ -395,6 +408,21 @@ fn an_interrupted_helper_retains_its_issued_failure_effect_for_the_host_boundary
         );
         assert_eq!(phase.restores_coordinate(), trap < 2);
         assert_eq!(phase.has_evaluated_values(), trap == 2);
+        let memory = r.memory.data(&r.store);
+        let snapshot = r.at[4] + code.workspace().snapshot() as usize;
+        for lane in 0..y.len() {
+            let byte = lane * 8;
+            let saved = &memory[snapshot + byte..snapshot + byte + 8];
+            if op
+                .rollback_ranges()
+                .iter()
+                .any(|r| r.contains(&(byte as u32)))
+            {
+                assert_eq!(saved, y[lane].to_le_bytes());
+            } else {
+                assert_eq!(saved, [0; 8]);
+            }
+        }
     }
 }
 
@@ -433,15 +461,13 @@ fn invoke_stub(
     let nonfinite = caller.data().nonfinite;
     let mem = caller.get_export("memory").unwrap().into_memory().unwrap();
     match index {
-        0 => {
+        0 | 1 => {
+            let value = if index == 0 { 7.0f64 } else { 13.0f64 };
             for &target in targets {
-                mem.write(&mut caller, y as usize + target * 8, &7.0f64.to_le_bytes())
+                mem.write(&mut caller, y as usize + target * 8, &value.to_le_bytes())
                     .unwrap();
             }
         }
-        1 => mem
-            .write(&mut caller, y as usize, &13.0f64.to_le_bytes())
-            .unwrap(),
         _ => {
             for output in 0..outputs {
                 let bits = if nonfinite && output == 0 {

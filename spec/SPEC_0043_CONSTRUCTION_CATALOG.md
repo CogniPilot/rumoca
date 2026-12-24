@@ -1243,6 +1243,9 @@ sequential effects add, selected branches take the maximum, and bounded folds
 account for every possible transition and continuation execution. A source-site
 count is not an execution bound. Unsupported effects, recursion, or capacity
 overflow cause a typed admission refusal; observations are never silently lost.
+Only warnings can accumulate across operations or fold passes. Reserve one
+additional record when the invocation can observe a fatal check, because each
+enclosing call forwards that record and immediately propagates the stop.
 
 Each emitted observation retains its exact source owner, operation, selected
 region/iteration path, invocation arguments, and initialized typed message bits.

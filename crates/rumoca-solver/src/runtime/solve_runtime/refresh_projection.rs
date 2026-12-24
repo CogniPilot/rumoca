@@ -177,17 +177,6 @@ impl ParameterStaticGradientCache {
     }
 }
 
-pub(super) fn cached_static_refresh_value(
-    cache: &StaticRefreshCache,
-    target_index: usize,
-) -> Result<f64, RuntimeSolveError> {
-    cache.values.get(target_index).ok_or_else(|| {
-        RuntimeSolveError::solve_ir(
-            "parameter-static refresh cache inventory changed during reuse".to_string(),
-        )
-    })
-}
-
 pub(super) fn trace_reverse_projection_coverage(
     model: &solve::SolveModel,
     implicit: ProgramAnalysis<'_>,

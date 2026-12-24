@@ -1,6 +1,5 @@
 //! Compact tensor loads, replication and row-major permutations.
 
-#[cfg(feature = "diagnostic-root-scalar-locals")]
 use super::arithmetic::cell;
 use super::*;
 use rumoca_ir_solve::TensorInputKind;
@@ -24,7 +23,6 @@ impl BodyEmitter<'_> {
             TensorInputKind::Y => Y_PTR_PARAM,
             TensorInputKind::P => P_PTR_PARAM,
         };
-        #[cfg(feature = "diagnostic-root-scalar-locals")]
         if self.has_value_local(&[dst_start])? {
             for element in 0..count {
                 let index = input_start
@@ -127,7 +125,6 @@ impl BodyEmitter<'_> {
             .checked_mul(columns)
             .and_then(|n| n.checked_mul(element_width))
             .ok_or("native transpose count overflow")?;
-        #[cfg(feature = "diagnostic-root-scalar-locals")]
         if self.has_value_local(&[dst_start, src_start])? {
             for index in 0..count {
                 let row = index / (columns * element_width);
@@ -191,7 +188,6 @@ impl BodyEmitter<'_> {
             .checked_mul(inner)
             .and_then(|n| i32::try_from(n).ok())
             .ok_or("native concatenate result width overflow")?;
-        #[cfg(feature = "diagnostic-root-scalar-locals")]
         if self.value_concatenate(dst_start, &sources, &dimensions, [axis, lanes, inner])? {
             return Ok(());
         }
@@ -236,7 +232,6 @@ impl BodyEmitter<'_> {
     }
 }
 
-#[cfg(feature = "diagnostic-root-scalar-locals")]
 impl BodyEmitter<'_> {
     /// The concatenation with every cell named statically when any run has an
     /// issued local home; `false`, emitting nothing, when none has.

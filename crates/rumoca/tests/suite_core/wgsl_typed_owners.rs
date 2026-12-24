@@ -248,6 +248,48 @@ fn file<'a>(files: &'a [RenderedTargetFile], suffix: &str) -> &'a str {
 }
 
 #[test]
+fn typed_tensor_selections_preserve_checked_row_major_order() {
+    let source = r#"
+model FixedSubscripts
+  function sampleMatrix
+    input Real vertices[2, 3];
+    input Real scale;
+    output Real sampled;
+  protected
+    Real reordered[2, 3];
+  algorithm
+    reordered := cat(2, vertices[:, 2:3], vertices[:, 1:1]);
+    sampled := reordered[2, 1] + scale * reordered[1, 3];
+  end sampleMatrix;
+  parameter Real vertices[2, 3] = {{1, 2, 3}, {4, 5, 6}};
+  output Real sampled = sampleMatrix(vertices, time);
+end FixedSubscripts;
+"#;
+    let files = render_source(source, "FixedSubscripts").expect("tensor selections render");
+    let shader = file(&files, "_ode.wgsl");
+    let module = naga::front::wgsl::parse_str(shader)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    for offset in [2, 3] {
+        let suffix = format!(" + {offset}u);");
+        assert!(
+            shader.lines().any(|line| {
+                line.split_once(" = rmc_ldf(r")
+                    .is_some_and(|(_, rhs)| rhs.ends_with(&suffix))
+            }),
+            "missing fixed subscript {offset} in\n{shader}"
+        );
+    }
+    assert!(shader.contains("at += (1u + rest % 2u) * 1u;"));
+    assert!(shader.contains("row * 3u + 2u + k"));
+}
+
+#[test]
 fn typed_calls_stage_tensor_arguments_and_results_in_order() {
     let source = r#"
 model PackedCall
@@ -277,15 +319,15 @@ end PackedCall;
     .validate(&module)
     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
 
-    let refresh = shader.split_once("fn refresh_algebraics()").unwrap().1;
+    let refresh = shader.split_once("fn rmc_refresh(").unwrap().1;
     let argument_cells = refresh
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("rmc_stf("))
+        .filter_map(|line| line.trim().strip_prefix("rmc_stf(work_base + "))
         .map(|args| args.split_once("u,").unwrap().0)
         .collect::<Vec<_>>();
     let result_cells = refresh
         .lines()
-        .filter_map(|line| line.split_once(" = rmc_ldf("))
+        .filter_map(|line| line.split_once(" = rmc_ldf(work_base + "))
         .map(|(_, args)| args.strip_suffix("u);").unwrap())
         .collect::<Vec<_>>();
     assert_eq!(argument_cells, ["0", "1", "2", "3", "4", "5"]);
@@ -360,12 +402,12 @@ fn typed_owners_print_as_wgsl_functions_over_a_lane_workspace() {
         "an 8x8 matrix is copied by a loop, not unrolled"
     );
     let refresh = shader
-        .split("fn refresh_algebraics() {")
+        .split("fn rmc_refresh(")
         .nth(1)
         .expect("a refresh entry");
     assert!(refresh.contains("rmc_pure_"), "the refresh calls an owner");
     assert!(
-        refresh.contains("solved_y[0] = "),
+        refresh.contains("solved_y[y_base + 0u] = "),
         "the refresh assigns `cl`"
     );
     // Solve issues the row constant 1.225 in binary32, so the literal is the
@@ -380,6 +422,18 @@ fn typed_owners_print_as_wgsl_functions_over_a_lane_workspace() {
         layout.contains("\"typed_workspace\": {\"binding\": 6, \"cells_per_lane\": "),
         "the layout reports the workspace:\n{layout}"
     );
+    let layout: serde_json::Value = serde_json::from_str(layout).expect("the layout is JSON");
+    let batch = &layout["algebraic_batch"];
+    assert_eq!(batch["entry"], "refresh_algebraics_batch");
+    assert_eq!(batch["workgroup_size"], 64);
+    let workspace_cells = &layout["typed_workspace"]["cells_per_lane"];
+    let batch = shader.split_once("fn refresh_algebraics_batch(").unwrap().1;
+    assert!(batch.contains("sample >= arrayLength(&solved_y) / Y_LEN"));
+    assert!(batch.contains("sample >= arrayLength(&p) / P_LEN"));
+    assert!(batch.contains(&format!(
+        "sample >= arrayLength(&rmc_work) / {workspace_cells}u"
+    )));
+    assert!(batch.contains("rmc_refresh(sample * Y_LEN, sample * P_LEN, work_base)"));
 }
 
 /// The message of `model`'s lane refusal and the source it is located at.
@@ -419,7 +473,8 @@ fn a_checked_fault_returns_its_located_site() {
         shader.contains(&format!("return {};", sum + 1)),
         "the subscript returns its site\n{shader}"
     );
-    assert!(shader.contains("fn rmc_fault(site: u32, row: u32)"));
+    assert!(shader.contains("fn rmc_fault(work_base: u32, site: u32, row: u32)"));
+    assert!(shader.contains("rmc_fault(work_base, site, 0u)"));
     assert_checks_return_sites(shader, &sites);
     assert_eq!(rows, [location(SOURCE, "y = share(n, m)")]);
 }

@@ -92,7 +92,7 @@ pub(super) fn resolve_certificate(
         parameters,
         runtime_formal_extents,
         results,
-        values,
+        values: Arc::new(values),
     })
 }
 

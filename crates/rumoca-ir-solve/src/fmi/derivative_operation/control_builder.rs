@@ -1,6 +1,7 @@
 use super::control_plan::{Helper, Instruction};
 use super::*;
 use FmiDerivativeStatus as Status;
+use std::ops::Range;
 
 const Y: u32 = 0;
 const P: u32 = 1;
@@ -34,18 +35,24 @@ pub(super) fn instructions(
     b.i(0);
     b.i(16);
     b.p(Instruction::MemoryFill);
-    b.copy((WORK, w.snapshot()), (Y, 0), w.y_bytes());
+    for range in op.rollback_ranges() {
+        b.copy(
+            (WORK, w.snapshot() + range.start),
+            (Y, range.start),
+            range.end - range.start,
+        );
+    }
     if let Some(stat) = stat {
         b.static_refresh(op, stat);
     }
     if let Some(dynamic) = dynamic {
         b.record(0, Status::DynamicRefresh as u32);
         b.call(dynamic);
-        b.child_failure(Status::DynamicRefresh, true);
+        b.child_failure(Status::DynamicRefresh, op.rollback_ranges());
     }
     b.record(0, Status::Values as u32);
     b.call(values);
-    b.child_failure(Status::Values, false);
+    b.child_failure(Status::Values, &[]);
     // The vector is complete before its first finite check, including the
     // diagnostic failed vector. Earlier NaN cannot hide a later source fault.
     b.copy((OUT, 0), (WORK, w.helper()), w.output_bytes());
@@ -101,7 +108,7 @@ pub(super) fn kinematic(
     b.p(Instruction::MemoryFill);
     b.record(0, Status::Values as u32);
     b.call(Helper::Kinematic);
-    b.child_failure(Status::Values, false);
+    b.child_failure(Status::Values, &[]);
     for run in kinematic.rows().intervals() {
         let start = *run.start() as u32;
         let count = (*run.end() - *run.start() + 1) as u32;
@@ -253,18 +260,18 @@ impl Body {
         self.p(Instruction::Call(function));
         self.p(Instruction::LocalSet(self.native));
     }
-    fn child_failure(&mut self, phase: Status, rollback: bool) {
+    fn child_failure(&mut self, phase: Status, rollback: &[Range<u32>]) {
         self.p(Instruction::LocalGet(self.native));
         self.p(Instruction::If);
         self.record(0, phase as u32);
         self.address(WORK, 4);
         self.p(Instruction::LocalGet(self.native));
         self.p(Instruction::I32Store);
-        if rollback {
+        for range in rollback {
             self.copy(
-                (Y, 0),
-                (WORK, self.workspace.snapshot()),
-                self.workspace.y_bytes(),
+                (Y, range.start),
+                (WORK, self.workspace.snapshot() + range.start),
+                range.end - range.start,
             );
         }
         self.ret(phase);
@@ -325,7 +332,7 @@ impl Body {
         }
         self.p(Instruction::Else);
         self.call(function);
-        self.child_failure(Status::StaticRefresh, true);
+        self.child_failure(Status::StaticRefresh, op.rollback_ranges());
         for run in op.static_targets().intervals() {
             let start = *run.start() as u32;
             let count = (*run.end() - *run.start() + 1) as u32;

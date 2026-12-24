@@ -72,6 +72,147 @@ package Examples "Native Modelica rendering of ECS entity data"
     annotation(experiment(StopTime=0.25,Interval=0.25));
   end Frame;
 
+  model PathFrame "Optional offline path tracing of the Render system's articulated spheres"
+    extends Display(width=12,height=8);
+    parameter Integer raysPerPixel(min=1)=8 annotation(Evaluate=true);
+    parameter Integer maxBounces(min=0)=3 annotation(Evaluate=true);
+    output Real rgb[height,width,3] "Linear RGB";
+  protected
+    function average
+      input Real center[3];
+      input Real direction[3];
+      input Real vertical[3];
+      input Real sizeX, sizeY;
+      input Real spheres[:,3];
+      input Real radii[size(spheres,1)];
+      input Real albedo[size(spheres,1),3];
+      input Integer count, bounces;
+      input Integer pixel;
+      output Real color[3];
+    protected
+      Real origin[3];
+      Integer index;
+      Real variates[bounces,2];
+    algorithm
+      color := zeros(3);
+      for sample in 1:count loop
+        index := pixel*count+sample;
+        origin := center+{0,sizeX*(mod(index*0.754877666,1)-0.5),0}
+          +sizeY*(mod(index*0.569840291,1)-0.5)*vertical;
+        for bounce in 1:bounces loop
+          variates[bounce,1] := mod((index+bounce*count)*0.618033989,1);
+          variates[bounce,2] := mod((index+bounce*count)*0.414213562,1);
+        end for;
+        color := color+PathTracing.diffusePath(origin,direction,spheres,radii,albedo,
+          {0.74,0.82,0.89},variates);
+      end for;
+      color := color/count;
+    end average;
+  equation
+    for row in 1:height loop
+      for col in 1:width loop
+        rgb[row,col,:] = average(
+          eye+{0,(col-(width+1)/2)*1.9/width,0}+up*((height+1)/2-row)*1.55/height,
+          ray/sqrt(ray*ray),up,1.9/width,1.55/height,render.linkPose[1,:,1:3],
+          radius,colors,raysPerPixel,maxBounces,(row-1)*width+col);
+      end for;
+    end for;
+    annotation(experiment(StopTime=0.25,Interval=0.25));
+  end PathFrame;
+
+  model OccludingPanel "One Modelica image of a straight opaque edge moving across a bright panel"
+    parameter Integer width(min=1)=12, height(min=1)=8;
+    parameter Real angle=0.52 "Angle of the projected normal";
+    parameter Real start=-2 "Initial edge offset in pixel units";
+    parameter Real speed=4 "Projected edge translation per second";
+    output Real rgb[height,width,3] "Box-filtered camera image";
+    output Real dRgbOffset[height,width,3] "Image derivative for the panel translation";
+  protected
+    constant Real behind[3]={0.93,0.59,0.23};
+    constant Real inFront[3]={0.12,0.19,0.33};
+    VisibilityEdge edges[height*width](each normalX=cos(angle),each normalY=sin(angle),
+      each low=inFront,each high=behind);
+  equation
+    for row in 1:height loop
+      for col in 1:width loop
+        edges[(row-1)*width+col].offset=start+speed*time
+          -cos(angle)*(col-(width+1)/2)-sin(angle)*((height+1)/2-row);
+        rgb[row,col,:]=edges[(row-1)*width+col].rgb;
+        dRgbOffset[row,col,:]=edges[(row-1)*width+col].dRgbOffset;
+      end for;
+    end for;
+    annotation(experiment(StopTime=1,Interval=0.02));
+  end OccludingPanel;
+
+  model MeshOccluder "Moving triangle edge sampled with and without a nearer occluder"
+    MeshEdgeSample view(nTriangles=3);
+    MeshEdgeSample hidden(nTriangles=3);
+  protected
+    Real offset;
+    constant Real colors[3,3]={{0.82,0.10,0.02},{0.02,0.20,0.92},{0.19,0.80,0.11}};
+    constant Real back[3,3]={{-4,-3,3},{4,-3,3},{0,7,3}};
+    constant Real cover[3,3]={{-4,-3,1},{4,-3,1},{0,7,1}};
+  equation
+    offset = 0.4*time-0.2;
+    view.pixel = {0,0};
+    hidden.pixel = view.pixel;
+    view.background = zeros(3);
+    hidden.background = view.background;
+    view.colors = colors;
+    hidden.colors = colors;
+    view.vertices[1,:,:] = {{offset,2,2},{offset,-2,2},{-3,0,2}};
+    view.vertices[2,:,:] = back;
+    view.vertices[3,:,:] = cover + [10,0,0;10,0,0;10,0,0];
+    hidden.vertices[1,:,:] = view.vertices[1,:,:];
+    hidden.vertices[2,:,:] = back;
+    hidden.vertices[3,:,:] = cover;
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end MeshOccluder;
+
+  model CornerCrossing "Oblique edge spanning a pixel corner with both endpoints outside"
+    MeshEdgeSample view;
+  protected
+    Real shift;
+  equation
+    shift = 0.05*time - 0.025;
+    view.vertices[1,:,:] = {{0.6+shift,0.2+shift,2},{0.2+shift,0.6+shift,2},{-3,-3,2}};
+    view.colors = [1,0.4,0.2];
+    view.background = {0,0,0};
+    view.pixel = {0,0};
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end CornerCrossing;
+
+  model PartialOcclusion "Moving silhouette cut by a nearer triangle"
+    parameter Real offset = 0 "Horizontal translation of the rear triangle";
+    LayeredTrianglePixel view;
+    output Real red "Linear red channel of the partially occluded pixel";
+  protected
+    Real edgeX;
+  equation
+    edgeX = offset+0.4*time-0.2;
+    view.front = {{-2,0.1},{0,3},{2,0.1}};
+    view.rear = {{edgeX,2},{edgeX,-2},{-3,0}};
+    view.frontColor = {0.19,0.8,0.11};
+    view.rearColor = {0.82,0.1,0.02};
+    view.background = {0.02,0.2,0.92};
+    view.pixel = {0,0};
+    red = view.rgb[1];
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end PartialOcclusion;
+
+  model CrossingDepth "Two covering surfaces exchange depth order along a moving diagonal"
+    parameter Real offset = 0 "Proximity difference at the middle of the run";
+    LayeredTrianglePixel view(frontProximity={offset+time-0.5,1,1});
+  equation
+    view.front = {{-2,-2},{2,-2},{0,4}};
+    view.rear = {{0,4},{2,-2},{-2,-2}};
+    view.frontColor = {1,0,0};
+    view.rearColor = {0,1,0};
+    view.background = {0,0,1};
+    view.pixel = {0,0};
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end CrossingDepth;
+
   model Pixel "Sphere and plane proof for one GPU invocation"
     input Real width(min=1)=64;
     input Real height(min=1)=48;

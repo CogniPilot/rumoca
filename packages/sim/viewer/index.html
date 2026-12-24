@@ -550,6 +550,7 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 <div class="control-fields">
 <div class="control-grid">
 <label class="control-select" id="rendererControl" hidden><span>Renderer</span><select id="sceneRenderer"><option value="three">Three.js</option><option value="modelica">Modelica (WebGPU)</option></select></label>
+<label class="control-select" hidden><span>Rendering method</span><select id="sceneRenderingMethod"><option value="raster">Rasterization</option><option value="ray">Ray tracing (preview)</option></select></label>
 <label class="control-select" id="guiControl" hidden><span>HUD</span><select id="guiManager"><option value="html">Browser</option><option value="bevy">Bevy</option></select></label>
 <label class="control-select"><span>Graphics quality</span><select id="quality" aria-describedby="qualityDescription"><option value="low">Low</option><option value="balanced">Medium</option><option value="high">High</option></select></label>
 <label class="control-select"><span>Offline simulation speed</span><select id="simulationSpeed"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="10">10×</option><option value="16">16×</option><option value="20">20×</option></select></label>

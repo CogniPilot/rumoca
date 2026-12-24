@@ -118,12 +118,22 @@ fn an_aliased_binding_keeps_the_post_event_snapshot() {
     let model = model(vec![ordinary(1, y(0)), ordinary(2, p(1))]);
     let plan = PreBindingPlan::new(bindings(&model));
     assert!(plan.aliased);
+    assert!(!plan.can_advance_in_place(None));
     let mut expected = [0.0, 5.0, 6.0];
     commit_pre_params_after_event_at(&model, &[9.0], &mut expected, None, 0.0);
     let mut actual = [0.0, 5.0, 6.0];
     plan.commit_after_event_at(&model, &[9.0], &mut actual, None, 0.0);
     assert_eq!(actual, expected);
     assert_eq!(actual, [0.0, 9.0, 5.0]);
+}
+
+#[test]
+fn initialization_flag_must_be_disjoint_from_event_history_copies() {
+    let model = mixed();
+    let plan = PreBindingPlan::new(bindings(&model));
+    assert!(plan.can_advance_in_place(Some(3)));
+    assert!(!plan.can_advance_in_place(Some(1)));
+    assert!(!plan.can_advance_in_place(Some(11)));
 }
 
 #[test]
@@ -158,4 +168,31 @@ fn seed_matches_the_binding_walk_including_its_first_error() {
             "lengths y {y_len} p {p_len} params {params_len}"
         );
     }
+}
+
+#[test]
+fn bulk_commit_copies_unchanged_lanes_and_preserves_the_change_test() {
+    let model = model(vec![
+        ordinary(2, y(0)),
+        ordinary(3, y(1)),
+        ordinary(4, p(0)),
+        ordinary(5, p(1)),
+    ]);
+    let plan = PreBindingPlan::new(bindings(&model));
+    let y = [-0.0, 2.0];
+    for (start, tol) in [
+        ([-0.0, 1.0, 0.0, 2.125, 0.0, 1.0], 0.1),
+        ([-0.0, f64::INFINITY, 0.0, f64::NAN, 0.0, 1.0], 0.1),
+    ] {
+        let mut expected = start;
+        let mut actual = start;
+        assert_eq!(
+            plan.commit_after_event_at(&model, &y, &mut actual, None, tol),
+            commit_pre_params_after_event_at(&model, &y, &mut expected, None, tol),
+        );
+        assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+    }
+
+    let mut no_destinations = [0.0, 1.0];
+    assert!(!plan.commit_after_event_at(&model, &y, &mut no_destinations, None, 0.0));
 }

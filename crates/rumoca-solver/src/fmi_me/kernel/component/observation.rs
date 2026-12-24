@@ -43,7 +43,7 @@ impl SolveMeKernel {
         scope: ObservationScope,
     ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
         let time = self.public_time_eval_time(self.time);
-        let parameters = self.params.clone();
+        let parameters = self.params.as_ref().clone();
         let mut solver_y = self.solver_y_guess.borrow().clone();
         if solver_y.len() < self.states.len() {
             return Err(contract(format!(

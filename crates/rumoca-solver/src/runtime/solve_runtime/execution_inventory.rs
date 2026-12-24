@@ -168,6 +168,10 @@ impl SolveRuntime {
         delay_runtime: DelayRuntime,
         root_condition_count: usize,
     ) -> Self {
+        let layout = &model.problem.solve_layout;
+        let pre_bindings = PreBindingPlan::new(&layout.pre_param_bindings);
+        let event_history_in_place =
+            pre_bindings.can_advance_in_place(layout.initial_event_parameter_index);
         Self {
             state_count: model.state_scalar_count(),
             solver_count: model.solver_scalar_count(),
@@ -176,7 +180,8 @@ impl SolveRuntime {
             root_condition_count,
             warning_log: RefCell::new(warnings::WarningLog::default()),
             clock_activation_cache: RefCell::new(ClockActivationCache::default()),
-            pre_bindings: PreBindingPlan::new(&model.problem.solve_layout.pre_param_bindings),
+            pre_bindings,
+            event_history_in_place,
             input_event_reach: std::cell::OnceCell::new(),
             model,
             execution,

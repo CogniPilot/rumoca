@@ -51,6 +51,10 @@ impl ObservationFrame {
 }
 
 impl ObservationSource {
+    fn stops_invocation(&self, owner: &solve::SolvePureCallOwner) -> bool {
+        is_fatal(owner, self.predicate)
+    }
+
     pub const fn predicate_output(&self) -> usize {
         self.predicate
     }
@@ -109,7 +113,7 @@ impl ObservationPlan {
             sources: Vec::new(),
             forwarding: Vec::new(),
         };
-        plan.capacity = plan.collect(
+        let warnings = plan.collect(
             owner,
             owner.body(),
             callees,
@@ -118,6 +122,13 @@ impl ObservationPlan {
         if plan.sources.is_empty() {
             return Ok(None);
         }
+        // A fatal check publishes once and returns. Calls forward the record
+        // before propagating that return through every enclosing frame.
+        let fatal = plan
+            .sources
+            .iter()
+            .any(|source| source.stops_invocation(owner));
+        plan.capacity = add(warnings, u32::from(fatal))?;
         for source in &plan.sources {
             plan.stride = plan.stride.max(add(8, source.payload_bytes)?);
         }
@@ -136,6 +147,10 @@ impl ObservationPlan {
                 && source.frames[0].operation == operation
         })
     }
+}
+
+fn is_fatal(owner: &solve::SolvePureCallOwner, predicate: usize) -> bool {
+    owner.outputs()[predicate].assertion_level() == Some(solve::SolveAssertionLevel::Error)
 }
 
 fn add(a: u32, b: u32) -> Result<u32, TypedCallCompileError> {

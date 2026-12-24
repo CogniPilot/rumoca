@@ -200,6 +200,24 @@ impl ProgramMode {
         }
         Some(result)
     }
+
+    pub(super) fn has_optional_private_entry(
+        &self,
+        slot: usize,
+        key: &PreparedKernelSource,
+        block: &ScalarProgramBlock,
+    ) -> Result<bool, String> {
+        let Self::Load(programs) = self else {
+            return Ok(true);
+        };
+        let source_key = key.private_program(block, None)?;
+        Ok(programs
+            .private
+            .borrow()
+            .front()
+            .is_some_and(|inventory| inventory.has_entry_at(slot, &source_key)))
+    }
+
     pub(crate) fn record_private(&self, programs: &[CompiledPrivateProgramWasm]) {
         if let Self::Capture(output) = self {
             output

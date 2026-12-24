@@ -478,9 +478,9 @@ fn define_function<'dae>(
         construction.functions(|owner| owner.define(body, provenance))?;
         return Ok(());
     }
-    let mut plan_shapes = certificate.values.clone();
+    let mut plan_shapes = Arc::clone(&certificate.values);
     for (name, _) in generated_boolean_values(plan) {
-        plan_shapes.insert(name.clone(), Vec::new());
+        Arc::make_mut(&mut plan_shapes).insert(name.clone(), Vec::new());
     }
     let binders = HashMap::new();
     let symbols = FunctionSymbols {

@@ -377,12 +377,17 @@ fn water_transmission(uv: vec2<f32>, surface: vec3<f32>, ray: vec3<f32>, n: vec3
     if (camera.wind.w == 0.0 && (camera.clouds.w > 0.0 || camera.reflection_enabled.x > 0.0)) {
         let normal = normalize(vec3<f32>(-water.geometry.yz, 1.0));
         let reflected = reflect(ray, normal);
-        let fresnel = 0.02 + 0.98 * pow(1.0 - max(0.0, dot(-ray, normal)), 5.0);
+        let optics = water_optics(camera.reflection_enabled.w, length(water.geometry.yz), dot(-ray, normal));
+        let fresnel = optics.x;
         color = coastal_water(color, water, fresnel, sample.a);
         let mirror_ray = vec3<f32>(reflected.xy, max(0.0, reflected.z));
         let unlit_sky = shade_environment(eye, mirror_ray, water).rgb;
         let sky = cloudy_sky(clear_sky(unlit_sky, reflected), reflected, 5u);
-        let mirrored = water_reflection(water.point, reflect(ray, vec3<f32>(0.0, 0.0, 1.0)) - reflected, sample.a);
+        var mirrored = vec4<f32>(0.0);
+        if (optics.y > 0.004) {
+            mirrored = optics.y * water_reflection(water.point,
+                reflect(ray, vec3<f32>(0.0, 0.0, 1.0)) - reflected, sample.a);
+        }
         let daylight = smoothstep(-0.12, 0.09, camera.sun_and_blend.z);
         let dusk = (1.0 - smoothstep(0.03, 0.48, abs(camera.sun_and_blend.z))) * daylight;
         let remaining = max(vec3<f32>(0.0), color - unlit_sky * fresnel);
@@ -413,8 +418,8 @@ fn water_transmission(uv: vec2<f32>, surface: vec3<f32>, ray: vec3<f32>, n: vec3
 }
 `;
 
-export async function createModelicaEnvironment(device, format, source, sampleCount = 1) {
-  const module = device.createShaderModule({label: 'Modelica Ocean environment', code: source + underwaterLight + entryPoints});
+export async function createModelicaEnvironment(device, format, source, waterOptics, sampleCount = 1) {
+  const module = device.createShaderModule({label: 'Modelica Ocean environment', code: source + waterOptics + underwaterLight + entryPoints});
   const pipeline = await device.createRenderPipelineAsync({
     layout: 'auto',
     vertex: {module, entryPoint: 'fullscreen'},
@@ -457,7 +462,7 @@ export async function createModelicaEnvironment(device, format, source, sampleCo
   }
 
   return {
-    update(projection, camera, {tide, sun, waves, bed, eyeHeight, waveTime, clouds, reflection, refraction, refractionEnabled, breakers, shafts}) {
+    update(projection, camera, {tide, sun, waves, bed, eyeHeight, waveTime, clouds, reflection, refraction, refractionEnabled, breakers, shafts, water}) {
       waveTile = syncTexture(waveTile, waves?.tile);
       seaFloor = syncTexture(seaFloor, bed?.texture);
       wakeMap = syncTexture(wakeMap, waves?.period > 0 ? waves.spectrum : null);
@@ -512,6 +517,7 @@ export async function createModelicaEnvironment(device, format, source, sampleCo
       data[124] = Number(reflection.enabled);
       data[125] = Number(refractionEnabled);
       data[126] = shafts ?? 0;
+      data[127] = water?.wind ?? waves?.wind ?? 0;
       data.set([waves?.drift?.x ?? 0, waves?.drift?.y ?? 0, waves?.period ?? 0, waves?.spectrumBlend ?? 0], 128);
       data.set([waves?.boat?.x ?? 0, waves?.boat?.y ?? 0, waves?.boat?.z ?? 0, waves?.bowLength ?? 1], 132);
       data.set([waves?.wakeAvailable ?? 0, waves?.hullSpectrumOnly ?? 0, waves?.bowAvailable ?? 0, Number(Boolean(breakers))], 136);

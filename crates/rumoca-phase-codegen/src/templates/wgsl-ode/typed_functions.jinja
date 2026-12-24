@@ -247,6 +247,41 @@ var v: i32;
 {{ dst }} = {{ binary(operators[op.operator], dst, "b", ty) }};
 {% endif -%}
 }
+{% elif op.operation == "concatenate" -%}
+{% set inner = ty.dimensions[op.axis+1:]|product -%}
+{% set outer = ty.dimensions[:op.axis]|product -%}
+{% set row_width = ty.dimensions[op.axis] * inner -%}
+{% set start = namespace(index=0) -%}
+for (var row = 0u; row < {{ outer }}u; row++) {
+{% for operand in op.operands -%}
+{% set operand_ty = program.register_types[operand] -%}
+{% set width = (operand_ty.dimensions[op.axis]|default(1)) * inner -%}
+for (var k = 0u; k < {{ width }}u; k++) {
+{{ put(dst, ty, "row * " ~ row_width ~ "u + " ~ start.index ~ "u + k",
+  get("r" ~ operand, operand_ty, "row * " ~ width ~ "u + k")) }}
+}
+{% set start.index = start.index + width -%}
+{% endfor -%}
+}
+{% elif op.operation == "project_element" -%}
+{% set aggregate = program.register_types[op.aggregate] -%}
+{% set at = namespace(index=0) -%}
+{% for index in op.indices -%}
+{% set at.index = at.index * aggregate.dimensions[loop.index0] + index -%}
+{% endfor -%}
+{{ dst }} = {{ get("r" ~ op.aggregate, aggregate, at.index ~ "u") }};
+{% elif op.operation == "project_slice" -%}
+{% set aggregate = program.register_types[op.aggregate] -%}
+for (var k = 0u; k < {{ ty.scalar_count }}u; k++) {
+var rest = k;
+var at = 0u;
+{% for axis in range(ty.dimensions|length)|reverse -%}
+{% set stride = aggregate.dimensions[axis+1:]|product -%}
+at += ({{ op.origin[axis] }}u + rest % {{ ty.dimensions[axis] }}u) * {{ stride }}u;
+rest /= {{ ty.dimensions[axis] }}u;
+{% endfor -%}
+{{ put(dst, ty, "k", get("r" ~ op.aggregate, aggregate, "at")) }}
+}
 {% elif op.operation in ["project_element_dynamic", "update_element"] -%}
 {% set aggregate = program.register_types[op.aggregate] -%}
 {% set shape = aggregate.dimensions -%}

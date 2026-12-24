@@ -75,6 +75,7 @@ impl FmiDerivativeCausalOperation<'_> {
             self.parameter_runs().len(),
             self.kinematic()
                 .map_or(0, |kinematic| kinematic.rows().intervals().count()),
+            self.rollback_ranges().len(),
         )?;
         let workspace = self.workspace(helper_bytes)?;
         let instructions = super::control_builder::instructions(self, workspace).into();
@@ -117,6 +118,7 @@ fn encoded_bound(
     intervals: usize,
     key_runs: usize,
     kinematic_runs: usize,
+    rollback_runs: usize,
 ) -> Result<usize, FmiDerivativeCausalRefusal> {
     // Conservative encoded bound, checked before instruction allocation.
     // A memory32 instruction prints in at most sixteen bytes; the fixed
@@ -129,6 +131,7 @@ fn encoded_bound(
                 .checked_mul(60)
                 .and_then(|k| n.checked_add(k))
         })
+        .and_then(|n| rollback_runs.checked_mul(60).and_then(|k| n.checked_add(k)))
         .and_then(|n| n.checked_add(4000))
         .and_then(|n| n.checked_mul(16))
         .and_then(|n| n.checked_add(512))
@@ -145,9 +148,10 @@ fn encoded_bound(
 mod tests {
     #[test]
     fn complete_control_print_budget_refuses_large_and_overflowing_sources() {
-        assert!(super::encoded_bound(0, 0, 0).unwrap() < 8 * 1024 * 1024);
-        assert!(super::encoded_bound(10000, 0, 0).is_err());
-        assert!(super::encoded_bound(0, usize::MAX, 0).is_err());
-        assert!(super::encoded_bound(usize::MAX, 0, 0).is_err());
+        assert!(super::encoded_bound(0, 0, 0, 0).unwrap() < 8 * 1024 * 1024);
+        assert!(super::encoded_bound(10000, 0, 0, 0).is_err());
+        assert!(super::encoded_bound(0, usize::MAX, 0, 0).is_err());
+        assert!(super::encoded_bound(usize::MAX, 0, 0, 0).is_err());
+        assert!(super::encoded_bound(0, 0, 0, usize::MAX).is_err());
     }
 }

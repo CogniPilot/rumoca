@@ -1,10 +1,16 @@
 complexForward
 realForward
+realForwardGrid
 complexInverse
 realInverse
 amplitudesAndPhases
 transform
 powerOfTwo
+radixTwo
+radixTwoSquare
+realInverseRadixTwoSquare
+inverseHermitianSeriesSquare
+bitReversedIndex
 mixedRadix
 twiddles
 factors

@@ -126,6 +126,12 @@ export function entityLinks(layout, values, index) {
   return Array.from({length: active}, (_, k) => poseAt(values, index * maxLinks + k, offsets.links));
 }
 
+/** One engine-neutral entity, including its active ECS links, from a committed read. */
+export function renderedEntity(layout, values, index) {
+  return {...entityPose(layout, values, index), meshId: entityMeshId(layout, values, index),
+    scale: layout.entities[index].scale, links: entityLinks(layout, values, index)};
+}
+
 /** Yaw, counterclockwise from east, of a scalar-first ENU quaternion. */
 export function yawOf([w, x, y, z]) {
   return Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));

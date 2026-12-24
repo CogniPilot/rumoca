@@ -16,9 +16,11 @@ use super::support::{
     resize_runtime_values,
 };
 
+mod clock_seed;
 mod clock_sets;
 mod tick_presettle;
 
+pub(super) use clock_seed::ClockSeedPlan;
 pub(super) use clock_sets::clock_partition_clocks;
 
 #[derive(Clone)]
@@ -345,7 +347,7 @@ impl ScalarExecutionView<'_> {
 /// between event passes ([`ScalarExecutionView::advance_condition_memory`]) rather
 /// than settling inside one. A clocked buffer is written once on its own tick
 /// (MLS §16.5) by the clock partition, so it keeps that owner.
-fn advances_between_passes(
+pub(super) fn advances_between_passes(
     role: solve::DiscreteRowRole,
     clock_owner: Option<solve::PeriodicClockId>,
 ) -> bool {
@@ -466,8 +468,17 @@ impl ScalarExecutionView<'_> {
         let mut work_p_cell = self.scalar.clock_partition_work_p.borrow_mut();
         let work_y = &mut *work_y_cell;
         let work_p = &mut *work_p_cell;
-        copy_runtime_values_into(work_y, eval_y, "clock partition work y")?;
-        copy_runtime_values_into(work_p, eval_p, "clock partition work p")?;
+        if let Some(seed) = &self.scalar.clock_partition_seed
+            && matches!(mode, ClockPartitionPassMode::Filtered { .. })
+            && seed.matches_extent(eval_y, eval_p)
+        {
+            seed.copy_at((eval_y, eval_p), (work_y, work_p), |clock| {
+                self.periodic_clock_active(clock, t, "clock partition")
+            })?;
+        } else {
+            copy_runtime_values_into(work_y, eval_y, "clock partition work y")?;
+            copy_runtime_values_into(work_p, eval_p, "clock partition work p")?;
+        }
         if let ClockPartitionPassMode::Filtered { snapshot, .. } = mode {
             self.seed_root_relation_overrides(snapshot, work_p);
         }
@@ -1127,28 +1138,16 @@ impl ScalarExecutionView<'_> {
         let eval_p = &*p;
         let mut eval_p_cache = EventEvalParamCache::default();
         let mut writes = Vec::new();
-        for row_idx in 0..self.model.problem.discrete.rhs.len() {
-            if self.scalar.event_transaction_coverage.discrete_rows[row_idx]
-                || !advances_between_passes(
-                    self.model.problem.discrete.row_roles[row_idx],
-                    self.model.problem.discrete.clock_owners[row_idx],
-                )
-            {
-                continue;
-            }
-            let input = DiscreteRowEvalInput {
-                snapshot,
-                row_idx,
-                eval_y,
-                eval_p,
+        self.collect_condition_memory(
+            snapshot,
+            RowEvalPoint {
+                y: eval_y,
+                p: eval_p,
                 t,
-            };
-            if let Some(value) =
-                self.eval_discrete_row_for_pre_snapshot(input, &mut eval_p_cache)?
-            {
-                writes.push((self.model.problem.discrete.update_targets[row_idx], value));
-            }
-        }
+            },
+            &mut eval_p_cache,
+            &mut writes,
+        )?;
         for row in self.scalar.structured_discrete_rows.rows().iter().copied() {
             if self.scalar.event_transaction_coverage.structured_updates[row.update_index]
                 || !advances_between_passes(row.role, row.clock_owner)
@@ -1183,6 +1182,46 @@ impl ScalarExecutionView<'_> {
             )?;
         }
         Ok(changed)
+    }
+
+    fn collect_condition_memory(
+        &self,
+        snapshot: &DiscretePreSnapshot<'_>,
+        point: RowEvalPoint<'_>,
+        cache: &mut EventEvalParamCache,
+        writes: &mut Vec<DiscreteRowValue>,
+    ) -> Result<(), RuntimeSolveError> {
+        if !solve_eval::nan_trace::nan_trace_enabled()
+            && !tracing::enabled!(target: "rumoca_solver::discrete_rows", tracing::Level::TRACE)
+            && let Some(batch) = self
+                .scalar
+                .lifecycle()
+                .and_then(|code| code.condition_memory.as_ref())
+        {
+            return batch.evaluate(self, snapshot, point, cache, writes);
+        }
+        let discrete = &self.model.problem.discrete;
+        for row_idx in 0..discrete.rhs.len() {
+            if self.scalar.event_transaction_coverage.discrete_rows[row_idx]
+                || !advances_between_passes(
+                    discrete.row_roles[row_idx],
+                    discrete.clock_owners[row_idx],
+                )
+            {
+                continue;
+            }
+            let input = DiscreteRowEvalInput {
+                snapshot,
+                row_idx,
+                eval_y: point.y,
+                eval_p: point.p,
+                t: point.t,
+            };
+            if let Some(value) = self.eval_discrete_row_for_pre_snapshot(input, cache)? {
+                writes.push((discrete.update_targets[row_idx], value));
+            }
+        }
+        Ok(())
     }
 
     /// Evaluate every `reinit` active in the pass on the coordinate the pass
@@ -1551,6 +1590,14 @@ impl ScalarExecutionView<'_> {
         // programs in issued order over a working state that carries each
         // produced value forward gives every reader the instant's value; a
         // program with no such reader sees exactly the pass-entry state.
+        // With independent guarded reads, no private work value is observed
+        // before the staged writes commit. Keep the ordinary path for relation
+        // overrides, trace output, or caller coordinates outside the layout.
+        let frozen_entry = self.scalar.guarded_rows_read_frozen_entry
+            && input.snapshot.root_relation_overrides.is_empty()
+            && input.eval_y.len() == self.model.problem.layout.y_scalars()
+            && input.eval_p.len() == self.model.problem.layout.p_scalars()
+            && !tracing::enabled!(target: "rumoca_solver::guarded_assignments", tracing::Level::TRACE);
         let mut work = None;
         for program_index in 0..self.scalar.guarded_assignment_programs.len() {
             if self.scalar.event_transaction_coverage.guarded_assignments[program_index] {
@@ -1577,13 +1624,17 @@ impl ScalarExecutionView<'_> {
             if !self.guarded_assignment_accepts_snapshot(program_index, input.snapshot, input.t)? {
                 continue;
             }
-            if work.is_none() {
+            if work.is_none() && !frozen_entry {
                 work = Some((
                     copy_runtime_values(input.eval_y, "guarded row work y")?,
                     copy_runtime_values(input.eval_p, "guarded row work p")?,
                 ));
             }
-            let (work_y, work_p) = work.as_mut().expect("an admitted row owns work storage");
+            let (work_y, work_p) = work
+                .as_ref()
+                .map_or((input.eval_y, input.eval_p), |(y, p)| {
+                    (y.as_slice(), p.as_slice())
+                });
             let row_p = eval_p_cache.params(work_p);
             let row_p_with_root_overrides;
             let row_p = if input.snapshot.root_relation_overrides.is_empty() {
@@ -1604,13 +1655,15 @@ impl ScalarExecutionView<'_> {
                 input.t,
                 &mut values,
             )?;
-            self.apply_guarded_assignment_outputs(
-                program_index,
-                &values,
-                input.snapshot.root_relation_overrides,
-                work_y,
-                work_p,
-            )?;
+            if let Some((work_y, work_p)) = work.as_mut() {
+                self.apply_guarded_assignment_outputs(
+                    program_index,
+                    &values,
+                    input.snapshot.root_relation_overrides,
+                    work_y,
+                    work_p,
+                )?;
+            }
             guarded_values.push((program_index, values));
         }
         Ok(guarded_values)
@@ -1842,8 +1895,6 @@ impl ScalarExecutionView<'_> {
     ) -> Result<bool, RuntimeSolveError> {
         let mut changed_any = false;
         for event_iteration in 0..max_iters {
-            let mut eval_p = self.scalar.observation_refresh_p_scratch.borrow_mut();
-            copy_runtime_values_into(&mut eval_p, p, "observation refresh P snapshot")?;
             let snapshot = DiscretePreSnapshot {
                 row_filter: EventUpdateRowFilter::All,
                 root_relation_overrides: &[],
@@ -1864,15 +1915,16 @@ impl ScalarExecutionView<'_> {
                     "observation refresh row values",
                 )?;
             }
+            // Each observation evaluates against the same entry buffers.
+            // Only success at every row publishes the staged writes below.
             self.collect_uncoupled_scalar_observation_values(
                 y,
-                &eval_p,
+                p,
                 t,
                 &snapshot,
                 &mut eval_p_cache,
                 &mut values,
             )?;
-            drop(eval_p);
             let mut changed = false;
             for (target, value) in values.iter().copied() {
                 changed |= solve_eval::apply_scalar_slot_value_exact(target, value, y, p)?;

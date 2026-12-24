@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.mjs';
 import {poseToScene} from './frames.mjs';
-import {entityLinks, entityMeshId, entityPose} from './render-system.mjs';
+import {renderedEntity} from './render-system.mjs';
 
 export {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from './render-system.mjs';
 
@@ -89,9 +89,10 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x
   return {
     update(values) {
       entities.forEach(({body, mesh, placeLinks}, index) => {
-        mesh(entityMeshId(layout, values, index));
-        poseToScene(entityPose(layout, values, index), body);
-        placeLinks(entityLinks(layout, values, index));
+        const entity = renderedEntity(layout, values, index);
+        mesh(entity.meshId);
+        poseToScene(entity, body);
+        placeLinks(entity.links);
       });
     },
     /** Entity `index`'s placed body, for a camera to follow. */

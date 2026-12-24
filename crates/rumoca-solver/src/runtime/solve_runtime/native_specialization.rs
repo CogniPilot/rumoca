@@ -249,7 +249,7 @@ impl ScalarExecutionView<'_> {
         Ok(())
     }
 
-    fn project_checked_root_program(
+    pub(super) fn project_checked_root_program(
         &self,
         program: usize,
         selected: &[(usize, usize)],
@@ -503,7 +503,7 @@ fn copy_interpreted_program_outputs(
     Ok(())
 }
 
-fn copy_compiled_program_outputs(
+pub(super) fn copy_compiled_program_outputs(
     values: &[f64],
     program: usize,
     selected: &[(usize, usize)],
@@ -542,14 +542,14 @@ fn fill_successful_action_outputs(
 }
 
 /// One program and its selected `(output, offset)` pairs.
-type ProgramGroup = (usize, Box<[(usize, usize)]>);
+pub(super) type ProgramGroup = (usize, Box<[(usize, usize)]>);
 
 /// Selected outputs of a scalar program block grouped by owning program, in
 /// ascending program order, each with its offset in the program's outputs:
 /// formed once for a fixed selection such as a root plan's.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ProgramSelection {
-    groups: Box<[ProgramGroup]>,
+    pub(super) groups: Box<[ProgramGroup]>,
 }
 
 impl ProgramSelection {

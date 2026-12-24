@@ -1,3 +1,4 @@
+import {skyNoiseGLSL} from './ocean-sky.mjs';
 import {createProfiledWorker} from './worker-profile.mjs';
 import T from './vendor/three-browser.mjs';
 import {loadWreckHull,hullMaterials,wreckRenderer} from './wreck-hull.mjs';
@@ -289,7 +290,7 @@ async function loadVolume(){
       const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(b),3));
       g.computeVertexNormals();
       const offset=new T.Vector3(site.east,site.north,harborBed.height(site.east,site.north)-site.burial);
-      bedMesh=new T.Mesh(g,wreckSeabedMaterial(T,schedule,offset));
+      bedMesh=new T.Mesh(g,wreckSeabedMaterial(T,schedule,skyNoiseGLSL,offset));
       bedMesh.visible=el('bed').checked;scene.add(bedMesh);schedule();
     }),
     fieldBytes(site.id+'-streamlines.bin.gz').then(b=>{paths=readTraces(b,data,passage);schedule();}),

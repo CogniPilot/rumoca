@@ -378,7 +378,7 @@ fn public_observation_refreshes_clock_alias_without_mutating_event_state() {
     for observation_time in [event_time.next_down(), event_time, event_time.next_up()] {
         let mut kernel = instantiate(&observation_clock_alias_model());
         kernel.time = observation_time;
-        kernel.params = vec![1.0, 1.0];
+        kernel.params = Rc::new(vec![1.0, 1.0]);
 
         let observation = kernel
             .observe()
@@ -390,11 +390,37 @@ fn public_observation_refreshes_clock_alias_without_mutating_event_state() {
             "public observation sees neither the event-engine clock leaf nor its alias"
         );
         assert_eq!(
-            kernel.params,
-            vec![1.0, 1.0],
+            kernel.params.as_slice(),
+            &[1.0, 1.0],
             "observation must not change the canonical event-iteration coordinate"
         );
     }
+}
+
+#[test]
+fn canonical_parameter_snapshots_share_values_and_preserve_exact_bits_on_restore() {
+    let mut kernel = instantiate(&observation_clock_alias_model());
+    Rc::make_mut(&mut kernel.params)[0] = -0.0;
+    let time = kernel.time;
+    let states = kernel.states.clone();
+    kernel.cache_root_conditions(time, &states, &[12.0]);
+    let saved = kernel.fmu_state().unwrap();
+
+    assert!(Rc::ptr_eq(&saved.component.params, &kernel.params));
+    assert!(Rc::ptr_eq(
+        &saved.component.root_cache.as_ref().unwrap().parameters,
+        &kernel.params,
+    ));
+    Rc::make_mut(&mut kernel.params)[0] = 0.0;
+    assert!(kernel.cached_root_conditions(time, &states).is_none());
+    assert_eq!(saved.component.params[0].to_bits(), (-0.0_f64).to_bits());
+
+    kernel.reset_to_fmu_state(&saved).unwrap();
+    assert!(Rc::ptr_eq(&saved.component.params, &kernel.params));
+    assert_eq!(
+        kernel.cached_root_conditions(time, &states),
+        Some(vec![12.0])
+    );
 }
 
 /// Standalone test construction copies its bare model once without granting
@@ -531,7 +557,7 @@ fn frozen_relation_memory_orients_only_original_exact_zero_indicators() {
         (0.0, 1.0, -f64::EPSILON),
     ] {
         kernel.states[0] = state;
-        kernel.params[0] = memory;
+        Rc::make_mut(&mut kernel.params)[0] = memory;
         kernel.clear_runtime_caches();
         let mut values = vec![0.0; kernel.indicator_plan.len()];
         kernel.event_indicators_into(&mut values).unwrap();
@@ -639,7 +665,11 @@ fn certified_algebraic_delay_history_uses_the_owned_values_after_a_warm_guess_ch
     let mut kernel = instantiate(&model);
     kernel
         .runtime
-        .initialize_delay_history(0.0, &model.initial_y, &mut kernel.params)
+        .initialize_delay_history(
+            0.0,
+            &model.initial_y,
+            Rc::make_mut(&mut kernel.params).as_mut_slice(),
+        )
         .unwrap();
     kernel
         .runtime
@@ -652,7 +682,7 @@ fn certified_algebraic_delay_history_uses_the_owned_values_after_a_warm_guess_ch
     kernel.cache_algebraic_coordinate(kernel.time, &kernel.states, &kernel.params, &complete);
     kernel.solver_y_guess.borrow_mut()[1] = -123.0;
     kernel.commit_delay_point().unwrap();
-    let mut queried = kernel.params.clone();
+    let mut queried = kernel.params.as_ref().clone();
     kernel
         .runtime
         .refresh_delay_values(0.75, &complete, &mut queried)
@@ -707,7 +737,11 @@ fn certified_algebraic_delay_inputs_use_owned_values_before_duration_evaluation(
     let mut kernel = instantiate(&model);
     kernel
         .runtime
-        .initialize_delay_history(0.0, &model.initial_y, &mut kernel.params)
+        .initialize_delay_history(
+            0.0,
+            &model.initial_y,
+            Rc::make_mut(&mut kernel.params).as_mut_slice(),
+        )
         .unwrap();
     kernel
         .runtime

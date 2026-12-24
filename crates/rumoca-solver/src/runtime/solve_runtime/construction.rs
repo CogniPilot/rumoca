@@ -324,15 +324,21 @@ impl SolveRuntime {
         let visible_value_plan =
             visible_value_plan(&visible_rows, model.visible_projection.scalar_count());
         let root_condition_plan = root_condition_plan(model);
+        let discrete_rhs = prepare(
+            |primary| &primary.discrete_rhs,
+            model.problem.discrete.rhs.clone(),
+        )?;
         let compiled_lifecycle = execution_backend
             .as_ref()
             .map(|backend| {
                 CompiledLifecycle::new(
                     &model_owner.execution_source(),
                     (&visible_rows, visible_value_plan.as_ref()),
+                    root_condition_plan.as_ref(),
                     &structured_discrete_scalar_rhs,
                     &guarded_assignment_programs,
                     backend.as_ref(),
+                    (&discrete_rhs, &event_transaction_coverage),
                 )
             })
             .transpose()?;
@@ -613,12 +619,8 @@ impl SolveRuntime {
                 solve::ParameterAssertionReceipts::new(model),
             )),
             root_condition_plan,
-            discrete_rhs: prepare(
-                |primary| &primary.discrete_rhs,
-                model.problem.discrete.rhs.clone(),
-            )?,
+            discrete_rhs,
             observation_refresh_scalar_rows,
-            observation_refresh_p_scratch: RefCell::new(Vec::new()),
             observation_refresh_values_scratch: RefCell::new(Vec::new()),
             clock_partition_intermediates: prepare(
                 |primary| &primary.clock_partition_intermediates,
@@ -628,7 +630,11 @@ impl SolveRuntime {
             clock_partition_structured_rows,
             clock_partition_work_y: RefCell::new(Vec::new()),
             clock_partition_work_p: RefCell::new(Vec::new()),
+            clock_partition_seed: discrete_rows::ClockSeedPlan::prepare(&model.problem),
             guarded_assignment_programs,
+            guarded_rows_read_frozen_entry: guarded_assignments::can_read_frozen_event_entry(
+                &model.problem.discrete,
+            ),
             event_transaction_programs,
             event_transaction_coverage,
             accepted_step_assertions,

@@ -34,3 +34,25 @@ fn parameter_invalidation_clears_presence_without_changing_an_existing_clone() {
     assert_eq!(values.get(1), Some(3.0));
     assert_eq!(retained.get(1).unwrap().to_bits(), (-0.0f64).to_bits());
 }
+
+#[test]
+fn cached_runs_copy_only_complete_footprints() {
+    let runs = copy_runs(vec![5, 3, 2, 5]);
+    assert_eq!(runs, [2..4, 5..6]);
+    let mut values = StaticRefreshValues::default();
+    values.reset(7);
+    values.set(2, -0.0);
+    values.set(3, 3.0);
+    let mut destination = [9.0; 7];
+    assert!(!values.copy_cached_runs(&runs, &mut destination));
+    assert_eq!(destination, [9.0; 7]);
+
+    values.set(5, 5.0);
+    assert!(values.copy_cached_runs(&runs, &mut destination));
+    assert_eq!(destination, [9.0, 9.0, 0.0, 3.0, 9.0, 5.0, 9.0]);
+    assert_eq!(destination[2].to_bits(), (-0.0f64).to_bits());
+
+    values.reset(7);
+    assert!(!values.copy_cached_runs(&runs, &mut destination));
+    assert_eq!(destination[2].to_bits(), (-0.0f64).to_bits());
+}

@@ -53,19 +53,19 @@ function diveSurfaces(T){
  };
 }
 // Both CFD inspectors place the game's sediment textures at the same harbor coordinates.
-function wreckSeabedMaterial(T,onReady,offset=new T.Vector3()){
+function wreckSeabedMaterial(T,onReady,skyNoiseGLSL,offset=new T.Vector3()){
  const maps=diveSurfaces(T);
  const illumination={sunStrength:{value:0},causticShift:{value:new T.Vector2()},
    wreckFlux:{value:null},wreckDepth:{value:null},wreckProjection:{value:new T.Matrix4()},
    waterRay:{value:new T.Vector3(0,0,-1)}};
  const material=harborTerrainMaterial(T,illumination,
-   {sand:maps.sand.albedo,height:maps.sand.relief,ready:{value:0}},{value:0},maps,{mapOffset:offset});
+   {sand:maps.sand.albedo,height:maps.sand.relief,ready:{value:0}},{value:0},maps,{mapOffset:offset,skyNoiseGLSL});
  material.vertexColors=false;material.side=T.DoubleSide;
  maps.load().then(onReady);
  return material;
 }
 // One world-space material spans the deep survey, datum strip and beach.
-function harborTerrainMaterial(T,illumination,terrainTextures,tide,dive,{mapOffset=new T.Vector3(),lightField}={}){
+function harborTerrainMaterial(T,illumination,terrainTextures,tide,dive,{mapOffset=new T.Vector3(),lightField,skyNoiseGLSL}){
  const m=new T.MeshStandardMaterial({vertexColors:true,roughness:.86});
  m.userData.terrainTextures=terrainTextures;
  m.onBeforeCompile=s=>{
