@@ -6,6 +6,16 @@
 `llvm_ad_mono_polarized` variant and uses deterministic solver settings
 with seed 42. The capture records the installed dependency versions.
 
+Use the existing Python shell for setup and the Cargo wrapper for capture.
+Install the pinned reference package in a local virtualenv:
+
+```sh
+nix develop .#python --command python3 -m venv target/rf-reference-venv
+target/rf-reference-venv/bin/python -m pip install 'sionna-rt==2.2.1'
+nix develop .#python --command cargo xtask verify python-reference sionna-rt \
+  --python target/rf-reference-venv/bin/python > target/rf-reference.json
+```
+
 The cases cover a 32 m isotropic direct radio link and a monostatic radar
 view of a 3 m² point reflector 48 m away. Each case uses one vertically
 polarized isotropic element per device, a carrier of 1.8, 3.5, or 28 GHz,

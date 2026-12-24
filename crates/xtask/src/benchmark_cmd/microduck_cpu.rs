@@ -324,17 +324,77 @@ fn paired_ratios(tsv: &str) -> Result<Value> {
         cpu.push(values[3] / values[2]);
     }
     ensure!(cpu.len() == PAIRS, "expected {PAIRS} CPU timing pairs");
-    let describe = |mut ratios: Vec<f64>| {
-        ratios.sort_by(f64::total_cmp);
-        json!({
-            "pairs": PAIRS,
-            "median_rumoca_over_reference": (ratios[PAIRS / 2 - 1] + ratios[PAIRS / 2]) * 0.5,
-            "rumoca_wins": ratios.iter().filter(|ratio| **ratio < 1.).count(),
-            "min_ratio": ratios[0],
-            "max_ratio": ratios[PAIRS - 1],
-        })
+    Ok(json!({"wall": describe(wall)?, "cpu": describe(cpu)?}))
+}
+
+fn describe(mut ratios: Vec<f64>) -> Result<Value> {
+    ensure!(!ratios.is_empty(), "missing paired timings");
+    ratios.sort_by(f64::total_cmp);
+    let count = ratios.len();
+    Ok(json!({
+        "pairs": count,
+        "median_rumoca_over_reference": (ratios[(count - 1) / 2] + ratios[count / 2]) * 0.5,
+        "rumoca_wins": ratios.iter().filter(|ratio| **ratio < 1.).count(),
+        "min_ratio": ratios[0],
+        "max_ratio": ratios[count - 1],
+    }))
+}
+
+pub(crate) fn historical(root: &Path) -> Result<()> {
+    let results = root.join("examples/benchmarks/microduck_cpu/results");
+    let mut samples = BTreeMap::new();
+    for (label, suffix) in [
+        ("wall_us_per_step", "us"),
+        ("whole_process_cycles", "cycles"),
+        ("whole_process_instructions", "instructions"),
+    ] {
+        let mut ratios = Vec::new();
+        for name in ["separate-core-9.tsv", "separate-core-13.tsv"] {
+            append_historical_ratios(
+                &fs::read_to_string(results.join(name))?,
+                suffix,
+                &mut ratios,
+            )?;
+        }
+        samples.insert(label, describe(ratios)?);
+    }
+    let same = paired_ratios(&fs::read_to_string(
+        results.join("same-process-core-11.tsv"),
+    )?)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "separate_processes_vs_mujoco": samples, "same_process_vs_mujoco": same,
+        }))?
+    );
+    Ok(())
+}
+
+fn append_historical_ratios(tsv: &str, suffix: &str, ratios: &mut Vec<f64>) -> Result<()> {
+    let mut rows = tsv.lines();
+    let header = rows.next().context("missing historical timing header")?;
+    let column = |prefix| {
+        let name = format!("{prefix}_{suffix}");
+        header
+            .split('\t')
+            .position(|field| field == name)
+            .with_context(|| format!("missing timing column {name}"))
     };
-    Ok(json!({"wall": describe(wall), "cpu": describe(cpu)}))
+    let current = column("cpu-private-factors")?;
+    let native = column("native")?;
+    for row in rows {
+        let parse = |index| -> Result<f64> {
+            let value: f64 = row
+                .split('\t')
+                .nth(index)
+                .context("missing historical timing value")?
+                .parse()?;
+            ensure!(value.is_finite() && value > 0., "invalid historical timing");
+            Ok(value)
+        };
+        ratios.push(parse(current)? / parse(native)?);
+    }
+    Ok(())
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {

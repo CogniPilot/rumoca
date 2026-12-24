@@ -10,6 +10,7 @@ pub(crate) mod microduck_cpu;
 pub(crate) mod microduck_cuda;
 pub(crate) mod microduck_speed;
 pub(crate) mod neural;
+pub(crate) mod python_reference;
 
 fn first_allowed_core() -> Result<usize> {
     fs::read_to_string("/proc/self/status")?

@@ -25,8 +25,11 @@ Use the opt-in Linux benchmark shell. It supplies Rust, OpenModelica,
 Rumoca, Modelica 4.1.0, Bullet, Coal, and the native MuJoCo 4.0.1 SDK.
 The ordinary development shell shares the pinned compiler packages.
 Nix realizes the benchmark SDKs when the benchmark shell is selected.
+Start in the Rumoca repository root and enter the Modelica models workspace
+to select its Rust xtask and pinned environment.
 
 ```sh
+cd infra/modelica_models
 nix develop .#benchmarks --max-jobs 1 --cores 2
 cargo xtask collision distance
 cargo xtask collision recovery

@@ -16,6 +16,7 @@ mod parity_comparator;
 mod parity_sweep;
 #[cfg(test)]
 mod parity_sweep_tests;
+mod rf_reference;
 mod template_runtime_groups;
 #[cfg(test)]
 mod template_runtime_tests;
@@ -602,6 +603,8 @@ pub(crate) enum VerifyCommand {
     MicroduckCuda(crate::benchmark_cmd::microduck_cuda::MicroduckCudaArgs),
     /// Run the pinned MicroDuck CPU replay and compare it against MuJoCo.
     MicroduckCpu(crate::benchmark_cmd::microduck_cpu::Args),
+    /// Report the archived paired MicroDuck CPU timings.
+    MicroduckCpuHistory,
     /// Compile and compare the pinned AgiBot free and collision physics steps.
     AgibotSpeed(crate::benchmark_cmd::agibot_speed::Args),
     #[command(flatten)]
@@ -620,6 +623,10 @@ pub(crate) enum VerifyCommand {
     Workspace(test_cmd::WorkspaceArgs),
     /// Environment-dependent example template runtime checks
     TemplateRuntimes(VerifyTemplateRuntimeArgs),
+    /// Compare the Modelica RF scene trace with the pinned Sionna RT reference.
+    RfReference { trace: PathBuf },
+    /// Run a benchmark adapter requiring an upstream Python API.
+    PythonReference(crate::benchmark_cmd::python_reference::PythonReferenceArgs),
     /// Fetch example Modelica library caches and compile example models
     Examples,
     /// Real VS Code extension-host MSL smoke check
@@ -839,6 +846,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::EstimatorManifest(args) => crate::benchmark_cmd::manifest::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
         VerifyCommand::MicroduckCpu(args) => crate::benchmark_cmd::microduck_cpu::run(root, &args),
+        VerifyCommand::MicroduckCpuHistory => crate::benchmark_cmd::microduck_cpu::historical(root),
         VerifyCommand::AgibotSpeed(args) => crate::benchmark_cmd::agibot_speed::run(root, &args),
         VerifyCommand::Cuda(command) => command.run(root),
         VerifyCommand::MicroduckSpeedGate(args) => {
@@ -849,6 +857,10 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::Kani(args) => kani::run(root, &args),
         VerifyCommand::Workspace(args) => args.run(root),
         VerifyCommand::TemplateRuntimes(args) => run_template_runtime_checks(root, args),
+        VerifyCommand::RfReference { trace } => rf_reference::run(root, &trace),
+        VerifyCommand::PythonReference(args) => {
+            crate::benchmark_cmd::python_reference::run(root, &args)
+        }
         VerifyCommand::Examples => run_examples_smoke(root),
         VerifyCommand::VscodeMsl(args) => run_vscode_editor_msl_smoke(root, args.install_prereqs),
         VerifyCommand::LspMslCompletionTimings(args) => run_lsp_msl_completion_timings(root, args),

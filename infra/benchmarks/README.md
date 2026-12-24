@@ -41,6 +41,10 @@ The full report includes trajectory and contact-force checks, an isolated foot-c
 
 ## Running benchmarks
 
+Use the [shared benchmark commands and environments](../../examples/benchmarks/README.md#benchmark-commands-and-environments).
+The native collision suites have their own Rust xtask workspace. Run their
+commands from `infra/modelica_models`.
+
 | Benchmark | Entry point | What it measures |
 | --- | --- | --- |
 | [Neural networks](neural_networks/README.md) | `cargo xtask verify neural-benchmark` | Forward output, gradient agreement and synchronized execution time against the fastest validated reference |

@@ -1,6 +1,6 @@
 # Modelica RF sensors and channel propagation
 
-Start this implementation after the rendering work. Use Sionna RT v2.2.1
+Use Sionna RT v2.2.1
 (`cbdf02e`) as the first fixed parity reference. Use the technical report
 revision [v3](https://arxiv.org/abs/2504.21719v3) for propagation models and algorithms. Record additions in later releases
 as explicit deltas. The v2.2.1 RCS tests include a change to the rotation of
@@ -69,3 +69,50 @@ to test the ECS scene binding and path visibility.
 Keep the rest of the matrix open after that gate. Treat historical or future features,
 including RIS support in older Sionna RT releases, as release-specific
 capabilities and identify their reference version before comparing them.
+
+## Modelica reference scene
+
+[ReferenceScene.mo](ReferenceScene.mo) connects the same pose providers to the
+renderer and the radio system. Its moving wall takes all paths from clear to
+blocked and back. The receiver and reflector positions stay fixed between
+these comparisons, with their velocity inputs set to reproduce each reference
+snapshot. The regression checks the path outputs and three OFDM subcarriers,
+including output retention between sensor samples.
+
+With a Modelica compiler and MSL 4.1.0, load `modelica/Rumoca/package.mo` and
+`ReferenceScene.mo`. Simulate `ReferenceScene` through 0.25 s with a 0.01 s
+output interval to CSV, then run
+`cargo xtask verify rf-reference ReferenceScene_res.csv`.
+The check compares visibility, delay, Doppler, power and complex coefficients
+against the pinned observations. It also checks the analytic values and output
+timestamps. The same CSV contract applies to a trace from the direct-Wasm
+runtime.
+
+## PHY and network integration
+
+The Modelica channel-frequency-response function maps each sampled path to
+subcarrier offsets and OFDM symbol times. Link-level verification can keep
+the resource grid, pilot estimators, equalizers, modem and coding blocks
+separate. Start with ideal channel knowledge and an AWGN/QPSK reference
+before adding 5G NR uplink features and interference. Use Rumoca.FFT for
+sampled OFDM modulation and demodulation. [Sionna PHY](https://nvlabs.github.io/sionna/phy/),
+[5G NR uplink tutorial](https://nvlabs.github.io/sionna/phy/tutorials/notebooks/5G_NR_PUSCH.html)
+
+For multi-cell simulation, use a separately calibrated mapping from
+post-equalization SINR to block-error rate. That permits slot-level scheduling,
+link adaptation, and power control to reuse the same RF scene and link data.
+Calibrate by modulation and coding, code-block size, and receiver. Use
+link-level captures to check the reduction before comparing multi-cell
+throughput, latency and fairness. [Sionna SYS](https://nvlabs.github.io/sionna/sys/),
+[PHY abstraction](https://nvlabs.github.io/sionna/sys/api/sionna.sys.PHYAbstraction.html)
+
+## Provenance
+
+The Modelica source and validation harness are Rumoca code under Apache-2.0.
+The optional upstream fixture generator uses locally installed Sionna RT and
+Mitsuba. The repository records numeric reference observations and their
+generator. Sionna and Mitsuba are used only in the separate reference
+environment. The PHY and SYS documentation is a design and validation
+reference. [Sionna license](https://github.com/NVlabs/sionna/blob/v2.2.1/LICENSE),
+[Sionna RT license](https://github.com/NVlabs/sionna-rt/blob/v2.2.1/LICENSE),
+[Mitsuba license](https://github.com/mitsuba-renderer/mitsuba3/blob/v3.9.1/LICENSE)
