@@ -20,6 +20,8 @@ pub use component_build::{
 pub use component_build::{
     FixedNativeGuestCore, build_fixed_native_guest_core, build_fixed_native_guest_core_cached,
 };
+#[cfg(feature = "component-build")]
+pub use derivative_operation::LinkableFmiDerivativeOperationWasm;
 pub use derivative_operation::{
     CompiledFmiDerivativeOperationWasm, compile_fmi_derivative_operation_wasm,
 };

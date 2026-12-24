@@ -34,12 +34,12 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(code: &crate::CompiledFmiDerivativeOperationWasm) -> Self {
+    fn new(code: &crate::LinkableFmiDerivativeOperationWasm) -> Self {
         let engine = Engine::default();
         let mut store = Store::new(&engine, ());
         let mut at = [0usize; 8];
         let mut end = 64usize;
-        for (arg, bytes) in code.workspace().regions() {
+        for (arg, bytes) in code.original().workspace().regions() {
             at[arg as usize] = end;
             end = (end + bytes as usize + 15) & !7;
         }
@@ -50,27 +50,17 @@ impl Runner {
         .unwrap();
         let mut linker = Linker::new(&engine);
         linker.define("env", "memory", memory).unwrap();
-        for (name, artifact, export) in [
-            ("static_refresh", code.static_program(), "eval_assignments"),
-            (
-                "dynamic_refresh",
-                code.dynamic_program(),
-                "eval_assignments",
-            ),
-            ("values", Some(code.values()), "eval_values"),
-            ("kinematic_values", code.kinematic(), "eval_values"),
-        ] {
-            let Some(artifact) = artifact else { continue };
-            let module = wasmi::Module::new(&engine, artifact.module_bytes()).unwrap();
+        for (name, bytes) in code.helpers() {
+            let module = wasmi::Module::new(&engine, bytes).unwrap();
             let instance = linker
                 .instantiate(&mut store, &module)
                 .unwrap()
                 .start(&mut store)
                 .unwrap();
-            let function = instance.get_func(&store, export).unwrap();
-            linker.define("operation", name, function).unwrap();
+            let function = instance.get_func(&store, name).unwrap();
+            linker.define("env", name, function).unwrap();
         }
-        let module = wasmi::Module::new(&engine, code.module_bytes()).unwrap();
+        let module = wasmi::Module::new(&engine, code.control()).unwrap();
         let instance = linker
             .instantiate(&mut store, &module)
             .unwrap()
@@ -211,6 +201,7 @@ fn kinematic_rows_over_a_settled_coordinate_match_the_complete_values_bit_for_bi
         )
         .unwrap();
     assert!(code.module_bytes().len() <= plan.encoded_byte_bound() as usize);
+    let code = code.into_linkable().unwrap();
     let mut runner = Runner::new(&code);
     let y_cells = op.source().problem().layout.y_scalars();
     let p = root.model().parameters.to_vec();

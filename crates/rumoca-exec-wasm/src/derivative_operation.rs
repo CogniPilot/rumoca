@@ -1,6 +1,8 @@
 //! Unactivated code product for one complete original causal FMI derivative.
 #[cfg(feature = "precompiled-programs")]
 mod artifact;
+#[cfg(feature = "component-build")]
+mod linkable;
 use crate::CheckedNativeWasmCapacityPolicy;
 use crate::{CompiledNativeCallProgramWasm, WasmCompileError};
 #[cfg(feature = "precompiled-programs")]
@@ -8,6 +10,8 @@ pub use artifact::{
     BoundFmiDerivativeOperation, FmiDerivativeCall, FmiDerivativeFailure, FmiKinematicCall,
     PrecompiledFmiDerivativeOperation,
 };
+#[cfg(feature = "component-build")]
+pub use linkable::LinkableFmiDerivativeOperationWasm;
 use rumoca_ir_solve::fmi::{FmiDerivativeCausalOperation, FmiDerivativeWorkspace};
 
 pub struct CompiledFmiDerivativeOperationWasm {
