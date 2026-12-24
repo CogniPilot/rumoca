@@ -90,6 +90,9 @@ nix develop .#docs      # mdBook and docs WASM tools
 nix develop .#full      # all optional development tools
 ```
 
+Use the Python shell for [Python-based reference benchmarks](examples/benchmarks/README.md)
+and run them through Cargo xtask.
+
 Use `cargo run -p rumoca -- ...` while developing the compiler. Building the
 store-native package remains an explicit `nix build .#rumoca` operation.
 

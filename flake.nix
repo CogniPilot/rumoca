@@ -465,10 +465,18 @@
           pkgs.nodejs_22
           pkgs.wasm-pack
         ];
-        pythonShell = templateRuntimeShell [
-          ciPython
-          pkgs.maturin
-        ];
+        pythonShell =
+          (templateRuntimeShell [
+            ciPython
+            pkgs.maturin
+          ]).overrideAttrs
+            (
+              _:
+              pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+                # Dr.Jit loads LLVM dynamically for the Sionna RT CPU reference.
+                DRJIT_LIBLLVM_PATH = "${pkgs.llvmPackages_18.llvm.lib}/lib/libLLVM.so";
+              }
+            );
         juliaShell = templateRuntimeShell (pkgs.lib.optionals pkgs.stdenv.isLinux [ ciJulia ]);
         modelicaShell = templateRuntimeShell (pkgs.lib.optionals pkgs.stdenv.isLinux [ openModelicaCli ]);
         # The FMI job's Python is a venv holding only FMPy (installed by pip), so the

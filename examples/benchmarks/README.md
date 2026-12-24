@@ -11,11 +11,16 @@ reporting. Use a reference adapter in the language required by the upstream
 runtime, such as Python for JAX, CasADi, Sionna RT and MuJoCo Warp or C for
 the MuJoCo native SDK.
 
-The existing Nix shells provision optional dependencies for those commands.
+Use the existing `nix develop .#python` shell for Python-based references.
+It provides JAX and CasADi, plus the shared LLVM library Sionna RT uses on
+Linux. Install additional upstream packages in a local virtualenv when a
+fixture requires them. Other Nix shells provide native tools where needed.
 
 | Workload | Cargo entry point | Optional Nix environment |
 | --- | --- | --- |
-| [RF and radar reference](rf-propagation/README.md) | `cargo xtask verify rf-reference TRACE.csv` | `.#modelica` to produce the OpenModelica trace, `.#python` with a local fixture-generation environment to regenerate Sionna RT data |
+| [RF and radar reference](rf-propagation/README.md) | `cargo xtask verify rf-reference TRACE.csv` | `.#modelica` for the OpenModelica trace |
+| [Sionna RT reference capture](rf-propagation/rf-reference-v2.2.1/README.md) | `cargo xtask verify python-reference sionna-rt` | `.#python` with the pinned reference packages installed in a local virtualenv |
+| JAX Neural ODE reference | `cargo xtask verify python-reference neural-ode-jax -- --platform cpu` | `.#python` |
 | [MicroDuck native MuJoCo replay](microduck_cpu/README.md) | `cargo xtask verify microduck-cpu RUMOCA MUJOCO_DIR OUTPUT` | `.#benchmarks` plus the pinned native MuJoCo SDK |
 | Hobie 16 physics replay | `cargo xtask verify hobie-replay REPLAY.json --heel SHORE.json` | The Chromium direct-Wasm replay harness records the raw timing and trajectories. Add `--require-target` to require 20× and matching shore contact. |
 | [Native collision suites](../../infra/modelica_models/tools/collision_bench/README.md) | `cargo xtask collision distance` and `cargo xtask collision recovery` from `infra/modelica_models` | The benchmark shell in that workspace |
