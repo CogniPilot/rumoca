@@ -1594,14 +1594,15 @@ jobs:
           restore-keys: |
             openmodelica-cli-closure-v1-${{ runner.os }}-
 
+      # The exact key only. The entry is the output's runtime closure, not its
+      # build inputs, so an older output saves no build time; restoring it
+      # would only keep that ~2 GB entry recent in the cache's LRU.
       - name: Restore MSL artifacts closure cache
         id: msl-closure-cache
         uses: actions/cache/restore@v5
         with:
           path: target/nix-cache/msl-artifacts-closure.nar.zst
           key: msl-artifacts-closure-v2-${{ runner.os }}-${{ steps.nix-cache-keys.outputs.msl_artifacts }}
-          restore-keys: |
-            msl-artifacts-closure-v2-${{ runner.os }}-
 
       - name: Import cached Nix closures
         shell: bash
