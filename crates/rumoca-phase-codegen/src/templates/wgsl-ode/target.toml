@@ -24,8 +24,9 @@ typed_owners = "wgsl"
 typed_operations = [
     "constant", "load", "store", "unary", "binary", "compare", "convert",
     "select", "conditional", "map", "fold", "scale", "broadcast_binary",
-    "matrix_multiply", "cross", "reduce", "fill", "construct_aggregate",
-    "project_element_dynamic", "project_view", "update_element", "update_view",
+    "matrix_multiply", "cross", "reduce", "fill", "construct_aggregate", "concatenate",
+    "project_element", "project_element_dynamic", "project_slice", "project_view",
+    "update_element", "update_view",
     "call",
 ]
 # WGSL functions cannot recurse.

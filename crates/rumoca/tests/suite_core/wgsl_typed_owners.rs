@@ -248,6 +248,48 @@ fn file<'a>(files: &'a [RenderedTargetFile], suffix: &str) -> &'a str {
 }
 
 #[test]
+fn typed_tensor_selections_preserve_checked_row_major_order() {
+    let source = r#"
+model FixedSubscripts
+  function sampleMatrix
+    input Real vertices[2, 3];
+    input Real scale;
+    output Real sampled;
+  protected
+    Real reordered[2, 3];
+  algorithm
+    reordered := cat(2, vertices[:, 2:3], vertices[:, 1:1]);
+    sampled := reordered[2, 1] + scale * reordered[1, 3];
+  end sampleMatrix;
+  parameter Real vertices[2, 3] = {{1, 2, 3}, {4, 5, 6}};
+  output Real sampled = sampleMatrix(vertices, time);
+end FixedSubscripts;
+"#;
+    let files = render_source(source, "FixedSubscripts").expect("tensor selections render");
+    let shader = file(&files, "_ode.wgsl");
+    let module = naga::front::wgsl::parse_str(shader)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    for offset in [2, 3] {
+        let suffix = format!(" + {offset}u);");
+        assert!(
+            shader.lines().any(|line| {
+                line.split_once(" = rmc_ldf(r")
+                    .is_some_and(|(_, rhs)| rhs.ends_with(&suffix))
+            }),
+            "missing fixed subscript {offset} in\n{shader}"
+        );
+    }
+    assert!(shader.contains("at += (1u + rest % 2u) * 1u;"));
+    assert!(shader.contains("row * 3u + 2u + k"));
+}
+
+#[test]
 fn typed_calls_stage_tensor_arguments_and_results_in_order() {
     let source = r#"
 model PackedCall

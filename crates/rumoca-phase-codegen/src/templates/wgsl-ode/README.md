@@ -26,6 +26,12 @@ state after the event. All outputs from a single assignment use the same
 incoming state. Coupled residual projection and tearing require a solver and
 remain outside this profile.
 
+Typed function owners can read fixed tensor elements and rectangular slices
+and concatenate along a fixed axis. The shader uses the checked row-major
+layout for these operations, including tensor inputs borrowed by a function.
+Stateless models can dispatch just `refresh_algebraics` when that entry is
+present in the layout manifest.
+
 ## Periodic updates
 
 For an explicit ODE with a single certified periodic clock, the manifest includes
@@ -54,6 +60,9 @@ kernel without tolerance-qualified differential evidence.
 - `wgsl_ode_tests` checks that each compact map or affine-stencil family emits
   one native kernel and that layout metadata remains family-sized rather than
   scalar-row-sized.
+- `wgsl_typed_owners` validates fixed element reads, slices and concatenation
+  on a typed function's matrix input, including concatenation along an inner
+  axis.
 - `gpu_schedule.test.mjs` validates the host-side dispatch plan, while
   `book_live_smoke.mjs` is the hardware-dependent end-to-end WebGPU execution
   smoke for Wave2D, a sampled drive, and the connected RC circuit in

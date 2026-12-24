@@ -62,8 +62,8 @@ protected
         lower := if rate > 0 then max(lower,-position/rate) else lower;
         // Count a shared, equally oriented boundary only at its first occurrence.
         upper := if rate < 0 then min(upper,-position/rate)
-          elseif rate > 0 or position > 0 then upper
-          elseif position < 0 or (j < i and clipEdge*edge > 0) then min(upper,0)
+          else if rate > 0 or position > 0 then upper
+          else if position < 0 or (j < i and clipEdge*edge > 0) then min(upper,0)
           else upper;
       end for;
       // The directed segment contributes to the shoelace sum without sorting the vertices.
@@ -85,45 +85,61 @@ protected
     span := (abs(difference[2])*width+abs(difference[3])*height)/2;
     if difference[1] >= span then
       area := overlap;
-    elseif difference[1] <= -span then
-      area := 0;
     else
-      // Inside this branch the depth boundary intersects the pixel and has a nonzero normal.
-      scale := max(abs(difference[2]),abs(difference[3]));
-      normal := difference[2:3]/scale;
-      centre := -(difference[1]/scale)/(normal*normal)*normal;
-      tangent := (width+height)*{normal[2],-normal[1]};
-      area := clippedArea(cat(1,edges,[centre[1]-tangent[1],centre[2]-tangent[2],
-        2*tangent[1],2*tangent[2]]));
+      if difference[1] <= -span then
+        area := 0;
+      else
+        // Inside this branch the depth boundary intersects the pixel and has a nonzero normal.
+        scale := max(abs(difference[2]),abs(difference[3]));
+        normal := difference[2:3]/scale;
+        centre := -(difference[1]/scale)/(normal*normal)*normal;
+        tangent := (width+height)*{normal[2],-normal[1]};
+        area := clippedArea(cat(1,edges,[centre[1]-tangent[1],centre[2]-tangent[2],
+          2*tangent[1],2*tangent[2]]));
+      end if;
     end if;
   end frontOverlapArea;
 
-  Real frontLocal[3,2], rearLocal[3,2], footprint[4,4], frontEdges[3,4], rearEdges[3,4];
-  Real frontWinding, rearWinding, frontArea, rearArea, overlap, frontOverlap;
+  function evaluatePixel "Compute coverage and color in one evaluation"
+    input Real front[3,2], rear[3,2], frontColor[3], rearColor[3], background[3];
+    input Real pixel[2], width, height, frontProximity[3], rearProximity[3];
+    output Real frontCoverage, rearCoverage, red, green, blue;
+  protected
+    Real frontLocal[3,2], rearLocal[3,2], footprint[4,4], frontEdges[3,4], rearEdges[3,4];
+    Real frontWinding, rearWinding, frontArea, rearArea, overlap, frontOverlap;
+  algorithm
+    for i in 1:3 loop
+      frontLocal[i,:] := front[i,:]-pixel;
+      rearLocal[i,:] := rear[i,:]-pixel;
+    end for;
+    footprint := [-width/2,-height/2,width,0;
+                   width/2,-height/2,0,height;
+                   width/2, height/2,-width,0;
+                  -width/2, height/2,0,-height];
+    frontWinding := cross2(frontLocal[2,:]-frontLocal[1,:],frontLocal[3,:]-frontLocal[1,:]);
+    rearWinding := cross2(rearLocal[2,:]-rearLocal[1,:],rearLocal[3,:]-rearLocal[1,:]);
+    frontEdges := triangleBoundary(frontLocal,frontWinding);
+    rearEdges := triangleBoundary(rearLocal,rearWinding);
+    frontArea := if abs(frontWinding) > 0 then clippedArea(cat(1,footprint,frontEdges)) else 0;
+    rearArea := if abs(rearWinding) > 0 then clippedArea(cat(1,footprint,rearEdges)) else 0;
+    overlap := if abs(frontWinding) > 0 and abs(rearWinding) > 0 then
+      clippedArea(cat(1,footprint,frontEdges,rearEdges)) else 0;
+    frontOverlap := if overlap > 0 then frontOverlapArea(cat(1,footprint,frontEdges,rearEdges),
+      frontProximity-rearProximity,width,height,overlap) else 0;
+    frontCoverage := (frontArea-overlap+frontOverlap)/(width*height);
+    rearCoverage := (rearArea-frontOverlap)/(width*height);
+    red := background[1]+frontCoverage*(frontColor[1]-background[1])+rearCoverage*(rearColor[1]-background[1]);
+    green := background[2]+frontCoverage*(frontColor[2]-background[2])+rearCoverage*(rearColor[2]-background[2]);
+    blue := background[3]+frontCoverage*(frontColor[3]-background[3])+rearCoverage*(rearColor[3]-background[3]);
+  end evaluatePixel;
+
+  Real red, green, blue;
 equation
-  for i in 1:3 loop
-    frontLocal[i,:] = front[i,:]-pixel;
-    rearLocal[i,:] = rear[i,:]-pixel;
-  end for;
-  footprint = [-width/2,-height/2,width,0;
-                width/2,-height/2,0,height;
-                width/2, height/2,-width,0;
-               -width/2, height/2,0,-height];
-  frontWinding = cross2(frontLocal[2,:]-frontLocal[1,:],frontLocal[3,:]-frontLocal[1,:]);
-  rearWinding = cross2(rearLocal[2,:]-rearLocal[1,:],rearLocal[3,:]-rearLocal[1,:]);
-  frontEdges = triangleBoundary(frontLocal,frontWinding);
-  rearEdges = triangleBoundary(rearLocal,rearWinding);
-  frontArea = noEvent(if abs(frontWinding) > 0 then
-    clippedArea(cat(1,footprint,frontEdges)) else 0);
-  rearArea = noEvent(if abs(rearWinding) > 0 then
-    clippedArea(cat(1,footprint,rearEdges)) else 0);
-  overlap = noEvent(if abs(frontWinding) > 0 and abs(rearWinding) > 0 then
-    clippedArea(cat(1,footprint,frontEdges,rearEdges)) else 0);
-  frontOverlap = noEvent(if overlap > 0 then frontOverlapArea(cat(1,footprint,frontEdges,rearEdges),
-    frontProximity-rearProximity,width,height,overlap) else 0);
-  frontCoverage = (frontArea-overlap+frontOverlap)/(width*height);
-  rearCoverage = (rearArea-frontOverlap)/(width*height);
-  rgb = background+frontCoverage*(frontColor-background)+rearCoverage*(rearColor-background);
+  (frontCoverage, rearCoverage, red, green, blue) = evaluatePixel(front, rear, frontColor, rearColor,
+    background, pixel, width, height, frontProximity, rearProximity);
+  rgb[1] = red;
+  rgb[2] = green;
+  rgb[3] = blue;
   annotation(Documentation(info="<html>
 <p>Integrates two projected opaque triangles over a rectangular pixel.
 The proximity fields are linear in image-plane coordinates relative to the
