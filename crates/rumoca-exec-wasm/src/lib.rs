@@ -104,7 +104,7 @@ pub use typed_call::PrecompiledRetainedEvent;
 
 pub use typed_call::{
     CheckedAssertionWasmOutcome, CompiledCheckedAssertionWasm, CompiledRetainedEventWasm,
-    CompiledTypedCallWasm, NativeAssertionCells, NativeAssertionFrame,
+    CompiledTypedCallWasm, EmittedRetainedEventWasm, NativeAssertionCells, NativeAssertionFrame,
     NativeAssertionFrameDescriptor, NativeAssertionObservation, NativeAssertionSourceDescriptor,
     PreparedTypedCallWasm, TypedCallCompileError, TypedCallFault, TypedCallFaultKind,
     TypedCallLayout, compile_checked_assertion_wasm, compile_pure_call_wasm,

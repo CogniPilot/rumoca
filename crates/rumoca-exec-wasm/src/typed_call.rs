@@ -19,9 +19,9 @@ pub(crate) mod program;
 mod promote;
 pub(crate) mod retained_event;
 mod runtime;
-pub use retained_event::CompiledRetainedEventWasm;
 #[cfg(feature = "precompiled-programs")]
 pub use retained_event::PrecompiledRetainedEvent;
+pub use retained_event::{CompiledRetainedEventWasm, EmittedRetainedEventWasm};
 mod scalars;
 mod tensor;
 mod value_assertions;

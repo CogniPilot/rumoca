@@ -3,7 +3,7 @@
 mod tests;
 use super::observations::ObservationPlan;
 use super::*;
-use crate::WasmCompileError;
+use crate::{CompiledNativeCallProgramWasm, WasmCompileError};
 use std::rc::Rc;
 #[cfg(feature = "precompiled-programs")]
 mod artifact;
@@ -60,6 +60,39 @@ impl InvocationStorage {
     }
 }
 
+/// An emitted event program and its original checked source. It has no engine
+/// or authority to commit an observation.
+pub struct EmittedRetainedEventWasm {
+    source: solve::RetainedEventProgram,
+    artifact: CompiledNativeCallProgramWasm,
+    invocations: Vec<InvocationStorage>,
+}
+
+impl EmittedRetainedEventWasm {
+    pub fn emit(source: solve::RetainedEventProgram) -> Result<Self, WasmCompileError> {
+        let layout = &source.source().model().problem.layout;
+        let (artifact, invocations) = crate::emit::emit_event_program_module(&source, layout)
+            .map_err(WasmCompileError::Backend)?;
+        Ok(Self {
+            source,
+            artifact,
+            invocations,
+        })
+    }
+
+    pub fn source(&self) -> &solve::RetainedEventProgram {
+        &self.source
+    }
+
+    pub fn module_bytes(&self) -> &[u8] {
+        self.artifact.module_bytes()
+    }
+
+    pub fn scratch_bytes(&self) -> u32 {
+        self.artifact.scratch_bytes()
+    }
+}
+
 pub struct CompiledRetainedEventWasm {
     source: solve::RetainedEventProgram,
     artifact: Rc<crate::program_payload::ProgramPayload>,
@@ -83,9 +116,16 @@ impl CompiledRetainedEventWasm {
                 "event programs have no admitted engine on this target".into(),
             ));
         }
-        let layout = &source.source().model().problem.layout;
-        let (artifact, invocations) = crate::emit::emit_event_program_module(&source, layout)
-            .map_err(WasmCompileError::Backend)?;
+        if !source.has_observations() {
+            return Err(WasmCompileError::Input(
+                "event observation execution requires a checked observation".into(),
+            ));
+        }
+        let EmittedRetainedEventWasm {
+            source,
+            artifact,
+            invocations,
+        } = EmittedRetainedEventWasm::emit(source)?;
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let runtime = crate::WasmKernelRuntime::new_named(artifact.module_bytes(), "eval_private")?;
         #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
@@ -95,9 +135,12 @@ impl CompiledRetainedEventWasm {
         )?;
         let scratch = RefCell::new(vec![0; artifact.scratch_bytes() as usize / 8]);
         #[cfg(feature = "precompiled-programs")]
-        let source_key = solve::PreparedKernelSource::new(layout, source.table())
-            .and_then(|key| key.retained_event(&source))
-            .map_err(WasmCompileError::Input)?;
+        let source_key = {
+            let layout = &source.source().model().problem.layout;
+            solve::PreparedKernelSource::new(layout, source.table())
+                .and_then(|key| key.retained_event(&source))
+                .map_err(WasmCompileError::Input)?
+        };
         Ok(Self {
             source,
             artifact: Rc::new(artifact.into()),
