@@ -71,7 +71,7 @@ fn pending_storage_moves_into_original_initialization_with_same_buffers_and_bran
         addresses
     );
     assert_eq!(storage.borrow_mut().restore(&saved.storage), Ok(()));
-    assert_eq!(kernel.params, [7.25, 0.0, 0.0]);
+    assert_eq!(*kernel.params, [7.25, 0.0, 0.0]);
     let mut integer = [0];
     kernel.get_native_integer(&[3], &mut integer).unwrap();
     assert_eq!(integer, [i64::MAX]);

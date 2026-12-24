@@ -66,7 +66,7 @@ fn adopted_native_resource_retains_buffers_typed_bits_and_checkpoint_brand() {
     assert_eq!((y.as_ptr(), p.as_ptr()), addresses);
     assert!(std::ptr::eq(storage.product(), host.product()));
     drop(storage);
-    assert_eq!(kernel.params, [7.25, 0.0, 0.0]);
+    assert_eq!(*kernel.params, [7.25, 0.0, 0.0]);
     assert_eq!(*kernel.solver_y_guess.borrow(), [13.0]);
     assert_eq!(
         kernel
