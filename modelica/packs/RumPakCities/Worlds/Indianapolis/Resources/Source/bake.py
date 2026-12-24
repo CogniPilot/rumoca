@@ -71,7 +71,7 @@ class Terrain:
 
     def modelica(self, output):
         table = ";\n    ".join(",".join(f"{h:.3f}" for h in row) for row in self.heights)
-        output.write_text(f'''within RumPakStd.Worlds.Indianapolis;
+        output.write_text(f'''within RumPakCities.Worlds.Indianapolis;
 package TerrainData "Baked USGS 3DEP elevation samples. Regenerate with Resources/Source/bake.py"
   constant Integer rows={self.rows};
   constant Integer columns={self.columns};

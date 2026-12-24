@@ -1,4 +1,4 @@
-within RumPakStd.Worlds.Indianapolis;
+within RumPakCities.Worlds.Indianapolis;
 model DefenderDrive "Defender 110 driving on the surveyed Indianapolis ground"
   final parameter Integer nPlacedObstacles=64;
   input Real placedObstacles[nPlacedObstacles,7]=zeros(nPlacedObstacles,7)

@@ -37,6 +37,14 @@ const city = worlds.find(world => world.id === 'city');
 assert.ok(city, 'City is launchable');
 assert.deepEqual([...city.bindings], [['defender', 'RumPakStd.Entities.Defender110.System']]);
 assert.deepEqual([...city.labels], [['defender', 'Defender 110']]);
+const indianapolis = worlds.find(world => world.id === 'indianapolis');
+if (indianapolis) {
+  assert.equal(indianapolis.model, 'RumPakCities.Worlds.Indianapolis.World');
+  const saved = writeScenario(indianapolis, 'defender', false, 'washington');
+  const oldSaved = saved.replace(indianapolis.model, presented.indianapolis.previousModel);
+  assert.deepEqual(readScenario(oldSaved, worlds),
+    {world: 'indianapolis', system: 'defender', multiplayer: false, spawnPoint: 'washington'});
+}
 const empty = worlds.find(world => world.id === 'empty');
 assert.ok(empty, 'Empty World is launchable');
 assert.deepEqual([...empty.bindings], [['defender', 'RumPakStd.Entities.Defender110.System']]);

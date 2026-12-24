@@ -33,20 +33,25 @@ names another commit, as Pages does with the fetched `main` on a push.
 Serve the generated directory over HTTP and open `reference.html`.
 A class can be linked directly with `reference.html?class=Rumoca.ReinforcementLearning`.
 
-## Asset Site
+## Cloudflare site
 
-GitHub Pages refuses a site over 1 GB. Files too heavy for it are served from a second host, described by
-`packages/asset-site`: every file sits at an address that carries a digest of its bytes, is served with
-`Access-Control-Allow-Origin: *` so that pages of the site may fetch it, and never changes. A push to `main`
-deploys it (the `Deploy asset site` job, which needs the repository secret `CLOUDFLARE_API_TOKEN` and the
-variable `CLOUDFLARE_ACCOUNT_ID`) and then fetches every file back as a page would. A pull request has no
-token; `.github/scripts/asset-site.test.mjs` checks the built folder and the check itself against a local
-host.
+[Cloudflare](https://rumoca-site.jgoppert.workers.dev/) and
+[GitHub Pages](https://cognipilot.github.io/rumoca/) both serve the playground,
+simulator, Model Browser, and the user and developer guides. Open the GitHub
+Pages URL directly if Cloudflare is unavailable.
 
-```bash
-node packages/asset-site/build.mjs packages/asset-site/dist                 # the folder that is deployed
-node packages/asset-site/check.mjs packages/asset-site/dist.manifest.json   # the deployed site, as a page fetches it
-```
+GitHub Pages carries `RumPakStd`. The build stages the Indianapolis runtime,
+scenery and catalog entries from `RumPakCities` separately. The Cloudflare
+job combines those files with the GitHub Pages artifact, checks the
+Cloudflare Free plan asset limits, and adds index routing for directory URLs.
+Cloudflare serves the complete site through Workers Static Assets.
+
+Each host publishes one current site. Git tags keep the source revision, and
+Cloudflare's deployment history supports recent rollbacks.
+
+The deployment job uses the `CLOUDFLARE_API_TOKEN` repository secret and the
+`CLOUDFLARE_ACCOUNT_ID` variable. After the upload, it opens the simulator's
+worlds in Chromium and Firefox using the Cloudflare URL.
 
 ## Books
 

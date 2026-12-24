@@ -22,7 +22,9 @@ const bound = Number(process.env.SIM_SMOKE_TIMEOUT_MS ?? 60000);
 const engines = (process.env.SIM_SMOKE_BROWSERS ?? 'chromium,firefox').split(',');
 // These archive entries use separate viewers or contain no world worker.
 const oceanWorlds = generatedRoots.filter(root => !['microduck', 'electrode', 'network-config.json'].includes(root));
-const worlds = (process.env.SIM_SMOKE_WORLDS ?? [...oceanWorlds, 'city', 'indianapolis'].join(',')).split(',');
+const defaultWorlds = [...oceanWorlds, 'city'];
+if (process.env.SIM_SMOKE_CITIES === '1') defaultWorlds.push('indianapolis');
+const worlds = (process.env.SIM_SMOKE_WORLDS ?? defaultWorlds.join(',')).split(',');
 const launch = {chromium: () => chromium.launch(), firefox: () => firefox.launch()};
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',

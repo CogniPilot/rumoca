@@ -11,7 +11,7 @@ import {boundedOcean} from '../../ocean-surface.mjs';
 import {mountDaylight} from './daylight.mjs';
 import {mountDriveRecording} from '../../drive-recording.mjs';
 import {mountDistrictMap} from './district-map.mjs';
-import {modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
+import {catalogModelId, modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
 import {mountModelExplorer} from '../../model-explorer.mjs';
 import {mountPlanarMirrors} from '../../planar-mirrors.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from '../../scene-camera.mjs';
@@ -64,8 +64,8 @@ function fail(error) {
 }
 
 async function loadScene(scene, daylight) {
-  const [, kind, name, modelName] = worlds[world].model.split('.');
-  const model = [kind, name, modelName].join('.');
+  const [, , name] = worlds[world].model.split('.');
+  const model = catalogModelId(worlds[world].model);
   const [reply, metadata] = await Promise.all([
     fetch(modelAssetUrl(model, 'manifest.json')),
     modelMetadata(model).catch(() => ({name})),

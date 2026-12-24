@@ -618,7 +618,7 @@ test('rapid main pushes keep separate measurement groups and deployment remains 
   assert.equal(group({ ...fork, sha: MERGE }, format), 'pr-42');
   assert.equal(cancel(fork), true);
 
-  const deploy = workflow.split('\n  deploy-pages:\n')[1].split('\n  deploy-assets:\n')[0];
+  const deploy = workflow.split('\n  deploy-pages:\n')[1].split('\n  deploy-cloudflare:\n')[0];
   assert.match(deploy, /concurrency:\n      group: deploy-pages\n      cancel-in-progress: false/);
   assert.match(deploy, /Check whether the main build is still current[\s\S]*if: steps\.main-head\.outputs\.superseded != 'true'/);
 });
