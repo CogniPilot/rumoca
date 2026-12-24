@@ -204,8 +204,8 @@ impl SolveMeKernel {
     fn retain_callback_parameters(
         &self,
         parameters: &[f64],
-        previous: Option<Rc<Vec<f64>>>,
-    ) -> Rc<Vec<f64>> {
+        previous: Option<SharedCoordinates>,
+    ) -> SharedCoordinates {
         if std::ptr::eq(parameters, self.params.as_slice()) {
             return Rc::clone(&self.params);
         }

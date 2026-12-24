@@ -231,15 +231,7 @@ impl ScalarExecutionView<'_> {
             if bulk && let Some(target) = guarded_destination_range(*range, y, p) {
                 let end = output + range.count();
                 let source = &values[output..end];
-                if changed
-                    || target
-                        .iter()
-                        .zip(source)
-                        .any(|(target, source)| target.to_bits() != source.to_bits())
-                {
-                    target.copy_from_slice(source);
-                    changed = true;
-                }
+                changed |= publish_changed_range(target, source);
                 output = end;
                 continue;
             }
@@ -282,6 +274,19 @@ impl ScalarExecutionView<'_> {
                 ))
             })
     }
+}
+
+/// Copy `source` into `target` when any lane's bits differ, and say whether
+/// they did.
+fn publish_changed_range(target: &mut [f64], source: &[f64]) -> bool {
+    let changed = target
+        .iter()
+        .zip(source)
+        .any(|(target, source)| target.to_bits() != source.to_bits());
+    if changed {
+        target.copy_from_slice(source);
+    }
+    changed
 }
 
 fn guarded_destination_range<'a>(

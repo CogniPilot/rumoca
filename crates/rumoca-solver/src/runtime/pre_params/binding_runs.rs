@@ -57,6 +57,16 @@ impl PreBindingRun {
             && self.dest.checked_add(self.len) == Some(binding.dest_p_index)
             && self.source_start().checked_add(self.len) == Some(next_source)
     }
+
+    /// Whether the run writes parameter `slot`, or reads it as its source.
+    fn touches(&self, slot: usize) -> bool {
+        let within = |start| {
+            slot.checked_sub(start)
+                .is_some_and(|offset| offset < self.len)
+        };
+        within(self.dest)
+            || matches!(self.source, solve::PreParamSource::P { index } if within(index))
+    }
 }
 
 impl PreBindingPlan {
@@ -92,19 +102,7 @@ impl PreBindingPlan {
     /// Preserve snapshot reads if their bindings overlap a write in the pass.
     pub(crate) fn can_advance_in_place(&self, initial_flag: Option<usize>) -> bool {
         !self.aliased
-            && initial_flag.is_none_or(|flag| {
-                self.runs.iter().all(|run| {
-                    let within = |start| {
-                        flag.checked_sub(start)
-                            .is_some_and(|offset| offset < run.len)
-                    };
-                    let is_source = matches!(
-                        run.source,
-                        solve::PreParamSource::P { index } if within(index)
-                    );
-                    !within(run.dest) && !is_source
-                })
-            })
+            && initial_flag.is_none_or(|flag| !self.runs.iter().any(|run| run.touches(flag)))
     }
 
     /// `seed_event_entry_pre_params`, one copy per run.

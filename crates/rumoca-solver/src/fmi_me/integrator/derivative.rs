@@ -281,6 +281,11 @@ struct DerivativeCell {
     /// The first trial fault a trial-point evaluation recorded since the last
     /// accepted step or event, with its trial time (SolveTrialFaultClear).
     trial_fault: Cell<Option<(rumoca_ir_solve::SolveTrialFaultCode, f64)>>,
+    /// The times of trial points at which the component found a value that is
+    /// not finite, since the last event or input change. A later step may
+    /// cover such a time without a stage there, so the host evaluates the
+    /// accepted trajectory at each one it covers.
+    refused_times: RefCell<Vec<f64>>,
 }
 
 impl DerivativeCell {
@@ -358,6 +363,14 @@ impl DerivativeCell {
             && self.trial_fault.get().is_none()
         {
             self.trial_fault.set(Some((code, time)));
+        }
+        if let Err(failure) = &evaluated
+            && matches!(
+                failure.kind(),
+                MeError::NonFiniteDerivative { .. } | MeError::NonFiniteValue { .. }
+            )
+        {
+            self.refused_times.borrow_mut().push(time);
         }
         evaluated.map_err(MeIntegrationError::from)?;
         // A point that cannot be retained is simply not current: a later
@@ -737,6 +750,7 @@ impl MeDerivativeController {
                 discard: RefCell::new(None),
                 discard_taken: Cell::new(false),
                 trial_fault: Cell::new(None),
+                refused_times: RefCell::new(Vec::new()),
                 evaluated: RefCell::new((None, Vec::new())),
                 root_probe_current: Cell::new(false),
             }),
@@ -800,6 +814,43 @@ impl MeDerivativeController {
         {
             self.shared.trial_fault.set(None);
         }
+    }
+
+    /// Forget the refused trial times: an event or an input change starts a
+    /// trajectory they say nothing about.
+    pub(in crate::fmi_me) fn clear_refused_times(&self) {
+        self.shared.refused_times.borrow_mut().clear();
+    }
+
+    /// The refused trial times an accepted interval from `start` through
+    /// `end` covers, in ascending order. Every time up to `end` is forgotten;
+    /// one beyond it stays, since the solver has not reached it yet.
+    pub(in crate::fmi_me) fn take_refused_times_through(&self, start: f64, end: f64) -> Vec<f64> {
+        let mut refused = self.shared.refused_times.borrow_mut();
+        let mut covered: Vec<f64> = refused
+            .iter()
+            .copied()
+            .filter(|time| *time > start && *time <= end)
+            .collect();
+        refused.retain(|time| *time > end);
+        covered.sort_by(f64::total_cmp);
+        covered.dedup();
+        covered
+    }
+
+    /// The component's state derivatives at a point of an accepted trajectory.
+    /// The host calls this outside any plugin call, inside an excursion that
+    /// restores its accepted point, so it bypasses the plugin's handle.
+    pub(in crate::fmi_me) fn evaluate_on_trajectory(
+        &self,
+        time: f64,
+        states: &[f64],
+        event_boundary: Option<f64>,
+        out: &mut [f64],
+    ) -> Result<(), MeError> {
+        self.shared
+            .component
+            .derivatives_into(time, states, event_boundary, out)
     }
 
     /// The authored failure a held trial fault reports for a failed advance,

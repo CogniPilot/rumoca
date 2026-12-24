@@ -136,3 +136,41 @@ fn roster_additions_name_their_defect_and_join_the_roster() {
         .shift_remove("Modelica.Clocked.Examples.Elementary.ClockSignals.LogicalSample");
     assert!(validate_unexcepted_non_high_roster(&outside).is_err());
 }
+
+/// The v23 boundary adds one typed row, Fluid HeatingSystem's OMC
+/// initialization failure, for a model that was not strict-high (it did not
+/// simulate before), and retires none: strict-high stays 348 and the
+/// exception rows go from 58 to 59.
+#[test]
+fn the_v23_boundary_adds_only_the_heating_system_reference_failure() {
+    let baseline =
+        load_msl_quality_baseline(&msl_quality_baseline_path()).expect("load checked baseline");
+    let head = boundary_to(
+        baseline
+            .reference_boundary_migration
+            .expect("checked boundary chain"),
+        23,
+    );
+    assert_exclusions_balance(&head);
+    assert_eq!(head.metric.from_quality_gate_version, 22);
+    assert_eq!(
+        (
+            head.metric.strict_high_before,
+            head.metric.strict_high_after
+        ),
+        (348, 348)
+    );
+    assert_eq!(
+        (
+            head.policy_excluded_before,
+            head.metric.policy_excluded_after
+        ),
+        (58, 59)
+    );
+    assert_eq!(
+        head.reviewed_changes,
+        Some(serde_json::json!({
+            "newly_excluded": ["Modelica.Fluid.Examples.HeatingSystem"]
+        }))
+    );
+}

@@ -4,27 +4,33 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::*;
 use crate::typed_program::call::SolvePureCallTableView;
 
-#[derive(Serialize)]
-#[serde(rename = "TypedProgram")]
-pub(in crate::typed_program) struct TypedProgramWireRef<'a> {
-    arithmetic: &'a SolveArithmeticProfile,
-    slots: &'a [SolveSlot],
-    register_types: &'a [SolveValueType],
-    runtime_tensor_inputs: &'a [crate::SolveRuntimeTensorType],
-    operations: &'a [SolveSpannedOperation],
-    assigned_states: &'a AssignedStateLayout,
+/// A program's construction inputs, the whole of it a wire carries.
+///
+/// The bodies of its nested regions are written the same way: everything else
+/// a program serializes is derived from these inputs, so it never crosses a
+/// wire, and encoding one never builds a print layout.
+pub(in crate::typed_program) struct TypedProgramWireRef<'a>(&'a TypedProgram);
+
+impl Serialize for TypedProgramWireRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        let _scope = print_layout::WireViewScope::enter();
+        let program = self.0;
+        let mut fields = serializer.serialize_struct("TypedProgram", 6)?;
+        fields.serialize_field("arithmetic", &program.arithmetic)?;
+        fields.serialize_field("slots", &program.slots)?;
+        fields.serialize_field("register_types", &program.register_types)?;
+        fields.serialize_field("runtime_tensor_inputs", program.runtime_tensor_inputs())?;
+        fields.serialize_field("operations", &program.operations)?;
+        fields.serialize_field("assigned_states", &program.assigned_states)?;
+        fields.end()
+    }
 }
 
 impl TypedProgram {
     pub(in crate::typed_program) fn wire_inputs(&self) -> TypedProgramWireRef<'_> {
-        TypedProgramWireRef {
-            arithmetic: &self.arithmetic,
-            slots: &self.slots,
-            register_types: &self.register_types,
-            runtime_tensor_inputs: self.runtime_tensor_inputs(),
-            operations: &self.operations,
-            assigned_states: &self.assigned_states,
-        }
+        TypedProgramWireRef(self)
     }
 }
 

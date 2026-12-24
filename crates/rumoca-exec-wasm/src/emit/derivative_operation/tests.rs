@@ -410,7 +410,7 @@ fn an_interrupted_helper_retains_its_issued_failure_effect_for_the_host_boundary
         assert_eq!(phase.has_evaluated_values(), trap == 2);
         let memory = r.memory.data(&r.store);
         let snapshot = r.at[4] + code.workspace().snapshot() as usize;
-        for lane in 0..y.len() {
+        for (lane, value) in y.iter().enumerate() {
             let byte = lane * 8;
             let saved = &memory[snapshot + byte..snapshot + byte + 8];
             if op
@@ -418,7 +418,7 @@ fn an_interrupted_helper_retains_its_issued_failure_effect_for_the_host_boundary
                 .iter()
                 .any(|r| r.contains(&(byte as u32)))
             {
-                assert_eq!(saved, y[lane].to_le_bytes());
+                assert_eq!(saved, value.to_le_bytes());
             } else {
                 assert_eq!(saved, [0; 8]);
             }

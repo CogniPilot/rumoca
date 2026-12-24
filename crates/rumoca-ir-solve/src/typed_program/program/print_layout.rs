@@ -159,6 +159,28 @@ pub struct SolveHostPrintView<'a>(&'a TypedProgram);
 
 thread_local! {
     static HOST_PRINT_VIEW: Cell<bool> = const { Cell::new(false) };
+    static WIRE_VIEW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether a wire is being written on this thread: a typed program then
+/// writes only its construction inputs ([`TypedProgram::wire_inputs`]).
+pub(super) fn in_wire_view() -> bool {
+    WIRE_VIEW.get()
+}
+
+/// The open wire view of one synchronous serialization, restored on drop.
+pub(super) struct WireViewScope(bool);
+
+impl WireViewScope {
+    pub(super) fn enter() -> Self {
+        Self(WIRE_VIEW.replace(true))
+    }
+}
+
+impl Drop for WireViewScope {
+    fn drop(&mut self) {
+        WIRE_VIEW.set(self.0);
+    }
 }
 
 pub(super) fn omit_host_provenance(_: &rumoca_core::Span) -> bool {
@@ -194,6 +216,9 @@ impl<T: Serialize> Serialize for Derived<T> {
 
 impl Serialize for TypedProgram {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if in_wire_view() {
+            return self.wire_inputs().serialize(serializer);
+        }
         let host_view = HOST_PRINT_VIEW.get();
         let mut fields =
             serializer.serialize_struct("TypedProgram", if host_view { 10 } else { 14 })?;

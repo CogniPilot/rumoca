@@ -25,6 +25,8 @@ mod numerical_observation;
 mod options;
 mod recovery;
 mod selected_values;
+mod trajectory;
+use trajectory::caught_sample;
 #[cfg(test)]
 mod verification;
 mod visible_values;
@@ -53,7 +55,7 @@ use super::{
     integrator::{
         MeAcceptedStep, MeAdvanceRequest, MeContinuousPoint, MeDerivativeController,
         MeIntegrationError, MeIntegratorBackend, MeNumericalSetup, MeStepProposal,
-        accepted_step_roundoff, canonical_coordinate, reachable_bound, sample_complete,
+        accepted_step_roundoff, canonical_coordinate, reachable_bound,
         time_only::TimeOnlyIntegrator,
     },
     root::{
@@ -970,22 +972,6 @@ impl MeSimulationSession<'_, '_> {
         })
     }
 
-    /// Evaluate the plugin's native continuous extension.
-    ///
-    /// The session stands on its own accepted point here, so nothing above this
-    /// call moved the component and nothing below it could: the sampler's own
-    /// unwind has only the plugin's interior history to lose, and that loss is
-    /// committed before the payload resumes.
-    fn sample_states(&self, time: f64, states: &mut [f64]) -> Result<(), MeSessionError> {
-        match caught_sample(self.backend.as_ref(), &self.host.derivatives, time, states) {
-            Ok(sampled) => sampled,
-            Err(payload) => {
-                self.host.mark_unusable(MeSessionLoss::NumericalStep);
-                std::panic::resume_unwind(payload);
-            }
-        }
-    }
-
     // -- master algorithm --------------------------------------------------
 
     /// Resolve everything the session owes at, or behind, its own coordinate
@@ -1094,14 +1080,18 @@ impl MeSimulationSession<'_, '_> {
     ) -> Result<bool, MeSessionError> {
         let event_boundary = self.host.next_event_time;
         let state_count = self.host.state_count;
-        // Bound inside the call, so a refused proposal is a failed call: after
-        // an acknowledged discard, any refusal here is reported as that
-        // discard, not as the proposal's own error. The case this is for:
-        // retries that shrank the step until it makes no progress ran out.
-        let proposal = self.run_with_derivatives_until(event_boundary, |backend| {
+        // Only a step that made no progress fails the call, so after an
+        // acknowledged discard it is reported as that discard: the retries
+        // shrank the step until it made none. Every other refusal of the
+        // proposal is a contract failure and is reported as itself.
+        let bound = self.run_with_derivatives_until(event_boundary, |backend| {
             let candidate = backend.advance(&request)?;
-            MeStepProposal::bind(request, candidate, state_count)
+            match MeStepProposal::bind(request, candidate, state_count) {
+                Err(stalled @ MeIntegrationError::NoProgress { .. }) => Err(stalled),
+                bound => Ok(bound),
+            }
         })?;
+        let proposal = bound?;
         let (step, located) = self.accept_and_scan(proposal)?;
         if let Some(yield_time) = deferred_yield {
             let crossing = DeferredCrossing {
@@ -1112,6 +1102,11 @@ impl MeSimulationSession<'_, '_> {
             };
             let located = match self.decide_yield(&crossing, yield_time)? {
                 YieldDecision::Serve => {
+                    // The served part of the step is the caller's trajectory now.
+                    self.require_finite_at_refused_times(
+                        crossing.step.previous().time(),
+                        yield_time,
+                    )?;
                     let mut states =
                         try_filled(self.host.state_count, 0.0, "deferred live observation")?;
                     self.sample_states(yield_time, &mut states)?;
@@ -1201,6 +1196,12 @@ impl MeSimulationSession<'_, '_> {
         located: Option<MeRootApplication>,
         cursor: &mut MeOutputCursor,
     ) -> Result<(), MeSessionError> {
+        let reached = located
+            .as_ref()
+            .map_or(step.accepted().time(), |application| {
+                application.application().time()
+            });
+        self.require_finite_at_refused_times(step.previous().time(), reached)?;
         self.host
             .derivatives
             .clear_trial_fault_through(step.accepted().time());
@@ -1544,6 +1545,7 @@ impl MeSimulationSession<'_, '_> {
         event_time: f64,
     ) -> Result<(), MeSessionError> {
         self.host.derivatives.clear_trial_fault();
+        self.host.derivatives.clear_refused_times();
         let settled = self.settle_event_mode(cause, event_time);
         self.host
             .guard_mutation(MeSessionLoss::EventRefresh, settled)
@@ -1834,42 +1836,6 @@ impl RootScanTarget for SessionScanTarget<'_> {
         Ok(self.budget.check()?)
     }
 }
-
-/// The whole `sample` policy, owned once for both sampler wrappers.
-///
-/// The capability is deactivated throughout, so a plugin that reaches for the
-/// component here latches the typed misuse failure instead of evaluating it,
-/// and the host surfaces that rather than the sample.
-///
-/// A panic out of the sampler moves nothing for exactly that reason: with the
-/// window closed the plugin could not have reached the component at all. It can
-/// still leave the plugin's own interior history half written, and
-/// `MeIntegratorBackend` promises no rollback of it, so the numerical step is
-/// lost either way; *whether the accepted point is also lost* depends instead
-/// on what the caller already did to the component, which only the caller knows.
-/// The payload is therefore handed back rather than acted on: the direct
-/// session sampler, which stands on its accepted point, commits the
-/// numerical-history loss itself, while a sampler reached from inside a scan
-/// leaves both decisions to the one enclosing transaction, so a failed
-/// restoration is never hidden behind an already-written numerical step
-fn caught_sample(
-    backend: &dyn MeIntegratorBackend,
-    derivatives: &MeDerivativeController,
-    time: f64,
-    states: &mut [f64],
-) -> CaughtSample {
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sample_complete(backend, time, states)
-    }));
-    caught.map(|outcome| match derivatives.take_error() {
-        Some(latched) => Err(latched_failure(latched)),
-        None => outcome.map_err(MeSessionError::from),
-    })
-}
-
-/// What one closed-capability sampler call produced: the typed sample outcome,
-/// or the plugin's original panic payload for its caller to route.
-type CaughtSample = Result<Result<(), MeSessionError>, Box<dyn std::any::Any + Send>>;
 
 #[cfg(test)]
 mod tests {

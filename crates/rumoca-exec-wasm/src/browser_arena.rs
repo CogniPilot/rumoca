@@ -37,13 +37,8 @@ pub(crate) fn link_arena(
                 };
                 pages = Some(capacity);
             }
-            Payload::ExportSection(section) => {
-                for entry in section.clone() {
-                    let entry = entry?;
-                    if entry.kind == ExternalKind::Memory && entry.index != 0 {
-                        return Ok(None);
-                    }
-                }
+            Payload::ExportSection(section) if exports_private_memory(section.clone())? => {
+                return Ok(None);
             }
             Payload::StartSection { .. }
             | Payload::DataCountSection { .. }
@@ -61,6 +56,19 @@ pub(crate) fn link_arena(
         bytes: link_sections(bytes, sections, imports, pages),
         pages,
     }))
+}
+
+/// Whether the module exports a memory other than the public one, index 0.
+fn exports_private_memory(
+    section: wasmparser::ExportSectionReader<'_>,
+) -> Result<bool, wasmparser::BinaryReaderError> {
+    for entry in section {
+        let entry = entry?;
+        if entry.kind == ExternalKind::Memory && entry.index != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 struct Imports {

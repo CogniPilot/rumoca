@@ -523,7 +523,17 @@ reports a state derivative or an algebraic value as not finite: an adaptive
 step may pass the time a live caller asked for, to a point its next input keeps
 the trajectory away from. For a component carrying a chart set, also any other
 failed evaluation (SPEC_0040 STRUCT-T07). Every other failure is latched. When
-the retries run out, the host reports the first discard of that call.
+the retries run out, the host reports the first discard of that call in place
+of the step that made no progress; any other refusal of the step is reported as
+itself.
+
+A later step may cross a time at which a trial was refused for a value that is
+not finite with no stage there. Before the host serves a live yield from such a
+step or commits it, it evaluates the component on the step's continuous
+extension at every such time the step covers. A value that is not finite there
+ends the run with the component's error, since the trajectory itself has no
+value there; a finite one shows the refused trial lay off the trajectory. An
+event or an input change forgets the refused times.
 
 Rumoca follows MLS 3.7 §3.7.2.1's variable-step guidance by respecting the
 current minimum positive delay time to avoid delay-buffer extrapolation. A

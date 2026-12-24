@@ -69,19 +69,6 @@ const edits = new Map([
       + "export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetNetwork(),world=pageWorld()}){\n  const topic=worldChannel(world,"],
     ["'ocean-web-public-fleets-v1';", "'ocean-web-public-fleets-v1');\n  // A listing carries its world's protocol id, read once when this page announces a server.\n  const protocol=getFleet?worldProtocol(world):undefined;"],
   ]],
-  // The frame-time panel names the three slowest draw stages, and bow spray is counted with the waves.
-  ['performance-hud.mjs', [
-    ["'foam and caustics':'waves',", "'bow spray':'waves','foam and caustics':'waves',"],
-    ['  <div class="frame-segments" aria-hidden="true"></div>\n',
-      '  <div class="frame-segments" aria-hidden="true"></div>\n  <small data-frame-stages></small>\n'],
-    ["  const frameTotal=panel.querySelector('[data-frame-total]');\n",
-      "  const frameTotal=panel.querySelector('[data-frame-total]');\n  const frameStages=panel.querySelector('[data-frame-stages]');\n"],
-    ["    if(frameTotal.textContent!==label)frameTotal.textContent=label;\n",
-      "    if(frameTotal.textContent!==label)frameTotal.textContent=label;\n"
-      + "    const stages=draw?.stages.filter(stage=>stage.wallMs>=.1)\n      .sort((a,b)=>b.wallMs-a.wallMs).slice(0,3)\n"
-      + "      .map(stage=>stage.name+' '+ms(stage.wallMs)).join(' · ')??'';\n"
-      + "    if(frameStages.textContent!==stages)frameStages.textContent=stages;\n"],
-  ]],
 ]);
 function edited(text, path) {
   for (const [from, to] of edits.get(path)) {

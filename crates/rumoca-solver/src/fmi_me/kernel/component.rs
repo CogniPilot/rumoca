@@ -1668,7 +1668,7 @@ impl SolveMeKernel {
         &mut self,
         event_time: f64,
         event: RuntimeEventStop,
-    ) -> Result<(Rc<Vec<f64>>, Rc<Vec<f64>>), MeError> {
+    ) -> Result<(SharedCoordinates, SharedCoordinates), MeError> {
         if let Some(mut event_pre_y) = self.pending_event_pre_y.take() {
             if matches!(
                 self.state_time_coincidence,
