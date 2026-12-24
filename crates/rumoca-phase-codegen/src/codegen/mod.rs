@@ -70,6 +70,7 @@ mod render_stmt;
 mod render_when;
 #[cfg(test)]
 mod root_refinement_render_tests;
+mod scalar_lane_inputs;
 #[cfg(test)]
 mod scalar_plan_template_tests;
 mod scalar_program_plan;
@@ -1037,6 +1038,10 @@ fn register_render_functions(env: &mut Environment<'static>) {
         render_wgsl_native_family_inventory_json_function,
     );
     env.add_function("solve_matmul_plan", solve_matmul_plan);
+    env.add_function(
+        "assignment_refresh_runs",
+        lane_execution::assignment_refresh_runs,
+    );
     env.add_function("solve_linsolve_plan", solve_linsolve_plan);
     env.add_function("render_equation", render_equation_function);
 

@@ -49,7 +49,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                     sys.executable,
                     "-m",
                     "unittest",
-                    "Rumoca.Systems.Multirotor.Rdd2.Test.test_waypoint_qualification",
+                    "RumPakStd.Entities.Rdd2.Test.test_waypoint_qualification",
                     "tools.tests.test_eskf_throughput",
                     "tools.tests.test_openmodelica",
                 ],
@@ -85,7 +85,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
 def find_repository_root(start: Path) -> Path:
     for directory in (start, *start.parents):
         if (directory / "Tests/run.mos").is_file() and (
-            directory / "Systems/package.mo"
+            directory / "Entities/package.mo"
         ).is_file():
             return directory
     raise TaskError(f"could not find the repository root above {start}")
@@ -175,14 +175,14 @@ def run_rumoca_tests(repository: Path) -> None:
                 "covariance-root.html",
             ),
             (
-                "Systems/Multirotor/Rdd2/Test/UkfWaypointMission.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.Test.UkfWaypointMission",
+                "Entities/Rdd2/Test/UkfWaypointMission.mo",
+                "RumPakStd.Entities.Rdd2.Test.UkfWaypointMission",
                 "0.0",
                 "ukf-waypoint-init.html",
             ),
             (
-                "Systems/Multirotor/Rdd2/Test/UkfGlobalWaypointMission.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.Test.UkfGlobalWaypointMission",
+                "Entities/Rdd2/Test/UkfGlobalWaypointMission.mo",
+                "RumPakStd.Entities.Rdd2.Test.UkfGlobalWaypointMission",
                 "0.0",
                 "ukf-global-waypoint-init.html",
             ),
@@ -227,43 +227,43 @@ def run_rumoca_tests(repository: Path) -> None:
 
         named_models = (
             (
-                "Systems/FixedWing/Cubs2/OuterLoop.mo",
-                "Rumoca.Systems.FixedWing.Cubs2.OuterLoop",
+                "Entities/Cubs2/OuterLoop.mo",
+                "RumPakStd.Entities.Cubs2.OuterLoop",
                 "--target",
                 "galec-production",
                 "cubs2-controller",
             ),
             (
-                "Systems/FixedWing/Cubs2/AvionicsPlant.mo",
-                "Rumoca.Systems.FixedWing.Cubs2.AvionicsPlant",
+                "Entities/Cubs2/AvionicsPlant.mo",
+                "RumPakStd.Entities.Cubs2.AvionicsPlant",
                 "--emit",
                 "dae-json",
                 "cubs2-plant.dae.json",
             ),
             (
-                "Systems/FixedWing/Cubs2/AvionicsSystem.mo",
-                "Rumoca.Systems.FixedWing.Cubs2.AvionicsSystem",
+                "Entities/Cubs2/AvionicsSystem.mo",
+                "RumPakStd.Entities.Cubs2.AvionicsSystem",
                 "--emit",
                 "dae-json",
                 "cubs2-avionics-system.dae.json",
             ),
             (
-                "Systems/FixedWing/Cubs2/Test/Scenarios.mo",
-                "Rumoca.Systems.FixedWing.Cubs2.Test.Scenarios.Mission",
+                "Entities/Cubs2/Test/Scenarios.mo",
+                "RumPakStd.Entities.Cubs2.Test.Scenarios.Mission",
                 "--emit",
                 "dae-json",
                 "cubs2-mission.dae.json",
             ),
             (
-                "Systems/Multirotor/Rdd2/Controller.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.Controller",
+                "Entities/Rdd2/Controller.mo",
+                "RumPakStd.Entities.Rdd2.Controller",
                 "--target",
                 "galec-production",
                 "rdd2-controller",
             ),
             (
-                "Systems/Multirotor/Rdd2/NavigationEstimator.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator",
+                "Entities/Rdd2/NavigationEstimator.mo",
+                "RumPakStd.Entities.Rdd2.NavigationEstimator",
                 "--target",
                 "galec-production",
                 "rdd2-estimator",
@@ -332,29 +332,29 @@ def run_rumoca_tests(repository: Path) -> None:
                 "strapdown-ukf-estimator",
             ),
             (
-                "Systems/Multirotor/Rdd2/Plant.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.Plant",
+                "Entities/Rdd2/Plant.mo",
+                "RumPakStd.Entities.Rdd2.Plant",
                 "--emit",
                 "dae-json",
                 "rdd2-plant.dae.json",
             ),
             (
-                "Systems/Multirotor/Rdd2/AvionicsSystem.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.AvionicsSystem",
+                "Entities/Rdd2/AvionicsSystem.mo",
+                "RumPakStd.Entities.Rdd2.AvionicsSystem",
                 "--emit",
                 "dae-json",
                 "rdd2-avionics-system.dae.json",
             ),
             (
-                "Systems/Multirotor/Rdd2/Test/WaypointMission.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.Test.WaypointMission",
+                "Entities/Rdd2/Test/WaypointMission.mo",
+                "RumPakStd.Entities.Rdd2.Test.WaypointMission",
                 "--emit",
                 "dae-json",
                 "rdd2-waypoint-mission.dae.json",
             ),
             (
-                "Systems/Multirotor/Rdd2/Test/ManualFlightMission.mo",
-                "Rumoca.Systems.Multirotor.Rdd2.Test.ManualFlightMission",
+                "Entities/Rdd2/Test/ManualFlightMission.mo",
+                "RumPakStd.Entities.Rdd2.Test.ManualFlightMission",
                 "--emit",
                 "dae-json",
                 "rdd2-manual-flight-mission.dae.json",
@@ -433,7 +433,7 @@ def validate_eskf_throughput(report: dict) -> float:
 def check_eskf_throughput(repository: Path, rumoca: str, output: Path) -> None:
     print("    Bounded ESKF native throughput regression", flush=True)
     command = [rumoca, "sim", "bench", "-c",
-               "Systems/Multirotor/Rdd2/Test/rumoca-scenario.waypoint-mocap.toml",
+               "Entities/Rdd2/Test/rumoca-scenario.waypoint-mocap.toml",
                "--t-end", "0.1", "--warmups", "0", "--iterations", "1",
                "--json", "--cache-dir", str(output / "eskf-benchmark-cache")]
     try:

@@ -1,0 +1,149 @@
+# AGIBOT A3 Ultra
+
+`Plant` exposes continuous floating-base and independent joint states. `System`
+adds terrain contact and moving-link poses through the world interface. An
+external controller supplies the effort commands. In an ocean scene, place the
+system on a terrain surface such as a dock.
+
+## Prepare the local model
+
+Use the official A3 Ultra P1.0 description from commit
+`4a7d69bd5d09a1d4f92e3954dcd60bfbb98d2a77`. AGIBOT uses the filename
+`a3_ultra_t3d0.xml` in the P1.0 directory. The generator reads the model's
+rigid-body properties, floating base, affine finger couplings, keyframe and sole
+spheres. It needs Python 3 and NumPy. [AGIBOT model source](https://github.com/AgibotTech/A3-A3U-robot-model/tree/4a7d69bd5d09a1d4f92e3954dcd60bfbb98d2a77/a3_ultra_p1d0)
+
+```bash
+python3 modelica/packs/RumPakStd/Entities/AgibotA3Ultra/import_mjcf.py \
+  /path/to/a3_ultra_t3d0.xml /path/to/AgibotA3UltraP1.mo \
+  --visual-manifest /path/to/visuals.json
+
+node modelica/packs/assemble-library.mjs /tmp/rumoca-library --builtin
+rumoca compile /path/to/AgibotA3UltraP1.mo \
+  --model AgibotA3UltraP1.Plant \
+  --source-root /tmp/rumoca-library --source-root /path/to/ModelicaStandardLibrary \
+  --emit solve-json -o /path/to/a3-ultra-solve.json
+```
+
+Use `AgibotA3UltraP1.System` as the robot component in a scenario with an
+`inner` world that provides a terrain field. Use `AgibotA3UltraP1.Dock`
+as a standalone flat-surface scenario with a configurable ENU spawn point.
+Link poses follow the moving-body order in the imported
+MJCF. The first six effort channels are world-linear and body-angular root
+efforts. The remaining channels follow MJCF traversal order with dependent
+finger joints omitted.
+
+## Ocean preview
+
+The imported geometry can drive `PosePreview` for a kinematic inspection of
+the meshes. The `Dock` system adds floating-base dynamics and sole contact.
+Export `linkPose` to CSV with `rumoca sim`, then run
+`node packages/sim/export-multibody-trace.mjs VISUALS CSV PREVIEW_DATA LABEL`.
+The scene manifest binds each mesh to a Modelica link row. The trace uses the
+same ENU positions and scalar-first quaternions as `RenderedPort`. Both files
+are renderer-independent. The browser's Three.js adapter uses the same rig
+construction for AgiBot and MicroDuck.
+
+With the pinned Ocean inputs on disk, run
+`node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA` and open
+the URL printed by the server. Place the vendor checkout at `PREVIEW_DATA/vendor`.
+Add `agibotWristCameras=1` to the URL to show the vendor's optional hand-camera meshes.
+
+**AgiBot A3 Ultra** in the local spawn picker opens on the island boardwalk.
+Without a policy runner, it plays the Modelica pose trace. A compatible
+`--agibot-runner` can attach a live simulation to the preview server. W and S
+request walking and A and D request turns. V cycles the orbit and stereo camera
+views declared by the entity. The physics view reads body frames, hinge axes,
+collision geometry, and spatial inertia from the scene manifest.
+
+## Sensors and training
+
+`InstrumentedSystem` publishes the vendor-mounted pelvis and torso IMUs,
+joint encoder angles and velocities, and the imported camera and LiDAR poses.
+The optical mounts include the head stereo housing and three surround fisheyes,
+the D457 chest camera, D415 waist camera, optional D405 wrist cameras, torso
+fisheye housing and neck MID-360. The IMUs include offset acceleration and
+gravity. The optical outputs are housing poses. The AgiBot SDK stores calibrated
+optical intrinsics and extrinsics on the robot for image and point-cloud producers.
+[AgiBot sensor data](https://open.agibot.com/docs/en/aimdk/a3-ultra/v3_3/dev_guide/07-06-sensor_data)
+
+`training-profile.json` declares the flat-ground velocity environment for the
+sim training system. `VelocityTask` defines the observation, joint targets and
+reward for forward, lateral and yaw-rate commands. The local preview runs each
+lane with its own Modelica plant state and sends rollouts to the shared
+`Rumoca.ReinforcementLearning.HostedPPO` update model. The preview starts from
+scratch and uses a 20 ms plant tick with four 5 ms substeps. The SONIC walking
+checkpoint is a separate motion-tracking policy.
+
+`Sonic.mo` defines the observation history, motion-reference encoding, and
+action-to-position mapping. `Rumoca.ReinforcementLearning.SonicNetwork` defines
+the released 089 encoder, finite scalar quantizer, and decoder. The released
+checkpoint supplies the tensors. The kinematics component computes the link transforms needed by a
+terrain sampler without evaluating the plant's mass matrix or contact solve.
+
+## SONIC 089 physics reference
+
+The physics reference is the released SONIC 089 A3-fast checkpoint.
+AgiBot trained that checkpoint in Isaac Lab
+using `a3_089_rigid_foot.urdf`, 29 policy joints, a 5 ms physics step and
+a 20 ms policy step. The training scene uses static and dynamic friction,
+compliant terrain, rigid foot capsules and boxes, randomized contact
+material, a 0–2 step actuator delay, and nominal reflected ankle inertia
+with a configuration-dependent velocity bias. [089 training configuration](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/checkpoints/089_step136000/config.yaml)
+
+`SonicActuators` supplies the released drive gains, limits, the shared
+command delay and the nominal ankle model. The ankle uses the vendor HAL
+Jacobian tables and the previous step's acceleration. The diagonal rotor
+inertia belongs in the plant's mass matrix. The ankle correction is a
+separate feedforward torque. In fixed-step mode, the plant solves damping
+and bounded position drive torque with the contact and joint-stop forces
+before advancing the state. [Vendor ankle implementation](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/gear_sonic/envs/manager_env/a3_dynamic_articulation.py)
+
+The model importer maps the vendor hinge ranges into independent joint
+coordinates, including the coupled finger ranges. The default terrain model
+uses the vendor P1 sole spheres and a regularized unilateral solver shared
+with MicroDuck. The 089 training description supplies a separate set of
+65 colliders, including 11 capsules and six boxes per sole. The Ocean walking
+runner samples terrain under each collider and resolves the selected witnesses
+through the plant's unilateral solver. The same collider table supplies the
+collision-shape overlay.
+[089 training URDF](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/gear_sonic/data/assets/robot_description/urdf/a3/a3_089_rigid_foot.urdf)
+
+With the pinned URDF, collision meshes, and deployment pair manifest on disk,
+generate the body-local collider table and the matching Modelica record.
+
+```sh
+node packages/sim/import-sonic-collision-geometry.mjs URDF SCENE_JSON PAIRS_JSON COLLIDERS_JSON Sonic089CollisionGeometry.mo
+```
+
+`COLLIDERS_JSON.shapes` can populate `scene.physics.colliders` for terrain
+contact and inspection. Preserve its order when supplying terrain samples for
+the corresponding world-space probe centers.
+The Modelica record can bind `rig.selfColliders` in a coupled-contact plant.
+Use the released closed-loop MuJoCo simulation as a policy-transfer reference.
+[089 MuJoCo model](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/gear_sonic/data/assets/robot_description/mjcf/a3_089_rigid_foot_loop.xml)
+
+## Flat-ground velocity training
+
+Instantiate `VelocityTrainingPlant` with the imported P1 rig and the generated
+`Sonic089CollisionGeometry` record. The scene queries those hulls against the
+ground through `Simulation.Robotics.SurfaceContactQuery`. The coupled plant
+uses the resulting contacts alongside the imported self-collision pairs and
+joint limits. `VelocityTask` provides the observation, joint targets, and
+reward for tracking forward speed, lateral speed, and yaw rate.
+
+The rollout executor commits `nextPosition` and `nextVelocity` together after
+each 5 ms step. Initialize each episode at `resetPosition` with zero velocity.
+The policy can hold its action over several physics steps.
+
+## Assets
+
+The Rumoca code is Apache-2.0. AGIBOT's official URDF, MJCF, meshes and USD
+assets use Mulan PSL v2, which the Apache Software Foundation lists in
+Category A for inclusion in ASF projects. Keep the upstream license and
+notices with the assets and derived geometry. The optional visual manifest
+maps mesh instances to the plant's one-based rendered link rows. [URDF and MJCF license](https://github.com/AgibotTech/A3-A3U-robot-model/blob/4a7d69bd5d09a1d4f92e3954dcd60bfbb98d2a77/LICENSE.txt) · [USD asset license](https://github.com/AgibotTech/A3_Ultra_usd/blob/main/LICENSE) · [ASF licensing policy](https://apache.org/legal/resolved.html#category-a)
+
+The servo audio uses qubodup's CC0 “(defect) motor loop,” converted to mono
+with a loop crossfade. The pitch and volume of the four limb voices follow
+relative joint motion. [Original recording and license](https://opengameart.org/content/defect-motor-loop)

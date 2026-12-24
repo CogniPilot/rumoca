@@ -13,6 +13,7 @@ from .common import (
     ToolError,
     executable,
     executable_path,
+    package_roots,
     repository_environment,
     repository_root,
     require_executable,
@@ -23,36 +24,36 @@ from .structure import check as check_structure
 
 EXPORTS = {
     "cubs2-controller": (
-        "Systems/FixedWing/Cubs2/OuterLoop.mo",
-        "Rumoca.Systems.FixedWing.Cubs2.OuterLoop",
+        "Entities/Cubs2/OuterLoop.mo",
+        "RumPakStd.Entities.Cubs2.OuterLoop",
         "--target",
         "galec-production",
         "artifacts/vehicles/cubs2/controller",
     ),
     "cubs2-plant": (
-        "Systems/FixedWing/Cubs2/AvionicsPlant.mo",
-        "Rumoca.Systems.FixedWing.Cubs2.AvionicsPlant",
+        "Entities/Cubs2/AvionicsPlant.mo",
+        "RumPakStd.Entities.Cubs2.AvionicsPlant",
         "--target",
         "fmi3",
         "artifacts/vehicles/cubs2/plant",
     ),
     "rdd2-controller": (
-        "Systems/Multirotor/Rdd2/Controller.mo",
-        "Rumoca.Systems.Multirotor.Rdd2.Controller",
+        "Entities/Rdd2/Controller.mo",
+        "RumPakStd.Entities.Rdd2.Controller",
         "--target",
         "galec-production",
         "artifacts/vehicles/rdd2/controller",
     ),
     "rdd2-estimator": (
-        "Systems/Multirotor/Rdd2/NavigationEstimator.mo",
-        "Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator",
+        "Entities/Rdd2/NavigationEstimator.mo",
+        "RumPakStd.Entities.Rdd2.NavigationEstimator",
         "--target",
         "galec-production",
         "artifacts/vehicles/rdd2/estimator",
     ),
     "rdd2-plant": (
-        "Systems/Multirotor/Rdd2/Plant.mo",
-        "Rumoca.Systems.Multirotor.Rdd2.Plant",
+        "Entities/Rdd2/Plant.mo",
+        "RumPakStd.Entities.Rdd2.Plant",
         "--target",
         "fmi3",
         "artifacts/vehicles/rdd2/plant",
@@ -64,10 +65,10 @@ EXPORTS = {
 # them rather than in the fast compiler-and-assertions job, and it runs first
 # because it is the shorter of the two.
 QUALIFICATIONS = {
-    "cubs2": ("Systems/FixedWing/Cubs2/Test/run_qualification.py",),
+    "cubs2": ("Entities/Cubs2/Test/run_qualification.py",),
     "rdd2": (
-        "Systems/Multirotor/Rdd2/Test/run_manual_flight.py",
-        "Systems/Multirotor/Rdd2/Test/run_waypoint_qualification.py",
+        "Entities/Rdd2/Test/run_manual_flight.py",
+        "Entities/Rdd2/Test/run_waypoint_qualification.py",
     ),
 }
 
@@ -75,7 +76,7 @@ QUALIFICATIONS = {
 def script(root: Path, relative: str, arguments: Sequence[str]) -> None:
     interpreter = os.environ.get("MODELICA_MODELS_PYTHON") or sys.executable
     run(
-        [interpreter, root / relative, *arguments],
+        [interpreter, package_roots(root)[1] / relative, *arguments],
         root,
         environment=repository_environment(root),
     )
@@ -125,7 +126,8 @@ def qualify(root: Path, vehicle: str, arguments: Sequence[str]) -> None:
 def export(root: Path, name: str, arguments: Sequence[str]) -> None:
     rumoca = require_executable("MODELICA_MODELS_RUMOCA", "rumoca", "Rumoca")
     model_file, model_name, format_option, format_name, output = EXPORTS[name]
-    source = root / model_file
+    core, standard = package_roots(root)
+    source = standard / model_file
     if not source.is_file():
         raise ToolError(f"model source not found: {source}")
     (root / output).parent.mkdir(parents=True, exist_ok=True)
@@ -133,9 +135,11 @@ def export(root: Path, name: str, arguments: Sequence[str]) -> None:
         [
             rumoca,
             "compile",
-            model_file,
+            source,
             "--source-root",
-            ".",
+            core,
+            "--source-root",
+            standard,
             "--model",
             model_name,
             format_option,
@@ -163,7 +167,7 @@ def mission_report(root: Path, mode: str, arguments: Sequence[str]) -> None:
     run(
         [
             interpreter,
-            root / "Systems/Multirotor/Rdd2/Test/run_mission_plot.py",
+            package_roots(root)[1] / "Entities/Rdd2/Test/run_mission_plot.py",
             *arguments,
             "--mode",
             mode,
@@ -233,7 +237,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if options.command == "check-structure":
             if forwarded:
                 raise ToolError("check-structure accepts no additional arguments")
-            check_structure(root)
+            core, standard = package_roots(root)
+            check_structure(core)
+            check_structure(standard)
         elif options.command == "test":
             script(root, "tools/ci.py", [options.suite, *forwarded])
         elif options.command == "qualify":

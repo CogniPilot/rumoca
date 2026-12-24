@@ -2,8 +2,8 @@
 package NativeWalker "Native PPO training for flat-ground MicroDuck velocity tracking"
   import RL = Rumoca.ReinforcementLearning;
   import PPO = Rumoca.ReinforcementLearning.PPO;
-  import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
-  import Task = Rumoca.Systems.Humanoid.Microduck.FlatWalking;
+  import A = RumPakStd.Entities.Microduck.ArticulatedMechanics;
+  import Task = RumPakStd.Entities.Microduck.FlatWalking;
 
   constant Integer positionEnd = A.positions;
   constant Integer velocityEnd = positionEnd+A.dofs;
@@ -56,8 +56,8 @@ package NativeWalker "Native PPO training for flat-ground MicroDuck velocity tra
     parameter Real command[3] = walkingCommand;
     final parameter A.Geometry rig = A.geometry();
     final parameter A.ReferenceInertia reference = A.referenceInertia(rig);
-    output Real weights[hiddenCount*(Rumoca.Systems.Humanoid.Microduck.FlatWalking.observations+1)
-      +(Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics.hinges+1)*(hiddenCount+1)];
+    output Real weights[hiddenCount*(RumPakStd.Entities.Microduck.FlatWalking.observations+1)
+      +(RumPakStd.Entities.Microduck.ArticulatedMechanics.hinges+1)*(hiddenCount+1)];
     output Real meanReward[updates];
     output Real meanLoss[updates];
     output Real weightChange;
@@ -90,9 +90,18 @@ package NativeWalker "Native PPO training for flat-ground MicroDuck velocity tra
       Integer failed;
     algorithm
       (weights,meanReward,meanLoss,weightChange,headWeightChange,count,failed) :=
-        PPO.train(function NativeWalker.reset(command=command),
-          function NativeWalker.step(rig=rig,reference=reference,command=command),
-          walkerStateCount,Task.observations,A.hinges,hiddenCount,seed,worlds,rolloutSteps,updates,epochs);
+        PPO.train(
+          reset=function NativeWalker.reset(command=command),
+          step=function NativeWalker.step(rig=rig,reference=reference,command=command),
+          stateCount=walkerStateCount,
+          observationCount=Task.observations,
+          actionCount=A.hinges,
+          hiddenCount=hiddenCount,
+          seed=seed,
+          worlds=worlds,
+          rolloutSteps=rolloutSteps,
+          updates=updates,
+          epochs=epochs);
       transitions := count;
       failures := failed;
     end run;

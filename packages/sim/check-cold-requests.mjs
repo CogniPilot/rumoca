@@ -17,18 +17,19 @@ try {
   page.on('response', response => {
     const url = new URL(response.url());
     if (url.origin !== origin) return;
-    if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+    if (response.status() >= 400 && !(response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json'))) failures.push(response.status() + ' ' + url.pathname);
+    if (response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json')) return;
     sources.set(url.pathname, response.headers()['x-sim-source'] ?? null);
   });
   page.on('requestfailed', request => failures.push('failed ' + request.url()));
   page.on('pageerror', error => failures.push('page error ' + error.message));
-  await page.goto(trial);
+  await page.goto(new URL('./ocean.html', trial).href);
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
   await page.waitForLoadState('networkidle');
 
   assert.deepEqual(failures, [], 'every request of the setup page succeeds');
-  const known = new Set(['sim', 'ocean-web', 'ocean-web-pages', 'library']);
+  const known = new Set(['sim', 'ocean-web', 'ocean-web-pages', 'library', 'runtime']);
   const bySource = {};
   for (const [path, source] of sources) {
     assert.ok(known.has(source), path + ' has a known source, not ' + source);
@@ -39,8 +40,10 @@ try {
     assert.ok(fromShell.includes(path), path + ' is loaded from this package');
   }
   // From the library the setup page reads the catalog and the model of each world it presents, nothing else.
+  const catalog = await page.evaluate(async () => (await fetch('../library/catalog.json')).json());
+  const presented = new Set(Object.values(worlds).map(world => world.model));
   assert.deepEqual((bySource.library ?? []).sort(), ['/library/catalog.json',
-    ...Object.values(worlds).map(world => '/library/models/' + world.model.replace(/^Rumoca\./, '') + '/World.mo')].sort());
+    ...catalog.filter(entry => presented.has(entry.model)).map(entry => '/library/' + entry.source)].sort());
   console.log('Cold requests passed: ' + sources.size + ' files; ' + Object.entries(bySource).map(([source, paths]) => paths.length + ' from ' + source).join(', ') + '.');
 } finally {
   await browser.close();

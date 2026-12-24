@@ -23,13 +23,13 @@ test('the surf follows the beach on both sides of the island as the tide moves',
 });
 
 test('the library publishes the two Opus loops with recording-specific credits', async () => {
-  const base = new URL('../../../modelica/Rumoca/Worlds/Resources/Audio/', import.meta.url);
+  const base = new URL('../../../modelica/packs/RumPakStd/Resources/Audio/', import.meta.url);
   const catalog = JSON.parse(await readFile(new URL('index.json', base), 'utf8'));
   for (const [name, license] of [['beach-ocean-waves', 'CC0-1.0'], ['bilge-pump', 'CC-BY-3.0']]) {
     const file = 'Effects/' + name + '.opus';
     const track = catalog.find(item => item.file === file);
     assert.equal(track.license, license);
-    assert.equal(track.uri, 'modelica://Rumoca/Worlds/Resources/Audio/' + file);
+    assert.equal(track.uri, 'modelica://RumPakStd/Resources/Audio/' + file);
     const credit = await readFile(new URL('Effects/' + name + '.LICENSE.md', base), 'utf8');
     assert.ok(credit.includes(track.source) && credit.includes(track.artist) && credit.includes(license));
     const data = await readFile(new URL(file, base));

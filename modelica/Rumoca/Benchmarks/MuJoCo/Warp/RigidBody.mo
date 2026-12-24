@@ -87,16 +87,24 @@ package RigidBody "Smooth dynamics of an awake rigid-body tree in Warp arithmeti
     input Real velocity[size(inertia, 1), 6];
     input Real acceleration[size(inertia, 1), 6];
     output Real wrench[size(inertia, 1), 6];
-  protected
-    Real momentum[6];
   algorithm
     wrench := zeros(size(inertia, 1), 6);
     for body in 2:size(inertia, 1) loop
-      momentum := inertiaProduct(inertia[body, :], velocity[body, :], false);
-      wrench[body, :] := inertiaProduct(inertia[body, :], acceleration[body, :], true)
-        + forceCross(velocity[body, :], momentum);
+      wrench[body, :] := bodyWrench(inertia[body, :], velocity[body, :], acceleration[body, :], zeros(6), false);
     end for;
   end bodyBiasWrench;
+
+  function bodyWrench "Compute the Newton–Euler wrench for one body"
+    input Real inertia[10], velocity[6], acceleration[6], externalWrench[6];
+    input Boolean subtractExternal;
+    output Real wrench[6];
+  algorithm
+    wrench := inertiaProduct(inertia, acceleration, true)
+      + forceCross(velocity, inertiaProduct(inertia, velocity, false));
+    if subtractExternal then
+      wrench := wrench - externalWrench;
+    end if;
+  end bodyWrench;
 
   function generalizedBias "Project ordered subtree wrenches onto their body's motion axes"
     input Real wrench[:, 6];
@@ -177,7 +185,6 @@ package RigidBody "Smooth dynamics of an awake rigid-body tree in Warp arithmeti
     end for;
   end smoothForce;
 
-protected
   function addVelocity
     input Real prior[6];
     input Real axis[6];
@@ -200,6 +207,16 @@ protected
     end for;
   end spatialDot;
 
+  function motionCross
+    input Real a[6];
+    input Real b[6];
+    output Real c[6];
+  algorithm
+    c[1:3] := crossProduct(a[1:3], b[1:3]);
+    c[4:6] := crossProduct(a[4:6], b[1:3]) + crossProduct(a[1:3], b[4:6]);
+  end motionCross;
+
+protected
   function sumSubtrees "Sum the individual body values in their original body order"
     input Real value[:, :];
     input Integer subtreeSize[size(value, 1)];
@@ -240,15 +257,6 @@ protected
     p[5] := fusedMultiplyAdd(i[10], v[5], fusedMultiplyAdd(i[7], v[3], -(i[9]*v[1])));
     p[6] := fusedMultiplyAdd(i[10], v[6], fusedMultiplyAdd(i[8], v[1], -(i[7]*v[2])));
   end inertiaProduct;
-
-  function motionCross
-    input Real a[6];
-    input Real b[6];
-    output Real c[6];
-  algorithm
-    c[1:3] := crossProduct(a[1:3], b[1:3]);
-    c[4:6] := crossProduct(a[4:6], b[1:3]) + crossProduct(a[1:3], b[4:6]);
-  end motionCross;
 
   function forceCross
     input Real v[6];

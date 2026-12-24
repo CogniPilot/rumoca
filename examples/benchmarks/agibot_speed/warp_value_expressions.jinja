@@ -1,0 +1,79 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- macro component(table, body, inputs, register, index, word=false) -%}
+  {%- set definition = namespace(rows=[]) -%}
+  {%- for row in body.operations -%}
+    {%- set op = row.operation -%}
+    {%- if op.destination|default(none) == register or register in op.destinations|default([]) -%}
+      {%- set definition.rows = definition.rows + [op] -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {%- if definition.rows|length != 1 %}{{ fail("Expected one checked value register definition") }}{% endif -%}
+  {%- set op = definition.rows[0] -%}
+  {%- if op.operation == "load" -%}
+{{ inputs[op.slot][index] }}
+  {%- elif op.operation == "constant" and op.value.kind.kind == "boolean" -%}
+{{ "true" if op.value.kind.bits else "false" }}
+  {%- elif op.operation == "constant" and op.value.kind.kind == "real32" -%}
+__uint_as_float({{ op.value.kind.bits }}u)
+  {%- elif word and op.operation == "constant" and op.value.kind.kind == "integer" -%}
+static_cast<int32_t>({{ op.value.kind.bits }}LL)
+  {%- elif op.operation == "project_element" and op.indices|length == 1 -%}
+{{ component(table, body, inputs, op.aggregate, op.indices[0], word) }}
+  {%- elif op.operation == "construct_aggregate" -%}
+{{ component(table, body, inputs, op.elements[index], 0, word) }}
+  {%- elif op.operation == "unary" and op.operator == "negate" -%}
+(-{{ component(table, body, inputs, op.operand, index, word) }})
+  {%- elif op.operation == "binary" and (op.operator in ["multiply", "divide", "subtract"]
+      or (word and op.operator == "add" and body.register_types[register].scalar.kind == "integer")) -%}
+({{ component(table, body, inputs, op.lhs, index, word) }} {{ {"multiply": "*", "divide": "/", "subtract": "-", "add": "+"}[op.operator] }} {{ component(table, body, inputs, op.rhs, index, word) }})
+  {%- elif word and op.operation == "binary" and op.operator == "max"
+       and body.register_types[register].scalar.kind == "integer" -%}
+wp::max({{ component(table, body, inputs, op.lhs, index, word) }}, {{ component(table, body, inputs, op.rhs, index, word) }})
+  {%- elif op.operation == "compare" and (op.operator == "greater"
+       or (word and op.operator in ["equal", "greater_equal", "less"])) -%}
+({{ component(table, body, inputs, op.lhs, 0, word) }} {{ {"greater": ">", "equal": "==",
+   "greater_equal": ">=", "less": "<"}[op.operator] }} {{ component(table, body, inputs, op.rhs, 0, word) }})
+  {%- elif op.operation == "select" -%}
+    {%- set guard = component(table, body, inputs, op.condition, 0, word) -%}
+    {%- if guard in ["true", "false"] -%}
+{{ component(table, body, inputs, op.if_true if guard == "true" else op.if_false, index, word) }}
+    {%- elif word and body.register_types[register].scalar.kind == "boolean" -%}
+      {%- set default = component(table, body, inputs, op.if_false, 0, word) -%}
+      {%- if default != "false" -%}{{ fail("Expected a guarded Boolean conjunction") }}{%- endif -%}
+({{ guard }} && {{ component(table, body, inputs, op.if_true, 0, word) }})
+    {%- elif word and body.register_types[register].scalar.kind == "integer" -%}
+({{ guard }} ? {{ component(table, body, inputs, op.if_true, index, word) }} : {{ component(table, body, inputs, op.if_false, index, word) }})
+    {%- else -%}
+{{ fail("Expected a fixed Euler product sign profile") }}
+    {%- endif -%}
+  {%- elif op.operation == "native" and op.body == "fused_multiply_add" -%}
+fmaf({%- for operand in op.operands %}{{ component(table, body, inputs, operand, 0) }}{{ ", " if not loop.last }}{% endfor -%})
+  {%- elif not word and op.operation == "call" and op.destinations|length == 1 and not op.assertion_forwarding
+       and not op.state_arguments and not op.state_destinations and not op.runtime_arguments -%}
+    {%- set called = namespace(owners=[], args=[]) -%}
+    {%- set key = op.callee_symbol|default(op.owner) -%}
+    {%- for owner in table if owner.symbol|default(owner.id, true) == key -%}
+      {%- set called.owners = called.owners + [owner] -%}
+    {%- endfor -%}
+    {%- if called.owners|length != 1 %}{{ fail("Missing checked value callee") }}{% endif -%}
+    {%- for arg in op.arguments -%}
+      {%- set actual = namespace(values=[]) -%}
+      {%- for i in range(body.register_types[arg].scalar_count) -%}
+        {%- set actual.values = actual.values + [component(table, body, inputs, arg, i)] -%}
+      {%- endfor -%}
+      {%- set called.args = called.args + [actual.values] -%}
+    {%- endfor -%}
+{{ result(table, called.owners[0], called.args, index) }}
+  {%- else -%}
+{{ fail("Unsupported Warp value operation " ~ op.operation) }}
+  {%- endif -%}
+{%- endmacro %}
+{%- macro result(table, owner, inputs, index, word=false) -%}
+  {%- set store = owner.body.operations[-1].operation -%}
+  {%- if store.operation != "store" or store.slot != owner.inputs|length or owner.outputs|length != 1
+     or owner.outputs[0].role.kind != "result" -%}
+{{ fail("Expected one checked Warp value result") }}
+  {%- endif -%}
+{{ component(table, owner.body, inputs, store.source, index, word) }}
+{%- endmacro %}

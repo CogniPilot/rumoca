@@ -8,6 +8,15 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
   constant Integer massIndexRadix = 4294967296
     "Places the packed inertia address above the 32-bit vector coordinate";
 
+  function initialAccelerationElement "Choose the warm or smooth acceleration for a single DOF"
+    input Real smooth, previous;
+    input Integer activeRows;
+    input Boolean warmStart, smoothComputed;
+    output Real acceleration;
+  algorithm
+    acceleration := if not smoothComputed or (warmStart and activeRows > 0) then previous else smooth;
+  end initialAccelerationElement;
+
   function initialAcceleration "Choose the initial acceleration for non-discrete dynamics"
     input Real smooth[:];
     input Real previous[size(smooth, 1)];
@@ -16,7 +25,9 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Boolean smoothComputed;
     output Real acceleration[size(smooth, 1)];
   algorithm
-    acceleration := if not smoothComputed or (warmStart and activeRows > 0) then previous else smooth;
+    for axis in 1:size(smooth, 1) loop
+      acceleration[axis] := initialAccelerationElement(smooth[axis], previous[axis], activeRows, warmStart, smoothComputed);
+    end for;
   end initialAcceleration;
 
   function massProductRow "Accumulate one packed inertia row in gather order"
@@ -90,6 +101,41 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end for;
   end jacobianResidual;
 
+  function scalarConstraint "Evaluate one equality, dry friction, or unilateral row"
+    input Real residual, inverseRegularization, frictionLoss;
+    input Boolean equalityRow, frictionRow;
+    output Real force;
+    output Integer state;
+  protected
+    Real limit;
+    Real negativeRegularization;
+  algorithm
+    // Warp scalar negation is subtraction from zero in the row-force kernel.
+    negativeRegularization := 0 - inverseRegularization;
+    if equalityRow then
+      state := ConstraintState.Quadratic;
+      force := negativeRegularization*residual;
+    elseif frictionRow then
+      limit := frictionLoss/(if inverseRegularization <> 0 then inverseRegularization else minimum);
+      if residual <= -limit then
+        state := ConstraintState.LinearNegative;
+        force := frictionLoss;
+      elseif residual >= limit then
+        state := ConstraintState.LinearPositive;
+        force := 0 - frictionLoss;
+      else
+        state := ConstraintState.Quadratic;
+        force := negativeRegularization*residual;
+      end if;
+    elseif residual >= 0 then
+      state := ConstraintState.Satisfied;
+      force := 0;
+    else
+      state := ConstraintState.Quadratic;
+      force := negativeRegularization*residual;
+    end if;
+  end scalarConstraint;
+
   function scalarConstraints "Evaluate equality, dry friction, and unilateral row forces"
     input Real residual[:];
     input Real inverseRegularization[size(residual, 1)];
@@ -99,9 +145,6 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Integer activeRows;
     output Real force[size(residual, 1)];
     output Integer state[size(residual, 1)];
-  protected
-    Real limit;
-    Real D;
   algorithm
     assert(equalities >= 0 and frictionRows >= 0 and equalities + frictionRows <= activeRows
       and activeRows <= size(residual, 1), "Invalid active constraint row prefix");
@@ -111,23 +154,8 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
       if row > activeRows then
         break;
       end if;
-      D := inverseRegularization[row];
-      if row > equalities and row <= equalities + frictionRows then
-        limit := frictionLoss[row]/(if D <> 0 then D else minimum);
-        if residual[row] <= -limit then
-          state[row] := ConstraintState.LinearNegative;
-          force[row] := frictionLoss[row];
-        elseif residual[row] >= limit then
-          state[row] := ConstraintState.LinearPositive;
-          force[row] := -frictionLoss[row];
-        else
-          state[row] := ConstraintState.Quadratic;
-          force[row] := (-D)*residual[row];
-        end if;
-      elseif row <= equalities or not (residual[row] >= 0) then
-        state[row] := ConstraintState.Quadratic;
-        force[row] := (-D)*residual[row];
-      end if;
+      (force[row], state[row]) := scalarConstraint(residual[row], inverseRegularization[row], frictionLoss[row],
+        row <= equalities, row <= equalities + frictionRows);
     end for;
   end scalarConstraints;
 
@@ -152,6 +180,13 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end if;
   end constraints;
 
+  function gradientElement "Subtract the smooth and constraint forces in Warp order"
+    input Real massAcceleration, smoothForce, generalizedForce;
+    output Real value;
+  algorithm
+    value := (massAcceleration - smoothForce) - generalizedForce;
+  end gradientElement;
+
   function gradient "Accumulate generalized constraint forces and form the gradient"
     input Real jacobian[:, :];
     input Real force[size(jacobian, 1)];
@@ -172,9 +207,24 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
         accum := fusedMultiplyAdd(jacobian[row, axis], force[row], accum);
       end for;
       generalizedForce[axis] := accum;
-      value[axis] := (massAcceleration[axis] - smoothForce[axis]) - accum;
+      value[axis] := gradientElement(massAcceleration[axis], smoothForce[axis], accum);
     end for;
   end gradient;
+
+  function addInertiaDiagonal "Add one diagonal entry in physical DOF order"
+    input Real trace, diagonal;
+    output Real result;
+  algorithm
+    result := trace + diagonal;
+  end addInertiaDiagonal;
+
+  function inverseInertiaTrace "Clamp the trace before taking its reciprocal"
+    input Real trace;
+    output Real scale;
+  algorithm
+    // Warp's Float32 max keeps the positive floor when the trace is NaN.
+    scale := 1/(if trace > minimum then trace else minimum);
+  end inverseInertiaTrace;
 
   function inertiaScale "Reciprocal of the ascending sum of the mass diagonal"
     input Real mass[:];
@@ -185,9 +235,9 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
   algorithm
     trace := 0;
     for axis in 1:size(diagonal, 1) loop
-      trace := trace + mass[diagonal[axis]];
+      trace := addInertiaDiagonal(trace, mass[diagonal[axis]]);
     end for;
-    scale := 1/max(minimum, trace);
+    scale := inverseInertiaTrace(trace);
   end inertiaScale;
 
   function hessian "Assemble the padded Hessian using the dense Warp tile contraction"
@@ -343,6 +393,13 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     nextDecrement := decrement*ratioSquared;
   end rescaleGradient;
 
+  function recoverForceElement "Recover one force component from the scaled gradient"
+    input Real massAcceleration, smoothForce, gradientValue, gradientScale;
+    output Real force;
+  algorithm
+    force := fusedMultiplyAdd(-gradientScale, gradientValue, massAcceleration - smoothForce);
+  end recoverForceElement;
+
   function recoverForce "Recover generalized constraint force from the scaled gradient"
     input Real massAcceleration[:];
     input Real smoothForce[size(massAcceleration, 1)];
@@ -352,8 +409,8 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     output Real force[size(massAcceleration, 1)];
   algorithm
     for axis in 1:size(massAcceleration, 1) loop
-      force[axis] := if activeRows > 0 then fusedMultiplyAdd(
-        -gradientScale, gradientValue[axis], massAcceleration[axis] - smoothForce[axis]) else 0;
+      force[axis] := if activeRows > 0 then recoverForceElement(
+        massAcceleration[axis], smoothForce[axis], gradientValue[axis], gradientScale) else 0;
     end for;
   end recoverForce;
 

@@ -172,6 +172,80 @@ partial package LineSearch "One-warp constraint line search"
     exhausted := abs(alpha) < floor;
   end search;
 
+  function pyramidalPoint "Evaluate one non-equality row at a trial point"
+    input Real residual, direction, weight, frictionLoss, alpha;
+    input Boolean friction, bracket;
+    output Real value[4];
+  protected
+    Real bound, point[3], origin[3];
+  algorithm
+    if friction then
+      bound := safeDivide(frictionLoss, weight);
+      point := FrictionLine.shifted(residual, direction, frictionLoss, bound, weight, alpha);
+      origin := FrictionLine.origin(residual, direction, frictionLoss, bound, weight);
+      value := {point[1], point[2], point[3], origin[1]};
+    else
+      value := evaluateRow(residual, direction, weight, alpha, bracket);
+    end if;
+  end pyramidalPoint;
+
+  function pyramidalTrials "Evaluate the three bracket candidates for one non-equality row"
+    input Real residual, direction, weight, frictionLoss;
+    input Real alpha[3];
+    input Boolean friction;
+    output Real values[3, 3];
+  protected
+    Real bound;
+  algorithm
+    if friction then
+      bound := safeDivide(frictionLoss, weight);
+      for trial in 1:3 loop
+        values[trial, :] := FrictionLine.shifted(residual, direction, frictionLoss, bound, weight, alpha[trial]);
+      end for;
+    else
+      values := unilateralBracket(residual, direction, weight, alpha);
+    end if;
+  end pyramidalTrials;
+
+  function nextTrials "Compute the ordered left, right and midpoint trials"
+    input Real left[4], right[4] "Cost, slope, curvature, step";
+    output Real alpha[3];
+  algorithm
+    alpha := {subtractQuotient(left[4], left[slope], nonzero(left[curvature])),
+      subtractQuotient(right[4], right[slope], nonzero(right[curvature])),
+      0.5*(left[4] + right[4])};
+  end nextTrials;
+
+  function advanceBracket "Choose a converged trial or refine both bounds in Warp order"
+    input Real left[4], right[4], trials[3], points[3, 3], tolerance, priorAlpha, priorImprovement;
+    output Real value[11] "Two bounds, accepted step, improvement and a stop flag";
+  protected
+    Real lo[3], hi[3], loAlpha, hiAlpha, alpha, improvement;
+    Integer accepted;
+    Boolean changed;
+  algorithm
+    accepted := bestCandidate(points, tolerance);
+    if accepted > 0 then
+      lo := points[accepted, :];
+      hi := lo;
+      loAlpha := trials[accepted];
+      hiAlpha := loAlpha;
+      changed := false;
+    else
+      (lo, loAlpha, hi, hiAlpha, changed) := refineBracket(
+        left[1:3], left[4], right[1:3], right[4], trials, points);
+    end if;
+    if lo[cost] < 0 or hi[cost] < 0 then
+      alpha := if lo[cost] < hi[cost] then loAlpha else hiAlpha;
+      improvement := -min(lo[cost], hi[cost]);
+    else
+      alpha := priorAlpha;
+      improvement := priorImprovement;
+    end if;
+    value := {lo[1], lo[2], lo[3], loAlpha, hi[1], hi[2], hi[3], hiAlpha, alpha, improvement,
+      if changed then 0 else 1};
+  end advanceBracket;
+
   function prepareElliptic "Pack the scalar quadratic and the tangent projection of an elliptic contact"
     input Real residual[6], direction[6], inverseRegularization[6], friction[5], muScale;
     input Integer dimension;

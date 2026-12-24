@@ -89,5 +89,5 @@ package Contact "Smooth sphere contact against a horizontal surface (world z up)
     end for;
   end groundWrench;
 
-  function contactSoftplus = .Collision.contactSoftplus;
+  function contactSoftplus = .Rumoca.Collision.contactSoftplus;
 end Contact;

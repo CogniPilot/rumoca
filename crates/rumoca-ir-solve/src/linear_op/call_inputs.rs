@@ -7,9 +7,11 @@
 //! parameters is copied word by word before each call, and the zero tangent
 //! of such a table in a directional call is written as well. When the range
 //! is defined by one operation whose values the call alone reads, the call
-//! can read the same words where they already are.
+//! can read the same words where they already are. Scalarized adjacent
+//! model-storage loads have the same proof as one tensor load.
 
 use super::{LinearOp, Reg, TensorInputKind, op_read_registers};
+use std::ops::Range;
 
 /// Where a passed input range already holds its values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +32,7 @@ pub enum PassedCallInputSource {
 /// One input range of a top-level pure call that a renderer may pass as the
 /// address of its source instead of its registers, and the defining
 /// operation it then need not emit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassedCallInput {
     /// Index of the call (`PureCall`, `PureCallDirectional` or
     /// `PureCallObservation`) in the program.
@@ -40,17 +42,16 @@ pub struct PassedCallInput {
     /// Width of the range.
     pub count: usize,
     pub source: PassedCallInputSource,
-    /// Index of the operation that defines the range, read by the call alone.
-    pub defined_by: usize,
+    /// Operations defining the range, read by the call alone.
+    pub definitions: Range<usize>,
 }
 
 /// The inputs of the pure calls of a single scalar program whose range is
-/// defined, entirely, by one earlier top-level operation, either a one-lane
-/// `TensorLoad` of stable model storage or a one-lane `TensorFill` of a `+0.0`
-/// constant, and whose registers no other operation reads while they hold
-/// those values (nor another input of the same call). Conditional arms and
-/// fold regions have separate register files. Each must be checked with its
-/// own operations. Empty when an operation's reads cannot be validated.
+/// defined by a tensor load of stable model storage, a fill of positive
+/// zeros, or a contiguous run of scalar model-storage loads. The call alone
+/// reads those definitions. Conditional arms and fold regions have separate
+/// register files and are checked with their own operations. Empty when an
+/// operation's reads cannot be validated.
 #[must_use]
 pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
     let Some(reads) = program
@@ -102,10 +103,11 @@ pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
             if count == 0 || overlaps_other_input(starts, &widths, input) {
                 continue;
             }
-            let Some(defined_by) = sole_definition(program, call, start, count) else {
+            let Some(defined_by) = last_overlapping_definition(program, call, start, count) else {
                 continue;
             };
-            let Some(source) = source_of(program, defined_by, start, count, stable_coordinates)
+            let Some((definitions, source)) =
+                definitions_and_source(program, defined_by, start, count, stable_coordinates)
             else {
                 continue;
             };
@@ -117,7 +119,7 @@ pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
                 input,
                 count,
                 source,
-                defined_by,
+                definitions,
             });
         }
     }
@@ -256,22 +258,66 @@ fn writes(op: &LinearOp, register: Reg) -> bool {
         .is_some_and(|dst| register >= dst && ((register - dst) as usize) < op.dst_register_count())
 }
 
-/// The one operation before `call` whose write each register of the range
-/// last receives, when one operation is the last writer of all of them.
-fn sole_definition(program: &[LinearOp], call: usize, start: Reg, count: usize) -> Option<usize> {
-    let mut definer = None;
-    for offset in 0..count {
-        let register = start.checked_add(Reg::try_from(offset).ok()?)?;
-        let last = program[..call]
-            .iter()
-            .rposition(|op| writes(op, register))?;
-        match definer {
-            None => definer = Some(last),
-            Some(previous) if previous == last => {}
-            Some(_) => return None,
+/// Search once for the newest write. The caller still verifies that its
+/// definition, or its contiguous load group, covers the full argument.
+fn last_overlapping_definition(
+    program: &[LinearOp],
+    call: usize,
+    start: Reg,
+    count: usize,
+) -> Option<usize> {
+    let start = start as usize;
+    let end = start.checked_add(count)?;
+    program[..call].iter().rposition(|op| {
+        op.dst_register().is_some_and(|dst| {
+            let dst = dst as usize;
+            dst < end && start < dst.saturating_add(op.dst_register_count())
+        })
+    })
+}
+
+fn definitions_and_source(
+    program: &[LinearOp],
+    defined_by: usize,
+    start: Reg,
+    count: usize,
+    stable_coordinates: bool,
+) -> Option<(Range<usize>, PassedCallInputSource)> {
+    let scalar_source = match program[defined_by] {
+        LinearOp::LoadP { index, .. } => Some((TensorInputKind::P, index)),
+        LinearOp::LoadY { index, .. } if stable_coordinates => Some((TensorInputKind::Y, index)),
+        _ => None,
+    };
+    if let Some((kind, index)) = scalar_source {
+        if count < 2 {
+            return None;
         }
+        let end = defined_by + 1;
+        let first = end.checked_sub(count)?;
+        let source_start = index.checked_sub(count - 1)?;
+        // These are consecutive scalar loads. No operation can overwrite or
+        // observe one of the registers between the first and last definition.
+        let contiguous = program[first..end].iter().enumerate().all(|(offset, op)| {
+            let (dst, index) = match (kind, op) {
+                (TensorInputKind::P, LinearOp::LoadP { dst, index })
+                | (TensorInputKind::Y, LinearOp::LoadY { dst, index }) => (*dst, *index),
+                _ => return false,
+            };
+            dst.checked_sub(start).map(|i| i as usize) == Some(offset)
+                && index.checked_sub(source_start) == Some(offset)
+        });
+        let source = match kind {
+            TensorInputKind::P => PassedCallInputSource::Parameters {
+                start: source_start,
+            },
+            TensorInputKind::Y => PassedCallInputSource::Coordinates {
+                start: source_start,
+            },
+        };
+        return contiguous.then_some((first..end, source));
     }
-    definer
+    let source = source_of(program, defined_by, start, count, stable_coordinates)?;
+    Some((defined_by..defined_by + 1, source))
 }
 
 fn source_of(
@@ -330,6 +376,7 @@ fn read_elsewhere(
     count: usize,
 ) -> bool {
     let mut live: Vec<bool> = vec![true; count];
+    let mut remaining = count;
     let reads_live = |live: &[bool], register: Reg| {
         let offset = (register as usize).wrapping_sub(start as usize);
         offset < count && live[offset]
@@ -342,12 +389,17 @@ fn read_elsewhere(
         {
             return true;
         }
-        for (offset, alive) in live.iter_mut().enumerate() {
-            if writes(op, start + offset as Reg) {
-                *alive = false;
+        if let Some(dst) = op.dst_register() {
+            let write_start = (dst as usize).saturating_sub(start as usize).min(count);
+            let write_end = (dst as usize)
+                .saturating_add(op.dst_register_count())
+                .saturating_sub(start as usize)
+                .min(count);
+            for alive in &mut live[write_start..write_end] {
+                remaining -= usize::from(std::mem::take(alive));
             }
         }
-        if !live.iter().any(|alive| *alive) {
+        if remaining == 0 {
             return false;
         }
     }

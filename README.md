@@ -70,6 +70,8 @@ We publish a growing collection of reusable models as the **Rumoca Modelica Libr
 
 Browse the systems and worlds, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/). For a description of each package, see the [package guide](modelica/Rumoca/README.md#packages).
 
+Browse the core library and content packs on `main` or a release tag in the [Modelica reference](https://cognipilot.github.io/rumoca/library/reference.html).
+
 The tag36h11 codebook in `Rumoca.Vision.AprilTags` uses the University of Michigan APRIL Robotics Lab family data under its BSD license. [Codebook and license](modelica/Rumoca/Vision/AprilTags/Tag36h11.mo)
 
 ## Working with models
@@ -112,7 +114,8 @@ cargo xtask verify quick
 ## License
 
 Rumoca is licensed under the [Apache License 2.0](LICENSE).
-Modelica library source and visual-asset attributions are in the [library README](modelica/Rumoca/README.md) and [NOTICE](NOTICE). The [shared audio credits](modelica/Rumoca/Worlds/Resources/Audio/README.md) identify the creator, source and license of every recording.
+Worlds, entities, and shared assets live in the optional [Standard Pack](modelica/packs/RumPakStd/README.md). The small library release includes reusable packages such as `Rumoca.FFT`. The Standard Pack release bundles the pack with its matching library.
+Modelica library source and visual-asset attributions are in the [library README](modelica/Rumoca/README.md) and [NOTICE](NOTICE). The [shared audio credits](modelica/packs/RumPakStd/Resources/Audio/README.md) identify the creator, source and license of every recording.
 
 The published `rumoca` and `rumoca-lsp` binaries are statically linked and
 embed their Rust dependencies, so they ship under those dependencies' licenses

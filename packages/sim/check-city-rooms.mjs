@@ -86,7 +86,7 @@ try {
   const setup = async () => {
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(trial);
+    await page.goto(new URL('./ocean.html', trial).href);
     await page.waitForSelector('#vehiclePicker[open]');
     await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
     await page.selectOption('#worldType', 'city');

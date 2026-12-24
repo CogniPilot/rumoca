@@ -3,8 +3,10 @@
 import argparse
 from contextlib import ExitStack
 from hashlib import file_digest
+from importlib.metadata import version
 import json
 import math
+import os
 from pathlib import Path
 from time import perf_counter, time_ns
 
@@ -15,6 +17,10 @@ class TrainingBudgetReached(Exception):
 
 def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_poses, log_dir, seconds, profile, kernel):
     import torch
+
+    def synchronize():
+        if result["device"] == "cuda":
+            torch.cuda.synchronize()
 
     class BenchmarkRunner(base):
         def save(self, path, infos=None):
@@ -73,13 +79,14 @@ def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_po
                     result["rollout_capture_seconds"] = archive.capture_seconds
 
         def learn_until_budget(self, *args, **kwargs):
+            synchronize()
             self.started = perf_counter()
             result["training_started_unix_ns"] = time_ns()
             try:
                 super().learn(*args, **kwargs)
             except TrainingBudgetReached:
                 pass
-            torch.cuda.synchronize()
+            synchronize()
             result["training_wall_seconds"] = perf_counter() - self.started
 
         def learn_measured(self, *args, **kwargs):
@@ -157,6 +164,7 @@ def main():
     parser.add_argument("--iterations", type=int)
     parser.add_argument("--seconds", type=float)
     parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--audit-gradients", action="store_true")
     parser.add_argument("--record-worlds", type=int, default=0)
     parser.add_argument("--record-all-poses", action="store_true")
@@ -164,11 +172,18 @@ def main():
     parser.add_argument("--rumoca-implicit-kernel", type=Path)
     args = parser.parse_args()
 
+    if args.device == "cpu":
+        if args.rumoca_implicit_kernel or args.profile_rollout:
+            parser.error("the generated implicit kernel and rollout profiler require CUDA")
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    else:
+        os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+
     import torch
     from mjlab.scripts import train
 
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA is required for the published MuJoCo Warp training workload")
+    if args.device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA was selected and no visible CUDA device is available")
     config = train.TrainConfig.from_task(args.task)
     config.agent.seed = args.seed
     config.agent.logger = "tensorboard"
@@ -180,11 +195,16 @@ def main():
     result = {
         "task": args.task,
         "backend": "mujoco-warp",
-        "gpu": torch.cuda.get_device_name(0),
+        "device": args.device,
+        "mujoco_version": version("mujoco"),
+        "mujoco_warp_version": version("mujoco-warp"),
+        "warp_version": version("warp-lang"),
         "seed": args.seed,
         "environments": args.environments,
         "training_budget_seconds": args.seconds,
     }
+    if args.device == "cuda":
+        result["gpu"] = torch.cuda.get_device_name(0)
     if args.rumoca_implicit_kernel is not None:
         result["backend"] = "rumoca-implicit-mjlab"
         with args.rumoca_implicit_kernel.open("rb") as source:
@@ -199,7 +219,8 @@ def main():
 
     start = perf_counter()
     train.run_train(args.task, config, args.log_dir)
-    torch.cuda.synchronize()
+    if args.device == "cuda":
+        torch.cuda.synchronize()
     result["environment_setup_and_training_seconds"] = perf_counter() - start
     result.update(training_metrics(args.log_dir, iterations, result.get("budget_reached", False)))
     for kind in ("env", "agent"):

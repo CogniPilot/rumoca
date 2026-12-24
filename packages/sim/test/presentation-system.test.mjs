@@ -5,9 +5,12 @@ import * as THREE from '../viewer/vendor/three.module.mjs';
 import {actionForKey, bindCameraViews} from '../viewer/presentation-system.mjs';
 import {cameraSystem, modelCameraComponents} from '../viewer/camera-system.mjs';
 import {createAudioSystem} from '../viewer/audio-system.mjs';
+import {telemetryAudio} from '../viewer/model-audio.mjs';
+import {mirrorView} from '../viewer/planar-mirrors.mjs';
+import {mountDaylight} from '../viewer/worlds/city/daylight.mjs';
 
 const presentation = JSON.parse(await readFile(new URL(
-  '../../../modelica/Rumoca/Systems/Humanoid/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
+  '../../../modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
 
 test('one AgiBot camera definition works with both world bases', () => {
   const ocean = new THREE.Group();
@@ -35,6 +38,76 @@ test('one AgiBot camera definition works with both world bases', () => {
     else assert.ok(cityPose[1].distanceTo(new THREE.Vector3(1, 0, 0)) < 1e-12);
   }
   assert.equal(actionForKey(presentation.actions, 'KeyV'), 'cycleCamera');
+});
+
+test('the locked driver view can look and zoom without leaving the seat', () => {
+  const root = new THREE.Group();
+  root.position.set(50, 12, 2);
+  root.rotation.z = 0.4;
+  const view = {mode: 'firstPerson', lockPosition: true, anchor: root, frame: root,
+    offset: [.02, .426, 1.63], up: [0, 0, 1], forward: [1, 0, 0]};
+  const camera = new THREE.PerspectiveCamera(55, 1, .3, 3000);
+  const rig = cameraSystem(THREE, camera, () => modelCameraComponents(view));
+  rig.select('driver');
+  rig.place(view);
+  const seat = camera.position.clone();
+  const straightAhead = camera.getWorldDirection(new THREE.Vector3());
+  rig.pan(600, 100, 850);
+  rig.keys.add('Numpad8');
+  rig.turn(.28, .13);
+  rig.zoom(.85);
+  rig.projection(69, .035);
+  rig.place(view);
+  rig.apply(1, .5, false);
+  assert.ok(camera.position.distanceTo(seat) < 1e-10);
+  assert.ok(camera.getWorldDirection(new THREE.Vector3()).distanceTo(straightAhead) > .1);
+  assert.equal(camera.near, .035);
+});
+
+test('a planar mirror reflects the eye and clips at its own glass', () => {
+  const glass = new THREE.Object3D();
+  glass.position.set(2, 3, 4);
+  glass.rotation.y = .4;
+  glass.updateMatrixWorld();
+  const eye = glass.localToWorld(new THREE.Vector3(.18, -.04, .9));
+  const view = mirrorView();
+  assert.equal(view.place(glass, eye, .4, .2, 150), true);
+  assert.ok(glass.worldToLocal(view.camera.position.clone()).distanceTo(new THREE.Vector3(.18, -.04, -.9)) < 1e-12);
+  const upperLeft = glass.localToWorld(new THREE.Vector3(.2, .1, 0)).project(view.camera);
+  assert.ok(Math.abs(upperLeft.x + 1) < 1e-12 && Math.abs(upperLeft.y - 1) < 1e-12);
+  assert.ok(upperLeft.z < -1, 'the glass itself is just outside the near plane');
+  assert.equal(view.place(glass, glass.localToWorld(new THREE.Vector3(0, 0, -.8)), .4, .2, 150), false);
+});
+
+test('the sun shadow follows even small body and wheel movements', () => {
+  const scene = new THREE.Scene();
+  const daylight = mountDaylight(scene, {shadowMap: {}});
+  const sun = scene.children.find(node => node.isDirectionalLight);
+  const direction = new THREE.Vector3(-.76, .68, .56);
+  daylight.configure({
+    sky: '#b4cde1',
+    ambient: {sky: '#d7eaff', ground: '#6b6250', intensity: 1.28},
+    sun: {directionENU: [direction.x, -direction.z, direction.y], color: '#fff0d6', intensity: 2.5},
+    shadows: {span: 152, size: 1536},
+  });
+  const frame = (east, wheel) => {
+    sun.shadow.needsUpdate = false;
+    daylight.follow(east, 0, 0, Float64Array.of(east, wheel));
+    return sun.shadow.needsUpdate;
+  };
+  assert.equal(frame(0, 0), true);
+  assert.equal(frame(0, 0), false, 'parked vehicle reuses the map');
+  assert.equal(frame(.12, 0), true, 'motion smaller than the former threshold updates the map');
+  assert.equal(frame(.12, .05), true, 'the wheels can move without moving the chassis');
+  assert.equal(frame(.12, .05), false);
+  assert.equal(frame(18, .05), true, 'travelling far enough recenters the map');
+  const texel = 152 / 1536;
+  const shadowRight = new THREE.Vector3(0, 1, 0).cross(direction).normalize();
+  const shadowUp = direction.clone().cross(shadowRight).normalize();
+  for (const axis of [shadowRight, shadowUp]) {
+    const grid = sun.target.position.dot(axis) / texel;
+    assert.ok(Math.abs(grid - Math.round(grid)) < 1e-10);
+  }
 });
 
 function testAudioContext() {
@@ -85,10 +158,10 @@ test('a one-shot event remains pending while its clip loads and only plays once'
   const audio = createAudioSystem({load: async () => ({duration: 1})});
   audio.setOutput(context, {});
   let trigger = 1;
-  audio.attach({emitters: [{
-    settings: {mode: 'once', clip: 'impact.ogg', spatial: false},
-    sample: () => ({volume: .5, trigger}),
-  }]});
+  audio.attach(telemetryAudio([{
+    mode: 'once', clip: 'impact.opus', output: 'impacts', referenceDistance: 1, maxDistance: 20,
+    curve: [[0, 1, 0], [1, 1, .5]],
+  }], name => name, listener, () => trigger));
   audio.update(listener);
   await Promise.resolve();
   context.currentTime = .04;

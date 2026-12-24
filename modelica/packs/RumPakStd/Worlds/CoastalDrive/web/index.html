@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Coastal drive · Rumoca</title>
+<link rel="stylesheet" href="./model-explorer.css">
+<style>
+  :root{color-scheme:dark;font:15px system-ui,sans-serif;background:#1c2031;color:#f6efe8}
+  body{margin:0;overflow:hidden}
+  canvas#scene{display:block;width:100vw;height:100dvh}
+  .drive-controls,#route{position:absolute;background:#141a24e8;border:1px solid #e4d7c345;border-radius:10px;padding:12px 15px}
+  .drive-controls{top:18px;left:18px;max-width:330px}
+  h1{font:600 25px Georgia,serif;margin:0 0 5px}
+  p{margin:.4em 0;color:#cbd1d9}
+  output{display:block;font-variant-numeric:tabular-nums}
+  button,.switch-world{font:inherit;color:inherit;background:#394752;border:1px solid #838a91;padding:5px 10px;border-radius:5px;cursor:pointer}
+  .switch-world{display:inline-block;text-decoration:none}
+  #route{right:18px;bottom:18px;padding:8px}
+  #route canvas{width:146px;height:224px;display:block}
+  @media(max-width:560px){#route{right:8px;bottom:8px}#route canvas{width:105px;height:158px}.drive-controls{left:8px;top:8px}.model-explorer{bottom:182px}}
+</style>
+<canvas id="scene" aria-label="Interactive coastal highway and downtown driving preview"></canvas>
+<section class="drive-controls">
+  <h1>Coastal drive</h1>
+  <output id="drive-state" aria-live="off">Loading downtown…</output>
+  <p>W accelerate · S brake · A/D steer · R reverse</p>
+  <button id="reset" type="button">Reset drive</button>
+  <button id="mute-sound" type="button" aria-pressed="false">Mute sound</button>
+  <button id="beach-view" type="button">View the surf</button>
+  <a class="switch-world" href="../index.html?menu=1&amp;choose=coastal-drive">Change world or entity</a>
+</section>
+<aside id="route"><canvas id="map" width="180" height="275" aria-label="Route map"></canvas></aside>
+<script type="module" src="./drive.mjs"></script>
+</html>

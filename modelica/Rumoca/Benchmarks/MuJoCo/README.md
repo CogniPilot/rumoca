@@ -18,7 +18,9 @@ devices, with explicit bindings for the four Warp arithmetic operations that
 require NVIDIA instructions.
 
 `Examples` contains the MicroDuck replay models, their layout and servo
-inputs, and standalone arithmetic checks. Run the checks from the repository
+inputs, and standalone arithmetic checks. `MuJoCoMicroDuckFree` and
+`MuJoCoMicroDuckCollision` are the closed-loop Modelica references for the
+pinned GPU comparison. Run the checks from the repository
 root with `MSL_ROOT` set to the Modelica Standard Library's `Modelica`
 directory.
 

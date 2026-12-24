@@ -1,0 +1,52 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set signatures = [
+    ("RMC_RECORD_INDEX", ["worker"], "integer", ""),
+    ("RMC_COUNTER_MATCH", ["left", "right"], "boolean", "equal"),
+    ("RMC_COUNTER_ADD", ["left", "right"], "integer", "add"),
+    ("RMC_COUNTER_SUBTRACT", ["inclusive", "value"], "integer", "subtract"),
+    ("RMC_COUNTER_IN_BOUNDS", ["destination", "size"], "boolean", "select"),
+    ("RMC_SCATTER_DESTINATION", ["key"], "integer", "integer_quotient"),
+    ("RMC_SCATTER_THREAD", ["block", "width", "thread"], "integer", "add"),
+    ("RMC_SCATTER_STRIDE", ["index", "stride"], "integer", "multiply"),
+    ("RMC_COUNTER_BEFORE", ["left", "right"], "boolean", "less"),
+    ("RMC_COUNTER_NEGATIVE", ["value"], "boolean", "less"),
+] %}
+{%- for name, inputs, output, operator in signatures %}
+  {%- set matching = namespace(owners=[], operations=[]) %}
+  {%- set signature = namespace(types=[], shapes=[]) %}
+  {%- for input in inputs %}
+    {%- set signature.types = signature.types + ["integer"] %}
+    {%- set signature.shapes = signature.shapes + [[]] %}
+  {%- endfor %}
+  {%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+    {%- if owner.inputs|map(attribute="scalar.kind")|list == signature.types
+       and owner.inputs|map(attribute="dimensions")|list == signature.shapes
+       and owner.outputs|length == 1 and not owner.outputs[0].value_type.dimensions
+       and owner.outputs[0].value_type.scalar.kind == output %}
+      {%- set source = owner.body.operations[-1].operation.source|default(none) %}
+      {%- for row in owner.body.operations %}
+        {%- set form = row.operation.operator|default("select" if row.operation.operation == "select" else "") %}
+        {%- if row.operation.destination|default(none) == source and form == operator %}
+          {%- set matching.owners = matching.owners + [owner] %}
+          {%- set matching.operations = matching.operations + [loop.index0] %}
+        {%- endif %}
+      {%- endfor %}
+    {%- endif %}
+  {%- endfor %}
+  {%- if matching.owners|length != 1 %}{{ fail("Expected one checked scatter Integer owner for " ~ name) }}{% endif %}
+  {%- set actual = namespace(values=[]) %}
+  {%- for input in inputs %}
+    {%- set actual.values = actual.values + [["(" ~ input ~ ")"]] %}
+  {%- endfor %}
+  {%- set owner = matching.owners[0] %}
+  {%- if operator == "integer_quotient" %}
+    {%- set shift = scalar_integer_floor_shift(owner.id, matching.operations[0]) %}
+    {%- if shift is none or shift.bits != 32 %}
+      {{- fail("Expected a proved signed high-word projection for " ~ name) }}
+    {%- endif %}
+#define {{name}}({{inputs|join(", ")}}) (static_cast<int32_t>(static_cast<uint64_t>({{ component(typed_pure_calls.owners, owner.body, actual.values, shift.source, 0, true) }}) >> 32))
+  {%- else %}
+#define {{name}}({{inputs|join(", ")}}) ({{ result(typed_pure_calls.owners, owner, actual.values, 0, true) }})
+  {%- endif %}
+{%- endfor %}

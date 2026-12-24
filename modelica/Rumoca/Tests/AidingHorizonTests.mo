@@ -9,7 +9,7 @@ model AidingHorizonTests
 
   // ---- the flight lattice, with the delays the plant actually applies ------
   // Not a scaled-down stand-in. The horizon, the source rates and the source
-  // latencies are the ones Systems.Multirotor.Rdd2.WaypointVehicleSystem carries, and
+  // latencies are the ones Entities.Rdd2.WaypointVehicleSystem carries, and
   // those latencies are PX4's shipped EKF2 delay defaults, so a residual
   // measured here is the residual the deployed configuration produces rather
   // than one produced by a lattice chosen to make the run short.
@@ -648,7 +648,7 @@ equation
     and a test that manufactured its own epoch would agree with itself.</p>
     <p><b>The flight arm runs the real lattice and the real latencies.</b> The
     horizon, the source rates and the source transport delays are the ones
-    <code>Systems.Multirotor.Rdd2.WaypointVehicleSystem</code> carries, and those delays
+    <code>Entities.Rdd2.WaypointVehicleSystem</code> carries, and those delays
     are PX4's shipped EKF2 defaults, so the residual measured here is the one
     the deployed configuration produces rather than one produced by a lattice
     chosen to make the run short. Two further arms bracket the refusal

@@ -1,0 +1,7 @@
+within RumPakStd.Worlds.Empty;
+model DefenderDrive "A Defender 110 on an empty plane"
+  extends RumPakStd.Entities.Defender110.Drive(redeclare model Environment = World);
+  Rumoca.Simulation.Systems.Render render(nEntities=1, maxLinks=6);
+equation
+  connect(system.rendered, render.entities[1]);
+end DefenderDrive;

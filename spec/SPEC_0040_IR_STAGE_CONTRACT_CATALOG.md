@@ -194,7 +194,7 @@ product requirements use §4.
 | SOLVE-C149 | The storage alias plan (`rumoca-ir-solve` `storage_plan/aliases`, after the consumed fold carry rule) may give a conditional's result the cells of a capture the conditional consumes. That capture must be read once by the conditional and last read there. One arm must store, as that result, the value it loads from the capture's read-only input slot, with the loaded register written nowhere else. Every other arm must never load that slot, and no `elseif` guard may rebind the position. Both registers must have the same type and the capture must live in the body's own cells. Under the alias, the returning arm publishes the capture onto itself, any other arm writes the result without reading the capture, and guards run before every arm. A tensor publication whose source is a loaded input view carries `input_view`. A renderer may skip that copy when the destination and source are the same location; the C printers test the two pointers. | A conditional that returns a capture unchanged on one arm (`y = if c then f(x) else x`) otherwise copies the whole value every time that arm runs |
 | SOLVE-C150 | A target profile may declare `max_unrolled_operations` above the portable bound `MAX_UNROLLED_OPERATIONS` but not below it; `max_unrolled_passes` stays fixed. Solve consumers that read the profile budget may expand straight-line work up to it. Currently these are the packed ancestry factor and substitution leaves (`expand_within`), Binary32 packed gather rendering, and model-Jacobian scalarization admission. Every other consumer keeps the portable bound, which never exceeds the declared one. Expansion stays a per-product, budgeted choice (TRP-022), checked by the same SOLVE-C122 trace as the loop form. | A latency-bound target (one thread per component on a GPU) pays two dependent table loads per loop update, while a host target pays for code size; the profile owns that trade |
 | SOLVE-C151 | A checked independent range (SOLVE-C148) whose pass body is local index and Real bindings followed by exactly one buffer store is marked staged (`Step::Range::staged`, set when the range is built). A renderer may compute the stored value and cell of a block of passes before it stores any of them, then store them in pass order. The independence check already proves no pass reads a cell another pass writes, so the staged order stores the same values in the same cells. A renderer that ignores the mark runs the passes in order. | An in-order processor waits one load latency per pass when a store through one buffer may alias the next pass's load; the mark lets the printer issue a block of loads together without a target-side alias proof |
-| SOLVE-C152 | An instance-owned typed frame (`storage_plan/host_workspace`) places each of its arrays (a Frame slot, a register or an assigned payload wider than one scalar) either in the frame or as a target-local array. Each array costs its own cell bytes. Arrays are taken in ascending cost, ties in slot, register, payload order, and an array is local while the running total stays within the selected target profile's `local_budget_bytes` (0 without a profile, so every array is a frame range). Only frame arrays receive offsets: the shared-cell prefix (SOLVE frame cells) spans the frame registers that own cells, and a local array takes no frame bytes, so `child_offset` is the storage the renderer addresses. A frame is planned once per program and budget; planning it again with another budget is refused. Templates print a frame view for a placed array and a local declaration otherwise, with no size comparison of their own. | A frame that reserved every array while the printer declared the cheapest ones locally carried ranges no access ever touched: a MicroDuck body reserved 17.8 KB for 6.7 KB of frame arrays. The reservations stretched the per-world typed span over 64 KB and kept the frames from fitting any bounded per-world storage, such as GPU shared memory |
+| SOLVE-C152 | An instance-owned typed frame (`storage_plan/host_workspace`) places each owned array (a Frame slot, a Frame register or an assigned payload wider than one scalar) either in the frame or as a target-local array. Registers issued as views of immutable input slots need no storage or budget. Each owned array costs its own cell bytes. Arrays are taken in ascending cost, ties in slot, register, payload order, and an array is local while the running total stays within the selected target profile's `local_budget_bytes` (0 without a profile, so every array is a frame range). Only frame arrays receive offsets: the shared-cell prefix (SOLVE frame cells) spans the frame registers that own cells, and a local array takes no frame bytes, so `child_offset` is the storage the renderer addresses. A frame is planned once per program and budget; planning it again with another budget is refused. Templates print a frame view for a placed array and a local declaration otherwise, with no size comparison of their own. | A frame that reserved every array while the printer declared the cheapest ones locally carried ranges no access ever touched: a MicroDuck body reserved 17.8 KB for 6.7 KB of frame arrays. The reservations stretched the per-world typed span over 64 KB and kept the frames from fitting any bounded per-world storage, such as GPU shared memory |
 | SOLVE-C153 | A proved loop program (`packed_substitution/loop_program`) names the working buffers held in the target's per-instance tile storage (`tile`). A working buffer owns storage (it is not an input read in place), the program body both reads and stores it, and it is wider than the selected target profile's `tile_register_bytes`. Working buffers are taken widest first, ties in declaration order, and each is placed while the running total stays within the profile's `tile_bytes` (0 by default, so no buffer is placed). Placement is decided where the invocation's leaf is proved, from the program's own Real format. It changes only where a buffer lives: initialization, every operation and publication are the same, and a buffer that works in place in the caller's private result still publishes to it. No template prints a placement since the CUDA build of FMI C sources was removed; a placed buffer keeps its ordinary declaration until cuda-ode prints world-shared storage. | Under the CUDA tile runtime every lane of a world runs the factor from identical operands, so a working matrix in thread-local storage was replicated per lane and cost one local-memory round trip per access. Measured with Nsight on MicroDuck at 1,024 worlds (16 lanes per world, RTX 3090): holding the two 156-cell ancestry factor matrices in world-shared memory cut the step from 428 to 392 µs with a bit-identical state, and to 388 µs once the runtime split copies into and out of the tile across the world's lanes. Placing every owned buffer instead (adding solve vectors and inverse diagonals) gave 416 µs, and placing results that are only stored gave 407 µs, so the rule takes only wide in-place working buffers |
 | SOLVE-C154 | A prepared periodic parameter clock may replace its simultaneous history snapshot with ordered contiguous copy runs when every source is a P cell, no destination is repeated, and no destination is read by any copy. Each run covers the exact consecutive source and destination pairs in binding order. A clock outside this profile retains its simultaneous snapshot. | Copies preserve the pre-commit bits without staging the entire history |
 | SOLVE-C155 | A scalar caller selecting a linked demand-specialized value entry publishes only the relative scalar ranges of the entry’s checked live result leaves. The ranges use the original output offsets and remain bound to the chosen entry, including any proved literal Boolean inputs. The call and its failure status still execute when the range list is empty. Observation entries retain their complete predicate interface. | Skips reads of omitted outputs while preserving the call and its faults |
@@ -368,6 +368,8 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 | SOLVE-C115 | A numeric executor may link a derived typed body for a scalar Boolean argument proved literal at its exact caller. Typed callers use SSA definitions. Scalar callers use the reaching register version of an exact literal or of a load whose storage and value the component proves immutable. A parameter start, a rebased load, and a dynamic reaching definition grant no binding. The Solve body rewrite replaces only loads of the corresponding read-only scalar Boolean inputs, keeping spans, register types, original input imports, and every status and assertion obligation. Derived flow and storage plans are rebuilt from the rewritten body. An entry is keyed by its checked family, primal or directional form, output demand, and ordered Boolean bindings. The original body and dynamic call entries remain available. A closed, acyclic helper link may bind a private owner once using the intersection of the literal bindings at all reachable calls, including calls inside regions. Externally callable roots contribute no bindings. Walk owners in reverse call order so downstream calls can use literals from rewritten loads. Backends render the bound body and link only call sites that have the proof. | Solve register provenance, `rumoca-phase-solve` call analysis, and numeric ABI linking |
 | SOLVE-C116 | A checked scalar assignment block issues ordered groups of its actual output placements. Capture each register at the original store. Commit each group before any read of a pending coordinate, an unbounded rebased coordinate load, a fault or effect the analysis cannot move past, or a configured capacity boundary. Complete effects and potential earlier store failures retain observable order. The consumer chooses bounded group and range widths and commits only through the first nonfinite result, including that result, before reporting the original failure. The plan derives from the current block and does not serialize into Solve wire. | Checked scalar assignment store plan and numeric executors |
 | SOLVE-C118 | A target may request wide, word, or compact Integer deployment for a typed body. The wide policy retains 64-bit cells and arithmetic. The word and compact policies may compute a checked Integer operation using signed 32-bit arithmetic only when the entered Solve intervals cover every operand and result within that width and certify the operation's original fault obligations. A local Integer tensor constructed from scalar values with proved intervals, read only by scalar element projections, may use signed 32-bit cells under word or signed 8-, 16-, or 32-bit cells under compact. Select the least admissible cell width that contains every element. Scalar projections extend the sign on read. Call, region and public storage boundaries retain the original representation, and unproven widths retain the wide representation. The deployment is derived and is never an alternate Integer domain or a source language type. | Solve typed Integer intervals and target specialization, with C and CUDA consuming the issued widths |
+| SOLVE-C157 | Word and compact Integer deployment may project a scalar `div(x - mod(x, p), p)` as a signed floor shift when issue-time register definitions prove the identical dividend and literal divisor and `p = 2^k`, `1 <= k <= 62`. The entire expression must use the full signed Integer domain. Since the minimum Integer is a multiple of `p`, removing the nonnegative remainder leaves a representable value. The quotient therefore has no extra fault and equals arithmetic right shift by `k` for negative and positive inputs. A target derives the projection from the exact checked body and chooses how to spell signed floor shift. This read-only projection does not remove other uses or their operations. | Solve Integer deployment |
+| SOLVE-C158 | For word or compact deployment, a scalar full-domain Integer owner may expose a projected radix digit when its only result is `mod(word, mask + 1)` over two direct inputs. The proof binds exact definitions, operand order and the single result, including the literal one. The target independently establishes that both operands are transported as unsigned 32-bit values and that the mask has a contiguous run of low bits, which may be empty. With those premises the divisor lies in `1..2^32`, the calculation cannot fault, and the target may spell the result as a bitwise intersection. Other input bindings retain the original operation. | Solve Integer deployment and the target's radix ABI |
 
 ### Static assertion observations
 
@@ -463,6 +465,65 @@ the row stores and fused operations fit SOLVE-C150. Otherwise it retains
 the packed tables and loops. Each form keeps the same initial zero,
 per-row operand order, and publication after the input reads.
 
+### Standalone Map stages and composition
+
+The solve phase can issue a standalone stage for a whole pure-call result.
+The proof requires a nonempty unit-stride domain, one result, a complete
+output store, and a total Map worker under SOLVE-C104 with portable arithmetic.
+The rest of the entry
+consists of immutable input loads. Each capture records its original
+argument and value type.
+
+A complete composition consists of immutable original argument loads,
+calls to admitted stages, and complete stores to private result slots.
+Each call operand binds to its exact argument or the result of an earlier
+stage invocation. Each owner result binds to its exact stage invocation.
+Argument order, value types, and result order follow the checked call and
+output stores. Calls with assertion forwarding, runtime operands, or assigned
+state are excluded. The proof records invocations and their value edges in
+original execution order. A single stage owner may supply several invocations.
+
+The codegen phase chooses physical workers, launch geometry and workspace
+from the target's manifest. Targets can execute the stages in order over
+disjoint output and input storage. An intermediate remains live until its
+last consumer and any publication completes. If a stage cannot be materialized, the original
+pure call remains the execution path.
+
+A target may also cooperate on a standalone Map inside the existing pure
+call under SOLVE-C104. The same point body serves the ordered and cooperative
+paths. The target reserves a bounded private result and binds immutable
+captures, copying any capture that other workers cannot address. Each
+worker keeps its point frame private and writes only its own result range.
+If a point invokes linked helpers, the render plan includes a private frame
+per worker sized for the largest complete call chain. The point and callee
+storage must fit one per-worker budget, separate from shared scratch. A
+target may supply this budget independently of its ordinary frame placement.
+A missing bound retains the
+ordered path.
+Success publishes the complete result. A point fault discards the private
+result and replays the unchanged ordered loop to report the first fault.
+This replay requires the checked absence of point effects. Participation
+and physical scratch capacity are render-time choices.
+
+### Exact refresh launch boundaries
+
+A target can wrap each consecutive run of the complete checked scalar
+assignment refresh as an entry point. Every entry uses the same run body as
+the ordinary refresh and addresses the same coordinate, parameter, and
+per-lane workspace as the ordinary entry. The target publishes the entire
+ordered list with the artifact. An adapter runs the list in order for the
+same time and lane layout, and publishes the step only after every entry
+finishes. An assignment run may contain several calls and its original fault
+and observation behavior remains in its body. A refresh that needs a shared
+projection kernel cannot use these entries. The launch list is a prepared
+view of the assignment schedule, with the original run boundaries and no
+additional equation owners.
+
+An exact refresh can share projections of a fixed-shape conditional whose
+arms include a pure tensor call and a stored tensor or packed vector.
+The selected arm publishes one checked aggregate before its projections
+are stored. A surrounding `noEvent` remains in the same evaluation context.
+
 ### Cooperative ancestry factor
 
 For a `cuda-ode` packed call with a nonzero tile budget, Solve may issue a
@@ -504,6 +565,13 @@ layout supplies that table and consumers of an issued contiguous result view
 may borrow its cells. When the ordinary scalar Integer import passes exceed
 the target's operation budget, a call entry may receive the proved argument
 values in immutable typed storage without repeating validation or conversion.
+The lane renderer may also use a typed view for an exact contiguous argument
+from one such result. The view uses the same Integer representation as the
+callee, with an immutable image shared by all consumers of that result. For a
+Real tensor supplied by successive scalar loads, a lane call may read the
+coordinates directly if each reaching register version names the corresponding
+coordinate and the interval from those loads through the call cannot write to
+the coordinate buffer. The call still allocates private result storage.
 
 | Rule | Contract | Owner |
 |---|---|---|

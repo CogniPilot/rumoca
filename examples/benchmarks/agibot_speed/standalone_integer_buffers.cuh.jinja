@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+// CUDA fill and strided iterator layouts adapted from NVIDIA Warp 1.20.1.
+// Copyright (c) 2022, 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// Copyright 2026 CogniPilot Foundation.
+
+#include <iterator>
+#include <limits>
+#include <type_traits>
+
+#ifndef RMC_SCAN_WORD_ADDITION
+#error Expected the checked Integer addition in the pinned CCCL sum
+#endif
+
+namespace {
+
+template <typename T>
+__global__ void rumoca_fill_value_kernel(T* destination, T value, size_t count)
+{
+    size_t index = RMC_SCATTER_THREAD(static_cast<size_t>(blockIdx.x),
+                                      static_cast<size_t>(blockDim.x),
+                                      static_cast<size_t>(threadIdx.x));
+    if (RMC_COUNTER_BEFORE(index, count)) {
+        destination[index] = value;
+    }
+}
+
+template <typename T>
+cudaError_t fill_value(T* destination, T value, size_t count, cudaStream_t stream)
+{
+    if (count == 0)
+        return cudaSuccess;
+    if (!destination)
+        return cudaErrorInvalidValue;
+
+    const size_t grid = count / threads + (count % threads != 0);
+    if (grid > static_cast<size_t>(std::numeric_limits<int>::max()))
+        return cudaErrorInvalidConfiguration;
+
+    rumoca_fill_value_kernel<<<static_cast<unsigned int>(grid), threads, 0, stream>>>(destination, value, count);
+    return cudaGetLastError();
+}
+
+template <typename T> struct RumocaStridedIterator {
+    using difference_type = std::ptrdiff_t;
+    using value_type = typename std::remove_cv<T>::type;
+    using pointer = T*;
+    using reference = T&;
+    using iterator_category = std::random_access_iterator_tag;
+
+    T* ptr = nullptr;
+    int stride = 1;
+
+    __host__ __device__ RumocaStridedIterator operator++(int)
+    {
+        RumocaStridedIterator old(*this);
+        ++(*this);
+        return old;
+    }
+
+    __host__ __device__ RumocaStridedIterator& operator++()
+    {
+        ptr += stride;
+        return *this;
+    }
+
+    __host__ __device__ RumocaStridedIterator operator+(difference_type n) const
+    {
+        return RumocaStridedIterator(*this) += n;
+    }
+
+    __host__ __device__ RumocaStridedIterator& operator+=(difference_type n)
+    {
+        ptr += RMC_SCATTER_STRIDE(n, stride);
+        return *this;
+    }
+
+    __host__ __device__ RumocaStridedIterator operator-(difference_type n) const
+    {
+        return RumocaStridedIterator(*this) -= n;
+    }
+
+    __host__ __device__ RumocaStridedIterator& operator-=(difference_type n)
+    {
+        ptr -= RMC_SCATTER_STRIDE(n, stride);
+        return *this;
+    }
+
+    __host__ __device__ difference_type operator-(const RumocaStridedIterator& other) const
+    {
+        return (ptr - other.ptr) / stride;
+    }
+
+    __host__ __device__ reference operator*() const { return *ptr; }
+    __host__ __device__ reference operator[](difference_type n) const
+    {
+        return *(ptr + RMC_SCATTER_STRIDE(n, stride));
+    }
+    __host__ __device__ pointer operator->() const { return ptr; }
+    __host__ __device__ bool operator==(const RumocaStridedIterator& other) const { return ptr == other.ptr; }
+    __host__ __device__ bool operator!=(const RumocaStridedIterator& other) const { return ptr != other.ptr; }
+};
+
+} // namespace
+
+cudaError_t rumoca_fill_i32(int32_t* destination, int32_t value, size_t count, cudaStream_t stream)
+{
+    return fill_value(destination, value, count, stream);
+}
+
+cudaError_t rumoca_fill_i64(int64_t* destination, int64_t value, size_t count, cudaStream_t stream)
+{
+    return fill_value(destination, value, count, stream);
+}
+
+cudaError_t rumoca_scan_i32(void* storage, size_t* bytes, const int32_t* input, int32_t* output,
+                           int count, int input_stride, int output_stride, int inclusive, cudaStream_t stream)
+{
+    if (!bytes || count < 0 || input_stride <= 0 || output_stride <= 0)
+        return cudaErrorInvalidValue;
+    if (count == 0) {
+        *bytes = 0;
+        return cudaSuccess;
+    }
+    if (storage && (!input || !output))
+        return cudaErrorInvalidValue;
+
+    RumocaStridedIterator<const int32_t> in{input, input_stride};
+    RumocaStridedIterator<int32_t> out{output, output_stride};
+    if (inclusive)
+        return cub::DeviceScan::InclusiveSum(storage, *bytes, in, out, count, stream);
+    return cub::DeviceScan::ExclusiveSum(storage, *bytes, in, out, count, stream);
+}

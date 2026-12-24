@@ -1,3 +1,4 @@
+import {mountCrtFilter} from './crt-filter.mjs';
 import {addSpawnedModel,modelSpawnEffects} from './model-spawn.mjs';
 import {createProfiledWorker} from './worker-profile.mjs';
 import T from './vendor/three-browser.mjs';
@@ -23,12 +24,7 @@ const canvas=$('view');
 const radio=createMusicRadio($('theme'));
 radio.mount();
 async function start() {
-  const filter=$('crtFilter');
-  try{filter.checked=localStorage.getItem('ocean-crt-filter')!=='off';}catch{filter.checked=true;}
-  $('crtOverlay').hidden=!filter.checked;
-  filter.onchange=()=>{ $('crtOverlay').hidden=!filter.checked;
-    try{localStorage.setItem('ocean-crt-filter',filter.checked?'on':'off');}catch{}
-  };
+  mountCrtFilter($('crtFilter'), $('crtOverlay'));
   const renderer=new T.WebGLRenderer({canvas,antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(44,1,.025,220);

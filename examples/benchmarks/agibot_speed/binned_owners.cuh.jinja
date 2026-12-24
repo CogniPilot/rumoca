@@ -1,0 +1,29 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- if model_name == "WarpBinnedEncoding" %}
+  {%- set signatures = [
+      ("ODD", ["integer"], [[]], "integer", [], false),
+      ("NORMALIZE", ["integer"], [[]], "integer", [2], false),
+  ] %}
+{%- elif model_name == "WarpBinnedReduce" %}
+  {%- set signatures = [
+      ("INIT", ["real", "integer", "integer"], [[], [], []], "real", [6], false),
+      ("LANE", ["real", "real", "real", "real"], [[], [], [], []], "real", [2], false),
+      ("FINISH", ["real", "real", "real", "real", "integer"], [[], [2], [], [3], []], "real", [7], true),
+      ("MERGE", ["real", "real", "integer", "integer"], [[6], [6], [], []], "real", [7], true),
+      ("CARRY", ["real", "integer"], [[], []], "real", [], false),
+  ] %}
+{%- elif model_name == "WarpBinnedApply" %}
+  {%- set signatures = [
+      ("APPLY", ["real", "real"], [[], []], "real", [], false),
+      ("PREPARE", ["real", "integer"], [[3], []], "real", [6], false),
+  ] %}
+{%- elif model_name == "WarpBinnedRound" %}
+  {%- set signatures = [
+      ("ROUND", ["real", "real", "real", "real", "integer"], [[], [3], [3], [3], []], "real", [], false),
+  ] %}
+{%- else %}
+  {{- fail("Unknown binned operator model " ~ model_name) }}
+{%- endif %}
+{%- set real_format = "binary64" if model_name == "WarpBinnedRound" else "binary32" %}
+{%- set prefix = "RMC_BINNED" %}

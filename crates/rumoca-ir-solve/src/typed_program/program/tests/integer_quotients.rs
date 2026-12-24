@@ -120,3 +120,100 @@ fn integer_arithmetic_width_covers_operands_and_successful_results() {
         );
     }
 }
+
+#[test]
+fn floor_shift_requires_the_same_dividend_and_positive_power_of_two() {
+    use crate::SolveIntegerDeployment as Target;
+    use SolveBinaryOperator::{IntegerModulo, IntegerQuotient, IntegerRemainder, Subtract};
+
+    let arithmetic = SolveArithmeticProfile::BINARY64;
+    for (modulo, radix, modulo_radix, reuse_dividend, expected) in [
+        (IntegerModulo, 1 << 32, 1 << 32, true, Some(32)),
+        (IntegerModulo, 1 << 62, 1 << 62, true, Some(62)),
+        (IntegerModulo, 1 << 32, 1 << 32, false, None),
+        (IntegerModulo, 1 << 32, 1 << 31, true, None),
+        (IntegerModulo, 3, 3, true, None),
+        (IntegerModulo, -2, -2, true, None),
+        (IntegerRemainder, 1 << 32, 1 << 32, true, None),
+    ] {
+        let program = TypedProgram::construct(arithmetic, |b| {
+            let ty = SolveValueType::scalar(SolveScalarType::integer(arithmetic));
+            let slot = b.declare_slot(
+                ty,
+                SolveStorageClass::Input,
+                SolveSlotAccess::ReadOnly,
+                span(0),
+            )?;
+            let input = b.load(slot, span(0))?;
+            let other = if reuse_dividend {
+                input
+            } else {
+                b.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(1))?
+            };
+            let divisor = b.constant(SolveValue::integer(arithmetic, radix).unwrap(), span(2))?;
+            let remainder_divisor = b.constant(
+                SolveValue::integer(arithmetic, modulo_radix).unwrap(),
+                span(3),
+            )?;
+            let residue = b.binary(modulo, other, remainder_divisor, span(4))?;
+            let multiple = b.binary(Subtract, input, residue, span(5))?;
+            b.binary(IntegerQuotient, multiple, divisor, span(6))?;
+            Ok(())
+        })
+        .unwrap();
+        let last = program.operations().len() - 1;
+        let shifts = program.integer_floor_shifts(Target::Word);
+        assert_eq!(shifts.len(), usize::from(expected.is_some()));
+        let view = shifts.get(&last).map(|shift| {
+            let value = serde_json::to_value(shift).unwrap();
+            assert_eq!(value["source"], 0);
+            value["bits"].as_u64().unwrap()
+        });
+        assert_eq!(view, expected);
+        assert!(program.integer_floor_shifts(Target::Wide).is_empty());
+    }
+}
+
+#[test]
+fn low_word_mask_requires_the_complete_radix_digit() {
+    use crate::SolveIntegerDeployment as Target;
+    use SolveBinaryOperator::{Add, IntegerModulo, IntegerRemainder};
+    let arithmetic = SolveArithmeticProfile::BINARY64;
+    for (operator, literal, reverse, expected) in [
+        (IntegerModulo, 1, false, true),
+        (IntegerModulo, 2, false, false),
+        (IntegerModulo, 1, true, false),
+        (IntegerRemainder, 1, false, false),
+    ] {
+        let program = TypedProgram::construct(arithmetic, |b| {
+            let ty = SolveValueType::scalar(SolveScalarType::integer(arithmetic));
+            let word = b.declare_slot(
+                ty.clone(),
+                SolveStorageClass::Input,
+                SolveSlotAccess::ReadOnly,
+                span(0),
+            )?;
+            let mask = b.declare_slot(
+                ty.clone(),
+                SolveStorageClass::Input,
+                SolveSlotAccess::ReadOnly,
+                span(1),
+            )?;
+            let out = b.declare_slot(
+                ty,
+                SolveStorageClass::Output,
+                SolveSlotAccess::ReadWrite,
+                span(2),
+            )?;
+            let word = b.load(word, span(0))?;
+            let mask = b.load(mask, span(1))?;
+            let one = b.constant(SolveValue::integer(arithmetic, literal).unwrap(), span(3))?;
+            let radix = b.binary(Add, if reverse { word } else { mask }, one, span(4))?;
+            let value = b.binary(operator, if reverse { mask } else { word }, radix, span(5))?;
+            b.store(out, value, span(6))
+        })
+        .unwrap();
+        assert_eq!(program.proves_low_word_mask(Target::Word), expected);
+        assert!(!program.proves_low_word_mask(Target::Wide));
+    }
+}

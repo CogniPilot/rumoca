@@ -948,6 +948,25 @@ template = "model.out.jinja"
 }
 
 #[test]
+fn typed_c_manifest_admits_fused_arithmetic_without_target_specific_ptx() {
+    let target = templates::builtin_target("cuda-ode").expect("a built-in CUDA target");
+    let mut manifest = parse_target_manifest(target.manifest).expect("the manifest parses");
+    let native = super::admitted_native_bodies(&manifest);
+    assert!(native.fused_multiply_add);
+    assert!(!native.ptx);
+
+    manifest
+        .capabilities
+        .as_mut()
+        .unwrap()
+        .typed_operations
+        .as_mut()
+        .unwrap()
+        .retain(|op| op != "native.fused_multiply_add");
+    assert!(!super::admitted_native_bodies(&manifest).fused_multiply_add);
+}
+
+#[test]
 fn all_builtin_target_manifests_parse() {
     for target in templates::builtin_targets() {
         parse_target_manifest(target.manifest).unwrap_or_else(|err| {

@@ -1,4 +1,5 @@
 '''Replay the pinned MicroDuck scenes with MuJoCo Warp.'''
+from contextlib import contextmanager
 import json
 import re
 import sys
@@ -10,6 +11,9 @@ import mujoco
 import mujoco_warp as mjw
 import numpy as np
 import warp as wp
+
+WORLDS = 1024
+TICKS = 24
 
 @wp.kernel
 def drive(
@@ -42,10 +46,12 @@ def drive(
     damping[world,joint+6] = damping_value
     applied[world,joint+6] = torque - friction + stop + (damping_value-0.053)*v
 
-def run(scene, trace_path):
+@contextmanager
+def workload(scene):
     fixture = Path(__file__).with_name("fixture")
     model_name = {"free": "MuJoCoMicroDuckFree", "contact": "MuJoCoMicroDuckCollision"}[scene]
-    source = (fixture / (model_name + ".mo")).read_text()
+    models = fixture.parents[3] / "modelica/Rumoca/Benchmarks/MuJoCo/Examples"
+    source = (models / (model_name + ".mo")).read_text()
 
     def vector(pattern):
         match = re.search(pattern, source)
@@ -67,7 +73,7 @@ def run(scene, trace_path):
 
     model = mujoco.MjModel.from_xml_string(xml.tostring(scene_xml, encoding="unicode"))
     model.opt.solver = mujoco.mjtSolver.mjSOL_NEWTON
-    worlds, ticks = 1024, 24
+    worlds, ticks = WORLDS, TICKS
     wp.init()
     with wp.ScopedDevice("cuda:0"):
         gpu = mjw.put_model(model)
@@ -95,6 +101,12 @@ def run(scene, trace_path):
             )
             mjw.step(gpu, data)
 
+        yield model, gpu, data, reset, advance
+
+
+def run(scene, trace_path):
+    worlds, ticks = WORLDS, TICKS
+    with workload(scene) as (_, _, data, reset, advance):
         reset()
         trace, contacts = [], []
         for tick in range(ticks):

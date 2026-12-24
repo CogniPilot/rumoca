@@ -1,0 +1,62 @@
+{
+  "name": "Downtown Indianapolis",
+  "tags": ["Outdoor", "Robotics"],
+  "spawns": [
+    {"id": "washington", "label": "Washington Street", "east": -60, "north": 0, "heading": 1.570796327},
+    {"id": "west-washington", "label": "West Washington Street", "east": -3100, "north": -67, "heading": 1.428309},
+    {"id": "fountain-square", "label": "Fountain Square", "east": 1455, "north": -1621, "heading": 1.570796327},
+    {"id": "virginia-avenue", "label": "Virginia Avenue", "east": 475, "north": -504, "heading": 2.317713},
+    {"id": "bates-overpass", "label": "Bates Street overpass", "east": 1045, "north": -436.2, "heading": 1.5914, "deck": true},
+    {"id": "i65-under-bates", "label": "I-65 below Bates Street", "east": 1140.2, "north": -502, "heading": 0.02},
+    {"id": "fletcher-overpass", "label": "Fletcher Avenue overpass", "east": 1034.408, "north": -744.855, "heading": 2.206762, "deck": true},
+    {"id": "i65-under-fletcher", "label": "I-65 below Fletcher Avenue", "east": 1132.435, "north": -889.746, "heading": 0.040533},
+    {"id": "virginia-overpass", "label": "Virginia Avenue overpass", "east": 965.033, "north": -1084.217, "heading": 2.461252, "deck": true},
+    {"id": "i65-under-virginia", "label": "I-65 below Virginia Avenue", "east": 1043.889, "north": -1098.366, "heading": -2.908296},
+    {"id": "i65-elevated", "label": "Elevated I-65 near New York Street", "east": 1158.7, "north": 389, "heading": 0.029462, "deck": true},
+    {"id": "new-york-under-i65", "label": "New York Street below I-65", "east": 1094.899, "north": 448.803, "heading": 1.590113}
+  ],
+  "cameras": [
+    {
+      "id": "downtown", "label": "Downtown", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [105, 25, 24],
+      "orbit": {"angle": -0.77, "tilt": 0.58, "distance": 440, "minDistance": 15, "maxDistance": 3500},
+      "near": 5,
+      "fovDegrees": 49
+    },
+    {
+      "id": "white-river", "label": "White River", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [-1540, 12, -7.6],
+      "orbit": {"angle": -1.16, "tilt": 0.59, "distance": 330, "minDistance": 15, "maxDistance": 2200},
+      "near": 2,
+      "fovDegrees": 53
+    },
+    {
+      "id": "central-canal", "label": "Central Canal", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [-766, 540, -2.4],
+      "orbit": {"angle": -0.94, "tilt": 0.62, "distance": 235, "minDistance": 15, "maxDistance": 1200},
+      "near": 2,
+      "fovDegrees": 53
+    },
+    {
+      "id": "east-interstate", "label": "Elevated I-65", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [1150, 552, 7],
+      "orbit": {"angle": 2.6, "tilt": 0.49, "distance": 290, "minDistance": 15, "maxDistance": 2200},
+      "near": 2,
+      "fovDegrees": 52
+    },
+    {
+      "id": "fletcher", "label": "Fletcher Avenue bridge", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [1118, -808, 4.5],
+      "orbit": {"angle": 2.59, "tilt": 0.37, "distance": 150, "minDistance": 10, "maxDistance": 950},
+      "near": 2,
+      "fovDegrees": 51
+    },
+    {
+      "id": "fountain", "label": "Fountain Square", "mode": "orbit", "anchor": "root", "frame": "root",
+      "forward": [1, 0, 0], "up": [0, 0, 1], "offset": [1404, -1627, 1],
+      "orbit": {"angle": 1.13, "tilt": 0.49, "distance": 156, "minDistance": 15, "maxDistance": 1200},
+      "near": 2,
+      "fovDegrees": 53
+    }
+  ]
+}

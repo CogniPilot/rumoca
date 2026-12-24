@@ -14,7 +14,7 @@ model BevyWorld "Small world for the Bevy FMI interface test"
   Real distance(unit="m", start=0, fixed=true);
   Marker moving(id=1, meshId=1, offset=distance);
   Marker fixedMarker(id=2, meshId=1, offset=3);
-  ECS.Systems.Render render(nEntities=2);
+  Rumoca.Simulation.Systems.Render render(nEntities=2);
 equation
   der(distance) = drive;
   connect(moving.rendered, render.entities[1]);

@@ -100,6 +100,8 @@ pub struct TargetManifest {
     /// Enable checked packed literal-call plans in the Binary32 CUDA renderer.
     #[serde(default)]
     pub cuda_packed_calls: bool,
+    /// Launch policy kept outside the Solve construction profile.
+    pub cuda_maps: Option<rumoca_phase_codegen::CudaMapLaunch>,
     /// The proven folds this host target forks onto threads (`[host_forks]`).
     pub host_forks: Option<rumoca_ir_solve::SolveHostForks>,
     pub fmi_deployment: Option<rumoca_ir_solve::fmi::FmiDeploymentCapabilities>,
@@ -1425,8 +1427,19 @@ fn admitted_native_bodies(manifest: &TargetManifest) -> AdmittedNativeBodies {
     let nvptx = manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
     });
+    let typed_c_fma = manifest.ir == TargetTemplateIr::Solve
+        && manifest.typed_owner_language() == Some(TypedOwnerLanguage::C)
+        && manifest
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.typed_operations.as_ref())
+            .is_some_and(|operations| {
+                operations
+                    .iter()
+                    .any(|op| op == "native.fused_multiply_add")
+            });
     AdmittedNativeBodies {
-        fused_multiply_add: manifest.ir == TargetTemplateIr::Fmi || nvptx,
+        fused_multiply_add: manifest.ir == TargetTemplateIr::Fmi || nvptx || typed_c_fma,
         ptx: nvptx,
     }
 }
@@ -1476,6 +1489,12 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
             }))
     {
         bail!("cuda_packed_calls requires cuda-ode with nvptx-f32 arithmetic or a tile budget");
+    }
+    if let Some(launch) = manifest.cuda_maps {
+        if manifest.ir != TargetTemplateIr::Solve || manifest.name.as_deref() != Some("cuda-ode") {
+            bail!("[cuda_maps] requires the cuda-ode Solve target");
+        }
+        launch.validate()?;
     }
     Ok(())
 }

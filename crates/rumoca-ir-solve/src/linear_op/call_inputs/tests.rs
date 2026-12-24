@@ -72,23 +72,87 @@ fn a_parameter_table_only_the_call_reads_is_passed_in_place() {
                 input: 0,
                 count: 3,
                 source: PassedCallInputSource::Parameters { start: 10 },
-                defined_by: 0,
+                definitions: 0..1,
             },
             PassedCallInput {
                 call: 2,
                 input: 1,
                 count: 3,
                 source: PassedCallInputSource::Parameters { start: 40 },
-                defined_by: 1,
+                definitions: 1..2,
             },
         ]
     );
 }
 
 #[test]
+fn scalarized_parameter_tables_pass_as_one_range() {
+    let mut program = vec![
+        LinearOp::LoadP { dst: 0, index: 10 },
+        LinearOp::LoadP { dst: 1, index: 11 },
+        LinearOp::LoadP { dst: 2, index: 12 },
+        parameters(3, 40),
+        call(&[0, 3]),
+        LinearOp::StoreOutput { src: 20 },
+    ];
+    assert_eq!(
+        passed_pure_call_inputs(&program)[0],
+        PassedCallInput {
+            call: 4,
+            input: 0,
+            count: 3,
+            source: PassedCallInputSource::Parameters { start: 10 },
+            definitions: 0..3,
+        }
+    );
+
+    program.insert(4, LinearOp::Move { dst: 8, src: 1 });
+    assert!(
+        passed_pure_call_inputs(&program)
+            .iter()
+            .all(|input| input.input != 0)
+    );
+    program.remove(4);
+    program[1] = LinearOp::LoadP { dst: 1, index: 12 };
+    assert!(
+        passed_pure_call_inputs(&program)
+            .iter()
+            .all(|input| input.input != 0)
+    );
+    program[1] = LinearOp::LoadP { dst: 1, index: 11 };
+    program.insert(4, LinearOp::Const { dst: 1, value: 0.0 });
+    assert!(
+        passed_pure_call_inputs(&program)
+            .iter()
+            .all(|input| input.input != 0)
+    );
+}
+
+#[test]
+fn scalarized_coordinate_tables_borrow_only_the_stable_entry_values() {
+    let mut program = vec![
+        LinearOp::LoadY { dst: 0, index: 10 },
+        LinearOp::LoadY { dst: 1, index: 11 },
+        LinearOp::LoadY { dst: 2, index: 12 },
+        parameters(3, 40),
+        call(&[0, 3]),
+    ];
+    assert_eq!(
+        passed_pure_call_inputs(&program)[0].source,
+        PassedCallInputSource::Coordinates { start: 10 }
+    );
+    program.insert(4, LinearOp::StoreOutput { src: 3 });
+    assert!(
+        passed_pure_call_inputs(&program)
+            .iter()
+            .all(|input| input.input != 0)
+    );
+}
+
+#[test]
 fn a_table_read_elsewhere_or_loaded_otherwise_keeps_its_registers() {
     // Read again after the call, read by a move before it, loaded from the
-    // coordinate across a store, or loaded word by word.
+    // coordinate across a store, or loaded with a gap in the source range.
     let read_after = [
         parameters(0, 10),
         parameters(3, 40),
@@ -120,7 +184,7 @@ fn a_table_read_elsewhere_or_loaded_otherwise_keeps_its_registers() {
     let scalar_loads = [
         LinearOp::LoadP { dst: 0, index: 10 },
         LinearOp::LoadP { dst: 1, index: 11 },
-        LinearOp::LoadP { dst: 2, index: 12 },
+        LinearOp::LoadP { dst: 2, index: 13 },
         parameters(3, 40),
         call(&[0, 3]),
         LinearOp::StoreOutput { src: 20 },

@@ -1,0 +1,138 @@
+{
+  "name": "Defender 110",
+  "visualization": {
+    "glb": "defender-110.glb",
+    "body": "Chassis",
+    "links": [
+      "FrontLeft",
+      "FrontRight",
+      "RearLeft",
+      "RearRight",
+      "SpeedometerNeedle",
+      "TachometerNeedle"
+    ]
+  },
+  "spawn": {
+    "originParameters": [
+      "system.initialState[1]",
+      "system.initialState[2]",
+      "system.initialState[3]"
+    ],
+    "driverInputs": [
+      "drive",
+      "brake",
+      "steering",
+      "boost",
+      "reverseRequest"
+    ]
+  },
+  "liveParameters": [
+    {
+      "name": "drivePowerLimit",
+      "label": "Drive power limit",
+      "unit": "fraction of full accelerator",
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    }
+  ],
+  "audio": [
+    {
+      "clip": "audio/engine-loop.opus",
+      "output": "engineRPM",
+      "referenceDistance": 12,
+      "maxDistance": 95,
+      "curve": [[0, 0.05, 0], [600, 0.229008, 0], [850, 0.324427, 0.42], [2620, 1, 0.55], [6500, 2.480916, 0.66]]
+    },
+    {
+      "clip": "audio/tire-roll.wav",
+      "output": "speed",
+      "referenceDistance": 8,
+      "maxDistance": 65,
+      "curve": [[0, 0.75, 0], [2, 0.82, 0.02], [12, 1, 0.18], [32, 1.37, 0.39], [60, 1.7, 0.47]]
+    },
+    {
+      "clip": "audio/tire-skid.opus",
+      "output": "tireSqueal",
+      "referenceDistance": 10,
+      "maxDistance": 75,
+      "curve": [[0, 0.88, 0], [0.18, 0.91, 0.035], [0.55, 1, 0.19], [1, 1.08, 0.42]]
+    },
+    {
+      "clip": "audio/engine-start.opus",
+      "output": "engineStarts",
+      "mode": "once",
+      "referenceDistance": 12,
+      "maxDistance": 95,
+      "curve": [[0, 1, 0], [1, 1, 0.64]]
+    },
+    {
+      "clip": "audio/suspension-impact.opus",
+      "output": "suspensionBottomOuts",
+      "mode": "once",
+      "referenceDistance": 8,
+      "maxDistance": 65,
+      "curve": [[0, 1, 0], [1, 1, 0.75]]
+    }
+  ],
+  "recordingCamera": {
+    "offset": [1.18, 0, 1.98],
+    "forward": [1, 0, -0.08],
+    "width": 480, "height": 320, "fovDegrees": 58,
+    "near": 0.18, "far": 60, "rate": 10
+  },
+  "cameras": [
+    {
+      "id": "chase",
+      "label": "Chase",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 1.4],
+      "orbit": {"angle": 3.141593, "tilt": 0.3016, "distance": 9.426, "minDistance": 3, "maxDistance": 105},
+      "fovDegrees": 55
+    },
+    {
+      "id": "front",
+      "label": "Front quarter",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0.3, 0, 1],
+      "orbit": {"angle": 0.75, "tilt": 0.22, "distance": 8, "minDistance": 2.5, "maxDistance": 60},
+      "fovDegrees": 55
+    },
+    {
+      "id": "driver",
+      "label": "Driver",
+      "mode": "firstPerson",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0.02, 0.426, 1.63],
+      "lockPosition": true,
+      "near": 0.035,
+      "fovDegrees": 69
+    },
+    {
+      "id": "overhead",
+      "label": "Overhead",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0.65],
+      "orbit": {"angle": 3.141593, "tilt": 1.37, "distance": 13, "minDistance": 5, "maxDistance": 80},
+      "fovDegrees": 55
+    }
+  ],
+  "tags": [
+    "Ground vehicle"
+  ]
+}

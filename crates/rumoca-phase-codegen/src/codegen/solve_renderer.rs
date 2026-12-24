@@ -24,7 +24,8 @@ fn typed_call_context(
     model: &solve::SolveModel,
     emit_directional: bool,
     host_forks: Option<&solve::SolveHostForks>,
-    target: Option<&solve::SolveTargetProfile>,
+    packed_target: Option<&solve::SolveTargetProfile>,
+    map_target: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
 ) -> Result<Value, CodegenError> {
     let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
         &model.pure_calls,
@@ -32,7 +33,8 @@ fn typed_call_context(
         &model.artifacts,
         emit_directional,
         host_forks,
-        target,
+        packed_target,
+        map_target,
     )?;
     let assertions = super::fmi_c_assertions::observations(&model.problem, &model.pure_calls)?;
     Ok(minijinja::context! {
@@ -41,6 +43,7 @@ fn typed_call_context(
         pure_call_symbols => pure_calls.symbols_value(),
         pure_call_variants => pure_calls.variants_value(),
         lane_call_entry => pure_calls.lane_call_entries(),
+        lane_integer_tables => pure_calls.lane_integer_tables(),
         fmi_packed_scalar_callee => pure_calls.packed_scalar_callees(Default::default()),
         typed_literal_owners => pure_calls.typed_literal_owners_value(),
         fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(Default::default()),
@@ -110,11 +113,27 @@ impl SolveTemplateRenderer {
         host_forks: Option<&solve::SolveHostForks>,
         target: Option<&solve::SolveTargetProfile>,
     ) -> Result<Self, CodegenError> {
+        Self::new_owned_model_with_projection_and_maps(model, dae_model, host_forks, target, None)
+    }
+
+    pub fn new_owned_model_with_projection_and_maps(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+        host_forks: Option<&solve::SolveHostForks>,
+        target: Option<&solve::SolveTargetProfile>,
+        cuda_maps: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
+    ) -> Result<Self, CodegenError> {
         let admitted = super::me_projection::AdmittedSolveModel::new(model.as_ref())?;
         let refresh = super::me_projection::me_refresh_view(&admitted)?;
         let me_refresh = refresh.value;
         let me_bindings = Value::from_serialize(admitted.bindings());
-        let calls = typed_call_context(&model, refresh.emits_directional, host_forks, target)?;
+        let calls = typed_call_context(
+            &model,
+            refresh.emits_directional,
+            host_forks,
+            target,
+            cuda_maps,
+        )?;
         let renderer = Self::new_owned_model(model.clone(), dae_model)?;
         let host = super::explicit_host::HostSources {
             model,
@@ -141,7 +160,16 @@ impl SolveTemplateRenderer {
         dae_model: Option<&dae::Dae>,
         target: Option<&solve::SolveTargetProfile>,
     ) -> Result<Self, CodegenError> {
-        let calls = typed_call_context(&model, false, None, target)?;
+        Self::new_owned_model_with_lane_maps(model, dae_model, target, None)
+    }
+
+    pub fn new_owned_model_with_lane_maps(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+        target: Option<&solve::SolveTargetProfile>,
+        cuda_maps: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
+    ) -> Result<Self, CodegenError> {
+        let calls = typed_call_context(&model, false, None, target, cuda_maps)?;
         let renderer = Self::new_owned_model(model, dae_model)?;
         Ok(Self {
             context: minijinja::value::merge_maps([calls, renderer.context]),
@@ -329,6 +357,55 @@ impl SolveTemplateRenderer {
             ..renderer.context
         };
         Ok(renderer)
+    }
+
+    /// Supply the target's Integer deployment for a separately prepared scalar ABI.
+    #[must_use]
+    pub fn with_integer_deployment(self, deployment: solve::SolveIntegerDeployment) -> Self {
+        let owners = self.host.as_ref().map(|host| host.model.pure_calls.clone());
+        let floor_owners = owners.clone();
+        let scalar_integer_floor_shift = Value::from_function(move |owner: usize, index: usize| {
+            let shift = floor_owners
+                .as_ref()
+                .and_then(|table| table.owners().get(owner))
+                .and_then(|owner| owner.body().integer_floor_shifts(deployment).remove(&index));
+            Value::from_serialize(shift)
+        });
+        let mask_owners = owners.clone();
+        let scalar_integer_low_mask = Value::from_function(move |owner: usize| {
+            mask_owners
+                .as_ref()
+                .and_then(|table| table.owners().get(owner))
+                .is_some_and(|owner| owner.body().proves_low_word_mask(deployment))
+        });
+        let word = solve::SolveIntegerDomain::construct(i32::MIN.into(), i32::MAX.into())
+            .expect("the signed word domain is nonempty");
+        let scalar_integer_word =
+            Value::from_function(move |owner: usize, bounds: Vec<Vec<i64>>| {
+                let Ok(bounds) = bounds
+                    .into_iter()
+                    .map(<[i64; 2]>::try_from)
+                    .collect::<Result<Vec<_>, _>>()
+                else {
+                    return false;
+                };
+                deployment != solve::SolveIntegerDeployment::Wide
+                    && owners
+                        .as_ref()
+                        .and_then(|table| table.owners().get(owner))
+                        .is_some_and(|owner| {
+                            owner.body().proves_scalar_integer_domain(&bounds, word)
+                        })
+            });
+        Self {
+            context: minijinja::context! {
+                scalar_integer_word,
+                scalar_integer_floor_shift,
+                scalar_integer_low_mask,
+                ..self.context
+            },
+            ..self
+        }
     }
 
     /// This renderer with `source_location(span)`, which names a span of the

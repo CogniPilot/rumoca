@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+#pragma once
+
+#include <cuda_runtime_api.h>
+#include <stdint.h>
+
+typedef struct BinnedAccumulator {
+    float primary[3], carries[3];
+} BinnedAccumulator;
+
+typedef struct RumocaBinnedBuffers {
+    int64_t* keys;
+    void* sorted_payload;
+    const float* component_values;
+    int* unique_dests;
+    BinnedAccumulator* aggregates;
+    int* num_runs;
+    float* destination;
+    int record_count;
+    int destination_count;
+    int components;
+} RumocaBinnedBuffers;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// The keys and payload come from the same sorted radix output buffer.
+// A null workspace queries CUB's ReduceByKey scratch size.
+cudaError_t rumoca_binned_reduce(void* storage, size_t* bytes, const RumocaBinnedBuffers* buffers,
+                                int component, cudaStream_t stream);
+cudaError_t rumoca_binned_publish(const RumocaBinnedBuffers* buffers, int component, cudaStream_t stream);
+
+#ifdef __cplusplus
+}
+#endif

@@ -87,13 +87,13 @@ https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600037,
 https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2300005,
 and https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1900022.
 
-Island surf (Worlds/Resources/Audio/Effects/beach-ocean-waves.opus)
+Island surf (modelica/packs/RumPakStd/Resources/Audio/Effects/beach-ocean-waves.opus)
 from “Beach Ocean Waves” by jasinski, submitted by qubodup
 https://opengameart.org/content/beach-ocean-waves
 CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 Four crossfaded excerpts, gain adjusted and encoded as Opus.
 
-Sea Ray bilge pump (Worlds/Resources/Audio/Effects/bilge-pump.opus) from “Pump” by MidFag
+Sea Ray bilge pump (modelica/packs/RumPakStd/Resources/Audio/Effects/bilge-pump.opus) from “Pump” by MidFag
 https://opengameart.org/content/pump
 CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
 Converted from WAV to Opus with a crossfade applied during looping.

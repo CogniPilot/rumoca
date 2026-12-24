@@ -32,6 +32,9 @@ pub(crate) struct MicroduckCudaArgs {
     /// Python with the pinned MuJoCo Warp packages, used for comparison only.
     #[arg(long, requires = "compare_warp")]
     python: Option<PathBuf>,
+    /// Previous gate.json from the same GPU runner.
+    #[arg(long, requires = "compare_warp")]
+    baseline: Option<PathBuf>,
 }
 
 struct Benchmark {
@@ -185,7 +188,9 @@ impl Benchmark {
                 .arg("compile")
                 .arg(src)
                 .args(["--model", model, "--source-root"])
-                .arg(&self.library)
+                .arg(self.library.join("Rumoca"))
+                .arg("--source-root")
+                .arg(self.library.join("packs/RumPakStd"))
                 .arg("--source-root")
                 .arg(&self.msl)
                 .arg("--target")
@@ -220,12 +225,20 @@ impl Benchmark {
             CudaTarget::Contact
         };
         self.stage_target(&dir.join("target"), variant)?;
-        let source_dir = if free {
-            self.free_fixture.clone()
+        let source = if free {
+            self.free_fixture.join(format!("{model}.mo"))
         } else {
-            self.gate.join("fixture")
+            // A top-level entry keeps the CUDA module's kernel prefix stable.
+            let entry = dir.join(format!("{model}.mo"));
+            fs::write(
+                &entry,
+                format!(
+                    "model {model}\n  extends Rumoca.Benchmarks.MuJoCo.Examples.{model};\nend {model};\n"
+                ),
+            )?;
+            entry
         };
-        self.compile(dir, model, &source_dir.join(format!("{model}.mo")))?;
+        self.compile(dir, model, &source)?;
         self.compile_cubin(dir, model, "model.cubin")?;
         let generated = dir.join("generated");
         if !free {
@@ -377,11 +390,10 @@ fn compare(root: &Path, bench: &Benchmark, args: &MicroduckCudaArgs) -> Result<(
             }
         }
     }
-    checked(
-        Command::new(python)
-            .arg(bench.gate.join("gate.py"))
-            .arg("gpu")
-            .arg(out),
+    super::microduck_speed::check(
+        super::microduck_speed::Backend::Gpu,
+        out,
+        args.baseline.as_deref(),
     )
 }
 
@@ -394,7 +406,7 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
     let bench = Benchmark {
         compiler: args.compiler.canonicalize()?,
         msl: args.modelica_standard_library.canonicalize()?,
-        library: root.join("modelica/Rumoca"),
+        library: root.join("modelica"),
         gate: benchmarks.join("microduck_gate"),
         free_fixture: benchmarks.join("microduck_gpu"),
         training: benchmarks.join("microduck_training"),

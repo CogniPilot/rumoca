@@ -1,4 +1,4 @@
-// /sim smoke: every ocean world, and City's runtime, opens from the page's own
+// /sim smoke: the ocean and driving runtimes open from the page's own
 // modules, in Chromium and in Firefox, for a fresh visitor and for a returning one (the same
 // profile, so the site's service worker hands over as it does for a returning
 // user). Neither needs WebGL. Run before deploy against the built site
@@ -22,7 +22,7 @@ const bound = Number(process.env.SIM_SMOKE_TIMEOUT_MS ?? 60000);
 const engines = (process.env.SIM_SMOKE_BROWSERS ?? 'chromium,firefox').split(',');
 // These archive entries use separate viewers or contain no world worker.
 const oceanWorlds = generatedRoots.filter(root => !['microduck', 'electrode', 'network-config.json'].includes(root));
-const worlds = (process.env.SIM_SMOKE_WORLDS ?? [...oceanWorlds, 'city'].join(',')).split(',');
+const worlds = (process.env.SIM_SMOKE_WORLDS ?? [...oceanWorlds, 'city', 'indianapolis'].join(',')).split(',');
 const launch = {chromium: () => chromium.launch(), firefox: () => firefox.launch()};
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
@@ -67,9 +67,9 @@ async function visit(context, page, label) {
       const started = performance.now();
       const raceCourse = world.startsWith('race-');
       const mode = raceCourse ? world.slice(5) : world;
-      const opening = mode === 'city'
+      const opening = ['city', 'indianapolis'].includes(mode)
         ? import(new URL('worlds/city/runtime.mjs', location.href).href).then(async city => {
-          const {session} = await city.openRuntime();
+          const {session} = await city.openRuntime(mode);
           try {
             session.step(0.02);
           } finally {
@@ -99,7 +99,7 @@ try {
     try {
       const context = await browser.newContext();
       for (const label of ['fresh', 'returning']) {
-        const seen = await visit(context, new URL('sim/', site).href, label);
+        const seen = await visit(context, new URL('sim/ocean.html', site).href, label);
         const bad = Object.entries(seen.results).filter(([, result]) => result.outcome !== 'open');
         failed ||= bad.length > 0;
         console.log(JSON.stringify({engine, version: browser.version(), ...seen}));

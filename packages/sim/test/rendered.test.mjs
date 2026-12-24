@@ -2,6 +2,9 @@
 // rows pin the contract (render-system.mjs's header) without a runtime.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {GLTFLoader} from '../viewer/vendor/gltf-loader.mjs';
+import {linkedVisual} from '../viewer/linked-visual.mjs';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs} from '../viewer/render-system.mjs';
 import {renderedScene} from '../viewer/rendered.mjs';
@@ -119,6 +122,36 @@ test('the scene places each body and its active links through frames.mjs', () =>
   assert.equal(scene.children.length, 0);
 });
 
+test('the Defender GLB uses the chassis pose and independent wheel and gauge pivots', async () => {
+  const base = new URL('../../../modelica/packs/RumPakStd/Entities/Defender110/', import.meta.url);
+  const {visualization} = JSON.parse(await readFile(new URL('model.json', base), 'utf8'));
+  const bytes = await readFile(new URL('Resources/Visualization/' + visualization.glb, base));
+  const {scene: asset} = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '');
+  const create = linkedVisual(asset, visualization);
+  const scene = new T.Scene();
+  const linkCount = visualization.links.length;
+  assert.equal(linkCount, 6);
+  const layout = renderedLayout(variables.map(variable => variable.name === 'render.linkPose'
+    ? {...variable, dimensions: [2, linkCount, 7]} : variable));
+  const values = read(layout);
+  values[layout.offsets.nLinks] = linkCount;
+  for (let slot = 0; slot < linkCount; slot++) {
+    values.set([slot, slot * 2, 1, 1, 0, 0, 0], layout.offsets.links + slot * 7);
+  }
+  const drawn = renderedScene(scene, layout, {visuals: [create]});
+  drawn.update(values);
+  scene.updateMatrixWorld();
+  const chassis = drawn.body(0).getObjectByName('Chassis');
+  assert.ok(chassis.getObjectByName('SteeringWheel'));
+  const forward = new T.Vector3(0, 0, -1).transformDirection(chassis.matrixWorld);
+  assert.ok(forward.distanceTo(new T.Vector3(0, 0, -1)) < 1e-12);
+  for (const [slot, name] of visualization.links.entries()) {
+    const part = scene.children[slot + 1].getObjectByName(name);
+    const {r: [east, north, up]} = entityLinks(layout, values, 0)[slot];
+    assert.deepEqual(part.getWorldPosition(new T.Vector3()).toArray(), [east, up, -north || 0]);
+  }
+});
+
 test('a meshId the world computes is read each step; a parameter one comes from the index', async () => {
   const computed = [{name: 'world.render.pose', dimensions: [2, 7]}, {name: 'world.render.id', causality: 'local', dimensions: [2]},
     {name: 'world.render.meshId', causality: 'local', dimensions: [2]}];
@@ -151,4 +184,17 @@ test('the one Render System is found by its shape, wherever the world puts it', 
 
 test('the readout lists top-level scalar outputs only', () => {
   assert.deepEqual(scalarOutputs(variables), ['speed', 'gear']);
+});
+
+test('Defender lights follow the lighting switch, brake and engaged gear', async () => {
+  const {lampState}=await import('../viewer/vehicle-lights.mjs');
+  assert.deepEqual(lampState('auto', false, 0, 1),
+    {beam: 0, position: false, daytime: true, stop: false, reverse: false});
+  assert.deepEqual(lampState('auto', true, 0, 1),
+    {beam: 1, position: true, daytime: false, stop: false, reverse: false});
+  assert.deepEqual(lampState('off', true, 1, -1),
+    {beam: 0, position: false, daytime: false, stop: true, reverse: true});
+  assert.equal(lampState('high', true, .001, 1).stop, false);
+  assert.equal(lampState('high', true, 0, 1).beam, 2);
+  assert.equal(lampState('position', true, 0, 1).beam, 0);
 });

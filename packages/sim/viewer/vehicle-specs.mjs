@@ -1,6 +1,6 @@
 // Simulation modes and wire identities are shared by all Ocean viewers.
 const definitions=[
-  {id:'hobie',label:'Hobie 16',role:'boat',runtime:'sailing',category:'sailboat',asset:'hobie-hulls',
+  {id:'hobie',label:'Hobie 16',role:'boat',runtime:'sailing',category:'sailboat',asset:'hobie',
     trainingTask:'hobie16',launchBoat:'Hobie16',
     capabilities:{npc:'vessel',npcRace:true,peerPose:'rigged',peerHullClass:1,landingDeck:true,wake:'twin'}},
   {id:'diver',label:'Scuba diver',runtime:'habitat',category:'animal',

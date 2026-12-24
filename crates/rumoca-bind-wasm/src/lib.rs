@@ -440,6 +440,15 @@ pub fn parse(source: &str) -> Result<JsValue, WasmError> {
     serialize_js_value(&result, "Serialize parse result")
 }
 
+/// Return the parsed syntax tree for source tools such as the Modelica reference.
+#[wasm_bindgen]
+pub fn parse_ast_json(source: &str, filename: &str) -> Result<String, WasmError> {
+    let ast = parse_source_to_ast_with_errors(source, filename)
+        .map_err(|errors| WasmError::new(first_parse_error_message(&errors)))?;
+    serde_json::to_string(&ast)
+        .map_err(|error| WasmError::new(format!("Serialize Modelica AST: {error}")))
+}
+
 #[derive(Serialize, Deserialize)]
 struct WasmLintMessage {
     rule: String,

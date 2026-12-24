@@ -1,4 +1,4 @@
-a0ee4df3a9bc3b08a8a09f48198863540cac12cdbf04508e42004c209ddc46f8  MuJoCoMicroDuckFree.mo
-9c3d2c9cdf8609d87112e725f461c8aac3240154d4dab8e2e636b86fd312d1f5  MuJoCoMicroDuckCollision.mo
+3771d797ced664d7a5364ee840651ff7ca75ae60b0245cd6cd9d36ad25d06b8b  ../../../../modelica/Rumoca/Benchmarks/MuJoCo/Examples/MuJoCoMicroDuckFree.mo
+ce267a233046fde6c1c2ff0c4037ee5134d7038da86b2b1e2710f1159fb9cf45  ../../../../modelica/Rumoca/Benchmarks/MuJoCo/Examples/MuJoCoMicroDuckCollision.mo
 4be73cedbd6a9fb74fff0932ee876230b75454ab25a783340b0c18ec2fc68569  commands.f32
 898eeacd25cbacf6df87f508b0ad034aa987b225a02c204ca152cabdb343ebbf  free.xml

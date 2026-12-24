@@ -2,6 +2,7 @@
 {% set phase = solve_blocks.lanes.events.periodic.schedule -%}
 constexpr int y_stride = {{ [solve.layout.y_scalars, 1] | max }};
 constexpr int p_stride = {{ solve.layout.p_scalars }};
+constexpr unsigned long long workspace_bytes_per_world = {{ solve_blocks.lanes.workspace.lane_bytes | default(0) }};
 constexpr int action_slot = {{ slots.action.P.index }};
 constexpr int position_slot = {{ slots.position.P.index }};
 constexpr int velocity_slot = {{ slots.velocity.P.index }};

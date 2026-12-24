@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "standalone_binned.h"
+
+namespace wide {
+#include "binned_round.cuh"
+}
+#undef RMC_FMI_CALL_REAL_BITS
+#include "binned_apply.cuh"
+#define RMC_BINNED_ACCUMULATOR_DEFINED
+#include "binned_apply_warp.cu"
+
+cudaError_t rumoca_binned_publish(const RumocaBinnedBuffers* b, int component, cudaStream_t stream)
+{
+    if (!b || b->record_count < 0 || b->destination_count < 0 || component < 0 || component >= b->components)
+        return cudaErrorInvalidValue;
+    if (b->record_count == 0)
+        return cudaSuccess;
+
+    constexpr int threads = 256;
+    const int blocks = (static_cast<int64_t>(b->record_count) + threads - 1) / threads;
+    if (b->components == 1) {
+        rumoca_apply_binned_float_scalar<<<blocks, threads, 0, stream>>>(
+            b->unique_dests, b->aggregates, b->num_runs, b->destination, b->destination_count);
+    } else {
+        rumoca_apply_binned_float_component<<<blocks, threads, 0, stream>>>(
+            b->unique_dests, b->aggregates, b->num_runs, b->destination, b->destination_count,
+            b->components, component);
+    }
+    return cudaGetLastError();
+}

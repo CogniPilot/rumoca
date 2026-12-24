@@ -1,0 +1,8 @@
+{
+  "ground": {
+    "size": 3000,
+    "color": "#6b7478",
+    "grid": {"size": 300, "spacing": 1, "center": "#404950", "color": "#788186"}
+  },
+  "fog": {"near": 62, "far": 148}
+}

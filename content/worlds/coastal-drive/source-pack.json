@@ -1,5 +1,0 @@
-{
-  "id": "coastal-drive",
-  "requires": ["rumoca-worlds","rumoca-entities"],
-  "packages": [{"source":"modelica/CoastalDrive","target":"CoastalDrive"}]
-}

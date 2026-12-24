@@ -46,11 +46,15 @@ package CenterOfMassFrame "Rigid-tree dynamics in a shared world-oriented frame"
       end for;
     end for;
     annotation(Documentation(info="<html>
-<p>Computes the generalized inertia and bias for a free-root revolute tree.
-The composite rigid-body and recursive Newton-Euler passes express every
-body in world orientation at the tree centre of mass, so inward sums can
-add child quantities directly. The output uses the coordinate order and
-frames of <code>speed</code>.</p>
+<p>Computes the generalized inertia and bias for a free-root revolute tree
+with the composite rigid-body and recursive Newton-Euler algorithms described
+by <a href=\"https://doi.org/10.1007/978-1-4899-7560-7\">Featherstone</a>.</p>
+<p>Following <a href=\"https://mujoco.readthedocs.io/en/3.9.0/APIreference/APItypes.html#c-frame-variables\">MuJoCo's c-frame convention</a>,
+the spatial quantities use world-aligned axes at the tree centre of mass.
+With the same reference point for every body, the inward passes add child
+inertias and wrenches directly. Computing offsets relative to the root
+keeps the arithmetic local even when the robot is far from the world origin.
+The output uses the coordinate order and frames of <code>speed</code>.</p>
 </html>"));
   end massAndBias;
 
@@ -72,24 +76,12 @@ frames of <code>speed</code>.</p>
     Real composite[size(parent,1),10];
     Real wrench[size(parent,1),6];
     Real momentum[size(speed,1),6];
-    Integer body;
-    Integer i;
-    Integer j;
   algorithm
     (subspace, composite, wrench) := prepareDynamics(
       parent, position, rotation, axis, spatialInertia, armature, speed, gravity);
-    packed := zeros(size(column,1));
-    for i in 1:size(speed,1) loop
-      body := max(1,i-5);
-      bias[i] := subspace[i,:]*wrench[body,:];
-      momentum[i,:] := inertiaProduct(composite[body,:],subspace[i,:]);
-    end for;
-    for k in 1:size(column,1) loop
-      i := row[k];
-      j := column[k];
-      packed[k] := if j == i then subspace[i,:]*momentum[i,:] + (if i > 6 then armature[i-6] else 0)
-        else subspace[j,:]*momentum[i,:];
-    end for;
+    bias := {subspace[i,:]*wrench[max(1,i-5),:] for i in 1:size(speed,1)};
+    momentum := coordinateMomentum(composite,subspace);
+    packed := packedEntries(subspace,momentum,armature,row,column);
     annotation(Documentation(info="<html>
 <p>Uses the coordinate ancestry pattern derived from <code>parent</code>.
 The generalized inertia is produced in packed storage, so a sparse
@@ -98,6 +90,27 @@ solver can consume it without allocating a dense matrix.</p>
   end packedMassAndBias;
 
 protected
+  function coordinateMomentum "Apply each body's composite inertia to its coordinate motion"
+    input Real composite[:,10];
+    input Real subspace[size(composite,1)+5,6];
+    output Real momentum[size(subspace,1),6];
+  algorithm
+    momentum := {inertiaProduct(composite[max(1,i-5),:],subspace[i,:]) for i in 1:size(subspace,1)};
+  end coordinateMomentum;
+
+  function packedEntries "Project composite momentum onto the stored coordinate pairs"
+    input Real subspace[:,6];
+    input Real momentum[size(subspace,1),6];
+    input Real armature[size(subspace,1)-6];
+    input Integer row[:];
+    input Integer column[size(row,1)];
+    output Real packed[size(row,1)];
+  algorithm
+    packed := {if column[k] == row[k] then subspace[row[k],:]*momentum[row[k],:]
+      + (if row[k] > 6 then armature[row[k]-6] else 0)
+      else subspace[column[k],:]*momentum[row[k],:] for k in 1:size(row,1)};
+  end packedEntries;
+
   function prepareDynamics "Shared frame and accumulation for inertia projections"
     input Integer parent[:] "Parent-first tree with a free root and one revolute joint per other body";
     input Real position[size(parent,1),3] "World position of each body origin and joint anchor";
@@ -117,13 +130,7 @@ protected
     Real bodyMass[size(parent,1)];
     Real reference[3];
     Real totalMass;
-    Real offset[3];
     Real localCentre[size(parent,1),3];
-    Real localSkew[3,3];
-    Real centred[3,3];
-    Real rotatedInertia[3,3];
-    Real squaredTerms[3];
-    Real weightedOffset[3];
     Real inertias[size(parent,1),10];
     Real velocity[size(parent,1),6];
     Real biasAcceleration[size(parent,1),6];
@@ -139,7 +146,6 @@ protected
     relativePosition := zeros(n,3);
     centre := zeros(n,3);
     bodyMass := zeros(n);
-    inertias := zeros(n,10);
     subspace := zeros(n+5,6);
     velocity := zeros(n,6);
     biasAcceleration := zeros(n,6);
@@ -154,22 +160,7 @@ protected
     end for;
     totalMass := sum(bodyMass);
     reference := if totalMass > 0 then (transpose(centre)*bodyMass)/totalMass else zeros(3);
-    for i in 1:n loop
-      localSkew := Math.skew(localCentre[i,:]);
-      centred := spatialInertia[i,1:3,1:3] - bodyMass[i] * (localSkew * transpose(localSkew));
-      rotatedInertia := rotation[i,:,:] * centred;
-      offset := centre[i,:] - reference;
-      weightedOffset := bodyMass[i] * offset;
-      squaredTerms := weightedOffset .* offset;
-      inertias[i,:] := cat(1, {
-        rotatedInertia[1,:] * rotation[i,1,:] + (squaredTerms[2] + squaredTerms[3]),
-        rotatedInertia[2,:] * rotation[i,2,:] + (squaredTerms[1] + squaredTerms[3]),
-        rotatedInertia[3,:] * rotation[i,3,:] + (squaredTerms[1] + squaredTerms[2]),
-        rotatedInertia[1,:] * rotation[i,2,:] - weightedOffset[1] * offset[2],
-        rotatedInertia[1,:] * rotation[i,3,:] - weightedOffset[1] * offset[3],
-        rotatedInertia[2,:] * rotation[i,3,:] - weightedOffset[2] * offset[3]},
-        weightedOffset, {bodyMass[i]});
-    end for;
+    inertias := bodyInertiasAtReference(spatialInertia, rotation, localCentre, centre, bodyMass, reference);
 
     // Each generalized motion is represented at the same reference point.
     subspace[1:3,:] := cat(2,zeros(3,3),identity(3));
@@ -213,6 +204,48 @@ protected
     end for;
 
   end prepareDynamics;
+
+  function bodyInertiasAtReference "Transform each body's inertia to the shared reference point"
+    input Real spatialInertia[:,6,6];
+    input Real rotation[size(spatialInertia,1),3,3];
+    input Real localCentre[size(spatialInertia,1),3];
+    input Real centre[size(spatialInertia,1),3];
+    input Real mass[size(spatialInertia,1)];
+    input Real reference[3];
+    output Real inertia[size(spatialInertia,1),10];
+  algorithm
+    inertia := {bodyInertiaAtReference(spatialInertia[i,:,:], rotation[i,:,:],
+      localCentre[i,:], centre[i,:] - reference, mass[i]) for i in 1:size(spatialInertia,1)};
+  end bodyInertiasAtReference;
+
+  function bodyInertiaAtReference "Pack one spatial inertia at the shared point in world axes"
+    input Real spatialInertia[6,6];
+    input Real rotation[3,3];
+    input Real localCentre[3];
+    input Real offset[3];
+    input Real mass;
+    output Real inertia[10];
+  protected
+    Real localSkew[3,3];
+    Real centred[3,3];
+    Real rotatedInertia[3,3];
+    Real weightedOffset[3];
+    Real squaredTerms[3];
+  algorithm
+    localSkew := Math.skew(localCentre);
+    centred := spatialInertia[1:3,1:3] - mass * (localSkew * transpose(localSkew));
+    rotatedInertia := rotation * centred;
+    weightedOffset := mass * offset;
+    squaredTerms := weightedOffset .* offset;
+    inertia := cat(1, {
+      rotatedInertia[1,:] * rotation[1,:] + (squaredTerms[2] + squaredTerms[3]),
+      rotatedInertia[2,:] * rotation[2,:] + (squaredTerms[1] + squaredTerms[3]),
+      rotatedInertia[3,:] * rotation[3,:] + (squaredTerms[1] + squaredTerms[2]),
+      rotatedInertia[1,:] * rotation[2,:] - weightedOffset[1] * offset[2],
+      rotatedInertia[1,:] * rotation[3,:] - weightedOffset[1] * offset[3],
+      rotatedInertia[2,:] * rotation[3,:] - weightedOffset[2] * offset[3]},
+      weightedOffset, {mass});
+  end bodyInertiaAtReference;
 
   // Packed multiplication order adapted from MuJoCo's mju_mulInertVec.
   // Copyright 2021 DeepMind Technologies Limited, Apache-2.0.

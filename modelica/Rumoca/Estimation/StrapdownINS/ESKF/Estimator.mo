@@ -140,7 +140,7 @@ block Estimator
      covariance-inflation stage has been given the whole divergence window
      to readmit the anchor on its own. A deployment that wants automatic
      recovery from a sustained outage sets this positive on the extends
-     clause, as Systems.Multirotor.Rdd2.NavigationEstimator does. An unusable value
+     clause, as Entities.Rdd2.NavigationEstimator does. An unusable value
      disables only the re-seed and leaves the rest of the ladder in force.";
   parameter Real initialAlignmentWindow_s(unit = "s") = 0.0
     "Unbroken quasi-static time the IMU must report before the filter aligns
@@ -151,7 +151,7 @@ block Estimator
      alignment, which is how a wrong start becomes an unbounded velocity.
      DISABLED BY DEFAULT: non-positive aligns on the first usable sample, the
      value carried here so every pinned test and witness trace keeps its
-     behaviour. Systems.Multirotor.Rdd2.NavigationEstimator sets it on the extends
+     behaviour. Entities.Rdd2.NavigationEstimator sets it on the extends
      clause. When the window is enabled a filter without a magnetometer
      levels on the specific force with the heading left at zero instead of
      taking the configured initial quaternion.";

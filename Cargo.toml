@@ -76,6 +76,7 @@ members = [
     "crates/rumoca-bind-python",
     # Compiled execution adapters
     "crates/rumoca-exec-cranelift",
+    "crates/rumoca-exec-cuda",
     "crates/rumoca-exec-mlir",
     "crates/rumoca-exec-wasm",
     "crates/rumoca-runtime-fmi-ls",
@@ -147,6 +148,7 @@ rumoca-phase-typecheck = { path = "crates/rumoca-phase-typecheck" }
 rumoca-compile = { path = "crates/rumoca-compile" }
 rumoca-ir-galec = { path = "crates/rumoca-ir-galec" }
 rumoca-exec-cranelift = { path = "crates/rumoca-exec-cranelift" }
+rumoca-exec-cuda = { path = "crates/rumoca-exec-cuda" }
 rumoca-exec-mlir = { path = "crates/rumoca-exec-mlir" }
 rumoca-exec-wasm = { path = "crates/rumoca-exec-wasm", default-features = false }
 rumoca-tool-build-info = { path = "crates/rumoca-tool-build-info" }

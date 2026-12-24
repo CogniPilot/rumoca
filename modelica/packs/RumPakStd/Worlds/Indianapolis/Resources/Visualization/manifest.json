@@ -1,0 +1,31 @@
+{
+  "tiles": "districts.json",
+  "environment": {
+    "wind": 4.2
+  },
+  "fog": {
+    "near": 220,
+    "far": 1630
+  },
+  "lighting": {
+    "sky": "#b4cde1",
+    "ambient": {
+      "sky": "#d7eaff",
+      "ground": "#6b6250",
+      "intensity": 1.28
+    },
+    "sun": {
+      "directionENU": [
+        -0.76,
+        -0.56,
+        0.68
+      ],
+      "color": "#fff0d6",
+      "intensity": 2.5
+    },
+    "shadows": {
+      "span": 152,
+      "size": 1536
+    }
+  }
+}

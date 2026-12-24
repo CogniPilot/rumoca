@@ -34,6 +34,12 @@ export function sceneQuaternionToEnu(quaternion) {
   return [q.w, q.x, q.y, q.z];
 }
 
+/** Optical camera axes (right, down, forward) into ENU, scalar first. */
+export function opticalCameraQuaternion(cameraQuaternion) {
+  const q = sceneToEnuRotation.clone().multiply(cameraQuaternion).multiply(new T.Quaternion(1,0,0,0));
+  return [q.w,q.x,q.y,q.z];
+}
+
 /** Place an object at a pose {r: [e, n, u], q: [w, x, y, z]}. */
 export function poseToScene({r, q}, object) {
   enuToScene(r[0], r[1], r[2], object.position);

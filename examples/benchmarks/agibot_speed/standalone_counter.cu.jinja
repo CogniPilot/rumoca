@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: Apache-2.0
+// Counter deployment and diagnostic layout adapted from NVIDIA Warp 1.20.1.
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// Copyright 2026 CogniPilot Foundation.
+
+#include "standalone_counter.h"
+#include "warp_scatter_integers.cuh"
+
+#include <type_traits>
+#include <cub/device/device_scan.cuh>
+#include <cstdio>
+
+static_assert(CUB_VERSION == 300403, "The reference schedule uses CCCL 3.4.3.");
+
+namespace {
+constexpr int threads = 256;
+
+int blocks(int count)
+{
+    return static_cast<int>((static_cast<int64_t>(count) + threads - 1) / threads);
+}
+
+__device__ __forceinline__ bool thread_index(int count, int& tid)
+{
+    int64_t linear = RMC_SCATTER_THREAD(static_cast<int64_t>(blockIdx.x), blockDim.x, threadIdx.x);
+    if (!RMC_COUNTER_BEFORE(linear, count))
+        return false;
+    tid = static_cast<int>(linear);
+    return true;
+}
+
+__global__ void rumoca_init_record_indices_kernel(int* indices, int count)
+{
+    int tid;
+    if (!thread_index(count, tid))
+        return;
+    indices[tid] = RMC_RECORD_INDEX(tid);
+}
+
+struct RumocaCounterPrefixOp {
+    __host__ __device__ RumocaCounterState operator()(const RumocaCounterState& a, const RumocaCounterState& b) const
+    {
+        if (RMC_COUNTER_MATCH(a.destination, b.destination)) {
+            return RumocaCounterState{b.destination, static_cast<int>(RMC_COUNTER_ADD(int64_t(a.sum), int64_t(b.sum)))};
+        }
+        return b;
+    }
+};
+
+__global__ void rumoca_make_counter_prefix_states_kernel(
+    const int64_t* __restrict__ keys, const int* __restrict__ indices, const int* __restrict__ values,
+    const int* __restrict__ bases, RumocaCounterState* __restrict__ states, int counter_count, int count)
+{
+    int tid;
+    if (!thread_index(count, tid))
+        return;
+    int dest = RMC_SCATTER_DESTINATION(keys[tid]);
+    int slot = indices[tid];
+    int value = RMC_COUNTER_NEGATIVE(dest) ? 0 : values[slot];
+    if (RMC_COUNTER_IN_BOUNDS(dest, counter_count)) {
+        bool head = RMC_COUNTER_MATCH(tid, 0)
+            || !RMC_COUNTER_MATCH(RMC_SCATTER_DESTINATION(keys[tid - 1]), dest);
+        if (head) {
+            value = static_cast<int>(RMC_COUNTER_ADD(int64_t(value), int64_t(bases[dest])));
+        }
+    }
+    states[tid] = RumocaCounterState{dest, value};
+}
+
+__global__ void rumoca_scatter_counter_prefixes_kernel(
+    const int64_t* __restrict__ keys, const int* __restrict__ indices, const int* __restrict__ values,
+    const RumocaCounterState* __restrict__ inclusive, int* __restrict__ prefixes, int* __restrict__ totals,
+    int counter_count, int count)
+{
+    int tid;
+    if (!thread_index(count, tid))
+        return;
+    int dest = RMC_SCATTER_DESTINATION(keys[tid]);
+    int slot = indices[tid];
+    if (RMC_COUNTER_NEGATIVE(dest) || RMC_COUNTER_NEGATIVE(slot))
+        return;
+    int value = values[slot];
+    int sum = inclusive[tid].sum;
+    prefixes[slot] = static_cast<int>(RMC_COUNTER_SUBTRACT(int64_t(sum), int64_t(value)));
+    bool tail = RMC_COUNTER_MATCH(tid, RMC_COUNTER_SUBTRACT(count, 1))
+        || !RMC_COUNTER_MATCH(RMC_SCATTER_DESTINATION(keys[tid + 1]), dest);
+    if (tail && RMC_COUNTER_BEFORE(dest, counter_count)) {
+        totals[dest] = sum;
+    }
+}
+
+__global__ void rumoca_writeback_counter_totals_kernel(
+    const int64_t* __restrict__ keys, int count, const int* __restrict__ totals, int* __restrict__ counters,
+    int counter_count)
+{
+    int tid;
+    if (!thread_index(count, tid))
+        return;
+    int dest = RMC_SCATTER_DESTINATION(keys[tid]);
+    if (RMC_COUNTER_IN_BOUNDS(dest, counter_count)) {
+        counters[dest] = totals[dest];
+    }
+}
+
+__global__ void rumoca_validate_counter_replay_kernel(
+    const int* __restrict__ expected_counts, const int* __restrict__ replay_counts,
+    int count, int* __restrict__ error, int debug)
+{
+    int tid;
+    if (!thread_index(count, tid))
+        return;
+    int expected = expected_counts[tid];
+    int replayed = replay_counts[tid];
+    if (RMC_COUNTER_MATCH(expected, replayed))
+        return;
+    int previous = atomicCAS(error, 0, 2);
+    if (debug && RMC_COUNTER_MATCH(previous, 0)) {
+        printf(
+            "Warp deterministic mode: a thread made a different number of atomic_add() calls while assigning "
+            "stable slots; thread=%d expected_calls=%d actual_calls=%d\n",
+            tid, expected, replayed
+        );
+    }
+}
+} // namespace
+
+#include "standalone_integer_buffers.cuh"
+
+cudaError_t rumoca_counter_index(int* indices, int count, cudaStream_t stream)
+{
+    if (count <= 0) return cudaSuccess;
+    rumoca_init_record_indices_kernel<<<blocks(count), threads, 0, stream>>>(indices, count);
+    return cudaGetLastError();
+}
+
+cudaError_t rumoca_counter_prepare(const RumocaCounterBuffers* b, cudaStream_t stream)
+{
+    if (!b) return cudaErrorInvalidValue;
+    if (b->record_count <= 0) return cudaSuccess;
+    rumoca_make_counter_prefix_states_kernel<<<blocks(b->record_count), threads, 0, stream>>>(
+        b->keys, b->indices, b->values, b->bases, b->states, b->counter_count, b->record_count);
+    return cudaGetLastError();
+}
+
+cudaError_t rumoca_counter_scan(void* storage, size_t* bytes, const RumocaCounterBuffers* b, cudaStream_t stream)
+{
+    if (!b || !bytes || b->record_count < 0) return cudaErrorInvalidValue;
+    return cub::DeviceScan::InclusiveScan(
+        storage, *bytes, b->states, b->inclusive, RumocaCounterPrefixOp{}, b->record_count, stream);
+}
+
+cudaError_t rumoca_counter_publish(const RumocaCounterBuffers* b, cudaStream_t stream)
+{
+    if (!b) return cudaErrorInvalidValue;
+    if (b->record_count <= 0) return cudaSuccess;
+    rumoca_scatter_counter_prefixes_kernel<<<blocks(b->record_count), threads, 0, stream>>>(
+        b->keys, b->indices, b->values, b->inclusive, b->prefixes, b->totals, b->counter_count, b->record_count);
+    return cudaGetLastError();
+}
+
+cudaError_t rumoca_counter_writeback(const int64_t* keys, int count, const int* totals, int* counters,
+                                    int counter_count, cudaStream_t stream)
+{
+    if (count <= 0) return cudaSuccess;
+    rumoca_writeback_counter_totals_kernel<<<blocks(count), threads, 0, stream>>>(
+        keys, count, totals, counters, counter_count);
+    return cudaGetLastError();
+}
+
+cudaError_t rumoca_counter_validate(const int* expected, const int* observed, int count, int* error,
+                                   int debug, cudaStream_t stream)
+{
+    if (count <= 0) return cudaSuccess;
+    rumoca_validate_counter_replay_kernel<<<blocks(count), threads, 0, stream>>>(
+        expected, observed, count, error, debug);
+    return cudaGetLastError();
+}

@@ -1,8 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation
 // Arithmetic order derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package ContactRows "Dense rigid contact rows in Warp CUDA arithmetic order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
+
+  function floatWordKey "Map a Float32 encoding to a total-order key"
+    input Integer word "Raw Float32 word interpreted as a signed 32-bit integer";
+    output Integer key "Ordered key interpreted as an unsigned 32-bit integer by the caller";
+  algorithm
+    key := if word < 0 then -1 - word else word - 2147483648;
+  end floatWordKey;
+
+  function rowsWithinCapacity "Suppress canonical ordering when the row buffer overflows"
+    input Integer rows;
+    input Integer used;
+    input Integer capacity;
+    output Integer validRows;
+  algorithm
+    validRows := if used > capacity then 0 else rows;
+  end rowsWithinCapacity;
+
+  function pyramidalRowCount "Frictionless row or two rows for each tangent"
+    input Integer dimension;
+    output Integer rows;
+  algorithm
+    rows := max(1, 2*(dimension - 1));
+  end pyramidalRowCount;
+
+  function previousGroupRow "Previous zero-based row while walking a contiguous group"
+    input Integer row;
+    input Integer preceding;
+    output Integer previous;
+  algorithm
+    previous := row - preceding - 1;
+  end previousGroupRow;
 
   function assemble "Pack penetrating rigid contacts in the supplied contact order"
     input Real center[:, 3] "Subtree centers for the current configuration";
@@ -78,7 +110,7 @@ package ContactRows "Dense rigid contact rows in Warp CUDA arithmetic order"
         body2 := bodyPair[contact, 2];
         d := dimension[contact];
         assert(d == 1 or d == 3 or d == 4 or d == 6, "Invalid rigid contact dimension");
-        rowCount := if elliptic or d == 1 then d else 2*(d - 1);
+        rowCount := if elliptic then d else pyramidalRowCount(d);
         assert(activeRows + rowCount <= rowCapacity, "Contact block exceeds row capacity");
         basis := contactBasis(axes, affects[body1, :], affects[body2, :],
           point[contact, :] - center[bodyRoot[body1], :],
@@ -86,8 +118,7 @@ package ContactRows "Dense rigid contact rows in Warp CUDA arithmetic order"
         weight := inverseWeight[body1] + inverseWeight[body2];
         if not elliptic and d > 1 then
           mu := friction[contact, 1];
-          weight := fusedMultiplyAdd(mu*mu, weight, weight);
-          weight := weight*2*mu*mu*inverseSqrtRatio*inverseSqrtRatio;
+          weight := pyramidalInverseWeight(weight, mu, inverseSqrtRatio);
         end if;
         parameters := stiffnessDampingImpedance(solref[contact, :], solimp[contact, :],
           gap, stepSize, referenceSafe);
@@ -189,6 +220,15 @@ protected
     component := fusedMultiplyAdd(motion[3], direction[3],
       fusedMultiplyAdd(motion[1], direction[1], motion[2]*direction[2]));
   end project;
+
+public
+  function pyramidalInverseWeight "Scale the translational inverse weight of a pyramidal row"
+    input Real inverseWeight, friction, inverseSqrtRatio;
+    output Real weight;
+  algorithm
+    weight := fusedMultiplyAdd(friction*friction, inverseWeight, inverseWeight);
+    weight := weight*2*friction*friction*inverseSqrtRatio*inverseSqrtRatio;
+  end pyramidalInverseWeight;
 
   function stiffnessDampingImpedance
     input Real solref[2];

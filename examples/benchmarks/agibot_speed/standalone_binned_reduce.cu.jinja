@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// CUB iterator and launch layout adapted from NVIDIA Warp 1.20.1.
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// Copyright 2026 CogniPilot Foundation.
+
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <cub/device/device_reduce.cuh>
+#include <thrust/iterator/transform_iterator.h>
+
+#include "standalone_binned.h"
+#include "warp_scatter_integers.cuh"
+
+static_assert(CUB_VERSION == 300403, "The reference schedule uses CCCL 3.4.3.");
+
+namespace rumoca_binned {
+namespace word {
+#include "binned_encoding.cuh"
+}
+#include "binned_reduce.cuh"
+#include "binned_reduce_operators.cuh"
+}
+
+namespace {
+struct DestIndexTransform {
+    __host__ __device__ int operator()(const int64_t& key) const
+    {
+        return RMC_SCATTER_DESTINATION(key);
+    }
+};
+
+struct FloatToBinnedAccumulator {
+    __host__ __device__ BinnedAccumulator operator()(const float& value) const
+    {
+#if defined(__CUDA_ARCH__)
+        BinnedAccumulator accum;
+        float packed[6];
+        rumoca_binned::deposit(value, packed);
+        for (int i = 0; i < 3; ++i) {
+            accum.primary[i] = packed[i];
+            accum.carries[i] = packed[i + 3];
+        }
+        return accum;
+#else
+        __builtin_trap();
+#endif
+    }
+};
+
+struct ComponentToBinnedAccumulator {
+    const float* values;
+    int components;
+    int component;
+
+    __host__ __device__ BinnedAccumulator operator()(const int& record_index) const
+    {
+#if defined(__CUDA_ARCH__)
+        return FloatToBinnedAccumulator{}(values[RMC_SCATTER_THREAD(int64_t(record_index), components, component)]);
+#else
+        __builtin_trap();
+#endif
+    }
+};
+
+struct BinnedAccumulatorAddOp {
+    __host__ __device__ __noinline__ BinnedAccumulator
+    operator()(const BinnedAccumulator a, const BinnedAccumulator b) const
+    {
+#if defined(__CUDA_ARCH__)
+        const float left[6] = {a.primary[0], a.primary[1], a.primary[2], a.carries[0], a.carries[1], a.carries[2]};
+        const float right[6] = {b.primary[0], b.primary[1], b.primary[2], b.carries[0], b.carries[1], b.carries[2]};
+        float packed[6];
+        rumoca_binned::merge(left, right, packed);
+        BinnedAccumulator result;
+        for (int i = 0; i < 3; ++i) {
+            result.primary[i] = packed[i];
+            result.carries[i] = packed[i + 3];
+        }
+        return result;
+#else
+        __builtin_trap();
+#endif
+    }
+};
+
+template <class Iterator>
+cudaError_t reduce(void* temp, size_t& bytes, const RumocaBinnedBuffers& b, Iterator values, cudaStream_t stream)
+{
+    auto keys = thrust::make_transform_iterator(b.keys, DestIndexTransform{});
+    return cub::DeviceReduce::ReduceByKey(
+        temp, bytes, keys, b.unique_dests, values, b.aggregates, b.num_runs,
+        BinnedAccumulatorAddOp{}, b.record_count, stream);
+}
+}
+
+cudaError_t rumoca_binned_reduce(void* temp, size_t* bytes, const RumocaBinnedBuffers* b,
+                                int component, cudaStream_t stream)
+{
+    if (!b || !bytes || b->record_count < 0 || component < 0 || component >= b->components)
+        return cudaErrorInvalidValue;
+
+    if (b->components == 1) {
+        auto values = thrust::make_transform_iterator(
+            static_cast<float*>(b->sorted_payload), FloatToBinnedAccumulator{});
+        return reduce(temp, *bytes, *b, values, stream);
+    }
+
+    auto values = thrust::make_transform_iterator(
+        static_cast<int*>(b->sorted_payload),
+        ComponentToBinnedAccumulator{b->component_values, b->components, component});
+    return reduce(temp, *bytes, *b, values, stream);
+}

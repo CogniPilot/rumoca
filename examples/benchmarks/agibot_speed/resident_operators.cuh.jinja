@@ -1,0 +1,44 @@
+{%- from "fmi-typed-functions.jinja" import functions, function_prototypes %}
+{%- from "fmi-me-projection.jinja" import device_assertions %}
+// Generated from checked Solve owners for the resident CUDA launch schedules.
+#ifndef __CUDACC_RTC__
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#else
+typedef long long int64_t;
+typedef unsigned long long uint64_t;
+typedef unsigned int uint32_t;
+#ifndef INT64_C
+#define INT64_C(c) c##LL
+#endif
+#ifndef UINT64_C
+#define UINT64_C(c) c##ULL
+#endif
+#ifndef UINT32_C
+#define UINT32_C(c) c##U
+#endif
+#ifndef INT64_MAX
+#define INT64_MAX 9223372036854775807LL
+#endif
+#ifndef INT64_MIN
+#define INT64_MIN (-INT64_MAX - 1)
+#endif
+#ifndef NAN
+#define NAN nan("")
+#endif
+#endif
+
+{% set printed_operators %}
+typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
+#define RMC_UNUSED __attribute__((unused))
+#define RMC_NOINLINE __forceinline__
+#define RMC_FMI_CALL_REAL_BITS {{ solve_blocks.lanes.functions.real_bits }}
+
+{{ function_prototypes(typed_pure_calls, device=true, root_zero_inputs=false) }}
+{{ device_assertions(device=true) }}
+{{ functions(typed_pure_calls, device=true, workspace=false) }}
+{%- endset %}
+{{ real_extremum_prelude("cuda") }}
+{{ printed_operators }}

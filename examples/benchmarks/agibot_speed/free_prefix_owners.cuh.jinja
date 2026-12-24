@@ -1,0 +1,36 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- if model_name == "Agibot089ResidentKinematics" %}
+  {%- set prefix = "RMC_BRANCH" %}
+  {%- set signatures = [
+    ("BODY", ["real", "real", "real", "real", "real", "real", "real", "real", "integer"],
+     [[3], [4], [3], [4], [3], [3], [7], [], []], "real", [13], true),
+  ] %}
+{%- elif model_name == "ResidentInertialFrame" %}
+  {%- set prefix = "RMC_FRAME" %}
+  {%- set signatures = [
+    ("CENTER", ["real", "real", "real"], [[3], [4], [3]], "real", [3], false),
+    ("ORIENTATION", ["real", "real"], [[4], [4]], "real", [4], false),
+  ] %}
+{%- elif model_name == "Agibot089CenterOfMass" %}
+  {%- set prefix = "RMC_COM" %}
+  {%- set signatures = [
+    ("SEED", ["real", "real"], [[3], []], "real", [3], false),
+    ("MOMENT", ["real", "real", "real"], [[], [3], [3]], "real", [3], false),
+    ("CENTER", ["real", "real", "real"], [[3], [], [3]], "real", [3], false),
+    ("INERTIA", ["real", "real", "real", "real", "real"], [[3], [4], [], [3], [3]], "real", [10], false),
+    ("ROTATE", ["real", "real", "real"], [[4], [3], [3]], "real", [3, 6], false),
+    ("HINGE", ["real", "real", "real"], [[3], [3], [3]], "real", [6], false),
+  ] %}
+{%- elif model_name == "Agibot089MassAssembly" %}
+  {%- set prefix = "RMC_MASS" %}
+  {%- set signatures = [
+    ("APPEND", ["real", "real"], [[10], [10]], "real", [10], false),
+    ("MOMENTUM", ["real", "real"], [[10], [6]], "real", [6], false),
+    ("PROJECT", ["real", "real"], [[6], [6]], "real", [], false),
+    ("DIAGONAL", ["real", "real"], [[], []], "real", [], false),
+  ] %}
+{%- else %}
+  {{- fail("Unknown free-motion operator model " ~ model_name) }}
+{%- endif %}

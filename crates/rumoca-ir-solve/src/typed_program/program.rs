@@ -16,7 +16,9 @@ pub use fault_flow::SolveIntegerIntervals;
 pub use fold_carry::SolveFoldHome;
 mod finite;
 mod integer_deployment;
-pub use integer_deployment::{SolveIntegerDeployment, SolveIntegerFrame, SolveIntegerWidth};
+pub use integer_deployment::{
+    SolveIntegerDeployment, SolveIntegerFloorShift, SolveIntegerFrame, SolveIntegerWidth,
+};
 mod linear_solve;
 mod literals;
 mod loop_flow;

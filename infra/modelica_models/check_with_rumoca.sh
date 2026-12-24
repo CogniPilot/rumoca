@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the rumoca checks of the libraries in modelica/, or in a copy of it
+# Run the rumoca checks of the assembled built-in library, or a supplied library
 # (rumoca-checks.txt):
 # each model is lowered, simulated or generated with the given CLI, and the
 # script fails if any of them fails, except those in rumoca-known-failures.txt.
@@ -16,9 +16,14 @@ set -euo pipefail
 cli=$(realpath "$1")
 msl=$(realpath "$2")
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-root=$(realpath "${3:-$repo/modelica}")
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+if [[ $# -ge 3 ]]; then
+  root=$(realpath "$3")
+else
+  root="$out/library"
+  node "$repo/modelica/packs/assemble-library.mjs" "$root" --builtin
+fi
 export MODELICAPATH=$msl
 failed=0
 seconds=${RUMOCA_CHECK_SECONDS:-300}

@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.mjs';
 import {poseToScene} from './frames.mjs';
-import {entityLinks, entityPose} from './render-system.mjs';
+import {entityLinks, entityMeshId, entityPose} from './render-system.mjs';
 
 export {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from './render-system.mjs';
 
@@ -24,51 +24,82 @@ const linkMaterial = new T.MeshStandardMaterial({color: 0x16181b, roughness: 0.9
 
 /**
  * Everything a world renders, in a three.js scene. `loadMesh(meshId)` resolves
- * an entity's mesh to an Object3D (or rejects, and the placeholder stays).
- * `update(values)` places every entity and its active links from one read.
+ * a body mesh with optional named link nodes (or rejects and keeps the placeholder).
+ * Optional `visuals` factories supply a body and link meshes in render-slot
+ * order. `update(values)` places every entity and its links from one read.
  */
-export function renderedScene(scene, layout, {loadMesh, color = 0x6f7f5a} = {}) {
-  const entities = layout.entities.map(({scale}) => {
+export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x6f7f5a, shadows = false} = {}) {
+  const inverse = new T.Quaternion();
+  const linkPose = new T.Object3D();
+  function lightMeshes(root) {
+    if (!shadows) return;
+    root.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      mesh.receiveShadow = true;
+      mesh.castShadow = [mesh.material].flat().some(material => !material.transparent);
+    });
+  }
+  const entities = layout.entities.map(({scale}, index) => {
+    const visual = visuals[index]?.();
     const body = new T.Group();
-    const placeholder = placeholderBody(color);
+    const placeholder = visual?.body ?? placeholderBody(color);
+    visual?.body.scale.setScalar(scale);
     body.add(placeholder);
+    lightMeshes(body);
     scene.add(body);
-    const links = Array.from({length: layout.maxLinks}, () => {
-      const link = new T.Mesh(linkGeometry, linkMaterial);
+    const links = Array.from({length: layout.maxLinks}, (_, index) => {
+      const link = new T.Group();
+      link.add(visual?.links[index] ?? new T.Mesh(linkGeometry, linkMaterial));
+      if (visual?.links[index]) link.scale.setScalar(scale);
       link.visible = false;
+      lightMeshes(link);
       scene.add(link);
       return link;
     });
     // The mesh replaces the placeholder once it loads. It is asked for once,
     // at the first step that names one: a world may set meshId after its first step.
-    let asked = false;
-    const mesh = value => {
-      const meshId = Math.round(value);
+    let asked = false, mounted;
+    const mesh = meshId => {
       if (asked || !(meshId > 0) || !loadMesh) return;
       asked = true;
-      loadMesh(meshId).then(object => {
-        object.scale.setScalar(scale);
+      loadMesh(meshId).then(asset => {
+        mounted = asset;
+        mounted.body.scale.setScalar(scale);
         body.remove(placeholder);
-        body.add(object);
+        body.add(mounted.body);
+        lightMeshes(mounted.body);
       }, () => {});
     };
-    return {body, links, mesh};
+    function placeLinks(active) {
+      links.forEach((link, k) => {
+        const node = mounted?.poseLinks[k];
+        link.visible = !node && k < active.length;
+        if (link.visible) poseToScene(active[k], link);
+        if (!node) return;
+        node.visible = k < active.length;
+        if (!node.visible) return;
+        poseToScene(active[k], linkPose);
+        node.position.copy(node.parent.worldToLocal(linkPose.position));
+        node.quaternion.copy(node.parent.getWorldQuaternion(inverse).invert().multiply(linkPose.quaternion));
+      });
+      mounted?.update();
+    }
+    return {body, links, mesh, placeLinks, lights: visual?.lights};
   });
   return {
     update(values) {
-      entities.forEach(({body, links, mesh}, index) => {
-        mesh(layout.offsets.meshId < 0 ? layout.entities[index].meshId : values[layout.offsets.meshId + index]);
+      entities.forEach(({body, mesh, placeLinks}, index) => {
+        mesh(entityMeshId(layout, values, index));
         poseToScene(entityPose(layout, values, index), body);
-        const active = entityLinks(layout, values, index);
-        links.forEach((link, k) => {
-          link.visible = k < active.length;
-          if (link.visible) poseToScene(active[k], link);
-        });
+        placeLinks(entityLinks(layout, values, index));
       });
     },
     /** Entity `index`'s placed body, for a camera to follow. */
     body(index) {
       return entities[index].body;
+    },
+    lights(index, state) {
+      entities[index].lights?.(state);
     },
     remove() {
       for (const {body, links} of entities) scene.remove(body, ...links);

@@ -24,6 +24,7 @@ use serde_json::Value as Json;
 use crate::errors::CodegenError;
 
 mod canonical;
+mod cuda_maps;
 mod demand;
 mod json_view;
 pub(super) use demand::{demand_suffix, scalar_boolean_call_value, scalar_packed_call_value};
@@ -138,9 +139,13 @@ pub(super) struct PureCallFamilies {
     /// Owners a scalar call passes Binary32 literal images
     /// (`typed_literal_calls`).
     typed_literal_owners: std::collections::BTreeSet<usize>,
+    lane_integer_literals: Arc<super::typed_literal_calls::LaneIntegerLiterals>,
     /// The target's local array budget every typed frame is placed under
     /// (SOLVE-C152), 0 without a target profile.
     local_budget: u64,
+    cuda_maps: Vec<Json>,
+    cuda_map_compositions: Vec<cuda_maps::MapComposition>,
+    cuda_map_bodies: BTreeMap<String, Json>,
 }
 
 impl PureCallFamilies {
@@ -196,10 +201,14 @@ impl PureCallFamilies {
             forwards_assertions,
             observes_assertions,
             typed_literal_owners: std::collections::BTreeSet::new(),
+            lane_integer_literals: Arc::default(),
             owners: owners.into(),
             directional: directional.into(),
             emit_directional,
             local_budget,
+            cuda_maps: Vec::new(),
+            cuda_map_compositions: Vec::new(),
+            cuda_map_bodies: BTreeMap::new(),
         })
     }
 
@@ -209,8 +218,14 @@ impl PureCallFamilies {
             owners => json_view::array_value(Arc::clone(&self.owners)),
             forwards_assertions => self.forwards_assertions,
             observes_assertions => self.observes_assertions,
+            cuda_maps => Value::from_serialize(&self.cuda_maps),
+            cuda_map_compositions => Value::from_serialize(&self.cuda_map_compositions),
+            cuda_map_bodies => Value::from_serialize(&self.cuda_map_bodies),
             cooperative_scratch_cells => self.owners.iter()
                 .filter_map(|owner| owner["cooperative_factor"]["scratch_cells"].as_u64())
+                .max().unwrap_or(0),
+            cooperative_map_cells => self.owners.iter()
+                .filter_map(|owner| owner["warp_map_cells"].as_u64())
                 .max().unwrap_or(0),
         }
     }
@@ -232,6 +247,10 @@ impl PureCallFamilies {
 
     pub(super) fn typed_literal_owners_value(&self) -> Value {
         Value::from_serialize(&self.typed_literal_owners)
+    }
+
+    pub(super) fn lane_integer_tables(&self) -> Value {
+        self.lane_integer_literals.table_view()
     }
 
     /// Issue the typed literal entries of the families scalar calls pass

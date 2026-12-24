@@ -38,8 +38,8 @@ model RotorVibrationHoverStudy
     parameter Real climbRateGain_1_s(unit = "1/s") = 3.0;
     parameter Real attitudeMomentGain_N_m(unit = "N.m") = 0.65;
     parameter Real rateMomentGain_N_m_s(unit = "N.m.s") = 0.17;
-    parameter Systems.Multirotor.Rdd2.RotorGeometry rotorGeometry =
-      Systems.Multirotor.Rdd2.RotorGeometry();
+    parameter Entities.Rdd2.RotorGeometry rotorGeometry =
+      Entities.Rdd2.RotorGeometry();
 
     final parameter Real thrustCoefficient_N_s2(unit = "N.s2") =
       if hoverFundamentalTarget_Hz > 0.0 then
@@ -54,7 +54,7 @@ model RotorVibrationHoverStudy
       trimRotorSpeed_rad_s * sqrt(thrustToWeightRatio)
       "Full-command rotor speed that realises the commanded thrust margin";
 
-    Systems.Multirotor.Rdd2.Plant plant(
+    Entities.Rdd2.Plant plant(
       rotorGeometry = rotorGeometry,
       vehicleMass_kg = vehicleMass_kg,
       gravity_m_s2 = gravity_m_s2,
@@ -322,7 +322,7 @@ equation
       Interval = 0.005),
     Documentation(info = "<html>
     <p>Flies the RDD2 plant in a truth-feedback hover under
-    <code>Systems.Multirotor.Rdd2.RotorVibration</code> and composes its 1 kHz IMU
+    <code>Entities.Rdd2.RotorVibration</code> and composes its 1 kHz IMU
     stream the way the vehicle does, so the reported attitude and velocity
     errors are the inertial mechanization cost of vibration alone.</p>
     <p>The first case carries no rotor content and is the mechanization

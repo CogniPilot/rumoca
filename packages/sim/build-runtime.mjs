@@ -1,7 +1,7 @@
 // Build step: an FMI 3 Layered-Standard WebAssembly FMU (.fmu) -> the files the page serves.
 //
 //   node packages/sim/build-runtime.mjs <model.fmu> <out-dir> --built-from <rumoca commit> --library <library root>
-//     [--jco <jco-transpile dist/index.js>]
+//     [--jco <jco-transpile dist/index.js>] [--render-ast <AST JSON>]
 //
 // Reads modelDescription.xml and the fmi-ls-wasm manifest, transpiles the co-simulation
 // component with @bytecodealliance/jco-transpile (async instantiation, multi-memory, no
@@ -268,6 +268,29 @@ const hashed = (file, bytes) => {
   return `${file.slice(0, -extension.length)}.${sha256(bytes).slice(0, 16)}${extension}`;
 };
 
+export async function renderAssets(ast, modelName, library, files) {
+  const scope = ast.within?.name?.map(token=>token.text) ?? [];
+  const model = Object.values(ast.classes).find(definition =>
+    [...scope,definition.name.text].join('_') === modelName);
+  if (!model) fail('render asset source does not declare '+modelName);
+  const identifier = target => target?.parts.map(part=>part.ident.text).join('.');
+  const render = model.annotation.map(entry=>entry.ClassModification)
+    .find(entry=>identifier(entry?.target) === '__Rumoca_Render');
+  const meshes = render?.modifications.map(entry=>entry.Modification)
+    .find(entry=>identifier(entry?.target) === 'meshes')?.value?.Array?.elements;
+  if (!meshes?.length) fail(modelName+' needs a nonempty __Rumoca_Render(meshes={...}) annotation');
+  const assets = await Promise.all(meshes.map(async (mesh,i) => {
+    const uri = mesh.Terminal?.terminal_type === 'String' && mesh.Terminal.token.text;
+    const match = /^modelica:\/\/([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\/(Resources\/(?:[\w-]+\/)*[\w.-]+\.glb)$/.exec(uri);
+    if (!match) fail('mesh '+(i+1)+' must be a Modelica package GLB URI');
+    const bytes = await readFile(path.join(library,...match[1].split('.'),match[2]));
+    if (bytes.subarray(0,4).toString() !== 'glTF') fail(uri+' is not a GLB');
+    return [hashed(path.basename(match[2]),bytes),bytes];
+  }));
+  assets.forEach(([file,bytes])=>files.set(file,bytes));
+  return Object.fromEntries(assets.map(([file],i)=>[i+1,file]));
+}
+
 // Returns {index, indexFile, files: Map(name -> bytes)} without writing anything.
 export async function buildFmu(fmuBytes, {jco, transpiler, builtFrom} = {}) {
   const entries = readZip(fmuBytes);
@@ -329,15 +352,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     return value ?? fail(name + ' needs a value');
   };
   const jco = option('--jco'), rumocaCommit = option('--built-from'), library = option('--library');
+  const renderAst = option('--render-ast');
   const [input, outDir] = args;
   if (!input || !outDir || args.length !== 2 || !rumocaCommit || !library) {
-    fail('usage: build-runtime.mjs <model.fmu> <out-dir> --built-from <rumoca commit> --library <library root> [--jco <dist/index.js>]');
+    fail('usage: build-runtime.mjs <model.fmu> <out-dir> --built-from <rumoca commit> --library <library root> [--jco <dist/index.js>] [--render-ast <AST JSON>]');
   }
   const started = performance.now();
   const builtFrom = {rumocaCommit, librarySha256: await librarySourceDigest(library)};
   const {index, indexFile, indexSha256, files} = await buildFmu(new Uint8Array(await readFile(input)), {jco, builtFrom});
   // The entry a page starts from: the index and the digest it must have, and what it was built from.
   const manifestEntry = {index: indexFile, sha256: indexSha256, builtFrom: index.builtFrom};
+  if (renderAst) manifestEntry.meshes = await renderAssets(JSON.parse(await readFile(renderAst,'utf8')),index.modelName,library,files);
   files.set('manifest.json', new TextEncoder().encode(JSON.stringify(manifestEntry) + '\n'));
   await writeBuildFiles(outDir, files);
   console.log(JSON.stringify({manifest_entry: manifestEntry, index: indexFile, modelName: index.modelName, instantiationToken: index.instantiationToken,

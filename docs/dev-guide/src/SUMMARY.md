@@ -14,9 +14,13 @@
 # Runtime and Backends
 
 - [Simulation Runtime](./runtime/simulation-runtime.md)
+- [Simulation System Composition Review](./runtime/system-composition-review.md)
+- [Simulation Pack Roadmap](./runtime/simulation-pack-roadmap.md)
+- [Indianapolis Visual and Driving Roadmap](./runtime/indianapolis-roadmap.md)
 - [Bevy Native Host](./runtime/bevy-native-host.md)
 - [Diffsol Maintenance](./runtime/diffsol-maintenance.md)
 - [Code Generation Engine](./runtime/codegen.md)
+- [Rendering and Differentiable Vision](./runtime/rendering.md)
 - [WASM, LSP, and Editors](./runtime/wasm-lsp.md)
 
 # Contributing
@@ -32,6 +36,8 @@
 
 - [Crate Map](./architecture/crate-boundaries.md)
 - [Target Template Layout Proposal](./architecture/target-template-layout-proposal.md)
+- [Heterogeneous execution and WCET roadmap](./architecture/heterogeneous-execution-roadmap.md)
+- [Standalone CUDA deployment for AgiBot and MicroDuck](./architecture/robot-cuda-deployment-roadmap.md)
 - [Totality Debt Audit, 2026-08-22](./architecture/totality-debt-audit-2026-08-22.md)
 
 # Tooling

@@ -1,0 +1,308 @@
+use super::*;
+use crate::Compiler;
+use rumoca_compile::codegen::targets::parse_target_manifest;
+
+fn cuda_manifest() -> (TargetBundle, &'static str) {
+    let bundle = TargetBundle::builtin("cuda-ode").expect("built-in CUDA target");
+    let TargetBundle::Builtin { target } = &bundle else {
+        unreachable!("cuda-ode is a built-in target");
+    };
+    let text = target.manifest;
+    (bundle, text)
+}
+
+#[test]
+fn solve_evaluates_the_selected_vector_call_once() {
+    use rumoca_ir_solve::{ComputeNode, LinearOp};
+
+    let model = "HeldVector";
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model HeldVector
+  function advance
+    input Real previous[58];
+    output Real next[58];
+  algorithm
+    next := previous;
+    for i in 1:58 loop
+      if previous[i] < 0 then
+        break;
+      end if;
+      next[i] := previous[i]+1;
+    end for;
+  end advance;
+  input Real previous[58] = zeros(58);
+  input Boolean hold = false;
+  output Real next[58] = noEvent(if hold then previous else advance(previous));
+end HeldVector;
+"#,
+            "HeldVector.mo",
+        )
+        .unwrap();
+    let lowered = rumoca_phase_solve::lower_solve_model(&compiled.dae, &Default::default(), |_| {})
+        .unwrap()
+        .into_model();
+    let selected = lowered
+        .problem
+        .continuous
+        .implicit_rhs
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            ComputeNode::ScalarPrograms(block) => Some(block.programs()),
+            _ => None,
+        })
+        .flatten()
+        .flatten()
+        .filter_map(|op| match op {
+            LinearOp::FunctionConditional { program, .. } => Some(program),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [program] = selected.as_slice() else {
+        panic!("expected one conditional, found {}", selected.len());
+    };
+    assert_eq!(program.result_count, 58);
+    let calls = program
+        .fallback
+        .iter()
+        .filter(|op| matches!(op, LinearOp::PureCall { .. }))
+        .count();
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn cuda_map_schedule_keeps_the_ordinary_lane_entry() {
+    let model = "PointwiseStage";
+    let result = Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model PointwiseStage
+  function rowSums
+    input Real source[:,2];
+    output Real result[size(source, 1)];
+  algorithm
+    result := {sum(source[i,:]) for i in 1:size(source, 1)};
+  end rowSums;
+  input Real x[8,2] = zeros(8,2);
+  output Real y[8] = rowSums(x);
+end PointwiseStage;
+"#,
+            "PointwiseStage.mo",
+        )
+        .unwrap();
+    let (bundle, text) = cuda_manifest();
+    let source = TargetSource::Compiled(&result);
+    let identity = TargetModelIdentity::new(model);
+    for (minimum, threads) in [(0, None), (8, Some(4)), (9, None)] {
+        let configured = format!(
+            "{text}\n[cuda_maps]\nmin_points = {minimum}\npoints_per_thread = 2\nblock_threads = 64"
+        );
+        let manifest = parse_target_manifest(&configured).unwrap();
+        let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
+        let renderer = resolve_manifest_renderer(
+            source,
+            &manifest,
+            &identity,
+            EmissionPolicy::reviewable(),
+            validated,
+        )
+        .unwrap();
+        let files = render_manifest_files(&result, &renderer, &bundle, &manifest, model).unwrap();
+        let code = &files
+            .iter()
+            .find(|file| file.path.ends_with("_ode.cu"))
+            .unwrap()
+            .content;
+        assert!(code.contains("PointwiseStage_refresh_batch"));
+        assert!(!code.contains("PointwiseStage_refresh_stage_"));
+        assert_eq!(code.contains("PointwiseStage_map_"), threads.is_some());
+        if let Some(threads) = threads {
+            assert!(code.contains("__launch_bounds__(64)"));
+            assert!(code.contains(&format!("world = worker / {threads}u")));
+        }
+    }
+}
+
+#[test]
+fn cuda_can_launch_the_exact_refresh_run_as_a_stage() {
+    let model = "RefreshStage";
+    let result = Compiler::new()
+        .model(model)
+        .compile_str(
+            "model RefreshStage input Real u = 0; Real twice = 2*u; output Real y = twice + 1; end RefreshStage;",
+            "RefreshStage.mo",
+        )
+        .unwrap();
+    let (bundle, text) = cuda_manifest();
+    let manifest = parse_target_manifest(text).unwrap();
+    let source = TargetSource::Compiled(&result);
+    let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
+    let renderer = resolve_manifest_renderer(
+        source,
+        &manifest,
+        &TargetModelIdentity::new(model),
+        EmissionPolicy::reviewable(),
+        validated,
+    )
+    .unwrap();
+    let code = renderer
+        .render(
+            source,
+            "{% set export_refresh_stages = true %}{% include 'cuda-model-ode.cu.jinja' %}",
+            model,
+        )
+        .unwrap();
+    assert!(code.contains("void RefreshStage_refresh_stage_0("));
+    assert!(code.contains("void RefreshStage_refresh_batch("));
+    assert_eq!(
+        code.matches("    RefreshStage_refresh_run_0(time, batch_y, batch_p);")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn cuda_cooperative_map_preserves_the_ordered_fault_path() {
+    let model = "PackedProjection";
+    let result = Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model PackedProjection
+  function pick
+    input Real data[8];
+    input Integer column;
+    output Real result;
+  algorithm
+    result := data[column];
+  end pick;
+  function gather
+    input Real data[8];
+    input Integer columns[64];
+    output Real result[64];
+  algorithm
+    result := {pick(data, columns[k]) for k in 1:64};
+  end gather;
+  input Real x[8] = zeros(8);
+  input Integer columns[64] = fill(1,64);
+  output Real y[64] = gather(x, columns);
+end PackedProjection;
+"#,
+            "PackedProjection.mo",
+        )
+        .unwrap();
+    let (bundle, text) = cuda_manifest();
+    let source = TargetSource::Compiled(&result);
+    let binary32 = format!(
+        "call_precision = \"f32\"\n{}\n{}",
+        text.replace("dtypes = [\"f64\"]", "dtypes = [\"f64\", \"f32\"]"),
+        r#"
+[specialization]
+schema_version = 2
+name = "cuda-map-test"
+layout = "dense-host-v1"
+integer_deployment = "wide"
+device_arithmetic = "nvptx-f32"
+max_unrolled_passes = 32
+max_unrolled_operations = 4096
+max_call_partition_operations = 256
+local_budget_bytes = 4096
+admits_nested_map_frames = false
+"#
+    );
+    for (target, bytes, local, result_type) in [
+        (text, 0, "", None),
+        (text, 256, "", None),
+        (text, 4096, "", Some("double")),
+        (text, 4096, "\nwarp_local_bytes = 0", None),
+        (&binary32, 4096, "", Some("float")),
+    ] {
+        let manifest = parse_target_manifest(&format!(
+            "{target}\n[cuda_maps]\nmin_points = 32\nwarp_scratch_bytes = {bytes}{local}"
+        ))
+        .unwrap();
+        let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
+        let renderer = resolve_manifest_renderer(
+            source,
+            &manifest,
+            &TargetModelIdentity::new(model),
+            EmissionPolicy::reviewable(),
+            validated,
+        )
+        .unwrap();
+        let files = render_manifest_files(&result, &renderer, &bundle, &manifest, model).unwrap();
+        let code = &files[0].content;
+        let admitted = result_type.is_some();
+        if let Some(result_type) = result_type {
+            assert!(code.contains(&format!("auto* result = reinterpret_cast<{result_type}*>")));
+        }
+        assert_eq!(
+            code.contains("PackedProjection_refresh_warp_batch"),
+            admitted
+        );
+        assert_eq!(code.contains("_map_try_warp("), admitted);
+        assert_eq!(code.contains("point < 64u; point += 32"), admitted);
+        assert!(code.contains("if (status) return status;"));
+        assert!(!code.contains("#endifRMC_UNUSED"));
+        assert!(!code.contains("PackedProjection_map_"));
+    }
+}
+
+#[test]
+fn cuda_dispatch_links_the_producer_and_consumer_from_modelica() {
+    let model = "RowPipeline";
+    let fixture = include_str!("../../../../../examples/benchmarks/cuda_map_stages/RowPipeline.mo");
+    let result = Compiler::new()
+        .model(model)
+        .compile_str(fixture, "RowPipeline.mo")
+        .unwrap();
+    let (bundle, text) = cuda_manifest();
+    let manifest =
+        parse_target_manifest(&format!("{text}\n[cuda_maps]\nblock_threads = 64\n")).unwrap();
+    let source = TargetSource::Compiled(&result);
+    let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
+    let renderer = resolve_manifest_renderer(
+        source,
+        &manifest,
+        &TargetModelIdentity::new(model),
+        EmissionPolicy::reviewable(),
+        validated,
+    )
+    .unwrap();
+    let dispatch = renderer
+        .render(
+            source,
+            "{% include 'cuda-map-dispatch.json.jinja' %}",
+            model,
+        )
+        .unwrap();
+    let dispatch: serde_json::Value = serde_json::from_str(&dispatch).unwrap();
+    let maps = dispatch["maps"].as_array().unwrap();
+    let compositions = dispatch["compositions"].as_array().unwrap();
+    let [composition] = compositions.as_slice() else {
+        panic!("expected one checked composition in {dispatch}");
+    };
+    let stages = composition["stages"].as_array().unwrap();
+    let [producer, consumer] = stages.as_slice() else {
+        panic!("expected two ordered stages in {dispatch}");
+    };
+    let find = |invocation: &serde_json::Value| {
+        maps.iter()
+            .find(|stage| stage["family"] == invocation["family"])
+            .unwrap()
+    };
+    assert_eq!(producer["inputs"], serde_json::json!([{"argument": 0}]));
+    assert_eq!(
+        consumer["inputs"],
+        serde_json::json!([{"stage": 0}, {"argument": 0}])
+    );
+    assert_eq!(composition["results"], serde_json::json!([1]));
+    assert_eq!(find(producer)["stage"]["inputs"][0][1]["scalar_count"], 128);
+    assert_eq!(find(consumer)["stage"]["inputs"][0][1]["scalar_count"], 64);
+    assert_eq!(find(producer)["block_threads"], 64);
+    assert_eq!(find(consumer)["block_threads"], 64);
+}

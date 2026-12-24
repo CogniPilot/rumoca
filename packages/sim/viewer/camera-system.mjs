@@ -2,7 +2,7 @@
 // frame. Controls compose with that pose without moving the simulated sensor.
 export function modelCameraComponents(view){
   const orbit={...view.orbit};
-  const mount={tracked:view.mode==='firstPerson',range:orbit.distance??1,
+  const mount={tracked:view.mode==='firstPerson',lockPosition:view.lockPosition,range:orbit.distance??1,
     minDistance:orbit.minDistance,maxDistance:orbit.maxDistance,minTilt:.04,maxTilt:1.4};
   return {mount,orbit};
 }
@@ -65,6 +65,7 @@ export function cameraSystem(T,camera,describe){
     }
   }
   function pan(dx,dy,height){
+    if(active.mount.lockPosition)return;
     const scale=2*active.mount.range*Math.tan(camera.fov*Math.PI/360)/Math.max(1,height);
     delta.set(-dx,dy,0).multiplyScalar(scale).applyQuaternion(camera.quaternion);
     if(free)free.position.add(delta);
@@ -83,11 +84,12 @@ export function cameraSystem(T,camera,describe){
       active.zoom=T.MathUtils.clamp(active.zoom*scale,.2,2.5);
     }else orbit.distance=T.MathUtils.clamp(orbit.distance*scale,mount.minDistance,mount.maxDistance);
   }
-  function projection(defaultFov){
+  function projection(defaultFov,near=camera.near){
     const fov=active.mount.tracked&&active.zoom!==1?
       T.MathUtils.clamp(360/Math.PI*Math.atan(active.zoom*Math.tan(defaultFov*Math.PI/360)),10,110):defaultFov;
-    if(camera.fov===fov)return;
+    if(camera.fov===fov&&camera.near===near)return;
     camera.fov=fov;
+    camera.near=near;
     camera.updateProjectionMatrix();
   }
   function place(view){
@@ -111,6 +113,10 @@ export function cameraSystem(T,camera,describe){
   }
   function apply(range,dt,fast,ground,clearance=.20,guard){
     const {mount,pan,look}=active;
+    if(mount.lockPosition){
+      aim(camera.up,look.yaw,look.pitch);
+      return;
+    }
     if(mount.tracked){
       inverse.copy(camera.quaternion).invert();
       camera.position.add(delta.copy(pan).applyQuaternion(camera.quaternion));

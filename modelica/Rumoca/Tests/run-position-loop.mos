@@ -1,7 +1,7 @@
 // Rumoca.Tests.PositionLoopStabilityTests is simulated AS A TOP-LEVEL MODEL, not
-// through Rumoca.Tests.All. Its variables are all constant-foldable, and when the
-// model is instantiated as a component of Rumoca.Tests.All OpenModelica evaluates
-// the whole thing away at translation: the generated code for Rumoca.Tests.All
+// through RumPakStd.Tests.All. Its variables are all constant-foldable, and when the
+// model is instantiated as a component of RumPakStd.Tests.All OpenModelica evaluates
+// the whole thing away at translation: the generated code for RumPakStd.Tests.All
 // contains none of these assertion messages, and rewriting every Routh
 // condition to the impossible `> 1.0e9` still leaves Tests/run.mos green.
 // Simulated on its own the same mutations all fail, so this is the entry

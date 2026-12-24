@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation
 // Portions Copyright 2025 The Newton Developers
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package QuaternionKinematics "Body and joint frames in Warp CUDA arithmetic order"
@@ -29,9 +30,9 @@ package QuaternionKinematics "Body and joint frames in Warp CUDA arithmetic orde
     Integer start;
     Integer kind;
     Boolean freeBody;
-    Real p[3];
-    Real rotation[4];
-    Real jointRotation[4];
+    Real pose[7];
+    Real attachment[6];
+    Real coordinates[4];
   algorithm
     assert(nBody >= 1, "The world body is required");
     position := zeros(nBody, 3);
@@ -53,9 +54,8 @@ package QuaternionKinematics "Body and joint frames in Warp CUDA arithmetic orde
         axis[joint, :] := localAxis[joint, :];
       else
         ancestor := parent[body];
-        p := rotateVector(orientation[ancestor, :], localPosition[body, :],
-          roundFirstXSquare = false, roundScaledVector = true) + position[ancestor, :];
-        rotation := multiplyQuaternion(orientation[ancestor, :], localOrientation[body, :]);
+        pose := mountPose(position[ancestor, :], orientation[ancestor, :],
+          localPosition[body, :], localOrientation[body, :]);
         for offset in 0:nJoint - 1 loop
           if offset >= jointCount[body] then
             break;
@@ -63,29 +63,16 @@ package QuaternionKinematics "Body and joint frames in Warp CUDA arithmetic orde
           joint := firstJoint[body] + offset;
           start := positionStart[joint];
           kind := jointKind[joint];
-          anchor[joint, :] := rotateVector(rotation, localAnchor[joint, :],
-            roundFirstXSquare = true, roundScaledVector = false) + p;
-          axis[joint, :] := rotateVector(rotation, localAxis[joint, :],
-            roundFirstXSquare = true, roundScaledVector = false);
-          if kind == 2 then
-            for component in 1:3 loop
-              p[component] := fusedMultiplyAdd(axis[joint, component], q[start] - qReference[start], p[component]);
-            end for;
-          else
-            assert(kind == 1 or kind == 3, "Only a sole joint of a body may be free");
-            if kind == 1 then
-              jointRotation := normalizeQuaternion({q[start], q[start + 1], q[start + 2], q[start + 3]});
-            else
-              jointRotation := axisAngle(localAxis[joint, :], 0.5*(q[start] - qReference[start]));
-            end if;
-            rotation := multiplyQuaternion(rotation, jointRotation);
-            p := anchor[joint, :] - rotateVector(rotation, localAnchor[joint, :],
-              roundFirstXSquare = kind == 3, roundScaledVector = true,
-              roundFirstXProjection = kind == 3);
-          end if;
+          attachment := jointFrame(pose, localAnchor[joint, :], localAxis[joint, :]);
+          anchor[joint, :] := attachment[1:3];
+          axis[joint, :] := attachment[4:6];
+          coordinates := if kind == 1 then {q[start], q[start + 1], q[start + 2], q[start + 3]}
+            else {q[start], 0, 0, 0};
+          pose := displaceJoint(pose, attachment, localAnchor[joint, :], localAxis[joint, :],
+            coordinates, if kind == 1 then 0 else qReference[start], kind);
         end for;
-        position[body, :] := p;
-        orientation[body, :] := normalizeQuaternion(rotation, roundScalarSquare = true);
+        position[body, :] := pose[1:3];
+        orientation[body, :] := normalizeQuaternion(pose[4:7], roundScalarSquare = true);
       end if;
     end for;
     annotation(Documentation(info = "<html>
@@ -103,6 +90,53 @@ After a hinge displacement, the anchor correction rounds the x terms of
 both inner products first.</p>
 </html>"));
   end worldFrames;
+
+  function mountPose "Body position and scalar-first quaternion before joint motion"
+    input Real parentPosition[3], parentOrientation[4];
+    input Real localPosition[3], localOrientation[4];
+    output Real pose[7];
+  algorithm
+    pose[1:3] := rotateVector(parentOrientation, localPosition,
+      roundFirstXSquare = false, roundScaledVector = true) + parentPosition;
+    pose[4:7] := multiplyQuaternion(parentOrientation, localOrientation);
+  end mountPose;
+
+  function jointFrame "World anchor and axis before joint motion"
+    input Real pose[7], localAnchor[3], localAxis[3];
+    output Real attachment[6];
+  algorithm
+    attachment[1:3] := rotateVector(pose[4:7], localAnchor,
+      roundFirstXSquare = true, roundScaledVector = false) + pose[1:3];
+    attachment[4:6] := rotateVector(pose[4:7], localAxis,
+      roundFirstXSquare = true, roundScaledVector = false);
+  end jointFrame;
+
+  function displaceJoint "Apply one ball, slide, or hinge joint to the unnormalized body pose"
+    input Real pose[7], attachment[6], localAnchor[3], localAxis[3];
+    input Real coordinates[4], referencePosition;
+    input Integer kind;
+    output Real displaced[7];
+  protected
+    Real position[3], rotation[4], jointRotation[4];
+  algorithm
+    if kind == 2 then
+      rotation := pose[4:7];
+      for component in 1:3 loop
+        position[component] := fusedMultiplyAdd(attachment[3 + component],
+          coordinates[1] - referencePosition, pose[component]);
+      end for;
+    else
+      assert(kind == 1 or kind == 3, "Only a sole joint of a body may be free");
+      jointRotation := if kind == 1 then normalizeQuaternion(coordinates)
+        else axisAngle(localAxis, 0.5*(coordinates[1] - referencePosition));
+      rotation := multiplyQuaternion(pose[4:7], jointRotation);
+      position := attachment[1:3] - rotateVector(rotation, localAnchor,
+        roundFirstXSquare = kind == 3, roundScaledVector = true,
+        roundFirstXProjection = kind == 3);
+    end if;
+    displaced[1:3] := position;
+    displaced[4:7] := rotation;
+  end displaceJoint;
 
   function inertialFrames "Transform body-local centers and principal axes to world frames"
     input Real position[:, 3];
@@ -124,17 +158,27 @@ both inner products first.</p>
     input Real local[3];
     output Real world[3];
   algorithm
-    world := position + rotateVector(orientation, local,
-      roundFirstXSquare = false, roundScaledVector = false);
+    world := position + transformDirection(orientation, local);
   end transformPoint;
+
+  function transformDirection "Rotate a body-fixed direction into the world frame"
+    input Real orientation[4];
+    input Real local[3];
+    output Real world[3];
+  algorithm
+    world := rotateVector(orientation, local,
+      roundFirstXSquare = false, roundScaledVector = false);
+  end transformDirection;
 
   function axisAngle "Form a scalar-first quaternion from a unit axis and half angle"
     input Real axis[3];
     input Real halfAngle;
     output Real rotation[4];
+  protected
+    Real s;
   algorithm
-    rotation[1] := cos(halfAngle);
-    rotation[2:4] := axis * sin(halfAngle);
+    s := sin(halfAngle);
+    rotation := {cos(halfAngle), axis[1]*s, axis[2]*s, axis[3]*s};
   end axisAngle;
 
   function rotationMatrix "Convert a scalar-first quaternion in Warp CUDA operation order"
@@ -182,7 +226,7 @@ both inner products first.</p>
     squares := fusedMultiplyAdd(q[3], q[3], squares);
     squares := fusedMultiplyAdd(q[4], q[4], squares);
     length := sqrt(squares);
-    unit := if length > 0 then q*(1/length) else {0, 0, 0, 1};
+    unit := if length > 0.0 then q*(1.0/length) else {0.0, 0.0, 0.0, 1.0};
   end normalizeQuaternion;
 
   function multiplyQuaternion "Multiply scalar-first quaternions with explicit fusion"
@@ -190,15 +234,32 @@ both inner products first.</p>
     input Real b[4];
     output Real product[4];
   algorithm
-    product[1] := fusedMultiplyAdd(-a[4], b[4], fusedMultiplyAdd(-a[3], b[3],
-      fusedMultiplyAdd(a[1], b[1], (-a[2])*b[2])));
-    product[2] := fusedMultiplyAdd(-a[4], b[3], fusedMultiplyAdd(a[3], b[4],
-      fusedMultiplyAdd(a[1], b[2], a[2]*b[1])));
-    product[3] := fusedMultiplyAdd(a[4], b[2], fusedMultiplyAdd(a[3], b[1],
-      fusedMultiplyAdd(a[1], b[3], (-a[2])*b[4])));
-    product[4] := fusedMultiplyAdd(a[4], b[1], fusedMultiplyAdd(-a[3], b[2],
-      fusedMultiplyAdd(a[1], b[4], a[2]*b[3])));
+    product := multiplyQuaternionWithSigns(a, b, true);
   end multiplyQuaternion;
+
+  function multiplyQuaternionWithSigns
+    input Real a[4], b[4];
+    input Boolean negateRightFactor;
+    output Real product[4];
+  protected
+    Real left[4], right[4];
+    Real w, x, y, z;
+    Real firstTerm, thirdTerm;
+  algorithm
+    left := if negateRightFactor then a else -a;
+    right := if negateRightFactor then -b else b;
+    firstTerm := if negateRightFactor then (-a[2])*b[2] else -(a[2]*b[2]);
+    thirdTerm := if negateRightFactor then (-a[2])*b[4] else -(a[2]*b[4]);
+    w := fusedMultiplyAdd(left[4], right[4], fusedMultiplyAdd(left[3], right[3],
+      fusedMultiplyAdd(a[1], b[1], firstTerm)));
+    x := fusedMultiplyAdd(left[4], right[3], fusedMultiplyAdd(a[3], b[4],
+      fusedMultiplyAdd(a[1], b[2], a[2]*b[1])));
+    y := fusedMultiplyAdd(a[4], b[2], fusedMultiplyAdd(a[3], b[1],
+      fusedMultiplyAdd(a[1], b[3], thirdTerm)));
+    z := fusedMultiplyAdd(a[4], b[1], fusedMultiplyAdd(left[3], right[2],
+      fusedMultiplyAdd(a[1], b[4], a[2]*b[3])));
+    product := {w, x, y, z};
+  end multiplyQuaternionWithSigns;
 
 protected
   function rotateVector "Rotate a vector with the contraction order of the caller's Warp kernel"

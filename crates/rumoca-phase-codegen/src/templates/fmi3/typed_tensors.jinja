@@ -61,7 +61,7 @@ delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ valu
 {%- else -%}{{ binary(e.operator, row_expression(e.lhs, ty), row_expression(e.rhs, ty), ty) }}{% endif -%}
 {%- endmacro %}
 
-{%- macro tensor(op, program, edit=none, consumed=false, checked_span=false, row_update=none, row_steps=[]) -%}
+{%- macro tensor(op, program, edit=none, consumed=false, checked_span=false, row_update=none, row_steps=[], device=false) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% set packed = (program.integer_frame|default({}))[op.destination|string]|default(none) -%}
@@ -123,7 +123,11 @@ memcpy(&{{ dst }}[{{ row }}{{ cursor.value }}], &r{{ operand }}[{{ src }}], {{ w
 {{ dst }}[{{ loop.index0 }}]=({{ ctype(ty, packed) }})r{{ element }}[0];
 {% else -%}
 {% set width = program.register_types[element].scalar_count -%}
+{% if device and device != "host_unit" and width == 1 -%}
+{{ dst }}[{{ loop.index0 }}]=r{{ element }}[0];
+{% else -%}
 memcpy(&{{ dst }}[{{ loop.index0 * width }}], r{{ element }}, {{ width if width > 0 else 1 }} * sizeof(r{{ element }}[0]));
+{% endif -%}
 {% endif -%}
 {% endfor -%}
 {% elif op.operation == "scale" -%}
@@ -190,7 +194,7 @@ index=index*{{ shape[loop.index0] }}+(size_t)(r{{ index }}[0]-1);
 RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta->index=index; memcpy(&delta->value, r{{ op.value }}, sizeof(r{{ op.value }}[0]));
 {% else -%}
-{% if not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
+{% if not consumed %}{{ copy(dst, "r" ~ op.aggregate, program.register_types[op.destination].scalar_count, device) }}{% endif -%}
 {{ dst }}[index]=r{{ op.value }}[0];
 {% endif -%}
 {% else -%}
@@ -200,7 +204,7 @@ delta->index=index; memcpy(&delta->value, r{{ op.value }}, sizeof(r{{ op.value }
 {% elif op.operation in ["project_slice", "update_slice"] -%}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
 {% set slice = program.register_types[op.value] if op.operation == "update_slice" else ty -%}
-{% if op.operation == "update_slice" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
+{% if op.operation == "update_slice" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate, program.register_types[op.destination].scalar_count, device) }}{% endif -%}
 {% if slice.scalar_count > 0 -%}
 for (size_t k=0; k<{{ slice.scalar_count }}; ++k) { size_t rest=k; size_t offset=0; (void)rest;
 {% for i in range(slice.dimensions|length)|reverse -%}
@@ -219,8 +223,8 @@ offset+=({{ op.origin[i] }}+rest%{{ slice.dimensions[i] }})*{{ stride }}; rest/=
 {% elif op.operation in ["project_view", "update_view"] -%}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
 {% set count = program.register_types[op.value].scalar_count if op.operation == "update_view" else ty.scalar_count -%}
-{% for item in row_steps if item.step.kind == "store" and not item.edit and not item.consumed %}{{ copy("r" ~ item.step.destination, "r" ~ item.step.aggregate) }}{% endfor -%}
-{% if op.operation == "update_view" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
+{% for item in row_steps if item.step.kind == "store" and not item.edit and not item.consumed %}{{ copy("r" ~ item.step.destination, "r" ~ item.step.aggregate, program.register_types[item.step.destination].scalar_count, device) }}{% endfor -%}
+{% if op.operation == "update_view" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate, program.register_types[op.destination].scalar_count, device) }}{% endif -%}
 {% if row_update %}{% for check in row_update.checks %}{{ bounds(check.index, check.extent) }}{% endfor %}{% endif -%}
 {% for axis in op.axes %}{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0]) }}{% elif axis.window is defined %}{{ bounds(axis.window.start, shape[loop.index0] - axis.window.extent + 1) }}{% endif %}{% endfor -%}
 {% set fused = row_expression(row_update.value, ty) if row_update else none -%}

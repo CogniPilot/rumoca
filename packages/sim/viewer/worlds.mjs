@@ -6,49 +6,61 @@
 // room.
 //
 // A world whose own model holds its vessel names that vessel instead of
-// systems: its page offers no choice of system, and it has no multiplayer
+// entities: its page offers no choice of system, and it has no multiplayer
 // rooms.
 export const worlds = Object.freeze({
   ocean: {
-    model: 'Rumoca.Worlds.Ocean.World',
-    page: './',
+    model: 'RumPakStd.Worlds.Ocean.World',
+    page: './ocean.html',
     protocol: './fleet-protocol.mjs',
     picker: './ocean-picker.mjs',
-    systems: {
-      hobie: 'Sailboat.Hobie16',
-      sloop: 'Sailboat.PilothouseSloop',
-      diver: 'Diver.ScubaDiver',
-      motorboat: 'Powerboat.SeaRaySundancer320',
-      whaler: 'Powerboat.BostonWhaler190',
-      drone: 'Multirotor.Rdd2',
-      sub: 'Submarine.Piccard',
-      whale: 'MarineAnimal.Humpback',
-      shark: 'MarineAnimal.GreatWhite',
-      manta: 'MarineAnimal.MantaRay',
-      gull: 'Bird.HerringGull',
-      microduck: 'Humanoid.Microduck',
+    entities: {
+      hobie: 'Hobie16',
+      sloop: 'PilothouseSloop',
+      diver: 'ScubaDiver',
+      motorboat: 'SeaRaySundancer320',
+      whaler: 'BostonWhaler190',
+      drone: 'Rdd2',
+      sub: 'Piccard',
+      whale: 'Humpback',
+      shark: 'GreatWhite',
+      manta: 'MantaRay',
+      gull: 'HerringGull',
+      microduck: 'Microduck',
     },
   },
   city: {
-    model: 'Rumoca.Worlds.City.World',
+    model: 'RumPakStd.Worlds.City.World',
     page: './city.html',
     protocol: './worlds/city/protocol.mjs',
-    systems: {
-      defender: 'GroundVehicle.Defender110',
-      agibot: 'Humanoid.AgibotA3Ultra',
+    previewOnly: ['agibot'],
+    entities: {
+      defender: 'Defender110',
+      agibot: 'AgibotA3Ultra',
     },
   },
+  indianapolis: {
+    model: 'RumPakStd.Worlds.Indianapolis.World',
+    page: './indianapolis.html',
+    entities: {defender: 'Defender110'},
+    solo: true,
+  },
+  empty: {
+    model: 'RumPakStd.Worlds.Empty.World',
+    page: './empty.html',
+    emptyPage: './',
+    entities: {defender: 'Defender110'},
+    solo: true,
+  },
   'coastal-drive': {
-    model: 'CoastalDrive.World',
+    model: 'RumPakStd.Worlds.CoastalDrive.World',
     page: './coastal-drive/index.html',
     manifest: './coastal-drive/pack.json',
-    name: 'Coastal Drive',
-    systems: {'defender-110': 'GroundVehicle.Defender110'},
-    labels: {'defender-110': 'Defender 110'},
+    entities: {'defender-110': 'Defender110'},
     solo: true,
   },
   basin: {
-    model: 'Rumoca.Worlds.IihrWaveBasin.World',
+    model: 'RumPakStd.Worlds.IihrWaveBasin.World',
     page: './onrt.html',
     vessel: 'ONR Tumblehome',
   },
@@ -56,6 +68,7 @@ export const worlds = Object.freeze({
 
 // The one system the setup page lists for a world that holds its vessel.
 export const heldVessel = 'vessel';
+export const noEntity = 'none';
 
 const root = new URL('./', import.meta.url);
 const pagePath = address => new URL(address, root).pathname.replace(/\/index\.html$/, '/');
@@ -64,7 +77,8 @@ const pagePath = address => new URL(address, root).pathname.replace(/\/index\.ht
 export function pageWorld(address = globalThis.location?.href, table = worlds) {
   if (!address) return undefined;
   const path = pagePath(address);
-  return Object.keys(table).find(id => pagePath(table[id].page) === path);
+  return Object.keys(table).find(id => [table[id].page, table[id].emptyPage]
+    .some(page => page && pagePath(page) === path));
 }
 
 function known(world, table) {
@@ -88,10 +102,35 @@ export function stagedCoastalWorld() {
   const id='coastal-drive', entry=worlds[id];
   return coastalCatalog ??= read('./packs.json')
     .then(staged=>staged.includes(id)?read(entry.manifest):null)
-    .then(pack=>pack?.schema===1&&pack.worlds?.some(world=>world.id===id)
-      && pack.entities?.some(entity=>Object.hasOwn(entry.systems,entity.id)&&entity.drives?.some(drive=>drive.world===id))
-      ? {id,...entry} : null)
+    .then(pack=>{
+      const model=pack?.schema===1&&pack.worlds?.find(world=>world.id===id);
+      const entities=pack?.entities?.filter(entity=>Object.hasOwn(entry.entities,entity.id)
+        && entity.drives?.some(drive=>drive.world===id))??[];
+      if(!model||!entities.length)return null;
+      const labels=Object.fromEntries(entities.map(entity=>[entity.id,entity.name??entity.id]));
+      return {id,...entry,name:model.name??model.id,labels};
+    })
     .catch(()=>null);
+}
+
+export function modelAssetUrl(id, file) {
+  return new URL(file, new URL('../library/models/' + id + '/', root));
+}
+
+export async function modelMetadata(id) {
+  const response = await fetch(modelAssetUrl(id, 'model.json'));
+  if (!response.ok) throw new Error('Missing model metadata for ' + id);
+  return response.json();
+}
+
+export async function modelDisplayName(id) {
+  return (await modelMetadata(id)).name;
+}
+
+let emptyDrive;
+export function hasEmptyDrive() {
+  return emptyDrive ??= fetch(new URL('./runtime/empty/manifest.json', root), {method:'HEAD', signal:AbortSignal.timeout(3000)})
+    .then(response=>response.ok).catch(()=>false);
 }
 
 function withRooms(world, table) {
@@ -127,16 +166,20 @@ export async function worldPicker(world, table = worlds) {
 // vessel starts on its page as it is.
 export function launchAddress(world, system, spawnPoint, room, here = globalThis.location?.href, table = worlds) {
   const entry = table[known(world, table)];
-  if (!(entry.vessel ? system === heldVessel : Object.hasOwn(entry.systems, system))) throw new Error('This system is unavailable in this world.');
+  const isEmpty = system === noEntity && entry.emptyPage;
+  if (!isEmpty && !(entry.vessel ? system === heldVessel : Object.hasOwn(entry.entities, system))) throw new Error('This entity is unavailable in this world.');
   if (room) withRooms(world, table);
-  if (pageWorld(here, table) === world) return null;
-  const address = new URL(entry.page, new URL('./', here));
-  if (entry.vessel) return address.href;
+  const address = new URL(isEmpty ? entry.emptyPage : entry.page, new URL('./', here));
+  if (pagePath(here) === pagePath(address)) return null;
+  if (isEmpty || entry.vessel) {
+    for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
+    return address.href;
+  }
   if (entry.manifest) {
     address.searchParams.set('world', world);
     address.searchParams.set('entity', system);
-    for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
   } else address.searchParams.set('system', system);
+  for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
   if (spawnPoint) address.searchParams.set('spawn', spawnPoint);
   if (room) {
     address.searchParams.set('room', room.room);

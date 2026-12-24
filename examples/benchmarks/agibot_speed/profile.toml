@@ -1,0 +1,11 @@
+[specialization]
+schema_version = 2
+name = "agibot-speed"
+layout = "dense-host-v1"
+admits_nested_map_frames = false
+max_call_partition_operations = 256
+local_budget_bytes = 4096
+integer_deployment = "wide"
+max_unrolled_operations = 4096
+max_unrolled_passes = 32
+tile_bytes = 24576

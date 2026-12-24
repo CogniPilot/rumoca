@@ -1,11 +1,15 @@
 //! Scalar worker admission for a pointwise Map and its linked calls.
 
 mod ordered_reduction;
+mod stages;
 #[cfg(test)]
 mod tests;
 
 pub use ordered_reduction::{
     SolveOrderedLaneReduction, SolveOrderedLaneStage, prove_ordered_lane_stages,
+};
+pub use stages::{
+    SolveMapComposition, SolveMapInput, SolveMapInvocation, SolveMapStage, prepare_map_stages,
 };
 
 use rumoca_core::StructuredIndexDomain;
@@ -13,8 +17,8 @@ use rumoca_core::native_body::NativeBody;
 use rumoca_ir_solve::{
     FaultClass, SolveDeviceArithmetic, SolveHostForks, SolveIntegerIntervals, SolveOperation,
     SolvePureCallOutputKind, SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat,
-    SolveRegisterId, SolveSlotAccess, SolveStorageClass, SolveTargetProfile, SolveValueKind,
-    TypedProgram,
+    SolveRegisterId, SolveSlotAccess, SolveStorageClass, SolveTargetProfile, SolveTensorViewAxis,
+    SolveValueKind, TypedProgram,
 };
 
 /// How independently executed map points may complete.
@@ -305,7 +309,7 @@ impl<'table> WorkerChecker<'table> {
                 .fold((FaultClass::CannotFault, 0_u64), |joined, region| {
                     join_regions(arms, joined, region)
                 });
-            let own = self.operation(program, op, local, base);
+            let own = self.operation(entered, op, local, base);
             let cost = self.cost(program, op, inner);
             match op {
                 SolveOperation::Map { domain, .. } => {
@@ -368,13 +372,14 @@ impl<'table> WorkerChecker<'table> {
 
     fn operation(
         &self,
-        program: &TypedProgram,
+        entered: SolveIntegerIntervals<'_>,
         op: &SolveOperation,
         local: FaultClass,
         base: FaultClass,
     ) -> FaultClass {
         use FaultClass::{CannotFault, HasEffect};
         use SolveOperation as O;
+        let program = entered.program();
         match op {
             O::Map { .. } | O::Conditional { .. } => local,
             O::Fold { state_captures, .. } if state_captures.is_empty() => local,
@@ -415,6 +420,9 @@ impl<'table> WorkerChecker<'table> {
                 ..
             } if self.arithmetic == SolveDeviceArithmetic::NvptxF32 => CannotFault,
             O::RuntimeTensor { .. } => HasEffect,
+            O::ProjectView {
+                aggregate, axes, ..
+            } if proven_view(entered, *aggregate, axes) => CannotFault,
             _ => base,
         }
     }
@@ -469,6 +477,30 @@ impl<'table> WorkerChecker<'table> {
             parent: None,
         });
     }
+}
+
+/// Map binders can prove the dynamic coordinates of a row or window. Static
+/// spans were already checked at typed construction.
+fn proven_view(
+    entered: SolveIntegerIntervals<'_>,
+    aggregate: SolveRegisterId,
+    axes: &[SolveTensorViewAxis],
+) -> bool {
+    let extents = entered.program().register_types()[aggregate.index()].dimensions();
+    axes.len() == extents.len()
+        && axes.iter().zip(extents).all(|(axis, &length)| {
+            let length = i64::from(length);
+            let (register, upper) = match *axis {
+                SolveTensorViewAxis::Index(index) => (index, length),
+                SolveTensorViewAxis::Window { start, extent } => {
+                    (start, length - i64::from(extent) + 1)
+                }
+                SolveTensorViewAxis::Span { .. } => return true,
+            };
+            entered
+                .register(register)
+                .is_some_and(|range| range.within(1, upper))
+        })
 }
 
 /// The fault class and work of an operation's regions so far, joined with one

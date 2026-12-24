@@ -1,3 +1,4 @@
+import {mountCrtFilter} from './crt-filter.mjs';
 import {beachViews, islandViews} from './harbor-cameras.mjs';
 import {oceanLighting} from './ocean-lighting.mjs';
 import {worldRenderPose} from './render-system.mjs';
@@ -192,7 +193,6 @@ import {firmwareMode,usualAddress} from './firmware-mode.mjs';
 if(firmwareMode(location.href).isolated)try{sessionStorage.removeItem('ocean-fw-installing');}catch{}
 
 const resetStorage='ocean-world-reset';
-const crtStorage='ocean-crt-filter';
 const settingsFields='wind seaState sky storm quality simulationSpeed showForces diverLoadGroup compassWind compassDetails crtFilter keyLayout roomName physicsView physicsRig physicsTextLabels physicsAllLabels physicsHulls physicsWater physicsAir physicsCurrent physicsStreamlines waveLayer collisionShapes inertiaShapes cameraCones showDroneCovariance vang outhaul autoTrim showBallastMarker ballX ballY autoDeck autoJib jibTackAssist mainCar jibCar jibSheet searchLamp keelLamp lampYaw lampTilt subMode flightMode sonarMap showDvlRays cruiserSonarRange echoCamera wiperSwitch jibHalyard mastPort effectsVolume spawnKind sailAero'.split(' ');
 const toggleSettings=['showCompass','cruiserChartFit','cutMotors','helm','subLamp'];
 const settingPanels=()=>document.querySelectorAll('.control-pane,#racePanel,#fleetRoster,#cruiserSonarPanel,#cruiserCameras,#subSensors,#subOptical,#fishFinder');
@@ -235,14 +235,7 @@ async function run(saved=readReset(),carried){
     physicsAllLabels.disabled=!physicsTextLabels.checked;
     try{localStorage.setItem('ocean-physics-text-labels',physicsTextLabels.checked?'on':'off');}catch{}
   });
-  if(typeof saved?.fields.crtFilter!=='boolean'){
-    try{crtFilter.checked=localStorage.getItem(crtStorage)==='on';}catch{}
-  }
-  crtOverlay.hidden=!crtFilter.checked;
-  on(crtFilter,'change',()=>{
-    crtOverlay.hidden=!crtFilter.checked;
-    try{localStorage.setItem(crtStorage,crtFilter.checked?'on':'off');}catch{}
-  });
+  mountCrtFilter(crtFilter, crtOverlay, {preference: saved?.fields.crtFilter, signal});
   const keyLayout=$('keyLayout');
   let defaultKeyboardLayout=saved?.fields.keyLayout??preferredKeyboardLayout(),droneKeyboardLayout='wasd';
   keyLayout.value=defaultKeyboardLayout;
@@ -438,7 +431,7 @@ async function run(saved=readReset(),carried){
         warmSolver:!agibotWalking,onProgress:reportModelProgress,background:backgroundFlight,
         signal:mode==='motorboat'?cruiserRuntime.lifetime.signal:signal
       })):loadInstance(vessel,inputs)),
-    hasBoat?loadVehicleShell(cat?'hobie-hulls':'sloop-hull'):null,
+    hasBoat?loadVehicleShell(cat?'hobie':'sloop-hull'):null,
     hasSub?Promise.all([import('./submarine.mjs?hud=2'),loadVehicleShell('survey-pressure-housing')]):null,
     loadInstance('CompassTelemetry',{}),
     agibotWalking?import('./agibot-preview.mjs').then(({loadAgibotModel})=>loadAgibotModel(T,signal,{

@@ -303,7 +303,7 @@ public
   protected
     Boolean accepted;
   algorithm
-    (solution,accepted) := solve(packed,rhs,start,column);
+    (solution,accepted) := Rumoca.MultiBodyLie.TreeInertia.solve(packed,rhs,start,column);
     assert(accepted,"Tree inertia factorization failed");
   end solveChecked;
 end TreeInertia;

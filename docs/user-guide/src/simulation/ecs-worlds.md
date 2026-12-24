@@ -11,8 +11,27 @@ cameras, and send commands back to the simulation.
 | --- | --- |
 | Entity | A model that extends `Rumoca.Simulation.Core.Entity` publishes a stable scenario ID and a `rendered` connector. Examples include a vehicle, a robot, or an object attached to a moving body. |
 | Component | A named pair of Modelica connectors describes what data crosses a connection. `RenderedPort` publishes poses, `CommandedSlot` accepts commands, and the robotics package provides sensing and collision connectors. |
-| System | A Modelica model consumes connected components and supplies equations or outputs. For example, an altimetry system samples the terrain at each connected sensor. `Core.Systems.Render` collects render data into arrays. |
+| System | A Modelica model consumes connected components and supplies equations or outputs. For example, an altimetry system samples the terrain at each connected sensor. `Rumoca.Simulation.Systems.Render` collects render data into arrays. |
 | World | An enclosing model provides shared data and the field functions relevant to its environment. A scenario declares an `inner` world, and models can refer to it through `outer` when they need fields at a position and time. |
+
+Find the reusable ECS systems together in `Rumoca.Simulation.Systems`.
+
+| System | Connected components and output |
+| --- | --- |
+| `Render` | Collects `Core.RenderedSlot` poses, mesh IDs, and link poses for a viewer. |
+| `Altimetry` | Uses `Robotics.SensedSlot` poses and the world's terrain field to report height above ground. |
+| `Collision` | Computes pairwise sphere contacts for connected `Robotics.CollidableSlot` bodies. |
+
+The authored worlds and spawnable entities are in `modelica/packs/RumPakStd/Worlds/` and
+`modelica/packs/RumPakStd/Entities/`. Empty World is a flat test scene with still air.
+The assembled library exposes these models as `RumPakStd.Worlds` and `RumPakStd.Entities`.
+[Content layout and assembly](https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/README.md)
+
+An authored world can also define a system for its own scene. Ocean's harbor
+extends the library collision system with its own surface contacts. A world
+or scenario connects those systems explicitly and declares the packages it
+needs before compiling. Changing the connected systems changes the compiled
+composition, so publish a runtime for each supported composition.
 
 `Core.World` holds the data that field functions read. The
 `Simulation.Robotics.EarthWorld` layer adds Earth-oriented interfaces such as
@@ -70,7 +89,7 @@ stable Modelica ID. A Bevy system can then use the transforms for meshes,
 cameras, or other presentation tasks.
 
 The sample's generic FMI adapter reads the root pose table. Reuse it for another
-compatible FMU by exposing a `Core.Systems.Render` instance, supplying distinct
+compatible FMU by exposing a `Rumoca.Simulation.Systems.Render` instance, supplying distinct
 entity IDs, and mapping Bevy controls to the model's documented inputs and
 units. The AgiBot City example takes a separate integration path for the
 articulated rig. It reads link poses from the native walking runner and loads

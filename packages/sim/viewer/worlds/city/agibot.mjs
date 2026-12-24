@@ -1,6 +1,6 @@
 import * as T from '../../vendor/three.module.mjs';
 import {openAgibotPreview} from '../../agibot-preview.mjs';
-import {createAudioSystem} from '../../audio-system.mjs';
+import {mountAudioEffects} from '../../model-audio.mjs';
 import {acceptsSceneKey, actionForKey, addCameraOptions, cycleCameraOption} from '../../presentation-system.mjs';
 import {cameraSystem, modelCameraComponents} from '../../camera-system.mjs';
 import {trainingCameraDrag} from '../../training-camera.mjs';
@@ -19,38 +19,6 @@ function citySupport(city) {
     slope[0] = slope[1] = 0;
     return hits[0]?.point.y ?? 0;
   };
-}
-
-function cityAudio(robot, signal, musicRadio) {
-  const audio = createAudioSystem();
-  audio.attach(robot.audio, signal);
-  let context, bus, muted = musicRadio.muted;
-  musicRadio.connectEffects(value => {
-    muted = value;
-    if (bus) bus.gain.value = muted ? 0 : .7;
-    if (!muted && navigator.userActivation?.hasBeenActive) void activate();
-  }, signal);
-  async function activate() {
-    if (muted || signal.aborted) return;
-    if (!context) {
-      context = new AudioContext();
-      bus = context.createGain();
-      bus.gain.value = .7;
-      bus.connect(context.destination);
-      audio.setOutput(context, bus);
-    }
-    await context.resume().catch(error => {
-      if (!signal.aborted) console.warn('City audio unavailable', error);
-    });
-  }
-  for (const name of ['pointerdown', 'keydown', 'click']) {
-    addEventListener(name, event => { if (event.isTrusted) void activate(); }, {signal});
-  }
-  signal.addEventListener('abort', () => {
-    audio.dispose();
-    if (context?.state !== 'closed') void context?.close().catch(() => {});
-  }, {once: true});
-  return (camera, running) => audio.update(camera, {active: running && !muted && !document.hidden});
 }
 
 export async function walkCity({scene, city, renderer, camera, canvas, menu, status, paused, musicRadio, mountActions}) {
@@ -85,7 +53,8 @@ export async function walkCity({scene, city, renderer, camera, canvas, menu, sta
     if (action === 'cycleCamera') cycleCameraOption(menu, robot.views.keys());
     else robot.command(action);
   }, {signal});
-  const updateAudio = cityAudio(robot, signal, musicRadio);
+  const audio = mountAudioEffects(signal, musicRadio);
+  audio.attach(robot.audio);
   let width = 0, height = 0;
   function draw() {
     if (signal.aborted) return;
@@ -107,7 +76,7 @@ export async function walkCity({scene, city, renderer, camera, canvas, menu, sta
       views.apply(entity.mount.range, 0, false);
       camera.updateMatrixWorld();
     }
-    updateAudio(camera, running);
+    audio.update(camera, running);
     renderer.render(scene, camera);
     requestAnimationFrame(draw);
   }

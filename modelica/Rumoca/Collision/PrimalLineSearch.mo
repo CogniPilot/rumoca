@@ -13,6 +13,7 @@ package PrimalLineSearch "Bracketed Newton search for unilateral and dry frictio
     input Real frictionLimit[size(residual, 1)];
     input Real slopeTolerance;
     input Integer evaluations = 56;
+    input Integer activeRows = size(residual, 1);
     output Real alpha;
     output Real improvement;
   protected
@@ -37,7 +38,12 @@ package PrimalLineSearch "Bracketed Newton search for unilateral and dry frictio
     improvement := 0;
     movingRows := zeros(size(residual, 1), 8);
     movingCount := 0;
+    assert(activeRows >= 0 and activeRows <= size(residual, 1),
+      "Active constraints exceed the line-search row capacity");
     for row in 1:size(residual, 1) loop
+      if row > activeRows then
+        break;
+      end if;
       // A stationary residual contributes zero to the shifted cost and both
       // derivatives. Keep the order of the rows that affect the search.
       if direction[row] <> 0 then

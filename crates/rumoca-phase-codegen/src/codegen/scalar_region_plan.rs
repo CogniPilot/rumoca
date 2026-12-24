@@ -262,7 +262,7 @@ impl Object for PlanRegionOpValue {
                 self.region
                     .passed
                     .iter()
-                    .any(|input| input.defined_by == self.index)
+                    .any(|input| input.definitions.contains(&self.index))
                     || self
                         .region
                         .passed_constants

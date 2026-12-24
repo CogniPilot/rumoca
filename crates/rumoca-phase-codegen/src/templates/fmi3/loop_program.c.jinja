@@ -1,4 +1,4 @@
-{%- from "fmi-c-kernel.jinja" import device_qualifier -%}
+{%- from "fmi-c-kernel.jinja" import device_qualifier, read_only_table_storage -%}
 {%- from "cuda-device-support.cu.jinja" import packed_arithmetic as cuda_packed_arithmetic -%}
 {%- macro index(expr) -%}
 {% set value = expr.value -%}
@@ -163,7 +163,7 @@ const {{ real_type() }}* {{ buffer.name }} = (const {{ real_type() }}*)in[{{ buf
     (void)private_result;
     if (!({% for buffer in plan.buffers if buffer.output is not none %}out[{{ buffer.output }}] || {% endfor %}{% if plan.status_output is not none %}out[{{ plan.status_output }}]{% else %}false{% endif %})) return;
     {% for table in plan.tables -%}
-    static const size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
+    {{ read_only_table_storage(device|default(false)) }} size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
     {% endfor -%}
     {% for buffer in plan.buffers -%}
     {% set bytes = buffer.length ~ "*sizeof(" ~ real_type() ~ ")" -%}

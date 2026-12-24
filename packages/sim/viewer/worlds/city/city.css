@@ -3,3 +3,5 @@ body[data-world="city"] dialog.hud-panel form { display: grid; gap: 0.6rem; }
 #cityKeys { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 0.25rem 0; }
 #cityKeys dt { font-weight: 600; }
 #cityKeys dd { margin: 0; }
+
+.district-map { position: static; display: block; width: 100%; height: auto; border-radius: .25rem; }

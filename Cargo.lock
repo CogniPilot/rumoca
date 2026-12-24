@@ -4619,6 +4619,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumoca-exec-cuda"
+version = "0.11.1"
+dependencies = [
+ "libloading",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "rumoca-exec-mlir"
 version = "0.11.1"
 dependencies = [
@@ -4626,9 +4635,11 @@ dependencies = [
  "libloading",
  "rumoca-core",
  "rumoca-eval-solve",
+ "rumoca-exec-cuda",
  "rumoca-ir-solve",
  "rumoca-phase-codegen",
  "rumoca-phase-solve",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.18",
 ]
@@ -7811,6 +7822,7 @@ dependencies = [
  "clap_complete",
  "lsp-types",
  "num_cpus",
+ "quick-xml",
  "rumoca-msl-quality",
  "rustc-demangle",
  "serde",

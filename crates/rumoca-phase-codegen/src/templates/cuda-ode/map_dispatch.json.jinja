@@ -1,0 +1,5 @@
+{
+  "model": {{ model_name | sanitize | tojson }},
+  "maps": {{ typed_pure_calls.cuda_maps | default([]) | tojson }},
+  "compositions": {{ typed_pure_calls.cuda_map_compositions | default([]) | tojson }}
+}

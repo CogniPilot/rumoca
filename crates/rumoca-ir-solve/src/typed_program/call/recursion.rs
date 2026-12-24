@@ -570,6 +570,30 @@ impl crate::SolvePureCallTable {
         })
     }
 
+    /// Largest linked callee frame of an entered program, excluding storage
+    /// belonging to the program and its regions.
+    pub fn host_workspace_bytes_for_calls(
+        &self,
+        program: &TypedProgram,
+        specialized: &SpecializedFrames<'_>,
+    ) -> Option<u64> {
+        if !std::ptr::eq(self, specialized.table) {
+            return None;
+        }
+        let units = FrameUnits::HostBytes {
+            specialized: &specialized.frames,
+            forms: specialized.forms,
+        };
+        let mut memo = vec![None; self.owners().len()];
+        let mut largest = Some(0);
+        visit_calls(program, &mut |owner| {
+            largest = largest
+                .zip(self.reservation(owner, units, &mut memo))
+                .map(|(seen, current)| seen.max(current));
+        });
+        largest
+    }
+
     fn reservation(
         &self,
         owner: SolvePureCallOwnerId,

@@ -1,0 +1,300 @@
+//! Bind the checked CUDA stages to the typed entries the renderer prints.
+
+use std::{collections::BTreeSet, sync::Arc};
+
+use rumoca_ir_solve as solve;
+use rumoca_phase_solve::map_workers::{
+    SolveMapCompletion, SolveMapInput, SolveMapStage, prepare_map_stages,
+};
+use serde::Serialize;
+use serde_json::Value as Json;
+
+use crate::CudaMapLaunch;
+
+use super::{CodegenError, PureCallFamilies};
+
+#[derive(Serialize)]
+struct Entry<'table> {
+    family: u32,
+    workspace_bytes: usize,
+    threads: u32,
+    block_threads: u32,
+    occupancy_waves: u32,
+    stage: SolveMapStage<'table>,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct MapComposition {
+    family: u32,
+    stages: Vec<Invocation>,
+    results: Vec<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct Invocation {
+    family: u32,
+    inputs: Vec<SolveMapInput>,
+}
+
+impl PureCallFamilies {
+    pub(super) fn prepare_cuda_maps(
+        &mut self,
+        table: &solve::SolvePureCallTable,
+        profile: &solve::SolveTargetProfile,
+        frames: &solve::SpecializedFrames<'_>,
+        launch: &CudaMapLaunch,
+    ) -> Result<(), CodegenError> {
+        launch.validate()?;
+        if launch.min_points == 0 {
+            return Ok(());
+        }
+        let (stages, compositions) = prepare_map_stages(table);
+        if stages.is_empty() {
+            return Ok(());
+        }
+        let mut exported = BTreeSet::new();
+        for stage in stages {
+            if stage.points() < launch.min_points {
+                continue;
+            }
+            let family = self.symbols[stage.owner().index() as usize];
+            let Some(owner) = Arc::make_mut(&mut self.owners).iter_mut().find(|owner| {
+                owner["id"].as_u64() == Some(family.into()) && owner.get("symbol").is_none()
+            }) else {
+                continue;
+            };
+            // A packed full-body replacement never prints the Map region.
+            if owner.get("packed_leaf").is_some()
+                || owner.get("device_gather").is_some()
+                || owner["body"]["operations"][stage.operation()]["omitted"] == true
+            {
+                continue;
+            }
+            if let Some(plan) = warp_map(table, frames, &stage, profile, launch) {
+                owner["warp_map_cells"] = Json::from(plan.cells);
+                owner["body"]["operations"][stage.operation()]["operation"]["warp_map"] =
+                    serde_json::to_value(plan)
+                        .map_err(|error| CodegenError::template(error.to_string()))?;
+            }
+            // External graph edges currently publish total stages directly.
+            // The in-call join below can also replay an ordered fault.
+            if stage.completion() != SolveMapCompletion::Infallible || !exported.insert(family) {
+                continue;
+            }
+            let operation = &owner["body"]["operations"][stage.operation()];
+            let local_body = fits_local_frame(
+                stage.point(),
+                u64::from(profile.select().local_budget_bytes()),
+            )
+            .then(|| operation["operation"]["body"].get("body"))
+            .flatten();
+            let workspace_bytes = map_workspace(table, frames, stage.point(), local_body.is_some())
+                .ok_or_else(|| CodegenError::template("CUDA Map workspace has no finite bound"))?;
+            if let Some(body) = local_body {
+                self.cuda_map_bodies
+                    .insert(family.to_string(), body.clone());
+            }
+            let entry = Entry {
+                family,
+                workspace_bytes,
+                threads: stage.points().div_ceil(launch.points_per_thread),
+                block_threads: launch.block_threads,
+                occupancy_waves: launch.occupancy_waves,
+                stage,
+            };
+            self.cuda_maps.push(
+                serde_json::to_value(entry)
+                    .map_err(|error| CodegenError::template(error.to_string()))?,
+            );
+        }
+        for composition in compositions {
+            let family = self.symbols[composition.owner().index() as usize];
+            let stages = composition
+                .stages()
+                .iter()
+                .map(|stage| Invocation {
+                    family: self.symbols[stage.owner().index() as usize],
+                    inputs: stage.inputs().to_vec(),
+                })
+                .collect::<Vec<_>>();
+            if stages.iter().all(|stage| exported.contains(&stage.family)) {
+                self.cuda_map_compositions.push(MapComposition {
+                    family,
+                    stages,
+                    results: composition.results().to_vec(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+struct WarpMap {
+    stage_first: i64,
+    points: u32,
+    worker_workspace_bytes: u64,
+    capture_offsets: Vec<u32>,
+    capture_lengths: Vec<u32>,
+    result_offset: u32,
+    result_cells: u32,
+    cells: u32,
+}
+
+fn warp_map(
+    table: &solve::SolvePureCallTable,
+    frames: &solve::SpecializedFrames<'_>,
+    stage: &SolveMapStage<'_>,
+    profile: &solve::SolveTargetProfile,
+    launch: &CudaMapLaunch,
+) -> Option<WarpMap> {
+    let scratch_bytes = launch.warp_scratch_bytes;
+    let local_budget = launch
+        .warp_local_bytes
+        .unwrap_or_else(|| profile.select().local_budget_bytes());
+    let worker_workspace_bytes = table.host_workspace_bytes_for_calls(stage.point(), frames)?;
+    let local_bytes = local_point_cells(stage.point())?
+        .checked_mul(solve::TypedProgram::HOST_CELL_BYTES as u64)?
+        .checked_add(worker_workspace_bytes)?;
+    // Stage admission already proved the point body under portable arithmetic.
+    // Both execution paths print that body's checked Real type and operation order.
+    if profile.select().integer_deployment() != solve::SolveIntegerDeployment::Wide
+        || scratch_bytes == 0
+        || local_bytes > u64::from(local_budget)
+    {
+        return None;
+    }
+    let mut cells = u32::try_from(stage.inputs().len()).ok()?;
+    let mut capture_offsets = Vec::with_capacity(stage.inputs().len());
+    let mut capture_lengths = Vec::with_capacity(stage.inputs().len());
+    for (_, ty) in stage.inputs() {
+        capture_offsets.push(cells);
+        capture_lengths.push(ty.scalar_count());
+        cells = cells.checked_add(warp_scratch_cells(ty.element_type(), ty.scalar_count()))?;
+    }
+    let result_offset = cells;
+    let result_cells = stage
+        .points()
+        .checked_mul(stage.point_result().scalar_count())?;
+    cells = cells.checked_add(warp_scratch_cells(
+        stage.point_result().element_type(),
+        result_cells,
+    ))?;
+    if cells > scratch_bytes / solve::TypedProgram::HOST_CELL_BYTES as u32 {
+        return None;
+    }
+    Some(WarpMap {
+        stage_first: stage.first(),
+        points: stage.points(),
+        worker_workspace_bytes,
+        capture_offsets,
+        capture_lengths,
+        result_offset,
+        result_cells,
+        cells,
+    })
+}
+
+/// The pointer table and each array start on eight-byte boundaries. Arrays
+/// themselves use the scalar widths printed by the NVPTX64 typed worker.
+fn warp_scratch_cells(scalar: solve::SolveScalarType, count: u32) -> u32 {
+    use solve::{SolveRealFormat, SolveScalarType};
+
+    let per_cell = match scalar {
+        SolveScalarType::Boolean => 8,
+        SolveScalarType::Real {
+            format: SolveRealFormat::Binary32,
+        } => 2,
+        SolveScalarType::Real {
+            format: SolveRealFormat::Binary64,
+        }
+        | SolveScalarType::Integer(_) => 1,
+    };
+    count.div_ceil(per_cell)
+}
+
+fn local_point_cells(program: &solve::TypedProgram) -> Option<u64> {
+    if program.runtime_tensor_count() != 0 || !program.assigned_state_types().is_empty() {
+        return None;
+    }
+    let entered = program.integer_intervals();
+    let mut nested = 0;
+    for index in 0..program.operations().len() {
+        for region in entered.regions(index)? {
+            nested = nested.max(local_point_cells(region.program())?);
+        }
+    }
+    Some(local_frame_cells(program).saturating_add(nested))
+}
+
+fn fits_local_frame(point: &solve::TypedProgram, budget: u64) -> bool {
+    let intervals = point.integer_intervals();
+    if point.runtime_tensor_count() != 0
+        || !point.assigned_state_types().is_empty()
+        || point.operations().iter().enumerate().any(|(index, _)| {
+            intervals
+                .regions(index)
+                .is_none_or(|mut regions| regions.next().is_some())
+        })
+    {
+        return false;
+    }
+    local_frame_cells(point).saturating_mul(solve::TypedProgram::HOST_CELL_BYTES as u64) <= budget
+}
+
+fn local_frame_cells(program: &solve::TypedProgram) -> u64 {
+    use solve::{SolveRegisterPlacement, SolveSlotPlacement};
+
+    let plan = program.storage_plan();
+    let slots = plan.slots().iter().filter_map(|slot| match slot {
+        SolveSlotPlacement::Frame { extent, .. } => Some(*extent),
+        SolveSlotPlacement::Argument { .. } => None,
+    });
+    let registers = plan
+        .registers()
+        .iter()
+        .filter_map(|register| match register {
+            SolveRegisterPlacement::Frame { extent } => Some(*extent),
+            SolveRegisterPlacement::View { .. } => None,
+        });
+    slots
+        .chain(registers)
+        .map(|cells| u64::from(cells.max(1)))
+        .fold(0u64, u64::saturating_add)
+}
+
+fn map_workspace(
+    table: &solve::SolvePureCallTable,
+    frames: &solve::SpecializedFrames<'_>,
+    program: &solve::TypedProgram,
+    local: bool,
+) -> Option<usize> {
+    let own = if local {
+        0
+    } else {
+        program.host_workspace_bytes()?
+    };
+    let callees = table.host_workspace_bytes_for_calls(program, frames)?;
+    let total = usize::try_from(own.checked_add(callees)?).ok()?;
+    Some(total.max(solve::TypedProgram::HOST_CELL_BYTES))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solve::{SolveRealFormat, SolveScalarType};
+
+    #[test]
+    fn warp_scratch_keeps_native_arrays_aligned() {
+        let binary32 = SolveScalarType::Real {
+            format: SolveRealFormat::Binary32,
+        };
+        let binary64 = SolveScalarType::Real {
+            format: SolveRealFormat::Binary64,
+        };
+        assert_eq!(warp_scratch_cells(SolveScalarType::Boolean, 9), 2);
+        assert_eq!(warp_scratch_cells(SolveScalarType::Boolean, 1734), 217);
+        assert_eq!(warp_scratch_cells(binary32, 3), 2);
+        assert_eq!(warp_scratch_cells(binary64, 3), 3);
+    }
+}

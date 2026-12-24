@@ -1,6 +1,8 @@
 ArithmeticChecks
 MicroDuckLayout
 MicroDuckDrive
+MuJoCoMicroDuckFree
+MuJoCoMicroDuckCollision
 NativeSmoothDynamics
 NativeEulerReplay
 NativeDensePrimal

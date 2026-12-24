@@ -42,7 +42,7 @@ pub(super) fn validate_target_bundle_requirements(
     validate_requirements(source, manifest, builtin_name)
 }
 
-#[cfg(any(feature = "scheduled-sim", test))]
+#[cfg(feature = "scheduled-sim")]
 pub(super) fn validate_target_requirements(
     result: &CompilationResult,
     manifest: &TargetManifest,
@@ -174,16 +174,15 @@ fn validate_lowered_solve_export(
             builtin_name == Some("casadi-ode"),
         )?
     };
-    let target = manifest
-        .specialization
-        .as_ref()
-        .filter(|_| manifest.cuda_packed_calls);
+    let target = manifest.specialization.as_ref();
     let renderer = if manifest.reads(TargetStage::Dae) {
         crate::compiler::solve_model::build_solve_model_template_renderer(
             std::sync::Arc::new(model.clone()),
             Some(lowered.prepared_dae()),
             initializes_lanes,
             target,
+            manifest.cuda_packed_calls,
+            manifest.cuda_maps.as_ref(),
         )?
     } else {
         crate::compiler::solve_model::build_solve_model_template_renderer(
@@ -191,6 +190,8 @@ fn validate_lowered_solve_export(
             None,
             initializes_lanes,
             target,
+            manifest.cuda_packed_calls,
+            manifest.cuda_maps.as_ref(),
         )?
     }
     .with_source_map(result.dae.source_map());

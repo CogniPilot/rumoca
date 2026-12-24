@@ -30,6 +30,15 @@ impl ScalarLiteralInputs {
         self.outputs
     }
 
+    /// Inputs supplied by the complete result of an exact nullary call.
+    /// The caller still needs a proof that the producer returns a literal.
+    pub fn nullary_result_inputs(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.values.iter().filter_map(|(index, input)| match input {
+            IntegerInput::NullaryResult(owner) => Some((*index, *owner)),
+            IntegerInput::Literal(_) => None,
+        })
+    }
+
     pub fn in_program(row: &[LinearOp]) -> BTreeMap<usize, Self> {
         let candidates = row.iter().enumerate().filter_map(|(position, op)| {
             let LinearOp::PureCall {

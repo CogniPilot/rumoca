@@ -1,4 +1,0 @@
-{
-  "id": "rumoca-entities",
-  "packages": [{"source":"Systems","target":"Rumoca/Systems"}]
-}

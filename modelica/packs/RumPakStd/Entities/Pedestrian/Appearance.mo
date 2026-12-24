@@ -1,0 +1,21 @@
+within RumPakStd.Entities.Pedestrian;
+record Appearance "Wardrobe for a walker or rider. Zero selects a variation from seed."
+  Real identity[Momentum.nIdentity]=zeros(Momentum.nIdentity) "MHR identity coefficients";
+  Real expression[Momentum.nExpression]=zeros(Momentum.nExpression) "MHR facial expression coefficients";
+  Real smile(min=0,max=1)=0 "Lip corner pull";
+  Real ease(unit="m",min=0,max=.05)=.012 "Extra ease on outer garments";
+  Integer seed=1;
+  Integer body(min=0,max=2)=0 annotation(choices(choice=1 "Masculine", choice=2 "Feminine"));
+  Integer outfit(min=0,max=2)=0 annotation(choices(choice=1 "T-shirt and jeans", choice=2 "Hoodie and jeans"));
+  Integer color(min=0,max=5)=0 annotation(choices(choice=1 "Teal", choice=2 "Ochre", choice=3 "Burgundy", choice=4 "Slate", choice=5 "Olive"));
+  Integer hair(min=0,max=7)=0 annotation(choices(choice=1 "Default style", choice=2 "Shaved", choice=3 "Bob", choice=4 "Tied back", choice=5 "Close crop", choice=6 "Afro", choice=7 "Long"));
+  Integer build(min=0,max=3)=0 annotation(choices(choice=1 "Slim", choice=2 "Average", choice=3 "Muscular"));
+  Integer jaw(min=0,max=3)=0 annotation(choices(choice=1 "Tapered", choice=2 "Neutral", choice=3 "Square"));
+  Integer nose(min=0,max=3)=0 annotation(choices(choice=1 "Narrow", choice=2 "Neutral", choice=3 "Broad"));
+  Integer brows(min=0,max=3)=0 annotation(choices(choice=1 "Regular", choice=2 "Arched", choice=3 "None"));
+  Integer beard(min=0,max=2)=0 annotation(choices(choice=1 "Clean shaven", choice=2 "Stubble"));
+  Integer hairColor(min=0,max=6)=0 annotation(choices(choice=1 "Black", choice=2 "Dark brown", choice=3 "Chestnut", choice=4 "Auburn", choice=5 "Blond", choice=6 "Silver"));
+  Integer skin(min=0,max=3)=0 annotation(choices(choice=1 "Light", choice=2 "Medium", choice=3 "Dark"));
+  Integer eyeColor(min=0,max=4)=0 annotation(choices(choice=1 "Brown", choice=2 "Hazel", choice=3 "Blue", choice=4 "Green"));
+  Integer heightCm(min=0,max=230)=0 "Height in centimetres, or zero for the nominal actor height";
+end Appearance;

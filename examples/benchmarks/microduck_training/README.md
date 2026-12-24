@@ -43,14 +43,17 @@ count. `--environments` and `--iterations` record explicit overrides in
 the run manifest. `--seconds` starts at the first training update and saves
 a final checkpoint after the update that reaches the budget. Environment
 setup is measured separately. The runner defaults to two CPU cores and one CUDA GPU.
+Pass `--device cpu` to run the pinned Mjlab task on MuJoCo Warp's CPU device.
 Each task directory contains its config, TensorBoard events, checkpoints,
 and training log. `results.json` tracks progress and records failures as the
 suite runs. `--no-sync` reuses an installed pinned environment.
 Create `pause-after-task` inside the output directory to pause between tasks.
 Remove it and rerun with `--resume` to keep completed tasks and continue.
 
-The metrics report environment setup, training wall time, rollout time,
-and PPO update time. Wall time includes checkpoint writes. A smoke result or
+The metrics record the simulation device, package versions, environment setup,
+training wall time, rollout time, and PPO update time. Aggregate training
+throughput counts completed policy transitions across all environments per
+wall second. Wall time includes checkpoint writes. A smoke result or
 a fixed-update result measures throughput. The 10× target requires paired
 runs evaluated at a common policy score, with the same task, seed, and
 environment count.
@@ -82,6 +85,113 @@ seed, worlds, and iteration count, a new output directory, and
 Run the two cases sequentially on an idle GPU and verify that the environment
 and agent hashes in `metrics.json` match. The candidate is recorded as
 `rumoca-implicit-mjlab` so these results identify the solver substitution.
+
+## Check the generated Euler and ordering kernels during walking
+
+Use the pinned Mjlab environment with MuJoCo Warp 4.1.0 and a checkpoint
+from the flat walking task. Generate the Euler and ordering preambles with
+the commands in the [MicroDuck GPU gate](../microduck_gate/README.md).
+The evaluator uses the task's usual actions, domain randomization, and
+resets, with Euler integration and all Warp determinism flags selected.
+
+```sh
+B=examples/benchmarks/agibot_speed
+PYTHONPATH="$B${PYTHONPATH:+:$PYTHONPATH}" python \
+  examples/benchmarks/microduck_training/verify_walking_step.py \
+  "$CHECKPOINT" "$BUILD/walking-parity" --worlds 1024 --steps 192 \
+  --contact-order "$BUILD/order/generated/contact_order.cuh" \
+  --constraint-primary "$BUILD/order/primary/generated/constraint_order.cuh" \
+  --euler "$BUILD/microduck-euler/generated/microduck_euler.cuh" --record-cubins
+
+python "$B/compare_cuda_assembly.py" "$BUILD/walking-parity/result.json" \
+  "$BUILD/walking-parity/warp-cache" --graphs "$BUILD/walking-parity" \
+  --scene contact --entry-and-calls --entry-prefix _compute_damping_deriv_ \
+  --entry-prefix _constraint_primary_ --entry-prefix _contact_ \
+  --entry-prefix _euler_damp_qfrc_ --entry-prefix _merge__ --entry-prefix _rank__ \
+  --entry-prefix _next_position_ --entry-prefix _next_time_
+python "$B/compare_cuda_assembly.py" "$BUILD/walking-parity/result.json" \
+  "$BUILD/walking-parity/warp-cache" --graphs "$BUILD/walking-parity" \
+  --scene contact --entry-code --entry-prefix _next_velocity_
+```
+
+Two separately initialized stock runs can realize different mass and
+inertia tensors even with the same seed. The step check runs both CUDA
+graphs against the same realized model, restores the device state to the
+start of each physics substep, and compares the outputs bitwise. It
+advances the walking task from the substituted graph's output. If a
+field differs, it repeats the stock graph from that snapshot and
+reports any difference in the stock repeat. The task selects the rank
+and merge path at 1,500 constraint rows per world. The small gate
+fixture selects Warp's eight-row path.
+
+The RTX 3090 run with 1,024 worlds matched 1,806,918,645 values across
+768 physics substeps, including 31,285,020 live constraint rows. The
+rollout processed 563 episode resets. The captured step graphs matched
+294 kernel nodes and 627 dependency edges with twelve substituted
+kernel entries. All twelve entries matched machine-code bytes and
+CUDA driver resource attributes. Eleven also passed the device-call
+comparison. For the velocity update,
+`readelf -Wr` showed matching constant relocations for the CUDA
+`vprintf` import and its warning string. The device-call checker
+reports the register-indirect call to this import as unresolved.
+The repeated captures and snapshots are outside the throughput benchmark.
+
+For a PPO comparison on the same workload, start fresh networks and pair
+the two environment and learner calls. Copy the realized startup
+parameters before either runner resets its environment. Both runners
+receive the same RNG state at each call. The comparison checks actions,
+observations, rewards, terminations, timeouts, PPO losses, and the actor
+and critic state at each update.
+
+```sh
+PYTHONPATH="$B${PYTHONPATH:+:$PYTHONPATH}" python \
+  examples/benchmarks/microduck_training/verify_walking_training.py \
+  "$BUILD/walking-ppo-parity" --worlds 1024 --updates 6 \
+  --contact-order "$BUILD/order/generated/contact_order.cuh" \
+  --constraint-primary "$BUILD/order/primary/generated/constraint_order.cuh" \
+  --euler "$BUILD/microduck-euler/generated/microduck_euler.cuh"
+```
+
+The synchronized run matched 147,456 policy transitions and six PPO
+updates per engine. Use independent runs to measure throughput. The
+paired comparison includes RNG synchronization and reads training
+signals from both engines on every policy step.
+
+Pass `--binned-apply-cubin "$BUILD/binned-apply/single/generated/binned_apply_warp.cubin"`
+to both walking checks to use the [AgiBot binned publication build](../agibot_speed/README.md#deterministic-scatter-publication).
+The same cubin replaced four scalar and six component launches in the
+MicroDuck step graph. The graph matched all 294 kernel launch descriptors
+and 627 dependency edges. The 1,024-world walking check still matched all
+1,806,918,645 values, and the six-update PPO check matched all training
+signals and network weights. The two binned publication entry points
+have different machine code from Warp.
+
+Two alternating pairs of independent six-update runs used the same
+realized model tensors, task and PPO configuration, seed, and batch size.
+Median throughput was 7,580.36 transitions/s with the Euler, ordering, and
+binned publication replacements and 7,580.50 with stock Warp. Each run
+completed 147,456 transitions and had nonzero actor and critic gradients.
+
+With the [standalone Rust scatter deployment](../agibot_speed/README.md#standalone-binned-force-scatter),
+the walking and PPO checks also bind generated radix, counter and
+reduce-by-key initialization and arithmetic. The 1,024-world step
+graph replaced 90 radix launches and 10 binned reductions. It matched
+294 kernel descriptors and 627 dependency edges. The 192-step walking
+run checked 1,806,918,645 values bitwise, and the PPO comparison
+matched six updates and 147,456 policy transitions per engine.
+Weight parity was checked in the synchronized run.
+
+Both checks also accept `--binned-reduce-cubin "$BUILD/binned-reduce/deterministic.cubin"`
+with the publication cubin. [Reduction build](../agibot_speed/README.md#deterministic-reduce-by-key-arithmetic)
+Using the same cubin as AgiBot replaced ten reduce-by-key launches,
+five record-index launches, four counter prefix scans, and four each
+of counter state construction, prefix scatter, writeback, and replay
+validation in the 1,024-world walking step graph. The launch
+descriptors, rollout values, and six PPO updates still matched.
+Two alternating pairs of independent runs measured 7,642.94
+transitions/s with the generated stages and 7,535.58 with stock Warp.
+Each run completed 147,456 transitions with the same realized model
+tensors, task, and PPO configuration.
 
 ## Watch a run
 
@@ -189,10 +299,17 @@ the manifest targets.
 
 ## Measure cold export
 
+Assemble the built-in content once from the repository root. The commands
+below use that directory as the Modelica source root.
+
+```sh
+node modelica/packs/assemble-library.mjs target/microduck-library --builtin
+```
+
 ```sh
 python3 examples/benchmarks/microduck_training/cold_export.py \
   path/to/MicroDuck.mo target/microduck-cold-export \
-  --model MicroDuck --compiler path/to/rumoca --source-root modelica
+  --model MicroDuck --compiler path/to/rumoca --source-root target/microduck-library
 ```
 
 The export runs with an empty compiler cache. `export.json` records the
@@ -215,7 +332,7 @@ rollout=target/microduck-walk/Mjlab-Velocity-Flat-MicroDuck/rollout
 "$py" "$bench/prepare_walk_probe.py" "$rollout" target/walk-flight --dynamic
 "$py" "$bench/cold_export.py" target/walk-flight/PollenWalkInertiaProbe.mo \
   target/walk-flight-cuda --model PollenWalkInertiaProbe \
-  --source-root modelica --source-root path/to/ModelicaStandardLibrary-4.1.0
+  --source-root target/microduck-library --source-root path/to/ModelicaStandardLibrary-4.1.0
 nvcc -arch="${CUDA_ARCH:-sm_86}" -cubin target/walk-flight-cuda/generated/PollenWalkInertiaProbe_ode.cu \
   -o target/walk-flight-cuda/probe.cubin
 "$py" "$bench/bench_flight.py" target/walk-flight-cuda "$rollout/scene.mjb" \
@@ -250,7 +367,7 @@ Modelica Standard Library on the source path.
 
 ```sh
 rumoca sim examples/benchmarks/microduck_training/NativeWalker.mo \
-  --model NativeWalker.Train --source-root modelica --source-root /path/to/MSL \
+  --model NativeWalker.Train --source-root target/microduck-library --source-root /path/to/MSL \
   --t-end 0 --output microduck-training.csv
 ```
 
@@ -319,12 +436,12 @@ Run the native checks for generalized advantage estimation, PPO clipping,
 and Adam with the Rumoca executable:
 
 ```sh
-rumoca sim modelica/Rumoca/package.mo --source-root modelica --source-root /path/to/MSL \
-  --model Rumoca.Tests.ReinforcementLearningTests.Smoke \
+rumoca sim target/microduck-library/Rumoca/package.mo --source-root target/microduck-library --source-root /path/to/MSL \
+  --model RumPakStd.Tests.ReinforcementLearningTests.Smoke \
   --t-end 0.01 --dt 0.01 -o target/microduck-ppo-smoke.csv
 
-rumoca sim modelica/Rumoca/package.mo --source-root modelica --source-root /path/to/MSL \
-  --model Rumoca.Tests.ReinforcementLearningTests.LossSlope \
+rumoca sim target/microduck-library/Rumoca/package.mo --source-root target/microduck-library --source-root /path/to/MSL \
+  --model RumPakStd.Tests.ReinforcementLearningTests.LossSlope \
   --solver rk-like --t-end 0.01 --dt 0.01 \
   --inspect objective-gradient --terminal integratedLoss \
   --grad-mode adjoint --wrt logProbability --format json

@@ -1,3 +1,4 @@
+import {createOceanSky,skyLookupGLSL,skyNoiseGLSL} from './ocean-sky.mjs';
 import {pierWater} from './ocean-pier.mjs';
 import {breakingSurfaceGLSL} from './beach-swash.mjs';
 
@@ -242,4 +243,97 @@ const meshMorph=`
    return world-blend*mod(world,2.*stepSize);
  }`;
 
-export const oceanSurface={pierWater,breakingSurfaceGLSL,waterMesh,meshMorph,sunShadow,receiveSun,facetNoise,ripples,clouds,cloudField,foam,waveLight};
+const waterOpticsGLSL=`
+ const float waterIOR=1.333;
+ float dielectricFresnel(float cosine,float eta){
+   float transmitted=1.-(1.-cosine*cosine)/(eta*eta);
+   if(transmitted<=0.)return 1.;
+   float t=sqrt(transmitted);
+   float s=(cosine-eta*t)/(cosine+eta*t);
+   float p=(eta*cosine-t)/(eta*cosine+t);
+   return .5*(s*s+p*p);
+ }
+ // GGX distribution with height-correlated Smith visibility. The
+ // unresolved slopes contribute to the lobe instead of flickering.
+ float sunReflection(vec3 n,vec3 eye,float slopeVariance){
+   float nl=dot(n,sunDir),nv=dot(n,eye);
+   if(sunDir.z<=0.)return 0.;
+   // A grazing pixel spans both visible and masked facets. Use a smooth
+   // projected area and its visible fraction at both ends of the light ray.
+   vec2 cosine=vec2(nl,nv);
+   vec2 width=sqrt(cosine*cosine+.5*slopeVariance);
+   vec2 visible=.5+.5*cosine/width;
+   nl=.5*(nl+width.x);
+   nv=.5*(nv+width.y);
+   vec3 h=normalize(sunDir+eye);
+   float nh=max(0.,dot(n,h)),vh=clamp(dot(eye,h),0.,1.);
+   float f=dielectricFresnel(vh,waterIOR);
+   float q=1.+(slopeVariance-1.)*nh*nh;
+   float d=slopeVariance/(3.14159265*q*q);
+   float v=.5/(nl*sqrt(slopeVariance+(1.-slopeVariance)*nv*nv)
+                   +nv*sqrt(slopeVariance+(1.-slopeVariance)*nl*nl));
+   return f*d*v*nl*visible.x*visible.y;
+ }
+`;
+
+export const oceanSurface={createOceanSky,skyLookupGLSL,skyNoiseGLSL,waterOpticsGLSL,pierWater,breakingSurfaceGLSL,waterMesh,meshMorph,sunShadow,receiveSun,facetNoise,ripples,clouds,cloudField,foam,waveLight};
+
+// Landlocked water uses the same sky radiance, wind facets and dielectric optics
+// on the surveyed surface, with its own wind and no open-ocean displacement.
+export function boundedOcean(T, scene, renderer, sun, profile, signal) {
+  const direction = new T.Vector3(...sun).normalize();
+  const U = {
+    sunDir: {value:direction}, moonDir: {value:direction.clone().negate()},
+    storm: {value:0}, tm: {value:0},
+    cloudTravel: {value:new T.Vector2()}, lightning: {value:new T.Vector2()},
+    referenceWind: {value:profile.wind},
+  };
+  const sky = createOceanSky(T, scene, U, {clouds, cloudField, radius:400, yUp:true});
+  U.oceanDetail.value = 2;
+  const primed = new WeakSet();
+  signal.addEventListener('abort', sky.dispose, {once:true});
+
+  function apply(root) {
+    root.traverse(mesh => {
+      const material = mesh.material;
+      if (!material?.isMeshStandardMaterial || material.name !== 'Water' || primed.has(material)) return;
+      primed.add(material);
+      material.onBeforeCompile = shader => {
+        Object.assign(shader.uniforms, U);
+        shader.vertexShader = 'varying vec3 oceanPosition;\n' + shader.vertexShader.replace(
+          '#include <worldpos_vertex>',
+          '#include <worldpos_vertex>\noceanPosition = (modelMatrix * vec4(transformed, 1.)).xyz;');
+        shader.fragmentShader = `varying vec3 oceanPosition;
+uniform float referenceWind;
+${skyLookupGLSL}
+${ripples}
+${waterOpticsGLSL}
+` + shader.fragmentShader.replace('#include <opaque_fragment>', `
+vec3 waterWorldNormal = inverseTransformDirection(normal, viewMatrix);
+vec2 slopes = windFacets(vec2(oceanPosition.x, -oceanPosition.z), referenceWind);
+vec3 waterNormal = normalize(vec3(waterWorldNormal.x - slopes.x, -waterWorldNormal.z - slopes.y, waterWorldNormal.y));
+vec3 waterToEye = normalize(cameraPosition - oceanPosition);
+vec3 waterEye = vec3(waterToEye.x, -waterToEye.z, waterToEye.y);
+vec3 waterReflected = reflect(-waterEye, waterNormal);
+vec3 skyDirection = normalize(vec3(waterReflected.xy, max(.015, waterReflected.z)));
+float fresnel = dielectricFresnel(clamp(dot(waterEye, waterNormal), .018, 1.), waterIOR);
+vec3 reflected = skyColor(skyDirection);
+float sunGlint = sunReflection(waterNormal, waterEye, .029);
+outgoingLight = mix(outgoingLight, reflected, fresnel) + vec3(.64, .58, .45) * sunGlint;
+#include <opaque_fragment>`);
+      };
+      material.customProgramCacheKey = () => 'bounded-ocean-surface';
+      material.needsUpdate = true;
+    });
+  }
+
+  return {
+    apply,
+    draw(camera, time) {
+      sky.dome.position.copy(camera.position);
+      U.tm.value = time;
+      U.cloudTravel.value.set(2.5 * time, .6 * time);
+      sky.updateSky(renderer,time,'bounded-water');
+    },
+  };
+}

@@ -1,17 +1,31 @@
 import {copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {contentOf, describeSite, libraryMusic, librarySounds, stagedPack} from './site.mjs';
+import {contentOf, describeSite, libraryMusic, librarySounds, stagedPack, starterFiles, starterPage} from './site.mjs';
 
 // Writes /sim as plain files into a folder that is published as a static
 // site. site-size.mjs measures the finished folder against the host's limit.
 const {positionals: [sitePath], values} = parseArgs({
   allowPositionals: true,
   options: {ocean: {type: 'string'}, generated: {type: 'string'}, runtime: {type: 'string'}, microduck: {type: 'string'},
-    pack: {type: 'string', multiple: true, default: []}},
+    pack: {type: 'string', multiple: true, default: []}, 'core-only': {type: 'boolean'}},
 });
+if (sitePath && values['core-only']) {
+  const sim = join(resolve(sitePath), 'sim');
+  const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
+  await mkdir(sim, {recursive: true});
+  for (const file of starterFiles) {
+    const destination = join(sim, file);
+    await mkdir(dirname(destination), {recursive: true});
+    await copyFile(join(viewer, file), destination);
+  }
+  await writeFile(join(sim, 'index.html'), await starterPage({coreOnly: true}));
+  console.log('Built offline Empty World in ' + sim);
+  process.exit(0);
+}
 if (!sitePath || !values.ocean || !values.generated || !values.runtime || !values.microduck) {
-  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --ocean OCEAN_CHECKOUT --generated GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD [--pack WORLD=STAGED_FOLDER]...');
+  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --core-only, or specify --ocean, --generated, --runtime, --microduck and optional --pack WORLD=STAGED_FOLDER');
 }
 const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime, microduck: values.microduck,
   packs: values.pack.map(stagedPack), gzipped: true});

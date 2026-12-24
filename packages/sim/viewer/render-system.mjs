@@ -101,6 +101,11 @@ export function entityPose(layout, values, index) {
   return {id: values[offsets.id + index], ...poseAt(values, index, offsets.pose)};
 }
 
+export function entityMeshId(layout, values, index) {
+  const {meshId} = layout.offsets;
+  return Math.round(meshId < 0 ? layout.entities[index].meshId : values[meshId + index]);
+}
+
 /** A row of root or link poses, stored separately or within a larger read. */
 export function poseAt(values, index, offset = 0) {
   const row = offset + index * ROW;

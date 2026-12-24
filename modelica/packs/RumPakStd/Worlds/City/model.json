@@ -1,0 +1,44 @@
+{
+  "name": "City",
+  "cameras": [
+    {
+      "id": "overview",
+      "label": "City overview",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 3],
+      "orbit": {"angle": 2.35, "tilt": 0.52, "distance": 46, "minDistance": 10, "maxDistance": 180},
+      "fovDegrees": 55
+    },
+    {
+      "id": "intersection",
+      "label": "Intersection",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 1.5],
+      "orbit": {"angle": -2.4, "tilt": 0.35, "distance": 19, "minDistance": 5, "maxDistance": 100},
+      "fovDegrees": 55
+    },
+    {
+      "id": "aerial",
+      "label": "Aerial",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0],
+      "orbit": {"angle": 1.56, "tilt": 1.38, "distance": 87, "minDistance": 15, "maxDistance": 220},
+      "fovDegrees": 55
+    }
+  ],
+  "tags": [
+    "Outdoor"
+  ]
+}

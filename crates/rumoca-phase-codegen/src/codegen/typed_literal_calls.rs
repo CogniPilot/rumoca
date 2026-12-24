@@ -1,4 +1,4 @@
-//! Scalar calls whose literal Real inputs the callee reads as Binary32.
+//! Scalar calls that can pass an immutable image in the callee's type.
 //!
 //! A literal input reaches the wrapper as a `double` table that the wrapper
 //! rounds to `float` on every call. When the callee's input is Binary32 the
@@ -6,11 +6,122 @@
 //! passes it to the wrapper's typed entry, which reads it in place. The same
 //! owner set gates both the call site and the emission of the typed entry.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use rumoca_ir_solve::{self as solve, SolveVisitor};
+use rumoca_phase_solve::literal_call_inputs::{ScalarLiteralInputs, constant_integer_result};
 use serde_json::Value as Json;
+
+#[derive(Debug, Default)]
+pub(super) struct LaneIntegerLiterals {
+    tables: BTreeMap<u32, Arc<[i64]>>,
+    calls: BTreeMap<ScalarLiteralInputs, Vec<(usize, u32)>>,
+}
+
+impl LaneIntegerLiterals {
+    pub(super) fn prepare(
+        table: &solve::SolvePureCallTable,
+        problem: &solve::SolveProblem,
+        artifacts: &solve::SolveArtifacts,
+    ) -> (Self, BTreeSet<usize>) {
+        let tables = table
+            .owners()
+            .iter()
+            .filter_map(|owner| Some((owner.id().index(), constant_integer_result(owner)?)))
+            .collect::<BTreeMap<_, _>>();
+        if tables.is_empty() {
+            return (Self::default(), BTreeSet::new());
+        }
+        let mut uses = LaneIntegerUses {
+            table,
+            tables: &tables,
+            calls: BTreeMap::new(),
+            callees: BTreeSet::new(),
+        };
+        let Ok(()) = uses.visit_solve_problem(problem);
+        let Ok(()) = uses.visit_solve_artifacts(artifacts);
+        let used: BTreeSet<_> = uses
+            .calls
+            .values()
+            .flatten()
+            .map(|&(_, owner)| owner)
+            .collect();
+        (
+            Self {
+                tables: tables
+                    .iter()
+                    .filter(|(owner, _)| used.contains(owner))
+                    .map(|(&owner, cells)| (owner, Arc::clone(cells)))
+                    .collect(),
+                calls: uses.calls,
+            },
+            uses.callees,
+        )
+    }
+
+    pub(super) fn input_symbols(
+        &self,
+        call: &ScalarLiteralInputs,
+    ) -> Option<BTreeMap<usize, String>> {
+        Some(
+            self.calls
+                .get(call)?
+                .iter()
+                .map(|&(input, owner)| (input, integer_symbol(owner)))
+                .collect(),
+        )
+    }
+
+    pub(super) fn table_view(&self) -> minijinja::Value {
+        minijinja::Value::from_serialize(
+            self.tables
+                .iter()
+                .map(|(&owner, cells)| (integer_symbol(owner), cells.as_ref()))
+                .collect::<BTreeMap<_, _>>(),
+        )
+    }
+}
+
+fn integer_symbol(owner: u32) -> String {
+    format!("rmc_lane_integer_result_{owner}")
+}
+
+struct LaneIntegerUses<'table> {
+    table: &'table solve::SolvePureCallTable,
+    tables: &'table BTreeMap<u32, Arc<[i64]>>,
+    calls: BTreeMap<ScalarLiteralInputs, Vec<(usize, u32)>>,
+    callees: BTreeSet<usize>,
+}
+
+impl SolveVisitor for LaneIntegerUses<'_> {
+    type Error = Infallible;
+
+    fn enter_linear_op_slice(
+        &mut self,
+        _: solve::LinearOpSliceKind,
+        ops: &[solve::LinearOp],
+    ) -> Result<(), Infallible> {
+        for (index, call) in ScalarLiteralInputs::in_program(ops) {
+            let inputs = call
+                .nullary_result_inputs()
+                .filter(|&(_, owner)| self.tables.contains_key(&owner))
+                .collect::<Vec<_>>();
+            if inputs.is_empty() {
+                continue;
+            }
+            let solve::LinearOp::PureCall { site, .. } = &ops[index] else {
+                continue;
+            };
+            if self.table.matches_site(site) {
+                self.callees.insert(site.owner().index() as usize);
+                self.calls.insert(call, inputs);
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct Collector {
@@ -56,6 +167,14 @@ pub(super) fn typed_literal_owners(
 /// Mark the primal wrappers of those owners' families: each emits the typed
 /// entry the call sites name. A view's family is its symbol's leading id.
 pub(super) fn mark_typed_entries(owners: &mut [Json], typed: &BTreeSet<usize>, symbols: &[u32]) {
+    mark_entries(owners, typed, symbols, false);
+}
+
+pub(super) fn mark_integer_entries(owners: &mut [Json], typed: &BTreeSet<usize>, symbols: &[u32]) {
+    mark_entries(owners, typed, symbols, true);
+}
+
+fn mark_entries(owners: &mut [Json], typed: &BTreeSet<usize>, symbols: &[u32], integers: bool) {
     let families: BTreeSet<u32> = typed
         .iter()
         .filter_map(|&owner| symbols.get(owner).copied())
@@ -70,6 +189,9 @@ pub(super) fn mark_typed_entries(owners: &mut [Json], typed: &BTreeSet<usize>, s
         };
         if family.is_some_and(|family| families.contains(&family)) {
             view["typed_literal_entry"] = Json::Bool(true);
+            if integers {
+                view["typed_integer_entry"] = Json::Bool(true);
+            }
         }
     }
 }
@@ -78,6 +200,81 @@ pub(super) fn mark_typed_entries(owners: &mut [Json], typed: &BTreeSet<usize>, s
 mod tests {
     use super::*;
     use crate::codegen::scalar_program_plan::binary32_literal;
+    use rumoca_core::{SourceId, Span};
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn integer_lanes_use_only_the_complete_proven_literal_result() {
+        let arithmetic = solve::SolveArithmeticProfile::BINARY64;
+        let indices =
+            solve::SolveValueType::tensor(solve::SolveScalarType::integer(arithmetic), vec![2])
+                .unwrap();
+        let span = Span::from_offsets(SourceId::from_source_name("Lane.mo"), 0, 1);
+        let table = solve::SolvePureCallTable::construct(arithmetic, |table| {
+            table.add_owner(
+                solve::SolvePureCallIdentity::issued(NonZeroU64::MIN),
+                vec![],
+                vec![solve::SolvePureCallOutput::result(indices.clone())],
+                span,
+                |builder, _, outputs| {
+                    let cells =
+                        [2, 3].map(|value| solve::SolveValue::integer(arithmetic, value).unwrap());
+                    let first = builder.constant(cells[0].clone(), span)?;
+                    let second = builder.constant(cells[1].clone(), span)?;
+                    let result = builder.construct_aggregate(&[first, second], vec![2], span)?;
+                    builder.store(outputs[0], result, span)
+                },
+            )?;
+            table.add_owner(
+                solve::SolvePureCallIdentity::issued(NonZeroU64::new(2).unwrap()),
+                vec![indices.clone()],
+                vec![solve::SolvePureCallOutput::result(indices)],
+                span,
+                |builder, inputs, outputs| {
+                    let value = builder.load(inputs[0], span)?;
+                    builder.store(outputs[0], value, span)
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let owner = &table.owners()[0];
+        let tables =
+            BTreeMap::from([(owner.id().index(), constant_integer_result(owner).unwrap())]);
+        let producer = solve::LinearOp::PureCall {
+            dst_start: 0,
+            input_starts: Box::new([]),
+            site: owner.call_site(),
+        };
+        let consumer = solve::LinearOp::PureCall {
+            dst_start: 2,
+            input_starts: Box::new([0]),
+            site: table.owners()[1].call_site(),
+        };
+        let collect = |ops: &[solve::LinearOp]| {
+            let mut uses = LaneIntegerUses {
+                table: &table,
+                tables: &tables,
+                calls: BTreeMap::new(),
+                callees: BTreeSet::new(),
+            };
+            uses.enter_linear_op_slice(
+                solve::LinearOpSliceKind::ScalarProgram {
+                    program_index: 0,
+                    span: Some(span),
+                },
+                ops,
+            )
+            .unwrap();
+            uses.calls.into_values().flatten().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            collect(&[producer.clone(), consumer.clone()]),
+            [(0, owner.id().index())]
+        );
+        let replace_first = solve::LinearOp::LoadP { dst: 0, index: 0 };
+        assert!(collect(&[producer, replace_first, consumer]).is_empty());
+    }
 
     fn real(format: solve::SolveRealFormat) -> solve::SolveValueType {
         solve::SolveValueType::scalar(solve::SolveScalarType::Real { format })

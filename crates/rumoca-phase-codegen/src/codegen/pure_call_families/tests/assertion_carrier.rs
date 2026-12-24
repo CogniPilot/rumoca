@@ -353,6 +353,7 @@ fn formatted_control(level: solve::SolveAssertionLevel) {
         true,
         None,
         None,
+        None,
     )
     .unwrap();
     solve::validate_problem_pure_call_sites(&problem, &table).unwrap();
@@ -579,6 +580,8 @@ int main(void) {
     double condition=0.0, index=2.0, outputs[]={91.0, 92.0, 93.0};
     const double* inputs[]={&condition, &index};
     assert(rumoca_scalar_pure_1(inputs, outputs, &forwarded)==2);
+    assert(observations==1 && outputs[0]==91.0 && outputs[1]==92.0 && outputs[2]==93.0);
+    assert(rumoca_scalar_pure_1(inputs, outputs, NULL)==1);
     assert(observations==1 && outputs[0]==91.0 && outputs[1]==92.0 && outputs[2]==93.0);
     binding.child=2;
     assert(rumoca_scalar_pure_1(inputs, outputs, &forwarded)==1);

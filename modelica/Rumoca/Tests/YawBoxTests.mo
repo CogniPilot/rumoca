@@ -4,6 +4,7 @@ model YawBoxTests "Plan-view separation of Collision box rows, axis-aligned and 
   constant Real pi = Modelica.Constants.pi;
   constant Real tolerance = 1e-12;
   constant Real wall[7] = {0, 10, 0, 20, 1, 5, 0} "Wall from y = 9 to 11";
+  Real above, aboveNormal[2], beside, besideNormal[2], touching, touchingNormal[2];
   Real d1, n1[2], d2, n2[2], d3, n3[2], d4, n4[2], d5, n5[2], d6, n6[2], d7, n7[2], d8, n8[2], d9, n9[2], d10, n10[2], d11, n11[2], d12, n12[2], d13, n13[2], d14, n14[2], toBox[3,3];
 equation
   // A 4 m by 2 m box turned north (long side along y) centred at y = 7.5 reaches y = 9.5: 0.5 m in, push south.
@@ -29,6 +30,13 @@ equation
   // Centred and at right angles: along the first one's length, 2 m of its half length and 1 m of the other's half width.
   (d13, n13) = yawBoxSeparation({0, 0, 0, 2, 1, 1, 0}, {0, 0, 0, 2, 1, 1, pi/2}, -1);
   (d14, n14) = yawBoxSeparation({0, 0, 0, 2, 1, 1, pi/2}, {0, 0, 0, 2, 1, 1, 0}, 1);
+  (above, aboveNormal) = yawBoxDeepest({0, 7.5, 7, 2, 1, 1, pi/2}, {wall}, checkHeight=true);
+  (beside, besideNormal) = yawBoxDeepest({0, 7.5, 4.5, 2, 1, 1, pi/2}, {wall}, checkHeight=true);
+  (touching, touchingNormal) = yawBoxDeepest({0, 7.5, 6, 2, 1, 1, pi/2}, {wall}, checkHeight=true);
+  assert(above == 0 and touching == 0 and max(abs(aboveNormal))+max(abs(touchingNormal)) == 0,
+    "A wall below the chassis, even when it touches the chassis floor, does not block it horizontally");
+  assert(abs(beside - .5) < tolerance and max(abs(besideNormal - {0,-1})) < tolerance,
+    "A wall that reaches into the moving box's height still stops the box");
   toBox = yawBoxRotation({0, 0, 0, 1, 1, 1, pi/2});
   assert(abs(d1 - 0.5) < tolerance and max(abs(n1 - {0, -1})) < tolerance, "a turned box is pushed out along the wall normal");
   assert(abs(d2 - 0.5) < tolerance and max(abs(n2 - {0, -1})) < tolerance, "an axis-aligned box is pushed out along the wall normal");

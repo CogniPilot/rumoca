@@ -1,7 +1,7 @@
 // Rumoca.Tests.GeneralRelativityTests and the other Rumoca.Tests.GeneralRelativity* models are
-// simulated as top-level models rather than through Rumoca.Tests.All: they are entirely
+// simulated as top-level models rather than through RumPakStd.Tests.All: they are entirely
 // constant-foldable (see run-horizon.mos for why that matters) and they pass
-// functions as functional inputs, which the Rumoca lowering of Rumoca.Tests.All need
+// functions as functional inputs, which the Rumoca lowering of RumPakStd.Tests.All need
 // not support.
 // The GeneralRelativity examples follow, each as a top-level model with its
 // own experiment annotation (the Schwarzschild orbit runs for 1500 units of

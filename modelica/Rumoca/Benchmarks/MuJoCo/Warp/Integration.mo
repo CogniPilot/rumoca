@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package Integration "Euler state propagation in MuJoCo Warp arithmetic order"
@@ -45,6 +46,27 @@ package Integration "Euler state propagation in MuJoCo Warp arithmetic order"
     end for;
   end advancePosition;
 
+  function scaleByStepSize
+    input Real stepSize, rate;
+    output Real increment;
+  algorithm
+    increment := stepSize*rate;
+  end scaleByStepSize;
+
+  function dampingIncrement "Return the value atomically added to the mass diagonal"
+    input Real stepSize, derivative;
+    output Real increment;
+  algorithm
+    increment := scaleByStepSize(stepSize, derivative);
+  end dampingIncrement;
+
+  function dampedDiagonal "Round the damping increment before adding it to inertia"
+    input Real inertia, stepSize, derivative;
+    output Real next;
+  algorithm
+    next := inertia + dampingIncrement(stepSize, derivative);
+  end dampedDiagonal;
+
   function dampedInertia "Add diagonal damping before the Euler factorization"
     input Real mass[:];
     input Integer massRow[size(mass, 1)] "One-based row of each symmetric lower-triangle entry";
@@ -62,9 +84,41 @@ package Integration "Euler state propagation in MuJoCo Warp arithmetic order"
       row := massRow[entry];
       column := massColumn[entry];
       upper[column, row] := if row == column
-        then mass[entry] + stepSize*dampingDerivative[row] else mass[entry];
+        then dampedDiagonal(mass[entry], stepSize, dampingDerivative[row]) else mass[entry];
     end for;
   end dampedInertia;
+
+  function angularSpeed
+    input Real velocity[3];
+    output Real speed;
+  algorithm
+    speed := sqrt(fusedMultiplyAdd(velocity[3], velocity[3],
+      fusedMultiplyAdd(velocity[1], velocity[1], velocity[2]*velocity[2])));
+  end angularSpeed;
+
+  function angularAxis
+    input Real speed;
+    input Real velocity[3];
+    output Real axis[3];
+  algorithm
+    axis := if speed > 0.0 then {velocity[1]/speed, velocity[2]/speed, velocity[3]/speed}
+                           else {0.0, 0.0, 0.0};
+  end angularAxis;
+
+  function rotationIncrement
+    input Real angle;
+    input Real axis[3];
+    output Real increment[4];
+  algorithm
+    increment := QuaternionKinematics.axisAngle(axis, angle*0.5);
+  end rotationIncrement;
+
+  function normalizeIntegratedQuaternion
+    input Real q[4];
+    output Real unit[4];
+  algorithm
+    unit := QuaternionKinematics.normalizeQuaternion(q);
+  end normalizeIntegratedQuaternion;
 
   function integrateQuaternion "Advance a scalar-first quaternion using local angular velocity"
     input Real q[4] "Scalar-first quaternion";
@@ -74,24 +128,16 @@ package Integration "Euler state propagation in MuJoCo Warp arithmetic order"
   protected
     Real speed;
     Real axis[3];
-    Real halfAngle;
     Real increment[4];
     Real unit[4];
     Real product[4];
   algorithm
-    speed := sqrt(fusedMultiplyAdd(angularVelocity[3], angularVelocity[3],
-      fusedMultiplyAdd(angularVelocity[1], angularVelocity[1], angularVelocity[2]*angularVelocity[2])));
-    axis := zeros(3);
-    if speed > 0 then
-      for i in 1:3 loop
-        axis[i] := angularVelocity[i]/speed;
-      end for;
-    end if;
-    halfAngle := (stepSize*speed)*0.5;
-    increment := QuaternionKinematics.axisAngle(axis, halfAngle);
-    unit := QuaternionKinematics.normalizeQuaternion(q);
+    speed := angularSpeed(angularVelocity);
+    axis := angularAxis(speed, angularVelocity);
+    increment := rotationIncrement(scaleByStepSize(stepSize, speed), axis);
+    unit := normalizeIntegratedQuaternion(q);
     product := QuaternionKinematics.multiplyQuaternion(unit, increment);
-    next := QuaternionKinematics.normalizeQuaternion(product);
+    next := normalizeIntegratedQuaternion(product);
   end integrateQuaternion;
 
   annotation(Documentation(info = "<html>

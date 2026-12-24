@@ -44,6 +44,8 @@ def record_manifest(out, upstream, profile, args):
         "record_worlds": args.record_worlds,
         "goals": MANIFEST["goals"],
     }
+    if args.device == "cpu":
+        result["device"] = args.device
     if args.record_all_poses:
         result["record_all_poses"] = True
     if args.profile_rollout:
@@ -75,7 +77,7 @@ def run_tasks(python, out, profile, args):
         work.mkdir()
         command = [
             str(python), str(BENCHMARK / "train_task.py"), task, str(work),
-            "--environments", str(profile["environments"]), "--seed", str(args.seed),
+            "--environments", str(profile["environments"]), "--seed", str(args.seed), "--device", args.device,
         ]
         if "iterations" in profile:
             command += ["--iterations", str(profile["iterations"])]
@@ -115,6 +117,7 @@ def main():
     parser.add_argument("--no-sync", action="store_true", help="reuse the installed locked environment")
     parser.add_argument("--resume", action="store_true", help="reuse completed tasks from the same manifest")
     parser.add_argument("--profile", choices=("smoke", "full"), default="smoke")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--task", action="append", choices=MANIFEST["tasks"])
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--seed", type=int, default=MANIFEST["seed"])
@@ -137,6 +140,8 @@ def main():
         args.task = [FLAT_WALKING]
     if args.rumoca_implicit_kernel is not None and args.task != [FLAT_WALKING]:
         parser.error("the compiled implicit solve is specialized for the pinned flat MicroDuck task")
+    if args.device == "cpu" and (args.rumoca_implicit_kernel or args.profile_rollout):
+        parser.error("the generated implicit kernel and rollout profiler require CUDA")
     if any(value is not None and value < 1 for value in (args.cores, args.environments, args.iterations)):
         parser.error("cores, environments, and iterations must be positive")
     if args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0):
@@ -156,7 +161,10 @@ def main():
         WANDB_MODE="disabled", HF_HUB_DISABLE_TELEMETRY="1",
         PYTHONUNBUFFERED="1", MUJOCO_GL="disable", LOCAL_RANK="0", RANK="0",
     )
-    os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+    if args.device == "cpu":
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    else:
+        os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 
     upstream = args.upstream.resolve()
     checkout(upstream)

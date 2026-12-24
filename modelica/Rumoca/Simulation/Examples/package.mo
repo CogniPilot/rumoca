@@ -13,7 +13,7 @@ package Examples "Scenarios: a world, entities and the connects between them"
 
   model TwoBuoys "Two entities rendered through one Render System"
     Buoy a(id=1, e=0), b(id=2, e=5);
-    Rumoca.Simulation.Core.Systems.Render render(nEntities=2);
+    Rumoca.Simulation.Systems.Render render(nEntities=2);
   equation
     connect(a.rendered, render.entities[1]);
     connect(b.rendered, render.entities[2]);
@@ -70,7 +70,7 @@ package Examples "Scenarios: a world, entities and the connects between them"
   model MountedCamera "Mountable: a camera 0.5 m forward and 0.2 m up on a turning parent, both rendered"
     Turntable base(id=1);
     Camera camera(id=2, offset={0.5, 0, 0.2});
-    Rumoca.Simulation.Core.Systems.Render render(nEntities=2);
+    Rumoca.Simulation.Systems.Render render(nEntities=2);
   equation
     connect(base.rendered, camera.mount);
     connect(base.rendered, render.entities[1]);
@@ -115,7 +115,7 @@ package Examples "Scenarios: a world, entities and the connects between them"
     inner HillWorld world;
     Glider glider(id=1);
     Altimeter altimeter(id=2, offset={0, 0, -0.5});
-    Rumoca.Simulation.Robotics.Systems.Altimetry altimetry(nSensors=1);
+    Rumoca.Simulation.Systems.Altimetry altimetry(nSensors=1);
   equation
     connect(glider.rendered, altimeter.mount);
     connect(altimeter.sensed, altimetry.sensors[1]);
@@ -145,7 +145,7 @@ package Examples "Scenarios: a world, entities and the connects between them"
   model BallsCollide "Collidable: two balls meet head on at 1 m/s each and bounce apart"
     Ball a(id=1, r0={-2, 0, 0}, v0={1, 0, 0}, collidable(maxContacts=1));
     Ball b(id=2, r0={2, 0, 0}, v0={-1, 0, 0}, collidable(maxContacts=1));
-    Rumoca.Simulation.Robotics.Systems.Collision collision(nEntities=2);
+    Rumoca.Simulation.Systems.Collision collision(nEntities=2);
   equation
     connect(a.collidable, collision.bodies[1]);
     connect(b.collidable, collision.bodies[2]);

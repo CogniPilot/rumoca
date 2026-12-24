@@ -4,6 +4,8 @@ import {readdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
+import {withBuiltinLibrary} from '../../modelica/packs/assemble-library.mjs';
+import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
 
 // What /sim is made of. The development server answers requests from this
 // description and the static build writes it out as files, so the two cannot
@@ -49,6 +51,7 @@ export const librarySounds = Object.freeze([
 // data, the recordings and sounds the library publishes, any hidden file, and
 // the notices of the 0.10.4 compiler distribution, which /sim does not ship.
 const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
+  /^assets\/hobie-hulls\.glb$/,
   /^onrt-propeller\.html$/, /^yru-tunnel\.html$/, /^board\/THIRD-PARTY-NOTICES\.txt$/,
   path => [...libraryMusic, ...librarySounds.map(sound => sound.file)].some(file => path === 'assets/audio/' + file)];
 export const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
@@ -72,8 +75,17 @@ function replaceOnce(text, from, to, what) {
   return text.replace(from, () => to);
 }
 
-// The entry page: the viewer page with the setup page's controls and module.
-async function entryPage(viewer) {
+export const starterFiles = Object.freeze(['starter.css', 'starter.mjs', 'empty-world.mjs',
+  'empty-world-cameras.json', 'scene-camera.mjs', 'camera-system.mjs', 'presentation-system.mjs',
+  'training-camera.mjs', 'entity-picker.mjs', 'model-explorer.mjs', 'model-explorer.css', 'favicon.svg', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
+
+export async function starterPage({coreOnly = false} = {}) {
+  const html = await readFile(join(packageDir, 'starter.html'), 'utf8');
+  return coreOnly ? replaceOnce(html, '<body>', '<body data-core-only>', 'starter body') : html;
+}
+
+// The Ocean page shares the setup controls with the other worlds.
+async function oceanPage(viewer) {
   const controls = await readFile(join(packageDir, 'scenario-controls.html'), 'utf8');
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<body>', '<body data-default-runtime="world">', 'body');
@@ -92,12 +104,14 @@ const oceanSceneScripts = '<script src="propulsion.js"></script><script src="sub
 // panels and startup screen, running City's module in place of the Ocean
 // scene's. The HUD's markup has one home, the viewer page, until it becomes a
 // module of its own.
-export async function cityPage(viewer) {
+export async function cityPage(viewer, world = 'city') {
+  const folder = {empty: 'Empty', city: 'City', indianapolis: 'Indianapolis'}[world];
+  const title = modelMetadata(join(packageDir, '../../modelica/packs/RumPakStd/Worlds', folder)).name;
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
-  page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>City · Rumoca Sim</title>', 'title');
-  page = replaceOnce(page, '<body>', '<body data-world="city">', 'body');
-  page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./worlds/city/city.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
-  page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="City simulation"', 'canvas label');
+  page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>' + title + ' · Rumoca Sim</title>', 'title');
+  page = replaceOnce(page, '<body>', '<body data-world="' + world + '">', 'body');
+  page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./worlds/city/city.css"><link rel="stylesheet" href="./model-explorer.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
+  page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="' + title + ' simulation"', 'canvas label');
   page = replaceOnce(page, oceanSceneScripts, '', 'scene scripts');
   return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>', '<script type="module" src="./worlds/city/city.mjs"></script>', 'module');
 }
@@ -160,7 +174,7 @@ async function filesUnder(root, prefix = '') {
 }
 
 // The library MicroDuck's roller runtime, built by build-runtime.mjs from
-// Rumoca.Worlds.Ocean.MicroDuckRollerSystem, takes the place of the pinned
+// RumPakStd.Worlds.Ocean.MicroDuckRollerSystem, takes the place of the pinned
 // archive's folder of the same name. The archive's island and flat MicroDuck
 // stay until the library has its own geometry for them.
 export const libraryMicroduckRollers = 'microduck/rollers/';
@@ -207,8 +221,12 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   // This package's viewer, its own files and those it took from Ocean Web
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
-  add('index.html', {source: 'sim', text: () => entryPage(shell)});
+  add('spawn-pack.json', {source: 'sim', file: join(packageDir, '../../modelica/packs/RumPakStd/spawn-pack.json')});
+  add('index.html', {source: 'sim', text: () => starterPage()});
+  add('ocean.html', {source: 'sim', text: () => oceanPage(shell)});
   add('city.html', {source: 'sim', text: () => cityPage(shell)});
+  add('empty.html', {source: 'sim', text: () => cityPage(shell, 'empty')});
+  add('indianapolis.html', {source: 'sim', text: () => cityPage(shell, 'indianapolis')});
   add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: () => rumocaNotices()});
 
   const folder = resolve(generated);
@@ -219,13 +237,18 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   }
 
   const repository = join(packageDir, '..', '..');
-  const built = {rumocaCommit: checkoutCommit(repository), librarySha256: await librarySourceDigest(join(repository, 'modelica'))};
+  const built = {rumocaCommit: checkoutCommit(repository), librarySha256: await withBuiltinLibrary(librarySourceDigest)};
   const libraryRuntime = async (folder, published) => {
     const manifest = JSON.parse(await readFile(join(resolve(folder), 'manifest.json'), 'utf8'));
     requireBuiltFrom(manifest, built, 'The runtime in ' + folder);
     for (const path of await filesUnder(resolve(folder))) add(published + path, {source: 'runtime', file: join(resolve(folder), path)});
   };
   await libraryRuntime(runtime, 'runtime/');
+  for (const world of ['empty', 'indianapolis']) {
+    const folder = join(resolve(runtime), world);
+    const manifest = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'));
+    requireBuiltFrom(manifest, built, 'The runtime in ' + folder);
+  }
   for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
   await libraryRuntime(microduck, libraryMicroduckRollers);
   const staged = [];
@@ -265,7 +288,7 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   // worker decompresses it. The worker's address carries no version, so every
   // page of the site, and the playground, registers the one same script.
   for (const [path, entry] of gzipped ? entries : []) {
-    if (!path.endsWith('.html') || ownWorker(path)) continue;
+    if (!path.endsWith('.html') || path === 'index.html' || ownWorker(path)) continue;
     entries.set(path, {source: entry.source, unversioned: entry.unversioned,
       text: async () => withSiteWorker(path, (await contentOf(entry)).toString('utf8'))});
   }

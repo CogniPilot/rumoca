@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp, readdir, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {readZip, parseXml, readModelDescription, readLayeredManifest, checkCoreIdentity, componentInterface, buildFmu,
+import {readZip, parseXml, readModelDescription, readLayeredManifest, checkCoreIdentity, componentInterface, buildFmu, renderAssets,
   embeddedCoreModules, TRANSPILE_OPTIONS, writeBuildFiles} from '../build-runtime.mjs';
 import {writeFile as writeFileAsync} from 'node:fs/promises';
 import {packZip, standIn, standInFmu, standInDescription, loadTranspiler} from './runtime-test-support.mjs';
@@ -12,6 +12,31 @@ import {packZip, standIn, standInFmu, standInDescription, loadTranspiler} from '
 const transpiler = await loadTranspiler();
 const needsBuild = {skip: transpiler.skip};
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+test('a Modelica render declaration packages the standard GLB under its mesh ID',async()=>{
+  const uri = 'modelica://RumPakStd.Entities.Hobie16/Resources/Visualization/hobie-rigged.glb';
+  const target = text => ({parts:[{ident:{text}}]});
+  const terminal = {terminal_type:'String',token:{text:uri}};
+  const model = {name:{text:'HobiePlacement'},annotation:[
+    {ClassModification:{target:target('__Rumoca_Render'), modifications:[
+      {Modification:{target:target('meshes'),value:{Array:{elements:[{Terminal:terminal}]}}}},
+    ]}},
+  ]};
+  const ast = {within:{name:['RumPakStd','Worlds','City'].map(text=>({text}))},classes:{HobiePlacement:model}};
+  const library = new URL('../../../modelica/packs/',import.meta.url).pathname;
+  const files = new Map();
+  const manifest = await renderAssets(ast,'RumPakStd_Worlds_City_HobiePlacement',library,files);
+  const bytes = files.get(manifest[1]);
+  assert.match(manifest[1],/^hobie-rigged\.[0-9a-f]{16}\.glb$/);
+  assert.deepEqual(bytes,await readFile(path.join(library,'RumPakStd/Entities/Hobie16/Resources/Visualization/hobie-rigged.glb')));
+  const glb = JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  assert.ok(!glb.extensionsRequired?.includes('EXT_mesh_gpu_instancing'));
+  for (const name of ['Hobie mast','Mainsail','Jib']) {
+    assert.ok(glb.nodes.some(node=>node.name===name && Number.isInteger(node.mesh)),name);
+  }
+  terminal.token.text = 'modelica://RumPakStd.Entities.Hobie16/Resources/../other.glb';
+  await assert.rejects(renderAssets(ast,'RumPakStd_Worlds_City_HobiePlacement',library,new Map()),/Modelica package GLB URI/);
+});
 
 test('zip entries round-trip and a corrupted entry fails its CRC', () => {
   const zip = packZip({'a.txt': 'alpha', 'dir/b.bin': Uint8Array.of(0, 1, 2)});

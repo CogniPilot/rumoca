@@ -1182,7 +1182,7 @@ tree linear work in the number of bodies for bounded joint dimensions.
 provides calls for floating trees with scalar or multi-axis joints and
 externally applied body wrenches. Revolute joints can include reflected
 rotor inertia, and actuator effort can depend on an electrical model.
-<a href=\"modelica://Rumoca.Systems.Humanoid.Microduck.Robot\">MicroDuck</a>
+<a href=\"modelica://RumPakStd.Entities.Microduck.Robot\">MicroDuck</a>
 connects its servos to a shared battery so voltage changes can affect all
 the actuators.</p>
 

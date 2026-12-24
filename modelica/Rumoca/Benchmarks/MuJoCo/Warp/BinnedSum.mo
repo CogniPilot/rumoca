@@ -2,10 +2,12 @@
 // Arithmetic follows the fold-three reduction in NVIDIA Warp 1.20.1.
 // Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // Copyright 2022 Richard Barnes, Peter Ahrens, James Demmel.
+// Copyright 2026 CogniPilot Foundation.
 // See the binned summation attribution in the repository NOTICE.
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package BinnedSum "Warp run-to-run deterministic sum of Binary32 scatter contributions"
   import Rumoca.Benchmarks.MuJoCo.Warp.BinnedRounding;
+  import Rumoca.MathUtilities.fusedMultiplyAdd;
 
   function sum "Round a segment of independent Warp scatter contributions"
     input Real values[:];
@@ -29,12 +31,175 @@ package BinnedSum "Warp run-to-run deterministic sum of Binary32 scatter contrib
     total := decode(primary, carries, bin);
   end sum;
 
+  function prepareBinary32 "Subtract Binary32 anchors and compute the carry units"
+    input Real primary[3];
+    input Integer exponentField(min = 0, max = 255) "Bits 23 through 30 of the first primary";
+    output Real terms[6] "Three residues followed by three carry units";
+  protected
+    Integer index;
+    Real first, middle, last;
+  algorithm
+    index := div(266 - exponentField, 13);
+    first := if index <= 0 then 2.0^125 else carryUnit(min(index, lastBin));
+    middle := if index == 0 then 2.0^124 elseif index >= lastBin then first else first*2.0^(-13);
+    last := if index >= lastBin - 1 then middle else middle*2.0^(-13);
+    // Each carry unit is one sixth of the corresponding Binary32 anchor.
+    terms := {primary[1] - 6*first, primary[2] - 6*middle, primary[3] - 6*last,
+              first, middle, last};
+  end prepareBinary32;
+
+  function reconstructBinary64 "Sum the Binary32 terms in Warp's Binary64 accumulation order"
+    input Real primaryFirst, residues[3], carries[3], units[3];
+    input Integer exponentField(min = 0, max = 255);
+    output Real value;
+  protected
+    Real scale;
+  algorithm
+    if primaryFirst == 0 or exponentField == 255 then
+      value := primaryFirst;
+    else
+      scale := if exponentField == 254 then 4096 else 1;
+      // Binary32 carries and residues multiplied by these powers of two are
+      // exact in Binary64, so the only rounding is at each ordered addition.
+      value := fusedMultiplyAdd(carries[1], units[1]*scale, 0);
+      value := fusedMultiplyAdd(carries[2], units[2], value);
+      value := fusedMultiplyAdd(residues[1], scale, value);
+      value := fusedMultiplyAdd(carries[3], units[3], value);
+      value := value + residues[2];
+      value := value + residues[3];
+    end if;
+  end reconstructBinary64;
+
+  function depositSeedBinary32 "Choose the starting bins and scaled first contribution"
+    input Real contribution;
+    input Integer exponentField, fraction;
+    output Real seed[6] "Carry units, correction multiplier, first argument, and unscaled contribution";
+  protected
+    Integer index;
+    Real value;
+  algorithm
+    // The two lowest bins divide the subnormal range at 2^(-132).
+    index := if exponentField == 0 then (if fraction >= 131072 then 19 else lastBin)
+      elseif exponentField == 255 then lastBin else div(254 - exponentField, 13);
+    value := if exponentField == 255 then 0 else contribution;
+    seed := {clampedCarryUnit(index), clampedCarryUnit(index + 1), clampedCarryUnit(index + 2),
+      if index == 0 then 2048 else 1,
+      if index == 0 then value*compression else value, value};
+  end depositSeedBinary32;
+
+  function oddEncoding "Set the low significand bit of a Binary32 encoding"
+    input Integer word(min = 0, max = 4294967295);
+    output Integer result;
+  algorithm
+    result := word + (1 - mod(word, 2));
+  end oddEncoding;
+
+  function normalizeEncoding "Set the high significand digits of a Binary32 bin and return their carry"
+    input Integer word(min = 0, max = 4294967295);
+    output Integer normalized[2] "Normalized Binary32 encoding and signed carry delta";
+  protected
+    Integer digit;
+  algorithm
+    digit := mod(div(word, 2097152), 4);
+    normalized := {word + (2 - digit)*2097152, digit - 2};
+  end normalizeEncoding;
+
+  function addCarryBinary32 "Add the signed significand carry in Binary32"
+    input Real original;
+    input Integer delta;
+    output Real value = original + delta;
+  end addCarryBinary32;
+
+  function depositBinBinary32 "Add the odd contribution to one bin and propagate its residue"
+    input Real remaining, roundedOdd, unit, multiplier;
+    output Real bin[2] "Updated primary and remaining contribution";
+  protected
+    Real anchor, delta;
+  algorithm
+    anchor := 6*unit;
+    bin[1] := roundedOdd + anchor;
+    delta := (anchor - bin[1])*multiplier;
+    bin[2] := remaining + delta;
+    if multiplier > 1 then
+      bin[2] := bin[2] + delta;
+    end if;
+  end depositBinBinary32;
+
+  function finishDepositBinary32 "Finish the deposited primaries before encoding normalization"
+    input Real contribution, primary[2], finalOdd, units[3];
+    input Integer exponentField;
+    output Real accumulator[7] "Primaries, carries, and a 0/1 encoding normalization flag";
+  algorithm
+    if exponentField == 255 then
+      accumulator := {0 + contribution, 0, 0, 0, 0, 0, 0};
+    else
+      accumulator := {primary[1], primary[2], 6*units[3] + finalOdd, 0, 0, 0, 1};
+    end if;
+  end finishDepositBinary32;
+
+  function mergeBinary32 "Align and combine two fold-three accumulators before encoding normalization"
+    input Real left[6], right[6] "Primaries followed by carries";
+    input Integer leftField, rightField "First-primary exponent fields";
+    output Real accumulator[7] "Primaries, carries, and a 0/1 encoding normalization flag";
+  protected
+    Integer leftIndex, rightIndex, index, shift;
+    Real base[6], aligned[6], unit;
+  algorithm
+    if right[1] == 0 then
+      accumulator := cat(1, left, {0.0});
+    elseif left[1] == 0 then
+      accumulator := cat(1, right, {0.0});
+    elseif leftField == 255 or rightField == 255 then
+      accumulator := cat(1, left, {0.0});
+      accumulator[1] := left[1] + right[1];
+    else
+      leftIndex := div(266 - leftField, 13);
+      rightIndex := div(266 - rightField, 13);
+      index := min(leftIndex, rightIndex);
+      shift := abs(leftIndex - rightIndex);
+      base := if leftIndex <= rightIndex then left else right;
+      aligned := if leftIndex <= rightIndex then right else left;
+      accumulator := cat(1, base, {1.0});
+      for slot in 1:3 loop
+        unit := clampedCarryUnit(index + slot - 1);
+        if shift < slot then
+          accumulator[slot] := base[slot] + (aligned[slot - shift] - 6*unit);
+          accumulator[slot + 3] := base[slot + 3] + aligned[slot + 3 - shift];
+        end if;
+      end for;
+    end if;
+  end mergeBinary32;
+
 protected
   constant Integer lastBin = 20;
   constant Integer empty = lastBin + 1;
   constant Real maximum = 3.4028234663852886e38;
   constant Real compression = 1.0/4096;
   constant Real carryUnits = 2097152 "One carry in units of a reference bin's least significant bit";
+
+  function carryUnit "Return the Binary32 carry unit for an uncompressed bin"
+    input Integer index(min = 1, max = lastBin);
+    output Real power;
+  protected
+    Integer group, remainder;
+    Real high, low;
+  algorithm
+    // The factors and product are exact Binary32 powers of two.
+    group := div(index - 1, 4);
+    remainder := mod(index - 1, 4);
+    high := if group == 0 then 2.0^124 elseif group == 1 then 2.0^72
+      elseif group == 2 then 2.0^20 elseif group == 3 then 2.0^(-32) else 2.0^(-84);
+    low := if remainder == 0 then 1 elseif remainder == 1 then 2.0^(-13)
+      elseif remainder == 2 then 2.0^(-26) else 2.0^(-39);
+    power := high*low;
+  end carryUnit;
+
+  function clampedCarryUnit "Return the carry unit using the nearest supported bin"
+    input Integer index;
+    output Real unit;
+  algorithm
+    unit := if index <= 0 then 2.0^125 else carryUnit(min(lastBin, index));
+  end clampedCarryUnit;
 
   function exponent "Exponent of a bin's reference significand of 1.5"
     input Integer index;
