@@ -1,4 +1,4 @@
-// Rumoca.Tests.PositionLoopStabilityTests is simulated AS A TOP-LEVEL MODEL, not
+// RumPakStd.Tests.PositionLoopStabilityTests is simulated AS A TOP-LEVEL MODEL, not
 // through RumPakStd.Tests.All. Its variables are all constant-foldable, and when the
 // model is instantiated as a component of RumPakStd.Tests.All OpenModelica evaluates
 // the whole thing away at translation: the generated code for RumPakStd.Tests.All
@@ -8,18 +8,18 @@
 // point that actually gates the property.
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Rumoca) then
+if not loadModel(RumPakStd) then
   print(getErrorString());
   exit(1);
 end if;
 
-print(checkModel(Rumoca.Tests.PositionLoopStabilityTests));
+print(checkModel(RumPakStd.Tests.PositionLoopStabilityTests));
 print(getErrorString());
 
 testOutputDirectory := getTempDirectoryPath();
 cd(testOutputDirectory);
 res := simulate(
-  Rumoca.Tests.PositionLoopStabilityTests,
+  RumPakStd.Tests.PositionLoopStabilityTests,
   startTime=0.0,
   stopTime=0.0,
   numberOfIntervals=1,

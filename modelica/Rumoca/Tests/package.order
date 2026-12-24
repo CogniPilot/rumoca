@@ -24,8 +24,6 @@ PreintegrationNoiseReplay
 CovarianceRootReplay
 RawPredictionReplay
 CovarianceRootTests
-RotorVibrationHoverStudy
-OpticalFlowPlaneTests
 SensorCorrectionTests
 HeadingConsiderTests
 MagneticVectorTests
@@ -40,7 +38,6 @@ HorizonInterfaceTests
 HorizonResetTests
 HorizonBiasSupervisionTests
 HorizonRefusals
-AidingHorizonTests
 AidingHorizonRefusals
 HorizonEstimatorWiring
 EstimatorHealthTests
@@ -50,9 +47,7 @@ PlanningTests
 BezierTests
 FFTTests
 LogLinearTests
-PositionLoopStabilityTests
 ManualGuidanceTests
-ManualGuidanceDynamics
 GeodesyTests
 GNSSTests
 GeneralRelativityTests
@@ -67,8 +62,6 @@ GeneralRelativityCompactBinaryTests
 GeneralRelativityBinaryInspiralTest
 GeneralRelativityCosmologyTests
 GeneralRelativityIndexTests
-MultirotorInnerLoopTests
-Cubs2EstimatorTests
 DynamicsTests
 MicFusionCameraTests
 ExposureClockTests
@@ -97,7 +90,6 @@ CollisionTests
 RollingContactTests
 WorldObstacleContractTests
 YawBoxTests
-MicroduckElectricalTests
 WorldContactTests
 ParsingTests
 MeshContactTests

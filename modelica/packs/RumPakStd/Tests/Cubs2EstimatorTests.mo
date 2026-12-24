@@ -1,4 +1,4 @@
-within Rumoca.Tests;
+within RumPakStd.Tests;
 
 model Cubs2EstimatorTests
   "Mocap dropout propagation and bounded recovery without estimator modes"

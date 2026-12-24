@@ -12,7 +12,7 @@
 // simulation FAILS.
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Rumoca) then
+if not loadModel(RumPakStd) then
   print(getErrorString());
   exit(1);
 end if;
@@ -36,7 +36,7 @@ reports := {
   checkModel(Rumoca.Tests.HorizonInterfaceTests),
   checkModel(Rumoca.Tests.HorizonResetTests),
   checkModel(Rumoca.Tests.HorizonBiasSupervisionTests),
-  checkModel(Rumoca.Tests.AidingHorizonTests),
+  checkModel(RumPakStd.Tests.AidingHorizonTests),
   checkModel(Rumoca.Tests.HorizonEstimatorWiring)};
 print(getErrorString());
 
@@ -56,7 +56,7 @@ print(getErrorString());
 // the equation count falls by one. Any unassigned discrete in any of these
 // six models fails the suite, whatever put it there.
 //
-// The gate covers Rumoca.Tests.AidingHorizonTests, which holds four delayed
+// The gate covers RumPakStd.Tests.AidingHorizonTests, which holds four delayed
 // measurement queues, and it covers Rumoca.Tests.HorizonEstimatorWiring, which now
 // holds one queue set per harness on top of each filter. It does NOT cover
 // the vehicle-level composition, and that is not an omission this script can
@@ -159,7 +159,7 @@ if supervisionResultFile == "" then
 end if;
 
 aiding := simulate(
-  Rumoca.Tests.AidingHorizonTests,
+  RumPakStd.Tests.AidingHorizonTests,
   startTime=0.0,
   stopTime=1.2,
   numberOfIntervals=1200,
