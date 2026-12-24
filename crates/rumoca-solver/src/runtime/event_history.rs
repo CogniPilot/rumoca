@@ -56,7 +56,12 @@ pub(crate) fn copy_validated_event_iteration_ranges(
     let mut changed = false;
     for range in ranges.iter_mut().filter(|range| range.fixed_point) {
         changed = changed || range.current != range.pre;
-        range.pre.copy_from_slice(range.current);
+        // Lane by lane, not `copy_from_slice`: Kani 0.67 reports a wrong value
+        // for a block copy through one of several selected ranges, so its proof
+        // of this function would fail. The compiled copy is the same.
+        for (pre, current) in range.pre.iter_mut().zip(range.current) {
+            *pre = *current;
+        }
     }
     changed
 }
