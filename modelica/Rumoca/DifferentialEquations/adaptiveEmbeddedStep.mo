@@ -52,5 +52,9 @@ algorithm
   xNext := x;
   dense := zeros(size(x,1),4);
   endDerivative := zeros(size(x,1));
-  annotation(Inline=true);
+  annotation (Inline=true, Documentation(info="<html>
+<p>Repeat an <a href='modelica://Rumoca.DifferentialEquations.EmbeddedTrial'>embedded trial</a>
+at reduced durations until its weighted error is acceptable or the
+trial limit is reached. A rejection preserves the caller's state and time.</p>
+</html>"));
 end adaptiveEmbeddedStep;

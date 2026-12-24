@@ -5,6 +5,8 @@ symmetrize
 quadraticForm
 quadraticFormDerivative
 contractionResidual
+factorDense
+solveFactoredDense
 solve
 solveSPD
 josephUpdate
