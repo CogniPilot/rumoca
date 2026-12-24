@@ -260,6 +260,9 @@ pub(super) fn simulation_parity_cache_has_required_metrics(path: &Path) -> io::R
         return Ok(false);
     }
     let parity = load_msl_parity_gate_input(path)?;
+    if omc_assertion_failure_refusal(&parity, &tracked_trace_exceptions()?).is_some() {
+        return Ok(false);
+    }
     let Some(runtime_stats) = parity.runtime_ratio_stats else {
         return Ok(false);
     };
@@ -270,7 +273,6 @@ pub(super) fn simulation_parity_cache_has_required_metrics(path: &Path) -> io::R
     Ok(runtime_stats.system_ratio_both_success.sample_count > 0
         && runtime_stats.wall_ratio_both_success.sample_count > 0
         && trace_stats.models_compared > 0
-        && parity.omc_assertion_failure_models == 0
         && trace_stats
             .state_selection
             .as_ref()

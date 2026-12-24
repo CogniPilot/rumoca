@@ -325,6 +325,15 @@ evidence. Where a whole model class is known to simulate
 incorrectly, the compiler refuses it at construction with a diagnostic instead
 of producing a wrong trace.
 
+An OMC reference run that stops on a Modelica assertion leaves no reference for
+that model, and the gate refuses it unless the model has a `reference_failure`
+row whose evidence records the failure; any other assertion model refuses.
+`omc_assertion_failures.models` in `omc_simulation_reference.json` lists every
+such model and `model_count` counts them; a sharded run's merge keeps every
+shard's list. A run that lists fewer models than it counts refuses, and so does a
+payload, or a shard in a merge, without that block, its count or its list, rather
+than being read as having no assertion failures.
+
 ## Cohort pinning: the per-model band table
 
 Aggregate band counts (`agreement_high`, `agreement_minor`,

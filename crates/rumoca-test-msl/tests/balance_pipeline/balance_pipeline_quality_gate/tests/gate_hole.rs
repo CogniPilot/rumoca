@@ -30,7 +30,7 @@ pub(super) fn parity_with(trace: MslTraceAccuracyStatsBaseline) -> MslParityGate
         runtime_model_ratios: IndexMap::new(),
         trace_accuracy_stats: Some(trace),
         omc_assertion_failure_models: 0,
-        omc_assertion_failure_examples: Vec::new(),
+        omc_assertion_failures: Some(Vec::new()),
     }
 }
 
