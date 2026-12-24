@@ -73,7 +73,7 @@ struct CachedDerivative {
 struct CachedRootConditions {
     time: f64,
     state: Vec<f64>,
-    parameters: Vec<f64>,
+    parameters: Rc<Vec<f64>>,
     values: Vec<f64>,
 }
 
@@ -105,7 +105,7 @@ struct CachedContinuousLinearization {
     values: SettledValues,
     time: f64,
     state: Vec<f64>,
-    parameters: Vec<f64>,
+    parameters: Rc<Vec<f64>>,
 }
 
 impl CachedContinuousLinearization {
@@ -211,7 +211,9 @@ pub struct SolveMeKernel {
     event_anchor_time: f64,
 
     states: Vec<f64>,
-    params: Vec<f64>,
+    // Callback caches and event-entry snapshots retain this exact version.
+    // Every writer obtains its own mutable coordinate with Rc::make_mut.
+    params: Rc<Vec<f64>>,
     parameter_observations: OwnedParameterObservations,
     state_count: usize,
 
@@ -226,15 +228,15 @@ pub struct SolveMeKernel {
     /// FMI event-indicator domains frozen at the previous completed point.
     /// `true` is `z > 0`; `false` is FMI's `z <= 0` domain.
     frozen_indicator_positive: Vec<bool>,
-    pending_event_pre_y: Option<Vec<f64>>,
-    pending_event_pre_p: Option<Vec<f64>>,
+    pending_event_pre_y: Option<Rc<Vec<f64>>>,
+    pending_event_pre_p: Option<Rc<Vec<f64>>>,
     /// The checked event-left point (time, states) of a located root. The
     /// event entry reads pre(y) there only when the application-point read
     /// fails (an arm read past its relation's crossing). Taken by the next
     /// event entry.
     event_entry_left: Option<(f64, Vec<f64>)>,
-    boundary_event_pre_y: Option<Vec<f64>>,
-    boundary_event_pre_p: Option<Vec<f64>>,
+    boundary_event_pre_y: Option<Rc<Vec<f64>>>,
+    boundary_event_pre_p: Option<Rc<Vec<f64>>>,
 
     solver_y_guess: solver_guess::SolverGuess,
     committed_seed: RefCell<committed_seed::CommittedSeed>,
@@ -279,7 +281,7 @@ pub(crate) struct MeKernelSnapshot {
     post_event_eval_time: Option<f64>,
     event_anchor_time: f64,
     states: Vec<f64>,
-    params: Vec<f64>,
+    params: Rc<Vec<f64>>,
     stop_schedule: SolveStopSchedule,
     pending_event_entry: Option<MeEventEntry>,
     last_event_entry: Option<MeEventEntry>,
@@ -289,10 +291,10 @@ pub(crate) struct MeKernelSnapshot {
     initial_event_pending: bool,
     pending_root_crossings: Vec<RootCrossing>,
     frozen_indicator_positive: Vec<bool>,
-    pending_event_pre_y: Option<Vec<f64>>,
-    pending_event_pre_p: Option<Vec<f64>>,
-    boundary_event_pre_y: Option<Vec<f64>>,
-    boundary_event_pre_p: Option<Vec<f64>>,
+    pending_event_pre_y: Option<Rc<Vec<f64>>>,
+    pending_event_pre_p: Option<Rc<Vec<f64>>>,
+    boundary_event_pre_y: Option<Rc<Vec<f64>>>,
+    boundary_event_pre_p: Option<Rc<Vec<f64>>>,
     solver_y_guess: Vec<f64>,
     committed_seed: committed_seed::CommittedSeed,
     delay_params_scratch: Vec<f64>,
@@ -1138,7 +1140,7 @@ impl SolveMeKernel {
         self.parameter_observations
             .invalidate_writes(indices.iter().map(|&index| index..index + 1));
         for (index, value) in indices.iter().zip(values.iter().copied()) {
-            self.params[*index] = value;
+            Rc::make_mut(&mut self.params)[*index] = value;
         }
         self.clear_runtime_caches();
         #[cfg(feature = "native-wasm")]
@@ -1325,7 +1327,7 @@ impl SolveMeKernel {
                 post_event_eval_time: self.post_event_eval_time,
                 event_anchor_time: self.event_anchor_time,
                 states: snapshot_values(&self.states)?,
-                params: snapshot_values(&self.params)?,
+                params: Rc::clone(&self.params),
                 stop_schedule: self.stop_schedule.clone(),
                 pending_event_entry: self.pending_event_entry,
                 last_event_entry: self.last_event_entry,
@@ -1335,26 +1337,10 @@ impl SolveMeKernel {
                 initial_event_pending: self.initial_event_pending,
                 pending_root_crossings: snapshot_values(&self.pending_root_crossings)?,
                 frozen_indicator_positive: snapshot_values(&self.frozen_indicator_positive)?,
-                pending_event_pre_y: self
-                    .pending_event_pre_y
-                    .as_ref()
-                    .map(|values| snapshot_values(values))
-                    .transpose()?,
-                pending_event_pre_p: self
-                    .pending_event_pre_p
-                    .as_ref()
-                    .map(|values| snapshot_values(values))
-                    .transpose()?,
-                boundary_event_pre_y: self
-                    .boundary_event_pre_y
-                    .as_ref()
-                    .map(|values| snapshot_values(values))
-                    .transpose()?,
-                boundary_event_pre_p: self
-                    .boundary_event_pre_p
-                    .as_ref()
-                    .map(|values| snapshot_values(values))
-                    .transpose()?,
+                pending_event_pre_y: self.pending_event_pre_y.clone(),
+                pending_event_pre_p: self.pending_event_pre_p.clone(),
+                boundary_event_pre_y: self.boundary_event_pre_y.clone(),
+                boundary_event_pre_p: self.boundary_event_pre_p.clone(),
                 solver_y_guess: snapshot_values(&self.solver_y_guess.borrow())?,
                 committed_seed: self.committed_seed.borrow().clone(),
                 delay_params_scratch: snapshot_values(&self.delay_params_scratch.borrow())?,
@@ -1549,9 +1535,13 @@ pub(super) fn event_update_application_time(
 }
 
 #[cfg(test)]
-fn option_float_vec_bit_eq(left: &Option<Vec<f64>>, right: &Option<Vec<f64>>) -> bool {
+fn option_float_vec_bit_eq<T>(left: &Option<T>, right: &Option<T>) -> bool
+where
+    T: std::ops::Deref,
+    T::Target: AsRef<[f64]>,
+{
     match (left, right) {
-        (Some(left), Some(right)) => float_slice_bit_eq(left, right),
+        (Some(left), Some(right)) => float_slice_bit_eq(left.as_ref(), right.as_ref()),
         (None, None) => true,
         _ => false,
     }
@@ -1711,10 +1701,11 @@ fn validate_event_entry(entry: MeEventEntry, tolerance: f64) -> Result<(), MeErr
 }
 
 fn state_values_match(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(lhs, rhs)| lhs.to_bits() == rhs.to_bits())
+    std::ptr::eq(a, b)
+        || (a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(lhs, rhs)| lhs.to_bits() == rhs.to_bits()))
 }
 
 fn project_algebraics(

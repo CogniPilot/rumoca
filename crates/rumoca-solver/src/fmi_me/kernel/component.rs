@@ -492,7 +492,7 @@ impl SolveMeKernel {
             }
             (Err(error), _) => return Err(error.into()),
         };
-        self.pending_event_pre_y = Some(pre_y);
+        self.pending_event_pre_y = Some(Rc::new(pre_y));
         self.pending_event_pre_p = Some(self.params.clone());
         Ok(())
     }
@@ -872,7 +872,7 @@ impl SolveMeKernel {
             post_event_eval_time: None,
             event_anchor_time: config.start_time,
             states,
-            params,
+            params: Rc::new(params),
             parameter_observations,
             state_count,
             stop_schedule,
@@ -1260,9 +1260,11 @@ impl SolveMeKernel {
         }
         solver_y[..self.states.len()].copy_from_slice(&self.states);
         self.copy_cached_algebraic_solver_y(self.time, &self.states, &self.params, &mut solver_y);
-        self.max_step_duration =
-            self.runtime
-                .refresh_delay_values(self.time, &solver_y, &mut self.params)?;
+        self.max_step_duration = self.runtime.refresh_delay_values(
+            self.time,
+            &solver_y,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
+        )?;
         let algebraic_cached = self.copy_cached_algebraic_solver_y(
             self.time,
             &self.states,
@@ -1311,9 +1313,10 @@ impl SolveMeKernel {
         self.runtime.initialize_delay_history(
             self.time,
             &self.runtime.model().initial_y,
-            &mut self.params,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
         )?;
-        self.runtime.set_initial_event_flag(&mut self.params, true);
+        self.runtime
+            .set_initial_event_flag(Rc::make_mut(&mut self.params).as_mut_slice(), true);
         Ok(())
     }
 
@@ -1347,7 +1350,7 @@ impl SolveMeKernel {
         project_algebraics(
             &self.runtime,
             &mut solver_y,
-            &mut self.params,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
             self.time,
             policy,
         )?;
@@ -1355,15 +1358,17 @@ impl SolveMeKernel {
         self.runtime.update_relation_memory_from_state(
             self.time,
             &self.states,
-            &mut self.params,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
             self.tolerance,
             settle.max_iters,
         )?;
         for (index, start) in binding_starts {
-            self.params[index] = start;
+            Rc::make_mut(&mut self.params)[index] = start;
         }
-        self.runtime
-            .keep_initial_seed_pre_params(&mut self.params, &seed_starts)?;
+        self.runtime.keep_initial_seed_pre_params(
+            Rc::make_mut(&mut self.params).as_mut_slice(),
+            &seed_starts,
+        )?;
         self.retain_settled_initialization(solver_y);
         Ok(())
     }
@@ -1377,7 +1382,7 @@ impl SolveMeKernel {
         let execution = self.runtime.scalar_instance_binding_execution(&watch)?;
         let result = execution.settle_initialization_system(
             solver_y,
-            &mut self.params,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
             self.time,
             self.tolerance,
             max_iters,
@@ -1397,7 +1402,7 @@ impl SolveMeKernel {
         // MLS 3.6 §8.6: before integration, v = pre(v). The initial event
         // therefore reads the values the initialization system just settled,
         // never the declared starts that seeded that solve.
-        self.pending_event_pre_y = Some(solver_y.clone());
+        self.pending_event_pre_y = Some(Rc::new(solver_y.clone()));
         self.pending_event_pre_p = Some(self.params.clone());
         self.settled_initialization_y = Some(solver_y);
         self.initial_event_pending = true;
@@ -1493,7 +1498,7 @@ impl SolveMeKernel {
             .pending_event_pre_y
             .take()
             .map(Ok)
-            .unwrap_or_else(|| self.current_solver_y())?;
+            .unwrap_or_else(|| self.current_solver_y().map(Rc::new))?;
         let event_entry_p = self
             .pending_event_pre_p
             .take()
@@ -1516,7 +1521,7 @@ impl SolveMeKernel {
         let outcome = execution.apply_projected_event_update(
             ProjectedEventUpdateInput {
                 y: &mut solver_y,
-                p: &mut self.params,
+                p: Rc::make_mut(&mut self.params).as_mut_slice(),
                 t: event_time,
                 tol,
                 event_pre_y: &event_entry_y,
@@ -1557,7 +1562,7 @@ impl SolveMeKernel {
     ) -> Result<(), MeError> {
         self.runtime.commit_pre_params_after_event_at(
             &solver_y,
-            &mut self.params,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
             Some(event_time),
             self.tolerance,
         );
@@ -1601,17 +1606,23 @@ impl SolveMeKernel {
         for _ in 0..policy.settle.max_iters {
             runtime.apply_post_commit_assignments_until_stable(
                 solver_y,
-                &mut self.params,
+                Rc::make_mut(&mut self.params).as_mut_slice(),
                 event_time,
                 policy.settle.tol,
                 policy.settle.max_iters,
             )?;
-            project_algebraics(&runtime, solver_y, &mut self.params, event_time, policy)?;
+            project_algebraics(
+                &runtime,
+                solver_y,
+                Rc::make_mut(&mut self.params).as_mut_slice(),
+                event_time,
+                policy,
+            )?;
             let mut changed = runtime
                 .update_algebraic_relation_memory_from_solver_y_except_overrides(
                     event_time,
                     solver_y,
-                    &mut self.params,
+                    Rc::make_mut(&mut self.params).as_mut_slice(),
                     root_relation_overrides,
                 )?;
             // The projection certifies the coordinate for its input parameters.
@@ -1619,7 +1630,7 @@ impl SolveMeKernel {
             // only a changed discrete value requires another certified projection.
             changed |= runtime.apply_post_commit_assignments_until_stable(
                 solver_y,
-                &mut self.params,
+                Rc::make_mut(&mut self.params).as_mut_slice(),
                 event_time,
                 policy.settle.tol,
                 policy.settle.max_iters,
@@ -1657,7 +1668,7 @@ impl SolveMeKernel {
         &mut self,
         event_time: f64,
         event: RuntimeEventStop,
-    ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
+    ) -> Result<(Rc<Vec<f64>>, Rc<Vec<f64>>), MeError> {
         if let Some(mut event_pre_y) = self.pending_event_pre_y.take() {
             if matches!(
                 self.state_time_coincidence,
@@ -1672,7 +1683,7 @@ impl SolveMeKernel {
                 // non-state lanes required by the frozen profile, but restore
                 // the continuous-state prefix before clock-owned rows sample
                 // it.
-                event_pre_y[..self.state_count].copy_from_slice(&self.states);
+                Rc::make_mut(&mut event_pre_y)[..self.state_count].copy_from_slice(&self.states);
             }
             let event_pre_p = self
                 .pending_event_pre_p
@@ -1700,7 +1711,7 @@ impl SolveMeKernel {
         // In both cases `solver_y_at_time` evaluates against the exact
         // importer-owned event-entry state; only the evaluation coordinate
         // differs between a scheduled left limit and a located root bracket.
-        let event_pre_y = self.solver_y_at_time(pre_time)?;
+        let event_pre_y = Rc::new(self.solver_y_at_time(pre_time)?);
         let event_pre_p = self.params.clone();
         Ok((event_pre_y, event_pre_p))
     }
@@ -1734,8 +1745,12 @@ impl SolveMeKernel {
         &mut self,
         root_indices: &[usize],
     ) -> Result<(), MeError> {
-        clear_scheduled_root_relation_memory(self.runtime.model(), root_indices, &mut self.params)
-            .map_err(contract)
+        clear_scheduled_root_relation_memory(
+            self.runtime.model(),
+            root_indices,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
+        )
+        .map_err(contract)
     }
 
     pub(super) fn seed_scheduled_root_relation_overrides(
@@ -1804,7 +1819,7 @@ impl SolveMeKernel {
         let outcome = runtime.apply_projected_initial_event_boundary(
             ProjectedInitialEventInput {
                 y: &mut solver_y,
-                p: &mut self.params,
+                p: Rc::make_mut(&mut self.params).as_mut_slice(),
                 t_start: self.time,
                 t_end: self.stop_time,
                 tol,

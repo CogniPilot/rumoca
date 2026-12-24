@@ -106,7 +106,7 @@ impl SolveMeKernel {
                 .problem
                 .solve_layout
                 .terminal_event_parameter_index
-            && let Some(slot) = self.params.get_mut(index)
+            && let Some(slot) = std::rc::Rc::make_mut(&mut self.params).get_mut(index)
         {
             *slot = 1.0;
         }
@@ -188,7 +188,7 @@ impl SolveMeKernel {
         let event_pre_y = if let Some(event_pre_y) = self.boundary_event_pre_y.clone() {
             event_pre_y
         } else {
-            self.current_solver_y()?
+            std::rc::Rc::new(self.current_solver_y()?)
         };
         let event_pre_p = self
             .boundary_event_pre_p
@@ -207,7 +207,7 @@ impl SolveMeKernel {
         self.parameter_observations.invalidate();
         self.params.clone_from(&event_pre_p);
         if let Some((index, value)) = terminal
-            && let Some(slot) = self.params.get_mut(index)
+            && let Some(slot) = std::rc::Rc::make_mut(&mut self.params).get_mut(index)
         {
             *slot = value;
         }
