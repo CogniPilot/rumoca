@@ -8,6 +8,7 @@ pub(in crate::emit) mod layouts;
 pub(in crate::emit) mod register_layout;
 
 use super::*;
+use rumoca_ir_solve::RootRegisterTarget;
 use wasm_encoder::MemorySection;
 
 #[derive(Clone)]
@@ -47,7 +48,17 @@ impl ArenaPlan {
         rank: usize,
         policy: crate::CheckedNativeWasmCapacityPolicy,
     ) -> Result<Self, String> {
-        Self::required_with_profile(rows, rank, policy, false)
+        Self::required_with_profile(rows, rank, policy, false, register_layout::default_target())
+    }
+
+    pub(super) fn exact_refresh(rows: &[Vec<LinearOp>]) -> Result<Self, String> {
+        Self::required_with_profile(
+            rows,
+            0,
+            crate::CheckedNativeWasmCapacityPolicy::default(),
+            false,
+            register_layout::exact_refresh_target(),
+        )
     }
 
     pub(super) fn required_directional(
@@ -59,6 +70,7 @@ impl ArenaPlan {
             rank,
             crate::CheckedNativeWasmCapacityPolicy::default(),
             true,
+            register_layout::default_target(),
         )
     }
 
@@ -76,6 +88,7 @@ impl ArenaPlan {
         rank: usize,
         policy: crate::CheckedNativeWasmCapacityPolicy,
         directional: bool,
+        target: RootRegisterTarget,
     ) -> Result<Self, String> {
         conditional::visit_operations(rows, |operation| validate_profile(operation, directional))?;
         let layouts = rows
@@ -83,7 +96,9 @@ impl ArenaPlan {
             .map(|program| {
                 Ok(IssuedRegisterLayout {
                     program: program.clone().into(),
-                    layout: std::rc::Rc::new(register_layout::RegisterLayout::derive(program)?),
+                    layout: std::rc::Rc::new(register_layout::RegisterLayout::for_target(
+                        program, target,
+                    )?),
                     gathers: std::rc::Rc::new(rumoca_ir_solve::BorrowedParameterGathers::derive(
                         program,
                     )),
@@ -145,7 +160,6 @@ impl ArenaPlan {
         ]
     }
 
-    #[cfg(feature = "diagnostic-root-scalar-locals")]
     pub(in crate::emit) fn scalar_local_count(&self) -> u32 {
         self.layouts
             .iter()
@@ -295,9 +309,8 @@ impl BodyEmitter<'_> {
         counter: Option<u32>,
         stride: usize,
     ) -> Result<(), String> {
-        #[cfg(feature = "diagnostic-root-scalar-locals")]
-        if self.diagnostic_scalar_local(start)?.is_some() {
-            return Err("diagnostic scalar local cannot be addressed".into());
+        if self.value_local_slot(start)?.is_some() {
+            return Err("issued value local cannot be addressed".into());
         }
         let start = self.physical_arena_register(start)?;
         self.push_absolute_arena_address(start, counter, stride)
@@ -357,7 +370,6 @@ impl BodyEmitter<'_> {
             .checked_mul(8)
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("native output address overflow")?;
-        #[cfg(feature = "diagnostic-root-scalar-locals")]
         if self.has_value_local(&[start])? {
             for element in 0..count {
                 let offset = u64::try_from(element)

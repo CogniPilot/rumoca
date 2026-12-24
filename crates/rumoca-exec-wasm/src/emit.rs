@@ -375,8 +375,7 @@ struct BodyEmitter<'a> {
     register_base: Reg,
     root_program_cursor: usize,
     root_register_layout: Option<std::rc::Rc<arena::register_layout::RegisterLayout>>,
-    #[cfg(feature = "diagnostic-root-scalar-locals")]
-    diagnostic_scalar_base: Option<u32>,
+    value_local_base: Option<u32>,
     region_frame_end: Option<Reg>,
     conditional_region: Option<conditional::Region>,
     gather_faults: Vec<crate::NativeGatherFault>,
@@ -420,8 +419,7 @@ impl<'a> BodyEmitter<'a> {
             register_base: 0,
             root_program_cursor: 0,
             root_register_layout: None,
-            #[cfg(feature = "diagnostic-root-scalar-locals")]
-            diagnostic_scalar_base: None,
+            value_local_base: None,
             region_frame_end: None,
             conditional_region: None,
             gather_faults: Vec::new(),
@@ -871,8 +869,7 @@ impl<'a> BodyEmitter<'a> {
     }
 
     fn push_reg(&mut self, reg: Reg) -> Result<(), String> {
-        #[cfg(feature = "diagnostic-root-scalar-locals")]
-        if let Some(local) = self.diagnostic_scalar_local(reg)? {
+        if let Some(local) = self.value_local_slot(reg)? {
             self.push(Instruction::LocalGet(local));
             return Ok(());
         }
@@ -886,8 +883,7 @@ impl<'a> BodyEmitter<'a> {
     }
 
     fn set_reg(&mut self, reg: Reg) -> Result<(), String> {
-        #[cfg(feature = "diagnostic-root-scalar-locals")]
-        if let Some(local) = self.diagnostic_scalar_local(reg)? {
+        if let Some(local) = self.value_local_slot(reg)? {
             self.push(Instruction::LocalSet(local));
             return Ok(());
         }
@@ -902,12 +898,11 @@ impl<'a> BodyEmitter<'a> {
         Ok(())
     }
 
-    #[cfg(feature = "diagnostic-root-scalar-locals")]
-    fn diagnostic_scalar_local(&self, register: Reg) -> Result<Option<u32>, String> {
+    fn value_local_slot(&self, register: Reg) -> Result<Option<u32>, String> {
         if self.conditional_region.is_some() || self.register_base != 0 {
             return Ok(None);
         }
-        let Some(base) = self.diagnostic_scalar_base else {
+        let Some(base) = self.value_local_base else {
             return Ok(None);
         };
         self.root_register_layout
@@ -915,7 +910,7 @@ impl<'a> BodyEmitter<'a> {
             .and_then(|layout| layout.scalar_local_slot(register))
             .map(|slot| {
                 base.checked_add(slot)
-                    .ok_or_else(|| "diagnostic scalar local index overflow".into())
+                    .ok_or_else(|| "issued value local index overflow".into())
             })
             .transpose()
     }

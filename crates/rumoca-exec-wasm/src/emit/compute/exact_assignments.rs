@@ -498,22 +498,20 @@ fn emit_programs(
 ) -> Result<EmittedFunction, String> {
     let mut locals = ready.arena.locals();
     locals.extend([(2, ValType::I32), (1, ValType::I64)]);
-    #[cfg(feature = "diagnostic-root-scalar-locals")]
-    let diagnostic_scalar_base = LOCAL_BASE
+    let value_local_base = LOCAL_BASE
         .checked_add(locals.iter().try_fold(0u32, |sum, &(count, _)| {
             sum.checked_add(count)
-                .ok_or("diagnostic existing local count overflow")
+                .ok_or("exact existing local count overflow")
         })?)
-        .ok_or("diagnostic scalar local base overflow")?;
-    #[cfg(feature = "diagnostic-root-scalar-locals")]
-    {
-        let scalar_count = ready.arena.scalar_local_count();
-        if diagnostic_scalar_base
+        .ok_or("exact value local base overflow")?;
+    let scalar_count = ready.arena.scalar_local_count();
+    if scalar_count != 0 {
+        if value_local_base
             .checked_sub(LOCAL_BASE)
             .and_then(|n| n.checked_add(scalar_count))
             .is_none_or(|total| total > crate::typed_call::cost::ENGINE_LOCAL_LIMIT)
         {
-            return Err("diagnostic root function local capacity exceeded".into());
+            return Err("exact root function local capacity exceeded".into());
         }
         locals.push((scalar_count, ValType::F64));
     }
@@ -525,10 +523,7 @@ fn emit_programs(
         .map(|fault| fault.status)
         .collect::<Vec<_>>();
     let mut emitter = BodyEmitter::new(catalog, &mut function);
-    #[cfg(feature = "diagnostic-root-scalar-locals")]
-    {
-        emitter.diagnostic_scalar_base = Some(diagnostic_scalar_base);
-    }
+    emitter.value_local_base = (scalar_count != 0).then_some(value_local_base);
     emitter.private_seed_offset = seed_offset;
     emitter.seed_slots = ready.plan.seed_slots;
     if !ready.observations.is_empty() {
