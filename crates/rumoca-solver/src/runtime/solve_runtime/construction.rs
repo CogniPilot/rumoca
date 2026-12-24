@@ -631,6 +631,9 @@ impl SolveRuntime {
             clock_partition_work_y: RefCell::new(Vec::new()),
             clock_partition_work_p: RefCell::new(Vec::new()),
             guarded_assignment_programs,
+            guarded_rows_read_frozen_entry: guarded_assignments::can_read_frozen_event_entry(
+                &model.problem.discrete,
+            ),
             event_transaction_programs,
             event_transaction_coverage,
             accepted_step_assertions,

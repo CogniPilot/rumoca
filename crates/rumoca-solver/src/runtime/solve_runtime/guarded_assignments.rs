@@ -6,6 +6,50 @@ use crate::RuntimeSolveError;
 
 use super::event_update::DiscretePreSnapshot;
 
+/// The ordered guarded row walk can read its immutable entry when no
+/// execution reads a preceding row's writes. Check complete execution reads
+/// (including branch guards and checked effects), not only output dependencies.
+pub(super) fn can_read_frozen_event_entry(discrete: &solve::DiscreteSolveSystem) -> bool {
+    let mut prior_y = solve::IndexIntervals::default();
+    let mut prior_p = solve::IndexIntervals::default();
+    let ordered_clocked = !discrete.clock_partition_order.is_empty();
+    for owner in &discrete.guarded_assignments {
+        if ordered_clocked && owner.is_clock_owned() {
+            continue;
+        }
+        if !prior_y.is_empty()
+            && !solve::StructuralPattern::derive_execution_y_dependency_ranges(
+                owner.program(),
+                Some(owner.span()),
+            )
+            .is_ok_and(|reads| reads.intersection(&prior_y).is_empty())
+        {
+            return false;
+        }
+        if !prior_p.is_empty()
+            && !solve::StructuralPattern::derive_execution_p_dependency_ranges(
+                owner.program(),
+                Some(owner.span()),
+            )
+            .is_ok_and(|reads| reads.intersection(&prior_p).is_empty())
+        {
+            return false;
+        }
+        for range in owner.target_ranges() {
+            let (writes, start) = match range.base() {
+                solve::ScalarSlot::Y { index, .. } => (&mut prior_y, index),
+                solve::ScalarSlot::P { index, .. } => (&mut prior_p, index),
+                _ => return false,
+            };
+            let Some(end) = start.checked_add(range.count()) else {
+                return false;
+            };
+            *writes = writes.union(&solve::IndexIntervals::range(start, end));
+        }
+    }
+    true
+}
+
 impl ScalarExecutionView<'_> {
     pub(super) fn guarded_assignment_active_at(
         &self,
@@ -251,4 +295,42 @@ fn guarded_relation_override(
     overrides.iter().find_map(|&(root, value)| {
         (relation_targets.get(root).copied().flatten() == Some(target)).then_some(value)
     })
+}
+
+#[cfg(test)]
+mod frozen_event_entry_tests {
+    use super::*;
+
+    fn reads_parameter(index: usize, destination: usize) -> solve::GuardedAssignmentProgram {
+        let span = rumoca_core::Span::from_offsets(
+            rumoca_core::SourceId::from_source_name("guarded_event_read.mo"),
+            1,
+            2,
+        );
+        solve::GuardedAssignmentProgram::checked(
+            vec![
+                solve::LinearOp::LoadP { dst: 0, index },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ],
+            span.require_provenance("guarded fixture").unwrap(),
+            [(solve::scalar_slot_p(destination), 1)],
+            solve::DiscreteRowRole::Equation,
+            solve::DiscreteEventPreMode::FollowCurrent,
+            false,
+            solve::IntegratorHistoryEffect::Preserve,
+            vec![],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn keeps_ordered_work_when_a_later_guarded_row_reads_an_earlier_write() {
+        let mut system = solve::DiscreteSolveSystem {
+            guarded_assignments: vec![reads_parameter(0, 2), reads_parameter(1, 3)],
+            ..Default::default()
+        };
+        assert!(can_read_frozen_event_entry(&system));
+        system.guarded_assignments[1] = reads_parameter(2, 3);
+        assert!(!can_read_frozen_event_entry(&system));
+    }
 }

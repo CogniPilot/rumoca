@@ -402,6 +402,7 @@ struct ScalarExecutionInventory {
     clock_partition_work_y: RefCell<Vec<f64>>,
     clock_partition_work_p: RefCell<Vec<f64>>,
     guarded_assignment_programs: Vec<PreparedGuardedAssignmentProgram>,
+    guarded_rows_read_frozen_entry: bool,
     event_transaction_programs: Vec<PreparedEventTransactionProgram>,
     event_transaction_coverage: PreparedEventTransactionCoverage,
     /// Per event action, whether an accepted step checks it: an error-level

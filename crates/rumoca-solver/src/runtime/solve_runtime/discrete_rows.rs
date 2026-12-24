@@ -1579,6 +1579,14 @@ impl ScalarExecutionView<'_> {
         // programs in issued order over a working state that carries each
         // produced value forward gives every reader the instant's value; a
         // program with no such reader sees exactly the pass-entry state.
+        // With independent guarded reads, no private work value is observed
+        // before the staged writes commit. Keep the ordinary path for relation
+        // overrides, trace output, or caller coordinates outside the layout.
+        let frozen_entry = self.scalar.guarded_rows_read_frozen_entry
+            && input.snapshot.root_relation_overrides.is_empty()
+            && input.eval_y.len() == self.model.problem.layout.y_scalars()
+            && input.eval_p.len() == self.model.problem.layout.p_scalars()
+            && !tracing::enabled!(target: "rumoca_solver::guarded_assignments", tracing::Level::TRACE);
         let mut work = None;
         for program_index in 0..self.scalar.guarded_assignment_programs.len() {
             if self.scalar.event_transaction_coverage.guarded_assignments[program_index] {
@@ -1605,13 +1613,17 @@ impl ScalarExecutionView<'_> {
             if !self.guarded_assignment_accepts_snapshot(program_index, input.snapshot, input.t)? {
                 continue;
             }
-            if work.is_none() {
+            if work.is_none() && !frozen_entry {
                 work = Some((
                     copy_runtime_values(input.eval_y, "guarded row work y")?,
                     copy_runtime_values(input.eval_p, "guarded row work p")?,
                 ));
             }
-            let (work_y, work_p) = work.as_mut().expect("an admitted row owns work storage");
+            let (work_y, work_p) = work
+                .as_ref()
+                .map_or((input.eval_y, input.eval_p), |(y, p)| {
+                    (y.as_slice(), p.as_slice())
+                });
             let row_p = eval_p_cache.params(work_p);
             let row_p_with_root_overrides;
             let row_p = if input.snapshot.root_relation_overrides.is_empty() {
@@ -1632,13 +1644,15 @@ impl ScalarExecutionView<'_> {
                 input.t,
                 &mut values,
             )?;
-            self.apply_guarded_assignment_outputs(
-                program_index,
-                &values,
-                input.snapshot.root_relation_overrides,
-                work_y,
-                work_p,
-            )?;
+            if let Some((work_y, work_p)) = work.as_mut() {
+                self.apply_guarded_assignment_outputs(
+                    program_index,
+                    &values,
+                    input.snapshot.root_relation_overrides,
+                    work_y,
+                    work_p,
+                )?;
+            }
             guarded_values.push((program_index, values));
         }
         Ok(guarded_values)
