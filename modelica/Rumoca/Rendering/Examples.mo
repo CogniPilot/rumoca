@@ -169,6 +169,19 @@ package Examples "Native Modelica rendering of ECS entity data"
     annotation(experiment(StopTime=1,Interval=0.025));
   end MeshOccluder;
 
+  model CornerCrossing "Oblique edge spanning a pixel corner with both endpoints outside"
+    MeshEdgeSample view;
+  protected
+    Real shift;
+  equation
+    shift = 0.05*time - 0.025;
+    view.vertices[1,:,:] = {{0.6+shift,0.2+shift,2},{0.2+shift,0.6+shift,2},{-3,-3,2}};
+    view.colors = [1,0.4,0.2];
+    view.background = {0,0,0};
+    view.pixel = {0,0};
+    annotation(experiment(StopTime=1,Interval=0.025));
+  end CornerCrossing;
+
   model Pixel "Sphere and plane proof for one GPU invocation"
     input Real width(min=1)=64;
     input Real height(min=1)=48;
