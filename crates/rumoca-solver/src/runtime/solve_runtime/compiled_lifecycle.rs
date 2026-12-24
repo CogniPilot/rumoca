@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod root_batches;
 #[cfg(test)]
 mod tests;
 
@@ -300,6 +301,7 @@ pub(super) struct CompiledLifecycle {
     visible: CompiledPrograms,
     event_conditions: CompiledPrograms,
     roots: Rc<CompiledPrograms>,
+    root_selections: Option<root_batches::RootSelections>,
     root_expression: Rc<dyn CompiledSolveExpression>,
     structured: CompiledPrograms,
     initialization_updates: CompiledPrograms,
@@ -316,6 +318,7 @@ impl CompiledLifecycle {
     pub(super) fn new(
         source: &solve::SolveExecutionSource,
         (visible, visible_plan): (&solve::ScalarProgramBlock, Option<&VisibleValuePlan>),
+        root_plan: Option<&RootConditionPlan>,
         structured: &solve::ScalarProgramBlock,
         guarded: &[PreparedGuardedAssignmentProgram],
         backend: &dyn SolveExecutionBackend,
@@ -350,9 +353,21 @@ impl CompiledLifecycle {
             solve::RetainedAssertionSource::RootConditions,
             backend,
         )?);
+        let root_source = &model.problem.events.root_conditions;
+        let root_selections = root_plan
+            .map(|plan| {
+                let prepare = |selection| {
+                    root_batches::RootSelection::prepare(selection, &roots, root_source, backend)
+                };
+                Ok::<_, EvalSolveError>(root_batches::RootSelections {
+                    evaluated: prepare(&plan.evaluated)?,
+                    search: prepare(&plan.search)?,
+                })
+            })
+            .transpose()?;
         let root_expression = Rc::new(CompiledRootBlock {
             programs: Rc::clone(&roots),
-            source: model.problem.events.root_conditions.clone(),
+            source: root_source.clone(),
             values: RefCell::default(),
             staged: RefCell::default(),
         });
@@ -369,6 +384,7 @@ impl CompiledLifecycle {
                 backend,
             )?,
             roots,
+            root_selections,
             root_expression,
             structured: compile("structured_discrete_rhs", structured)?,
             initialization_updates: compile(
@@ -438,6 +454,22 @@ impl ScalarExecutionInventory {
 }
 
 impl ScalarExecutionView<'_> {
+    pub(super) fn eval_batched_roots(
+        &self,
+        search_only: bool,
+        point: RowEvalPoint<'_>,
+        out: &mut [f64],
+    ) -> Option<Result<(), RuntimeSolveError>> {
+        let lifecycle = self.scalar.lifecycle()?;
+        let selections = lifecycle.root_selections.as_ref()?;
+        let selection = if search_only {
+            &selections.search
+        } else {
+            &selections.evaluated
+        };
+        Some(selection.as_ref()?.call(self, &lifecycle.roots, point, out))
+    }
+
     pub(super) fn event_action_message(
         &self,
         action: &solve::SolveEventAction,

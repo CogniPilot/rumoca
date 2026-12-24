@@ -30,6 +30,14 @@ pub struct PrecompiledPrivatePrograms {
 }
 
 impl PrecompiledPrivatePrograms {
+    /// A recorded optional entry is eligible for a complete checked bind.
+    /// The key match itself grants no execution authority.
+    pub fn has_entry_at(&self, index: usize, source_key: &str) -> bool {
+        self.entries
+            .get(index)
+            .is_some_and(|entry| entry.source_key == source_key)
+    }
+
     pub fn from_compiled(programs: &[CompiledPrivateProgramWasm]) -> Self {
         let mut indices = BTreeMap::new();
         let mut modules = Vec::new();

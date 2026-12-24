@@ -28,6 +28,29 @@ struct BoundProgram {
 
 struct NumericProgram(BoundProgram);
 
+pub(super) fn compile_numeric_batch(
+    block: ScalarProgramBlock,
+    batch: &super::super::batch::ModuleBatch,
+) -> Result<Option<Rc<dyn CompiledSolveExpression>>, rumoca_solver::CompileRefusal> {
+    if !block.uses_local_contiguous_output_indices() {
+        return Err("WASM numeric batch requires packed output placement".into());
+    }
+    let outputs = block.output_count();
+    let entry = batch
+        .request_numeric_batch(block.clone())
+        .map_err(|message| {
+            rumoca_solver::CompileRefusal::new(message, block.first_source_span())
+        })?;
+    Ok(entry.map(|entry| {
+        Rc::new(NumericProgram(BoundProgram {
+            _source: block,
+            layout: Rc::clone(batch.layout()),
+            code: Rc::new((entry, batch.scratch())),
+            outputs,
+        })) as Rc<_>
+    }))
+}
+
 struct DirectionalProgram {
     program: BoundProgram,
     required_seed: usize,

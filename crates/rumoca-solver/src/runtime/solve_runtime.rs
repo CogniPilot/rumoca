@@ -1334,7 +1334,7 @@ impl ScalarExecutionView<'_> {
                 RootConditionPlanEntry::Dynamic => 0.0,
             };
         }
-        self.eval_planned_root_rows(&plan.evaluated, y, params, t, out)
+        self.eval_planned_root_rows(plan, false, RowEvalPoint { y, p: params, t }, out)
     }
 
     fn write_planned_root_search_conditions(
@@ -1346,7 +1346,7 @@ impl ScalarExecutionView<'_> {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         self.write_planned_root_search_defaults(plan, params, t, out)?;
-        self.eval_planned_root_rows(&plan.search, y, params, t, out)
+        self.eval_planned_root_rows(plan, true, RowEvalPoint { y, p: params, t }, out)
     }
 
     fn write_planned_root_search_defaults(
@@ -1370,12 +1370,19 @@ impl ScalarExecutionView<'_> {
 
     fn eval_planned_root_rows(
         &self,
-        selection: &native_specialization::ProgramSelection,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
+        plan: &RootConditionPlan,
+        search_only: bool,
+        point: RowEvalPoint<'_>,
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        if let Some(result) = self.eval_batched_roots(search_only, point, out) {
+            return result;
+        }
+        let selection = if search_only {
+            &plan.search
+        } else {
+            &plan.evaluated
+        };
         self.eval_program_selection_with_native(
             SpecializedRows {
                 block: &self.scalar.root_condition_rows,
@@ -1383,7 +1390,7 @@ impl ScalarExecutionView<'_> {
                 failed: &self.scalar.failed_root_rows,
             },
             selection,
-            RowEvalPoint { y, p: params, t },
+            point,
             out,
         )
     }

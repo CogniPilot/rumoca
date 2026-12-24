@@ -330,6 +330,7 @@ impl SolveRuntime {
                 CompiledLifecycle::new(
                     &model_owner.execution_source(),
                     (&visible_rows, visible_value_plan.as_ref()),
+                    root_condition_plan.as_ref(),
                     &structured_discrete_scalar_rhs,
                     &guarded_assignment_programs,
                     backend.as_ref(),

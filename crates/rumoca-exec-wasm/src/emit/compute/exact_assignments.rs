@@ -190,15 +190,20 @@ fn emit_private_group(
     let mut prefix = Module::new();
     let types = call_program::add_types(&mut prefix);
     let catalog = add_import_section(&mut prefix, &ready.imports, &types);
-    let emitted = (0..entries.len())
-        .map(|entry| {
-            let seed_offset = ready.plan.programs[entry].seed.and(ready.seed_offset);
+    let mut first_program = 0;
+    let emitted = sources
+        .iter()
+        .map(|(block, seed)| {
+            let end = first_program + block.programs().len();
+            let programs = first_program..end;
+            first_program = end;
+            let seed_offset = seed.and(ready.seed_offset);
             emit_programs(
                 &catalog,
                 &ready,
                 layout,
                 true,
-                entry..entry + 1,
+                programs,
                 seed_offset,
                 Placement::STANDALONE,
             )
@@ -545,14 +550,18 @@ fn emit_programs(
     emitter.reset_event_invocations();
     emitter.root_program_cursor = programs.start;
     let end = programs.end;
+    let mut output_start = 0;
     for (kernel, program) in ready.plan.programs[programs].iter().enumerate() {
         // Ordinals count from the function's place in its schedule.
         emitter.kernel_ordinal = placement.kernel_base + kernel;
         emitter.push(Instruction::LocalGet(SEED_PTR_PARAM));
         emitter.push(Instruction::LocalSet(OUT_PTR_PARAM));
-        let outputs = (0..program.block.stored_output_count()).collect::<Vec<_>>();
+        let output_end = output_start + program.block.stored_output_count();
+        let outputs = (output_start..output_end).collect::<Vec<_>>();
         emitter.emit_mapped_programs(&program.block, &outputs)?;
-        if !private {
+        if private {
+            output_start = output_end;
+        } else {
             emit_commit(&mut emitter, &program.targets)?;
         }
     }

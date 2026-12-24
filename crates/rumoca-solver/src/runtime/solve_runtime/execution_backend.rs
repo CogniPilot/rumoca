@@ -238,6 +238,16 @@ pub trait SolveExecutionBackend {
         block: &solve::ScalarProgramBlock,
     ) -> Result<Rc<dyn CompiledSolveExpression>, CompileRefusal>;
 
+    /// Optionally issue one entry that evaluates the independent numeric
+    /// programs in `block` in source order at the same input coordinate.
+    /// Output placement and the first checked execution fault are preserved.
+    fn compile_expression_batch(
+        &self,
+        _block: solve::ScalarProgramBlock,
+    ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, CompileRefusal> {
+        Ok(None)
+    }
+
     /// Prepare an expression used through both whole-block and selected-program
     /// calls. Backends may retain batching when separate entry points would
     /// split a shared owner; the selected call then explicitly declines.

@@ -81,6 +81,33 @@ impl ModuleBatch {
         block: ScalarProgramBlock,
         seed: Option<usize>,
     ) -> Result<Rc<Entry>, String> {
+        self.request_entry(block, seed, true)?
+            .ok_or_else(|| "required private entry was declined".into())
+    }
+
+    pub(super) fn request_numeric_batch(
+        &self,
+        block: ScalarProgramBlock,
+    ) -> Result<Option<Rc<Entry>>, String> {
+        #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
+        if let Some(mode) = &self.mode
+            && !mode.has_optional_private_entry(
+                self.pending.borrow().len(),
+                self.source.as_ref().map_err(Clone::clone)?,
+                &block,
+            )?
+        {
+            return Ok(None);
+        }
+        self.request_entry(block, None, false)
+    }
+
+    fn request_entry(
+        &self,
+        block: ScalarProgramBlock,
+        seed: Option<usize>,
+        required: bool,
+    ) -> Result<Option<Rc<Entry>>, String> {
         let outputs = block.stored_output_count();
         #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
         let loading = matches!(self.mode, Some(super::precompiled::ProgramMode::Load(_)));
@@ -90,6 +117,9 @@ impl ModuleBatch {
             None
         } else {
             let admitted = self.admission.admit(block.clone(), seed);
+            if !required && admitted.is_err() {
+                return Ok(None);
+            }
             #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
             if admitted.is_err()
                 && let Some(mode) = &self.mode
@@ -109,7 +139,7 @@ impl ModuleBatch {
             seed,
         });
         self.pending.borrow_mut().push(Rc::clone(&entry));
-        Ok(entry)
+        Ok(Some(entry))
     }
 
     fn compile_pending(

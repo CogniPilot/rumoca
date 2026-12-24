@@ -313,6 +313,14 @@ impl rumoca_solver::SolveExecutionBackend for WasmExecutionBackend {
         WasmExpression::compile_deferred(block, self.layout(), &self.batch, None)
             .map(|compiled| Rc::new(compiled) as Rc<_>)
     }
+
+    fn compile_expression_batch(
+        &self,
+        block: ScalarProgramBlock,
+    ) -> Result<Option<Rc<dyn rumoca_solver::CompiledSolveExpression>>, rumoca_solver::CompileRefusal>
+    {
+        selected::compile_numeric_batch(block, &self.batch)
+    }
     fn compile_jacobian_expression(
         &self,
         block: &ScalarProgramBlock,

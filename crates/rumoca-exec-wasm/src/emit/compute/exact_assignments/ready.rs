@@ -111,7 +111,7 @@ impl Ready {
             &ready,
             layout,
             true,
-            0..1,
+            0..ready.plan.programs.len(),
             seed,
             super::Placement::STANDALONE,
         )?;
