@@ -28,7 +28,7 @@ function visibleMeshes(scene, camera, ordering) {
   return meshes.sort((a, b) => ordering.ranks.get(a) - ordering.ranks.get(b));
 }
 
-function writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff) {
+function writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity) {
   const {positions, index, uv, colors} = attributes;
   let at = span.first * triangleWidth;
   const stop = span.last * triangleWidth;
@@ -66,29 +66,30 @@ function writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff
       data[at + 7] = layer;
       data[at + 11] = Number(sand);
       data[at + 15] = tint[3];
+      data[at + 23] = blendOpacity;
       at += triangleWidth;
     }
   }
 }
 
-function spanRevision(mesh, attributes, sand, layer, tint, alphaCutoff) {
+function spanRevision(mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity) {
   const tracked = [...Object.values(attributes), mesh.instanceMatrix, mesh.instanceColor];
   return [...tracked.flatMap(attribute => [attribute, attribute?.version ?? attribute?.data?.version]),
-    sand, layer, alphaCutoff, ...tint];
+    sand, layer, alphaCutoff, blendOpacity, ...tint];
 }
 
-function updateChunk(chunk, mesh, attributes, span, sand, layer, tint, alphaCutoff) {
+function updateChunk(chunk, mesh, attributes, span, sand, layer, tint, alphaCutoff, blendOpacity) {
   const count = span.last;
-  const revision = spanRevision(mesh, attributes, sand, layer, tint, alphaCutoff);
+  const revision = spanRevision(mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity);
   if (chunk?.start !== span.start || chunk.end !== span.end || chunk.data.length !== count * triangleWidth) {
     const data = new Float32Array(count * triangleWidth);
-    writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff);
+    writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity);
     return {start: span.start, end: span.end, data, revision, hierarchy: rayTriangleHierarchy(data), changed: true};
   }
   chunk.changed = revision.some((value, i) => value !== chunk.revision[i]);
   if (chunk.changed) {
     chunk.revision = revision;
-    writeFaces(chunk.data, span, mesh, attributes, sand, layer, tint, alphaCutoff);
+    writeFaces(chunk.data, span, mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity);
     refitRayHierarchy(chunk.hierarchy, chunk.data);
   }
   return chunk;
@@ -125,6 +126,7 @@ export function createRayScene(limit, textureLayer) {
           const layer = textureLayer(sand ? terrain.sand : uv && surface.map);
           // Skip holes in transparent map-backed geometry, including the bow number cards.
           const alphaCutoff = Math.max(surface.alphaTest ?? 0, surface.transparent && layer ? .005 : 0);
+          const blendOpacity = surface.transparent ? surface.opacity : -1;
           const print = uv && surface.userData?.surfaceAppearance?.print;
           const printLayer = print ? textureLayer(print.map) : 0;
           const color = surface.color;
@@ -132,7 +134,7 @@ export function createRayScene(limit, textureLayer) {
             (surface.emissiveIntensity ?? 0) * (surface.emissive?.getHex() ? 1 : 0)];
           const attributes = {positions, index, uv, colors: surface.vertexColors ? geometry.getAttribute('color') : undefined};
           const span = {start, end: start + 3 * faces, instances, first: 0, last: included};
-          const chunk = chunks[i] = updateChunk(chunks[i], mesh, attributes, span, sand, layer, tint, alphaCutoff);
+          const chunk = chunks[i] = updateChunk(chunks[i], mesh, attributes, span, sand, layer, tint, alphaCutoff, blendOpacity);
           objects.push({chunk, mesh, printLayer, printRegion: printLayer ? print.uv : undefined});
           count += included;
         }

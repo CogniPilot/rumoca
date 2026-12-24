@@ -69,6 +69,7 @@ test('ray scene keeps transparent decals and model-owned surface prints separate
   const cache = createRayScene(1, map => map === mesh.material.map ? 1 : map === print.map ? 2 : 0);
   const [object] = cache.capture(scene, camera).objects;
   assert(object.chunk.data[3] > 0);
+  assert.equal(object.chunk.data[23], 1);
   assert.equal(object.chunk.data[7], 1);
   assert.equal(object.printLayer, 2);
   assert.deepEqual(object.printRegion, print.uv);
@@ -77,4 +78,8 @@ test('ray scene keeps transparent decals and model-owned surface prints separate
   assert.equal(withoutPrint.printLayer, 0);
   assert.equal(withoutPrint.chunk, object.chunk);
   assert.equal(withoutPrint.chunk.changed, false);
+  mesh.material.opacity = .25;
+  const [translucent] = cache.capture(scene, camera).objects;
+  assert.equal(translucent.chunk.data[23], .25);
+  assert(translucent.chunk.changed);
 });

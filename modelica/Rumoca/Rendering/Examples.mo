@@ -120,6 +120,30 @@ package Examples "Native Modelica rendering of ECS entity data"
     annotation(experiment(StopTime=0.25,Interval=0.25));
   end PathFrame;
 
+  model OccludingPanel "One Modelica image of a straight opaque edge moving across a bright panel"
+    parameter Integer width(min=1)=12, height(min=1)=8;
+    parameter Real angle=0.52 "Angle of the projected normal";
+    parameter Real start=-2 "Initial edge offset in pixel units";
+    parameter Real speed=4 "Projected edge translation per second";
+    output Real rgb[height,width,3] "Box-filtered camera image";
+    output Real dRgbOffset[height,width,3] "Image derivative for the panel translation";
+  protected
+    constant Real behind[3]={0.93,0.59,0.23};
+    constant Real inFront[3]={0.12,0.19,0.33};
+    VisibilityEdge edges[height*width](each normalX=cos(angle),each normalY=sin(angle),
+      each low=inFront,each high=behind);
+  equation
+    for row in 1:height loop
+      for col in 1:width loop
+        edges[(row-1)*width+col].offset=start+speed*time
+          -cos(angle)*(col-(width+1)/2)-sin(angle)*((height+1)/2-row);
+        rgb[row,col,:]=edges[(row-1)*width+col].rgb;
+        dRgbOffset[row,col,:]=edges[(row-1)*width+col].dRgbOffset;
+      end for;
+    end for;
+    annotation(experiment(StopTime=1,Interval=0.02));
+  end OccludingPanel;
+
   model Pixel "Sphere and plane proof for one GPU invocation"
     input Real width(min=1)=64;
     input Real height(min=1)=48;

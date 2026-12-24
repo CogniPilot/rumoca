@@ -139,8 +139,9 @@ independently.
 The Ocean preview exposes **Rendering method** when **Modelica (WebGPU)**
 is selected and the preview server has a compiled ray shader. **Rasterization**
 is the default. The ray-tracing preview uses the visible scene triangles for
-primary visibility, sun shadows, and one water reflection ray. It uses a
-bounded triangle snapshot and simplified optical materials. The WebGPU canvas
+primary visibility, layered transparency, sun shadows, and one water reflection ray.
+It uses a bounded triangle snapshot and simplified optical materials. Both WebGPU
+methods use the same Modelica ocean reflection weights. The WebGPU canvas
 records the simulation time used to render its completed frame. Changing the
 method keeps the current world and camera. High traces at the native viewport
 resolution. Medium and Low trace at 70% and 45% of that size on each axis.
@@ -158,12 +159,15 @@ array and lets callers choose the sample count and bounce limit. Its sphere
 scene demonstrates diffuse path transport. `TextureSample` exposes the
 fixed-mip bilinear sampler and its adjoints, and `SilhouetteSample` exposes a
 smooth coverage model for fitting an ellipsoid from orthographic masks.
+`Examples.OccludingPanel` publishes box-filtered RGB and its derivative as a
+straight foreground boundary moves across the image.
 
 The shader target in `Rumoca.Rendering.Resources/Targets/wgsl-function`
 exports the checked stateless computation and named slots. Compile
-`Rumoca.Rendering.Surface` and `Rumoca.Rendering.OceanEnvironment` with that
-target, then give the two WGSL files to the preview server with
-`--modelica-shader` and `--modelica-ocean-shader`.
+`Rumoca.Rendering.Surface`, `Rumoca.Rendering.OceanEnvironment` and
+`Rumoca.Rendering.OceanReflection` with that target. Pass the WGSL files
+to the preview server with `--modelica-shader`, `--modelica-ocean-shader` and
+`--modelica-water-optics`, respectively.
 
 The library also includes small image formation examples in
 `Rumoca.Rendering`. These use primitive geometry and Modelica equations to

@@ -11,13 +11,14 @@ import {cityPage, oceanRuntimeWorker, published, stagedPacks, starterPage, withV
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
   'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader,
-  'modelica-vertex-shader': modelicaVertexShader, 'modelica-ray-shader': modelicaRayShader, 'bevy-hud': bevyHudPath}} = parseArgs({
+  'modelica-vertex-shader': modelicaVertexShader, 'modelica-ray-shader': modelicaRayShader, 'modelica-water-optics': modelicaWaterOptics, 'bevy-hud': bevyHudPath}} = parseArgs({
   allowPositionals: true,
   options: {port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'},
     'modelica-shader': {type: 'string'}, 'modelica-ocean-shader': {type: 'string'},
-    'modelica-vertex-shader': {type: 'string'}, 'modelica-ray-shader': {type: 'string'}, 'bevy-hud': {type: 'string'}},
+    'modelica-vertex-shader': {type: 'string'}, 'modelica-ray-shader': {type: 'string'}, 'modelica-water-optics': {type: 'string'},
+    'bevy-hud': {type: 'string'}},
 });
-if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE] [--modelica-ocean-shader FILE] [--modelica-vertex-shader FILE] [--modelica-ray-shader FILE] [--bevy-hud DIRECTORY]');
+if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE] [--modelica-ocean-shader FILE] [--modelica-vertex-shader FILE] [--modelica-ray-shader FILE] [--modelica-water-optics FILE] [--bevy-hud DIRECTORY]');
 
 const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
@@ -36,6 +37,9 @@ if (oceanShaderInfo && !oceanShaderInfo.isFile()) throw new Error('The Modelica 
 const vertexShaderFile = modelicaVertexShader && resolve(modelicaVertexShader);
 const vertexShaderInfo = vertexShaderFile && await stat(vertexShaderFile);
 if (vertexShaderInfo && !vertexShaderInfo.isFile()) throw new Error('The Modelica vertex shader path must be a file.');
+const waterOpticsFile = modelicaWaterOptics && resolve(modelicaWaterOptics);
+const waterOpticsInfo = waterOpticsFile && await stat(waterOpticsFile);
+if (waterOpticsInfo && !waterOpticsInfo.isFile()) throw new Error('The Modelica water optics path must be a file.');
 const rayShaderFile = modelicaRayShader && resolve(modelicaRayShader);
 const rayShaderInfo = rayShaderFile && await stat(rayShaderFile);
 if (rayShaderInfo && !rayShaderInfo.isFile()) throw new Error('The Modelica ray shader path must be a file.');
@@ -62,6 +66,8 @@ async function entry(path) {
     return {file: oceanShaderFile, size: oceanShaderInfo.size};
   if (path === '/sim/assets/modelica-render/viewport-vertex.wgsl' && vertexShaderInfo)
     return {file: vertexShaderFile, size: vertexShaderInfo.size};
+  if (path === '/sim/assets/modelica-render/water-optics.wgsl' && waterOpticsInfo)
+    return {file: waterOpticsFile, size: waterOpticsInfo.size};
   if (path === '/sim/assets/modelica-render/ray-triangle.wgsl' && rayShaderInfo)
     return {file: rayShaderFile, size: rayShaderInfo.size};
   if (path === '/sim/assets/modelica-render/surface.wgsl' && shaderInfo)
@@ -183,7 +189,7 @@ const server = createServer(async (request, response) => {
       'Cache-Control': 'no-store'};
     if (path === '/sim/ocean.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const oceanRenderer = shaderFile && oceanShaderFile ? ' data-modelica-ocean="true"' : '';
+      const oceanRenderer = shaderFile && oceanShaderFile && waterOpticsFile ? ' data-modelica-ocean="true"' : '';
       const ray = oceanRenderer && rayShaderFile ? ' data-modelica-ray="true"' : '';
       const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}${gui}${oceanRenderer}${ray}>`);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('ocean.html', page, version));

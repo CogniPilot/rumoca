@@ -6969,7 +6969,9 @@ async function run(saved=readReset(),carried){
         if(drawOcean){
           if(gpuViewport){
             const environment={tide:ocean.U.tide.value,sun:ocean.U.sunDir.value,sunLight:sun,
-              seaState:$('seaState').valueAsNumber,simulationTime:t,quality:selector.value};
+              seaState:$('seaState').valueAsNumber,simulationTime:t,quality:selector.value,
+              water:{swell:ocean.U.swell.value,center:ocean.U.swellCenter.value,
+                wind:Math.hypot(...wind)*ocean.U.rippleScale.value,reflections:!profile.skipCaptures}};
             if(modelicaOcean)Object.assign(environment,{
               eyeHeight,waveTime:opticalTime,waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,
               beacon:station?.beacon,rain:rain.visible?rain:undefined,breakers:profile.breakers,shafts:storm?0:profile.shafts,

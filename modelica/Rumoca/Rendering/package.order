@@ -4,6 +4,9 @@ RayTriangle
 Surface
 TextureSample
 SilhouetteSample
+StraightEdgeCoverage
+VisibilityEdge
 ViewportVertex
 OceanEnvironment
+OceanReflection
 Examples
