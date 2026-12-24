@@ -1,4 +1,4 @@
-import {collectRayTriangles, rayTriangleHierarchy, refitRayHierarchy} from './modelica-ray-scene.mjs';
+import {createRayScene, rayObjectBounds, rayTriangleHierarchy, triangleWidth} from './modelica-ray-scene.mjs';
 
 const settings = (name, source) => ['X', 'Y', 'Z'].map((axis, i) =>
   'p[rumoca_p_' + name + axis.toLowerCase() + '] = ' + source + '[' + i + '];').join('\n');
@@ -22,6 +22,12 @@ struct Triangle {
     uvAB: vec4<f32>,
     uvC: vec4<f32>,
 };
+struct SceneObject {
+    world: mat4x4<f32>,
+    inverseWorld: mat4x4<f32>,
+    ranges: vec4<f32>,
+    printRegion: vec4<f32>,
+};
 struct Ray {
     origin: vec3<f32>,
     direction: vec3<f32>,
@@ -30,68 +36,101 @@ struct Hit {
     distance: f32,
     diffuse: f32,
     triangle: u32,
+    objectIndex: u32,
     uv: vec2<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
 @group(0) @binding(2) var<storage, read> triangles: array<Triangle>;
-@group(0) @binding(3) var<storage, read> order: array<u32>;
+@group(0) @binding(3) var<storage, read> bounds: array<Node>;
 @group(0) @binding(4) var layers: texture_2d_array<f32>;
 @group(0) @binding(5) var imageSampler: sampler;
+@group(0) @binding(6) var<storage, read> objects: array<SceneObject>;
 
-fn triangle_hit(ray: Ray, triangle: Triangle, sun: vec3<f32>) -> vec4<f32> {
+fn triangle_hit(ray: Ray, triangle: Triangle, world: mat4x4<f32>) -> vec4<f32> {
+    let a = (world * vec4<f32>(triangle.a.xyz, 1.0)).xyz;
+    let bWorld = (world * vec4<f32>(triangle.b.xyz, 1.0)).xyz;
+    let cWorld = (world * vec4<f32>(triangle.c.xyz, 1.0)).xyz;
+    let sun = camera.sunAndTide.xyz;
     var p: array<f32, rumoca_p_count>;
     ${settings('o', 'ray.origin')}
     ${settings('d', 'ray.direction')}
-    ${settings('a', 'triangle.a')}
-    ${settings('b', 'triangle.b')}
-    ${settings('c', 'triangle.c')}
+    ${settings('a', 'a')}
+    ${settings('b', 'bWorld')}
+    ${settings('c', 'cWorld')}
     p[rumoca_p_sunX] = sun.x;
     p[rumoca_p_sunY] = sun.y;
     p[rumoca_p_sunZ] = sun.z;
     let y = rumoca_evaluate(p, 0.0);
     let b = y[rumoca_y_weightB];
     let c = y[rumoca_y_weightC];
-    let uv = (1.0 - b - c) * triangle.uvAB.xy + b * triangle.uvAB.zw + c * triangle.uvC.xy;
+    let uv = select((1.0 - b - c) * triangle.uvAB.xy + b * triangle.uvAB.zw + c * triangle.uvC.xy,
+        ((1.0 - b - c) * a.xy + b * bWorld.xy + c * cWorld.xy) * 0.1, triangle.c.w > 0.0);
     return vec4<f32>(y[rumoca_y_distance], y[rumoca_y_diffuse], uv);
 }
 
-fn trace(ray: Ray, limit: f32, anyHit: bool) -> Hit {
-    var hit = Hit(limit, 0.0, 0xFFFFFFFFu, vec2<f32>(0.0));
-    if (camera.countAndTime.x == 0.0) { return hit; }
-    let minimum = select(vec3<f32>(-1e-8), vec3<f32>(1e-8), ray.direction >= vec3<f32>(0.0));
-    let reciprocal = 1.0 / select(minimum, ray.direction, abs(ray.direction) > vec3<f32>(1e-8));
-    var stack: array<u32, 32>;
-    stack[0] = 0u;
-    var items = 1u;
-    while (items > 0u) {
-        items--;
-        let node = nodes[stack[items]];
-        let a = (node.lowAndChild.xyz - ray.origin) * reciprocal;
-        let b = (node.highAndCount.xyz - ray.origin) * reciprocal;
-        let low = min(a, b);
-        let high = max(a, b);
-        let entry = max(0.0, max(low.x, max(low.y, low.z)));
-        let exit = min(hit.distance, min(high.x, min(high.y, high.z)));
-        if (entry > exit) {
-            continue;
-        }
+fn inverse_direction(direction: vec3<f32>) -> vec3<f32> {
+    let minimum = select(vec3<f32>(-1e-8), vec3<f32>(1e-8), direction >= vec3<f32>(0.0));
+    return 1.0 / select(minimum, direction, abs(direction) > vec3<f32>(1e-8));
+}
+
+fn intersects(node: Node, ray: Ray, reciprocal: vec3<f32>, limit: f32, padding: f32) -> bool {
+    let a = (node.lowAndChild.xyz - vec3<f32>(padding) - ray.origin) * reciprocal;
+    let b = (node.highAndCount.xyz + vec3<f32>(padding) - ray.origin) * reciprocal;
+    let low = min(a, b);
+    let high = max(a, b);
+    return max(0.0, max(low.x, max(low.y, low.z))) <= min(limit, min(high.x, min(high.y, high.z)));
+}
+
+fn trace_object(ray: Ray, objectIndex: u32, closest: Hit, anyHit: bool) -> Hit {
+    let object = objects[objectIndex];
+    let localRay = Ray((object.inverseWorld * vec4<f32>(ray.origin, 1.0)).xyz,
+        (object.inverseWorld * vec4<f32>(ray.direction, 0.0)).xyz);
+    let reciprocal = inverse_direction(localRay.direction);
+    let nodeBase = u32(object.ranges.x);
+    let triangleBase = u32(object.ranges.y);
+    let padding = 2e-6 * max(1.0, max(abs(localRay.origin.x), max(abs(localRay.origin.y), abs(localRay.origin.z))));
+    var hit = closest;
+    var nodeIndex = 0u;
+    while (nodeIndex < u32(object.ranges.z)) {
+        let node = nodes[nodeBase + nodeIndex];
+        let internal = node.highAndCount.w < 0.0;
         let child = u32(node.lowAndChild.w);
-        if (node.highAndCount.w < 0.0) {
-            stack[items] = child;
-            stack[items + 1u] = u32(-node.highAndCount.w);
-            items += 2u;
-        } else {
+        let enters = intersects(node, localRay, reciprocal, hit.distance, padding);
+        nodeIndex = select(nodeIndex + 1u, child, internal && !enters);
+        if (enters && !internal) {
             let end = child + u32(node.highAndCount.w);
             for (var i = child; i < end; i++) {
-                let face = order[i];
+                let face = triangleBase + i;
                 let triangle = triangles[face];
-                let surface = triangle_hit(ray, triangle, camera.sunAndTide.xyz);
+                let surface = triangle_hit(ray, triangle, object.world);
                 if (surface.x >= hit.distance) { continue; }
                 if (triangle.a.w > 0.0 &&
                     textureSampleLevel(layers, imageSampler, surface.zw, i32(triangle.b.w), 0.0).a < triangle.a.w) { continue; }
-                hit = Hit(surface.x, surface.y, face, surface.zw);
+                hit = Hit(surface.x, surface.y, face, objectIndex, surface.zw);
                 if (anyHit) { return hit; }
+            }
+        }
+    }
+    return hit;
+}
+
+fn trace(ray: Ray, limit: f32, anyHit: bool) -> Hit {
+    var hit = Hit(limit, 0.0, 0xFFFFFFFFu, 0u, vec2<f32>(0.0));
+    if (camera.countAndTime.x == 0.0) { return hit; }
+    let reciprocal = inverse_direction(ray.direction);
+    var nodeIndex = 0u;
+    while (nodeIndex < u32(camera.countAndTime.z)) {
+        let node = bounds[nodeIndex];
+        let internal = node.highAndCount.w < 0.0;
+        let child = u32(node.lowAndChild.w);
+        let enters = intersects(node, ray, reciprocal, hit.distance, 0.0);
+        nodeIndex = select(nodeIndex + 1u, child, internal && !enters);
+        if (enters && !internal) {
+            let end = child + u32(node.highAndCount.w);
+            for (var i = child; i < end; i++) {
+                hit = trace_object(ray, i, hit, anyHit);
+                if (anyHit && hit.triangle != 0xFFFFFFFFu) { return hit; }
             }
         }
     }
@@ -105,10 +144,24 @@ fn sky(direction: vec3<f32>) -> vec3<f32> {
         mix(vec3<f32>(0.53, 0.65, 0.76), vec3<f32>(0.14, 0.34, 0.58), height), day);
 }
 
+fn surface_print(ray: Ray, hit: Hit, surface: Triangle) -> vec4<f32> {
+    let object = objects[hit.objectIndex];
+    if (object.ranges.w == 0.0) { return vec4<f32>(0.0); }
+    let local = (hit.uv - object.printRegion.xy) / object.printRegion.zw;
+    if (any(local < vec2<f32>(0.0)) || any(local > vec2<f32>(1.0))) { return vec4<f32>(0.0); }
+    let direction = (object.inverseWorld * vec4<f32>(ray.direction, 0.0)).xyz;
+    let normal = cross(surface.b.xyz - surface.a.xyz, surface.c.xyz - surface.a.xyz);
+    let front = dot(direction, normal) < 0.0;
+    let uv = vec2<f32>(select(1.0 - local.x, local.x, front), local.y);
+    return textureSampleLevel(layers, imageSampler, uv, i32(object.ranges.w), 0.0);
+}
+
 fn surface_color(ray: Ray, hit: Hit, shadows: bool) -> vec3<f32> {
     let surface = triangles[hit.triangle];
     let material = surface.material;
-    let color = textureSampleLevel(layers, imageSampler, hit.uv, i32(surface.b.w), 0.0).rgb;
+    let base = material.rgb * textureSampleLevel(layers, imageSampler, hit.uv, i32(surface.b.w), 0.0).rgb;
+    let ink = surface_print(ray, hit, surface);
+    let color = mix(base, ink.rgb, ink.a);
     let sun = camera.sunAndTide.xyz;
     var sunlight = hit.diffuse * smoothstep(-0.10, 0.12, sun.z);
     if (shadows && sunlight > 0.0) {
@@ -117,7 +170,7 @@ fn surface_color(ray: Ray, hit: Hit, shadows: bool) -> vec3<f32> {
     }
     let day = smoothstep(-0.13, 0.11, sun.z);
     let ambient = mix(vec3<f32>(0.045, 0.061, 0.088), vec3<f32>(0.32), day);
-    return material.rgb * color * (ambient + 0.68 * sunlight + material.a);
+    return color * (ambient + 0.68 * sunlight + material.a);
 }
 
 struct Pixel {
@@ -159,6 +212,67 @@ struct Pixel {
     return vec4<f32>(pow(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0/2.2)), 1.0);
 }
 `;
+
+const objectWidth = 40;
+
+function packedObjects(objects, order) {
+  const packed = new Float32Array(order.length * objectWidth);
+  for (let i = 0; i < order.length; i++) {
+    const {mesh, chunk, printLayer, printRegion} = objects[order[i]];
+    const world = mesh.matrixWorld;
+    const at = i * objectWidth;
+    packed.set(world.elements, at);
+    packed.set(world.clone().invert().elements, at + 16);
+    packed[at + 32] = chunk.nodeOffset / 8;
+    packed[at + 33] = chunk.triangleOffset / triangleWidth;
+    packed[at + 34] = chunk.hierarchy.nodes.length / 8;
+    packed[at + 35] = printLayer;
+    if (printRegion) packed.set(printRegion, at + 36);
+  }
+  return packed;
+}
+
+function packTriangles(chunk, packed) {
+  const {data, hierarchy, triangleOffset} = chunk;
+  for (let i = 0; i < hierarchy.order.length; i++) {
+    const source = hierarchy.order[i] * triangleWidth;
+    const target = triangleOffset + i * triangleWidth;
+    for (let value = 0; value < triangleWidth; value++) packed[target + value] = data[source + value];
+  }
+}
+
+function createRayGeometryBuffers(update, write) {
+  let layout, triangles = new Float32Array(0), nodes = new Float32Array(0);
+  return objects => {
+    const chunks = objects.map(({chunk}) => chunk);
+    const shifted = layout?.length !== chunks.length || layout.some((chunk, i) => chunk !== chunks[i]);
+    if (shifted) {
+      let trianglesUsed = 0, nodesUsed = 0;
+      for (const chunk of chunks) {
+        chunk.triangleOffset = trianglesUsed;
+        chunk.nodeOffset = nodesUsed;
+        trianglesUsed += chunk.data.length;
+        nodesUsed += chunk.hierarchy.nodes.length;
+      }
+      if (triangles.length < trianglesUsed) triangles = new Float32Array(trianglesUsed);
+      if (nodes.length < nodesUsed) nodes = new Float32Array(nodesUsed);
+      for (const chunk of chunks) {
+        packTriangles(chunk, triangles);
+        nodes.set(chunk.hierarchy.nodes, chunk.nodeOffset);
+      }
+      update(1, nodes.subarray(0, nodesUsed));
+      update(2, triangles.subarray(0, trianglesUsed));
+      layout = chunks;
+    } else {
+      for (const chunk of chunks) {
+        if (!chunk.changed) continue;
+        packTriangles(chunk, triangles);
+        write(1, chunk.nodeOffset, chunk.hierarchy.nodes);
+        write(2, chunk.triangleOffset, triangles.subarray(chunk.triangleOffset, chunk.triangleOffset + chunk.data.length));
+      }
+    }
+  };
+}
 
 function rayTextures(device) {
   const size = 192, limit = Math.min(device.limits.maxTextureArrayLayers, 144);
@@ -216,20 +330,25 @@ export async function createModelicaRayViewport(canvas, signal) {
   });
   const frame = new Float32Array(40);
   const uniform = device.createBuffer({size: frame.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-  const buffers = [uniform, null, null, null];
+  const buffers = [uniform, null, null, null, null, null, null];
   const textures = rayTextures(device);
-  const ordering = {ranks: new WeakMap(), next: 0};
-  let bindings, sceneTime, sceneLayout, hierarchy, captures = 0, presented = false, pending = false;
+  const sceneCache = createRayScene(340000, textures.layer);
+  let bindings, presented = false, pending = 0;
   function update(bufferIndex, values) {
-    const size = Math.max(32, values.byteLength);
+    const minimum = bufferIndex === 6 ? objectWidth : bufferIndex === 2 ? triangleWidth : 8;
+    const size = Math.max(minimum * Float32Array.BYTES_PER_ELEMENT, values.byteLength);
     if (!(buffers[bufferIndex]?.size >= size)) {
       buffers[bufferIndex]?.destroy();
       buffers[bufferIndex] = device.createBuffer({size: 2 ** Math.ceil(Math.log2(size)),
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
       bindings = undefined;
     }
-    if (values.length) device.queue.writeBuffer(buffers[bufferIndex], 0, values);
+    if (values.length) write(bufferIndex, 0, values);
   }
+  function write(bufferIndex, offset, values) {
+    device.queue.writeBuffer(buffers[bufferIndex], offset * Float32Array.BYTES_PER_ELEMENT, values);
+  }
+  const uploadGeometry = createRayGeometryBuffers(update, write);
   return {
     lost: device.lost,
     get presented() { return presented; },
@@ -243,25 +362,17 @@ export async function createModelicaRayViewport(canvas, signal) {
       }
     },
     render(scene, camera, {sun, tide = 0, simulationTime = 0} = {}) {
-      if (pending) return;
+      if (pending >= 2) return;
       camera.updateMatrixWorld();
-      if (sceneTime !== simulationTime) {
-        const {triangles, layout} = collectRayTriangles(scene, camera, 340000, textures.layer, ordering);
-        if (!hierarchy || sceneLayout !== layout || ++captures % 12 === 0) {
-          hierarchy = rayTriangleHierarchy(triangles);
-          update(3, hierarchy.order);
-        } else {
-          refitRayHierarchy(hierarchy.nodes, hierarchy.order, triangles);
-        }
-        const {nodes, order} = hierarchy;
-        update(1, nodes);
-        update(2, triangles);
-        frame[36] = order.length;
-        sceneTime = simulationTime;
-        sceneLayout = layout;
-      }
+      const {objects: capture, count} = sceneCache.capture(scene, camera);
+      uploadGeometry(capture);
+      const top = rayTriangleHierarchy(rayObjectBounds(capture), 1);
+      update(3, top.nodes);
+      update(6, packedObjects(capture, top.order));
+      frame[36] = count;
+      frame[38] = top.nodes.length / 8;
       bindings ??= device.createBindGroup({layout: pipeline.getBindGroupLayout(0),
-        entries: [...buffers.map((buffer, binding) => ({binding, resource: {buffer}})),
+        entries: [...[0, 1, 2, 3, 6].map(binding => ({binding, resource: {buffer: buffers[binding]}})),
           {binding: 4, resource: textures.view}, {binding: 5, resource: textures.sampler}]});
       frame.set(camera.matrixWorld.elements, 0);
       frame.set(camera.projectionMatrixInverse.elements, 16);
@@ -278,12 +389,12 @@ export async function createModelicaRayViewport(canvas, signal) {
       pass.draw(3);
       pass.end();
       device.queue.submit([encoder.finish()]);
-      pending = true;
+      pending++;
       device.queue.onSubmittedWorkDone().then(() => {
         if (!signal.aborted) canvas.dataset.simulationTime = String(simulationTime);
       }, () => {
         // The viewport's device-loss handler owns this failure.
-      }).finally(() => { pending = false; });
+      }).finally(() => { pending--; });
       presented = true;
     },
   };
