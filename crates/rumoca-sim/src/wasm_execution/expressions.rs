@@ -170,17 +170,23 @@ impl WasmExpression {
             if dense {
                 scratch[ordinal..end].copy_from_slice(&values[..count]);
             } else {
-                for (&destination, &value) in self.source.output_indices()[ordinal..end]
-                    .iter()
-                    .zip(&values[..count])
-                {
-                    scratch[destination] = value;
-                }
+                scatter(
+                    &mut scratch,
+                    &self.source.output_indices()[ordinal..end],
+                    &values[..count],
+                );
             }
             ordinal = end;
         }
         out.copy_from_slice(&scratch);
         Ok(())
+    }
+}
+
+/// Write each value to the output its index names.
+fn scatter(out: &mut [f64], indices: &[usize], values: &[f64]) {
+    for (&index, &value) in indices.iter().zip(values) {
+        out[index] = value;
     }
 }
 
