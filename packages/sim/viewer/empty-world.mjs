@@ -2,6 +2,20 @@ import * as T from './vendor/three.module.mjs';
 import {mountModelExplorer} from './model-explorer.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from './scene-camera.mjs';
 
+// A software renderer drops a line that has an end behind the camera, as every
+// line across the whole ground has. In pieces, only those by the camera go.
+function splitLines(geometry, pieces) {
+  for (const [name, {array}] of Object.entries(geometry.attributes)) {
+    const split = new Float32Array(array.length * pieces);
+    for (let i = 0; i < split.length; i++) {
+      const line = Math.floor(i / (6 * pieces)) * 6, end = Math.floor(i / 3) % (2 * pieces);
+      const along = Math.ceil(end / 2) / pieces, axis = i % 3;
+      split[i] = array[line + axis] * (1 - along) + array[line + 3 + axis] * along;
+    }
+    geometry.setAttribute(name, new T.BufferAttribute(split, 3));
+  }
+}
+
 export async function openEmptyWorld(canvas, reset) {
   const views = await emptyWorldCameraViews();
   const renderer = new T.WebGLRenderer({canvas, antialias: true});
@@ -19,6 +33,7 @@ export async function openEmptyWorld(canvas, reset) {
     spacing = value;
     const divisions = 2 * Math.floor(256 / spacing);
     grid = new T.GridHelper(spacing * divisions, divisions, 0x8bb9b5, 0x445d60);
+    splitLines(grid.geometry, 64);
     scene.add(grid);
   }
   sizeGrid(spacing);

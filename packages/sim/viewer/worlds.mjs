@@ -134,8 +134,7 @@ export async function modelDisplayName(id) {
 
 let emptyDrive;
 export function hasEmptyDrive() {
-  return emptyDrive ??= fetch(new URL('./runtime/empty/manifest.json', root), {method:'HEAD', signal:AbortSignal.timeout(3000)})
-    .then(response=>response.ok).catch(()=>false);
+  return emptyDrive ??= read('./runtime/empty/manifest.json').then(()=>true).catch(()=>false);
 }
 
 function withRooms(world, table) {

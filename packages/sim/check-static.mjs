@@ -235,7 +235,7 @@ try {
       return {manifest, moved, time: end.time, rollers: end.rollers === true};
     });
     assert.deepEqual(failures, [], 'every request of the roller MicroDuck start is answered');
-    assert.match(run.manifest.builtFrom?.model ?? '', /^Rumoca[._]Worlds[._]Ocean[._]MicroDuckRollerSystem$/, 'the roller runtime is the library model');
+    assert.match(run.manifest.builtFrom?.model ?? '', /^RumPakStd[._]Worlds[._]Ocean[._]MicroDuckRollerSystem$/, 'the roller runtime is the library model');
     assert.match(run.manifest.builtFrom.rumocaCommit, /^[0-9a-f]{40}$/, 'the roller runtime names the rumoca commit it was built by');
     assert.ok(loaded.has(prefix + 'sim/microduck/rollers/' + run.manifest.index), 'the page loads the library index its manifest names');
     assert.ok(run.rollers && run.time > 0, 'the duck runs on its rollers');

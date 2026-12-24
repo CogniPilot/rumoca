@@ -72,7 +72,7 @@ try {
   assert.match(watcher.text, /2 players/);
 
   // A page of another world given the same room name joins a different room.
-  const ocean = await bare('./');
+  const ocean = await bare('./ocean.html');
   await ocean.waitForTimeout(4000);
   assert.equal(await ocean.evaluate(() => window.met.size), 0, 'the Ocean page meets nobody');
   assert.equal((await state(first)).players, '2', 'and City still has its two players');
