@@ -605,6 +605,8 @@ pub(crate) enum VerifyCommand {
     MicroduckCpu(crate::benchmark_cmd::microduck_cpu::Args),
     /// Report the archived paired MicroDuck CPU timings.
     MicroduckCpuHistory,
+    /// Verify the retained renderer-free Hobie physics and shore replays.
+    HobieReplay(crate::benchmark_cmd::hobie_replay::Args),
     /// Compile and compare the pinned AgiBot free and collision physics steps.
     AgibotSpeed(crate::benchmark_cmd::agibot_speed::Args),
     #[command(flatten)]
@@ -847,6 +849,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
         VerifyCommand::MicroduckCpu(args) => crate::benchmark_cmd::microduck_cpu::run(root, &args),
         VerifyCommand::MicroduckCpuHistory => crate::benchmark_cmd::microduck_cpu::historical(root),
+        VerifyCommand::HobieReplay(args) => crate::benchmark_cmd::hobie_replay::run(&args),
         VerifyCommand::AgibotSpeed(args) => crate::benchmark_cmd::agibot_speed::run(root, &args),
         VerifyCommand::Cuda(command) => command.run(root),
         VerifyCommand::MicroduckSpeedGate(args) => {

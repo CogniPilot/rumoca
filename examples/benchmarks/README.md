@@ -17,6 +17,7 @@ The existing Nix shells provision optional dependencies for those commands.
 | --- | --- | --- |
 | [RF and radar reference](rf-propagation/README.md) | `cargo xtask verify rf-reference TRACE.csv` | `.#modelica` to produce the OpenModelica trace, `.#python` with a local fixture-generation environment to regenerate Sionna RT data |
 | [MicroDuck native MuJoCo replay](microduck_cpu/README.md) | `cargo xtask verify microduck-cpu RUMOCA MUJOCO_DIR OUTPUT` | `.#benchmarks` plus the pinned native MuJoCo SDK |
+| Hobie 16 physics replay | `cargo xtask verify hobie-replay REPLAY.json --heel SHORE.json` | The Chromium direct-Wasm replay harness records the raw timing and trajectories. Add `--require-target` to require 20× and matching shore contact. |
 | [Native collision suites](../../infra/modelica_models/tools/collision_bench/README.md) | `cargo xtask collision distance` and `cargo xtask collision recovery` from `infra/modelica_models` | The benchmark shell in that workspace |
 | Template-runtime checks | `cargo xtask verify template-runtimes --backend casadi` or `--backend jax` | `.#python` or the existing CI template shell |
 | [MicroDuck CUDA/Warp replay](microduck_gpu/README.md) | `cargo xtask verify microduck-cuda` | `.#ci-template-cuda` plus the pinned Warp environment |
