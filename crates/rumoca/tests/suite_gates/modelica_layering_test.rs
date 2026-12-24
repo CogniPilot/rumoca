@@ -161,14 +161,56 @@ fn description(package: &str) -> String {
     after[1..string_end(after.as_bytes(), 0) - 1].to_string()
 }
 
+/// What `modelica/` may hold: the Rumoca library, the packs beside it, and
+/// their README.
+const MODELICA_ENTRIES: [&str; 3] = ["README.md", "Rumoca", "packs"];
+
+/// The entries of `modelica/` it may not hold, sorted.
+fn foreign_modelica_entries(entries: &[String]) -> Vec<String> {
+    let mut foreign = entries
+        .iter()
+        .filter(|entry| !MODELICA_ENTRIES.contains(&entry.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
+    foreign.sort();
+    foreign
+}
+
+#[test]
+fn foreign_modelica_entries_refuses_anything_but_the_library_packs_and_readme() {
+    let entries = [
+        "packs",
+        "Rumoca",
+        "README.md",
+        "Extra",
+        "Packs",
+        "notes.txt",
+    ]
+    .map(String::from);
+    assert_eq!(
+        foreign_modelica_entries(&entries),
+        ["Extra", "Packs", "notes.txt"]
+    );
+}
+
 #[test]
 fn modelica_holds_only_packages_and_its_readme() {
     let library = modelica_root();
-    let roots: Vec<_> = fs::read_dir(library.parent().unwrap())
+    let roots: Vec<String> = fs::read_dir(library.parent().unwrap())
         .unwrap()
-        .map(|entry| entry.unwrap().file_name())
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(roots, ["Rumoca"]);
+    assert_eq!(
+        foreign_modelica_entries(&roots),
+        Vec::<String>::new(),
+        "modelica/ holds only {MODELICA_ENTRIES:?}"
+    );
+    for entry in MODELICA_ENTRIES {
+        assert!(
+            roots.iter().any(|root| root == entry),
+            "modelica/{entry} is missing"
+        );
+    }
     let order = fs::read_to_string(library.join("package.order")).unwrap();
     let mut children: Vec<_> = order.lines().collect();
     children.sort_unstable();
