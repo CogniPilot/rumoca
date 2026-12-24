@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { constants, gzipSync } from 'node:zlib';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildReference } from './reference-build.mjs';
@@ -40,7 +41,17 @@ function add(pack, kind, dir, parts, entry, metadata) {
   mkdirSync(destination, {recursive: true});
   const name = metadata.name ?? title(folder);
   writeFileSync(join(destination, 'model.json'), JSON.stringify({...metadata, name}));
-  for (const asset of assets) copyFileSync(join(vis, asset), join(destination, asset));
+  // A 3D model is published only gzip-compressed, as x.glb.gz: /sim unpacks it
+  // where it loads a library model (packages/sim/viewer/library-model.mjs), and
+  // this page where a visitor downloads one (catalog.mjs).
+  for (const asset of assets) {
+    if (asset.endsWith('.glb')) {
+      writeFileSync(join(destination, asset + '.gz'),
+        gzipSync(readFileSync(join(vis, asset)), {level: constants.Z_BEST_COMPRESSION}));
+    } else {
+      copyFileSync(join(vis, asset), join(destination, asset));
+    }
+  }
   if (audio.length) {
     mkdirSync(join(destination, 'audio'), {recursive: true});
     for (const file of audio) copyFileSync(join(audioFolder, file), join(destination, 'audio', file));

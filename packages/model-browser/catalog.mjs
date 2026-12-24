@@ -8,6 +8,21 @@ function appendTitle(parent,item,tag) {
   parent.append(element(tag,item.name));
   if(item.description && item.description!==item.name)parent.append(element('p',item.description));
 }
+// A 3D model is published only gzip-compressed, as x.glb.gz (build.mjs): its
+// link fetches that and saves the unpacked x.glb. Opened any other way, it is
+// the x.glb.gz.
+function modelLink(a,name,url) {
+  a.href = url + '.gz';
+  a.addEventListener('click', async event => {
+    event.preventDefault();
+    const response = await fetch(a.href);
+    if (!response.ok) { a.textContent = name + ' (not found)'; return; }
+    const model = new Blob([await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()], {type:'model/gltf-binary'});
+    const save = Object.assign(document.createElement('a'), {href:URL.createObjectURL(model), download:name});
+    save.click();
+    setTimeout(() => URL.revokeObjectURL(save.href), 60000);
+  });
+}
 function details(item) {
   const body = $('details');
   body.replaceChildren();
@@ -17,7 +32,8 @@ function details(item) {
   const credits = item.credits ? [['Scene sources and licenses',item.credits]] : [];
   const reference = model => 'reference.html?class='+encodeURIComponent(model);
   for (const [label,url] of [['Modelica documentation',reference(item.model)],['Browse source',item.repository],['View '+item.source.split('/').pop(),item.source],...item.variants.map(v=>[v.model,reference(v.model)]),...item.components.map(c=>[c.name,c.url]),...item.resources.map(r=>[r.name,r.url]),...credits]) {
-    const a = element('a',label); a.href = url;
+    const a = element('a',label);
+    if (url.endsWith('.glb')) modelLink(a,label,url); else a.href = url;
     const li = element('li'); li.append(a); links.append(li);
   }
   body.append(links); dialog.showModal();

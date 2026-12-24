@@ -87,7 +87,7 @@ async function drive(page) {
   await page.getByRole('link', {name: 'Choose world'}).click();
   await page.waitForSelector('#vehiclePicker[open]');
   await page.selectOption('#vehicleType', 'defender');
-  const mesh = page.waitForResponse(response => response.url().endsWith('/defender-110.glb') && response.ok());
+  const mesh = page.waitForResponse(response => response.url().endsWith('/defender-110.glb.gz') && response.ok());
   await Promise.all([page.waitForURL('**/empty.html?system=defender'), page.click('#launchFleet'), mesh]);
   await page.waitForFunction(() => Number(document.getElementById('readout').dataset.time) > .1);
   await page.getByText('Model Explorer', {exact: true}).click();

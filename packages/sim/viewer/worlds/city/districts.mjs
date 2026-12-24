@@ -1,5 +1,6 @@
 import {LoadingManager, TextureLoader} from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
+import {modelBytes} from '../../library-model.mjs';
 import {streamTiles} from '../../world-tile-streaming.mjs';
 
 function release(root) {
@@ -47,9 +48,7 @@ export function mountDistricts(scene, map, assetUrl, signal, sceneChanged, prepa
   const tiles = streamTiles(map.tiles, {
     async load(tile, level, signal) {
       const address = assetUrl(tile[level]);
-      const response = await fetch(address, {signal});
-      if (!response.ok) throw Error('The district tile could not be loaded.');
-      const {scene: tileScene} = await loader.parseAsync(await response.arrayBuffer(), new URL('.', address).href);
+      const {scene: tileScene} = await loader.parseAsync(await modelBytes(address, {signal}), new URL('.', address).href);
       tileScene.traverse(mesh => {
         if (!mesh.isMesh) return;
         const materials = [mesh.material].flat();

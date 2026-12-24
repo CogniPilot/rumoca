@@ -12,10 +12,11 @@ import {libraryMusic, librarySounds} from './site.mjs';
 // prefix, with no rule of this package's server. The setup page must load
 // with every request answered from under the prefix, and Ocean, City and the
 // model basin must start. The site publishes its WebAssembly only as .wasm.gz,
-// and its worker decompresses it: every page here runs under that worker, the
-// playground is cross-origin isolated and /sim is not, an invitation link
-// survives the first visit's reload, and a browser without service workers is
-// told so.
+// and its worker decompresses it; the library publishes its 3D models only as
+// .glb.gz, and /sim and the library page unpack them. Every page here runs
+// under that worker, the playground is cross-origin isolated and /sim is not,
+// an invitation link survives the first visit's reload, and a browser without
+// service workers is told so.
 const [sitePath, prefix = '/rumoca/'] = process.argv.slice(2);
 if (!sitePath) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-static.mjs SITE_FOLDER [PREFIX]');
 const root = resolve(sitePath);
@@ -25,7 +26,8 @@ const types = {
   '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.opus': 'audio/ogg', '.wav': 'audio/wav',
   '.gz': 'application/gzip',
 };
-// Requests for a plain module: there is none to serve, and the worker never asks for one.
+// Requests for a plain module, or a library model's plain .glb: there is none to
+// serve, and neither the worker nor a page asks for one.
 const plainModules = new Set();
 // Today's workers, as a returning visitor has them: at their plain addresses,
 // isolating every page they control (as the deployed ones do) and asking the
@@ -50,7 +52,7 @@ const server = createServer((request, response) => {
       response.writeHead(200, {'Content-Type': 'text/javascript', 'Content-Length': Buffer.byteLength(standIn)}).end(standIn);
       return;
     }
-    if (path.endsWith('.wasm')) plainModules.add(path);
+    if (path.endsWith('.wasm') || (path.endsWith('.glb') && path.startsWith(prefix + 'library/models/'))) plainModules.add(path);
     const inside = path.startsWith(prefix) && resolve(root, path.slice(prefix.length) + (path.endsWith('/') ? 'index.html' : ''));
     const info = inside && inside.startsWith(root + sep) ? await stat(inside).catch(() => null) : null;
     if (!info?.isFile()) { response.writeHead(404).end('Not found'); return; }
@@ -199,7 +201,7 @@ try {
     assert.deepEqual(failures, [], 'every request of the City start is answered');
     assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
     assert.ok(loaded.has(prefix + 'sim/runtime/manifest.json'), 'City runs the runtime published with /sim');
-    assert.ok([...loaded].some(path => path.startsWith(prefix + 'library/models/Worlds.City.World/')), 'City shows the scene from the library beside /sim');
+    assert.ok(loaded.has(prefix + 'library/models/Worlds.City.World/City.glb.gz'), 'City shows the scene from the library beside /sim, unpacked from its .glb.gz');
     await context.close();
     return 'City started and the Defender drove after ' + loaded.size + ' files';
   }
@@ -366,7 +368,7 @@ try {
   // A returning visitor: the browser already has today's worker for the site,
   // for fw/ and for sitl/, at their plain addresses. Each page must come up
   // under the version that loads gzipped modules, and /sim must compile the
-  // compiler's module on its first load.
+  // compiler's module and read a library model on its first load.
   {
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -391,6 +393,11 @@ try {
       return reply.ok && WebAssembly.compile(await reply.arrayBuffer()).then(() => 'compiled');
     });
     assert.equal(module, 'compiled', 'a returning visitor compiles the site\'s modules on the first visit');
+    const model = await page.evaluate(async () => {
+      const {modelBytes} = await import(new URL('library-model.mjs', location.href).href);
+      return String.fromCharCode(...new Uint8Array(await modelBytes(new URL('../library/models/Worlds.City.World/City.glb', location.href))).slice(0, 4));
+    });
+    assert.equal(model, 'glTF', 'a returning visitor reads a library model on the first visit');
     const firmware = await page.evaluate(async () => {
       const {installIsolation} = await import(new URL('firmware-mode.mjs', location.href).href);
       await installIsolation(new URL('./', location.href));
@@ -401,7 +408,20 @@ try {
     await page.waitForFunction(() => new URL(navigator.serviceWorker?.controller?.scriptURL ?? location.href).searchParams.get('gz') === '1', null, {timeout: 60000});
     assert.ok(gz(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL)), 'the SITL page replaces the older sitl/ worker');
     await context.close();
-    started.push('a returning visitor with the older workers was moved onto the new ones and compiled the modules');
+    started.push('a returning visitor with the older workers was moved onto the new ones, compiled the modules and read a library model');
+  }
+
+  // The library page's link to a 3D model saves the model unpacked.
+  {
+    const context = await browser.newContext({acceptDownloads: true});
+    const page = await context.newPage();
+    await page.goto(origin + prefix + 'library/#worlds');
+    await page.locator('#cards button', {has: page.locator('strong', {hasText: /^City$/})}).click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#details a', {hasText: /^City\.glb$/}).click()]);
+    assert.equal(download.suggestedFilename(), 'City.glb', 'the library page saves a model under its own name');
+    assert.equal((await readFile(await download.path())).subarray(0, 4).toString('latin1'), 'glTF', 'the library page saves a model unpacked');
+    await context.close();
+    started.push('the library page saved a 3D model unpacked');
   }
 
   // An invitation opened in a fresh browser: the first visit's reload keeps the
