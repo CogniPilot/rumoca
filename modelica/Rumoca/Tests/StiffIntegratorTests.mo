@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Tests;
+model StiffIntegratorTests "Published integrator orders, error control, and history"
+  import DE = Rumoca.DifferentialEquations;
+
+  function polynomial
+    extends DE.RightHandSide;
+  algorithm
+    dx := {4*t^3, x[1]};
+  end polynomial;
+
+  function stiff
+    extends DE.RightHandSide;
+  algorithm
+    dx := {-1000*(x[1]-cos(t))-sin(t)};
+  end stiff;
+
+  function jacobian
+    extends DE.RightHandSideJacobian;
+  algorithm
+    jacobian := [-1000];
+  end jacobian;
+
+  function linearDecay
+    extends DE.RightHandSide;
+  algorithm
+    dx := -10*x;
+  end linearDecay;
+
+  Real rosEnd[1], rosEstimate[1];
+  Boolean rosSolved;
+  Real rejected[1], rejectedStep, retrySize;
+  Boolean rejectedDerivativeAvailable;
+  Real restartedEnd[1], restartedStep, freshEnd[1], freshStep;
+
+  Real explicitEnd[2], explicitError[2], explicitDense[2,4], explicitMiddle[2];
+  Real trEnd[1], trAccepted, trDense[1,4], trLast[1];
+  Real esdirkEnd[1], esdirkAccepted, esdirkDense[1,4], esdirkLast[1];
+  Real ndfEnd[1], ndfAccepted;
+  Integer ndfNextOrder;
+  Real ndfBase[1], ndfPredictor[1], ndfScale, ndfErrorCoefficient;
+  Real bdfBase[1], bdfScale;
+equation
+  (explicitEnd,explicitError,explicitDense) = DE.Tsitouras.trial(
+    function polynomial(),1,{1,0.2},0.5);
+  explicitMiddle = DE.interpolateStep({1,0.2},0.5,explicitDense,0.4);
+  (trEnd,trAccepted,,trDense,trLast) = DE.TRBDF2.step(
+    function stiff(),0,{1},0.1,{1e-6},1e-6,linearize=function jacobian());
+  (esdirkEnd,esdirkAccepted,,esdirkDense,esdirkLast) = DE.ESDIRK34.step(
+    function stiff(),0,{1},0.1,{1e-6},1e-6,linearize=function jacobian());
+  (ndfEnd,ndfAccepted,,,,,ndfNextOrder) = DE.NumericalDifferentiation.step(
+    function stiff(),0,{1},0.01,{1e-6},1e-6,linearize=function jacobian(),
+    pastTimes={-0.01,-0.02},pastStates=[cos(0.01);cos(0.02)],order=2);
+  (ndfBase,ndfPredictor,ndfScale,ndfErrorCoefficient) = DE.NumericalDifferentiation.formula(
+    {0,-1,-2},[0;1;4],{0},1);
+  (bdfBase,,bdfScale) = DE.NumericalDifferentiation.formula(
+    {0,-1,-2},[0;1;4],{0},1,false);
+  (rosEnd,rosEstimate,rosSolved) = DE.Rosenbrock2.trial(
+    function linearDecay(),0,{1},0.2,{-10},[-10]);
+  (rejected,rejectedStep,retrySize,,,rejectedDerivativeAvailable) = DE.ESDIRK34.step(
+    function stiff(),0,{2},0.1,{1e-12},1e-12,maxTrials=1,linearize=function jacobian());
+  (restartedEnd,restartedStep) = DE.NumericalDifferentiation.step(
+    function stiff(),0,{2},0.01,{1e-6},1e-6,linearize=function jacobian(),
+    pastTimes={9,8},pastStates=[9;8],order=5,historyCount=0);
+  (freshEnd,freshStep) = DE.NumericalDifferentiation.step(
+    function stiff(),0,{2},0.01,{1e-6},1e-6,linearize=function jacobian(),
+    pastTimes=fill(0.0,0),pastStates=zeros(0,1));
+  assert(rosSolved and abs(rosEnd[1]-(1-2*(1-2*DE.Rosenbrock2.gamma))/
+    (1+2*DE.Rosenbrock2.gamma)^2) < 1e-12, "Rosenbrock2 published stability function");
+  assert(abs(rejected[1]-2) < 1e-14 and abs(rejectedStep) < 1e-14 and retrySize > 0 and retrySize < 0.1
+    and not rejectedDerivativeAvailable,"An exhausted trial keeps the accepted state");
+  assert(restartedStep > 0 and abs(restartedStep-freshStep) < 1e-14 and abs(restartedEnd[1]-freshEnd[1]) < 1e-14,
+    "A BDF or NDF restart ignores invalidated history");
+  assert(max(abs(explicitEnd-{1.5^4,1.5^5/5})) < 1e-11, "Tsitouras endpoint order");
+  assert(abs(explicitMiddle[1]-1.2^4) < 1e-11, "Tsitouras quartic extension");
+  assert(trAccepted > 0 and abs(trEnd[1]-cos(trAccepted)) < 1e-5
+    and abs(trLast[1]-(-1000*(trEnd[1]-cos(trAccepted))-sin(trAccepted))) < 1e-11,
+    "TR-BDF2 accepts a stiff step and returns its endpoint derivative");
+  assert(esdirkAccepted > 0 and abs(esdirkEnd[1]-cos(esdirkAccepted)) < 1e-5
+    and abs(esdirkLast[1]-(-1000*(esdirkEnd[1]-cos(esdirkAccepted))-sin(esdirkAccepted))) < 1e-11,
+    "ESDIRK34 accepts a stiff step and returns its endpoint derivative");
+  assert(ndfAccepted > 0 and abs(ndfEnd[1]-cos(ndfAccepted)) < 1e-5
+    and ndfNextOrder >= 1 and ndfNextOrder <= 3, "NDF accepts a stiff step using history");
+  assert(abs(ndfPredictor[1]-1) < 1e-13 and abs(ndfScale-0.6) < 1e-13
+    and abs(ndfBase[1]+0.2) < 1e-13 and abs(ndfErrorCoefficient-1/6) < 1e-13,
+    "Second-order NDF correction and predictor");
+  assert(abs(bdfScale-2/3) < 1e-13 and abs(bdfBase[1]+1/3) < 1e-13,
+    "Second-order BDF coefficients");
+end StiffIntegratorTests;
