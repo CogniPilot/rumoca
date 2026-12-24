@@ -382,6 +382,23 @@ fn validate_variables(metadata: &FmiMetadata) -> Result<(), FmiCCodegenError> {
 }
 
 impl FmiCCodegenView {
+    /// Ordered derivative assignments that still execute after the first
+    /// successful derivative in one Co-Simulation integration interval.
+    pub fn derivative_trial_remainder(&self) -> Option<&crate::ExactRefreshAssignmentSchedule> {
+        let problem = self.problem();
+        let structural = &self.artifacts().continuous.structural;
+        if self.fixed_step.is_some()
+            || !problem.retains_static_trial_refresh(structural)
+            || !problem.replayable_trial_assignments(structural)
+        {
+            return None;
+        }
+        problem
+            .continuous
+            .refresh_owners
+            .derivative_trial_remainder()
+    }
+
     /// Select the target settings for typed frames and arithmetic.
     pub fn with_target_profile(mut self, target: Option<&crate::SolveTargetProfile>) -> Self {
         let (local_budget, integer_deployment) = target

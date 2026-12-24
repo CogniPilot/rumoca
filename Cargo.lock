@@ -4592,6 +4592,7 @@ dependencies = [
  "indexmap 2.14.0",
  "nalgebra",
  "proptest",
+ "rmp-serde",
  "rumoca-core",
  "rumoca-ir-solve",
  "serde",

@@ -24,9 +24,19 @@ fn stage<T>(
 fn main() -> Result<(), Box<dyn Error>> {
     use rumoca_exec_wasm::{CheckedNativeWasmCapacityPolicy, NativeWasmCapacityRequest};
     let arguments: Vec<_> = env::args().collect();
-    let [_, source_path, model, work, private, public] = arguments.as_slice() else {
+    let [
+        _,
+        source_path,
+        model,
+        work,
+        private,
+        public,
+        source_roots @ ..,
+    ] = arguments.as_slice()
+    else {
         return Err(
-            "usage: native_package SOURCE MODEL NEW_WORK_DIR PRIVATE_BYTES PUBLIC_BYTES".into(),
+            "usage: native_package SOURCE MODEL NEW_WORK_DIR PRIVATE_BYTES PUBLIC_BYTES [SOURCE_ROOT ...]"
+                .into(),
         );
     };
     let work = Path::new(work);
@@ -35,18 +45,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         private_arena_bytes: private.parse()?,
         public_scratch_bytes: public.parse()?,
     })?;
-    let source = fs::read_to_string(source_path)?;
-    let (compilation, _) = stage("frontend", || {
+    let (compilation, frontend_s) = stage("frontend", || {
         rumoca::Compiler::new()
             .model(model)
-            .compile_str(&source, source_path)
+            .source_roots(source_roots)
+            .compile_file_dae(source_path)
             .map_err(|error| error.to_string().into())
     })?;
+    let (component, lowering_s) = stage("fmi_lowering", || {
+        Ok(rumoca_sim::lower_fmi_export_component(&compilation.dae)?)
+    })?;
+    let root = component.runtime_view().retain_assertion_root();
+    let (preparation, admission_s) = stage("native_admission", || Ok(root.native_preparation()?))?;
     let (library, emission_s) = stage("emission", || {
-        let component = rumoca_sim::lower_fmi_export_component(&compilation.dae)?;
-        let root = component.runtime_view().retain_assertion_root();
         let code = rumoca_exec_wasm::compile_retained_native_preparation_wasm_with_policy(
-            root.native_preparation()?,
+            preparation,
             policy,
         )?;
         let deployment = component
@@ -92,7 +105,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             "scope": "direct-native FMU construction and publication; not loaded",
             "model": model, "model_description_bytes": description_bytes,
             "component_bytes": component_bytes, "published": published,
-            "seconds": {"emission": emission_s, "fixed_guest_core": core_s, "construct": construct_s, "publish": publish_s},
+            "seconds": {"frontend": frontend_s, "fmi_lowering": lowering_s,
+                "native_admission": admission_s, "emission": emission_s, "fixed_guest_core": core_s,
+                "construct": construct_s, "publish": publish_s},
             "peak_rss_kib": fs::read_to_string("/proc/self/status")?.lines()
                 .find_map(|l| l.strip_prefix("VmHWM:")).map(str::trim).unwrap_or(""),
         })

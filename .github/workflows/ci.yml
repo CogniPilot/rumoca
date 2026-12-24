@@ -1107,9 +1107,11 @@ jobs:
           node modelica/packs/assemble-library.mjs "$library" --builtin
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
+          node packages/sim/check-fmu-compliance.mjs "$SIM_TEST_FIXTURES/StandIn.fmu"
           node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+          node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
             --built-from "$(git rev-parse HEAD)" --library "$library"
           node packages/sim/check-runtime.mjs "$rumoca" "$library" "$work/city-runtime"
@@ -3197,28 +3199,33 @@ jobs:
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
+          node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm -o "$work/indianapolis"
+          node packages/sim/check-fmu-compliance.mjs "$work/indianapolis/RumPakStd_Worlds_Indianapolis_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/indianapolis/RumPakStd_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           node packages/sim/check-indianapolis-crossing.mjs "$work/city-runtime/indianapolis" \
             modelica/packs/RumPakStd/Worlds/Indianapolis/Resources/Visualization/districts.json
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
+          node packages/sim/check-fmu-compliance.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.HobiePlacement --target fmi-ls-wasm -o "$work/hobie-on-land"
           target/release/rumoca compile "$library/RumPakStd/Worlds/City/HobiePlacement.mo" \
             --emit ast-json -o "$work/hobie-render.ast.json"
+          node packages/sim/check-fmu-compliance.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu"
           node packages/sim/build-runtime.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu" "$work/city-runtime/hobie-on-land" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library" --render-ast "$work/hobie-render.ast.json"
           node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
+          node packages/sim/check-fmu-compliance.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu"
           node packages/sim/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           EOS

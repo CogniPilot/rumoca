@@ -3,16 +3,33 @@
 use rumoca_ir_solve::fmi::{FmiComponent, FmiVariableInput};
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "fmi-binary-wire")]
+mod binary;
+#[cfg(feature = "fmi-binary-wire")]
+pub use binary::{decode_fmi_capsule, encode_retained_fmi_capsule};
+
 /// The canonical model writer refused a component's retained checked root.
 #[derive(Debug)]
 pub enum FmiWireError {
     Wire(crate::model_wire::SolveModelWireError),
+    #[cfg(feature = "fmi-binary-wire")]
+    BinaryEncode(rmp_serde::encode::Error),
+    #[cfg(feature = "fmi-binary-wire")]
+    BinaryDecode(rmp_serde::decode::Error),
+    #[cfg(feature = "fmi-binary-wire")]
+    TrailingBinaryInput,
 }
 
 impl std::fmt::Display for FmiWireError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Wire(error) => write!(formatter, "FMI component wire is invalid: {error}"),
+            #[cfg(feature = "fmi-binary-wire")]
+            Self::BinaryEncode(error) => write!(formatter, "encode FMI capsule: {error}"),
+            #[cfg(feature = "fmi-binary-wire")]
+            Self::BinaryDecode(error) => write!(formatter, "decode FMI capsule: {error}"),
+            #[cfg(feature = "fmi-binary-wire")]
+            Self::TrailingBinaryInput => formatter.write_str("trailing FMI capsule bytes"),
         }
     }
 }
@@ -21,6 +38,12 @@ impl std::error::Error for FmiWireError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Wire(error) => Some(error),
+            #[cfg(feature = "fmi-binary-wire")]
+            Self::BinaryEncode(error) => Some(error),
+            #[cfg(feature = "fmi-binary-wire")]
+            Self::BinaryDecode(error) => Some(error),
+            #[cfg(feature = "fmi-binary-wire")]
+            Self::TrailingBinaryInput => None,
         }
     }
 }
@@ -54,7 +77,7 @@ pub fn retained_fmi_component_wire(
     root: &rumoca_ir_solve::RetainedAssertionRoot,
 ) -> Result<FmiComponentWireRef<'_>, FmiWireError> {
     let solve_model =
-        crate::model_wire::solve_model_wire(root.model()).map_err(FmiWireError::Wire)?;
+        crate::model_wire::retained_solve_model_wire(root).map_err(FmiWireError::Wire)?;
     Ok(FmiComponentWireRef {
         schema_version: FMI_COMPONENT_SCHEMA_VERSION,
         solve_model,
@@ -111,6 +134,93 @@ mod tests {
         let mut invalid = model;
         invalid.problem.schema_version = 0;
         assert!(rumoca_ir_solve::ValidatedSolveModel::new(invalid).is_err());
+    }
+
+    #[test]
+    fn replay_keeps_empty_array_declarations_in_solve_storage_order() {
+        use rumoca_ir_solve::fmi::{FmiCausality, FmiVariability};
+        use rumoca_ir_solve::{
+            ScalarSlot, SolveInitialValues, SolveModel, SolveVariableDeclaration,
+            SolveVariableStorageRole, SolveVariableStorageRun, SolveVariableValueKind, VarLayout,
+        };
+
+        let mut model = SolveModel::default();
+        let role = SolveVariableStorageRole::Parameter;
+        let value_kind = SolveVariableValueKind::Real;
+        let mut index = 0;
+        let mut inputs = Vec::new();
+        for (name, size) in [("a", 0), ("b", 1), ("c", 0), ("d", 1), ("e", 0)] {
+            let layout = &mut model.problem.solve_layout;
+            layout.variable_storage_runs.push(SolveVariableStorageRun {
+                base: ScalarSlot::P {
+                    index,
+                    byte_offset: index * 8,
+                },
+                scalar_count: size,
+                role,
+                value_kind,
+            });
+            layout
+                .variable_declarations
+                .push(SolveVariableDeclaration::new(role, value_kind));
+            index += size;
+            inputs.push(FmiVariableInput {
+                name: name.into(),
+                role,
+                value_kind,
+                dimensions: vec![size as u32],
+                start: SolveInitialValues::repeat(0.0, size).unwrap().into(),
+                effective_input_default: None,
+                minimum: None,
+                maximum: None,
+                nominal: None,
+                unit: None,
+                description: Some(format!("declaration {name}")),
+                causality: FmiCausality::Parameter,
+                declared_causality: None,
+                variability: FmiVariability::Fixed,
+                tunable: false,
+                evaluable: false,
+                declaration: rumoca_core::Span::DUMMY,
+                text_start: None,
+                enumeration: None,
+            });
+        }
+        model.problem.layout = VarLayout::from_parts(Default::default(), 0, index);
+        model.problem.solve_layout.parameter_count = index;
+        model.parameters = SolveInitialValues::repeat(0.0, index).unwrap();
+
+        let fresh = FmiComponent::construct(model, inputs).unwrap();
+        let root = fresh.runtime_view().retain_assertion_root();
+        let bytes = serde_json::to_vec(&retained_fmi_component_wire(&root).unwrap()).unwrap();
+        let mut reader = serde_json::Deserializer::from_slice(&bytes);
+        let replay = deserialize_fmi_component(&mut reader).unwrap();
+        reader.end().unwrap();
+        let references = |component: &FmiComponent| {
+            component
+                .variables()
+                .iter()
+                .map(|variable| (variable.name().to_owned(), variable.value_reference_fmi3()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            references(&fresh),
+            [("b".to_owned(), 1), ("d".to_owned(), 2)]
+        );
+        assert_eq!(references(&fresh), references(&replay));
+        let root = replay.runtime_view().retain_assertion_root();
+        let declarations = root.fmi_declaration_inputs().collect::<Vec<_>>();
+        assert_eq!(
+            declarations
+                .iter()
+                .map(|input| input.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c", "d", "e"]
+        );
+        assert_eq!(
+            serde_json::to_vec(&retained_fmi_component_wire(&root).unwrap()).unwrap(),
+            bytes
+        );
     }
 
     #[test]

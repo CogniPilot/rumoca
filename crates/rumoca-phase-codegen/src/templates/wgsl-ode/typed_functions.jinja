@@ -447,7 +447,8 @@ fn rmc_import_boolean(v: f32, ok: ptr<function, bool>) -> bool {
     if (v != 0.0 && v != 1.0) { *ok = false; }
     return v != 0.0;
 }
-{% for owner in table.owners -%}
+{#- Lane workspace and fault sites address the original owner table. -#}
+{% for owner in table.owners if owner.symbol is undefined -%}
 {{ definition(owner.body, prefix ~ owner.id, prefix, cell_bytes, sites) -}}
 {% endfor -%}
 {% endif -%}

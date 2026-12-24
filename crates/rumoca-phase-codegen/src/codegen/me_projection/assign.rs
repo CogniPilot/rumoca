@@ -7,7 +7,7 @@
 //! component keeps a single C function per program and drives both refreshes
 //! from step tables in the issued order.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use minijinja::Value;
@@ -19,7 +19,7 @@ use crate::errors::CodegenError;
 #[derive(Default)]
 pub(in crate::codegen) struct AssignmentCatalog {
     /// Emitted segment functions of each (chart, issued schedule).
-    schedules: BTreeMap<(usize, solve::RefreshSequenceId), Vec<usize>>,
+    schedules: BTreeMap<(usize, solve::RefreshSequenceId), Vec<AssignmentSegment>>,
     /// Emitted functions keyed by their content, so a segment every schedule
     /// or chart issues keeps one function.
     contents: BTreeMap<String, usize>,
@@ -27,6 +27,11 @@ pub(in crate::codegen) struct AssignmentCatalog {
     spans: Vec<rumoca_core::Span>,
     targets: Vec<usize>,
     sequence: Vec<usize>,
+}
+
+struct AssignmentSegment {
+    function: usize,
+    first_program: usize,
 }
 
 impl AssignmentCatalog {
@@ -38,27 +43,68 @@ impl AssignmentCatalog {
         schedule: &solve::ExactRefreshAssignmentSchedule,
     ) -> Result<(usize, usize), CodegenError> {
         let first = self.sequence.len();
-        let functions = match self.schedules.get(&(chart, schedule.sequence_id())) {
-            Some(functions) => functions.clone(),
-            None => self.emit((chart, problem), schedule)?,
-        };
-        self.sequence.extend(functions);
+        let key = (chart, schedule.sequence_id());
+        if !self.schedules.contains_key(&key) {
+            let segments = self.emit(problem, schedule)?;
+            self.schedules.insert(key, segments);
+        }
+        self.sequence
+            .extend(self.schedules[&key].iter().map(|segment| segment.function));
         Ok((first, self.sequence.len() - first))
+    }
+
+    /// Reuse the full derivative's emitted segmentation. A segment containing
+    /// any live program still runs as a whole, retaining intra-segment sharing
+    /// and the original stores in their original order.
+    pub(super) fn trial_schedule(
+        &mut self,
+        full: &solve::ExactRefreshAssignmentSchedule,
+        remainder: &solve::ExactRefreshAssignmentSchedule,
+    ) -> Result<Option<(usize, usize)>, CodegenError> {
+        let segments = self
+            .schedules
+            .get(&(0, full.sequence_id()))
+            .ok_or_else(|| {
+                CodegenError::template("the derivative trial does not own an emitted schedule")
+            })?;
+        let live = remainder
+            .program_ids()
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let programs = full.program_ids();
+        let first = self.sequence.len();
+        self.sequence
+            .extend(segments.iter().enumerate().filter_map(|(i, segment)| {
+                let end = segments
+                    .get(i + 1)
+                    .map_or(programs.len(), |next| next.first_program);
+                programs[segment.first_program..end]
+                    .iter()
+                    .any(|id| live.contains(id))
+                    .then_some(segment.function)
+            }));
+        let count = self.sequence.len() - first;
+        if count == segments.len() {
+            self.sequence.truncate(first);
+            return Ok(None);
+        }
+        Ok(Some((first, count)))
     }
 
     /// Emit the segments of one schedule, each once by content.
     fn emit(
         &mut self,
-        (chart, problem): (usize, &solve::SolveProblem),
+        problem: &solve::SolveProblem,
         schedule: &solve::ExactRefreshAssignmentSchedule,
-    ) -> Result<Vec<usize>, CodegenError> {
+    ) -> Result<Vec<AssignmentSegment>, CodegenError> {
         let shared = schedule
             .shared_segments(
                 &problem.continuous.implicit_rhs,
                 &problem.continuous.refresh_owners,
             )
             .map_err(|error| CodegenError::template(error.to_string()))?;
-        let mut functions = Vec::with_capacity(shared.segments().segments().len());
+        let mut segments = Vec::with_capacity(shared.segments().segments().len());
         for (segment, &span) in shared.segments().segments().iter().zip(shared.spans()) {
             let content = format!("{:?}{:?}", segment.targets(), segment.ops());
             let function = match self.contents.get(&content) {
@@ -72,11 +118,12 @@ impl AssignmentCatalog {
                     function
                 }
             };
-            functions.push(function);
+            segments.push(AssignmentSegment {
+                function,
+                first_program: segment.first_program(),
+            });
         }
-        self.schedules
-            .insert((chart, schedule.sequence_id()), functions.clone());
-        Ok(functions)
+        Ok(segments)
     }
 
     /// The emitted programs (each storing into its solver-Y targets) and the

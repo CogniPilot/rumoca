@@ -5,8 +5,6 @@
 
 use anyhow::{Context, Result};
 use rumoca_ir_ast as ast;
-use serde::Serialize;
-use serde_json::Value;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -151,7 +149,7 @@ fn merge_class_at_top_level(
 
     if both_packages {
         merge_package_contents(existing, class_def, &class_name, file_path)?;
-    } else if classes_semantically_identical(existing, &class_def) {
+    } else if existing.same_source_declaration(&class_def) {
         // Identical duplicate definition; keep first definition.
     } else {
         return Err(merge_error_from_primary_with_related(
@@ -230,7 +228,7 @@ fn place_class_in_hierarchy(
         {
             let qualified = format!("{}.{}", prefix, class_name);
             merge_package_contents(existing, class_def, &qualified, file_path)?;
-        } else if classes_semantically_identical(existing, &class_def) {
+        } else if existing.same_source_declaration(&class_def) {
             // Identical duplicate definition; keep first definition.
         } else {
             return Err(merge_error_from_primary_with_related(
@@ -372,7 +370,7 @@ fn merge_package_child_class(
         let nested_name = format!("{}.{}", package_name, name);
         return merge_package_contents(existing_class, class, &nested_name, file_path);
     }
-    if classes_semantically_identical(existing_class, &class) {
+    if existing_class.same_source_declaration(&class) {
         return Ok(());
     }
     Err(merge_error_from_primary_with_related(
@@ -397,7 +395,7 @@ fn merge_package_component(
         return Ok(());
     };
 
-    if components_semantically_identical(existing_component, &component) {
+    if existing_component.same_source_declaration(&component) {
         return Ok(());
     }
     Err(merge_error_from_primary_with_related(
@@ -438,53 +436,6 @@ fn class_has_source_location(class: &ast::ClassDef) -> bool {
 
 fn source_location_is_nonempty(location: &rumoca_core::Location) -> bool {
     location.has_source()
-}
-
-fn classes_semantically_identical(existing: &ast::ClassDef, new: &ast::ClassDef) -> bool {
-    semantically_identical(existing, new)
-}
-
-fn components_semantically_identical(existing: &ast::Component, new: &ast::Component) -> bool {
-    semantically_identical(existing, new)
-}
-
-fn semantically_identical<T>(existing: &T, new: &T) -> bool
-where
-    T: Serialize,
-{
-    let Ok(mut existing) = serde_json::to_value(existing) else {
-        return false;
-    };
-    let Ok(mut new) = serde_json::to_value(new) else {
-        return false;
-    };
-
-    strip_nonsemantic_fields(&mut existing);
-    strip_nonsemantic_fields(&mut new);
-    existing == new
-}
-
-fn strip_nonsemantic_fields(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            map.remove("def_id");
-            map.remove("scope_id");
-            map.remove("base_def_id");
-            map.remove("location");
-            map.remove("token_number");
-            map.remove("token_type");
-
-            for nested in map.values_mut() {
-                strip_nonsemantic_fields(nested);
-            }
-        }
-        Value::Array(arr) => {
-            for nested in arr {
-                strip_nonsemantic_fields(nested);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Collect all model names from a ast::StoredDefinition recursively.

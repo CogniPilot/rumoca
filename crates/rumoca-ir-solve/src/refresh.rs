@@ -26,6 +26,7 @@ mod singleton_coverage;
 mod source_outputs;
 mod staged_execution;
 mod static_cache;
+mod trial;
 mod validation;
 mod wire;
 
@@ -552,6 +553,8 @@ pub struct ContinuousRefreshOwners {
     #[serde(skip)]
     exact_assignment_schedules: Vec<ExactRefreshAssignmentSchedule>,
     #[serde(skip)]
+    trial_sequence: RefreshSequenceId,
+    #[serde(skip)]
     root_after_derivative: Option<RefreshRemainderRelation>,
     #[serde(skip)]
     root_after_algebraic: Option<RefreshRemainderRelation>,
@@ -840,6 +843,9 @@ impl ContinuousRefreshOwners {
             }
         })?;
         issue_refresh_sequence_ids(&mut accepted_step_assertions, accepted_step_owner)?;
+        let trial_owner = accepted_step_owner
+            .checked_add(1)
+            .ok_or_else(|| refresh_source_overflow("trial remainder owner"))?;
         Ok(Self {
             compact_projection: None,
             projection_affinities: BTreeMap::new(),
@@ -852,6 +858,7 @@ impl ContinuousRefreshOwners {
             clock_events,
             exact_assignment_programs: Vec::new(),
             exact_assignment_schedules: Vec::new(),
+            trial_sequence: RefreshSequenceId::issued(trial_owner, 0)?,
             root_after_derivative: Some(root_after_derivative),
             root_after_algebraic: Some(root_after_algebraic),
             algebraic_after_derivative: Some(algebraic_after_derivative),
@@ -923,6 +930,7 @@ impl ContinuousRefreshOwners {
                     .to_string(),
             );
         }
+        self.validate_trial_schedule(implicit_rhs)?;
         self.validate_assignment_inventory()
     }
 
@@ -1053,6 +1061,7 @@ impl ContinuousRefreshOwners {
             clock_events,
             exact_assignment_programs,
             exact_assignment_schedules,
+            trial_sequence,
             root_after_derivative,
             root_after_algebraic,
             algebraic_after_derivative,
@@ -1123,6 +1132,15 @@ impl ContinuousRefreshOwners {
                     "continuous exact-assignment stages are non-causal".to_string(),
                 );
             }
+        }
+        if let Some(trial) = trial::issue(
+            implicit_rhs,
+            derivative,
+            exact_assignment_programs,
+            exact_assignment_schedules,
+            *trial_sequence,
+        )? {
+            exact_assignment_schedules.push(trial);
         }
         Ok(())
     }

@@ -72,7 +72,7 @@ impl Serialize for WrittenOwner<'_> {
         wire.serialize_field("inputs", &owner.inputs)?;
         wire.serialize_field("outputs", &owner.outputs)?;
         if !invocation {
-            wire.serialize_field("body", &owner.body)?;
+            wire.serialize_field("body", &owner.body.wire_inputs())?;
         }
         wire.serialize_field("body_source", &owner.body_source)?;
         wire.serialize_field("provenance", &owner.provenance)?;

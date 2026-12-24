@@ -31,25 +31,38 @@ impl EventWrites {
     }
 }
 
+#[derive(Clone, Copy)]
+enum EventWriteScope {
+    Full,
+    AfterClock,
+    AfterClockWithFixedPre,
+}
+
 /// Every storage index some event owner of `problem` writes.
 #[must_use]
 pub fn event_writes(problem: &SolveProblem) -> EventWrites {
-    let mut writes = equation_event_writes(problem);
+    clock_activation_writes(
+        problem,
+        equation_event_writes(problem, EventWriteScope::Full),
+    )
+}
+
+fn clock_activation_writes(problem: &SolveProblem, mut writes: EventWrites) -> EventWrites {
     writes
         .parameters
         .extend(&problem.clocks.activation_parameter_indices);
     writes
 }
 
-fn equation_event_writes(problem: &SolveProblem) -> EventWrites {
-    let mut writes = other_event_writes(problem);
+fn equation_event_writes(problem: &SolveProblem, scope: EventWriteScope) -> EventWrites {
+    let mut writes = other_event_writes(problem, scope);
     for &slot in &problem.discrete.update_targets {
         writes.write(slot, 1);
     }
     writes
 }
 
-fn other_event_writes(problem: &SolveProblem) -> EventWrites {
+fn other_event_writes(problem: &SolveProblem, scope: EventWriteScope) -> EventWrites {
     let discrete = &problem.discrete;
     let events = &problem.events;
     let mut writes = EventWrites {
@@ -65,22 +78,25 @@ fn other_event_writes(problem: &SolveProblem) -> EventWrites {
         writes.write(*slot, 1);
     }
     for owner in &discrete.guarded_assignments {
+        if !matches!(scope, EventWriteScope::Full) && !owner.clock_owners().is_empty() {
+            continue;
+        }
         for range in owner.target_ranges() {
             writes.write(range.base(), range.count());
         }
     }
-    let indices = events
-        .condition_memory_parameter_indices
-        .iter()
-        .copied()
-        .chain(
+    writes
+        .parameters
+        .extend(&events.condition_memory_parameter_indices);
+    if !matches!(scope, EventWriteScope::AfterClockWithFixedPre) {
+        writes.parameters.extend(
             problem
                 .solve_layout
                 .pre_param_bindings
                 .iter()
                 .map(|binding| binding.dest_p_index),
         );
-    writes.parameters.extend(indices);
+    }
     writes
 }
 
@@ -109,7 +125,7 @@ impl SolveProblem {
     /// Storage written independently of the ordinary discrete equations and
     /// their clock refreshes. A seed proof checks the omitted equations itself.
     pub(crate) fn writes_outside_discrete_rows(&self) -> Option<BTreeSet<usize>> {
-        let mut writes = other_event_writes(self);
+        let mut writes = other_event_writes(self, EventWriteScope::Full);
         writes
             .parameters
             .extend(&self.clocks.activation_parameter_indices);
@@ -161,10 +177,33 @@ impl SolveProblem {
         self.event_iteration_parameters_with_writes(event_writes(self))
     }
 
+    /// Writes still possible after the C event executor completes its
+    /// one-shot clock partition. A nested relation settle also holds pre.
+    /// Repeated writers, binding targets, and opaque owners keep their
+    /// ordinary conservative coverage.
+    pub(crate) fn event_surface_parameters_after_clock(
+        &self,
+        fixed_pre: bool,
+    ) -> Option<BTreeSet<usize>> {
+        if !self.continuous.reduced_chart_set.is_empty() {
+            return None;
+        }
+        let scope = if fixed_pre {
+            EventWriteScope::AfterClockWithFixedPre
+        } else {
+            EventWriteScope::AfterClock
+        };
+        let writes = clock_activation_writes(self, equation_event_writes(self, scope));
+        (!writes.opaque).then(|| self.event_iteration_parameters_with_writes(writes))
+    }
+
     /// An active clock is held for the whole pass only if no equation,
     /// binding update, or other event memory can overwrite its lane.
     pub(crate) fn event_clock_lanes_are_exclusive(&self) -> bool {
-        let written = self.event_iteration_parameters_with_writes(equation_event_writes(self));
+        let written = self.event_iteration_parameters_with_writes(equation_event_writes(
+            self,
+            EventWriteScope::Full,
+        ));
         self.clocks
             .activation_parameter_indices
             .iter()

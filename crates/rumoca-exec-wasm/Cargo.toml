@@ -15,7 +15,7 @@ default = []
 diagnostic-root-scalar-locals = []
 component-build = ["dep:blake3", "dep:tempfile", "dep:serde_json", "dep:wit-component", "dep:wit-parser", "dep:wasmparser"]
 fixed-native-guest-build = ["component-build"]
-fixed-native-guest-receiver = ["rumoca-eval-solve/wire-replay", "dep:serde_json"]
+fixed-native-guest-receiver = ["rumoca-eval-solve/fmi-binary-wire"]
 # Runs retained native entries on the host through an embedded wasmi engine.
 host-engine = ["dep:wasmi"]
 
@@ -40,9 +40,6 @@ wit-parser = { version = "0.241", optional = true }
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-
-[target.'cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))'.dependencies]
-serde_json = { workspace = true, optional = true, features = ["unbounded_depth"] }
 
 [dev-dependencies]
 # Enables the host engine for this crate's own test builds, and for every crate

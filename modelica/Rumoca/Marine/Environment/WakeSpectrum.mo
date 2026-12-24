@@ -281,9 +281,10 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     output Real wr[n,n],wi[n,n],displacedR[n,n],displacedI[n,n],tile[n,n],probe[3],load[3],wake[n,n];
   protected
     Real rowR[n],rowI[n],windR[n],windI[n],sourceR[n],sourceI[n],dx,kx,ky,k,omega,c,s,atten,along,across,ex,ny,a,b,amplitude,phase,slope;
-    Integer mx,my,wetStrips,oppositeRow,oppositeColumn,opposite[n];
+    constant Integer signedMode[n]={if i<=div(n,2) then i-1 else i-1-n for i in 1:n};
+    Integer wetStrips,oppositeRow,oppositeColumn,opposite[n];
     Real km,peak,windSpeed,directional,seed,trial,gainX[n],gainY[n],rowGain[n];
-    Real modeR,modeI,windModeR,windModeI;
+    Real windModeR,windModeI;
     Real pressureR[div(n,2),n],pressureI[div(n,2),n],pr,piLoad,headVolume[12],kernel;
     Real sr,si,mr,mi,stripR,stripI,momentArm,crossTerm,forceScale;
     Real cx[12,n],sx[12,n],cy[12,n],sy[12,n],ka,kb,weight;
@@ -300,6 +301,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       tile:=zeros(n,n);probe:=zeros(3);load:=zeros(3);wake:=zeros(n,n);
       return;
     end if;
+    unused:=zeros(n,n);
     windSpeed:=sqrt(ue*ue+un*un);peak:=max(.19,1.4/max(2,windSpeed));
     dx:=L/n;probe:=zeros(3);load:=zeros(3);forceScale:=1025*9.80665*dx^2/n^2;
     // A dry hull strip gives exactly zero forcing and reaction. Pack the
@@ -340,20 +342,18 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     opposite:={1+mod(1-i,n) for i in 1:n};
     momentReal:=zeros(div(n,2),n);momentImaginary:=zeros(div(n,2),n);
     for j in 1:n loop
-      my:=if j<=div(n,2) then j-1 else j-1-n;
       oppositeRow:=opposite[j];
       sourceR:=zeros(n);sourceI:=zeros(n);
       momentRowReal:=zeros(n);momentRowImaginary:=zeros(n);
       rowR:=prevR[j,:];rowI:=prevI[j,:];windR:=zeros(n);windI:=zeros(n);
       for i in 1:n loop
-        mx:=if i<=div(n,2) then i-1 else i-1-n;
         kx:=waveNumber[i];ky:=waveNumber[j];k:=sqrt(kx^2+ky^2);
         sr:=0;si:=0;mr:=0;mi:=0;pr:=0;piLoad:=0;
         omega:=sqrt(9.80665*k*tanh(k*h));
         if active then
           // A Nyquist component has no signed direction on this even grid.
-          if localHull and abs(mx)<div(n,2) and abs(my)<div(n,2) then
-            if my<0 then
+          if localHull and abs(signedMode[i])<div(n,2) and abs(signedMode[j])<div(n,2) then
+            if signedMode[j]<0 then
               // Real displacement gives conjugate sources at opposite wave vectors.
               // The yaw moment also includes an odd lever arm.
               oppositeColumn:=opposite[i];
@@ -391,34 +391,33 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
           atten:=exp(-dt*loss*(1+.08*k^2));
           // Complex travelling waves encode elevation and its quadrature.
           // A real spatial displacement increment excites both travel directions.
-          modeR:=atten*(c*prevR[j,i]+s*prevI[j,i])+(if first or k==0 then 0 else sr-oldR[j,i])+(if k>0 and abs(mx)<div(n,2) and abs(my)<div(n,2) then peerR[j,i] else 0);
-          modeI:=atten*(c*prevI[j,i]-s*prevR[j,i])+(if first or k==0 then 0 else si-oldI[j,i])+(if k>0 and abs(mx)<div(n,2) and abs(my)<div(n,2) then peerI[j,i] else 0);
+          rowR[i]:=atten*(c*prevR[j,i]+s*prevI[j,i])+(if first or k==0 then 0 else sr-oldR[j,i])+(if k>0 and abs(signedMode[i])<div(n,2) and abs(signedMode[j])<div(n,2) then peerR[j,i] else 0);
+          rowI[i]:=atten*(c*prevI[j,i]-s*prevR[j,i])+(if first or k==0 then 0 else si-oldI[j,i])+(if k>0 and abs(signedMode[i])<div(n,2) and abs(signedMode[j])<div(n,2) then peerI[j,i] else 0);
 
           if localHull then
             // For a constant pressure head P over dt, the linear wave
             // oscillator has equilibrium -P. Integrate its contribution
             // (exp(-i*omega*dt)-1)*P, leaving the mean level unchanged.
-            modeR:=modeR+(c-1)*pr+s*piLoad;
-            modeI:=modeI+(c-1)*piLoad-s*pr;
+            rowR[i]:=rowR[i]+(c-1)*pr+s*piLoad;
+            rowI[i]:=rowI[i]+(c-1)*piLoad-s*pr;
             // Integral of -rho*g*displacement*grad(elevation), evaluated by
             // Parseval on the same modes used to reconstruct the displayed wake.
-            crossTerm:=forceScale*(modeI*sr-modeR*si);
+            crossTerm:=forceScale*(rowI[i]*sr-rowR[i]*si);
             load[1]:=load[1]+kx*crossTerm;load[2]:=load[2]+ky*crossTerm;
-            load[3]:=load[3]+forceScale*(modeI*mr-modeR*mi);
+            load[3]:=load[3]+forceScale*(rowI[i]*mr-rowR[i]*mi);
           end if;
         else
-          modeR:=0;modeI:=0;
+          rowR[i]:=0;rowI[i]:=0;
         end if;
-        rowR[i]:=modeR;rowI[i]:=modeI;
         sourceR[i]:=sr;sourceI[i]:=si;
         windModeR:=0;windModeI:=0;
         // Directional gravity-wave spectrum. Independent reproducible phase and
         // Rayleigh amplitude per travelling mode break up parallel crest lines.
-        if abs(mx)<div(n,2) and abs(my)<div(n,2) and kx*ue+ky*un>0 then
+        if abs(signedMode[i])<div(n,2) and abs(signedMode[j])<div(n,2) and kx*ue+ky*un>0 then
           km:=k/peak;
           directional:=max(0,(kx*ue+ky*un)/(k*max(.01,windSpeed)));
-          seed:=mod(sin(mx*127.1+my*311.7)*43758.5453,1);
-          trial:=mod(sin(mx*269.5+my*183.3)*43758.5453,1);
+          seed:=mod(sin(signedMode[i]*127.1+signedMode[j]*311.7)*43758.5453,1);
+          trial:=mod(sin(signedMode[i]*269.5+signedMode[j]*183.3)*43758.5453,1);
           amplitude:=(.013*min(16,windSpeed)+sea*.85)*2*pi/(L*peak)
             *exp(-.625/km^2-.035*k^2)/km^2*directional^2*sqrt(-2*log(max(.0001,trial)));
           phase:=2*pi*seed-omega*t;

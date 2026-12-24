@@ -62,9 +62,11 @@ model World "The shared sea, wind and swell around a focus point; it holds no ve
     windEast=0,windNorth=0,seaAmplitude=0);
   Real floatWater[3] "Sea level over the guided pontoon";
   Harbor.FloatingLanding landing(level=sum(floatWater)/3);
+  Collision collision;
   discrete output Real waterStamp(start=0,fixed=true);
   output Real waterFraction;
 equation
+  connect(landing.collider,collision.obstacles);
   for i in 1:3 loop
     floatWater[i]=boatWater.tide+Harbor.exposure(35+2.5*i,18.65)*(swell[1]*sin(swell[2]+(35+2.5*i)*swell[3]+18.65*swell[4])
       +Rumoca.Marine.Environment.elevationAt(boatWater.tile,35+2.5*i,18.65,64)

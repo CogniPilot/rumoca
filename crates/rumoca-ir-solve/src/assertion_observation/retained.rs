@@ -86,10 +86,7 @@ impl RetainedAssertionRoot {
     pub fn fmi_declaration_inputs(
         &self,
     ) -> impl Iterator<Item = crate::fmi::FmiVariableInput> + '_ {
-        self.metadata
-            .variables()
-            .iter()
-            .filter_map(|variable| variable.source_input())
+        self.metadata.declaration_inputs()
     }
 
     /// The original finite coordinate issued by canonical instance resolution.

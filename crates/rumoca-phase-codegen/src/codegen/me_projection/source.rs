@@ -36,6 +36,9 @@ pub(crate) trait RefreshSource {
     fn uses_endpoint_derivative(&self) -> bool {
         false
     }
+    fn derivative_trial_remainder(&self) -> Option<&solve::ExactRefreshAssignmentSchedule> {
+        None
+    }
 }
 
 impl RefreshSource for solve::fmi::FmiCCodegenView {
@@ -44,6 +47,9 @@ impl RefreshSource for solve::fmi::FmiCCodegenView {
     }
     fn uses_endpoint_derivative(&self) -> bool {
         self.has_endpoint_derivative()
+    }
+    fn derivative_trial_remainder(&self) -> Option<&solve::ExactRefreshAssignmentSchedule> {
+        Self::derivative_trial_remainder(self)
     }
     fn problem(&self) -> &solve::SolveProblem {
         Self::problem(self)

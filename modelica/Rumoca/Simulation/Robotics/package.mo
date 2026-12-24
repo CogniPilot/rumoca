@@ -59,6 +59,22 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
     output Real wrench[6];
   end ShellSlot;
 
+  connector ObstacleBoxesPort "An entity's oriented collision boxes and their velocities, ENU"
+    extends Core.PartialComponent(version=2);
+    parameter Integer nBoxes(min=0)=0;
+    output Real boxes[nBoxes,7] "Center, half extents and yaw of each box";
+    output Real velocities[nBoxes,3];
+    output Real planarBounds[2,2] "Lower and upper east/north bounds containing every box";
+  end ObstacleBoxesPort;
+
+  connector ObstacleBoxesSlot "Collision system side of oriented obstacle boxes"
+    extends Core.PartialComponent(version=2);
+    parameter Integer nBoxes(min=0)=0;
+    input Real boxes[nBoxes,7];
+    input Real velocities[nBoxes,3];
+    input Real planarBounds[2,2];
+  end ObstacleBoxesSlot;
+
   connector CollidablePort "Entity side of the Collidable Component (v1: one sphere per entity)"
     extends Core.PartialComponent(version=1);
     parameter Integer maxContacts(min=0)=0 "Contact rows the System returns (one per other body)";

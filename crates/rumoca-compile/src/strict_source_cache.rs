@@ -3,11 +3,12 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
+use bincode::Options;
 use indexmap::IndexSet;
 
 use crate::cache::{maybe_prune_cache_after_write, record_cache_file_access};
@@ -21,11 +22,11 @@ use crate::source_root_cache::{
     source_root_cache_compiler_version,
 };
 
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The files and fully qualified definitions retained by strict compilation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StrictSourceSelection {
     pub(crate) files: IndexSet<String>,
     pub(crate) definitions: IndexSet<String>,
@@ -68,7 +69,7 @@ impl StrictSourceCache {
             .iter()
             .map(|(uri, text)| (uri, blake3::hash(text.as_bytes()).to_hex().to_string()))
             .collect();
-        let key = serde_json::to_vec(&(
+        let key = bincode::serialize(&(
             SCHEMA,
             compiler,
             model,
@@ -79,7 +80,7 @@ impl StrictSourceCache {
         let key = blake3::hash(&key).to_hex();
         let entry = root
             .join("strict-source-closures")
-            .join(format!("{key}.json"));
+            .join(format!("{key}.bin"));
         Ok(Self {
             root,
             entry,
@@ -99,14 +100,19 @@ impl StrictSourceCache {
             file.metadata()?.len() <= MAX_ENTRY_BYTES,
             "selection too large"
         );
-        let reader = BufReader::new(file.take(MAX_ENTRY_BYTES + 1));
-        let (digest, payload): (String, String) = serde_json::from_reader(reader)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_ENTRY_BYTES + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= MAX_ENTRY_BYTES, "selection too large");
+        let (digest, payload) = bytes
+            .split_at_checked(blake3::OUT_LEN)
+            .context("missing selection digest")?;
         ensure!(
-            digest == blake3::hash(payload.as_bytes()).to_hex().as_str(),
+            digest == blake3::hash(payload).as_bytes(),
             "invalid selection digest"
         );
-        let (files, definitions) = serde_json::from_str(&payload)?;
-        let selection = StrictSourceSelection { files, definitions };
+        let selection: StrictSourceSelection = bincode::options()
+            .with_limit(MAX_ENTRY_BYTES)
+            .deserialize(payload)?;
         let local: HashMap<_, _> = local.iter().map(|(uri, text)| (uri, text)).collect();
         let artifacts = resolve_parsed_artifact_cache_dir_from_root(Some(&self.root));
         let mut definitions = Vec::new();
@@ -147,17 +153,16 @@ impl StrictSourceCache {
             self.entry == checked.entry,
             "source inputs changed during compile"
         );
-        let payload = serde_json::to_string(&(&selection.files, &selection.definitions))?;
-        let digest = blake3::hash(payload.as_bytes()).to_hex().to_string();
-        let bytes = serde_json::to_vec(&(digest, payload))?;
-        ensure!(bytes.len() as u64 <= MAX_ENTRY_BYTES, "selection too large");
+        let payload = bincode::options()
+            .with_limit(MAX_ENTRY_BYTES - blake3::OUT_LEN as u64)
+            .serialize(selection)?;
         self.persist_selected_files(selection, session)?;
         let dir = self
             .entry
             .parent()
             .context("missing selection cache directory")?;
         fs::create_dir_all(dir)?;
-        write_selection(&self.entry, &bytes)?;
+        write_selection(&self.entry, &payload)?;
         record_cache_file_access(&self.entry);
         maybe_prune_cache_after_write(self.root.parent());
         Ok(())
@@ -192,7 +197,7 @@ impl StrictSourceCache {
     }
 }
 
-fn write_selection(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_selection(path: &Path, payload: &[u8]) -> std::io::Result<()> {
     static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
     let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let pending = path.with_extension(format!("{}.{sequence}.tmp", std::process::id()));
@@ -200,7 +205,9 @@ fn write_selection(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .write(true)
         .create_new(true)
         .open(&pending)?;
-    let written = file.write_all(bytes);
+    let written = file
+        .write_all(blake3::hash(payload).as_bytes())
+        .and_then(|()| file.write_all(payload));
     drop(file);
     let published = written.and_then(|()| fs::rename(&pending, path));
     if published.is_err() {

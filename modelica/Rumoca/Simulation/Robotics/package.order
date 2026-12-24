@@ -5,6 +5,8 @@ SensedPort
 SensedSlot
 ShellPort
 ShellSlot
+ObstacleBoxesPort
+ObstacleBoxesSlot
 CollidablePort
 CollidableSlot
 Fields

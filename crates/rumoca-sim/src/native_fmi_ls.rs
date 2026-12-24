@@ -16,8 +16,6 @@ pub use linking::LinkedNativeFmiLsComponent;
 pub enum NativeFmiLsPreparationError {
     #[error(transparent)]
     Source(#[from] rumoca_eval_solve::fmi_wire::FmiWireError),
-    #[error(transparent)]
-    Encoding(#[from] serde_json::Error),
     #[error("native FMI-LS graph: {0}")]
     Linkage(String),
 }
@@ -40,9 +38,8 @@ pub struct PreparedNativeFmiLsModel {
 impl PreparedNativeFmiLsModel {
     /// Encode only the source root retained by the consumed checked library.
     pub fn from_library(library: NativeModelLibrary) -> Result<Self, NativeFmiLsPreparationError> {
-        let source =
-            rumoca_eval_solve::fmi_wire::retained_fmi_component_wire(library.inputs().root())?;
-        let capsule = serde_json::to_vec(&source)?;
+        let capsule =
+            rumoca_eval_solve::fmi_wire::encode_retained_fmi_capsule(library.inputs().root())?;
         Ok(Self { library, capsule })
     }
 

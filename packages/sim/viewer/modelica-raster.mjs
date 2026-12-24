@@ -445,9 +445,13 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     primitive: {topology: 'line-list'}, multisample: {count: sampleCount},
     depthStencil: {format: 'depth24plus', depthCompare: 'less-equal', depthWriteEnabled: false},
   });
-  const [pipeline, transparentPipeline, shadowDepthPipeline, environment, capturePipeline, beamPipeline, rainPipeline, drawSpray] =
-    await Promise.all([makePipeline(true), makePipeline(false), shadowPipeline, environmentPipeline,
-      ocean && makePipeline(true, 1), lightBeam, precipitation, ocean && modelicaSpray(device, format, sampleCount)]);
+  const surfacePipeline = makePipeline(true), blendedPipeline = makePipeline(false);
+  const capture = ocean && (sampleCount === 1 ? surfacePipeline : makePipeline(true, 1));
+  const captureBlended = ocean && (sampleCount === 1 ? blendedPipeline : makePipeline(false, 1));
+  const [pipeline, transparentPipeline, shadowDepthPipeline, environment, capturePipeline, captureTransparentPipeline,
+    beamPipeline, rainPipeline, drawSpray] =
+    await Promise.all([surfacePipeline, blendedPipeline, shadowPipeline, environmentPipeline,
+      capture, captureBlended, lightBeam, precipitation, ocean && modelicaSpray(device, format, sampleCount)]);
   const projection = new Matrix4(), normal = new Matrix3(), frame = new Float32Array(128);
   const frustum = new Frustum();
   const position = new Vector3(), direction = new Vector3();
@@ -462,7 +466,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
   const transmittedFrame = ocean ? new Float32Array(frame.length) : undefined;
   const transmittedBuffer = ocean ? upload(device, transmittedFrame, GPUBufferUsage.UNIFORM) : undefined;
   const meshBuffers = modelicaMeshBuffers(device), materialBindings = new WeakMap();
-  const draws = [], transparent = [], casters = [], reflected = [], packedDraws = [];
+  const draws = [], transparent = [], casters = [], reflected = [], reflectedTransparent = [], packedDraws = [];
   const shadows = modelicaShadows(device);
   const reflections = ocean ? modelicaReflections(device, format) : undefined;
   const transmission = ocean ? modelicaWaterTarget(device, format, 'Modelica water refraction') : undefined;
@@ -557,15 +561,23 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       if (!instances) return;
       const draw = {buffers, object, material, start, count, instances, first: instanceCount, bind};
       const castsMaterial = casts && !material.transparent && material.depthWrite;
-      const reflectsMaterial = reflects && !material.transparent;
-      if (reflectsMaterial) reflected.push(draw);
       if (castsMaterial) casters.push(draw);
-      if (visible && material.transparent) {
+      if (material.transparent && (visible || reflects)) {
         if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-        draw.depth = position.copy(geometry.boundingSphere.center).applyMatrix4(object.matrixWorld).applyMatrix4(view).z;
-        transparent.push(draw);
-      } else if (visible) draws.push(draw);
-      if (castsMaterial || visible || reflectsMaterial) {
+        position.copy(geometry.boundingSphere.center).applyMatrix4(object.matrixWorld);
+        if (reflects) {
+          draw.mirrorDepth = reflections.depth(position);
+          reflectedTransparent.push(draw);
+        }
+        if (visible) {
+          draw.depth = position.applyMatrix4(view).z;
+          transparent.push(draw);
+        }
+      } else {
+        if (visible) draws.push(draw);
+        if (reflects) reflected.push(draw);
+      }
+      if (castsMaterial || visible || reflects) {
         packedDraws.push(draw);
         instanceCount += instances;
       }
@@ -618,6 +630,18 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       pass.drawIndexed(count, instances, start, 0, first);
     } else {
       pass.draw(count, instances, start, first);
+    }
+  }
+
+  function submitTransparent(pass, layers, depth, withDepth, withoutDepth) {
+    layers.sort((a, b) => a.object.renderOrder - b.object.renderOrder || a[depth] - b[depth]);
+    let depthWrite = true;
+    for (const draw of layers) {
+      if (depthWrite !== draw.material.depthWrite) {
+        depthWrite = draw.material.depthWrite;
+        pass.setPipeline(depthWrite ? withDepth : withoutDepth);
+      }
+      submitDraw(pass, draw);
     }
   }
 
@@ -677,6 +701,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     packedDraws.length = 0;
     casters.length = 0;
     reflected.length = 0;
+    reflectedTransparent.length = 0;
     draws.length = 0;
     transparent.length = 0;
     instanceCount = 0;
@@ -731,6 +756,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       pass.setPipeline(capturePipeline);
       pass.setBindGroup(0, reflectedBindings);
       for (const draw of reflected) submitDraw(pass, draw);
+      submitTransparent(pass, reflectedTransparent, 'mirrorDepth', capturePipeline, captureTransparentPipeline);
       pass.end();
     }
     if (refractionScale > 0) {
@@ -753,17 +779,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, frameBindings);
     for (const draw of draws) submitDraw(pass, draw);
-    if (transparent.length) {
-      transparent.sort((a, b) => a.object.renderOrder - b.object.renderOrder || a.depth - b.depth);
-      let depthWrite = true;
-      for (const draw of transparent) {
-        if (depthWrite !== draw.material.depthWrite) {
-          depthWrite = draw.material.depthWrite;
-          pass.setPipeline(depthWrite ? pipeline : transparentPipeline);
-        }
-        submitDraw(pass, draw);
-      }
-    }
+    submitTransparent(pass, transparent, 'depth', pipeline, transparentPipeline);
     if (frame[119] > 0) {
       pass.setPipeline(beamPipeline);
       pass.setBindGroup(0, frameBindings);

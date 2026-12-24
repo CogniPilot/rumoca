@@ -1,7 +1,10 @@
 within RumPakStd.Worlds.Ocean;
 model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-water sampling, bow wave, wildlife contact and race tactics"
   extends Rumoca.Marine.Sailing.Sailboat(seaClockOffset=world.seaClockOffset,
-    obstacles=world.obstacles,
+    obstacleWrench=dockWrench,
+    contacts(wildlifeLength=if hobie then 5.04 else 2.32,wildlifeHalfWidth=if hobie then .18 else .33,
+      wildlifeSpacing=halfSpacing,wildlifeDraft=if hobie then .25 else .28,wildlifeMass=totalMass,
+      animals=animals,animalTraffic=animalTraffic,animalJoints=animalJoints),
     catamaran=hobie,
     hobie16=hobie,
     mass=if hobie then 205 else 64,
@@ -48,6 +51,11 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
     wakeYaw=world.waves.waveLoad[3]);
   outer RumPakStd.Worlds.Ocean.World world;
   parameter Boolean hobie=true "Choose the hull configuration at translation";
+  Rumoca.Simulation.Robotics.ShellPort collider;
+  output Real dockWrench[6]=collider.wrench "Contact force and moment in ENU";
+  final parameter Real dockHulls[if hobie then 2 else 0,96,3]=
+    {{{contacts.pontoonContactVertices[j,k]+(if k==2 then (3-2*i)*halfSpacing else 0)
+    for k in 1:3} for j in 1:96} for i in 1:(if hobie then 2 else 0)};
   input Real omitWake(start=0) "Leave this hull's wake out of the shared sea";
   input Real finishAllowed=1 "The race lets this boat finish";
   input Real raceMarks[3,2] "Pin end and the two marks of the course, ENU [m]";
@@ -57,7 +65,7 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
   input Real animals[2,6](each start=0);
   Real fleetTraffic[10,9],penaltyTarget[2],tacticalUpwind;
   Real clearingPenalty,penaltyTurning;
-  discrete Real animalWrench[6](each start=0,each fixed=true);
+  output Real animalWrench[6]=contacts.animalWrench;
   discrete output Real bowProfile[4,25,4](each start=0,each fixed=true);
   discrete output Real bowSources[14,6](each start=0,each fixed=true) "Bound near-hull flow from immersed cross sections";
   discrete output Real bowSpeed[2](each start=0,each fixed=true) "Water-relative boat velocity in the moving frame";
@@ -95,6 +103,10 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
     end for;
   end sampleHydroSurface;
 equation
+  collider.position={east,north,heave};
+  collider.rotation=Rumoca.Marine.Sailing.RigContact.bodyRotation(heading,heel,pitch);
+  collider.velocity={ve,vn,vertical};
+  collider.spin=Rumoca.Marine.Sailing.RigContact.angularVelocity(heading,pitch,yawRate,rollRate,pitchRate);
   tacticalUpwind=if world.windSpeed>.05 then atan2(-world.wind.localNorth,-world.wind.localEast) else world.windBearing+Modelica.Constants.pi;
   fleetTraffic=cat(1,traffic,sceneTraffic);
   clearingPenalty=noEvent(if hobie and manualHelm<.5 and finishAllowed<.5 and penaltyTurning<.5 then 1 else 0);
@@ -103,11 +115,6 @@ equation
     Rumoca.Marine.Harbor.Tactics.roomToTurn({east,north},fleetTraffic,raceMarks) and
     ({east,north}-Rumoca.Marine.Sailing.Shore.islandCenter)*({east,north}-Rumoca.Marine.Sailing.Shore.islandCenter)>
       (Rumoca.Marine.Harbor.Tactics.islandClearance+12)^2 then 1 else 0);
-  when sample(0,.025) then
-    animalWrench=WildlifeContact(animals,{east,north,heave,heel,pitch,heading},
-      {ve,vn,yawRate},totalMass,if hobie then 5.04 else 2.32,
-      if hobie then .18 else .33,halfSpacing,if hobie then .25 else .28,animalTraffic,animalJoints);
-  end when;
   for hull in 1:2 loop
     stripAcross[hull]=(3-2*hull)*halfSpacing*cos(heel);
     for panel in 1:6 loop

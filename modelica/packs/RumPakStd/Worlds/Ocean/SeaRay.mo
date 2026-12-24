@@ -96,7 +96,7 @@ model SeaRay "A 2025 Sea Ray Sundancer 320 with twin sterndrives in the Ocean wo
     bowVelocity={der(east),der(north),vertical}+cross(yawRotation*spin,bowRollerArm),
     current=world.boatWater.profile[1,2:3]);
   input Real encounterTargets[RumPakStd.Worlds.Ocean.BreakwaterEncounter.targetCount,7]=zeros(RumPakStd.Worlds.Ocean.BreakwaterEncounter.targetCount,7);
-  RumPakStd.Worlds.Ocean.BreakwaterEncounter encounter(bilgePump=bilgePump,hullVertices=cruiserContactVertices,hullFaces=cruiserContactFaces,
+  RumPakStd.Worlds.Ocean.BreakwaterEncounter encounter(step=fleetContacts.contactPeriod,bilgePump=bilgePump,hullVertices=cruiserContactVertices,hullFaces=cruiserContactFaces,
     cabinVertices=cabinContactVertices,cabinFaces=cabinContactFaces,activate=startEncounter,tide=world.boatWater.tide,boat=boatPose,
     vesselVelocity={der(east),der(north),vertical},angularVelocity=yawRotation*spin,
     vesselMass=wetMass,rimSurface=rimSurface,panelSurface=damageSurface,targets=encounterTargets);
@@ -113,7 +113,7 @@ model SeaRay "A 2025 Sea Ray Sundancer 320 with twin sterndrives in the Ocean wo
   input Real animalJoints[10,4]=zeros(10,4);
   input Real animalTraffic[10,9](each start=0);
   input Real animals[2,6](each start=0);
-  discrete Real animalWrench[6](each start=0,each fixed=true);
+  output Real animalWrench[6]=fleetContacts.animalWrench;
   Real thrust,sway(start=0,fixed=true);
   Real rotation[3,3],spin[3];
   output Real boatPose[6],engine[4] "ENU pose; shaft rpm, through-water speed, thrust, rudder angle";
@@ -186,9 +186,12 @@ model SeaRay "A 2025 Sea Ray Sundancer 320 with twin sterndrives in the Ocean wo
     end for;
   end contactQuadrature;
   Rumoca.Simulation.Robotics.ShellPort collider;
-  Rumoca.Marine.Sailing.FleetCollision fleetContacts(kind=2,pose={east,north,yaw,der(east),der(north),yawRate,z},
+  Rumoca.Marine.Sailing.FleetCollision fleetContacts(kind=2,contactPeriod=Rumoca.Simulation.Systems.contactTick,
+    pose={east,north,yaw,der(east),der(north),yawRate,z},
     tilt={roll,pitch},traffic=traffic,trafficTilt=trafficTilt,sceneTraffic=cat(1,npcVessels,{committeeVessel}),
-    sceneTilt=cat(1,npcTilt,{committeeTilt}),collisionRank=0);
+    sceneTilt=cat(1,npcTilt,{committeeTilt}),collisionRank=0,
+    wildlifeLength=9.22,wildlifeHalfWidth=1.615,wildlifeDraft=.58,wildlifeMass=referenceMass,
+    animals=animals,animalTraffic=animalTraffic,animalJoints=animalJoints);
   function chineSheets
     input Real speed,support,verticalSpeed[2,6],crossWind;
     output Real profile[2,25,4];
@@ -255,9 +258,6 @@ equation
     panelSea=panelElevations(world.boatWater.tile,stripEast,stripNorth,world.boatWater.tide);
     previousSea=if initial() then panelSea else pre(panelSea);
   end when;
-  when sample(0,.025) then
-    animalWrench=WildlifeContact(animals,boatPose,{der(east),der(north),yawRate},referenceMass,9.22,1.615,.0,.58,animalTraffic,animalJoints);
-  end when;
   rotation=[cos(pitch),sin(pitch)*sin(roll),sin(pitch)*cos(roll);
     0,cos(roll),-sin(roll);
     -sin(pitch),cos(pitch)*sin(roll),cos(pitch)*cos(roll)];
@@ -313,10 +313,6 @@ equation
   end when;
   sternLiftWrench=cat(1,hoistState[7:9]+hoistState[10:12],
     cross(tipArm,hoistState[7:9])+cross(cradleArm,hoistState[10:12]));
-  when sample(0,.02) then
-    peerHullWrench=Rumoca.Marine.Wreck.peerHullLoad(cat(1,{1},focus,Rumoca.LieGroups.SO3.Quat.from_DCM(liftRotation),
-      {der(east),der(north),vertical},liftOmega),peerSubs,false,sternLiftState);
-  end when;
   deckLoad=windage.wrench+droneLandingLoad+sternLiftWrench+liftWaterWrench+raceLoad+peerHullWrench;
   landingMoment=transpose(yawRotation)*deckLoad[4:6];
   animalMoment=transpose(yawRotation)*animalWrench[4:6];
@@ -361,7 +357,9 @@ equation
   collider.rotation=yawRotation*rotation;
   collider.velocity=carrierVelocity;
   collider.spin=liftOmega;
-  when sample(0,.01) then
+  when sample(0,fleetContacts.contactPeriod) then
+    peerHullWrench=Rumoca.Marine.Wreck.peerHullLoad(cat(1,{1},focus,Rumoca.LieGroups.SO3.Quat.from_DCM(liftRotation),
+      {der(east),der(north),vertical},liftOmega),peerSubs,false,sternLiftState);
     shoreWrench=cat(1,transpose(yawRotation)*collider.wrench[1:3],transpose(yawRotation)*collider.wrench[4:6]);
   end when;
   peerForce=fleetContacts.peerForce;

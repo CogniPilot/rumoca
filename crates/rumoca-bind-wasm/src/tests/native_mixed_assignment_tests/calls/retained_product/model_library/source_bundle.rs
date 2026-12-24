@@ -17,8 +17,7 @@ fn native_fmi_ls_preparation_encodes_only_the_original_library_root() {
     with_fixture_component(|component| {
         let root = component.runtime_view().retain_assertion_root();
         let code = preparation(&component);
-        let expected =
-            serde_json::to_vec(&rumoca_sim::retained_fmi_component_wire(&root).unwrap()).unwrap();
+        let expected = rumoca_eval_solve::fmi_wire::encode_retained_fmi_capsule(&root).unwrap();
         let library =
             NativeModelLibrary::from_preparation(code.clone(), deployment(component)).unwrap();
         let prepared = PreparedNativeFmiLsModel::from_library(library).unwrap();
@@ -50,9 +49,8 @@ fn native_fmi_ls_preparation_replay_cannot_adopt_the_original_emission() {
         let library =
             NativeModelLibrary::from_preparation(code.clone(), deployment(component)).unwrap();
         let prepared = PreparedNativeFmiLsModel::from_library(library).unwrap();
-        let mut reader = serde_json::Deserializer::from_slice(prepared.capsule_bytes());
-        let replayed = rumoca_sim::deserialize_fmi_component(&mut reader).unwrap();
-        reader.end().unwrap();
+        let replayed =
+            rumoca_eval_solve::fmi_wire::decode_fmi_capsule(prepared.capsule_bytes()).unwrap();
         let fresh = replayed.runtime_view().retain_assertion_root();
         assert!(!fresh.shares_root_owner(prepared.library().inputs().root()));
         assert!(!std::ptr::eq(

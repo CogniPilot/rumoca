@@ -474,7 +474,8 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     z:=-13.7*(t+.04*max(0,5-t)^2-max(0,t-26)^2/12-1)/28;
   end apronHeight;
 
-  function spur "Rocky ridge with a rounded tip, in chart metres"
+protected
+  function spurHeight "Height of the rounded ridge before surface relief"
     input Real x,y,ax,ay,bx,by,radius;
     output Real height;
   protected
@@ -483,16 +484,32 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     u:=bx-ax; v:=by-ay;
     t:=min(1,max(0,((x-ax)*u+(y-ay)*v)/(u*u+v*v)));
     d:=sqrt((x-ax-u*t)^2+(y-ay-v*t)^2);
-    height:=min(2.55,.76*(radius-d))+.28*sin(.8*x-.4*y)+.19*cos(.95*y+.3*x)
+    height:=min(2.55,.76*(radius-d));
+  end spurHeight;
+
+public
+  function spur "Rocky ridge with a rounded tip, in chart metres"
+    input Real x,y,ax,ay,bx,by,radius;
+    output Real height;
+  algorithm
+    height:=spurHeight(x,y,ax,ay,bx,by,radius)+.28*sin(.8*x-.4*y)+.19*cos(.95*y+.3*x)
       -.3*max(0,-y-59);
   end spur;
 
   function harborRidges "Elevation of the two rock arms in the southern inlet"
     input Real x,y;
     output Real z;
+  protected
+    Real ridge[4],sineRelief,cosineRelief,offshoreTaper;
   algorithm
-    z:=max({spur(x,y,10,-24,15,-40,6.1),spur(x,y,15,-40,11,-49,4.78),
-        spur(x,y,11,-49,2,-51,3.7),spur(x,y,-34,-20,-37,-31,4.35)});
+    ridge:={spurHeight(x,y,10,-24,15,-40,6.1),spurHeight(x,y,15,-40,11,-49,4.78),
+      spurHeight(x,y,11,-49,2,-51,3.7),spurHeight(x,y,-34,-20,-37,-31,4.35)};
+    // All four ridges share the relief at this point. Apply each term in
+    // the same order as spur before choosing the highest ridge.
+    sineRelief:=.28*sin(.8*x-.4*y);
+    cosineRelief:=.19*cos(.95*y+.3*x);
+    offshoreTaper:=.3*max(0,-y-59);
+    z:=max({ridge[i]+sineRelief+cosineRelief-offshoreTaper for i in 1:4});
   end harborRidges;
 
   function terrain "Southwest headland and northeast bank, flattening into the harbor"

@@ -30,6 +30,10 @@ export function modelicaReflections(device, format) {
     intersects(object) {
       return enabled && (!object.frustumCulled || frustum.intersectsObject(object));
     },
+    depth(point) {
+      const m = camera.matrixWorldInverse.elements;
+      return m[2] * point.x + m[6] * point.y + m[10] * point.z + m[14];
+    },
     begin: commands => target.begin(commands),
     write(frame, mirrorFrame) {
       mirrorFrame.set(frame);

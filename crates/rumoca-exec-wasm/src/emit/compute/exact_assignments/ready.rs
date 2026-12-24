@@ -203,7 +203,7 @@ impl Ready {
         let programs = checked_programs(&plan, layout)?;
         let sites = conditional::call_sites(&programs)?;
         let directional = conditional::directional_call_sites(&programs)?;
-        let mut helpers = match event {
+        let mut helpers = match event.filter(|source| source.has_observations()) {
             Some(source) => ProgramHelpers::event(source, &sites),
             None => ProgramHelpers::with_directional(table, &sites, &directional),
         }

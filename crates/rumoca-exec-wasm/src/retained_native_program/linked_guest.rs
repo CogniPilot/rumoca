@@ -98,12 +98,7 @@ fn replay_linked_source()
     let (capsule, policy) =
         crate::decode_native_source_envelope(&bytes).map_err(WasmCompileError::Input)?;
     drop(bytes);
-    let mut reader = serde_json::Deserializer::from_slice(&capsule);
-    reader.disable_recursion_limit();
-    let component = rumoca_eval_solve::fmi_wire::deserialize_fmi_component(&mut reader)
-        .map_err(|error| WasmCompileError::Input(error.to_string()))?;
-    reader
-        .end()
+    let component = rumoca_eval_solve::fmi_wire::decode_fmi_capsule(&capsule)
         .map_err(|error| WasmCompileError::Input(error.to_string()))?;
     Ok((component, policy))
 }

@@ -870,22 +870,26 @@ static {{ prefix }}Status rmc_settle_unclocked_before_a_tick(ModelInstance* m) {
    expression is continuous; every state of the cycle is a fixed point. */
 #define RMC_SURFACE_WINDOW {{ schedule.relation_surface_window }}
 #define RMC_SURFACE_PARAMS {{ ev.surface.count }}
+typedef enum { RMC_SURFACE_FULL, RMC_SURFACE_AFTER_CLOCK, RMC_SURFACE_FIXED_PRE } RmcSurfaceScope;
 {%- if ev.surface.runs %}
-static const struct { size_t source, packed, count; } rmc_surface_runs[] = {
+static const struct { size_t source, packed, count; RmcSurfaceScope scope; } rmc_surface_runs[] = {
 {%- for run in ev.surface.runs %}
-    { {{ run.source }}, {{ run.packed }}, {{ run.count }} },
+    { {{ run.source }}, {{ run.packed }}, {{ run.count }}, RMC_SURFACE_{{ run.scope }} },
 {%- endfor %}
 };
 {%- endif %}
-typedef struct { double* data; size_t count; size_t head; size_t width; } RmcSurface;
+typedef struct { double* data; size_t count; size_t head; size_t width; RmcSurfaceScope scope; } RmcSurface;
 /* The history occupies its own range of the instance workspace, which the
    Solve IR event workspace keeps disjoint from every range live during the
-   event (`storage`); each slot is written in full before its count is
-   published, so unused slots are never read. */
-static void rmc_surface_open(RmcSurface* s, double* storage) {
+   event. The first record fixes the write scope for the life of the ring.
+   Only stored lanes are compared, and every relation memory stays stored. */
+static void rmc_surface_open(RmcSurface* s, double* storage, const ModelInstance* m, bool fixed_pre) {
     s->count = 0; s->head = 0;
     s->width = (size_t)Y_LEN + (size_t)RMC_SURFACE_PARAMS;
     s->data = RMC_SURFACE_WINDOW ? storage : NULL;
+    s->scope = RMC_SURFACE_FULL;
+    if (m->rmc_partition_ran && !m->parameters_dirty)
+        s->scope = fixed_pre ? RMC_SURFACE_FIXED_PRE : RMC_SURFACE_AFTER_CLOCK;
 }
 static void rmc_surface_close(RmcSurface* s) { s->data = NULL; }
 static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
@@ -895,9 +899,11 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
         const double* entry = s->data + k * s->width;
         bool same = true;
 {%- if ev.surface.runs %}
-        for (size_t j = 0; same && j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j)
+        for (size_t j = 0; same && j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j) {
+            if (s->scope > rmc_surface_runs[j].scope) continue;
             same = memcmp(entry + Y_LEN + rmc_surface_runs[j].packed, m->p + rmc_surface_runs[j].source,
                           rmc_surface_runs[j].count * sizeof(double)) == 0;
+        }
 {%- endif %}
         if (same) same = !rmc_values_changed(entry, m->y, Y_LEN, m->tolerance);
         repeats = same;
@@ -905,9 +911,11 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
     double* slot = s->data + s->head * s->width;
     memcpy(slot, m->y, sizeof(m->y));
 {%- if ev.surface.runs %}
-    for (size_t j = 0; j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j)
+    for (size_t j = 0; j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j) {
+        if (s->scope > rmc_surface_runs[j].scope) continue;
         memcpy(slot + Y_LEN + rmc_surface_runs[j].packed, m->p + rmc_surface_runs[j].source,
                rmc_surface_runs[j].count * sizeof(double));
+    }
 {%- endif %}
     s->head = (s->head + 1) % (size_t)RMC_SURFACE_WINDOW;
     if (s->count < (size_t)RMC_SURFACE_WINDOW) ++s->count;
@@ -1014,7 +1022,7 @@ static {{ prefix }}Status rmc_relation_passes(ModelInstance* m, bool* changed_an
         if (rmc_runtime_assignments(m, &step_changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}{{ fail("unsupported-feature:fmi.c.relation-step " ~ step) }}{% endif %}
 {%- endfor %}
-        if (!surface->data) rmc_surface_open(surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.relation_surface }});
+        if (!surface->data) rmc_surface_open(surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.relation_surface }}, m, true);
         if (rmc_on_surface(m, surface)) {
             bool found = false;
             if (rmc_mode_search(m, surface, &found) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -1102,7 +1110,7 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
         settled = settled || canonicalize;
 {%- endif %}
         if (settled) continue;
-        if (!surface.data) rmc_surface_open(&surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.event_surface }});
+        if (!surface.data) rmc_surface_open(&surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.event_surface }}, m, false);
         if (!rmc_on_surface(m, &surface)) continue;
         bool found = false;
         if (rmc_mode_search(m, &surface, &found) != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }

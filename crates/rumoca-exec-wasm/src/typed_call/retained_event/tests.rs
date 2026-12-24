@@ -103,6 +103,36 @@ fn compile() -> CompiledRetainedEventWasm {
 }
 
 #[test]
+fn an_observation_free_event_can_emit_code_from_its_original_source() {
+    let mut model = s::SolveModel::default();
+    model.problem.events.root_conditions = s::ScalarProgramBlock::with_program_spans(
+        vec![vec![
+            s::LinearOp::LoadTime { dst: 0 },
+            s::LinearOp::StoreOutput { src: 0 },
+        ]],
+        vec![span(101)],
+    )
+    .unwrap();
+    let source = s::SolveExecutionSource::new(model);
+    let event = || {
+        source
+            .event_program(s::RetainedAssertionSource::RootConditions, 0)
+            .unwrap()
+    };
+    let code = EmittedRetainedEventWasm::emit(event()).unwrap();
+    assert!(std::ptr::eq(code.source().source().model(), source.model()));
+    assert_eq!(code.source().span(), span(101));
+    assert!(code.invocations.is_empty());
+    wasmparser::Validator::new()
+        .validate_all(code.module_bytes())
+        .unwrap();
+    assert!(matches!(
+        CompiledRetainedEventWasm::compile(event()),
+        Err(WasmCompileError::Input(_))
+    ));
+}
+
+#[test]
 fn retained_event_host_correlates_original_action_and_exact_integer_capture() {
     let code = compile();
     let source = code.source();

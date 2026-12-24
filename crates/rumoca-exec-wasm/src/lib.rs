@@ -20,6 +20,8 @@ pub use component_build::{
 pub use component_build::{
     FixedNativeGuestCore, build_fixed_native_guest_core, build_fixed_native_guest_core_cached,
 };
+#[cfg(feature = "component-build")]
+pub use derivative_operation::LinkableFmiDerivativeOperationWasm;
 pub use derivative_operation::{
     CompiledFmiDerivativeOperationWasm, compile_fmi_derivative_operation_wasm,
 };
@@ -104,7 +106,7 @@ pub use typed_call::PrecompiledRetainedEvent;
 
 pub use typed_call::{
     CheckedAssertionWasmOutcome, CompiledCheckedAssertionWasm, CompiledRetainedEventWasm,
-    CompiledTypedCallWasm, NativeAssertionCells, NativeAssertionFrame,
+    CompiledTypedCallWasm, EmittedRetainedEventWasm, NativeAssertionCells, NativeAssertionFrame,
     NativeAssertionFrameDescriptor, NativeAssertionObservation, NativeAssertionSourceDescriptor,
     PreparedTypedCallWasm, TypedCallCompileError, TypedCallFault, TypedCallFaultKind,
     TypedCallLayout, compile_checked_assertion_wasm, compile_pure_call_wasm,

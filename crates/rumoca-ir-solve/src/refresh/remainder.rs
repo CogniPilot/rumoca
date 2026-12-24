@@ -1,5 +1,7 @@
 //! Construction-issued coverage and remainder identities.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 impl RefreshPlan {
@@ -17,7 +19,7 @@ impl RefreshPlan {
                 .causal_rows()
                 .iter()
                 .map(|row| RefreshStageIdentity::ExactAssignment(row.owner_id))
-                .collect::<Vec<_>>();
+                .collect();
             remainder.causal_seed_rows =
                 uncovered_refresh_rows(self, &self.causal_seed_rows, &settled_rows);
             remainder.static_causal_seed_rows =
@@ -34,14 +36,14 @@ impl RefreshPlan {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum RefreshStageIdentity {
     ExactAssignment(RefreshRowOwnerId),
     ProjectionBlock(usize),
 }
 
-fn refresh_stage_coverage(plan: &RefreshPlan) -> Vec<RefreshStageIdentity> {
-    let mut identities = Vec::new();
+fn refresh_stage_coverage(plan: &RefreshPlan) -> BTreeSet<RefreshStageIdentity> {
+    let mut identities = BTreeSet::new();
     for stage in &plan.value_stages {
         match stage {
             RefreshStage::CausalSeedSweep {
@@ -60,7 +62,7 @@ fn refresh_stage_coverage(plan: &RefreshPlan) -> Vec<RefreshStageIdentity> {
                     .map(|row| RefreshStageIdentity::ExactAssignment(row.owner_id)),
             ),
             RefreshStage::ProjectionBlock { block_index, .. } => {
-                identities.push(RefreshStageIdentity::ProjectionBlock(*block_index));
+                identities.insert(RefreshStageIdentity::ProjectionBlock(*block_index));
             }
         }
     }
@@ -70,7 +72,7 @@ fn refresh_stage_coverage(plan: &RefreshPlan) -> Vec<RefreshStageIdentity> {
 fn uncovered_refresh_rows(
     plan: &RefreshPlan,
     rows: &RefreshRowSelection,
-    settled: &[RefreshStageIdentity],
+    settled: &BTreeSet<RefreshStageIdentity>,
 ) -> RefreshRowSelection {
     RefreshRowSelection(
         rows.indices()
@@ -88,7 +90,7 @@ fn uncovered_refresh_rows(
 fn uncovered_refresh_stage(
     plan: &RefreshPlan,
     stage: &RefreshStage,
-    settled: &[RefreshStageIdentity],
+    settled: &BTreeSet<RefreshStageIdentity>,
 ) -> Option<RefreshStage> {
     match stage {
         RefreshStage::CausalSeedSweep {
@@ -111,7 +113,7 @@ fn uncovered_row_stage(
     plan: &RefreshPlan,
     static_rows: &RefreshRowSelection,
     dynamic_rows: &RefreshRowSelection,
-    settled: &[RefreshStageIdentity],
+    settled: &BTreeSet<RefreshStageIdentity>,
     causal: bool,
 ) -> Option<RefreshStage> {
     let static_rows = uncovered_refresh_rows(plan, static_rows, settled);

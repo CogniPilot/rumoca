@@ -2,8 +2,10 @@ Shore
 SailMembrane
 SailVortexLattice
 RigContact
+wildlifeContact
 FleetCollision
 SailingCollision
+Fidelity
 Sailboat
 CommitteeFlag
 SailingTactics

@@ -1,8 +1,32 @@
 use rumoca_core::StructuredIndexDomain;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::*;
 use crate::typed_program::call::SolvePureCallTableView;
+
+#[derive(Serialize)]
+#[serde(rename = "TypedProgram")]
+pub(in crate::typed_program) struct TypedProgramWireRef<'a> {
+    arithmetic: &'a SolveArithmeticProfile,
+    slots: &'a [SolveSlot],
+    register_types: &'a [SolveValueType],
+    runtime_tensor_inputs: &'a [crate::SolveRuntimeTensorType],
+    operations: &'a [SolveSpannedOperation],
+    assigned_states: &'a AssignedStateLayout,
+}
+
+impl TypedProgram {
+    pub(in crate::typed_program) fn wire_inputs(&self) -> TypedProgramWireRef<'_> {
+        TypedProgramWireRef {
+            arithmetic: &self.arithmetic,
+            slots: &self.slots,
+            register_types: &self.register_types,
+            runtime_tensor_inputs: self.runtime_tensor_inputs(),
+            operations: &self.operations,
+            assigned_states: &self.assigned_states,
+        }
+    }
+}
 
 #[derive(Clone, Deserialize)]
 pub(in crate::typed_program) struct TypedProgramWire {

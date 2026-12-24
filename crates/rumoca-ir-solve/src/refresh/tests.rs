@@ -3,6 +3,7 @@ mod exact_source;
 mod range_assignment;
 mod static_cache;
 mod streamed_materialization;
+mod trial;
 
 use super::*;
 

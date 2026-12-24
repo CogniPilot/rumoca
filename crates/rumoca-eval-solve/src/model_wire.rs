@@ -42,6 +42,22 @@ pub fn solve_model_wire(
     model
         .validate()
         .map_err(|error| SolveModelWireError::Root(error.to_string()))?;
+    wire_from_validated_model(model)
+}
+
+pub(super) fn retained_solve_model_wire(
+    root: &solve::RetainedAssertionRoot,
+) -> Result<SolveModelWireRef<'_>, SolveModelWireError> {
+    if root.resolved_start_time().is_some() {
+        return solve_model_wire(root.model());
+    }
+    // The original immutable FMI root already passed ValidatedSolveModel.
+    wire_from_validated_model(root.model())
+}
+
+fn wire_from_validated_model(
+    model: &solve::SolveModel,
+) -> Result<SolveModelWireRef<'_>, SolveModelWireError> {
     if !matches!(
         model.artifacts.continuous.mass_matrix,
         solve::MassMatrix::Identity
