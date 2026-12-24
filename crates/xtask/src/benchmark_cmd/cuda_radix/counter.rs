@@ -105,7 +105,7 @@ pub(crate) fn run(root: &Path, args: &CounterArgs) -> Result<()> {
         )?;
         run_probe(
             device,
-            &fixture.join("standalone_counter_check.rs"),
+            &super::scatter_fixtures(root).join("standalone_counter_check.rs"),
             &output.join("check_counter"),
             &[&output, &radix],
             &["rumoca_counter", "rumoca_counter_reference", "rumoca_radix"],

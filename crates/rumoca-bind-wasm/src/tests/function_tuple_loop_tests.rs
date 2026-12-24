@@ -224,7 +224,9 @@ fn tuple_loop_mls_repeated_and_disjoint_array_receivers_keep_source_order() {
 
 #[test]
 fn straight_line_tuple_preserves_all_updated_array_elements() {
-    let source = REPEATED_SOURCE.replace("  for i in 1:3 loop\n", "").replace("  end for;\n", "");
+    let source = REPEATED_SOURCE
+        .replace("  for i in 1:3 loop\n", "")
+        .replace("  end for;\n", "");
     let actual = execute(
         &source,
         "TupleRepeatedLoop",
@@ -285,7 +287,9 @@ fn later_receiver_index_observes_earlier_receiver_but_rhs_uses_old_index() {
 
 #[test]
 fn straight_line_tuple_uses_the_new_index_only_for_the_receiver() {
-    let source = INDEX_SOURCE.replace("  for i in 1:3 loop\n", "").replace("  end for;\n", "");
+    let source = INDEX_SOURCE
+        .replace("  for i in 1:3 loop\n", "")
+        .replace("  end for;\n", "");
     let actual = execute(
         &source,
         "TupleIndexLoop",

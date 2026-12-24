@@ -44,12 +44,15 @@ fn emit_owners(
     ] {
         let output = build.join(name);
         let header = compile_resident_owners(
-            root, args, fixture, &output, model, precision, "binned_owners.cuh",
+            root,
+            args,
+            fixture,
+            &output,
+            model,
+            precision,
+            "binned_owners.cuh",
         )?;
-        fs::copy(
-            header,
-            generated.join(format!("binned_{name}.cuh")),
-        )?;
+        fs::copy(header, generated.join(format!("binned_{name}.cuh")))?;
     }
     Ok(())
 }
@@ -112,7 +115,7 @@ pub(crate) fn run(root: &Path, args: &BinnedArgs) -> Result<()> {
     checked(
         Command::new("rustc")
             .args(["--edition=2024", "-O", "--crate-type=cdylib"])
-            .arg(fixture.join("standalone_scatter_graph.rs"))
+            .arg(super::scatter_fixtures(root).join("standalone_scatter_graph.rs"))
             .arg("-o")
             .arg(output.join("librumoca_scatter_graph.so")),
     )?;
@@ -147,7 +150,7 @@ pub(crate) fn run(root: &Path, args: &BinnedArgs) -> Result<()> {
         }
         run_probe(
             device,
-            &fixture.join("standalone_binned_check.rs"),
+            &super::scatter_fixtures(root).join("standalone_binned_check.rs"),
             &output.join("check_binned"),
             &[&output, &radix, &counter],
             &[

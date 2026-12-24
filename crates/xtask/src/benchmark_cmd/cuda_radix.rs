@@ -12,6 +12,41 @@ pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 
+#[derive(clap::Subcommand, Clone, Debug, Eq, PartialEq)]
+pub(crate) enum CudaCommand {
+    /// Verify the order and results of generated, device-resident Map stages.
+    #[command(name = "cuda-map-stages")]
+    MapStages(super::cuda_map_stages::Args),
+    /// Build and replay the standalone Modelica scatter radix stage.
+    #[command(name = "cuda-radix")]
+    Radix(Args),
+    /// Build and replay the standalone Modelica counter prefix and writeback stages.
+    #[command(name = "cuda-counter")]
+    Counter(counter::CounterArgs),
+    /// Build and replay the standalone Modelica Binary32 reduction and publication stages.
+    #[command(name = "cuda-binned")]
+    Binned(binned::BinnedArgs),
+    /// Compile and replay the resident SONIC 089 free-motion prefix.
+    #[command(name = "cuda-sonic-free-prefix")]
+    SonicFreePrefix(free_prefix::FreePrefixArgs),
+}
+
+impl CudaCommand {
+    pub(crate) fn run(&self, root: &Path) -> Result<()> {
+        match self {
+            Self::MapStages(args) => super::cuda_map_stages::run(root, args),
+            Self::Radix(args) => run(root, args),
+            Self::Counter(args) => counter::run(root, args),
+            Self::Binned(args) => binned::run(root, args),
+            Self::SonicFreePrefix(args) => free_prefix::run(root, args),
+        }
+    }
+}
+
+fn scatter_fixtures(root: &Path) -> PathBuf {
+    root.join("crates/rumoca-exec-cuda/fixtures/scatter")
+}
+
 #[derive(Clone, Copy)]
 enum CallPrecision {
     Binary32,
@@ -260,7 +295,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         )?;
         run_probe(
             args,
-            &fixture.join("standalone_radix_check.rs"),
+            &scatter_fixtures(root).join("standalone_radix_check.rs"),
             &output.join("check_radix"),
             &[&output],
             &["rumoca_radix", "rumoca_radix_reference"],

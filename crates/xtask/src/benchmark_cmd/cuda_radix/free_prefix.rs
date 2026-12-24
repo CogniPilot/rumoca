@@ -21,16 +21,17 @@ pub(crate) struct FreePrefixArgs {
 }
 
 fn stage_schedule(target: &Path, source: &Path) -> Result<()> {
-    const PARTIAL: &str = "free_prefix_schedule.cu.jinja";
-    fs::copy(source, target.join(PARTIAL))?;
+    const HEADER: &str = "free_prefix_schedule.cuh";
+    let template = format!("{HEADER}.jinja");
+    fs::copy(source, target.join(&template))?;
     let manifest = target.join("target.toml");
     let mut profile: Table = fs::read_to_string(&manifest)?.parse()?;
-    profile["partials"]
+    profile["files"]
         .as_array_mut()
-        .context("resident CUDA target partials")?
+        .context("resident CUDA target files")?
         .push(Value::Table(Table::from_iter([
-            ("name".into(), Value::String(PARTIAL.into())),
-            ("template".into(), Value::String(PARTIAL.into())),
+            ("path".into(), Value::String(HEADER.into())),
+            ("template".into(), Value::String(template)),
         ])));
     fs::write(manifest, toml::to_string(&profile)?)?;
     Ok(())
