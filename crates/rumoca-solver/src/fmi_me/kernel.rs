@@ -56,6 +56,10 @@ const ALGEBRAIC_REFRESH_TOL: f64 =
 /// Iteration ceiling for the component's internal algebraic/event fixed points.
 const UPDATE_MAX_ITERS: usize = rumoca_eval_solve::projection_policy::ALGEBRAIC_REFRESH_MAX_ITERS;
 
+/// The values of one coordinate vector (parameters or solver-y), shared by
+/// the component, its caches and its event-entry snapshots until one writes.
+type SharedCoordinates = Rc<Vec<f64>>;
+
 #[derive(Clone, Copy)]
 enum JacobianActionProfile {
     Directional,
@@ -73,7 +77,7 @@ struct CachedDerivative {
 struct CachedRootConditions {
     time: f64,
     state: Vec<f64>,
-    parameters: Rc<Vec<f64>>,
+    parameters: SharedCoordinates,
     values: Vec<f64>,
 }
 
@@ -105,7 +109,7 @@ struct CachedContinuousLinearization {
     values: SettledValues,
     time: f64,
     state: Vec<f64>,
-    parameters: Rc<Vec<f64>>,
+    parameters: SharedCoordinates,
 }
 
 impl CachedContinuousLinearization {
@@ -213,7 +217,7 @@ pub struct SolveMeKernel {
     states: Vec<f64>,
     // Callback caches and event-entry snapshots retain this exact version.
     // Every writer obtains its own mutable coordinate with Rc::make_mut.
-    params: Rc<Vec<f64>>,
+    params: SharedCoordinates,
     parameter_observations: OwnedParameterObservations,
     state_count: usize,
 
@@ -228,15 +232,15 @@ pub struct SolveMeKernel {
     /// FMI event-indicator domains frozen at the previous completed point.
     /// `true` is `z > 0`; `false` is FMI's `z <= 0` domain.
     frozen_indicator_positive: Vec<bool>,
-    pending_event_pre_y: Option<Rc<Vec<f64>>>,
-    pending_event_pre_p: Option<Rc<Vec<f64>>>,
+    pending_event_pre_y: Option<SharedCoordinates>,
+    pending_event_pre_p: Option<SharedCoordinates>,
     /// The checked event-left point (time, states) of a located root. The
     /// event entry reads pre(y) there only when the application-point read
     /// fails (an arm read past its relation's crossing). Taken by the next
     /// event entry.
     event_entry_left: Option<(f64, Vec<f64>)>,
-    boundary_event_pre_y: Option<Rc<Vec<f64>>>,
-    boundary_event_pre_p: Option<Rc<Vec<f64>>>,
+    boundary_event_pre_y: Option<SharedCoordinates>,
+    boundary_event_pre_p: Option<SharedCoordinates>,
 
     solver_y_guess: solver_guess::SolverGuess,
     committed_seed: RefCell<committed_seed::CommittedSeed>,
@@ -281,7 +285,7 @@ pub(crate) struct MeKernelSnapshot {
     post_event_eval_time: Option<f64>,
     event_anchor_time: f64,
     states: Vec<f64>,
-    params: Rc<Vec<f64>>,
+    params: SharedCoordinates,
     stop_schedule: SolveStopSchedule,
     pending_event_entry: Option<MeEventEntry>,
     last_event_entry: Option<MeEventEntry>,
@@ -291,10 +295,10 @@ pub(crate) struct MeKernelSnapshot {
     initial_event_pending: bool,
     pending_root_crossings: Vec<RootCrossing>,
     frozen_indicator_positive: Vec<bool>,
-    pending_event_pre_y: Option<Rc<Vec<f64>>>,
-    pending_event_pre_p: Option<Rc<Vec<f64>>>,
-    boundary_event_pre_y: Option<Rc<Vec<f64>>>,
-    boundary_event_pre_p: Option<Rc<Vec<f64>>>,
+    pending_event_pre_y: Option<SharedCoordinates>,
+    pending_event_pre_p: Option<SharedCoordinates>,
+    boundary_event_pre_y: Option<SharedCoordinates>,
+    boundary_event_pre_p: Option<SharedCoordinates>,
     solver_y_guess: Vec<f64>,
     committed_seed: committed_seed::CommittedSeed,
     delay_params_scratch: Vec<f64>,

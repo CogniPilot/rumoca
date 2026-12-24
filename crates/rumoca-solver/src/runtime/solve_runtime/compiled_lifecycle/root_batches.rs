@@ -77,12 +77,11 @@ impl RootSelection {
                 RootRun::Batch(batch) => {
                     batch.for_each_value(point, tables, |target, value| out[target] = value)?;
                 }
-                RootRun::Single((program, selected)) => {
+                RootRun::Single((program, selected))
                     if reuse_roots
-                        && view.project_checked_root_program(*program, selected, point.p, out)?
-                    {
-                        continue;
-                    }
+                        && view
+                            .project_checked_root_program(*program, selected, point.p, out)? => {}
+                RootRun::Single((program, selected)) => {
                     roots.call(*program, point, tables, &mut values)?;
                     copy_compiled_program_outputs(&values, *program, selected, out)?;
                 }
