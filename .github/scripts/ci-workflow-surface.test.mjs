@@ -96,3 +96,25 @@ test('the compile cache installs one pinned sccache, the version its write-error
   const installs = files.flatMap(file => readFileSync(file, 'utf8').match(/sccache-action@|cargo install[^\n]*sccache|cargo binstall[^\n]*sccache/g) ?? []);
   assert.deepEqual(installs, ['sccache-action@'], 'sccache is installed only by the compile cache action');
 });
+
+test('only the five pinned legs write the compile cache', () => {
+  // GitHub accepts 200 cache uploads a minute per repository, and sccache
+  // uploads each compiled object once without retrying a refused one, and
+  // the writers' objects must fit the 10 GB cache. So the writers are pinned
+  // here: a new job that uses the action only reads.
+  const action = readFileSync(new URL('../actions/rust-compile-cache/action.yml', import.meta.url), 'utf8');
+  assert.match(action, /\n  writes:\n(?:      .*\n|    description: >-\n)*    required: false\n    default: 'false'\n/);
+  assert.match(action, /SCCACHE_GHA_RW_MODE: \$\{\{ inputs\.writes == 'true' && github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && 'READ_WRITE' \|\| 'READ_ONLY' \}\}/);
+  const uses = jobs(ci).flatMap(job =>
+    [...job.text.matchAll(/uses: \.\/\.github\/actions\/rust-compile-cache\n((?:        .*\n)*)/g)]
+      .map(step => [job.name, step[1].match(/^          writes: (.*)$/m)?.[1] ?? 'false']));
+  assert.deepEqual(uses, [
+    // Test (ubuntu, macOS, Windows) and Test (Windows, clippy and binaries).
+    ['test', "${{ matrix.part == 'test' || (matrix.part == 'lint' && matrix.os == 'windows-2025') }}"],
+    ['template-runtime-tests', 'false'],
+    ['coverage-gate', 'true'],
+  ]);
+  for (const name of readdirSync(workflows).filter(name => name !== 'ci.yml')) {
+    assert.doesNotMatch(readFileSync(new URL(name, workflows), 'utf8'), /rust-compile-cache/, name);
+  }
+});

@@ -1,10 +1,11 @@
 name: Cache compiled Rust crates
 description: >-
   The workflow's one cache of compiled Rust crates: sccache, in the GitHub
-  Actions cache. Pushes to main write it and every other run only reads it,
-  so pull requests never fill the repository's cache and evict main's
-  entries. The cache service is an optimization, not a dependency: when it is
-  unreachable the wrapper stays off and the job builds uncached.
+  Actions cache. Only the jobs that set `writes` write it, and only on pushes
+  to main; every other run only reads it, so pull requests never fill the
+  repository's cache and evict main's entries. The cache service is an
+  optimization, not a dependency: when it is unreachable the wrapper stays
+  off and the job builds uncached.
 inputs:
   nix-shell:
     description: >-
@@ -12,6 +13,15 @@ inputs:
       builds inside `nix develop`; empty for rustup's toolchain.
     required: false
     default: ''
+  writes:
+    description: >-
+      'true' for a job that writes the cache on a push to main. GitHub accepts
+      200 cache uploads a minute per repository and sccache uploads each
+      compiled object once, without retrying a refused one. The writers'
+      objects must also fit the repository's 10 GB cache beside its other
+      entries, so only a few jobs write.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -32,7 +42,7 @@ runs:
         SCCACHE_GHA_ENABLED: "true"
         # The probe below starts the sccache server, which keeps the mode it
         # starts with, so the mode is set here.
-        SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+        SCCACHE_GHA_RW_MODE: ${{ inputs.writes == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
         # The server never exits on its own, so a job's closing
         # `sccache --show-stats` counts every compile of the job, even after a
         # test run longer than the default 600 s idle exit.

@@ -616,6 +616,10 @@ jobs:
       # Relies on the global CARGO_INCREMENTAL=0.
       - name: Cache compiled Rust crates
         uses: ./.github/actions/rust-compile-cache
+        with:
+          # The test build on each OS, and Windows' clippy and binaries. The
+          # writers' objects must fit the 10 GB cache beside its other entries.
+          writes: ${{ matrix.part == 'test' || (matrix.part == 'lint' && matrix.os == 'windows-2025') }}
 
       - name: Cache MSL
         uses: actions/cache@v5
@@ -1431,6 +1435,9 @@ jobs:
 
       - name: Cache compiled Rust crates
         uses: ./.github/actions/rust-compile-cache
+        with:
+          # Instrumented objects: no other job builds them.
+          writes: true
 
       - name: Install cargo-llvm-cov
         # Prebuilt binary via taiki-e (like nextest) instead of `cargo install
