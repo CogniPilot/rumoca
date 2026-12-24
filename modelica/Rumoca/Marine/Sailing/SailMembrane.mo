@@ -5,7 +5,10 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
   constant Integer cols=4;
   parameter Real cutAngle=0 "Foot angle in the unstrained sail pattern";
   parameter Integer battenCount=0;
-  final parameter Integer rows=if battenCount>0 then battenCount+2 else 6, n=cols*rows;
+  parameter Integer spanSubdivisions(min=1)=1
+    "Number of equal span intervals between consecutive sail-plan rows";
+  final parameter Integer planRows=if battenCount>0 then battenCount+2 else 6;
+  final parameter Integer rows=1+(planRows-1)*spanSubdivisions, n=cols*rows;
   parameter Real battenEI[2](each unit="N.m2")={1.6,3.0} "Effective flexural rigidity at the forward and aft batten stations";
   parameter Real battenRelaxation(unit="s")=.075 "Effective bending relaxation time of fiberglass and pocket";
   parameter Real leechRelaxation(unit="s")=.025 "Effective transverse damping time of a loaded leech";
@@ -27,9 +30,25 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
       fractions[row]:=if count>0 then battens[row-1] else (row-1)/(rowCount-1);
     end for;
   end rowFractions;
-  final parameter Real rowLuff[rows]=rowFractions(battenCount,rows,battenLuff);
-  final parameter Real rowLeech[rows]=rowFractions(battenCount,rows,battenLeech);
-  final parameter Boolean battenRow[rows]={battenCount>0 and r>1 and r<rows for r in 1:rows};
+  function subdivideRows "Keep the sail-plan rows and interpolate the added rows"
+    input Real plan[:];
+    input Integer subdivisions;
+    output Real refined[1+(size(plan,1)-1)*subdivisions];
+  protected
+    Integer lower;
+    Real fraction;
+  algorithm
+    for i in 1:size(refined,1) loop
+      lower:=1+div(i-1,subdivisions);
+      fraction:=mod(i-1,subdivisions)/subdivisions;
+      refined[i]:=if fraction==0 then plan[lower] else
+        (1-fraction)*plan[lower]+fraction*plan[lower+1];
+    end for;
+  end subdivideRows;
+  final parameter Real rowLuff[rows]=subdivideRows(rowFractions(battenCount,planRows,battenLuff),spanSubdivisions);
+  final parameter Real rowLeech[rows]=subdivideRows(rowFractions(battenCount,planRows,battenLeech),spanSubdivisions);
+  final parameter Boolean battenRow[rows]={battenCount>0 and r>1 and r<rows and
+    mod(r-1,spanSubdivisions)==0 for r in 1:rows};
   parameter Real span=2.6,foot=1.12,rake=0,stepSize=.01,arealMass=.17;
   parameter Boolean attachedAirflow=false "Resolve attached-flow lift in addition to post-stall pressure";
   // Trapezoidal integral of the six chord fractions below.
@@ -181,6 +200,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     end for;
   end coarseVertices;
   output Real legacyVertex[24,3];
+  output Real planVertex[planRows*cols,3] "Original sail-plan rows for the fixed inter-vessel collision mesh";
   discrete output Real vertex[n,3](start=mesh,each fixed=true);
   discrete Real velocity[n,3](each start=0,each fixed=true);
   discrete output Real fluidForce[3],fluidMoment[3],wetArea,leechSpeed,clewForce[3],mastLoad[3];
@@ -588,8 +608,11 @@ equation
   for k in 1:3 loop
     forestayLuffLoad[k]=sum({contactLoad[(r-1)*cols+1,k] for r in 1:rows});
   end for;
-  telltalePanelRows={telltaleRows[i] for i in 1:3};
-  legacyVertex=if battenCount>0 then coarseVertices(vertex,coarseStencil(nativeSpan)) else vertex[1:24,:];
+  telltalePanelRows={1+(telltaleRows[i]-1)*spanSubdivisions for i in 1:3};
+  legacyVertex=if battenCount>0 or spanSubdivisions>1 then
+    coarseVertices(vertex,coarseStencil(nativeSpan)) else vertex[1:24,:];
+  planVertex={{vertex[div(i-1,cols)*spanSubdivisions*cols+mod(i-1,cols)+1,k]
+    for k in 1:3} for i in 1:planRows*cols};
   when sample(0,stepSize) then
     if hasForestay then
       (contactLoad,forestayReaction)=Rumoca.Marine.Sailing.stayPanelContact(forestay,pre(vertex));
@@ -598,6 +621,7 @@ equation
     end if;
     (vertex,velocity,fluidForce,fluidMoment,wetArea,leechSpeed,clewForce,mastLoad,wireReaction,panelPressureJump)=
       advanceCloth(mesh,rows,n,pre(vertex),pre(velocity),air,water,omega,gravity,waterPlane,stepSize,arealMass,time,boomElevation,clewOffset,battenRow,battenEI,battenRelaxation,(if battenCount>0 then leechRelaxation else 0),battenLinearMass,linkProperties,hasShrouds,footInTrack,mastPlane,liftSlope,inducedDragFactor,shroudFoot,shroudHead,mastOffset,modeShape,leechTension,luffShift,shroudMid,wireK,contactLoad,sailVortexLattice>.5,latticeForce,recordPressure>.5 and sailVortexLattice<=.5);
-    (faceTail,separated,luffLevel)=sailTelltales(vertex,velocity,air,omega,time,telltaleCount,telltaleRows,sailVortexLattice>.5,latticeFlow);
+    (faceTail,separated,luffLevel)=sailTelltales(vertex,velocity,air,omega,time,telltaleCount,
+        {1+(telltaleRows[i]-1)*spanSubdivisions for i in 1:3},sailVortexLattice>.5,latticeFlow);
   end when;
 end SailMembrane;

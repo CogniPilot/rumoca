@@ -554,7 +554,7 @@ public
     forestayAdjusterPin(stayAnchors[3,:],tang,forestayCordAnchor,.20,forestaySpan+.055-.20,
       stayEA,zeros(3),zeros(3)) else zeros(3);
   final parameter Real mastBaseFraction=(footZ[1]-mastStep[3])/spans[1];
-  Real jibStation[6];
+  Real jibStation[cloth[2].rows];
   input Real jibHalyardInput=.55 "Halyard adjustment from eased zero to hauled one";
   Real halyardSetting(start=.55,fixed=not useRigidStays);
   output Real stayPath[3,3,3],stayTension[3],stayStiffness[3];
@@ -1737,7 +1737,7 @@ equation
     {mastHead},
     {mastHead+(podZ-footZ[1]-spans[1])*
       ({-mainMastSlope,0,1}+{tangLean[1],tangLean[2],0}/(tang[3]-(if useRigidMast then mastStep[3] else footZ[1]))+mastTip*mastHeadSlope*{1,0,mainMastSlope})});
-  for row in 1:6 loop
+  for row in 1:cloth[2].rows loop
     cloth[2].luffShift[row,:]=if catamaran and not useRigidStays then transpose(sheetRotation[2,:,:])*(
       (if jibStation[row]<=.5 then (1-2*jibStation[row])*stayPath[3,1,:]+2*jibStation[row]*stayPath[3,2,:]
        else (2-2*jibStation[row])*stayPath[3,2,:]+(2*jibStation[row]-1)*stayPath[3,3,:])
@@ -1937,7 +1937,7 @@ equation
   rigCollision=if catamaran then rigCapsules(mastStations,cat(1,stayPath[1:2,:,:],{forestayPath}),rudder) else zeros(19,7);
   rigContactCapsules=if catamaran then Rumoca.Marine.Sailing.RigContact.appendRig(rigCollision,mainGooseneck,
     sheetRotation[1,:,:],boomElevation,feet[1]+boomTailOverhang) else zeros(28,7);
-  rigContactVertices=if catamaran then Rumoca.Marine.Sailing.RigContact.sailVertices(cloth[1].vertex,cloth[2].vertex,
+  rigContactVertices=if catamaran then Rumoca.Marine.Sailing.RigContact.sailVertices(cloth[1].planVertex,cloth[2].planVertex,
     sheetRotation,[footX[1],0,footZ[1];footX[2],0,footZ[2]]) else zeros(64,3);
   rigContactRates={vertical,rollRate,pitchRate};
   sandShoreWrench=contacts.sandShoreWrench;
