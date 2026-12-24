@@ -61,6 +61,46 @@ pub(super) fn coordinates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<us
     calls
 }
 
+fn coordinate_start(
+    program: &[LinearOp],
+    call: &rumoca_ir_solve::RegisterOperationVersions,
+    stable_from: usize,
+    register: Reg,
+    count: u32,
+) -> Option<usize> {
+    if count < 2 {
+        return None;
+    }
+    let source = |offset: u32| {
+        let cell_register = register.checked_add(offset)?;
+        let (producer, _) = call.source(cell_register)?;
+        if producer < stable_from {
+            return None;
+        }
+        match program.get(producer)? {
+            LinearOp::LoadY { index, .. } => Some(*index),
+            LinearOp::TensorLoad {
+                dst_start,
+                input: TensorInputKind::Y,
+                input_start,
+                seed_start: None,
+                lanes: 1,
+                ..
+            } => input_start.checked_add(cell_register.checked_sub(*dst_start)? as usize),
+            _ => None,
+        }
+    };
+    let start = source(0)?;
+    (1..count)
+        .all(|offset| {
+            let Some(expected) = start.checked_add(offset as usize) else {
+                return false;
+            };
+            source(offset) == Some(expected)
+        })
+        .then_some(start)
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU64;
@@ -118,44 +158,4 @@ mod tests {
         };
         assert_eq!(coordinates(&[tensor, call(2)])[&1], [Some(5)]);
     }
-}
-
-fn coordinate_start(
-    program: &[LinearOp],
-    call: &rumoca_ir_solve::RegisterOperationVersions,
-    stable_from: usize,
-    register: Reg,
-    count: u32,
-) -> Option<usize> {
-    if count < 2 {
-        return None;
-    }
-    let source = |offset: u32| {
-        let cell_register = register.checked_add(offset)?;
-        let (producer, _) = call.source(cell_register)?;
-        if producer < stable_from {
-            return None;
-        }
-        match program.get(producer)? {
-            LinearOp::LoadY { index, .. } => Some(*index),
-            LinearOp::TensorLoad {
-                dst_start,
-                input: TensorInputKind::Y,
-                input_start,
-                seed_start: None,
-                lanes: 1,
-                ..
-            } => input_start.checked_add(cell_register.checked_sub(*dst_start)? as usize),
-            _ => None,
-        }
-    };
-    let start = source(0)?;
-    (1..count)
-        .all(|offset| {
-            let Some(expected) = start.checked_add(offset as usize) else {
-                return false;
-            };
-            source(offset) == Some(expected)
-        })
-        .then_some(start)
 }
