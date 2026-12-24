@@ -50,7 +50,10 @@ max_unrolled_passes = 32
 max_unrolled_operations = 1024
 admits_nested_map_frames = false
 max_call_partition_operations = 256
-local_budget_bytes = 4096
+# Array temporaries kept on the stack, at most. A WebAssembly guest gives the
+# kernel a fixed stack and the generated frame stays within 4096 B (suite_core
+# fmi_frame_size), so 1 KB is left for the frame's scalars and spills.
+local_budget_bytes = 3072
 integer_deployment = "compact"
 
 [capabilities]
