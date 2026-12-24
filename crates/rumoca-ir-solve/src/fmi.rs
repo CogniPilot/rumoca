@@ -414,6 +414,7 @@ fn dependency_backed_indicator_sources(
 pub struct FmiMetadata {
     articulated_reductions: Vec<FmiArticulatedReduction>,
     variables: Vec<FmiVariable>,
+    empty_declarations: Vec<(usize, FmiVariableInput)>,
     publication_defaults_complete: bool,
     state_variable_indices: Vec<usize>,
     derivative_value_reference_base_fmi3: u32,
@@ -447,6 +448,20 @@ impl FmiMetadata {
         self.variables
             .iter()
             .filter(|variable| variable.storage().is_some())
+    }
+
+    /// Replay includes every checked source declaration in Solve storage order.
+    pub(crate) fn declaration_inputs(&self) -> impl Iterator<Item = FmiVariableInput> + '_ {
+        let mut empty = self.empty_declarations.iter().peekable();
+        let mut published = self
+            .storage_variables()
+            .filter_map(FmiVariable::source_input);
+        (0..).map_while(move |index| {
+            if let Some((_, input)) = empty.next_if(|(position, _)| *position == index) {
+                return Some(input.clone());
+            }
+            published.next()
+        })
     }
 
     /// The delay-bearing kernel's maximum-step-duration local, if it has one.
@@ -826,6 +841,7 @@ fn checked_metadata(
         articulated_reductions: Vec::new(),
         publication_defaults_complete: false,
         variables: inventory.variables,
+        empty_declarations: inventory.empty_declarations,
         state_variable_indices: inventory.state_variable_indices,
         derivative_value_reference_base_fmi3,
     })
@@ -835,6 +851,7 @@ fn checked_metadata(
 /// while it is built.
 struct StorageInventory {
     variables: Vec<FmiVariable>,
+    empty_declarations: Vec<(usize, FmiVariableInput)>,
     state_variable_indices: Vec<usize>,
     state_scalar_count: usize,
 }
@@ -848,6 +865,7 @@ fn checked_storage_inventory(
     let mut names = BTreeSet::new();
     let mut inventory = StorageInventory {
         variables: Vec::with_capacity(inputs.len()),
+        empty_declarations: Vec::new(),
         state_variable_indices: Vec::new(),
         state_scalar_count: 0,
     };
@@ -867,6 +885,12 @@ fn checked_storage_inventory(
             value_reference_fmi3(inventory.variables.len())?,
         )?;
         if run.scalar_count == 0 {
+            inventory.empty_declarations.push((
+                index,
+                variable
+                    .source_input()
+                    .expect("checked empty storage retains its source declaration"),
+            ));
             continue;
         }
         if variable.role() == Some(SolveVariableStorageRole::State) {

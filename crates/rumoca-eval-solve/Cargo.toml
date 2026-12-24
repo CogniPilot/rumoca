@@ -10,9 +10,11 @@ homepage.workspace = true
 [features]
 default = []
 wire-replay = ["dep:serde"]
+fmi-binary-wire = ["wire-replay", "dep:rmp-serde"]
 
 [dependencies]
 serde = { workspace = true, optional = true }
+rmp-serde = { workspace = true, optional = true }
 indexmap = { workspace = true }
 rumoca-core = { workspace = true }
 rumoca-ir-solve = { workspace = true }

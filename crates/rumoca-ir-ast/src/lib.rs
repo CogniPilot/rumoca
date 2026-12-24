@@ -55,6 +55,7 @@ mod nodes;
 mod operator_record;
 pub mod scope;
 mod semantic_identity;
+mod source_identity;
 pub mod state_machines;
 pub mod types;
 pub mod visitor;

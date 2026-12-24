@@ -93,13 +93,11 @@ fn source_selection_follows_sibling_imports_redeclares_and_root_order() {
     let closure = fs::read_dir(base.join("cache/source-roots/strict-source-closures"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
+        .find(|path| path.extension().is_some_and(|extension| extension == "bin"))
         .unwrap();
-    let serialized = fs::read_to_string(&closure).unwrap();
-    assert!(serialized.contains("First.mo") && !serialized.contains("Second.mo"));
+    let serialized = fs::read(&closure).unwrap();
+    let contains = |name: &[u8]| serialized.windows(name.len()).any(|window| window == name);
+    assert!(contains(b"First.mo") && !contains(b"Second.mo"));
     fs::write(closure, "incomplete entry").unwrap();
     check_result(base, simulate(base, &roots), "0,2,2", false);
     check_result(base, simulate(base, &roots), "0,2,2", true);

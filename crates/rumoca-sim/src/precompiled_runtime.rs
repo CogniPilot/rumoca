@@ -25,9 +25,12 @@ pub(crate) fn admits_solver_profile(mode: crate::SimSolverMode) -> bool {
 mod browser {
     use super::*;
     use crate::wasm_execution::precompiled::{CorePrograms, ProgramScope};
+    use rumoca_eval_solve::fmi_wire::{decode_fmi_capsule, encode_retained_fmi_capsule};
     use rumoca_ir_solve::fmi::FmiComponent;
     use serde::Deserialize;
     use std::io::Cursor;
+
+    const RUNTIME_SCHEMA: u32 = 4;
 
     #[derive(Serialize)]
     struct RuntimeWireRef<'a, T> {
@@ -39,8 +42,8 @@ mod browser {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct RuntimeWire<T> {
-        #[serde(deserialize_with = "current_version")]
-        version: u32,
+        #[serde(rename = "version", deserialize_with = "current_version")]
+        _version: u32,
         context: T,
         #[serde(deserialize_with = "rumoca_eval_solve::fmi_wire::deserialize_fmi_component")]
         component: FmiComponent,
@@ -50,7 +53,7 @@ mod browser {
     // before replaying the component that follows it in the canonical wire.
     fn current_version<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<u32, D::Error> {
         let version = u32::deserialize(reader)?;
-        if version != 3 {
+        if version != RUNTIME_SCHEMA {
             return Err(serde::de::Error::custom(
                 "unsupported precompiled runtime schema",
             ));
@@ -60,19 +63,11 @@ mod browser {
     fn encode(value: &impl Serialize) -> Result<Vec<u8>, SimulationDiagnosticError> {
         let mut bytes = Vec::new();
         // Named maps preserve optional/default fields and checked table read order.
-        value
-            .serialize(&mut rmp_serde::Serializer::new(&mut bytes).with_struct_map())
-            .map_err(refusal)?;
+        let mut writer = rmp_serde::Serializer::new(&mut bytes)
+            .with_struct_map()
+            .with_human_readable();
+        value.serialize(&mut writer).map_err(refusal)?;
         Ok(bytes)
-    }
-    fn replay(bytes: &[u8]) -> Result<FmiComponent, SimulationDiagnosticError> {
-        let mut reader = rmp_serde::Deserializer::new(Cursor::new(bytes));
-        let component =
-            rumoca_eval_solve::fmi_wire::deserialize_fmi_component(&mut reader).map_err(refusal)?;
-        if reader.get_ref().position() != bytes.len() as u64 {
-            return Err(refusal("trailing component bytes"));
-        }
-        Ok(component)
     }
     fn session(
         component: FmiComponent,
@@ -102,13 +97,10 @@ mod browser {
                 crate::solve_lowering::lower_correlated_for_simulation_with_overrides(dae, &opts)?;
             let component = crate::solve_lowering::finish_component(lowered)?;
             let root = component.runtime_view().retain_assertion_root();
-            encode(
-                &rumoca_eval_solve::fmi_wire::retained_fmi_component_wire(&root)
-                    .map_err(refusal)?,
-            )?
+            encode_retained_fmi_capsule(&root).map_err(refusal)?
         };
         // Export and browser load both use the same canonical checked replay.
-        let replayed = replay(&component_bytes)?;
+        let replayed = decode_fmi_capsule(&component_bytes).map_err(refusal)?;
         drop(component_bytes);
         let root = replayed.runtime_view().retain_assertion_root();
         let scope = ProgramScope::capture().map_err(refusal)?;
@@ -117,7 +109,7 @@ mod browser {
         drop(prepared);
         let programs = scope.finish_capture().map_err(refusal)?;
         encode(&RuntimeWireRef {
-            version: 3,
+            version: RUNTIME_SCHEMA,
             context,
             component: rumoca_eval_solve::fmi_wire::retained_fmi_component_wire(&root)
                 .map_err(refusal)?,
@@ -131,16 +123,14 @@ mod browser {
         let wire = {
             let _parse =
                 rumoca_core::browser_profile::Span::new("decode_binary_and_checked_replay");
-            let mut reader = rmp_serde::Deserializer::new(Cursor::new(payload));
+            let mut reader =
+                rmp_serde::Deserializer::new(Cursor::new(payload)).with_human_readable();
             let wire = RuntimeWire::<T>::deserialize(&mut reader).map_err(refusal)?;
             if reader.get_ref().position() != payload.len() as u64 {
                 return Err(refusal("trailing runtime bytes"));
             }
             wire
         };
-        if wire.version != 3 {
-            return Err(refusal("unsupported precompiled runtime schema"));
-        }
         let scope = ProgramScope::load(wire.programs).map_err(refusal)?;
         let prepared = {
             let _initialization =

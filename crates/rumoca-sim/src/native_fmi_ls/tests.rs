@@ -29,12 +29,19 @@ fn prepared_return_predicates() -> PreparedNativeFmiLsModel {
 #[test]
 fn the_prepared_pair_encodes_the_source_root_its_library_retains() {
     let prepared = prepared_return_predicates();
-    let source = rumoca_eval_solve::fmi_wire::retained_fmi_component_wire(
-        prepared.library().inputs().root(),
-    )
-    .unwrap();
+    let root = prepared.library().inputs().root();
+    let source = rumoca_eval_solve::fmi_wire::encode_retained_fmi_capsule(root).unwrap();
+    assert_eq!(prepared.capsule_bytes(), source);
+    assert!(
+        !source
+            .windows(b"storage_layout".len())
+            .any(|field| field == b"storage_layout")
+    );
+    let replayed = rumoca_eval_solve::fmi_wire::decode_fmi_capsule(&source).unwrap();
+    let replayed = replayed.runtime_view().retain_assertion_root();
+    assert!(!root.shares_root_owner(&replayed));
     assert_eq!(
-        prepared.capsule_bytes(),
-        serde_json::to_vec(&source).unwrap()
+        rumoca_eval_solve::fmi_wire::encode_retained_fmi_capsule(&replayed).unwrap(),
+        source,
     );
 }

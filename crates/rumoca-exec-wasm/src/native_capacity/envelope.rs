@@ -1,11 +1,11 @@
 //! Unchecked wire transport; only the existing paired product binds these bytes.
 use super::{CheckedNativeWasmCapacityPolicy, NativeWasmCapacityRequest};
 
-const MAGIC: &[u8; 8] = b"RUMONAT2";
+const MAGIC: &[u8; 8] = b"RUMONAT3";
 const HEADER: usize = 24;
-/// Compression level of the capsule. The canonical wire repeats its field
-/// names for every operation, so DEFLATE removes more than 95 percent of it.
-const LEVEL: u8 = 9;
+/// The canonical wire repeats field names for every operation. Compress that
+/// repetition without spending the full search budget on each package build.
+const LEVEL: u8 = 3;
 
 /// Encode transport inputs only; this grants no code, model or execution authority.
 /// The capsule is stored DEFLATE-compressed; its exact length is recorded so the
