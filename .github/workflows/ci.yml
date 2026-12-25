@@ -718,7 +718,7 @@ jobs:
 
       # The workspace tests include the example smoke tests on every OS and, on
       # Linux, the heavy Solve regressions and the MSL harness unit tests: one
-      # feature-combined nextest build (xtask test_cmd run_workspace_tests), so
+      # feature-combined nextest build (xtask test_cmd WorkspaceArgs::run), so
       # the test profile compiles once per OS.
       - name: Run workspace tests (Linux monitored)
         if: runner.os == 'Linux' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'

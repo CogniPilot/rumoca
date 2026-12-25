@@ -87,44 +87,20 @@ pub(crate) const COVERAGE_TEST_FEATURES: &[&str] = &[
     "rumoca-bind-wasm/native-assignments,rumoca-bind-wasm/sim-rk45",
 ];
 
-/// Unit + integration tests under nextest, then doctests. nextest schedules
-/// individual tests across every core in isolated processes; plain
-/// `cargo test` runs one binary at a time, so suites that serialize on an
-/// in-process lock (LSP server tests, singleton sessions) collapse the whole
-/// lane to one busy core. Measured on the 2026-07-30 tree: 4,831 tests in
-/// 32.7s under nextest versus a many-minute serialized tail under libtest.
-///
-/// The feature-gated suites this OS runs (the example smoke tests everywhere;
-/// on Linux also the heavy Solve regressions and the MSL harness unit tests)
-/// are folded into this one nextest build: their features are test-only
-/// markers, so the test profile compiles once instead of once per feature set.
-pub(crate) fn run_workspace_tests(root: &Path, timings: bool) -> Result<()> {
-    run_workspace_nextest(root, None, timings)?;
-    run_workspace_doctests(root)
-}
-
-/// The nextest part of [`run_workspace_tests`]: every test, or one
-/// partition. With `timings`, Cargo also writes its build report; the build
-/// and the tests are the same.
-fn run_workspace_nextest(root: &Path, partition: Option<&str>, timings: bool) -> Result<()> {
-    crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
-    let mut args = workspace_nextest_args(cfg!(target_os = "linux"), partition);
-    if timings {
-        args.push("--timings".to_string());
-    }
-    run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
 /// The `cargo nextest` arguments of the one workspace test build's unit and
 /// integration tests, all of them or one `count:M/N` partition: the same
 /// crates, features and MSL-sweep filter either way, so a partitioned run
-/// tests exactly a part of what the whole run tests.
-fn workspace_nextest_args(linux: bool, partition: Option<&str>) -> Vec<String> {
+/// tests exactly a part of what the whole run tests. With `timings`, Cargo
+/// also writes its build report; the build and the tests are the same.
+fn workspace_nextest_args(linux: bool, partition: Option<&str>, timings: bool) -> Vec<String> {
     let mut args = vec!["nextest".to_string(), "run".to_string()];
     args.extend(workspace_test_selection(linux));
     args.extend(["-E".to_string(), MSL_SWEEP_DRIVERS_EXCLUDED.to_string()]);
     if let Some(partition) = partition {
         args.extend(["--partition".to_string(), format!("count:{partition}")]);
+    }
+    if timings {
+        args.push("--timings".to_string());
     }
     args
 }
@@ -213,14 +189,30 @@ pub(crate) struct WorkspaceArgs {
 
 impl WorkspaceArgs {
     /// Dispatch to the doctest-only, nextest-shard, or full-workspace path.
+    ///
+    /// Unit + integration tests under nextest, then doctests. nextest schedules
+    /// individual tests across every core in isolated processes; plain
+    /// `cargo test` runs one binary at a time, so suites that serialize on an
+    /// in-process lock (LSP server tests, singleton sessions) collapse the whole
+    /// lane to one busy core. Measured on the 2026-07-30 tree: 4,831 tests in
+    /// 32.7s under nextest versus a many-minute serialized tail under libtest.
+    ///
+    /// The feature-gated suites this OS runs (the example smoke tests everywhere;
+    /// on Linux also the heavy Solve regressions and the MSL harness unit tests)
+    /// are folded into this one nextest build: their features are test-only
+    /// markers, so the test profile compiles once instead of once per feature set.
     pub(crate) fn run(&self, root: &Path) -> Result<()> {
         if self.doc {
-            run_workspace_doctests(root)
-        } else if let Some(partition) = self.nextest_partition.as_deref() {
-            run_workspace_nextest(root, Some(partition), self.timings)
-        } else {
-            run_workspace_tests(root, self.timings)
+            return run_workspace_doctests(root);
         }
+        let partition = self.nextest_partition.as_deref();
+        crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
+        let args = workspace_nextest_args(cfg!(target_os = "linux"), partition, self.timings);
+        run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+        if partition.is_some() {
+            return Ok(());
+        }
+        run_workspace_doctests(root)
     }
 }
 
@@ -291,13 +283,27 @@ mod tests {
     #[test]
     fn a_partition_selects_a_part_of_the_whole_run() {
         for linux in [false, true] {
-            let whole = workspace_nextest_args(linux, None);
-            let part = workspace_nextest_args(linux, Some("2/4"));
+            let whole = workspace_nextest_args(linux, None, false);
+            let part = workspace_nextest_args(linux, Some("2/4"), false);
             assert_eq!(part[..whole.len()], whole[..]);
             assert_eq!(part[whole.len()..], ["--partition", "count:2/4"]);
             let selection = workspace_test_selection(linux);
             assert!(whole.windows(selection.len()).any(|args| args == selection));
             assert!(whole.contains(&MSL_SWEEP_DRIVERS_EXCLUDED.to_string()));
+        }
+    }
+
+    /// Timings run the same tests, whole or partitioned, and only ask Cargo
+    /// for its build report.
+    #[test]
+    fn timings_only_add_the_build_report() {
+        for linux in [false, true] {
+            for partition in [None, Some("2/4")] {
+                let plain = workspace_nextest_args(linux, partition, false);
+                let timed = workspace_nextest_args(linux, partition, true);
+                assert_eq!(timed[..plain.len()], plain[..]);
+                assert_eq!(timed[plain.len()..], ["--timings"]);
+            }
         }
     }
 }
