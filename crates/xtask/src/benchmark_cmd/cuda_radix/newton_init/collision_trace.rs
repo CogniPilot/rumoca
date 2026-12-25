@@ -78,7 +78,12 @@ pub(super) fn build(
     device.output = output.join("plane-capsule");
     let capsule = build_resident(
         root,
-        (&device, args.replay_stages.as_deref()),
+        (
+            &device,
+            args.replay_stages
+                .as_deref()
+                .filter(|_| !args.warp_contact_pack),
+        ),
         "Agibot089PlaneCapsule",
         "plane_capsule_owners.cuh",
         &["plane_capsule_resident.cu"],

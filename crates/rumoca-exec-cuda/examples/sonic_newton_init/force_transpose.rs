@@ -138,8 +138,9 @@ impl Replay {
         ])
         })?;
         let [radix, binned] = libraries;
-        let scatter = Scatter::prepare(
+        let scatter = Scatter::prepare_producer(
             source,
+            generated,
             radix,
             binned,
             source.capacities.transpose(tile.records()),

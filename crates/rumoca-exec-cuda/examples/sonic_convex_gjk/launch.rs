@@ -3,16 +3,15 @@
 
 //! Bind the convex queue grid and its Modelica call frames together.
 
-use super::geometry::FAMILIES;
+use super::geometry::{FAMILIES, SupportLayout};
 use crate::Result;
 use rumoca_exec_cuda::{
-    CUdeviceptr, CUmodule, CudaDriver, CudaError, CudaFrameUse, CudaKernelArgument as Arg,
+    CUdeviceptr, CUmodule, CudaDriver, CudaFrameUse, CudaKernelArgument as Arg,
 };
 
 const FRAMED: &str = "SonicConvexPairContactsFramed";
 pub(crate) const LEGACY: &str = "SonicConvexPairContacts";
 const BLOCK: u32 = 64;
-const CUDA_ERROR_NOT_FOUND: i32 = 500;
 const CLEAR: u32 = 0x8000_0000;
 const PACK: u32 = CLEAR + 1;
 const RUN: u32 = CLEAR + 2;
@@ -22,6 +21,7 @@ pub(crate) struct Launch {
     rows: u32,
     frames: Option<CUdeviceptr>,
     queue: Option<CUdeviceptr>,
+    pub(crate) support: SupportLayout,
 }
 
 pub(crate) struct Submission {
@@ -67,48 +67,34 @@ fn bind_queue(
     module: CUmodule,
     rows: u32,
     grid: (u32, u32),
-) -> Result<Option<CUdeviceptr>> {
-    let (symbol, bytes) = match device.module_global(module, "SonicConvexFamilyQueueV1") {
-        Ok(symbol) => symbol,
-        Err(CudaError::ToolFailed {
-            code: CUDA_ERROR_NOT_FOUND,
-            ..
-        }) => return Ok(None),
-        Err(error) => return Err(error.into()),
+) -> Result<(Option<CUdeviceptr>, SupportLayout)> {
+    let Some(descriptor) = device.optional_global_u32(module, "SonicConvexFamilyQueueV1")? else {
+        return Ok((None, SupportLayout::Indexed));
     };
-    let mut count = [0; 4];
-    if bytes != count.len() {
-        return Err("invalid convex family queue descriptor".into());
-    }
-    device.copy_bytes_d2h(&mut count, symbol)?;
-    if u32::from_le_bytes(count) as usize != FAMILIES.len() {
+    let descriptor = descriptor as usize;
+    if descriptor & 0xffff != FAMILIES.len() {
         return Err("convex family count mismatch".into());
     }
+    let layout = SupportLayout::from_slots(descriptor >> 16)?;
     let bytes = queue_bytes(rows, grid)?;
     println!(
-        "Dense convex dispatch for {} families, {bytes} queue bytes",
+        "Dense convex dispatch for {} families, {bytes} queue bytes, {layout:?} support",
         FAMILIES.len()
     );
-    Ok(Some(device.alloc_bytes(bytes)?))
+    Ok((Some(device.alloc_bytes(bytes)?), layout))
 }
 
 impl Launch {
     pub(crate) fn bind(device: &CudaDriver, module: CUmodule, rows: u32) -> Result<Self> {
-        match device.get_function(module, FRAMED) {
-            Ok(_) => {}
-            Err(CudaError::ToolFailed {
-                code: CUDA_ERROR_NOT_FOUND,
-                ..
-            }) => {
-                device.get_function(module, LEGACY)?;
-                return Ok(Self {
-                    grid: (rows.div_ceil(BLOCK), BLOCK),
-                    rows,
-                    frames: None,
-                    queue: None,
-                });
-            }
-            Err(error) => return Err(error.into()),
+        if !device.has_function(module, FRAMED)? {
+            device.get_function(module, LEGACY)?;
+            return Ok(Self {
+                grid: (rows.div_ceil(BLOCK), BLOCK),
+                rows,
+                frames: None,
+                queue: None,
+                support: SupportLayout::Indexed,
+            });
         }
         let pool = device.bind_frames(
             module,
@@ -118,11 +104,13 @@ impl Launch {
             CudaFrameUse::GridStride { threads: BLOCK },
         )?;
         let grid = pool.grid().ok_or("missing convex worker grid")?;
+        let (queue, support) = bind_queue(device, module, rows, grid)?;
         Ok(Self {
             grid,
             rows,
             frames: Some(pool.address()),
-            queue: bind_queue(device, module, rows, grid)?,
+            queue,
+            support,
         })
     }
 
@@ -184,6 +172,7 @@ mod tests {
             rows: 96,
             frames: Some(100),
             queue: Some(200),
+            support: SupportLayout::Packed,
         };
         let mut args = (0..21).map(Arg::Address).collect::<Vec<_>>();
         args.extend([Arg::Unsigned(plan.rows), Arg::Unsigned(1)]);

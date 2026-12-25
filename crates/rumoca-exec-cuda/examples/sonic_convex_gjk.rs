@@ -13,7 +13,8 @@ mod sonic_convex_gjk {
 }
 
 use rumoca_exec_cuda::{
-    CUdeviceptr, CUstream, CudaDriver, CudaGraphStage, CudaKernelArgument as Arg, CudaKernelStage,
+    CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraphStage, CudaKernelArgument as Arg,
+    CudaKernelStage,
 };
 use sonic_convex_gjk::{
     geometry::{self, FAMILIES, GEOMETRIES, bytes, ints, upload},
@@ -79,7 +80,12 @@ impl Candidates {
         Ok(queue)
     }
 
-    fn arguments(&self, device: &CudaDriver, root: &Path) -> Result<Vec<Arg>> {
+    fn arguments(
+        &self,
+        device: &CudaDriver,
+        root: &Path,
+        layout: geometry::SupportLayout,
+    ) -> Result<Vec<Arg>> {
         let field = |name, count| upload(device, &bytes(root, name, count)?);
         let mut args = vec![
             upload_ints(device, &[self.slots.len() as i32])?,
@@ -93,7 +99,7 @@ impl Candidates {
             field("geom_xpos", SAMPLES * GEOMETRIES * 3)?,
             field("geom_xquat", SAMPLES * GEOMETRIES * 4)?,
         ];
-        args.extend(geometry::mesh_inputs(device, root)?);
+        args.extend(geometry::mesh_inputs(device, root, layout)?);
         Ok(args)
     }
 
@@ -182,13 +188,12 @@ fn compare_row(
 
 fn launch(
     device: &CudaDriver,
-    cubin: &Path,
+    module: CUmodule,
+    plan: &launch::Launch,
     args: &[Arg],
     status: CUdeviceptr,
     count: u32,
 ) -> Result<()> {
-    let module = device.load_cubin_or_baseline(cubin, launch::LEGACY)?;
-    let plan = launch::Launch::bind(device, module, count)?;
     let function = device.get_function(module, plan.entry())?;
     let submissions = plan.submissions(args)?;
     let mut stages = vec![CudaGraphStage::Fill {
@@ -228,7 +233,9 @@ fn main() -> Result<()> {
     let candidates = Candidates::read(root)?;
     let count = candidates.slots.len();
     let device = resident_limits::driver()?;
-    let mut arguments = candidates.arguments(&device, root)?;
+    let module = device.load_cubin_or_baseline(Path::new(cubin), launch::LEGACY)?;
+    let plan = launch::Launch::bind(&device, module, count as u32)?;
+    let mut arguments = candidates.arguments(&device, root, plan.support)?;
     let mut outputs = vec![];
     for (name, width) in OUTPUTS {
         let ptr = device.alloc::<f32>(count * width)?;
@@ -241,7 +248,7 @@ fn main() -> Result<()> {
         Arg::Unsigned(count as u32),
         Arg::Unsigned(SAMPLES as u32),
     ]);
-    launch(&device, Path::new(cubin), &arguments, status, count as u32)?;
+    launch(&device, module, &plan, &arguments, status, count as u32)?;
     let mut statuses = vec![0; count * 4];
     device.copy_bytes_d2h(&mut statuses, status)?;
     // Report differences at every boundary of this same kernel invocation.

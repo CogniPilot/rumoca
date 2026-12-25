@@ -10,12 +10,32 @@ use crate::{
     warp_abi::{contiguous, domain},
     world_count, worlds,
 };
-use rumoca_exec_cuda::{CUfunction, CudaGraph};
+use rumoca_exec_cuda::{CUfunction, CUmodule, CudaDriver, CudaGraph};
 
 mod deployment;
 
 const LANES: u32 = 32;
 const SHARED: u32 = 7504;
+const CACHED_BYTES: u32 = 9408;
+
+#[derive(Clone, Copy)]
+struct SearchKernel {
+    function: CUfunction,
+    shared_bytes: u32,
+}
+
+// Baseline and archived cubins use the pinned launch size. A full panel cache
+// announces its larger arena in the cubin so replay always binds the right size.
+fn shared_bytes(driver: &CudaDriver, module: CUmodule) -> Result<u32> {
+    let Some(bytes) = driver.optional_global_u32(module, "SonicCachedPanelBytes")? else {
+        return Ok(SHARED);
+    };
+    if bytes != CACHED_BYTES {
+        return Err(format!("unexpected cooperative search panel arena size {bytes}").into());
+    }
+    println!("Cached cooperative search panels: {bytes} shared bytes per block");
+    Ok(bytes)
+}
 
 pub(crate) fn replace_initial<'device>(
     source: &Source<'device>,
@@ -61,14 +81,14 @@ pub(crate) struct Changes {
 }
 
 pub(crate) struct Initial {
-    function: CUfunction,
-    stable: CUfunction,
+    function: SearchKernel,
+    stable: SearchKernel,
     arguments: [Arg; 9],
     done: CUdeviceptr,
 }
 
 pub(crate) struct Stable {
-    function: CUfunction,
+    function: SearchKernel,
     arguments: [Arg; 11],
 }
 
@@ -87,6 +107,13 @@ impl Initial {
             return Ok(None);
         }
         let module = source.device.load_cubin(&image)?;
+        let shared_bytes = shared_bytes(source.device, module)?;
+        let entry = |name: &str| -> Result<SearchKernel> {
+            Ok(SearchKernel {
+                function: source.device.get_function(module, name)?,
+                shared_bytes,
+            })
+        };
         let done: Vec<_> = if crate::contact_rows::prefix::always_constrained(source)? {
             vec![[0]; world_count()]
         } else {
@@ -99,12 +126,8 @@ impl Initial {
         let done = source.upload(&done, 0)?;
         let [factor, search, squared, decrement] = result_arguments(outputs);
         Ok(Some(Self {
-            function: source
-                .device
-                .get_function(module, "sonic_newton_cooperative_initial")?,
-            stable: source
-                .device
-                .get_function(module, "sonic_newton_cooperative_stable")?,
+            function: entry("sonic_newton_cooperative_initial")?,
+            stable: entry("sonic_newton_cooperative_stable")?,
             arguments: [
                 domain(&[world_count()], LANES as usize),
                 world(0, 4),
@@ -163,15 +186,15 @@ impl Stable {
 }
 
 fn kernel<'a>(
-    function: CUfunction,
+    entry: SearchKernel,
     arguments: &'a [Arg],
     predecessors: &'a [usize],
 ) -> CudaKernelStage<'a> {
     CudaKernelStage {
-        function,
+        function: entry.function,
         grid: [worlds(), 1, 1],
         block: [LANES, 1, 1],
-        shared_bytes: SHARED,
+        shared_bytes: entry.shared_bytes,
         arguments,
         predecessors,
     }

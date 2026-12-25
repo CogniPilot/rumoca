@@ -108,7 +108,13 @@ fn cooperative_rollouts_skip_the_clock_build_and_legacy_layout() -> anyhow::Resu
 fn direct_scatter_requires_generated_owners_and_does_not_leak_into_replays() -> anyhow::Result<()> {
     let target = tempfile::tempdir()?;
     let marker = target.path().join("direct_scatter");
+    let fused = target.path().join("fused_scatter");
     let mut command = ROLLOUT.to_vec();
+    command.push("--fused-scatter");
+    assert_eq!(
+        Cli::try_parse_from(&command).unwrap_err().kind(),
+        ErrorKind::MissingRequiredArgument
+    );
     command.push("--direct-scatter");
     assert_eq!(
         Cli::try_parse_from(&command).unwrap_err().kind(),
@@ -117,10 +123,27 @@ fn direct_scatter_requires_generated_owners_and_does_not_leak_into_replays() -> 
     command.push("--warp-gradient");
     let direct = Cli::try_parse_from(&command)?.options;
     super::stage_scatter_flags(target.path(), &direct)?;
-    assert!(marker.is_file());
+    assert!(marker.is_file() && fused.is_file());
     let baseline = Cli::try_parse_from(ROLLOUT)?.options;
     super::stage_scatter_flags(target.path(), &baseline)?;
-    assert!(!marker.exists());
+    assert!(!marker.exists() && !fused.exists());
+    Ok(())
+}
+
+#[test]
+fn panel_cache_requires_standalone_rollout_and_can_override_stage_replay() -> anyhow::Result<()> {
+    let mut cli = ROLLOUT.to_vec();
+    assert!(!Cli::try_parse_from(&cli)?.options.cache_search_panels);
+    cli.pop();
+    cli.push("--cache-search-panels");
+    assert_eq!(
+        Cli::try_parse_from(&cli).unwrap_err().kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    cli.extend(["--standalone-rollout", "--replay-stages", "previous"]);
+    let args = Cli::try_parse_from(cli)?.options;
+    assert!(args.cache_search_panels);
+    assert_eq!(args.replay_stages, Some("previous".into()));
     Ok(())
 }
 

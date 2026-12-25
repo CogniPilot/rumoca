@@ -32,10 +32,13 @@ struct Support {
     }
 };
 
-__device__ int support_width(Support chain, const int* parent) {
+__device__ int support_width(Support chain, const int* parent, int* members = nullptr) {
     int width = 0;
     while (chain.remaining()) {
-        if (width >= DOFS || chain.advance(parent) < 0) return -1;
+        if (width >= DOFS) return -1;
+        const int member = chain.advance(parent);
+        if (member < 0) return -1;
+        if (members) members[width] = member;
         ++width;
     }
     return width;
@@ -85,8 +88,9 @@ struct Axes {
 };
 }
 
-extern "C" __global__ __launch_bounds__(256)
-void SonicConnectRows(
+{% for warp in [false, true] %}
+extern "C" __global__ __launch_bounds__({{ 32 if warp else 256 }})
+void SonicConnectRows{{ "Warp" if warp else "" }}(
     const int* root, const int* weld, const int* dof_count, const int* dof_start, const float* weight,
     const int* joint_type, const int* joint_start, const int* dof_body, const int* dof_joint,
     const int* parent, const int* ancestor, const int* object1, const int* object2, const float* solref,
@@ -101,15 +105,32 @@ void SonicConnectRows(
 {
     // Body topology is shared. Activation and deterministic packing vary by world.
     __shared__ int widths[CONNECTIONS];
+{% if warp %}
+    // A warp owns one connection for a tile of worlds. Its ordered support
+    // comes from the same Modelica traversal used to count the columns.
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned slot = blockIdx.y;
+    __shared__ int parents[DOFS], members[DOFS];
+    for (unsigned i = threadIdx.x; i < DOFS; i += blockDim.x) parents[i] = parent[i];
+    __syncwarp();
+{% endif %}
     if (threadIdx.x < CONNECTIONS) {
         const int eq = connect[threadIdx.x];
         const int a = weld[object1[eq]], b = weld[object2[eq]];
         const Support chain{dof_start[a] + dof_count[a] - 1, dof_start[b] + dof_count[b] - 1};
+{% if warp %}
+        widths[threadIdx.x] = support_width(chain, parents, threadIdx.x == slot ? members : nullptr);
+{% else %}
         widths[threadIdx.x] = support_width(chain, parent);
+{% endif %}
     }
+{% if warp %}
+    __syncwarp();
+{% else %}
     __syncthreads();
     const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned world = worker / CONNECTIONS, slot = worker % CONNECTIONS;
+{% endif %}
     if (world >= worlds) return;
     active += world * CONNECTIONS;
     const int eq = connect[slot];
@@ -137,12 +158,14 @@ void SonicConnectRows(
         atomicExch(status + world, -1);
         return;
     }
+{% if not warp %}
     Support chain{dof_start[a.index] + dof_count[a.index] - 1, dof_start[b.index] + dof_count[b.index] - 1};
+{% endif %}
     const Axes frame{joint_type, joint_start, dof_body, dof_joint, ancestor, speed + axis_base,
                      axes + 6 * axis_base, body_velocity, derivative + 6 * axis_base};
     float partial[6] = {};
     for (int member = 0; member < count; ++member) {
-        const int dof = chain.advance(parent);
+        const int dof = {{ "members[member]" if warp else "chain.advance(parent)" }};
         float values[9];
         if (dof < 0 || !frame.column(dof, a, b, partial, values)) {
             atomicExch(status + world, -1);
@@ -183,3 +206,4 @@ void SonicConnectRows(
         friction_loss[row] = 0.0f;
     }
 }
+{% endfor %}

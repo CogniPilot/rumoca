@@ -150,13 +150,29 @@ impl<'a> Replay<'a> {
         let joints = source
             .device
             .load_cubin(&source.root.join("joint_rows.cubin"))?;
+        let (entry, grid, block) = if source.root.join("warp_contact_pack").try_exists()?
+            && source
+                .device
+                .has_function(connect, "SonicConnectRowsWarp")?
+        {
+            (
+                "SonicConnectRowsWarp",
+                [worlds().div_ceil(32), CONNECTIONS as u32, 1],
+                32,
+            )
+        } else {
+            (
+                "SonicConnectRows",
+                [(worlds() * CONNECTIONS as u32).div_ceil(BLOCK), 1, 1],
+                BLOCK,
+            )
+        };
         let kernels = [
-            Kernel::linear(
+            Kernel::bind(
                 source,
                 connect,
-                "SonicConnectRows",
-                CONNECTIONS as u32,
-                BLOCK,
+                entry,
+                (grid, [block, 1, 1], 0),
                 bindings.connect()?,
                 &[],
             )?,

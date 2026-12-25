@@ -4,7 +4,7 @@
 //! Compare isolated cooperative CUDA kernels with the pinned Warp kernels.
 
 use super::{
-    Arg, CUdeviceptr, CUfunction, Changes, DOFS, Initial, Inputs, PADDED, Result, Source,
+    Arg, CUdeviceptr, Changes, DOFS, Initial, Inputs, PADDED, Result, SearchKernel, Source,
     contiguous, kernel, world,
 };
 use crate::CUstream;
@@ -187,13 +187,16 @@ fn measure(
     source: &Source<'_>,
     label: &str,
     worlds: usize,
-    candidate: CUfunction,
+    candidate: SearchKernel,
     reference: (&str, &str),
     arguments: &[Arg],
     [actual, expected]: [[CUdeviceptr; 4]; 2],
 ) -> Result<()> {
     let reference_module = source.device.load_cubin(&source.root.join(reference.0))?;
-    let oracle = source.device.get_function(reference_module, reference.1)?;
+    let oracle = SearchKernel {
+        function: source.device.get_function(reference_module, reference.1)?,
+        shared_bytes: super::SHARED,
+    };
     let mut candidate_args = arguments.to_vec();
     let mut oracle_args = arguments.to_vec();
     let result_start = arguments.len() - WIDTHS.len();

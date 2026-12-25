@@ -3507,11 +3507,23 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
   device error. The host checks capacity overflow first so a failed
   trial can retry at full capacity. Calibration rejects overflow.
 * `--warp-contact-pack` computes the row, group and packed offsets in
-  contact order with one 32-thread block per world. It rebuilds contact
-  allocation even when the remaining stages come from an archive.
+  contact order with one 32-thread block per world. It also dispatches
+  connect constraints and plane–capsule publication cooperatively. It
+  rebuilds all three stages even when the others come from an archive.
 * `--packed-mass-gather` passes each validated mass entry and acceleration
-  to the Modelica product accumulator in the original row order. It
-  requires a fresh initial kernel. Omit `--replay-cubin` for this run.
+  to the Modelica product accumulator in the original row order. It also
+  rebuilds the ray products with contiguous inputs. It requires a fresh
+  initial kernel. Omit `--replay-cubin` for this run.
+* `--fused-scatter` requires `--direct-scatter`. The Hessian and transpose
+  producers directly link each contribution into its destination list,
+  eliminating a separate indexing pass. Each live record holds a previous
+  index and a binary32 value. The publisher keeps the same binned sum.
+  The ABI marker must match the selected producer layout. Other direct
+  scatters retain the separate indexing pass.
+* `--cache-search-panels` rebuilds the cooperative Cholesky stage with
+  six upper panels in shared memory. Both layouts retain the ordered
+  Modelica operations. This trades 7,504 for 9,408 shared bytes per block
+  on the measured RTX 3090 build.
 
 New convex cubins advertise a family queue. A clear launch and an index
 launch precede evaluation. Warps process compact groups of like pairs and
@@ -3520,6 +3532,21 @@ cubin without the marker keeps its five family launches. To measure a
 different convex cubin, replace `--live-convex-contacts` in `paired_args`
 with `--convex-cubin PATH`. Keep the PPO gradient block width fixed
 between runs. Check the reported width before comparing throughputs.
+
+The current convex build stages the mesh point and up to 17 ordered
+neighbors as four-word records with position and ID. The Rust uploader
+checks indices and the row limit. The Modelica support walk still visits
+neighbors in order and accepts only strict improvements. Earlier cubins
+continue to receive their original graph when the layout marker is absent.
+
+With the input builds fixed, six launch flags and three possible PPO
+widths give at most 96 configurations. The gradient, direct and fused
+flags form a chain with four legal prefixes. The other three switches
+are independent. With `--fit-scatter` the gradient flag is required,
+leaving 72 before memory and numerical checks. The three capacities
+come from a separate measured rollout. The training comparison above
+keeps the gradient width fixed at 128 on both paths. These counts
+describe the CLI settings and exclude compiler decisions inside kernels.
 
 For the RTX 3090 result, build the convex stage separately with
 `--convex-local-bytes 256` as shown under

@@ -14,6 +14,7 @@ mod graph;
 mod graph_timer;
 mod packed_gather;
 mod pointwise_map;
+mod symbols;
 
 pub use error::CudaError;
 pub use frames::{CudaFramePool, CudaFrameUse};
@@ -302,13 +303,13 @@ impl CudaDriver {
     /// Resolve a kernel function by name within a loaded module.
     pub fn get_function(&self, module: CUmodule, name: &str) -> Result<CUfunction, CudaError> {
         let cname = CString::new(name).map_err(|err| CudaError::InvalidInput {
-            operation: "cuModuleGetFunction",
+            operation: symbols::GET_FUNCTION,
             message: format!("kernel name contains an interior NUL byte: {err}"),
         })?;
         let mut func: CUfunctionRaw = std::ptr::null_mut();
         cuda_check(
             unsafe { (self.cu_module_get_function)(&mut func, module.0, cname.as_ptr()) },
-            "cuModuleGetFunction",
+            symbols::GET_FUNCTION,
         )?;
         Ok(CUfunction(func))
     }
@@ -322,7 +323,7 @@ impl CudaDriver {
         type Lookup =
             unsafe extern "C" fn(*mut CUdeviceptr, *mut usize, CUmoduleRaw, *const i8) -> CUresult;
         let name = CString::new(name).map_err(|error| CudaError::InvalidInput {
-            operation: "cuModuleGetGlobal",
+            operation: symbols::GET_GLOBAL,
             message: format!("CUDA global name contains an interior NUL byte: {error}"),
         })?;
         let lookup: libloading::Symbol<'_, Lookup> = unsafe {
@@ -334,7 +335,7 @@ impl CudaDriver {
             let mut bytes = 0;
             cuda_check(
                 unsafe { lookup(&mut address, &mut bytes, module.0, name.as_ptr()) },
-                "cuModuleGetGlobal",
+                symbols::GET_GLOBAL,
             )?;
             Ok((address, bytes))
         })

@@ -165,6 +165,15 @@ impl Scratch {
             ])
             .collect();
         let publish = self.publish_arguments(buffers, clear, contacts);
+        let (entry, blocks) = if source.root.join("warp_contact_pack").try_exists()?
+            && source
+                .device
+                .has_function(module, "SonicPublishPlaneCapsuleWarp")?
+        {
+            ("SonicPublishPlaneCapsuleWarp", worlds())
+        } else {
+            ("SonicPublishPlaneCapsule", worlds().div_ceil(32))
+        };
         let has_convex = self.mask_words > pair_cells();
         let plane = |predecessor| -> Result<[Kernel; 2]> {
             Ok([
@@ -183,8 +192,8 @@ impl Scratch {
                 Kernel::bind(
                     source,
                     module,
-                    "SonicPublishPlaneCapsule",
-                    ([worlds().div_ceil(32), 1, 1], [32, 1, 1], 0),
+                    entry,
+                    ([blocks, 1, 1], [32, 1, 1], 0),
                     publish,
                     &[1, predecessor + 1],
                 )?,

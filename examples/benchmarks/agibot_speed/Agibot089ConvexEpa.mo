@@ -7,7 +7,7 @@ model Agibot089ConvexEpa "Recover the contact witnesses and feature triangle fro
   import C = Agibot089ConvexSupport;
   import G = Agibot089ConvexGjk;
   constant Integer maxVertices = 143;
-  constant Integer graphWidth = 1277;
+  constant Integer supportSlots = 18;
   constant Integer supportCount = 40 "Five initial vertices and one for each expansion";
   constant Integer maxFaces = 181 "Six initial faces plus the pinned five per iteration";
   constant Integer maxEdges = 24;
@@ -105,7 +105,7 @@ model Agibot089ConvexEpa "Recover the contact witnesses and feature triangle fro
     input Real tolerance, marginGap[2], firstPosition[3], secondPosition[3];
     input Real firstOrientation[4], secondOrientation[4], firstSize[3], secondSize[3];
     input Real firstVertices[maxVertices,3], secondVertices[maxVertices,3];
-    input Integer firstGraph[graphWidth], secondGraph[graphWidth];
+    input Real firstGraph[maxVertices,supportSlots,4], secondGraph[maxVertices,supportSlots,4];
     input Real phase[65];
     input Integer initialCount;
     output Real values[33];
@@ -352,7 +352,7 @@ model Agibot089ConvexEpa "Recover the contact witnesses and feature triangle fro
     input Real tolerance, firstMarginGap[2], secondMarginGap[2], firstPosition[3], secondPosition[3];
     input Real firstOrientation[4], secondOrientation[4], firstSize[3], secondSize[3];
     input Real firstVertices[maxVertices,3], secondVertices[maxVertices,3];
-    input Integer firstGraph[graphWidth], secondGraph[graphWidth];
+    input Real firstGraph[maxVertices,supportSlots,4], secondGraph[maxVertices,supportSlots,4];
     input Real phase[65];
     output Real values[33];
   protected
@@ -379,7 +379,7 @@ model Agibot089ConvexEpa "Recover the contact witnesses and feature triangle fro
   end epaPhase;
 
   input Real firstVertices[maxVertices,3] = zeros(maxVertices,3), secondVertices[maxVertices,3] = zeros(maxVertices,3);
-  input Integer firstGraph[graphWidth] = fill(0, graphWidth), secondGraph[graphWidth] = fill(0, graphWidth);
+  input Real firstGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4), secondGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4);
   input Integer kinds[2] = {3,7};
   input Real tolerance = 1e-6, firstMarginGap[2] = zeros(2), secondMarginGap[2] = zeros(2);
   input Real firstPosition[3] = zeros(3), secondPosition[3] = ones(3);

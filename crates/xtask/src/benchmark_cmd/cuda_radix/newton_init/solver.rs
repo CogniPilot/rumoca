@@ -6,7 +6,8 @@
 
 use super::super::binned::stage_gradient_headers;
 use super::{
-    NewtonInitArgs, PRECISE_CUDA, build_resident, compile_kernel, generate_resident, machine_code,
+    NewtonInitArgs, PRECISE_CUDA, build_resident, build_scatter_producer, compile_kernel,
+    generate_resident, machine_code,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -47,7 +48,12 @@ impl<'a> Deployment<'a> {
             &device,
             program.model,
             &format!("{}_owners.cuh", program.source),
-            &[&source, "warp_launch_abi.cuh", "newton_binned_warp.cuh"],
+            &[
+                &source,
+                "warp_launch_abi.cuh",
+                "newton_binned_warp.cuh",
+                "newton_scatter_index.cuh",
+            ],
             None,
         )?;
         stage_gradient_headers(root, binned, &directory.join("generated"))?;
@@ -55,6 +61,9 @@ impl<'a> Deployment<'a> {
         flags.push("-DRMC_WARP_GRADIENT=1");
         if args.direct_scatter {
             flags.push("-DRMC_DIRECT_SCATTER=1");
+        }
+        if args.fused_scatter {
+            flags.push("-DRMC_FUSED_SCATTER=1");
         }
         let cubin = compile_kernel(&device, &directory, &source, program.artifact, &flags)?;
         Ok(Self {
@@ -92,9 +101,29 @@ impl<'a> Deployment<'a> {
         );
         let mut device = args.device.clone();
         device.output = output.join(program.stage);
+        if program.stage == FORCE_TRANSPOSE.stage && args.fused_scatter {
+            deployment.cubin = Some(build_scatter_producer(
+                root,
+                args,
+                &device,
+                program.model,
+                program.source,
+            )?);
+            return Ok(deployment);
+        }
+        let mut flags = program.flags.to_vec();
+        let mut replay = args.replay_stages.as_deref();
+        if program.stage == COOPERATIVE_SEARCH.stage && args.cache_search_panels {
+            flags.push("-DRMC_CACHE_SEARCH_PANELS=1");
+            replay = None;
+        }
+        if program.stage == RAY.stage && args.packed_mass_gather {
+            flags.push("-DRMC_PACKED_MASS_GATHER=1");
+            replay = None;
+        }
         let cubin = build_resident(
             root,
-            (&device, args.replay_stages.as_deref()),
+            (&device, replay),
             program.model,
             &format!("{}_owners.cuh", program.source),
             &[
@@ -102,7 +131,7 @@ impl<'a> Deployment<'a> {
                 "warp_launch_abi.cuh",
             ],
             program.artifact,
-            program.flags,
+            &flags,
         )?;
         for (reference, &(entry, candidate)) in references.iter().zip(program.entries) {
             machine_code::compare_entry_layout(reference, entry, &cubin, candidate)?;

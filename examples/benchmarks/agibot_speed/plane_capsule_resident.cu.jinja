@@ -129,20 +129,39 @@ void SonicEvaluatePlaneCapsule(const int* count, const int2* pairs, const int2* 
     active_masks[cell] = active;
 }
 
+{% for warp in [false, true] %}
 extern "C" __global__
-void SonicPublishPlaneCapsule(const int* active_masks, const float* evaluated,
+void SonicPublishPlaneCapsule{{ "Warp" if warp else "" }}(const int* active_masks, const float* evaluated,
     const int* priority, const int* dimensions, const float* margin, const float* friction,
     const float* solref, const float* solimp, float* contact_distance, float* contact_position,
     float* contact_frame, int2* contact_geom, int* contact_endpoint, int* contact_type,
     int* contact_dim, float* contact_margin, float* contact_friction, float* contact_solref,
     float* contact_solimp, int* generated, int* status, unsigned plane, unsigned worlds)
 {
+{% if warp %}
+    // One warp scans consecutive geometry IDs. Count each endpoint separately
+    // so a two-contact capsule occupies two adjacent slots in the same order.
+    const unsigned world = blockIdx.x;
+    if (world >= worlds) return;
+    const unsigned lane = threadIdx.x;
+    const unsigned prior = (1u << lane) - 1u;
+    unsigned total = 0;
+    for (unsigned base = 0; base < GEOMETRIES; base += 32) {
+        const unsigned capsule = base + lane;
+        const unsigned cell = world * GEOMETRIES + capsule;
+        const int active = capsule < GEOMETRIES ? active_masks[cell] : 0;
+        const unsigned first = __ballot_sync(0xffffffffu, active & 1);
+        const unsigned second = __ballot_sync(0xffffffffu, active & 2);
+        unsigned slot = total + __popc(first & prior) + __popc(second & prior);
+        total += __popc(first) + __popc(second);
+{% else %}
     const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
     if (world >= worlds) return;
     unsigned slot = 0;
     for (unsigned capsule = 0; capsule < GEOMETRIES; ++capsule) {
         const unsigned cell = world * GEOMETRIES + capsule;
         const int active = active_masks[cell];
+{% endif %}
         if (!active) continue;
         const float* samples = evaluated + cell * SAMPLES;
         bool reverse = false;
@@ -150,8 +169,13 @@ void SonicPublishPlaneCapsule(const int* active_masks, const float* evaluated,
             const void* inputs[] = {samples, samples + 4};
             void* outputs[] = {&reverse};
             if (RMC_CAPSULE_REVERSE(inputs, outputs, nullptr)) {
+{% if warp %}
+                atomicExch(status + world, -1);
+                continue;
+{% else %}
                 status[world] = -1;
                 return;
+{% endif %}
             }
         }
         const int64_t priorities[] = {priority[plane], priority[capsule]};
@@ -168,8 +192,13 @@ void SonicPublishPlaneCapsule(const int* active_masks, const float* evaluated,
             mat_output[p + 1] = predicates + p;
         }
         if (RMC_CAPSULE_MATERIAL(mat_inputs, mat_output, nullptr)) {
+{% if warp %}
+            atomicExch(status + world, -1);
+            continue;
+{% else %}
             status[world] = -1;
             return;
+{% endif %}
         }
         // Both endpoints share a frame and material. Position, distance and
         // endpoint ID are the only keys that can distinguish them.
@@ -192,5 +221,10 @@ void SonicPublishPlaneCapsule(const int* active_masks, const float* evaluated,
             }
         }
     }
+{% if warp %}
+    if (lane == 0) generated[world] = total;
+{% else %}
     generated[world] = slot;
+{% endif %}
 }
+{% endfor %}

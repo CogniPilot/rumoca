@@ -137,9 +137,15 @@ pub(crate) struct NewtonInitArgs {
     /// Group finite scalar records by destination and reduce with the generated binned owners.
     #[arg(long, requires = "warp_gradient")]
     direct_scatter: bool,
-    /// Use one CUDA warp per world for ordered contact row allocation.
+    /// Index finite contributions inside the Hessian and force producers.
+    #[arg(long, requires = "direct_scatter")]
+    fused_scatter: bool,
+    /// Use CUDA warps to pack plane contacts, assemble connect rows, and allocate contact rows.
     #[arg(long, requires = "standalone_rollout")]
     warp_contact_pack: bool,
+    /// Rebuild cooperative search with all six upper panels cached, even during stage replay.
+    #[arg(long, requires = "standalone_rollout")]
+    cache_search_panels: bool,
     /// Gather validated packed mass rows directly for the Modelica product step.
     #[arg(long, requires = "standalone_rollout", conflicts_with = "replay_cubin")]
     packed_mass_gather: bool,
@@ -335,14 +341,12 @@ fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
         output: output.to_path_buf(),
         ..args.device.clone()
     };
-    let candidate = build_resident(
+    let candidate = build_scatter_producer(
         root,
-        (&device, args.replay_stages.as_deref()),
+        args,
+        &device,
         "Agibot089LiveHessian",
-        "newton_hessian_owners.cuh",
-        &["newton_hessian_resident.cu", "warp_launch_abi.cuh"],
-        "newton_hessian.cubin",
-        PRECISE_CUDA,
+        "newton_hessian",
     )?;
     if let (Some(seed), Some(groups)) =
         (&args.reference_hessian_seed, &args.reference_hessian_groups)
@@ -369,6 +373,38 @@ fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
         )?;
     }
     Ok(candidate)
+}
+
+// Fused producers have a different descriptor from the Warp ABI. Never
+// reuse their binary as an ordinary producer or take it from stage replay.
+fn build_scatter_producer(
+    root: &Path,
+    args: &NewtonInitArgs,
+    device: &Args,
+    model: &str,
+    source: &str,
+) -> Result<PathBuf> {
+    let kernel = format!("{source}_resident.cu");
+    let mut headers = vec![kernel.as_str(), "warp_launch_abi.cuh"];
+    let mut flags = PRECISE_CUDA.to_vec();
+    let mut replay = args.replay_stages.as_deref();
+    let artifact = if args.fused_scatter {
+        replay = None;
+        headers.push("newton_scatter_index.cuh");
+        flags.push("-DRMC_FUSED_SCATTER=1");
+        format!("{source}_indexed.cubin")
+    } else {
+        format!("{source}.cubin")
+    };
+    build_resident(
+        root,
+        (device, replay),
+        model,
+        &format!("{source}_owners.cuh"),
+        &headers,
+        &artifact,
+        &flags,
+    )
 }
 
 fn build_resident(
@@ -588,6 +624,7 @@ fn stage_scatter_flags(target: &Path, args: &NewtonInitArgs) -> Result<()> {
     for (name, enabled) in [
         ("warp_gradient", args.warp_gradient),
         ("direct_scatter", args.direct_scatter),
+        ("fused_scatter", args.fused_scatter),
         ("warp_contact_pack", args.warp_contact_pack),
         ("fit_scatter", args.fit_scatter),
     ] {

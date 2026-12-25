@@ -53,6 +53,9 @@ extern "C" __global__ void sonic_newton_inertia_scale(
     for (size_t thread = physical_thread(); thread < dim.size; thread += stride) {
         const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
         float trace = 0.0f;
+#ifdef RMC_PACKED_MASS_GATHER
+        #pragma unroll 8
+#endif
         for (int axis = 0; axis < nv; ++axis) {
             const int diagonal = element(offsets, axis) + element(widths, axis) - 1;
             const void* in[] = {&trace, &element(mass, world, diagonal)};
@@ -70,6 +73,24 @@ extern "C" __global__ void sonic_newton_mass_ray(
     Launch dim, Tensor<int> row_start, Tensor<uint64_t> entries, Tensor<float> mass,
     Tensor<float> direction, Tensor<bool> skip, Tensor<float> product)
 {
+#ifdef RMC_PACKED_MASS_GATHER
+    // The standalone Rust binder supplies contiguous rows. Routing validates
+    // both gather indices. Prefetch independent loads, preserving the FMA chain.
+    const unsigned thread = blockIdx.x * blockDim.x + threadIdx.x;
+    if (thread >= dim.size) return;
+    const unsigned world = thread / dim.shape[1], row = thread % dim.shape[1];
+    if (skip.data[world]) return;
+    const float* coefficients = mass.data + world * mass.shape[1];
+    const float* vector = direction.data + world * dim.shape[1];
+    const int end = row_start.data[row + 1];
+    float value = 0.0f;
+    #pragma unroll 8
+    for (int i = row_start.data[row]; i < end; ++i) {
+        const uint64_t entry = entries.data[i];
+        value = accumulate(coefficients[entry >> 32], vector[uint32_t(entry)], value);
+    }
+    product.data[thread] = value;
+#else
     const size_t thread = physical_thread();
     if (thread >= dim.size) return;
     const size_t logical = first_two_coordinates(thread, dim);
@@ -83,6 +104,7 @@ extern "C" __global__ void sonic_newton_mass_ray(
                            element(direction, world, int(entry)), value);
     }
     element(product, world, row) = value;
+#endif
 }
 
 extern "C" __global__ void sonic_newton_jacobian_ray(
@@ -92,6 +114,22 @@ extern "C" __global__ void sonic_newton_jacobian_ray(
     int /* phase */, int /* debug */, int* /* overflow */,
     ScatterFloat /* Jacobian adjoint */, ScatterFloat /* direction adjoint */)
 {
+#ifdef RMC_PACKED_MASS_GATHER
+    // One lane for every allocated row, including inactive padding.
+    const unsigned thread = blockIdx.x * blockDim.x + threadIdx.x;
+    if (thread >= dim.size) return;
+    const unsigned world = thread / dim.shape[1], row = thread % dim.shape[1];
+    if (skip.data[world] || row >= unsigned(active.data[world])) return;
+    const int start = world * columns.shape[2] + offsets.data[thread];
+    const int width = widths.data[thread];
+    const float* vector = direction.data + world * direction.shape[1];
+    float value = 0.0f;
+    #pragma unroll 4
+    for (int i = start; i < start + width; ++i) {
+        value = accumulate(jacobian.data[i], vector[columns.data[i]], value);
+    }
+    product.data[thread] = value;
+#else
     const size_t thread = physical_thread();
     if (thread >= dim.size) return;
     const size_t logical = first_two_coordinates(thread, dim);
@@ -109,4 +147,5 @@ extern "C" __global__ void sonic_newton_jacobian_ray(
         }
         element(product, world, row) = value;
     }
+#endif
 }

@@ -6,43 +6,41 @@
 model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
   import C = Agibot089ConvexSupport;
   constant Integer maxVertices = 143;
-  constant Integer graphWidth = 1277 "2 header words, 2 indices per vertex, neighbors, terminators";
-  constant Integer maxDegree = 17;
+  constant Integer supportSlots = 18 "The current vertex followed by up to 17 ordered neighbors";
 
   function meshSupport
     input Real direction[3], vertices[maxVertices,3];
-    input Integer graph[graphWidth], cache;
+    input Real graph[maxVertices,supportSlots,4] "XYZ and mesh ID for self, XYZ and graph ID for neighbors";
+    input Integer cache;
     output Real support[5] "Local point, zero-based mesh vertex and graph vertex";
   protected
-    Integer n, index, prior, id, offset, neighbor;
-    Real best, distance;
+    Integer index, prior, id;
+    Real best, distance, neighbor, selected;
   algorithm
-    n := graph[1];
     index := if cache >= 0 then cache else 0;
-    id := graph[3+n+index];
-    best := C.projectComponents(direction, vertices[id+1,1], vertices[id+1,2], vertices[id+1,3]);
+    best := C.projectComponents(direction, graph[index+1,1,1], graph[index+1,1,2], graph[index+1,1,3]);
     // A strict improvement cannot revisit a vertex. The graph bounds are
     // checked once on upload, preserving its original order for ties.
     for climb in 1:maxVertices loop
       prior := index;
-      offset := 3 + 2*n + graph[3+prior];
-      for edge in 0:maxDegree-1 loop
-        neighbor := graph[offset+edge];
+      selected := prior;
+      for edge in 2:supportSlots loop
+        neighbor := graph[prior+1,edge,4];
         if neighbor < 0 then
           break;
         end if;
-        id := graph[3+n+neighbor];
-        distance := C.projectComponents(direction, vertices[id+1,1], vertices[id+1,2], vertices[id+1,3]);
+        distance := C.projectComponents(direction, graph[prior+1,edge,1], graph[prior+1,edge,2], graph[prior+1,edge,3]);
         if distance > best then
-          index := neighbor;
+          selected := neighbor;
           best := distance;
         end if;
       end for;
+      index := integer(selected);
       if index == prior then
         break;
       end if;
     end for;
-    id := graph[3+n+index];
+    id := integer(graph[index+1,1,4]);
     support[1:3] := vertices[id+1,:];
     support[4] := id;
     support[5] := index;
@@ -52,7 +50,8 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
     input Integer kind;
     input Real direction[3], origin[3], rotation[3,3], extent[3], margin;
     input Real vertices[maxVertices,3];
-    input Integer graph[graphWidth], cache;
+    input Real graph[maxVertices,supportSlots,4];
+    input Integer cache;
     input Boolean boxPair;
     output Real support[5] "Point in the pair frame, vertex and cache indices";
   protected
@@ -83,7 +82,7 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
     input Real tolerance, cutoff, offset[3], firstRotation[3,3], secondRotation[3,3];
     input Real firstSize[3], secondSize[3], margins[2];
     input Real firstVertices[maxVertices,3], secondVertices[maxVertices,3];
-    input Integer firstGraph[graphWidth], secondGraph[graphWidth];
+    input Real firstGraph[maxVertices,supportSlots,4], secondGraph[maxVertices,supportSlots,4];
     output Real seed[55] "Distance, witnesses, count, separation, caches, vertex IDs and simplex matrices";
   protected
     Integer count, firstCache, secondCache;
@@ -194,7 +193,7 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
     input Real tolerance, firstMarginGap[2], secondMarginGap[2], firstPosition[3], secondPosition[3];
     input Real firstOrientation[4], secondOrientation[4], firstSize[3], secondSize[3];
     input Real firstVertices[maxVertices,3], secondVertices[maxVertices,3];
-    input Integer firstGraph[graphWidth], secondGraph[graphWidth];
+    input Real firstGraph[maxVertices,supportSlots,4], secondGraph[maxVertices,supportSlots,4];
     output Real phase[65] "EPA flag, distance, witnesses, cached indices and EPA seed";
   protected
     Integer cache[2];
@@ -236,7 +235,7 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
   end gjkPhase;
 
   input Real firstVertices[maxVertices,3] = zeros(maxVertices,3), secondVertices[maxVertices,3] = zeros(maxVertices,3);
-  input Integer firstGraph[graphWidth] = fill(0, graphWidth), secondGraph[graphWidth] = fill(0, graphWidth);
+  input Real firstGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4), secondGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4);
   input Integer kinds[2] = {3,7};
   input Real tolerance = 1e-6, firstMarginGap[2] = zeros(2), secondMarginGap[2] = zeros(2);
   input Real firstPosition[3] = zeros(3), secondPosition[3] = ones(3);

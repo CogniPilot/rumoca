@@ -86,8 +86,10 @@ impl Replay {
         let slots = initial_slots(source)?;
         let groups_per_lane = ROWS.div_ceil(slots as usize);
         let records = worlds * (slots * WARP * RECORDS_PER_THREAD) as usize * groups_per_lane;
-        let scatter = Scatter::prepare(
+        let module = source.device.load_cubin(Path::new(&artifacts.cubin))?;
+        let scatter = Scatter::prepare_producer(
             source,
+            module,
             Path::new(&artifacts.radix),
             Path::new(&artifacts.binned),
             source.capacities.hessian(records),
@@ -115,7 +117,7 @@ impl Replay {
             scatter.descriptor(),
         ]);
         Ok(Self {
-            module: source.device.load_cubin(Path::new(&artifacts.cubin))?,
+            module,
             slots,
             matrix,
             fault,

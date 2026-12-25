@@ -11,11 +11,36 @@ const MESHES: usize = 20;
 const VERTICES: usize = 143;
 const DEGREE: usize = 17;
 const GRAPH: usize = 1277;
+const SUPPORT_SLOTS: usize = DEGREE + 1;
+const SLOT_BYTES: usize = 4 * size_of::<f32>();
 pub(crate) const MESH: i32 = 7;
 // Convex entries of the SONIC collision table in MuJoCo Warp 4.1 launch order.
 const BOX: i32 = 6;
 pub(crate) const FAMILIES: [(i32, i32); 5] =
     [(2, MESH), (3, MESH), (BOX, BOX), (BOX, MESH), (MESH, MESH)];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SupportLayout {
+    Indexed,
+    Packed,
+}
+
+impl SupportLayout {
+    pub(crate) fn from_slots(slots: usize) -> Result<Self> {
+        match slots {
+            0 => Ok(Self::Indexed),
+            SUPPORT_SLOTS => Ok(Self::Packed),
+            _ => Err("unsupported convex support layout".into()),
+        }
+    }
+
+    fn mesh_bytes(self) -> usize {
+        match self {
+            Self::Indexed => GRAPH * size_of::<i64>(),
+            Self::Packed => VERTICES * SUPPORT_SLOTS * SLOT_BYTES,
+        }
+    }
+}
 
 pub(crate) fn bytes(root: &Path, name: &str, count: usize) -> Result<Vec<u8>> {
     let data = fs::read(root.join(format!("{name}.bin")))?;
@@ -67,14 +92,38 @@ fn validate_graph(graph: &[i32], count: usize) -> Result<()> {
     Ok(())
 }
 
-fn pack_meshes(root: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
+// Copy coordinates verbatim once at upload. Only the first slot carries a
+// mesh ID; neighbor slots use the graph ID used by the next hill-climb step.
+fn pack_support(destination: &mut [u8], graph: &[i32], vertices: &[u8]) {
+    let count = graph[0] as usize;
+    let (offsets, rest) = graph[2..].split_at(count);
+    let (ids, edges) = rest.split_at(count);
+    let rows = destination.chunks_exact_mut(SUPPORT_SLOTS * SLOT_BYTES);
+    for (vertex, row) in rows.take(count).enumerate() {
+        let neighbors = &edges[offsets[vertex] as usize..];
+        let ordered = std::iter::once(vertex as i32).chain(neighbors.iter().copied());
+        for (edge, (slot, index)) in row.chunks_exact_mut(SLOT_BYTES).zip(ordered).enumerate() {
+            if index == -1 {
+                slot[12..].copy_from_slice(&(-1.0_f32).to_le_bytes());
+                break;
+            }
+            let id = ids[index as usize];
+            let key = if edge == 0 { id } else { index };
+            slot[..12].copy_from_slice(&vertices[id as usize * 12..][..12]);
+            slot[12..].copy_from_slice(&(key as f32).to_le_bytes());
+        }
+    }
+}
+
+fn pack_meshes(root: &Path, layout: SupportLayout) -> Result<(Vec<u8>, Vec<u8>)> {
     let starts = ints(root, "mesh_vertadr", MESHES)?;
     let counts = ints(root, "mesh_vertnum", MESHES)?;
     let offsets = ints(root, "mesh_graphadr", MESHES)?;
     let vertices = bytes(root, "mesh_vert", 1154 * 3)?;
     let topology = ints(root, "mesh_graph", 16870)?;
     let mut points = vec![0; MESHES * VERTICES * 12];
-    let mut graphs = vec![0; MESHES * GRAPH * 8];
+    let stride = layout.mesh_bytes();
+    let mut graphs = vec![0; MESHES * stride];
     for mesh in 0..MESHES {
         let count = usize::try_from(counts[mesh])?;
         let start = usize::try_from(starts[mesh])? * 12;
@@ -92,9 +141,13 @@ fn pack_meshes(root: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
             .get(start..start + count * 12)
             .ok_or("invalid mesh vertices")?;
         points[mesh * VERTICES * 12..][..data.len()].copy_from_slice(data);
-        let destination = &mut graphs[mesh * GRAPH * 8..];
-        for (word, &value) in destination.chunks_exact_mut(8).zip(graph) {
-            word.copy_from_slice(&i64::from(value).to_le_bytes());
+        let destination = &mut graphs[mesh * stride..][..stride];
+        if layout == SupportLayout::Packed {
+            pack_support(destination, graph, data);
+        } else {
+            for (word, &value) in destination.chunks_exact_mut(8).zip(graph) {
+                word.copy_from_slice(&i64::from(value).to_le_bytes());
+            }
         }
     }
     Ok((points, graphs))
@@ -156,7 +209,11 @@ fn adjacency<const ROWS: usize, const WIDTH: usize>(
     Ok(storage)
 }
 
-pub(crate) fn mesh_inputs(device: &CudaDriver, root: &Path) -> Result<[Arg; 7]> {
+pub(crate) fn mesh_inputs(
+    device: &CudaDriver,
+    root: &Path,
+    layout: SupportLayout,
+) -> Result<[Arg; 7]> {
     let kinds = ints(root, "geom_type", GEOMETRIES)?;
     let meshes = ints(root, "geom_dataid", GEOMETRIES)?;
     if kinds
@@ -166,7 +223,7 @@ pub(crate) fn mesh_inputs(device: &CudaDriver, root: &Path) -> Result<[Arg; 7]> 
     {
         return Err("invalid mesh ID".into());
     }
-    let (points, graphs) = pack_meshes(root)?;
+    let (points, graphs) = pack_meshes(root, layout)?;
     let polygons = MeshRows::read(root, "poly", MESHES)?;
     let vertices = MeshRows::read(root, "vert", MESHES)?;
     let incidence = adjacency::<VERTICES, 13>(root, "polymap", &vertices, &polygons, VERTEX_ROWS)?;
@@ -187,4 +244,50 @@ pub(crate) fn mesh_inputs(device: &CudaDriver, root: &Path) -> Result<[Arg; 7]> 
         upload(device, &incidence)?,
         upload(device, &faces)?,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn support_layout_rejects_unknown_strides() -> Result<()> {
+        assert_eq!(SupportLayout::from_slots(0)?, SupportLayout::Indexed);
+        assert_eq!(
+            SupportLayout::from_slots(SUPPORT_SLOTS)?,
+            SupportLayout::Packed
+        );
+        assert!(SupportLayout::from_slots(DEGREE).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn support_rows_preserve_coordinates_and_order_but_distinguish_graph_ids() -> Result<()> {
+        // Descending mesh IDs and a deliberately unsorted neighbor list.
+        let mut graph = vec![10, 0];
+        graph.extend([0; 10]);
+        graph.extend((0..10).rev());
+        graph.extend([6, 2, 8, -1]);
+        validate_graph(&graph, 10)?;
+        let vertices = (0..30)
+            .flat_map(|i| (i as f32).to_le_bytes())
+            .collect::<Vec<_>>();
+        let mut packed = vec![0; SupportLayout::Packed.mesh_bytes()];
+        pack_support(&mut packed, &graph, &vertices);
+        let words = packed.as_chunks::<4>().0;
+        let row = &words[6 * SUPPORT_SLOTS * 4..];
+        for (slot, expected) in [
+            [9.0_f32, 10.0, 11.0, 3.0],
+            [9.0, 10.0, 11.0, 6.0],
+            [21.0, 22.0, 23.0, 2.0],
+            [3.0, 4.0, 5.0, 8.0],
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(row[slot * 4..][..4], expected.map(f32::to_le_bytes));
+        }
+        assert_eq!(row[19], (-1.0_f32).to_le_bytes());
+        Ok(())
+    }
 }

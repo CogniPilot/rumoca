@@ -39,7 +39,12 @@ pub(super) fn bind(
     let mut input = capsule_inputs(buffers)
         .map(Arg::Address)
         .collect::<Vec<_>>();
-    input.extend(geometry::mesh_inputs(source.device, source.root)?);
+    let plan = launch::Launch::bind(source.device, narrowphase, contact_capacity() as u32)?;
+    input.extend(geometry::mesh_inputs(
+        source.device,
+        source.root,
+        plan.support,
+    )?);
     input.extend(
         [
             source.output(contact_capacity() * 65)?,
@@ -60,7 +65,6 @@ pub(super) fn bind(
         0,
     );
     let mut kernels = Vec::new();
-    let plan = launch::Launch::bind(source.device, narrowphase, contact_capacity() as u32)?;
     for submission in plan.submissions(&input)? {
         kernels.push(Kernel::bind(
             source,

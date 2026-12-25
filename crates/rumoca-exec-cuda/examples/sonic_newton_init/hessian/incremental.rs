@@ -111,8 +111,9 @@ impl Replay {
         let matrix = source.output(world_count() * MATRIX)?;
         let fault = source.upload(&[0_u32.to_le_bytes()], 0)?;
         let [radix, binned] = &initial.scatter_artifacts;
-        let scatter = Scatter::prepare(
+        let scatter = Scatter::prepare_producer(
             source,
+            initial.module,
             Path::new(radix),
             Path::new(binned),
             source.capacities.delta(layout.records),

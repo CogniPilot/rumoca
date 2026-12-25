@@ -89,7 +89,12 @@ pub(super) fn build(
                 device.output = output.join("connect-rows");
                 let connect = build_resident(
                     root,
-                    (&device, args.replay_stages.as_deref()),
+                    (
+                        &device,
+                        args.replay_stages
+                            .as_deref()
+                            .filter(|_| !args.warp_contact_pack),
+                    ),
                     "Agibot089ConnectRows",
                     "connect_row_owners.cuh",
                     &["connect_row_resident.cu"],

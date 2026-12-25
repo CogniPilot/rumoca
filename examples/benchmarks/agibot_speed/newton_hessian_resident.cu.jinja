@@ -8,10 +8,17 @@
 #include "newton_hessian_owners.cuh"
 #include "warp_launch_abi.cuh"
 #include <stdio.h>
+#ifdef RMC_FUSED_SCATTER
+#include "newton_scatter_index.cuh"
+#endif
 
 namespace {
 using sonic_warp::Launch3;
+#ifdef RMC_FUSED_SCATTER
+using ScatterFloat = RumocaIndexedScatter;
+#else
 using sonic_warp::ScatterFloat;
+#endif
 using sonic_warp::Tensor;
 constexpr int sector = 8, warp = 32;
 
@@ -56,6 +63,9 @@ __device__ bool pair_positions(int entry, int64_t& first, int64_t& second) {
 __device__ void record_value(ScatterFloat records, int phase, int debug, int* overflow,
                              size_t thread, int destination, float value, float* fallback) {
     if (phase == 0) return;
+#ifdef RMC_FUSED_SCATTER
+    records.append(destination, value, overflow);
+#else
     if (records.count == nullptr) {
         atomicAdd(fallback, value);
         return;
@@ -72,6 +82,7 @@ __device__ void record_value(ScatterFloat records, int phase, int debug, int* ov
                    records.capacity, destination);
         }
     }
+#endif
 }
 }
 

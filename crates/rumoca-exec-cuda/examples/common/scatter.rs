@@ -4,6 +4,7 @@
 //! Bind the reference sorted path or a direct fold of finite contributions.
 
 mod direct;
+mod indexed;
 
 use crate::Result;
 use libloading::Library;
@@ -213,11 +214,29 @@ pub(crate) struct Scatter(Method);
 enum Method {
     Sorted(Box<Sorted>),
     Direct(direct::Direct),
+    Indexed(indexed::Indexed),
 }
 
 impl Scatter {
-    pub(crate) fn is_direct(&self) -> bool {
-        matches!(self.0, Method::Direct(_))
+    pub(crate) fn diagnostic_slots(&self, count: usize) -> Result<usize> {
+        match self.0 {
+            Method::Direct(_) => Ok(count),
+            Method::Indexed(_) => {
+                Err("indexed scatter does not retain separate keys and values".into())
+            }
+            Method::Sorted(_) => Ok(self.producer()[3] as usize),
+        }
+    }
+
+    pub(crate) fn indexed(
+        device: &CudaDriver,
+        module: rumoca_exec_cuda::CUmodule,
+        records: usize,
+        destination: CUdeviceptr,
+        destinations: usize,
+    ) -> Result<Self> {
+        let indexed = indexed::Indexed::new(device, module, records, destination, destinations)?;
+        Ok(Self(Method::Indexed(indexed)))
     }
 
     pub(crate) fn new(
@@ -247,6 +266,7 @@ impl Scatter {
         match &self.0 {
             Method::Sorted(s) => s.producer(),
             Method::Direct(s) => s.producer(),
+            Method::Indexed(s) => s.producer(),
         }
     }
 
@@ -254,6 +274,7 @@ impl Scatter {
         match &self.0 {
             Method::Sorted(s) => s.reset_stages(),
             Method::Direct(s) => s.reset_stages(),
+            Method::Indexed(s) => s.reset_stages(),
         }
     }
 
@@ -261,6 +282,7 @@ impl Scatter {
         match &self.0 {
             Method::Sorted(s) => s.enqueue(device, stream),
             Method::Direct(s) => s.enqueue(device, stream),
+            Method::Indexed(s) => s.enqueue(device, stream),
         }
     }
 }

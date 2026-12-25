@@ -4,14 +4,13 @@
 //! Bind the generated SONIC 089 inertia entry's prepared tile descriptors.
 
 use crate::{Arg, Result, warp_abi};
-use rumoca_exec_cuda::{CUdeviceptr, CUmodule, CudaDriver, CudaError};
+use rumoca_exec_cuda::{CUdeviceptr, CUmodule, CudaDriver};
 
 pub(crate) const ENTRY: &str = "SonicResidentInertiaAbi";
 pub(crate) const LANES: u32 = 32;
 const DOFS: usize = 61;
 const MASS: usize = 654;
 const WORD: usize = size_of::<f32>();
-const CUDA_ERROR_NOT_FOUND: i32 = 500;
 const MATRIX_BYTES: usize = (DOFS * DOFS * WORD).next_multiple_of(16);
 const VECTOR_BYTES: usize = (DOFS * WORD).next_multiple_of(16);
 const COMPACT_BYTES: u32 = (MATRIX_BYTES + 2 * VECTOR_BYTES) as u32;
@@ -20,20 +19,9 @@ const PINNED_BYTES: u32 = COMPACT_BYTES + MATRIX_BYTES as u32;
 /// The pinned ABI stages both indices and mass. A compact cubin declares
 /// the space for the mass tile and vectors without the index tile.
 pub(crate) fn shared_bytes(driver: &CudaDriver, module: CUmodule) -> Result<u32> {
-    let (symbol, size) = match driver.module_global(module, "SonicInertiaCompactBytes") {
-        Ok(symbol) => symbol,
-        Err(CudaError::ToolFailed {
-            code: CUDA_ERROR_NOT_FOUND,
-            ..
-        }) => return Ok(PINNED_BYTES),
-        Err(error) => return Err(error.into()),
+    let Some(bytes) = driver.optional_global_u32(module, "SonicInertiaCompactBytes")? else {
+        return Ok(PINNED_BYTES);
     };
-    let mut buffer = [0; size_of::<u32>()];
-    if size != buffer.len() {
-        return Err("malformed compact inertia tile descriptor".into());
-    }
-    driver.copy_bytes_d2h(&mut buffer, symbol)?;
-    let bytes = u32::from_le_bytes(buffer);
     if bytes != COMPACT_BYTES {
         return Err(format!("unexpected compact inertia tile size {bytes}").into());
     }

@@ -908,6 +908,41 @@ on convex contacts. The calibrated schedule predicted 72.358 ms over
 55 submissions, 9.94% above the 65.815 ms unprofiled median. CPU
 planning took 62.86 microseconds.
 
+#### Contact and Newton variants
+
+The [optional deployments](../../../../examples/benchmarks/agibot_speed/README.md#measuring-the-optimized-deterministic-deployment)
+rebuild the contact rows, plane publication and contiguous ray products.
+These four trials also cache the cooperative search panels. The first
+uses the older convex support graph. The other three store each vertex
+with its ordered neighbors. The last two also run an isolated gradient
+probe outside the timed region. Each median uses five warmed, synchronized
+updates with 369 worlds, six decisions, 24 physics ticks per world,
+128 gradient threads and five full-batch linear PPO epochs.
+
+| Deployment | Rumoca ms | Rumoca transitions/s | Default Warp ms | Rumoca / default throughput |
+| --- | ---: | ---: | ---: | ---: |
+| Fused scatter, earlier support | 60.253 | 36,745 | 60.867 | 1.0102× |
+| Separate indexing, packed support | 61.566 | 35,961 | 59.754 | 0.9706× |
+| Fused scatter, packed support | 60.243 | 36,751 | 58.575 | 0.9723× |
+| Fused scatter, packed support, repeat | 62.477 | 35,437 | 58.143 | 0.9306× |
+
+The last two runs delivered 42–48% more transitions per second than the
+88.888 ms Rumoca build. Neither beat the paired default control. Separate
+builds and varying clocks limit what these timings say about individual
+switches. The deterministic reference matched all 5,127,624 Newton
+values, 139,482 controller values and 2,880 learner words on each run.
+Default Warp permits unordered reductions and serves only as a timing
+control. This experiment excludes the browser, setup and validation.
+It does not measure MJLab's default learner or convergence to walking.
+
+An archived 24-world trajectory also passed two consecutive updates
+with the new scatter, contact and panel options, carrying Adam state
+across the boundary. The earlier convex and initial kernel binaries
+were used for this compatibility check.
+Repeating with one record per world for each scatter buffer triggered
+an initial Hessian overflow. The replay restarted with full capacity
+and passed the same two updates.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

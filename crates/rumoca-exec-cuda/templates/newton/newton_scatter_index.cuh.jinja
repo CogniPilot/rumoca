@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+// A producer reserves a slot, prepends its contribution and queues each
+// destination once. No consumer reads the links until the kernel completes.
+struct RumocaIndexedScatter {
+    struct alignas(8) Node {
+        int previous;
+        float value;
+    };
+    Node* nodes;
+    int* heads;
+    int* count;
+    int capacity;
+    unsigned destinations;
+
+    __device__ int* active() const { return heads + destinations; }
+
+    __device__ void append(unsigned target, float value, int* fault) const {
+        if (target >= destinations || !isfinite(value)) {
+            atomicExch(count + 2, 1);
+            return;
+        }
+        const int slot = atomicAdd(count, 1);
+        if (static_cast<unsigned>(slot) >= static_cast<unsigned>(capacity)) {
+            atomicCAS(fault, 0, 1);
+            return;
+        }
+        const int previous = atomicExch(heads + target, slot);
+        nodes[slot] = {previous, value};
+        if (previous < 0) active()[atomicAdd(count + 1, 1)] = target;
+    }
+};
+static_assert(sizeof(RumocaIndexedScatter) == 32);
+extern "C" {
+__device__ __constant__ unsigned RumocaIndexedScatterBytes = sizeof(RumocaIndexedScatter);
+}

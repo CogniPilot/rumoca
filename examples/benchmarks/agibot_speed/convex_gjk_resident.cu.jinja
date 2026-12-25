@@ -13,10 +13,12 @@
 constexpr size_t frame_bytes = {{ solve_blocks.lanes.workspace.call_frame_bytes }};
 static_assert(frame_bytes > 0 && frame_bytes % alignof(int64_t) == 0);
 constexpr unsigned families = 5;
+constexpr unsigned support_slots = 18;
 constexpr unsigned clear_queue = 0x80000000u, pack_queue = clear_queue + 1, run_queue = clear_queue + 2;
 extern "C" {
 __device__ __constant__ unsigned long long SonicConvexFrameBytes = frame_bytes;
-__device__ __constant__ unsigned SonicConvexFamilyQueueV1 = families;
+// High bits distinguish packed support rows from archived indexed graphs.
+__device__ __constant__ unsigned SonicConvexFamilyQueueV1 = families | (support_slots << 16);
 }
 
 // The host supplies one six-bit type pair per family in the requested order.
@@ -75,13 +77,13 @@ extern "C" __global__ __launch_bounds__(64, 8)
 void SonicConvexPairContactsFramed(const int* count, const int2* pairs, const int2* pair_ids,
     const int* world_ids, const int* geometry_type, const float* size, const float* margin,
     const float* gap, const float* position, const float* orientation, const int* mesh_id,
-    const float* vertices, const int64_t* graphs, const float* tolerance,
+    const float* vertices, const float* graphs, const float* tolerance,
     const float* normals, const int64_t* incidence, const int64_t* polygons,
     float* phase, float* penetration, float* records, int* status, unsigned capacity,
     unsigned worlds, unsigned first_type, unsigned second_type, unsigned char* frames)
 {
     constexpr unsigned geometries = 66;
-    constexpr unsigned graph_words = 1277;
+    constexpr unsigned graph_words = 143 * support_slots * 4;
     constexpr unsigned vertex_words = 143 * 3;
     const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned stride = gridDim.x * blockDim.x;

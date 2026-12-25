@@ -127,4 +127,33 @@ extern "C" __global__ void rumoca_binned_publish_direct(RumocaBinnedLists b) {
     for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
          i < count; i += gridDim.x * blockDim.x) publish_list(b, b.active[i]);
 }
+#ifdef RMC_FUSED_SCATTER
+#include "newton_scatter_index.cuh"
+
+extern "C" __global__ void rumoca_binned_publish_indexed(RumocaIndexedScatter b, float* out) {
+    using namespace rumoca_warp_sum;
+    const unsigned first = blockIdx.x * blockDim.x + threadIdx.x;
+    if (first == 0 && b.count[2]) atomicExch(&RumocaBinnedInvalid, 1u);
+    const unsigned count = b.count[1];
+    for (unsigned i = first; i < count; i += gridDim.x * blockDim.x) {
+        const unsigned target = b.active()[i];
+        auto node = b.nodes[b.heads[target]];
+        b.heads[target] = -1;
+        float partial[6];
+        deposit(node.value, partial);
+        while (node.previous >= 0) {
+            node = b.nodes[node.previous];
+            float partner[6];
+            deposit(node.value, partner);
+            merge(partial, partner, partial);
+        }
+        publish::BinnedAccumulator result;
+        for (int j = 0; j < 3; ++j) {
+            result.primary[j] = partial[j];
+            result.carries[j] = partial[j+3];
+        }
+        publish::apply_binned(0, &result, out + target);
+    }
+}
+#endif
 #endif

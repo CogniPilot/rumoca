@@ -8,7 +8,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
   import G = Agibot089ConvexGjk;
   import E = Agibot089ConvexEpa;
   constant Integer maxVertices = 143;
-  constant Integer graphWidth = 1277;
+  constant Integer supportSlots = 18;
   constant Integer polygons = 278;
   constant Integer degree = 12 "Maximum number of polygon normals at a mesh vertex";
   constant Integer corners = 19 "Maximum number of vertices on a single mesh face";
@@ -581,7 +581,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
   input Integer firstPolygons[polygons,corners+1] = fill(0,polygons,corners+1);
   input Integer secondPolygons[polygons,corners+1] = fill(0,polygons,corners+1);
   input Real firstVertices[maxVertices,3] = zeros(maxVertices,3), secondVertices[maxVertices,3] = zeros(maxVertices,3);
-  input Integer firstGraph[graphWidth] = fill(0, graphWidth), secondGraph[graphWidth] = fill(0, graphWidth);
+  input Real firstGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4), secondGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4);
   input Integer kinds[2] = {3,7};
   input Real tolerance = 1e-6, firstMarginGap[2] = zeros(2), secondMarginGap[2] = zeros(2);
   input Real firstPosition[3] = zeros(3), secondPosition[3] = ones(3);
