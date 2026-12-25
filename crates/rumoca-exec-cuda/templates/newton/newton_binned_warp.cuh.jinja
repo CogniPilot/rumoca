@@ -59,3 +59,72 @@ __device__ void accumulate(int lane, Contribution contribution, float* destinati
     }
 }
 }
+
+#ifdef RMC_DIRECT_SCATTER
+// Each producer writes one contiguous prefix. The producer's fault word
+// guards capacity overflow. No floating-point addition occurs in the index.
+struct RumocaBinnedLists {
+    const int64_t* keys;
+    const float* values;
+    const unsigned* count;
+    int* heads;
+    int* next;
+    unsigned* runs;
+    unsigned* active;
+    float* destination;
+    unsigned capacity;
+    unsigned destinations;
+};
+static_assert(sizeof(RumocaBinnedLists) == 72);
+
+// A rejected graph can produce invalid values in later iterations. Keep
+// the context readable so the host can check the producer faults first.
+extern "C" {
+__device__ unsigned RumocaBinnedInvalid = 0;
+}
+
+extern "C" __global__ void rumoca_binned_index(RumocaBinnedLists b) {
+    const unsigned count = min(b.capacity, *b.count);
+    for (unsigned slot = blockIdx.x * blockDim.x + threadIdx.x;
+         slot < count; slot += gridDim.x * blockDim.x) {
+        const unsigned target = static_cast<uint64_t>(b.keys[slot]) >> 32;
+        if (target >= b.destinations || !isfinite(b.values[slot])) {
+            atomicExch(&RumocaBinnedInvalid, 1u);
+            return;
+        }
+        const int prev = atomicExch(b.heads + target, int(slot));
+        b.next[slot] = prev;
+        // Only the first arrival can observe the sentinel. The queue
+        // therefore contains at most min(capacity, destinations) entries.
+        if (prev < 0) b.active[atomicAdd(b.runs, 1u)] = target;
+    }
+}
+
+// A separate graph node sees all links after the producer and index finish.
+// Each finite contribution enters the fold independently. The generated
+// owners align the bins, normalize carries and round once onto the seed.
+static __device__ void publish_list(RumocaBinnedLists b, unsigned target) {
+    using namespace rumoca_warp_sum;
+    int slot = b.heads[target];
+    b.heads[target] = -1;
+    float partial[6];
+    deposit(b.values[slot], partial);
+    while ((slot = b.next[slot]) >= 0) {
+        float partner[6];
+        deposit(b.values[slot], partner);
+        merge(partial, partner, partial);
+    }
+    publish::BinnedAccumulator result;
+    for (int i = 0; i < 3; ++i) {
+        result.primary[i] = partial[i];
+        result.carries[i] = partial[i+3];
+    }
+    publish::apply_binned(0, &result, b.destination + target);
+}
+
+extern "C" __global__ void rumoca_binned_publish_direct(RumocaBinnedLists b) {
+    const unsigned count = *b.runs;
+    for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+         i < count; i += gridDim.x * blockDim.x) publish_list(b, b.active[i]);
+}
+#endif

@@ -26,7 +26,7 @@ pub(super) fn bind(
     active: CUdeviceptr,
     status: CUdeviceptr,
     material: Vec<Arg>,
-    plane: [Kernel; 2],
+    plane: impl FnOnce(usize) -> Result<[Kernel; 2]>,
 ) -> Result<Vec<Kernel>> {
     let narrowphase = source
         .device
@@ -61,18 +61,18 @@ pub(super) fn bind(
     );
     let mut kernels = Vec::new();
     let plan = launch::Launch::bind(source.device, narrowphase, contact_capacity() as u32)?;
-    for &family in FAMILIES {
+    for submission in plan.submissions(&input)? {
         kernels.push(Kernel::bind(
             source,
             narrowphase,
             plan.entry(),
-            plan.dimensions(),
-            plan.arguments(&input, family),
+            submission.dimensions(),
+            submission.arguments,
             &[BROADPHASE + kernels.len()],
         )?);
     }
     // Evaluate convex families first, but append their contacts after the floor.
-    kernels.extend(plane);
+    kernels.extend(plane(BROADPHASE + kernels.len())?);
     let collect = [
         buffers["ncollision"],
         buffers["collision_pair"],

@@ -48,10 +48,14 @@ impl<'a> Deployment<'a> {
             program.model,
             &format!("{}_owners.cuh", program.source),
             &[&source, "warp_launch_abi.cuh", "newton_binned_warp.cuh"],
+            None,
         )?;
         stage_gradient_headers(root, binned, &directory.join("generated"))?;
         let mut flags = program.flags.to_vec();
         flags.push("-DRMC_WARP_GRADIENT=1");
+        if args.direct_scatter {
+            flags.push("-DRMC_DIRECT_SCATTER=1");
+        }
         let cubin = compile_kernel(&device, &directory, &source, program.artifact, &flags)?;
         Ok(Self {
             program,

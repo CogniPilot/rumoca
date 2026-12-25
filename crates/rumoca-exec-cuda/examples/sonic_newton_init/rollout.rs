@@ -330,6 +330,17 @@ impl<'a> Step<'a> {
         if let Some(transpose) = self.iteration.gradient.transpose() {
             transpose.check_fault(source)?;
         }
+        if let Some(module) = source.direct_scatter {
+            let (address, bytes) = source.device.module_global(module, "RumocaBinnedInvalid")?;
+            let mut invalid = [0; 4];
+            if bytes != invalid.len() {
+                return Err("invalid binned scatter status layout".into());
+            }
+            source.device.copy_bytes_d2h(&mut invalid, address)?;
+            if invalid != [0; 4] {
+                return Err("out-of-range or nonfinite binned scatter contribution".into());
+            }
+        }
         let remaining = self.iteration.convergence.remaining(source)?;
         if remaining != 0 {
             return Err(format!("{remaining} Newton worlds still active").into());

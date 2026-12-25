@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Bind the native radix, deterministic binned reduction and publication stages.
+//! Bind the reference sorted path or a direct fold of finite contributions.
+
+mod direct;
 
 use crate::Result;
 use libloading::Library;
@@ -37,7 +39,7 @@ type Reduce =
     unsafe extern "C" fn(CUdeviceptr, *mut usize, *const BinnedBuffers, i32, *mut c_void) -> i32;
 type Publish = unsafe extern "C" fn(*const BinnedBuffers, i32, *mut c_void) -> i32;
 
-pub(crate) struct Scatter {
+struct Sorted {
     radix: RadixBuffers,
     binned: BinnedBuffers,
     sort: Library,
@@ -48,7 +50,7 @@ pub(crate) struct Scatter {
     reduce_storage: (CUdeviceptr, usize),
 }
 
-impl Scatter {
+impl Sorted {
     pub(crate) fn new(
         device: &CudaDriver,
         radix: &Path,
@@ -204,4 +206,61 @@ fn check(status: i32, operation: &str) -> Result<()> {
         return Err(format!("{operation} returned CUDA runtime status {status}").into());
     }
     Ok(())
+}
+
+pub(crate) struct Scatter(Method);
+
+enum Method {
+    Sorted(Box<Sorted>),
+    Direct(direct::Direct),
+}
+
+impl Scatter {
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self.0, Method::Direct(_))
+    }
+
+    pub(crate) fn new(
+        device: &CudaDriver,
+        radix: &Path,
+        binned: &Path,
+        records: usize,
+        destination: CUdeviceptr,
+        destinations: usize,
+    ) -> Result<Self> {
+        let sorted = Sorted::new(device, radix, binned, records, destination, destinations)?;
+        Ok(Self(Method::Sorted(Box::new(sorted))))
+    }
+
+    pub(crate) fn direct(
+        device: &CudaDriver,
+        module: rumoca_exec_cuda::CUmodule,
+        records: usize,
+        destination: CUdeviceptr,
+        destinations: usize,
+    ) -> Result<Self> {
+        let direct = direct::Direct::new(device, module, records, destination, destinations)?;
+        Ok(Self(Method::Direct(direct)))
+    }
+
+    pub(crate) fn producer(&self) -> [u64; 4] {
+        match &self.0 {
+            Method::Sorted(s) => s.producer(),
+            Method::Direct(s) => s.producer(),
+        }
+    }
+
+    pub(crate) fn reset_stages(&self) -> [CudaGraphStage<'static>; 2] {
+        match &self.0 {
+            Method::Sorted(s) => s.reset_stages(),
+            Method::Direct(s) => s.reset_stages(),
+        }
+    }
+
+    pub(crate) fn enqueue(&self, device: &CudaDriver, stream: CUstream) -> Result<()> {
+        match &self.0 {
+            Method::Sorted(s) => s.enqueue(device, stream),
+            Method::Direct(s) => s.enqueue(device, stream),
+        }
+    }
 }

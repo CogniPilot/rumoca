@@ -190,22 +190,24 @@ fn launch(
     let module = device.load_cubin_or_baseline(cubin, launch::LEGACY)?;
     let plan = launch::Launch::bind(device, module, count)?;
     let function = device.get_function(module, plan.entry())?;
-    let arguments = FAMILIES.map(|family| plan.arguments(args, family));
-    let (grid, block, shared_bytes) = plan.dimensions();
+    let submissions = plan.submissions(args)?;
     let mut stages = vec![CudaGraphStage::Fill {
         destination: status,
         byte: 0,
         bytes: 4 * count as usize,
         predecessors: &[],
     }];
-    let deps: [_; FAMILIES.len()] = std::array::from_fn(|i| [i]);
-    for (arguments, predecessors) in arguments.iter().zip(&deps) {
+    let deps = (0..submissions.len())
+        .map(|index| [index])
+        .collect::<Vec<_>>();
+    for (submission, predecessors) in submissions.iter().zip(&deps) {
+        let (grid, block, shared_bytes) = submission.dimensions();
         stages.push(CudaGraphStage::Kernel(CudaKernelStage {
             function,
             grid,
             block,
             shared_bytes,
-            arguments,
+            arguments: &submission.arguments,
             predecessors,
         }));
     }

@@ -79,6 +79,12 @@ impl CudaDriver {
         })
     }
 
+    /// Number of blocks in one resident wave for a compiled kernel with
+    /// no dynamic shared memory. Grid-stride kernels can use this at capture.
+    pub fn resident_blocks(&self, function: CUfunction, threads: u32) -> Result<u64, CudaError> {
+        self.in_context(|| self.resident_map_blocks(function, threads))
+    }
+
     fn resident_map_blocks(&self, function: CUfunction, threads: u32) -> Result<u64, CudaError> {
         const MULTIPROCESSOR_COUNT: i32 = 16;
         let mut processors = 0;

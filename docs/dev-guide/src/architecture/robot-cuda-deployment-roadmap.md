@@ -837,6 +837,41 @@ timed process and took 429.571 ms per update. The framed run used 65%
 less peak memory and took 465.945 ms. Recheck throughput on an idle
 card before attributing the timing difference entirely to storage.
 
+#### AgiBot with direct binned scatter and grouped convex contacts
+
+The optimized run repeated the 369-world comparison above with 128 PPO
+gradient threads, `--direct-scatter --warp-contact-pack --packed-mass-gather`
+and a convex cubin built with `--convex-local-bytes 256`. The fitted
+capacities were 2,970 initial Hessian, 4,798 incremental Hessian and
+513 transpose records per world.
+The measured interval still included all 24 ticks and five PPO epochs.
+
+| RTX 3090 deployment | Median ms per update | Policy transitions/s | Rumoca throughput relative to this row |
+| --- | ---: | ---: | ---: |
+| Rumoca | 88.888 | 24,907.67 | 1.0000× |
+| Warp deterministic ALL | 8,576.605 | 258.14 | 96.4875× |
+| Warp default NONE | 58.010 | 38,165.65 | 0.6526× |
+
+All 5,127,624 Newton values, 139,482 controller values and 2,880 learner
+words matched the deterministic control bitwise. The separate 274-pair
+and 24-pair collision probes matched 36,952 GJK, EPA and manifold words
+including 91 published contacts. The largest convex kernel frame was
+3,296 bytes per thread. The family queue used 708,500 bytes in addition
+to 6,336 worker frames of 335,704 bytes each.
+
+Nsight Systems traces of the warmed replay put the original five convex
+launches at 37.1 ms per update. Changing the Modelica support and cutoff
+paths reduced that to 25.7 ms. Grouping the candidates by geometry pair
+reduced it to 12.3 ms. Moving small arrays into private storage brought
+the convex stage to 8.6 ms. Queuing only destinations with a contribution
+reduced binned publication from 29.7 to 21.3 ms. Splitting long lists
+over four threads gave no improvement in the five-sample comparison.
+These stage times come from separate traces with CUDA graph node tracing
+enabled. The table uses unprofiled samples. The schedule calibrated on
+the same workload predicted 88.312 ms for 55 submissions, 0.65% below
+the median. Planning on the CPU took 58 microseconds.
+That prediction does not establish accuracy on an unseen graph or GPU.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

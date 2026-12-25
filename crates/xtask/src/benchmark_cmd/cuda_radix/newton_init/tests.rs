@@ -105,6 +105,51 @@ fn cooperative_rollouts_skip_the_clock_build_and_legacy_layout() -> anyhow::Resu
 }
 
 #[test]
+fn direct_scatter_requires_generated_owners_and_does_not_leak_into_replays() -> anyhow::Result<()> {
+    let target = tempfile::tempdir()?;
+    let marker = target.path().join("direct_scatter");
+    let mut command = ROLLOUT.to_vec();
+    command.push("--direct-scatter");
+    assert_eq!(
+        Cli::try_parse_from(&command).unwrap_err().kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    command.push("--warp-gradient");
+    let direct = Cli::try_parse_from(&command)?.options;
+    super::stage_scatter_flags(target.path(), &direct)?;
+    assert!(marker.is_file());
+    let baseline = Cli::try_parse_from(ROLLOUT)?.options;
+    super::stage_scatter_flags(target.path(), &baseline)?;
+    assert!(!marker.exists());
+    Ok(())
+}
+
+#[test]
+fn optimized_schedules_require_their_own_build_inputs() -> anyhow::Result<()> {
+    let mut cli = ROLLOUT.to_vec();
+    cli.extend(["--warp-contact-pack", "--packed-mass-gather"]);
+    let args = Cli::try_parse_from(&cli)?.options;
+    assert!(args.warp_contact_pack && args.packed_mass_gather);
+    cli.extend(["--replay-cubin", "original.cubin"]);
+    assert_eq!(
+        Cli::try_parse_from(cli).unwrap_err().kind(),
+        ErrorKind::ArgumentConflict
+    );
+    let mut check = ROLLOUT[..11].to_vec();
+    check.extend(["--live-convex-gjk", "--convex-local-bytes", "256"]);
+    assert_eq!(
+        Cli::try_parse_from(&check)?.options.convex_local_bytes,
+        Some(256)
+    );
+    check.extend(["--replay-cubin", "archived.cubin"]);
+    assert_eq!(
+        Cli::try_parse_from(check).unwrap_err().kind(),
+        ErrorKind::ArgumentConflict
+    );
+    Ok(())
+}
+
+#[test]
 fn warp_gradient_is_opt_in_and_allows_reuse_of_other_stages() {
     let args = Cli::try_parse_from(ROLLOUT).unwrap().options;
     assert!(!args.warp_gradient);

@@ -20,7 +20,7 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
     n := graph[1];
     index := if cache >= 0 then cache else 0;
     id := graph[3+n+index];
-    best := C.projection(direction, vertices[id+1,:]);
+    best := C.projectComponents(direction, vertices[id+1,1], vertices[id+1,2], vertices[id+1,3]);
     // A strict improvement cannot revisit a vertex. The graph bounds are
     // checked once on upload, preserving its original order for ties.
     for climb in 1:maxVertices loop
@@ -32,7 +32,7 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
           break;
         end if;
         id := graph[3+n+neighbor];
-        distance := C.projection(direction, vertices[id+1,:]);
+        distance := C.projectComponents(direction, vertices[id+1,1], vertices[id+1,2], vertices[id+1,3]);
         if distance > best then
           index := neighbor;
           best := distance;
@@ -107,7 +107,6 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
     firstId := zeros(4);
     secondId := zeros(4);
     weights := {1,0,0,0};
-    seed := zeros(55);
     earlyCutoff := false;
     for step in 0:34 loop
       if C.gjkStalled(distance, previous, startValues[6], count) <> 0 then
@@ -157,38 +156,37 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
         break;
       end if;
     end for;
+    // Build one result on each path. A cutoff needs only the sentinel and caches.
     if earlyCutoff then
-      seed[1] := 1e30;
-      seed[9] := 1;
+      seed := cat(1, {1e30}, zeros(7), {1.0, firstCache, secondCache}, zeros(44));
+    else
+      seed := zeros(55);
+      seed[2:4] := if count == 0 then zeros(3) else C.vertexSum(count, weights, left);
+      seed[5:7] := if count == 0 then offset else C.vertexSum(count, weights, right);
+      separated := false;
+      if distance > 0 then
+        direction := C.gjkWitnessDirection(closest, distance);
+        first := supportPoint(kinds[1], -direction, zeros(3), firstRotation, firstSize, margins[1],
+          firstVertices, firstGraph, firstCache, boxPair);
+        second := supportPoint(kinds[2], direction, offset, secondRotation, secondSize, margins[2],
+          secondVertices, secondGraph, secondCache, boxPair);
+        separated := C.gjkWitnessSeparation(closest, first[1:3], second[1:3]) <> 0;
+      end if;
+      seed[1] := C.gjkDistance(distance, count, separated);
+      seed[8] := count;
+      seed[9] := if separated then 1 else 0;
       seed[10] := firstCache;
       seed[11] := secondCache;
-      return;
-    end if;
-    seed[2:4] := if count == 0 then zeros(3) else C.vertexSum(count, weights, left);
-    seed[5:7] := if count == 0 then offset else C.vertexSum(count, weights, right);
-    separated := false;
-    if distance > 0 then
-      direction := C.gjkWitnessDirection(closest, distance);
-      first := supportPoint(kinds[1], -direction, zeros(3), firstRotation, firstSize, margins[1],
-        firstVertices, firstGraph, firstCache, boxPair);
-      second := supportPoint(kinds[2], direction, offset, secondRotation, secondSize, margins[2],
-        secondVertices, secondGraph, secondCache, boxPair);
-      separated := C.gjkWitnessSeparation(closest, first[1:3], second[1:3]) <> 0;
-    end if;
-    seed[1] := C.gjkDistance(distance, count, separated);
-    seed[8] := count;
-    seed[9] := if separated then 1 else 0;
-    seed[10] := firstCache;
-    seed[11] := secondCache;
-    seed[12:15] := firstId;
-    seed[16:19] := secondId;
-    for i in 1:4 loop
-      for axis in 1:3 loop
-        seed[16 + 3*i + axis] := simplex[i,axis];
-        seed[28 + 3*i + axis] := left[i,axis];
-        seed[40 + 3*i + axis] := right[i,axis];
+      seed[12:15] := firstId;
+      seed[16:19] := secondId;
+      for i in 1:4 loop
+        for axis in 1:3 loop
+          seed[16 + 3*i + axis] := simplex[i,axis];
+          seed[28 + 3*i + axis] := left[i,axis];
+          seed[40 + 3*i + axis] := right[i,axis];
+        end for;
       end for;
-    end for;
+    end if;
   end gjk;
 
   function gjkPhase
@@ -210,7 +208,7 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
     margins := {marginGap[1], marginGap[1]};
     shrunk := C.ccdShrinkGeometry(kinds, {firstSize[1], secondSize[1]}, margins);
     cutoffs := C.ccdShrinkCutoff(placement[4], shrunk[5:6]);
-    phase := zeros(65);
+    seed := zeros(55);
     cache := {-1,-1};
     cutoff := placement[4];
     action := 2;
@@ -219,28 +217,21 @@ model Agibot089ConvexGjk "Convex narrowphase through the EPA seed for SONIC 089"
         {shrunk[1],firstSize[2],firstSize[3]}, {shrunk[2],secondSize[2],secondSize[3]}, shrunk[3:4],
         firstVertices, secondVertices, firstGraph, secondGraph);
       action := C.ccdGjkDecision(seed[1], tolerance, integer(seed[8]), seed[9] <> 0, true);
-      if action <> 2 then
-        phase[2:8] := seed[1:7];
-        phase[9:10] := seed[10:11];
-        if action == 1 then
-          phase[2:8] := C.ccdInflatedContact(seed[2:4], seed[5:7], seed[1], shrunk[5:6]);
-          phase[11:65] := seed;
-        end if;
-      end if;
       cache := {integer(seed[10]),integer(seed[11])};
       cutoff := cutoffs[2];
     end if;
-    if action <> 2 then
-      return;
+    if action == 2 then
+      seed := gjk(kinds, cache, tolerance, cutoff, placement[1:3], firstRotation, secondRotation,
+        firstSize, secondSize, margins, firstVertices, secondVertices, firstGraph, secondGraph);
+      action := C.ccdGjkDecision(seed[1], tolerance, integer(seed[8]), seed[9] <> 0, false);
     end if;
-    seed := gjk(kinds, cache, tolerance, cutoff, placement[1:3], firstRotation, secondRotation,
-      firstSize, secondSize, margins, firstVertices, secondVertices, firstGraph, secondGraph);
-    action := C.ccdGjkDecision(seed[1], tolerance, integer(seed[8]), seed[9] <> 0, false);
-    phase[2:8] := seed[1:7];
-    phase[9:10] := seed[10:11];
-    if action == 3 then
-      phase[1] := 1;
-      phase[11:65] := seed;
+    if action == 1 then
+      phase := cat(1, {0.0}, C.ccdInflatedContact(seed[2:4], seed[5:7], seed[1], shrunk[5:6]),
+        seed[10:11], seed);
+    elseif action == 3 then
+      phase := cat(1, {1.0}, seed[1:7], seed[10:11], seed);
+    else
+      phase := cat(1, {0.0}, seed[1:7], seed[10:11], zeros(55));
     end if;
   end gjkPhase;
 

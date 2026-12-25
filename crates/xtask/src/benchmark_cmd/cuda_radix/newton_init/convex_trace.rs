@@ -4,8 +4,8 @@
 //! Native convex narrowphase checks using an archived Warp GJK oracle.
 
 use super::{
-    Format, NewtonInitArgs, PRECISE_CUDA, SAMPLES, ZipArchive, build_resident, checked, env, fs,
-    write_field,
+    Format, NewtonInitArgs, PRECISE_CUDA, SAMPLES, ZipArchive, build_resident, checked,
+    compile_kernel, env, fs, generate_resident, write_field,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -13,14 +13,19 @@ use std::{
     process::Command,
 };
 
+const MODEL: &str = "Agibot089ConvexManifold";
+const OWNERS: &str = "convex_gjk_owners.cuh";
+const SOURCE: &str = "convex_gjk_resident.cu";
+const ARTIFACT: &str = "convex_gjk.cubin";
+
 pub(super) fn build(root: &Path, device: &super::Args, replay: Option<&Path>) -> Result<PathBuf> {
     build_resident(
         root,
         (device, replay),
-        "Agibot089ConvexManifold",
-        "convex_gjk_owners.cuh",
-        &["convex_gjk_resident.cu"],
-        "convex_gjk.cubin",
+        MODEL,
+        OWNERS,
+        &[SOURCE],
+        ARTIFACT,
         PRECISE_CUDA,
     )
 }
@@ -35,7 +40,15 @@ pub(super) fn verify(root: &Path, args: &NewtonInitArgs) -> Result<()> {
         fs::create_dir(&device.output)?;
         path.canonicalize()?
     } else {
-        build(root, device, None)?
+        let output = generate_resident(
+            root,
+            device,
+            MODEL,
+            OWNERS,
+            &[SOURCE],
+            args.convex_local_bytes,
+        )?;
+        compile_kernel(device, &output, SOURCE, ARTIFACT, PRECISE_CUDA)?
     };
     super::machine_code::convex::check(&cubin, args.replay_cubin.is_some())?;
     let output = device.output.canonicalize()?;

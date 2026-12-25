@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Lane ownership follows MuJoCo Warp 4.1.0's sparse Newton initialization.
 // Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 #include "newton_init_owners.cuh"
 
 namespace {
@@ -36,10 +37,28 @@ extern "C" __global__ void sonic_newton_mass_acceleration(
     const size_t i = lane();
     const size_t world = i / dofs;
     if (world >= worlds || active_rows[world] == 0) return;
+#ifdef RMC_PACKED_MASS_GATHER
+    // Routing::validate checks row boundaries and both zero-based indices before upload.
+    // Traverse the same packed list as sonic_newton_mass_ray in its original order.
+    const unsigned row = i % dofs;
+    const unsigned end = offset[row + 1];
+    float sum = 0.0f;
+    for (unsigned point = offset[row]; point < end; ++point) {
+        const uint64_t entry = gather[point];
+        const float *coefficient = mass + world * mass_entries + (entry >> 32);
+        const float *axis = acceleration + world * dofs + static_cast<uint32_t>(entry);
+        const void *in[] = {coefficient, axis, &sum};
+        float next;
+        void *out[] = {&next};
+        sum = RMC_NEWTON_INIT_MASS_STEP(in, out, nullptr) ? NAN : next;
+    }
+    product[i] = sum;
+#else
     const int64_t row = static_cast<int64_t>(i % dofs) + 1;
     const void *in[] = {mass + world * mass_entries, offset, gather, acceleration + world * dofs, &row};
     void *out[] = {product + i};
     if (RMC_NEWTON_INIT_MASS(in, out, nullptr)) product[i] = NAN;
+#endif
 }
 
 extern "C" __global__ void sonic_newton_jacobian_residual(

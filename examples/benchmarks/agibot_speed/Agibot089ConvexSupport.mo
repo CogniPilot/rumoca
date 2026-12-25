@@ -8,11 +8,18 @@ model Agibot089ConvexSupport "Sphere, capsule, box, and mesh support arithmetic"
   import ccdGeometryMaterial = Rumoca.Benchmarks.MuJoCo.Warp.ContactMaterial.implicitPair;
   import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics.rotationMatrix;
 
+  function projectComponents "Keep indexed mesh coordinates scalar through the projection"
+    input Real a[3], x, y, z;
+    output Real value;
+  algorithm
+    value := fusedMultiplyAdd(a[3], z, fusedMultiplyAdd(a[1], x, a[2]*y));
+  end projectComponents;
+
   function projection
     input Real a[3], b[3];
     output Real value;
   algorithm
-    value := fusedMultiplyAdd(a[3], b[3], fusedMultiplyAdd(a[1], b[1], a[2]*b[2]));
+    value := projectComponents(a, b[1], b[2], b[3]);
   end projection;
 
   function localDirection

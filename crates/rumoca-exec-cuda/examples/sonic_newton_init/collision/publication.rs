@@ -166,36 +166,32 @@ impl Scratch {
             .collect();
         let publish = self.publish_arguments(buffers, clear, contacts);
         let has_convex = self.mask_words > pair_cells();
-        let predecessor = convex::BROADPHASE
-            + if has_convex {
-                convex::FAMILIES.len()
-            } else {
-                0
-            };
-        let plane = [
-            Kernel::bind(
-                source,
-                module,
-                "SonicEvaluatePlaneCapsule",
-                (
-                    [(contact_capacity() as u32).div_ceil(BLOCK), 1, 1],
-                    [BLOCK, 1, 1],
-                    0,
-                ),
-                evaluate,
-                &[2, 3, predecessor],
-            )?,
-            Kernel::bind(
-                source,
-                module,
-                "SonicPublishPlaneCapsule",
-                ([worlds().div_ceil(32), 1, 1], [32, 1, 1], 0),
-                publish,
-                &[1, predecessor + 1],
-            )?,
-        ];
+        let plane = |predecessor| -> Result<[Kernel; 2]> {
+            Ok([
+                Kernel::bind(
+                    source,
+                    module,
+                    "SonicEvaluatePlaneCapsule",
+                    (
+                        [(contact_capacity() as u32).div_ceil(BLOCK), 1, 1],
+                        [BLOCK, 1, 1],
+                        0,
+                    ),
+                    evaluate,
+                    &[2, 3, predecessor],
+                )?,
+                Kernel::bind(
+                    source,
+                    module,
+                    "SonicPublishPlaneCapsule",
+                    ([worlds().div_ceil(32), 1, 1], [32, 1, 1], 0),
+                    publish,
+                    &[1, predecessor + 1],
+                )?,
+            ])
+        };
         if !has_convex {
-            return Ok(plane.into());
+            return Ok(plane(convex::BROADPHASE)?.into());
         }
         let active = self.masks + (pair_cells() * 4) as CUdeviceptr;
         let output = self.material_arguments(buffers, clear, contacts);

@@ -212,12 +212,17 @@ impl<'a> Replay<'a> {
             sizing_arguments(source, frames, count, sizes, status, contacts)?,
             &[],
         )?;
+        let (entry, cells, block) = if source.root.join("warp_contact_pack").try_exists()? {
+            ("SonicPackContactRowsWarp", 32, 32)
+        } else {
+            ("SonicPackContactRows", 1, BLOCK)
+        };
         let packing = Kernel::linear(
             source,
             module,
-            "SonicPackContactRows",
-            1,
-            BLOCK,
+            entry,
+            cells,
+            block,
             packing_arguments(sparse, addresses, count, sizes, status)?,
             &[0],
         )?;

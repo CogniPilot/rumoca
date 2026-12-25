@@ -12,8 +12,48 @@
 // The launcher sizes its own frame pool from this same linked module.
 constexpr size_t frame_bytes = {{ solve_blocks.lanes.workspace.call_frame_bytes }};
 static_assert(frame_bytes > 0 && frame_bytes % alignof(int64_t) == 0);
+constexpr unsigned families = 5;
+constexpr unsigned clear_queue = 0x80000000u, pack_queue = clear_queue + 1, run_queue = clear_queue + 2;
 extern "C" {
 __device__ __constant__ unsigned long long SonicConvexFrameBytes = frame_bytes;
+__device__ __constant__ unsigned SonicConvexFamilyQueueV1 = families;
+}
+
+// The host supplies one six-bit type pair per family in the requested order.
+// Rows remain in the original broadphase arrays. Only their indices move.
+__device__ __forceinline__ void pack_family(int* queue, unsigned capacity,
+    unsigned types, unsigned first, unsigned second, unsigned row)
+{
+    if (first >= 8 || second >= 8) return;
+    const unsigned code = (first << 3) | second;
+    #pragma unroll
+    for (unsigned family = 0; family < families; ++family) {
+        if (code != ((types >> (6 * family)) & 63u)) continue;
+        const unsigned offset = atomicAdd(queue + family, 1);
+        if (offset >= capacity) __trap();
+        queue[families + capacity * family + offset] = row;
+        return;
+    }
+}
+
+// A warp never spans two geometry families. The last lanes in a short run
+// return the capacity sentinel, so they never dereference an unused queue cell.
+__device__ __forceinline__ unsigned family_row(const int* queue, unsigned capacity, unsigned item)
+{
+    #pragma unroll
+    for (unsigned family = 0; family < families; ++family) {
+        const unsigned length = queue[family];
+        if (length > capacity) __trap();
+        if (item < length) {
+            const unsigned row = queue[families + capacity * family + item];
+            if (row >= capacity) __trap();
+            return row;
+        }
+        const unsigned padded = (length + 31u) & ~31u;
+        if (item < padded) return capacity;
+        item -= padded;
+    }
+    return capacity;
 }
 
 template<unsigned N, auto owner>
@@ -45,20 +85,50 @@ void SonicConvexPairContactsFramed(const int* count, const int2* pairs, const in
     constexpr unsigned vertex_words = 143 * 3;
     const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned stride = gridDim.x * blockDim.x;
+    // In the two setup launches the status argument addresses queue storage.
+    // The dependent evaluation launch reads that storage via the count argument.
+    if (first_type == clear_queue) {
+        if (worker < families) status[worker] = 0;
+        return;
+    }
+    if (first_type == pack_queue) {
+        const unsigned rows = *count;
+        if (rows > capacity) __trap();
+        for (unsigned row = worker; row < rows; row += stride) {
+            const int2 pair = pairs[row];
+            if (unsigned(pair.x) >= geometries || unsigned(pair.y) >= geometries) __trap();
+            pack_family(status, capacity, second_type, geometry_type[pair.x], geometry_type[pair.y], row);
+        }
+        return;
+    }
+    const bool dense = first_type == run_queue;
+    unsigned end = min(capacity, unsigned(*count));
+    if (dense) {
+        end = 0;
+        #pragma unroll
+        for (unsigned family = 0; family < families; ++family) {
+            const unsigned length = count[family];
+            if (length > capacity) __trap();
+            end += (length + 31u) & ~31u;
+        }
+    }
     unsigned char* frame = frames + worker * frame_bytes;
-    for (unsigned row = worker; row < capacity && row < *count; row += stride) {
+    for (unsigned item = worker; item < end; item += stride) {
+        const unsigned row = dense ? family_row(count, capacity, item) : item;
+        if (row == capacity) continue;
         const int2 pair = pairs[row];
-        if (geometry_type[pair.x] != first_type || geometry_type[pair.y] != second_type) continue;
+        const unsigned first_kind = geometry_type[pair.x], second_kind = geometry_type[pair.y];
+        if (!dense && (first_kind != first_type || second_kind != second_type)) continue;
         const unsigned world = world_ids[row];
         status[row] = -1;
         if (world >= worlds || pair_ids[row].x != -1 || pair_ids[row].y != -1) continue;
         const unsigned left = world * geometries + pair.x;
         const unsigned right = world * geometries + pair.y;
-        const unsigned first_mesh = first_type == 7 ? mesh_id[pair.x] : 0;
-        const unsigned second_mesh = second_type == 7 ? mesh_id[pair.y] : 0;
+        const unsigned first_mesh = first_kind == 7 ? mesh_id[pair.x] : 0;
+        const unsigned second_mesh = second_kind == 7 ? mesh_id[pair.y] : 0;
         const float left_margin_gap[2] = {margin[pair.x], gap[pair.x]};
         const float right_margin_gap[2] = {margin[pair.y], gap[pair.y]};
-        const int64_t kinds[2] = {geometry_type[pair.x], geometry_type[pair.y]};
+        const int64_t kinds[2] = {first_kind, second_kind};
         const void* inputs[] = {
             kinds, tolerance, left_margin_gap, right_margin_gap,
             position + 3 * left, position + 3 * right, orientation + 4 * left, orientation + 4 * right,

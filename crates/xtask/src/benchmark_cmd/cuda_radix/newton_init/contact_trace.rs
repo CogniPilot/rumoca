@@ -53,9 +53,14 @@ pub(super) fn build(
         .live_contact_allocation
         .then(|| {
             device.output = output.join("contact-allocation");
+            // The warp entry has a different grid contract from a replayed scalar stage.
+            let replay = args
+                .replay_stages
+                .as_deref()
+                .filter(|_| !args.warp_contact_pack);
             build_resident(
                 root,
-                (&device, args.replay_stages.as_deref()),
+                (&device, replay),
                 "Agibot089ContactLayout",
                 "contact_allocation_owners.cuh",
                 &["contact_allocation_resident.cu"],

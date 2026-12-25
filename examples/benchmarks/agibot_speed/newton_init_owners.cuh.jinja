@@ -8,6 +8,11 @@
     ("RESIDUAL", ["real", "integer", "real", "integer", "real"], [shape["coefficient"], shape["column"], shape["vector"], [], []], "real", [], false),
     ("ROW_FORCE", ["real", "real", "real", "boolean", "boolean"], [[], [], [], [], []], "real", [], false),
 ] %}
+{%- if shape["massStep"] is defined %}
+{%- set signatures = signatures + [
+    ("MASS_STEP", ["real", "real", "real"], [[], [], []], "real", [1], false),
+] %}
+{%- endif %}
 {%- if shape["sparseJacobian"] is defined %}
 {%- set signatures = signatures + [
     ("CONSTRAINT_FORCE", ["real", "real", "integer", "integer", "integer", "integer", "integer", "integer", "integer", "integer"],

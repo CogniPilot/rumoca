@@ -3467,6 +3467,54 @@ and calibration pass contribute to startup time.
 This is a short hosted-policy benchmark. It does not exercise the Sim
 GUI, run the published SONIC network or train MJLab's default RSL-RL MLP.
 
+#### Measuring the optimized deterministic deployment
+
+Build `paired` above with the current compiler and templates. Reuse its
+other stages and measure both Warp controls on the same device.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/direct" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --rollout-worlds 369 --rollout-samples 5 \
+  --training-updates 1 --scatter-capacity 4096 8192 1024 --fit-scatter \
+  --warp-gradient --direct-scatter --warp-contact-pack --packed-mass-gather \
+  --compare-warp-default --estimate-time
+```
+
+* `--direct-scatter` indexes the live prefix of each scalar scatter by
+  destination. The atomics link integer record indices. The first
+  arrival queues that destination once. Both kernels stride over the
+  live work with at most one grid of resident blocks, sized from CUDA
+  occupancy for each kernel. The second kernel clears each visited
+  head, deposits each finite value separately, combines the three
+  aligned bins and applies the rounded contribution once. The normalized
+  residues and bounded integer carries preserve the accumulated words
+  across link orders on this fixture. The existing sort remains available
+  by omitting the option. Both paths use the same checked record budgets.
+  Out-of-range destinations and nonfinite contributions set a sticky
+  device error. The host checks capacity overflow first so a failed
+  trial can retry at full capacity. Calibration rejects overflow.
+* `--warp-contact-pack` computes the row, group and packed offsets in
+  contact order with one 32-thread block per world. It rebuilds contact
+  allocation even when the remaining stages come from an archive.
+* `--packed-mass-gather` passes each validated mass entry and acceleration
+  to the Modelica product accumulator in the original row order. It
+  requires a fresh initial kernel. Omit `--replay-cubin` for this run.
+
+New convex cubins advertise a family queue. A clear launch and an index
+launch precede evaluation. Warps process compact groups of like pairs and
+write results back to the original broadphase rows. Replaying an earlier
+cubin without the marker keeps its five family launches. To measure a
+different convex cubin, replace `--live-convex-contacts` in `paired_args`
+with `--convex-cubin PATH`. Keep the PPO gradient block width fixed
+between runs. Check the reported width before comparing throughputs.
+
+For the RTX 3090 result, build the convex stage separately with
+`--convex-local-bytes 256` as shown under
+[directed checks](#directed-convex-collision-checks). Supply that build
+with `--convex-cubin "$BUILD/boxes/convex_gjk.cubin"` in place of
+`--live-convex-contacts`.
+
 #### Checking the deployment
 
 Live paired captures record `force_transpose_threads` from Warp's
@@ -3525,8 +3573,8 @@ worker. `--cuda-frame-mib` sets the pool budget in MiB.
 The default is 2,048 MiB.
 The grid uses the smaller of the queue's block count and the number of
 complete 64-thread blocks that fit. A smaller grid strides over the full
-queue. A budget below one block fails before launch. Dependent geometry
-families reuse the allocation. Independent graphs own separate allocations.
+queue. A budget below one block fails before launch. A worker reuses
+its frame across pairs. Independent graphs own separate allocations.
 
 xtask checks the convex parameter layout. Only explicit replay of the
 historical single-entry `SonicConvexPairContacts` cubin can exceed the
@@ -3547,6 +3595,14 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
   --check --live-convex-gjk --compare-convex-boxes "$WARP_PYTHON" "$MJCF" \
   --replay-cubin "$BUILD/paired/convex-narrowphase/convex_gjk.cubin"
 ```
+
+To generate a new cubin instead, replace `--replay-cubin` and its path
+with `--convex-local-bytes 256` and use a fresh output directory. This
+sets `cuda_local_arrays = true` in the generated CUDA Solve target
+and `local_budget_bytes = 256` in its `[specialization]` table. Admission
+and code generation use that same budget for typed C call owners.
+Omitting the option preserves existing array placement. Always check
+the linked stack separately, since the compiler can also spill registers.
 
 The comparison process exercises all six box faces at two orientations
 and includes a separated box–mesh control. The verifier compares GJK

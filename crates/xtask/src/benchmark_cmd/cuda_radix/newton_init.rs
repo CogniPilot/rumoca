@@ -134,6 +134,15 @@ pub(crate) struct NewtonInitArgs {
     /// Compile a per-world binned warp reduction for the gradient norm, even during stage replay.
     #[arg(long, requires = "standalone_rollout")]
     warp_gradient: bool,
+    /// Group finite scalar records by destination and reduce with the generated binned owners.
+    #[arg(long, requires = "warp_gradient")]
+    direct_scatter: bool,
+    /// Use one CUDA warp per world for ordered contact row allocation.
+    #[arg(long, requires = "standalone_rollout")]
+    warp_contact_pack: bool,
+    /// Gather validated packed mass rows directly for the Modelica product step.
+    #[arg(long, requires = "standalone_rollout", conflicts_with = "replay_cubin")]
+    packed_mass_gather: bool,
     /// Initial per-world record budgets. Retry at full capacity if any producer overflows.
     #[arg(long, requires = "standalone_rollout", num_args = 3,
         value_names = ["HESSIAN", "DELTA", "TRANSPOSE"],
@@ -169,6 +178,9 @@ pub(crate) struct NewtonInitArgs {
     /// Check native GJK, EPA and convex contact manifolds against Warp.
     #[arg(long, requires = "check")]
     live_convex_gjk: bool,
+    /// Set the Solve target's per-body local array budget when generating a convex cubin.
+    #[arg(long, requires = "live_convex_gjk", conflicts_with = "replay_cubin", value_parser = clap::value_parser!(u32).range(1..))]
+    convex_local_bytes: Option<u32>,
     /// Also probe box pairs absent from ordinary SONIC rollouts using stock Warp.
     #[arg(long, num_args = 2, value_names = ["PYTHON", "XML"], requires = "live_convex_gjk")]
     compare_convex_boxes: Vec<PathBuf>,
@@ -298,6 +310,10 @@ fn build_initial(root: &Path, args: &NewtonInitArgs) -> Result<PathBuf> {
         fs::create_dir(&args.device.output)?;
         return Ok(cubin.canonicalize()?);
     }
+    let mut flags = PRECISE_CUDA.to_vec();
+    if args.packed_mass_gather {
+        flags.push("-DRMC_PACKED_MASS_GATHER=1");
+    }
     build_resident(
         root,
         (&args.device, None),
@@ -310,7 +326,7 @@ fn build_initial(root: &Path, args: &NewtonInitArgs) -> Result<PathBuf> {
         "newton_init_owners.cuh",
         &["newton_init_resident.cu"],
         "newton_init.cubin",
-        PRECISE_CUDA,
+        &flags,
     )
 }
 
@@ -373,7 +389,7 @@ fn build_resident(
         ensure!(path.is_file(), "missing generated stage {}", path.display());
         return Ok(path.canonicalize()?);
     }
-    let output = generate_resident(root, device, model, bindings, sources)?;
+    let output = generate_resident(root, device, model, bindings, sources, None)?;
     compile_kernel(device, &output, sources[0], artifact, floating_point)
 }
 
@@ -403,6 +419,7 @@ fn generate_resident(
     model: &str,
     bindings: &str,
     sources: &[&str],
+    local_bytes: Option<u32>,
 ) -> Result<PathBuf> {
     let fixture = root.join("examples/benchmarks/agibot_speed");
     let output = create_build(device)?;
@@ -419,6 +436,10 @@ fn generate_resident(
     // ODE event loop is outside the resident deployment.
     let manifest_path = target.join("target.toml");
     let mut manifest: toml::Table = fs::read_to_string(&manifest_path)?.parse()?;
+    if let Some(bytes) = local_bytes {
+        manifest.insert("cuda_local_arrays".into(), toml::Value::Boolean(true));
+        manifest["specialization"]["local_budget_bytes"] = toml::Value::Integer(bytes.into());
+    }
     manifest["files"]
         .as_array_mut()
         .context("resident CUDA target files")?
@@ -566,6 +587,8 @@ impl solver::Kernels<'_> {
 fn stage_scatter_flags(target: &Path, args: &NewtonInitArgs) -> Result<()> {
     for (name, enabled) in [
         ("warp_gradient", args.warp_gradient),
+        ("direct_scatter", args.direct_scatter),
+        ("warp_contact_pack", args.warp_contact_pack),
         ("fit_scatter", args.fit_scatter),
     ] {
         let marker = target.join(name);

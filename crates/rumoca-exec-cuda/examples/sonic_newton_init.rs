@@ -94,9 +94,40 @@ struct Source<'a> {
     standalone: bool,
     capacities: scatter_capacity::Capacities,
     peaks: Option<CUdeviceptr>,
+    direct_scatter: Option<CUmodule>,
 }
 
-impl Source<'_> {
+impl<'a> Source<'a> {
+    fn new(
+        root: &'a Path,
+        device: &'a CudaDriver,
+        capacities: scatter_capacity::Capacities,
+        calibrate: bool,
+    ) -> Result<Self> {
+        let standalone = root.join("standalone_rollout").try_exists()?;
+        let direct_scatter = if root.join("direct_scatter").try_exists()? {
+            if !standalone || !root.join("warp_gradient").try_exists()? {
+                return Err("direct scatter requires a standalone warp gradient deployment".into());
+            }
+            println!("Using direct binned scatter for scalar contributions");
+            Some(device.load_cubin(&root.join("gradient_scatter.cubin"))?)
+        } else {
+            None
+        };
+        let mut source = Self {
+            root,
+            device,
+            standalone,
+            capacities,
+            peaks: None,
+            direct_scatter,
+        };
+        if calibrate {
+            source.peaks = Some(source.upload(&[[0; 4]; 3], 0)?);
+        }
+        Ok(source)
+    }
+
     fn reference<T>(&self, prepare: impl FnOnce() -> Result<T>) -> Result<Option<T>> {
         (!self.standalone).then(prepare).transpose()
     }
@@ -1100,16 +1131,7 @@ fn replay(capacities: scatter_capacity::Capacities, calibrate: bool) -> Result<(
     let cubin = args.next().ok_or("missing Newton initialization cubin")?;
     let trace = args.next().ok_or("missing Newton initialization trace")?;
     let device = resident_limits::driver()?;
-    let mut source = Source {
-        root: Path::new(&trace),
-        device: &device,
-        standalone: Path::new(&trace).join("standalone_rollout").is_file(),
-        capacities,
-        peaks: None,
-    };
-    if calibrate {
-        source.peaks = Some(source.upload(&[[0; 4]; 3], 0)?);
-    }
+    let source = Source::new(Path::new(&trace), &device, capacities, calibrate)?;
     let module = device.load_cubin(Path::new(&cubin))?;
     let routing = Routing::read(&source)?;
     let contacts = contact_rows::Layout::read(&source, &routing)?;

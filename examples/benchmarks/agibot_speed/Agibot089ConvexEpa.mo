@@ -100,34 +100,31 @@ model Agibot089ConvexEpa "Recover the contact witnesses and feature triangle fro
     values[10:33] := feature(face[selected,:],vertices);
   end witness;
 
-  function epaPhase
+  function expandSeed
     input Integer kinds[2];
-    input Real tolerance, firstMarginGap[2], secondMarginGap[2], firstPosition[3], secondPosition[3];
+    input Real tolerance, marginGap[2], firstPosition[3], secondPosition[3];
     input Real firstOrientation[4], secondOrientation[4], firstSize[3], secondSize[3];
     input Real firstVertices[maxVertices,3], secondVertices[maxVertices,3];
     input Integer firstGraph[graphWidth], secondGraph[graphWidth];
     input Real phase[65];
+    input Integer initialCount;
     output Real values[33];
   protected
     Integer count, nvert, nface, nvalid, selected, prior, nearestFace, cache[2], triangle[3], source;
     Integer faces[maxFaces,3], state[maxFaces] "1 valid, 0 outside bounds, -1 deleted";
     Integer edges[maxEdges,2], next[maxEdges+1,2], nedge;
     Real vertices[supportCount,8], point[supportCount,3], geometry[maxFaces,4];
-    Real marginGap[2], placement[4], firstRotation[3,3], secondRotation[3,3];
+    Real placement[4], firstRotation[3,3], secondRotation[3,3];
     Real seedFaces[6,3], center[3], direction[3,3], normal[4], left[5], right[5];
     Real first[4,3], second[4,3], replacement[3,8], choice[2], status, nearest, face[5];
-    Real search[4], upper, upperSquared, lowerSquared, update[6], direct[5], separation[2];
+    Real search[4], upper, upperSquared, lowerSquared, update[6], direct[5];
     Boolean isDiscrete, duplicate, removeFace;
   algorithm
-    values := zeros(33);
-    values[1:7] := phase[2:8];
-    values[8] := -1;
-    values[9] := 1;
-    marginGap := C.ccdPairMarginGap(firstMarginGap, secondMarginGap);
+    values := cat(1, phase[2:8], {-1.0,1.0}, zeros(24));
     placement := C.ccdPairOrigin(firstPosition, secondPosition, marginGap[2], -1);
     firstRotation := C.ccdGeometryRotation(firstOrientation, false);
     secondRotation := C.ccdGeometryRotation(secondOrientation, true);
-    count := integer(phase[18]);
+    count := initialCount;
     vertices := zeros(supportCount,8);
     point := zeros(supportCount,3);
     for i in 1:4 loop
@@ -142,13 +139,9 @@ model Agibot089ConvexEpa "Recover the contact witnesses and feature triangle fro
       end for;
     end for;
     if phase[1] == 0 then
-      separation := C.ccdPairDistance(phase[2],marginGap[1],marginGap[2],-1);
-      if separation[2] <> 0 and C.ccdMultipleContacts(kinds) and
-          C.ccdDirectManifold(separation[1],marginGap[1],count,false) <> 0 then
-        direct := C.epaSimplexFace(count);
-        values[8] := direct[5];
-        values[10:33] := feature({1,integer(direct[2])+1,integer(direct[3])+1},vertices);
-      end if;
+      direct := C.epaSimplexFace(count);
+      values[8] := direct[5];
+      values[10:33] := feature({1,integer(direct[2])+1,integer(direct[3])+1},vertices);
       return;
     end if;
     isDiscrete := C.ccdDiscretePair(kinds,{marginGap[1],marginGap[1]}) <> 0;
@@ -351,6 +344,37 @@ model Agibot089ConvexEpa "Recover the contact witnesses and feature triangle fro
       values := zeros(33);
       values[1] := 1e30;
       values[8] := -1;
+    end if;
+  end expandSeed;
+
+  function epaPhase
+    input Integer kinds[2];
+    input Real tolerance, firstMarginGap[2], secondMarginGap[2], firstPosition[3], secondPosition[3];
+    input Real firstOrientation[4], secondOrientation[4], firstSize[3], secondSize[3];
+    input Real firstVertices[maxVertices,3], secondVertices[maxVertices,3];
+    input Integer firstGraph[graphWidth], secondGraph[graphWidth];
+    input Real phase[65];
+    output Real values[33];
+  protected
+    Real marginGap[2], separation[2];
+    Integer count;
+    Boolean needsSeed;
+  algorithm
+    // Only materialize the EPA vertex and face tables for pairs that need them.
+    marginGap := C.ccdPairMarginGap(firstMarginGap, secondMarginGap);
+    count := integer(phase[18]);
+    needsSeed := phase[1] <> 0;
+    if not needsSeed then
+      separation := C.ccdPairDistance(phase[2],marginGap[1],marginGap[2],-1);
+      needsSeed := separation[2] <> 0 and C.ccdMultipleContacts(kinds) and
+        C.ccdDirectManifold(separation[1],marginGap[1],count,false) <> 0;
+    end if;
+    if needsSeed then
+      values := expandSeed(kinds, tolerance, marginGap, firstPosition, secondPosition,
+        firstOrientation, secondOrientation, firstSize, secondSize,
+        firstVertices, secondVertices, firstGraph, secondGraph, phase, count);
+    else
+      values := cat(1, phase[2:8], {-1.0,1.0}, zeros(24));
     end if;
   end epaPhase;
 
