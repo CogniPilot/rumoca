@@ -180,10 +180,11 @@ fn render_and_run(source: &str, dir: &Path) -> (String, String) {
     assert!(run.status.success(), "the unit failed: {:?}", run.status);
     let functions =
         std::fs::read_to_string(sources.join("rmc_functions.c")).expect("the pure functions");
-    (
-        functions,
-        String::from_utf8(run.stdout).expect("hexadecimal bits"),
-    )
+    // Windows writes stdout in text mode, so a line ends in CRLF there.
+    let bits = String::from_utf8(run.stdout)
+        .expect("hexadecimal bits")
+        .replace("\r\n", "\n");
+    (functions, bits)
 }
 
 /// The `memcpy` calls of a whole carry, `next` (72 values) or `strength`
