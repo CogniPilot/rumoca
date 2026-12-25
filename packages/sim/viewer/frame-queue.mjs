@@ -60,3 +60,9 @@ export function gpuFrameQueue(queue, options = {}) {
     clear: frames.clear,
   };
 }
+
+/** The unfinished frames of a renderer that numbers them, and says which it finished last. */
+export function numberedFrameQueue(finished, options = {}) {
+  const frames = counted(options, {unfinished: frame => frame > finished()});
+  return {ready: frames.ready, submitted: frames.add, clear: frames.clear};
+}

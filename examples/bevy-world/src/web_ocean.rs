@@ -7,14 +7,17 @@ use bevy::{
     gltf::Gltf,
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster},
     prelude::*,
-    render::{Render, RenderApp, RenderSystems, render_resource::PipelineCache},
+    render::{
+        Render, RenderApp, RenderSystems, render_resource::PipelineCache, renderer::RenderQueue,
+    },
     window::WindowResolution,
-    winit::{UpdateMode, WinitSettings},
+    winit::{EventLoopProxy, EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent},
 };
 use serde::Deserialize;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
+    time::Duration,
 };
 use wasm_bindgen::prelude::*;
 
@@ -30,6 +33,9 @@ thread_local! {
     static HUD_STATUS: RefCell<Option<String>> = const { RefCell::new(None) };
     static HUD_ACTIONS: Cell<u8> = const { Cell::new(0) };
     static RENDERED_FRAMES: Cell<u32> = const { Cell::new(0) };
+    static EVENT_LOOP: RefCell<Option<EventLoopProxy<WinitUserEvent>>> = const { RefCell::new(None) };
+    static REQUESTED_FRAME: Cell<u32> = const { Cell::new(0) };
+    static FINISHED_FRAME: Cell<u32> = const { Cell::new(0) };
 }
 
 #[derive(Component)]
@@ -94,9 +100,18 @@ pub fn start_ocean(
     app.insert_resource(DirectionalLightShadowMap {
         size: if quality > 1 { 2048 } else { 1024 },
     });
+    // The page asks for each frame (`ocean_draw`), because only it knows when the
+    // GPU has room for one. The wait is finite because an endless one makes
+    // Bevy's runner update without a pause.
+    let on_request = UpdateMode::Reactive {
+        wait: Duration::from_secs(3600),
+        react_to_device_events: false,
+        react_to_user_events: true,
+        react_to_window_events: false,
+    };
     app.insert_resource(WinitSettings {
-        focused_mode: UpdateMode::Continuous,
-        unfocused_mode: UpdateMode::Continuous,
+        focused_mode: on_request,
+        unfocused_mode: on_request,
     });
     app.add_plugins(
         DefaultPlugins
@@ -115,6 +130,8 @@ pub fn start_ocean(
                 ..default()
             }),
     );
+    let event_loop = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
+    EVENT_LOOP.with(|proxy| *proxy.borrow_mut() = Some(event_loop));
     register_water(&mut app);
     app.add_plugins(ViewerHudPlugin)
         .insert_resource(ViewerHud::new(
@@ -144,8 +161,10 @@ pub fn start_ocean(
             Update,
             (mount_harbor, update_view, update_entities, attach_models).chain(),
         );
-    app.sub_app_mut(RenderApp)
-        .add_systems(Render, acknowledge.after(RenderSystems::Render));
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        (acknowledge, report_finished).after(RenderSystems::Render),
+    );
     app.run();
     Ok(())
 }
@@ -468,6 +487,12 @@ fn acknowledge(cache: Res<PipelineCache>) {
     }
 }
 
+/// Records when the GPU has finished the frame just submitted.
+fn report_finished(queue: Res<RenderQueue>) {
+    let frame = REQUESTED_FRAME.with(Cell::get);
+    queue.on_submitted_work_done(move || FINISHED_FRAME.with(|finished| finished.set(frame)));
+}
+
 fn update_hud(
     mut hud: ResMut<ViewerHud>,
     mut panel: Single<&mut Visibility, With<HudPanel>>,
@@ -503,6 +528,26 @@ pub fn ocean_hud(visible: bool, text: Option<String>) {
 #[wasm_bindgen]
 pub fn ocean_hud_actions() -> u8 {
     HUD_ACTIONS.with(Cell::take)
+}
+
+/// Draws one frame and returns its number.
+#[wasm_bindgen]
+pub fn ocean_draw() -> Result<u32, JsError> {
+    let frame = REQUESTED_FRAME.with(|requested| {
+        requested.set(requested.get() + 1);
+        requested.get()
+    });
+    EVENT_LOOP.with(|proxy| match &*proxy.borrow() {
+        Some(event_loop) => Ok(event_loop.send_event(WinitUserEvent::WakeUp)?),
+        None => Err(JsError::new("The Bevy Ocean app is not running.")),
+    })?;
+    Ok(frame)
+}
+
+/// The number of the last frame the GPU has finished.
+#[wasm_bindgen]
+pub fn ocean_finished_frame() -> u32 {
+    FINISHED_FRAME.with(Cell::get)
 }
 
 #[wasm_bindgen]

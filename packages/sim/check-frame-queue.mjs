@@ -13,9 +13,11 @@ const [trial, chosen] = process.argv.slice(2);
 if (!trial) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-frame-queue.mjs SIM_URL [PAGE,...]');
 const pages = {
   sailing: {path: './ocean.html?mode=sailing', started: () => document.getElementById('startupScreen').hidden},
+  // Only a server given the Bevy module offers this page: ask for it by name.
+  'bevy-ocean': {path: './bevy-ocean.html?control=whaler', started: () => document.body.dataset.ready === 'true', optional: true},
   onrt: {path: './onrt.html', started: () => window.frameCheck.drawn > 0},
 };
-const names = chosen?.split(',') ?? Object.keys(pages);
+const names = chosen?.split(',') ?? Object.keys(pages).filter(name => !pages[name].optional);
 for (const name of names) assert.ok(pages[name], 'unknown page ' + name);
 
 // Runs before the page's own scripts.
@@ -44,6 +46,16 @@ function observe() {
   }
   const wait = gl.clientWaitSync;
   gl.clientWaitSync = function(...args) { return check.stalled ? this.TIMEOUT_EXPIRED : wait.apply(this, args); };
+
+  if (!window.GPUQueue) return;
+  const {submit, onSubmittedWorkDone} = GPUQueue.prototype;
+  GPUQueue.prototype.submit = function(...args) { draws(); return submit.apply(this, args); };
+  const held = [];
+  GPUQueue.prototype.onSubmittedWorkDone = function() {
+    const done = onSubmittedWorkDone.call(this);
+    return check.stalled ? new Promise(resolve => held.push(resolve)).then(() => done) : done;
+  };
+  check.resume = () => { for (const resolve of held.splice(0)) resolve(); };
 }
 
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
@@ -71,7 +83,7 @@ try {
       const allowed = 2 * (1 + Math.floor(seconds / 10));
       console.log(name + ': ' + drawn + ' frames drawn in 20 callbacks (' + seconds.toFixed(1) + ' s) with none finished; ' + allowed + ' allowed');
       assert.ok(drawn <= allowed, name + ' queued ' + drawn + ' frames the GPU had not drawn; ' + allowed + ' allowed');
-      await page.evaluate(() => { window.frameCheck.stalled = false; });
+      await page.evaluate(() => { window.frameCheck.stalled = false; window.frameCheck.resume?.(); });
       await page.waitForFunction(from => window.frameCheck.drawn >= from + 3, after.drawn, {timeout: 60000, polling: 50});
       assert.deepEqual(errors, []);
     } catch (error) {

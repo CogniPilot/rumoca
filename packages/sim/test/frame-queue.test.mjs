@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {frameQueue} from '../viewer/frame-queue.mjs';
+import {frameQueue, numberedFrameQueue} from '../viewer/frame-queue.mjs';
 
 function fixture() {
   const live = new Set(), canvas = new EventTarget();
@@ -72,4 +72,21 @@ test('a lost context drops its fences, and drawing resumes when it is restored',
   assert.ok(queue.ready());
   queue.submitted();
   assert.equal(live.size, 1);
+});
+
+test('numbered frames wait for the renderer to finish them', () => {
+  let finished = 0, now = 0;
+  const queue = numberedFrameQueue(() => finished, {patience: 1000, clock: () => now});
+  queue.submitted(1); queue.submitted(2);
+  assert.ok(!queue.ready());
+  finished = 1;
+  assert.ok(queue.ready());
+  queue.submitted(3);
+  assert.ok(!queue.ready());
+  finished = 3;
+  queue.submitted(4);
+  assert.ok(queue.ready(), 'one report covers every earlier frame');
+  queue.submitted(5);
+  now += 1000;
+  assert.ok(queue.ready(), 'a frame that is never reported does not freeze the view');
 });
