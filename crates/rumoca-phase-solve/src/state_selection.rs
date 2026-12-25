@@ -2,9 +2,11 @@
 
 mod evaluation;
 mod exchange;
+mod known_errors;
 #[cfg(test)]
 mod loop_closure_tests;
 mod preferences;
+mod solved_errors;
 
 use std::collections::HashMap;
 
@@ -787,7 +789,6 @@ fn select<'formal>(
     check_forced_state_count(formal)?;
     let programs = lower_state_selection_stages(formal).map_err(failure)?;
     let mut point = TrialPoint::new(formal, overrides, input_policy)?;
-    point.seed_definitions(&programs)?;
     let mut result = Vec::new();
     // Every selected independent coordinate in `result`, named by source ordinal,
     // formal order, and scalar. An alternate chart is this list with the folding
@@ -801,14 +802,7 @@ fn select<'formal>(
     let mut exchanges = None;
     let mut deepest_stage = true;
     for stage in programs.stages().iter().filter(|s| s.stage().level() < 0) {
-        let coordinates = stage
-            .stage()
-            .coordinates()
-            .flat_map(|coordinate| {
-                let count = coordinate.value_variable().scalar_count();
-                (0..count).map(move |scalar| (coordinate, scalar))
-            })
-            .collect::<Vec<_>>();
+        let coordinates = evaluation::stage_columns(stage);
         let matrix = point.settle(&programs, stage, &coordinates)?;
         let choices = coordinates
             .iter()

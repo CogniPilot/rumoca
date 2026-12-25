@@ -148,6 +148,22 @@ fn lower_stages<'map, 'source, 'formal>(
     })
 }
 
+/// The value a declaration gives `variable`, as a program of its own.
+pub(crate) fn lower_declared_value<'dae>(
+    view: dae::DaeView<'dae>,
+    variable: dae::VariableView<'dae>,
+    value: dae::ExprId<'dae>,
+) -> Result<(solve::SolvePureCallTable, FormalExpressionProgram<'dae>), CallLoweringError> {
+    let mut registry = PureCallRegistry::new();
+    let body = FormalExpressionBody {
+        value,
+        value_type: variable.value_type_id(),
+    };
+    let at = variable.declaration().span();
+    let program = registry.formal_expressions(view, vec![body], None, HomotopyMode::Reject, at)?;
+    Ok((registry.finish(), program))
+}
+
 struct ResidualBodyDomain<'formal> {
     id: dae::DomainId<'formal>,
     domain: StructuredIndexDomain,

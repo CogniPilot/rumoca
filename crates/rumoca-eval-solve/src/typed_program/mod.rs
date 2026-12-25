@@ -3,6 +3,7 @@ mod assertions;
 mod assigned_state;
 mod elements;
 mod error;
+mod error_bound;
 mod linear_solve;
 mod native;
 pub(crate) mod number;
@@ -34,6 +35,8 @@ use elements::{
     scalar_integer, select_modelica_element, tensor_view_coordinate,
 };
 pub use error::TypedProgramEvalError;
+pub(crate) use error_bound::ROUNDING_UNIT;
+pub use error_bound::{directional_error_bounds, rounding};
 use number::{
     eval_binary_element, eval_binary_typed, eval_compare_typed, eval_convert_typed,
     eval_unary_typed,

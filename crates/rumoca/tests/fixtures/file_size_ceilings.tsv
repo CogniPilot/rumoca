@@ -5,7 +5,7 @@
 # listed, or over its ceiling, fails span_debt and code_size_budget.
 # Generated sources (under a generated/ folder) are not counted.
 # lines	path
-4244	crates/rumoca-eval-solve/src/lib.rs
+4163	crates/rumoca-eval-solve/src/lib.rs
 2126	crates/rumoca-eval-solve/src/prepared.rs
 2330	crates/rumoca-eval-solve/src/tests.rs
 9346	crates/rumoca-exec-cranelift/src/emit.rs

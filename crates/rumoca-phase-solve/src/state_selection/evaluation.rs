@@ -1,8 +1,11 @@
+use super::known_errors::KnownErrors;
 use super::*;
 use crate::{FormalDerivativePrograms, FormalResidualProgram, FormalStageProgram};
 use rumoca_eval_dae::{NumericEvaluationErrorKind, NumericEvaluator};
 use rumoca_eval_solve::dense_basis::DenseStageMatrix;
-use rumoca_eval_solve::{TypedValue, eval_pure_call, eval_pure_call_directional};
+use rumoca_eval_solve::{
+    TypedValue, directional_error_bounds, eval_pure_call, eval_pure_call_directional,
+};
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
@@ -15,11 +18,17 @@ const RESIDUAL_ROUNDING: f64 = 16.0 * f64::EPSILON;
 /// Trial values never become runtime seeds or initialization equations.
 pub(super) struct TrialPoint {
     values: Vec<Option<Vec<f64>>>,
+    /// Coordinates a causal guess leaves alone: a stated start, or a value a
+    /// settled level has solved for.
     retained_guesses: Vec<bool>,
     stated_initial_values: Vec<Vec<bool>>,
     /// Source value scalars whose evaluated `start` is nonzero, fixed before any
     /// trial guess or pin rewrites `values`.
     nonzero_starts: Vec<Vec<bool>>,
+    /// Built when a level first asks what its values are known to.
+    known: Option<KnownErrors>,
+    overrides: HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
 }
 
 impl TrialPoint {
@@ -37,12 +46,30 @@ impl TrialPoint {
     ) -> bool {
         self.nonzero_starts[coordinate.value().index() as usize][scalar]
     }
-    pub(super) fn seed_definitions(
+    /// Guess the coordinates `stage` reads from their causal definitions, and
+    /// the ones those definitions read. Each level guesses for itself: the
+    /// levels before it have settled part of what its definitions read, and a
+    /// definition that no level reads yet may have no value there.
+    fn guess_definitions(
         &mut self,
         programs: &FormalDerivativePrograms<'_, '_, '_>,
+        stage: &FormalStageProgram<'_, '_, '_>,
     ) -> Result<(), StructuralError> {
+        let mut needed = stage
+            .equations()
+            .iter()
+            .flat_map(|equation| equation_variables(equation.inputs()))
+            .collect::<std::collections::BTreeSet<_>>();
+        // A definition reads only coordinates guessed before it.
+        for guess in programs.guesses().iter().rev() {
+            let target = guess.target.index();
+            if needed.contains(&target) && !self.retained_guesses[target as usize] {
+                needed.extend(equation_variables(&guess.program.inputs));
+            }
+        }
         for guess in programs.guesses() {
-            if self.retained_guesses[guess.target.index() as usize] {
+            let target = guess.target.index();
+            if !needed.contains(&target) || self.retained_guesses[target as usize] {
                 continue;
             }
             let program = &guess.program;
@@ -140,6 +167,9 @@ impl TrialPoint {
             retained_guesses,
             stated_initial_values,
             nonzero_starts,
+            known: None,
+            overrides: overrides.clone(),
+            input_policy,
         };
         seed_initial_pins(&mut point, formal, |expression| {
             evaluator.expression(expression).map_err(failure)
@@ -153,6 +183,7 @@ impl TrialPoint {
         stage: &FormalStageProgram<'_, '_, '_>,
         columns: &[(FormalStageCoordinate<'_, '_>, usize)],
     ) -> Result<DenseStageMatrix, StructuralError> {
+        self.guess_definitions(programs, stage)?;
         for _ in 0..12 {
             let (residual, matrix, scales) = self.evaluate(programs, stage, columns)?;
             // A constraint balancing large terms cannot reach an absolute bound
@@ -163,6 +194,7 @@ impl TrialPoint {
                 .zip(&scales)
                 .all(|(r, scale)| r.abs() <= 1e-10 || r.abs() <= RESIDUAL_ROUNDING * scale)
             {
+                self.retain(columns);
                 return Ok(matrix);
             }
             let step = matrix
@@ -180,8 +212,34 @@ impl TrialPoint {
         )))
     }
 
+    /// The value held for a formal variable, or for the trial time.
+    pub(super) fn held(&self, id: Option<u32>, kind: &solve::SolveValueType) -> Option<TypedValue> {
+        match id {
+            None => typed(kind, &[0.]).ok(),
+            Some(id) => typed(kind, self.values[id as usize].as_ref()?).ok(),
+        }
+    }
+
+    pub(super) fn input_policy(&self) -> dae::InputInitializationPolicy {
+        self.input_policy
+    }
+
+    /// Whether a host states the value of this scalar.
+    pub(super) fn overrides(&self, variable: dae::VariableView<'_>, scalar: usize) -> bool {
+        variable
+            .scalar_name(scalar)
+            .is_some_and(|name| self.overrides.contains_key(&name))
+    }
+
+    /// Keep the values a settled level solved for from later guesses.
+    fn retain(&mut self, columns: &[(FormalStageCoordinate<'_, '_>, usize)]) {
+        for (coordinate, _) in columns {
+            self.retained_guesses[coordinate.value().index() as usize] = true;
+        }
+    }
+
     fn evaluate(
-        &self,
+        &mut self,
         programs: &FormalDerivativePrograms<'_, '_, '_>,
         stage: &FormalStageProgram<'_, '_, '_>,
         columns: &[(FormalStageCoordinate<'_, '_>, usize)],
@@ -198,12 +256,7 @@ impl TrialPoint {
             })
             .collect::<Result<Vec<_>, _>>()?;
         for equation in stage.equations() {
-            let arguments = equation
-                .inputs()
-                .iter()
-                .zip(equation.site().inputs())
-                .map(|(&coordinate, kind)| self.argument(coordinate, kind))
-                .collect::<Result<Vec<_>, _>>()?;
+            let arguments = self.arguments(equation)?;
             let outputs = eval_pure_call(programs.table(), equation.site().owner(), &arguments)
                 .map_err(failure)?;
             check_assertions(equation.site().outputs(), &outputs)?;
@@ -223,9 +276,68 @@ impl TrialPoint {
                     .sum()
             })
             .collect();
-        let matrix = DenseStageMatrix::new(residual.len(), columns.len(), &matrix)
+        let mut matrix = DenseStageMatrix::new(residual.len(), columns.len(), &matrix)
             .map_err(|e| failure(format!("stage Jacobian: {e:?}")))?;
+        if matrix.has_low_lines() {
+            let errors = self.rounding_errors(programs, stage, columns)?;
+            matrix
+                .weigh(&errors)
+                .map_err(|e| failure(format!("stage Jacobian errors: {e:?}")))?;
+        }
         Ok((residual, matrix, scales))
+    }
+
+    /// A bound on the error of each entry of the stage Jacobian, row by row,
+    /// infinite where none is proven: how far it is from the entry at an exact
+    /// solution of this level and of the levels before it.
+    fn rounding_errors(
+        &mut self,
+        programs: &FormalDerivativePrograms<'_, '_, '_>,
+        stage: &FormalStageProgram<'_, '_, '_>,
+        columns: &[(FormalStageCoordinate<'_, '_>, usize)],
+    ) -> Result<Vec<f64>, StructuralError> {
+        let mut known = self.known.take().unwrap_or_default();
+        known.solve_through(self, programs, stage)?;
+        let errors = self.entry_errors(&mut known, programs, stage, columns)?;
+        self.known = Some(known);
+        Ok(errors)
+    }
+
+    pub(super) fn entry_errors(
+        &self,
+        known: &mut KnownErrors,
+        programs: &FormalDerivativePrograms<'_, '_, '_>,
+        stage: &FormalStageProgram<'_, '_, '_>,
+        columns: &[(FormalStageCoordinate<'_, '_>, usize)],
+    ) -> Result<Vec<f64>, StructuralError> {
+        let mut errors = Vec::new();
+        for equation in stage.equations() {
+            let arguments = self.arguments(equation)?;
+            let given = known.of_equation(self, programs.formal(), equation, &arguments);
+            errors.extend(equation_block(
+                equation,
+                &arguments,
+                columns,
+                residual_rows(equation),
+                |directions| {
+                    let bounds = directional_errors(programs, equation, directions, &given)?;
+                    Ok(residual_tangents(equation, bounds).concat())
+                },
+            )?);
+        }
+        Ok(errors)
+    }
+
+    pub(super) fn arguments(
+        &self,
+        equation: &FormalResidualProgram<'_, '_>,
+    ) -> Result<Vec<TypedValue>, StructuralError> {
+        equation
+            .inputs()
+            .iter()
+            .zip(equation.site().inputs())
+            .map(|(&coordinate, kind)| self.argument(coordinate, kind))
+            .collect()
     }
 
     fn argument(
@@ -285,40 +397,98 @@ fn seed_initial_pins<'source>(
     Ok(())
 }
 
-fn equation_jacobian(
+pub(super) fn equation_jacobian(
     programs: &FormalDerivativePrograms<'_, '_, '_>,
     equation: &FormalResidualProgram<'_, '_>,
     arguments: &[TypedValue],
     columns: &[(FormalStageCoordinate<'_, '_>, usize)],
     rows: usize,
 ) -> Result<Vec<f64>, StructuralError> {
+    let owner = equation.site().owner();
+    equation_block(equation, arguments, columns, rows, |directions| {
+        let outputs =
+            eval_pure_call_directional(programs.table(), owner, directions).map_err(failure)?;
+        real_outputs(&residual_tangents(equation, outputs))
+    })
+}
+
+/// The scalar columns of a stage matrix.
+pub(super) fn stage_columns<'source, 'formal>(
+    stage: &FormalStageProgram<'_, 'source, 'formal>,
+) -> Vec<(FormalStageCoordinate<'source, 'formal>, usize)> {
+    stage
+        .stage()
+        .coordinates()
+        .flat_map(|coordinate| {
+            let count = coordinate.value_variable().scalar_count();
+            (0..count).map(move |scalar| (coordinate, scalar))
+        })
+        .collect()
+}
+
+/// The bounds of a directional evaluation of `equation`, whose inputs are off
+/// by up to `given` and whose direction is exact.
+pub(super) fn directional_errors(
+    programs: &FormalDerivativePrograms<'_, '_, '_>,
+    equation: &FormalResidualProgram<'_, '_>,
+    directions: &[TypedValue],
+    given: &[Vec<f64>],
+) -> Result<Vec<Vec<f64>>, StructuralError> {
+    let owner = equation.site().owner();
+    directional_error_bounds(programs.table(), owner, directions, given)
+        .ok_or_else(|| failure("stage equation has no directional form"))
+}
+
+/// The rows of a stage matrix that belong to `equation`: for each column it
+/// reads, what `entries` makes of the directional arguments of that column.
+fn equation_block(
+    equation: &FormalResidualProgram<'_, '_>,
+    arguments: &[TypedValue],
+    columns: &[(FormalStageCoordinate<'_, '_>, usize)],
+    rows: usize,
+    entries: impl Fn(&[TypedValue]) -> Result<Vec<f64>, StructuralError>,
+) -> Result<Vec<f64>, StructuralError> {
     let mut block = vec![0.; rows * columns.len()];
     for (column, &(coordinate, scalar)) in columns.iter().enumerate() {
+        let read = Some(coordinate.value().index());
         if !equation
             .inputs()
             .iter()
-            .any(|&input| variable(input) == Some(coordinate.value().index()))
+            .any(|&input| variable(input) == read)
         {
             continue;
         }
         let directions = direction_arguments(equation, arguments, coordinate, scalar)?;
-        let outputs =
-            eval_pure_call_directional(programs.table(), equation.site().owner(), &directions)
-                .map_err(failure)?;
-        let tangents = outputs
-            .into_iter()
-            .take(2 * equation.residual_outputs())
-            .skip(1)
-            .step_by(2)
-            .collect::<Vec<_>>();
-        for (row, value) in real_outputs(&tangents)?.into_iter().enumerate() {
+        for (row, value) in entries(&directions)?.into_iter().enumerate() {
             block[row * columns.len() + column] = value;
         }
     }
     Ok(block)
 }
 
-fn direction_arguments(
+/// How many scalar rows `equation` has.
+pub(super) fn residual_rows(equation: &FormalResidualProgram<'_, '_>) -> usize {
+    equation
+        .site()
+        .outputs()
+        .iter()
+        .take(equation.residual_outputs())
+        .map(|output| output.value_type().scalar_count() as usize)
+        .sum()
+}
+
+/// The tangents of the residual among the outputs of a directional evaluation,
+/// which pair each value with its tangent.
+fn residual_tangents<T>(equation: &FormalResidualProgram<'_, '_>, outputs: Vec<T>) -> Vec<T> {
+    outputs
+        .into_iter()
+        .take(2 * equation.residual_outputs())
+        .skip(1)
+        .step_by(2)
+        .collect()
+}
+
+pub(super) fn direction_arguments(
     equation: &FormalResidualProgram<'_, '_>,
     arguments: &[TypedValue],
     coordinate: FormalStageCoordinate<'_, '_>,
@@ -339,6 +509,11 @@ fn direction_arguments(
         }
     }
     Ok(result)
+}
+
+/// The formal variable indices a stage equation reads.
+pub(super) fn equation_variables(inputs: &[dae::CoordinateView<'_>]) -> Vec<u32> {
+    inputs.iter().filter_map(|&input| variable(input)).collect()
 }
 
 pub(super) fn variable(coordinate: dae::CoordinateView<'_>) -> Option<u32> {

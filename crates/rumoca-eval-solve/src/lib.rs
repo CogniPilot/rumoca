@@ -6,7 +6,7 @@
 //! [`RowEvalContext::external_tables`]. Impure random-generator streams are
 //! carried by [`SimulationRuntimeState`] and are never process-global.
 
-// SPEC_0021 file-size exception - split plan: extract external-table access and the impure random-stream runtime state into eval-solve/src/runtime_state.rs, leaving this file as the row-evaluation facade; tracked as RDD2/GALEC cleanup debt (SPEC_0021 follow-up).
+// SPEC_0021 file-size exception - split plan: extract external-table access into its own module, leaving this file as the row-evaluation facade; tracked as RDD2/GALEC cleanup debt (SPEC_0021 follow-up).
 
 pub mod model_jacobian;
 
@@ -14,7 +14,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     sync::{
-        Arc, Mutex, OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Instant,
@@ -71,6 +71,7 @@ mod pure_call_execution;
 mod random_runtime;
 pub mod refresh_plan;
 pub mod reverse;
+mod runtime_state;
 mod scalar_ops;
 #[cfg(test)]
 mod scalar_program_contract_tests;
@@ -109,8 +110,11 @@ pub use prepared_event_transaction::PreparedEventTransactionProgram;
 pub use prepared_guarded_assignment::PreparedGuardedAssignmentProgram;
 pub use pure_call_execution::{PureCallExecution, PureCallInvocation};
 use random_runtime::{
-    ImpureRandomState, impure_random_mutex, impure_random_sample, impure_random_stream_id,
-    initial_state_values, projected_random_value, random_result_and_state, read_reg_range,
+    impure_random_mutex, impure_random_sample, impure_random_stream_id, initial_state_values,
+    projected_random_value, random_result_and_state, read_reg_range,
+};
+pub use runtime_state::{
+    SimulationContext, SimulationRuntimeState, SimulationRuntimeStateSnapshot, clear_runtime_state,
 };
 pub use sparsity::{
     derive_column_coloring, derive_jacobian_pattern_from_jvp,
@@ -129,9 +133,10 @@ pub use tangent_lanes::{
 };
 pub use typed_program::{
     AssertionInvocationEvaluation, AssertionReport, RuntimeTensorValue, TypedAssertionFailure,
-    TypedProgramEvalError, TypedValue, TypedValueConstructionError, eval_algorithm_method,
-    eval_assertion_invocation, eval_pure_call, eval_pure_call_checked, eval_pure_call_directional,
-    eval_pure_call_directional_checked, eval_shared_entry_checked, render_retained_message,
+    TypedProgramEvalError, TypedValue, TypedValueConstructionError, directional_error_bounds,
+    eval_algorithm_method, eval_assertion_invocation, eval_pure_call, eval_pure_call_checked,
+    eval_pure_call_directional, eval_pure_call_directional_checked, eval_shared_entry_checked,
+    render_retained_message, rounding,
 };
 pub use update_rows::{
     UpdateRowApplication, apply_scalar_slot_value, apply_scalar_slot_value_exact,
@@ -263,92 +268,6 @@ fn elapsed_nanos_u64(start: Instant) -> u64 {
 
 fn nanos_to_ms(nanos: u64) -> f64 {
     nanos as f64 / 1.0e6
-}
-
-/// Reset process-global solve evaluator state before a simulation boundary.
-pub fn clear_runtime_state() {}
-
-#[derive(Clone, Default)]
-pub struct SimulationRuntimeState {
-    impure_random: Arc<Mutex<ImpureRandomState>>,
-}
-
-/// Opaque continuation state for one solve evaluator instance.
-///
-/// The contents deliberately remain evaluator-owned: callers can only apply
-/// them through [`SimulationRuntimeState::restore`].
-#[derive(Clone)]
-pub struct SimulationRuntimeStateSnapshot {
-    impure_random: ImpureRandomState,
-}
-
-impl SimulationRuntimeState {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn clear(&self) {
-        let mut state = self
-            .impure_random
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.clear();
-    }
-
-    pub fn snapshot(&self) -> SimulationRuntimeStateSnapshot {
-        let impure_random = self
-            .impure_random
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        SimulationRuntimeStateSnapshot { impure_random }
-    }
-
-    pub fn restore(&self, snapshot: &SimulationRuntimeStateSnapshot) {
-        let mut state = self
-            .impure_random
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.clone_from(&snapshot.impure_random);
-    }
-
-    pub fn matches_snapshot(&self, snapshot: &SimulationRuntimeStateSnapshot) -> bool {
-        self.impure_random
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .bit_eq(&snapshot.impure_random)
-    }
-}
-
-/// Runtime-state guard for one simulation/evaluation boundary.
-pub struct SimulationContext {
-    runtime_state: SimulationRuntimeState,
-}
-
-impl SimulationContext {
-    pub fn new() -> Self {
-        clear_runtime_state();
-        Self {
-            runtime_state: SimulationRuntimeState::new(),
-        }
-    }
-
-    pub fn runtime_state(&self) -> &SimulationRuntimeState {
-        &self.runtime_state
-    }
-}
-
-impl Default for SimulationContext {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Drop for SimulationContext {
-    fn drop(&mut self) {
-        self.runtime_state.clear();
-        clear_runtime_state();
-    }
 }
 
 #[derive(Clone, Copy, Default)]
