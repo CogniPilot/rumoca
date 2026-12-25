@@ -50,7 +50,7 @@ fn live_pure_ops(program: &[LinearOp]) -> Option<Vec<bool>> {
     let mut validation = ScalarProgramValidationCache::default();
     for (op_index, op) in program.iter().enumerate() {
         for read in op_read_register_ranges(op)? {
-            for (register, defining) in pending_reads(&pending, &initialized, read) {
+            for (register, defining) in pending_reads(&pending, read) {
                 live[defining] = true;
                 pending.remove(&register);
                 initialized.insert(register, 1);
@@ -64,6 +64,8 @@ fn live_pure_ops(program: &[LinearOp]) -> Option<Vec<bool>> {
             pending.remove(&(dst + offset as Reg));
         }
         if prunable(op) {
+            // A pure operation that redefines a register hides its earlier value.
+            initialized.remove(dst, op.dst_register_count());
             pending.insert(dst, op_index);
         } else {
             initialized.insert(dst, op.dst_register_count());
@@ -72,13 +74,11 @@ fn live_pure_ops(program: &[LinearOp]) -> Option<Vec<bool>> {
     Some(live)
 }
 
-/// The pending registers `read` covers that are not already defined, ascending,
-/// each with the op that defines it.
-fn pending_reads(
-    pending: &BTreeMap<Reg, usize>,
-    initialized: &DefinedRegisters,
-    read: RegisterReadRange,
-) -> Vec<(Reg, usize)> {
+/// The pending registers `read` covers, ascending, each with the op that
+/// defines it. A register is never both pending and defined: a pure
+/// definition clears it from the defined set, and any other clears it from
+/// the pending one.
+fn pending_reads(pending: &BTreeMap<Reg, usize>, read: RegisterReadRange) -> Vec<(Reg, usize)> {
     let Some(last_offset) = read.count.checked_sub(1) else {
         return Vec::new();
     };
@@ -88,7 +88,6 @@ fn pending_reads(
         .range(read.start..=last as Reg)
         .map(|(&register, &defining)| (register, defining))
         .filter(|&(register, _)| ((register - read.start) as usize).is_multiple_of(stride))
-        .filter(|&(register, _)| !initialized.contains(register))
         .collect()
 }
 
@@ -278,6 +277,31 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_negation_that_redefines_a_loaded_register_is_kept_when_read() {
+        let program = vec![
+            LinearOp::LoadTime { dst: 0 },
+            LinearOp::LoadTime { dst: 1 },
+            LinearOp::Unary {
+                dst: 0,
+                op: UnaryOp::Neg,
+                arg: 1,
+            },
+            LinearOp::StoreOutput { src: 0 },
+        ];
+        assert_eq!(prune_dead_constants(program.clone()), program);
+    }
+
+    #[test]
+    fn a_literal_that_redefines_a_loaded_register_is_kept_when_read() {
+        let program = vec![
+            LinearOp::LoadTime { dst: 0 },
+            LinearOp::Const { dst: 0, value: 2.0 },
+            LinearOp::StoreOutput { src: 0 },
+        ];
+        assert_eq!(prune_dead_constants(program.clone()), program);
     }
 
     #[test]
