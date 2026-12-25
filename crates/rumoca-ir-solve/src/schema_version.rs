@@ -40,4 +40,7 @@
 /// owner, so the body and every fact derived from it are shared as in
 /// construction. An owner that writes a body and names an earlier source, or
 /// does neither, is refused.
-pub const SOLVE_SCHEMA_VERSION: u16 = 105;
+/// 106 carries, on the event iteration schedule, the pass that follows an
+/// advance of `pre` (`EventIterationSchedule::advanced_event_pass`), a
+/// required field.
+pub const SOLVE_SCHEMA_VERSION: u16 = 106;
