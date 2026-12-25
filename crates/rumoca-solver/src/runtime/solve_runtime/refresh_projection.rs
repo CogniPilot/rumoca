@@ -1531,9 +1531,9 @@ impl ScalarExecutionView<'_> {
     /// constrained coordinate group; `chart_dependent_positions[j]` are the
     /// positions within `group_cols` that chart `j` reconstructs (its dependent
     /// coordinates). The returned conditioning per chart estimates `1/cond` of
-    /// that chart's `g_d` in the same relative pivot scale
-    /// [`rumoca_eval_solve::dense_basis::DenseStageMatrix::is_full_column_rank`]
-    /// applies, so a chart whose `rcond` falls to its `singular_threshold` is
+    /// that chart's `g_d` in the relative pivot scale
+    /// [`rumoca_eval_solve::dense_basis::DenseStageMatrix::dependent_conditioning`]
+    /// measures in, so a chart whose `rcond` falls to its `singular_threshold` is
     /// the one folding at this coordinate.
     pub fn reduced_chart_dependent_conditioning(
         &self,
