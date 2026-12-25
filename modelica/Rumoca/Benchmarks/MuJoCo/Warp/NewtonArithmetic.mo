@@ -490,7 +490,7 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Real massAcceleration, smoothForce, gradientValue, gradientScale;
     output Real force;
   algorithm
-    force := fusedMultiplyAdd(-gradientScale, gradientValue, massAcceleration - smoothForce);
+    force := fusedMultiplyAdd(gradientScale, -gradientValue, massAcceleration - smoothForce);
   end recoverForceElement;
 
   function recoverForce "Recover generalized constraint force from the scaled gradient"

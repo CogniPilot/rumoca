@@ -3,11 +3,13 @@
 
 //! Check the first Newton iteration boundary with the live solver state.
 
+mod recovery_probe;
+
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, DOFS, Result,
-    Routing, Source, gradient_update, line, search,
+    Routing, Source, gradient_cells, gradient_update, line, search,
     warp_abi::{contiguous, domain},
-    world_count, worlds,
+    world_count,
 };
 use std::{ffi::OsString, path::Path};
 
@@ -73,7 +75,10 @@ impl Replay {
         source: &Source<'_>,
         predecessors: &[usize],
     ) -> Result<crate::iteration::Kernel> {
-        let CudaGraphStage::Kernel(stage) = self.candidate.stop.stage(source, 1, predecessors)?
+        let CudaGraphStage::Kernel(stage) =
+            self.candidate
+                .stop
+                .stage(source, world_count(), predecessors)?
         else {
             return Err("invalid Newton convergence launch layout".into());
         };
@@ -124,7 +129,11 @@ impl Replay {
         &self,
         source: &Source<'_>,
     ) -> Result<(CudaKernelStage<'_>, CUdeviceptr)> {
-        let CudaGraphStage::Kernel(stage) = self.candidate.recover.stage(source, DOFS, &[])? else {
+        let CudaGraphStage::Kernel(stage) =
+            self.candidate
+                .recover
+                .stage(source, gradient_cells(), &[])?
+        else {
             return Err("invalid Newton force recovery launch layout".into());
         };
         Ok((stage, self.candidate.force))
@@ -251,6 +260,7 @@ impl Replay {
         println!(
             "Newton first-iteration final state: {force} force and {acceleration} acceleration values matched"
         );
+        recovery_probe::compare(source, &self.candidate.recover, &reference.recover)?;
         Ok(total
             + force
             + acceleration
@@ -428,8 +438,8 @@ impl Batch {
                 bytes: world_count() * size_of::<i32>(),
                 predecessors: &[],
             },
-            self.stop.stage(source, 1, &[0])?,
-            self.recover.stage(source, DOFS, &[1])?,
+            self.stop.stage(source, world_count(), &[0])?,
+            self.recover.stage(source, gradient_cells(), &[1])?,
         ];
         let graph = unsafe { source.device.build_graph(&stages) }?;
         unsafe { graph.enqueue(CUstream::null()) }?;
@@ -442,12 +452,12 @@ impl Entry {
     fn stage<'a>(
         &'a self,
         source: &Source<'_>,
-        width: usize,
+        threads: usize,
         predecessors: &'a [usize],
     ) -> Result<CudaGraphStage<'a>> {
         Ok(CudaGraphStage::Kernel(CudaKernelStage {
             function: source.device.get_function(self.module, &self.symbol)?,
-            grid: [(worlds() * width as u32).div_ceil(BLOCK), 1, 1],
+            grid: [u32::try_from(threads)?.div_ceil(BLOCK), 1, 1],
             block: [BLOCK, 1, 1],
             shared_bytes: 0,
             arguments: &self.args,

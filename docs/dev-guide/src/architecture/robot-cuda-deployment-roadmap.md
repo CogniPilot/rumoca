@@ -275,14 +275,23 @@ matched the retirement and overflow behavior.
 
 The convergence and force-recovery argument layouts match at 648 and 360
 bytes. Their instruction sections have the same sizes as the reference,
-8,960 and 3,712 bytes, and differ at bytes `0xa2` and `0x742`. Force
-recovery now avoids scratch reads in worlds with no active rows and
+8,960 and 3,712 bytes, and first differ at bytes `0xa2` and `0x7d2`.
+Force recovery avoids scratch reads in worlds with no active rows and
 loads scale and gradient before mass and smooth force. This reduced
 the number of differing force instruction bytes from 1,240 to 16 on
-SM 86 with CUDA 13.4.92. Register allocation and the encoding of the
-final fused operation still differ. Both branches use Modelica's
-`NewtonStages.recover`. The collision and free snapshots still matched
-11,186 and 6,768 complete-solve values bitwise.
+SM86 with CUDA 13.4.92. Applying the minus sign to the gradient inside
+Modelica's explicit fused multiply-add reduced that to six bytes in
+three instructions. The load, fused operation and store still differ
+in register assignment or sign encoding. The audit matched the CUDA
+parameter layouts for 16 Newton entries. All 16 had instruction differences.
+
+The 24-world collision and free snapshots matched 11,186 and 6,768
+complete-solve values bitwise. A separate probe of `NewtonStages.recover`
+matched 1,464 force components, including positive zeros for 12 inactive
+worlds. In the other 12 worlds the product (1 + δ)(1 − δ) rounds to one
+in binary32. The fused subtraction preserves the signed δ² residual.
+This check detects accidental splitting even when the recorded trajectory
+has no examples that distinguish the two operations.
 
 With dynamics enabled, the Rust fixture builder walks each DOF's
 ancestors to derive the packed mass rows, symmetric tile indices and
@@ -982,6 +991,7 @@ in the same invocation.
 | Archived inputs | 11 | 62.118 | 56.483 | — | — |
 | Paired | 9 | 66.548 | 50.824 | 58.727 | 1.1555× |
 | Paired repeat with persistent fault checks | 9 | 59.888 | 54.094 | 57.720 | 1.0670× |
+| Paired with revised force recovery | 9 | 59.905 | 49.479 | 58.993 | 1.1923× |
 
 The repeat retained collision and Newton errors across all ticks of
 each sample. The deterministic warmup checked 5,136,480 Newton and
@@ -1003,6 +1013,17 @@ learner state. Recomputing PPO in Rust from each atomic warmup's own
 transitions gave a maximum weight error of 3.47 × 10⁻¹⁸ in both.
 Agreement on the learner calculation does not establish trajectory
 equivalence.
+
+The third paired trial used the revised Modelica force recovery in
+both Rumoca runs. The deterministic warmup again matched all Newton,
+controller and learner words. Atomic Rumoca measured 44,747 policy
+transitions/s, deterministic Rumoca 36,959 and default Warp 37,530.
+The atomic warmup changed one contact count and 62 iteration counts
+across 8,856 world-steps. The largest absolute differences were
+2.81 × 10⁻⁶ in position, 4.26 × 10⁻⁴ in velocity, 23.84 in acceleration
+and 3.12 × 10⁻⁵ in the learner state. These short trials measure
+throughput. They cannot isolate a speed effect of the force expression
+or predict the quality of a trained policy.
 
 MicroDuck's dense solver assigns each transpose and Hessian output to
 one writer. There is no equivalent unordered scatter to time there.

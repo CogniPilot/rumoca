@@ -1903,8 +1903,12 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
 
 Pass `--reference-hessian-seed "$WARP_SEED_CUBIN"` and
 `--reference-hessian-groups "$WARP_GROUPS_CUBIN"` to check the CUDA kernel
-argument layouts and report the first differing instruction byte against
-the pinned Warp cubins.
+argument layouts against the pinned Warp cubins. Select the deterministic
+groups entry with 25 parameters, including the three scatter buffers.
+The default kernel can have the same symbol with only 19 parameters.
+The named-entry audit checks the target and ELF ABI before reporting
+the first difference, total differing bytes and, on SM86, the number of
+changed 16-byte instruction slots. Counts include an unmatched tail.
 
 Pass `--reference-ray "$WARP_MASS_RAY_CUBIN" "$WARP_JACOBIAN_RAY_CUBIN"`
 with `--resident-hessian` to extend the device graph through `M * search`
@@ -1958,7 +1962,13 @@ to verify the first convergence boundary and recovered generalized force.
 Use traces captured with `--post-line-gradient`. The verifier compares
 the done mask, iteration counters, overflow, and remaining-world count.
 It also checks final acceleration and force for the worlds that finish
-at this boundary. The optional `--replay-search-build "$BUILD/search"`
+at this boundary. A separate 24-world probe runs both force kernels on
+private buffers. Even worlds have no rows and must return positive zero
+despite NaN scratch inputs. Odd worlds exercise cancellation where a
+separately rounded product would erase the signed residual. The probe
+checks every bit against both the reference kernel and the analytic result.
+
+The optional `--replay-search-build "$BUILD/search"`
 reuses the clock cubin and generated layout from a previous verification.
 Both `--reference-cooperative-search` and `--standalone-rollout` ignore
 this option. They require `cooperative_search.cubin` and skip the clock
