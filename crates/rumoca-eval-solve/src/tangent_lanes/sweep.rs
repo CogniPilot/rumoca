@@ -229,12 +229,12 @@ impl ColumnCommits<'_> {
                 let step = &self.plan.steps()[index];
                 let value = -out[step.source.output] / self.coefficients[index];
                 seed[step.target] = value;
-                self.recovered[index * tears + column] = value;
+                self.recovered[column * self.coefficients.len() + index] = value;
             }
         } else {
             let rows = &self.lists.residual_groups[group - self.lists.step_groups.len()];
             for row in rows.clone() {
-                self.residual[row * tears + column] = out[self.plan.residuals()[row].source.output];
+                self.residual[column * tears + row] = out[self.plan.residuals()[row].source.output];
             }
         }
         Ok(())

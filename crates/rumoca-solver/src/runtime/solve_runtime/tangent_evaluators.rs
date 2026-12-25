@@ -59,20 +59,19 @@ pub(super) fn colored_tangent_evaluators(
 }
 
 /// One torn block's tangent issued as assignment rows over its extended slots
-/// and compiled as one schedule: every sweep of a tear Jacobian in one call.
+/// and compiled as its issued programs: the coefficients, where they are one of
+/// their own, and one tear column that runs once per tear.
 pub(super) struct CompiledTornTangent {
     issued: solve::TornTangentSchedule,
-    schedule: Rc<dyn CompiledSolveAssignmentSchedule>,
+    coefficients: Option<Rc<dyn CompiledSolveAssignmentSchedule>>,
+    column: Rc<dyn CompiledSolveAssignmentSchedule>,
+    /// The issued slots; the seed slots are zero between evaluations.
     slots: RefCell<Vec<f64>>,
-    /// The last call ran every row of a schedule that resets its own seeds,
-    /// so the seed slots are zero and the next call need not clear them.
-    seeds_clear: std::cell::Cell<bool>,
 }
 
-/// Each torn block's compiled tangent schedule, aligned with `evaluators`:
-/// every sweep of a tear Jacobian, commits included, in one native call. A
-/// plan the issuer refuses or a schedule the backend declines keeps the
-/// per-row tangent and its committing sweeps.
+/// Each torn block's compiled tangent schedules, aligned with `evaluators`,
+/// commits included. A plan the issuer refuses or a schedule the backend
+/// declines keeps the per-row tangent and its committing sweeps.
 pub(super) fn compiled_torn_tangents(
     evaluators: &[Option<rumoca_eval_solve::TornTangentEvaluator>],
     jvp: &solve::ScalarProgramBlock,
@@ -87,23 +86,30 @@ pub(super) fn compiled_torn_tangents(
                 "torn_tangent_schedule",
                 evaluator.as_ref()?.plan().issue_schedule(jvp, y_len),
             )?;
-            let schedule = optional_compiled(
-                "torn_tangent_rows",
-                backend.compile_issued_assignment_rows(issued.rows()),
-            )?;
+            let compile = |rows| {
+                optional_compiled(
+                    "torn_tangent_rows",
+                    backend.compile_issued_assignment_rows(rows),
+                )
+            };
+            let coefficients = match issued.coefficients() {
+                Some(rows) => Some(compile(rows)?),
+                None => None,
+            };
+            let column = compile(issued.column())?;
             Some(Rc::new(CompiledTornTangent {
                 issued,
-                schedule,
+                coefficients,
+                column,
                 slots: RefCell::new(Vec::new()),
-                seeds_clear: std::cell::Cell::new(false),
             }))
         })
         .collect()
 }
 
 impl CompiledTornTangent {
-    /// The reduced tear Jacobian at `y` from one schedule call, with the
-    /// per-row tangent's outcomes ([`rumoca_eval_solve::torn_tangent_schedule_outcome`]).
+    /// The reduced tear Jacobian at `y`, with the per-row tangent's outcomes
+    /// ([`rumoca_eval_solve::eval_torn_tangent_schedule`]).
     pub(super) fn eval(
         &self,
         (y, p, t): (&[f64], &[f64], f64),
@@ -125,19 +131,18 @@ impl CompiledTornTangent {
             }
             None => slots[..layout.y].copy_from_slice(y),
         }
-        // The rows store every coefficient, recovered and reduced slot before
-        // the host reads it, so only the seeds and `progress` must start at
-        // zero, and a complete call left the seeds there.
-        if self.seeds_clear.replace(false) {
-            slots[layout.progress] = 0.0;
-        } else {
-            slots[layout.y..].fill(0.0);
-        }
-        let called = self.schedule.call(&mut slots, p, t, tables);
-        let outcome =
-            rumoca_eval_solve::torn_tangent_schedule_outcome(&self.issued, &slots, called);
-        self.seeds_clear
-            .set(self.issued.resets_seeds() && matches!(outcome, Ok(Some(_))));
-        outcome
+        rumoca_eval_solve::eval_torn_tangent_schedule(
+            &self.issued,
+            &mut slots,
+            &mut |program, slots| match (program, &self.coefficients) {
+                (rumoca_eval_solve::TornTangentProgram::Coefficients, Some(schedule)) => {
+                    schedule.call(slots, p, t, tables)
+                }
+                (rumoca_eval_solve::TornTangentProgram::Coefficients, None) => Ok(()),
+                (rumoca_eval_solve::TornTangentProgram::Column, _) => {
+                    self.column.call(slots, p, t, tables)
+                }
+            },
+        )
     }
 }

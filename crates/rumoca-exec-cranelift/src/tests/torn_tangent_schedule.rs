@@ -1,10 +1,11 @@
-//! A torn block's tangent issued as one seeded assignment schedule runs as
-//! one native call and reproduces the per-row tangent bit for bit: its
-//! Jacobian and its stop at a non-finite coefficient.
+//! A torn block's tangent issued as a coefficient and a column program runs
+//! natively, the column once per tear, and reproduces the per-row tangent bit
+//! for bit: its Jacobian and its stop at a non-finite coefficient. So does the
+//! one program a lone tear is issued as.
 use super::*;
 use rumoca_eval_solve::{
     EvalSolveError, RowEvalContext, TangentPoint, TornTangentEvaluator, TornTangentJacobian,
-    torn_tangent_schedule_outcome,
+    TornTangentProgram, eval_torn_tangent_schedule,
 };
 use rumoca_ir_solve::{BinaryOp, LinearOp as L};
 
@@ -94,37 +95,57 @@ fn tearing() -> rumoca_ir_solve::BlockTearing {
     }
 }
 
+/// The same steps under the tear y0 alone, with y1 held outside the block.
+fn lone_tearing() -> rumoca_ir_solve::BlockTearing {
+    rumoca_ir_solve::BlockTearing {
+        tear_y_indices: vec![0],
+        residual_rows: vec![2],
+        ..tearing()
+    }
+}
+
 struct Case {
     jvp: ScalarProgramBlock,
     plan: rumoca_ir_solve::TornTangentPlan,
     schedule: rumoca_ir_solve::TornTangentSchedule,
-    compiled: CompiledAssignmentSchedule,
+    coefficients: Option<CompiledAssignmentSchedule>,
+    column: CompiledAssignmentSchedule,
 }
 
 impl Case {
     fn new() -> Self {
-        Self::over(Y)
+        Self::over(&tearing(), Y)
+    }
+
+    fn lone() -> Self {
+        let case = Self::over(&lone_tearing(), Y);
+        assert!(case.coefficients.is_none(), "one program for one tear");
+        case
     }
 
     /// The case issued for a solver Y of `y_len` values, of which the rows
     /// read only the first `Y`.
-    fn over(y_len: usize) -> Self {
+    fn over(tearing: &rumoca_ir_solve::BlockTearing, y_len: usize) -> Self {
         let jvp = jvp();
-        let plan = rumoca_ir_solve::TornTangentPlan::derive_directional(&tearing(), &jvp).unwrap();
+        let plan = rumoca_ir_solve::TornTangentPlan::derive_directional(tearing, &jvp).unwrap();
         let schedule = plan.issue_schedule(&jvp, y_len).unwrap();
-        let rows = schedule.rows();
-        let compiled = compile_assignment_schedule_with_pure_calls(
-            rows.rows().programs(),
-            rows.targets(),
-            rows.seed().map(|seed| seed.start),
-            &compile_pure_call_table(&Default::default()).unwrap(),
-        )
-        .unwrap();
+        let compile = |rows: &rumoca_ir_solve::IssuedAssignmentRows| {
+            compile_assignment_schedule_with_pure_calls(
+                rows.rows().programs(),
+                rows.targets(),
+                rows.seed().map(|seed| seed.start),
+                &compile_pure_call_table(&Default::default()).unwrap(),
+            )
+            .unwrap()
+        };
+        let coefficients = schedule.coefficients().map(compile);
+        let column = compile(schedule.column());
         Self {
             jvp,
             plan,
             schedule,
-            compiled,
+            coefficients,
+            column,
         }
     }
 
@@ -143,30 +164,29 @@ impl Case {
     fn scheduled(&self, y: &[f64], p: &[f64]) -> Option<TornTangentJacobian> {
         let mut slots = vec![0.0; self.schedule.slots().total];
         slots[..Y].copy_from_slice(y);
-        let called =
-            self.compiled
-                .call(&mut slots, p, 0.0)
-                .map_err(|error| EvalSolveError::InvalidRow {
-                    message: error.to_string(),
-                    span: None,
-                });
+        let jacobian = self.scheduled_over(&mut slots, p);
         assert_eq!(
             bits(&slots[..Y]),
             bits(y),
             "the schedule never writes the point"
         );
-        torn_tangent_schedule_outcome(&self.schedule, &slots, called).unwrap()
+        jacobian
     }
 
-    /// One call over `slots` as a previous call left them, with only the
-    /// point and `progress` set by the host.
-    fn scheduled_again(&self, slots: &mut [f64], y: &[f64], p: &[f64]) -> TornTangentJacobian {
-        slots[..Y].copy_from_slice(y);
-        slots[self.schedule.slots().progress] = 0.0;
-        self.compiled.call(slots, p, 0.0).unwrap();
-        torn_tangent_schedule_outcome::<EvalSolveError>(&self.schedule, slots, Ok(()))
-            .unwrap()
-            .expect("a finite point")
+    /// One evaluation over `slots`, which hold the point.
+    fn scheduled_over(&self, slots: &mut [f64], p: &[f64]) -> Option<TornTangentJacobian> {
+        eval_torn_tangent_schedule(&self.schedule, slots, &mut |program, slots| {
+            match program {
+                TornTangentProgram::Coefficients => self.coefficients.as_ref().unwrap(),
+                TornTangentProgram::Column => &self.column,
+            }
+            .call(slots, p, 0.0)
+            .map_err(|error| EvalSolveError::InvalidRow {
+                message: error.to_string(),
+                span: None,
+            })
+        })
+        .unwrap()
     }
 }
 
@@ -175,46 +195,50 @@ impl Case {
 /// over the block's own point.
 #[test]
 fn a_call_reads_only_the_point_slots_the_schedule_names() {
-    let wide = Case::over(Y + 3);
+    let wide = Case::over(&tearing(), Y + 3);
     let block_point = std::iter::once(0..Y).collect::<Vec<_>>();
     assert_eq!(wide.schedule.point_reads(), Some(block_point.as_slice()));
     let (y, p) = ([0.75, -1.25, 1.5, 4.0, 7.0], [0.5, 0.25]);
     let mut slots = vec![0.0; wide.schedule.slots().total];
     slots[..Y].copy_from_slice(&y);
     slots[Y..Y + 3].fill(f64::NAN);
-    wide.compiled.call(&mut slots, &p, 0.0).unwrap();
-    let named = torn_tangent_schedule_outcome::<EvalSolveError>(&wide.schedule, &slots, Ok(()))
-        .unwrap()
-        .expect("a finite point");
+    let named = wide.scheduled_over(&mut slots, &p).expect("a finite point");
     let whole = Case::new().scheduled(&y, &p).expect("a finite point");
     assert_eq!(bits(&named.residual), bits(&whole.residual));
     assert_eq!(bits(&named.recovered), bits(&whole.recovered));
 }
 
-/// A complete call leaves every seed slot zero, so the next call over the
-/// same slots, with only the point and `progress` set, has the bits of a call
-/// over fresh slots.
+/// Every evaluation leaves the seed slots zero, one stopped by a non-finite
+/// coefficient included, so the next over the same slots, with only the point
+/// set, has the bits of one over fresh slots.
 #[test]
-fn a_complete_call_resets_its_seeds_for_the_next_one() {
-    let case = Case::new();
-    assert!(case.schedule.resets_seeds());
+fn an_evaluation_resets_its_seeds_for_the_next_one() {
+    evaluations_reset_their_seeds(&Case::new());
+    evaluations_reset_their_seeds(&Case::lone());
+}
+
+fn evaluations_reset_their_seeds(case: &Case) {
     let layout = case.schedule.slots();
     let mut slots = vec![0.0; layout.total];
     for (y, p) in [
         ([0.75, -1.25, 1.5, 4.0, 7.0], [0.5, 0.25]),
         ([-2.5, -1.25, -1.5, 4.0, 7.0], [-3.0, 0.25]),
+        ([0.75, -1.25, 1.5, 4.0, f64::NAN], [0.5, 0.25]),
         ([0.75, -1.25, 1.5, 4.0, 7.0], [0.5, 0.25]),
     ] {
-        let again = case.scheduled_again(&mut slots, &y, &p);
+        slots[..Y].copy_from_slice(&y);
+        let again = case.scheduled_over(&mut slots, &p);
         assert!(
             slots[layout.seed..layout.coefficient]
                 .iter()
                 .all(|seed| seed.to_bits() == 0),
-            "seeds after a complete call"
+            "seeds after an evaluation"
         );
-        let fresh = case.scheduled(&y, &p).expect("a finite point");
-        assert_eq!(bits(&again.residual), bits(&fresh.residual));
-        assert_eq!(bits(&again.recovered), bits(&fresh.recovered));
+        let fresh = case.scheduled(&y, &p);
+        let bits = |jacobian: Option<TornTangentJacobian>| {
+            jacobian.map(|jacobian| (bits(&jacobian.residual), bits(&jacobian.recovered)))
+        };
+        assert_eq!(bits(again), bits(fresh));
     }
 }
 
@@ -224,7 +248,11 @@ fn bits(values: &[f64]) -> Vec<u64> {
 
 #[test]
 fn the_seeded_schedule_has_the_per_row_jacobian_bits() {
-    let case = Case::new();
+    schedule_has_the_per_row_bits(&Case::new());
+    schedule_has_the_per_row_bits(&Case::lone());
+}
+
+fn schedule_has_the_per_row_bits(case: &Case) {
     for y0 in [0.0, -0.0, 0.75, -2.5, f64::MIN_POSITIVE] {
         for y2 in [1.5, -1.5, 0.0, -0.0] {
             for p0 in [0.5, -3.0] {
@@ -244,11 +272,54 @@ fn the_seeded_schedule_has_the_per_row_jacobian_bits() {
 
 #[test]
 fn a_non_finite_coefficient_stops_like_the_per_row_tangent() {
-    let case = Case::new();
-    for y4 in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
-        let y = [0.75, -1.25, 1.5, 4.0, y4];
-        let p = [0.5, 0.25];
-        assert!(case.per_row(&y, &p).is_none());
-        assert!(case.scheduled(&y, &p).is_none());
+    for case in [Case::new(), Case::lone()] {
+        for y4 in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let y = [0.75, -1.25, 1.5, 4.0, y4];
+            let p = [0.5, 0.25];
+            assert!(case.per_row(&y, &p).is_none());
+            assert!(case.scheduled(&y, &p).is_none());
+        }
     }
+}
+
+/// A lone tear's program faults after it commits its coefficients: one that is
+/// not finite still answers first, as it stops the per-row tangent there; else
+/// the fault stands. Coefficients left uncommitted are a defect.
+#[test]
+fn a_lone_tear_reads_its_coefficients_before_its_fault() {
+    let case = Case::lone();
+    let layout = case.schedule.slots();
+    let outcome = |coefficient: f64, progress: f64, called: Result<(), EvalSolveError>| {
+        let mut slots = vec![0.0; layout.total];
+        let result = eval_torn_tangent_schedule(&case.schedule, &mut slots, &mut |_, slots| {
+            slots[layout.coefficient..layout.recovered].fill(coefficient);
+            slots[layout.progress] = progress;
+            called.clone()
+        });
+        assert!(
+            slots[layout.seed..layout.coefficient]
+                .iter()
+                .all(|seed| *seed == 0.0)
+        );
+        result.map(|jacobian| jacobian.is_some())
+    };
+    let fault = || {
+        Err(EvalSolveError::InvalidRow {
+            message: "fault".to_string(),
+            span: None,
+        })
+    };
+    assert!(!outcome(f64::NAN, 2.0, fault()).unwrap());
+    assert!(
+        outcome(1.0, 2.0, fault())
+            .unwrap_err()
+            .to_string()
+            .contains("fault")
+    );
+    assert!(outcome(1.0, 2.0, Ok(())).unwrap());
+    let partial = outcome(1.0, 1.0, Ok(())).unwrap_err().to_string();
+    assert!(
+        partial.contains("before committing every coefficient"),
+        "{partial}"
+    );
 }

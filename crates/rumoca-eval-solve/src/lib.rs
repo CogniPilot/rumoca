@@ -129,7 +129,7 @@ pub use table_runtime::{
 pub use tangent_lanes::{
     ColoredTangentEvaluator, DirectionCall, DirectionCommit, DirectionSweep, PreparedLaneCatalog,
     PreparedTangentLaneProgram, TangentPoint, TornTangentEvaluator, TornTangentJacobian,
-    causal_coefficient_is_finite, torn_tangent_schedule_outcome,
+    TornTangentProgram, causal_coefficient_is_finite, eval_torn_tangent_schedule,
 };
 pub use typed_program::{
     AssertionInvocationEvaluation, AssertionReport, RuntimeTensorValue, TypedAssertionFailure,
