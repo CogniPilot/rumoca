@@ -156,17 +156,47 @@ impl Optimizer {
         Ok(())
     }
 
-    fn recompute(rollout: Rollout<'_>, step: usize, epochs: usize) -> Result<Self> {
+    fn resume(behavior: &[f64], previous: Option<Update<'_>>, step: usize) -> Result<Self> {
+        let Some(previous) = previous else {
+            if step != 1 {
+                return Err("missing previous GPU state for continued PPO".into());
+            }
+            return Ok(Self {
+                weights: behavior.try_into()?,
+                first: [0.0; PARAMETERS],
+                second: [0.0; PARAMETERS],
+            });
+        };
+        if step == 1 {
+            return Err("initial PPO update cannot inherit an optimizer state".into());
+        }
+        if !previous
+            .weights
+            .iter()
+            .map(|v| v.to_bits())
+            .eq(behavior.iter().map(|v| v.to_bits()))
+        {
+            return Err("PPO behavior differs from the previous GPU actor or critic".into());
+        }
+        Ok(Self {
+            weights: previous.weights.try_into()?,
+            first: previous.first.try_into()?,
+            second: previous.second.try_into()?,
+        })
+    }
+
+    fn recompute(
+        rollout: Rollout<'_>,
+        previous: Option<Update<'_>>,
+        step: usize,
+        epochs: usize,
+    ) -> Result<Self> {
         if step == 0 || epochs == 0 {
             return Err("PPO needs a one-based Adam step and at least one epoch".into());
         }
         let last = step.checked_add(epochs - 1).ok_or("PPO step overflow")?;
         rollout.check()?;
-        let mut state = Self {
-            weights: rollout.behavior.try_into()?,
-            first: [0.0; PARAMETERS],
-            second: [0.0; PARAMETERS],
-        };
+        let mut state = Self::resume(rollout.behavior, previous, step)?;
         let targets = rollout.targets();
         for update in i32::try_from(step)?..=i32::try_from(last)? {
             state.advance(&rollout.gradient(&state.weights, &targets), update)?;
@@ -213,11 +243,12 @@ fn compare(name: &str, actual: &[f64], expected: &[f64; PARAMETERS]) -> Result<(
 
 pub(super) fn verify(
     rollout: Rollout<'_>,
+    previous: Option<Update<'_>>,
     update: Update<'_>,
     step: usize,
     epochs: usize,
 ) -> Result<()> {
-    let expected = Optimizer::recompute(rollout, step, epochs)?;
+    let expected = Optimizer::recompute(rollout, previous, step, epochs)?;
     let (weights, dw) = compare("weights", update.weights, &expected.weights)?;
     let (first, dm) = compare("first moment", update.first, &expected.first)?;
     let (second, dv) = compare("second moment", update.second, &expected.second)?;
@@ -266,10 +297,11 @@ mod tests {
             first: &first,
             second: &second,
         };
-        assert!(verify(rollout(), valid, 1, 1).is_ok());
+        assert!(verify(rollout(), None, valid, 1, 1).is_ok());
         let check = |weights: &[f64], first: &[f64], second: &[f64]| {
             verify(
                 rollout(),
+                None,
                 Update {
                     weights,
                     first,
@@ -291,8 +323,57 @@ mod tests {
         broken = second;
         broken[actor] = f64::NAN;
         assert!(check(&weights, &first, &broken).is_err());
-        assert!(verify(rollout(), valid, 0, 1).is_err());
-        assert!(verify(rollout(), valid, 1, 0).is_err());
+        assert!(verify(rollout(), None, valid, 0, 1).is_err());
+        assert!(verify(rollout(), None, valid, 1, 0).is_err());
+    }
+
+    #[test]
+    fn continued_ppo_uses_exact_behavior_and_cumulative_moment_corrections() -> Result<()> {
+        // Zero observations isolate the two decaying moments and bias corrections.
+        let mut behavior = [0.0; PARAMETERS];
+        let mut first = [0.0; PARAMETERS];
+        let mut second = [0.0; PARAMETERS];
+        behavior[CRITIC] = -0.5;
+        first[CRITIC] = 0.125;
+        second[CRITIC] = 0.25;
+        let previous = Update {
+            weights: &behavior,
+            first: &first,
+            second: &second,
+        };
+        let rollout = || Rollout {
+            observations: &[0.0; SAMPLES * FEATURES],
+            rewards: &[0.0; SAMPLES],
+            noise: &[0.0; SAMPLES * ACTIONS],
+            behavior: &behavior,
+        };
+        let mut weights = behavior;
+        let mut m = first;
+        let mut v = second;
+        for step in 6..=10 {
+            m[CRITIC] *= 0.9;
+            v[CRITIC] *= 0.999;
+            let corrected_m = m[CRITIC] / (1.0 - 0.9_f64.powi(step));
+            let corrected_v = v[CRITIC] / (1.0 - 0.999_f64.powi(step));
+            weights[CRITIC] -= 0.001 * corrected_m / (corrected_v.sqrt() + 1e-8);
+        }
+        let next = Update {
+            weights: &weights,
+            first: &m,
+            second: &v,
+        };
+        verify(rollout(), Some(previous), next, 6, 5)?;
+        assert!(verify(rollout(), None, next, 6, 5).is_err());
+        assert!(verify(rollout(), Some(previous), next, 1, 5).is_err());
+        assert!(verify(rollout(), Some(previous), next, 5, 5).is_err());
+        let mut stale = behavior;
+        stale[0] = -0.0;
+        let stale_rollout = Rollout {
+            behavior: &stale,
+            ..rollout()
+        };
+        assert!(verify(stale_rollout, Some(previous), next, 6, 5).is_err());
+        Ok(())
     }
 
     #[test]

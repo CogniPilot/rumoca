@@ -7,7 +7,12 @@ use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphStage,
     CudaKernelArgument as Arg, CudaKernelStage,
 };
-use std::{error::Error, fs, path::Path};
+use std::{
+    cell::Cell,
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[path = "ppo_check.rs"]
@@ -17,8 +22,16 @@ const COUNT: usize = 24;
 const STEPS: usize = 24;
 
 struct Source<'d> {
-    root: &'d Path,
+    root: PathBuf,
     device: &'d CudaDriver,
+}
+
+pub(crate) fn episode_path(root: &Path, index: usize) -> PathBuf {
+    if index == 0 {
+        root.to_owned()
+    } else {
+        root.join(format!("update_{index}"))
+    }
 }
 
 impl Source<'_> {
@@ -29,6 +42,36 @@ impl Source<'_> {
             return Err(format!("wrong word count for {name}").into());
         }
         Ok(words.to_vec())
+    }
+
+    fn read(&self, address: CUdeviceptr, n: usize) -> Result<Vec<f64>> {
+        let mut values = vec![0.; n];
+        self.device.copy_d2h(&mut values, address)?;
+        Ok(values)
+    }
+
+    fn check_output(&self, name: &str, address: CUdeviceptr) -> Result<Vec<f64>> {
+        let actual = self.read(address, PARAMETERS)?;
+        let expected = self.words::<8>(name, PARAMETERS)?;
+        for (i, (&value, word)) in actual.iter().zip(expected).enumerate() {
+            if !value.is_finite() || value.to_le_bytes() != word {
+                return Err(format!(
+                    "{}: {name}[{i}] got {value:?}, expected {:?}",
+                    self.root.display(),
+                    f64::from_le_bytes(word)
+                )
+                .into());
+            }
+        }
+        Ok(actual)
+    }
+
+    fn normalized_noise(&self) -> Result<CUdeviceptr> {
+        let mut noise = self.words::<8>("policy_noise", TRANSITIONS * ACTIONS)?;
+        for value in &mut noise {
+            *value = (f64::from_le_bytes(*value) / SIGMA).to_le_bytes();
+        }
+        self.upload(&noise, 0)
     }
 
     fn upload<const WIDTH: usize>(
@@ -84,7 +127,7 @@ const SIGMA: f64 = 0.05;
 struct Buffers {
     observations: CUdeviceptr,
     rewards: CUdeviceptr,
-    noise: CUdeviceptr,
+    initial: CUdeviceptr,
     old: CUdeviceptr,
     weights: CUdeviceptr,
     first: CUdeviceptr,
@@ -103,17 +146,13 @@ impl Buffers {
         (observations, rewards): (CUdeviceptr, CUdeviceptr),
     ) -> Result<Self> {
         let alloc = |n| source.device.alloc::<f64>(n);
-        let old = source.words::<8>("policy_weights", ACTIONS * FEATURES)?;
-        let mut noise = source.words::<8>("policy_noise", TRANSITIONS * ACTIONS)?;
-        for value in &mut noise {
-            *value = (f64::from_le_bytes(*value) / SIGMA).to_le_bytes();
-        }
+        let initial = source.words::<8>("policy_weights", ACTIONS * FEATURES)?;
         Ok(Self {
             observations,
             rewards,
             weights,
-            noise: source.upload(&noise, 0)?,
-            old: source.upload(&old, FEATURES)?,
+            initial: source.upload(&initial, FEATURES)?,
+            old: alloc(PARAMETERS)?,
             first: alloc(PARAMETERS)?,
             second: alloc(PARAMETERS)?,
             prediction: alloc(TRANSITIONS * (ACTIONS + 2))?,
@@ -124,7 +163,7 @@ impl Buffers {
         })
     }
 
-    fn epoch(&self, step: u32) -> [(&'static str, usize, Vec<Arg>); 6] {
+    fn epoch(&self, step: u32, noise: CUdeviceptr) -> [(&'static str, usize, Vec<Arg>); 6] {
         use Arg::{Address as Ptr, Unsigned};
         [
             (
@@ -148,7 +187,7 @@ impl Buffers {
                 vec![
                     Ptr(self.prediction),
                     Ptr(self.advantage),
-                    Ptr(self.noise),
+                    Ptr(noise),
                     Ptr(self.slopes),
                 ],
             ),
@@ -177,16 +216,22 @@ impl Buffers {
         &self,
         source: &Source<'d>,
         module: CUmodule,
-        epochs: u32,
+        noise: CUdeviceptr,
+        steps: std::ops::RangeInclusive<u32>,
     ) -> Result<CudaGraph<'d>> {
         // WarpUpdate captures all epochs on one stream. Each predict after
         // epoch one reads the weights written by the preceding Adam node.
-        let stages: Vec<_> = (1..=epochs).flat_map(|step| self.epoch(step)).collect();
+        let mut nodes = Vec::new();
+        if *steps.start() > 1 {
+            // Freeze this rollout's actor and critic before the first Adam mutation.
+            nodes.push(copy(self.weights, self.old, BYTES));
+        }
+        let stages: Vec<_> = steps.flat_map(|step| self.epoch(step, noise)).collect();
         let parents: Vec<_> = (0..stages.len()).collect();
-        let mut nodes = Vec::with_capacity(stages.len());
-        for (i, (name, cells, arguments)) in stages.iter().enumerate() {
+        for (name, cells, arguments) in &stages {
+            let i = nodes.len();
             let threads = if *cells == 1 { 1 } else { 128 };
-            nodes.push(CudaKernelStage {
+            nodes.push(CudaGraphStage::Kernel(CudaKernelStage {
                 function: source
                     .device
                     .get_function(module, &format!("hosted_policy_{name}"))?,
@@ -195,119 +240,192 @@ impl Buffers {
                 shared_bytes: 0,
                 arguments,
                 predecessors: &parents[i.saturating_sub(1)..i],
-            });
+            }));
         }
         // Each stage reads results from its immediate predecessor. All storage is
         // device-owned for the lifetime of the controller and the replay graphs.
-        Ok(unsafe { source.device.build_kernel_graph(&nodes) }?)
+        Ok(unsafe { source.device.build_graph(&nodes) }?)
+    }
+}
+
+struct Episode<'d> {
+    source: Source<'d>,
+    graph: CudaGraph<'d>,
+    noise: CUdeviceptr,
+    first_step: usize,
+}
+
+// Retain the exact GPU result only during untimed, episode-by-episode verification.
+// Reusing the CPU approximation as the next starting state would compound libm differences.
+struct Verified {
+    index: usize,
+    weights: Vec<f64>,
+    first: Vec<f64>,
+    second: Vec<f64>,
+}
+
+impl Verified {
+    fn state(&self) -> ppo_check::Update<'_> {
+        ppo_check::Update {
+            weights: &self.weights,
+            first: &self.first,
+            second: &self.second,
+        }
     }
 }
 
 pub(super) struct Learner<'d> {
-    source: Source<'d>,
     buffers: Buffers,
     reset: CudaGraph<'d>,
-    update: CudaGraph<'d>,
+    schedule: Vec<Episode<'d>>,
     epochs: usize,
+    verified: Cell<Option<Verified>>,
+}
+
+fn adam_steps(index: usize, epochs: usize) -> Result<std::ops::RangeInclusive<u32>> {
+    if epochs == 0 {
+        return Err("expected at least one PPO epoch".into());
+    }
+    let completed = index.checked_mul(epochs).ok_or("PPO step overflow")?;
+    let final_step = completed.checked_add(epochs).ok_or("PPO step overflow")?;
+    // The scalar checker uses powi for Adam bias correction.
+    i32::try_from(final_step)?;
+    Ok((completed as u32 + 1)..=final_step as u32)
 }
 
 impl<'d> Learner<'d> {
-    pub(super) fn new(
+    pub(super) fn new_schedule(
         device: &'d CudaDriver,
-        root: &'d Path,
+        root: &Path,
         weights: CUdeviceptr,
         inputs: (CUdeviceptr, CUdeviceptr),
+        updates: usize,
     ) -> Result<Self> {
-        let source = Source { device, root };
-        let count = u32::try_from(i64::from_le_bytes(source.words("ppo_epochs", 1)?[0]))?;
-        if count == 0 {
-            return Err("expected at least one PPO epoch".into());
-        }
-        let module = source
-            .device
-            .load_cubin(&source.root.join("policy_update.cubin"))?;
+        let source = Source {
+            device,
+            root: root.to_owned(),
+        };
+        let epochs = usize::try_from(i64::from_le_bytes(source.words("ppo_epochs", 1)?[0]))?;
+        let last = updates
+            .checked_sub(1)
+            .ok_or("expected at least one PPO update")?;
+        adam_steps(last, epochs)?;
+        let module = device.load_cubin(&root.join("policy_update.cubin"))?;
         let buffers = Buffers::new(&source, weights, inputs)?;
         let reset = unsafe {
-            source.device.build_graph(&[
-                copy(buffers.old, weights, BYTES),
+            device.build_graph(&[
+                copy(buffers.initial, weights, BYTES),
+                copy(buffers.initial, buffers.old, BYTES),
                 clear(buffers.first, BYTES),
                 clear(buffers.second, BYTES),
             ])
         }?;
-        let update = buffers.update(&source, module, count)?;
+        let mut schedule = Vec::with_capacity(updates);
+        for index in 0..updates {
+            let source = Source {
+                device,
+                root: episode_path(root, index),
+            };
+            let noise = source.normalized_noise()?;
+            let steps = adam_steps(index, epochs)?;
+            let first_step = *steps.start() as usize;
+            let graph = buffers.update(&source, module, noise, steps)?;
+            schedule.push(Episode {
+                source,
+                graph,
+                noise,
+                first_step,
+            });
+        }
         Ok(Self {
-            source,
             buffers,
             reset,
-            update,
-            epochs: count as usize,
+            schedule,
+            epochs,
+            verified: Cell::new(None),
         })
     }
 
+    fn episode(&self, index: usize) -> Result<&Episode<'d>> {
+        self.schedule
+            .get(index)
+            .ok_or_else(|| format!("PPO update {index} is outside the schedule").into())
+    }
+
     pub(super) fn reset(&self) -> Result<()> {
+        self.verified.set(None);
         enqueue([&self.reset])
     }
 
-    pub(super) fn train(&self) -> Result<()> {
-        enqueue([&self.update])
+    pub(super) fn train_at(&self, index: usize) -> Result<()> {
+        enqueue([&self.episode(index)?.graph])
     }
 
-    pub(super) fn check(&self, verify: bool) -> Result<()> {
+    pub(super) fn check_at(&self, index: usize, verify: bool) -> Result<()> {
+        let episode = self.episode(index)?;
+        let source = &episode.source;
         let b = &self.buffers;
-        let source = &self.source;
-        let read = |address, n| -> Result<Vec<f64>> {
-            let mut values = vec![0.; n];
-            source.device.copy_d2h(&mut values, address)?;
-            Ok(values)
+        let result = Verified {
+            index,
+            weights: source.check_output("ppo_weights", b.weights)?,
+            first: source.check_output("ppo_first", b.first)?,
+            second: source.check_output("ppo_second", b.second)?,
         };
-        let weights = read(b.weights, PARAMETERS)?;
-        let first = read(b.first, PARAMETERS)?;
-        let second = read(b.second, PARAMETERS)?;
-        for (name, actual) in [
-            ("ppo_weights", &weights),
-            ("ppo_first", &first),
-            ("ppo_second", &second),
-        ] {
-            let expected = source.words::<8>(name, PARAMETERS)?;
-            if let Some(i) = actual
-                .iter()
-                .zip(&expected)
-                .position(|(&value, &reference)| {
-                    !value.is_finite() || value.to_le_bytes() != reference
-                })
-            {
-                return Err(format!(
-                    "{name}[{i}] got {:?}, expected {:?}",
-                    actual[i],
-                    f64::from_le_bytes(expected[i])
-                )
-                .into());
-            }
+        if !verify {
+            return Ok(());
         }
-        if verify {
-            let behavior = read(b.old, PARAMETERS)?;
-            let critic = ACTIONS * FEATURES;
-            if behavior[..critic] == weights[..critic] || behavior[critic..] == weights[critic..] {
-                return Err("PPO must change both actor and critic".into());
-            }
-            let input = ppo_check::Rollout {
-                observations: &read(b.observations, TRANSITIONS * FEATURES)?,
-                rewards: &read(b.rewards, TRANSITIONS)?,
-                noise: &read(b.noise, TRANSITIONS * ACTIONS)?,
-                behavior: &behavior,
-            };
-            let output = ppo_check::Update {
-                weights: &weights,
-                first: &first,
-                second: &second,
-            };
-            ppo_check::verify(input, output, 1, self.epochs)?;
-            println!(
-                "Hosted PPO: {} epochs, {} bitwise actor, critic and Adam words",
-                self.epochs,
-                3 * PARAMETERS
-            );
+        let previous = self.verified.take();
+        if previous.as_ref().map_or(0, |p| p.index + 1) != index {
+            return Err(format!(
+                "PPO verification must cover each preceding update before {index}"
+            )
+            .into());
         }
+        let behavior = source.read(b.old, PARAMETERS)?;
+        let critic = ACTIONS * FEATURES;
+        if behavior[..critic] == result.weights[..critic]
+            || behavior[critic..] == result.weights[critic..]
+        {
+            return Err("PPO must change both actor and critic".into());
+        }
+        let input = ppo_check::Rollout {
+            observations: &source.read(b.observations, TRANSITIONS * FEATURES)?,
+            rewards: &source.read(b.rewards, TRANSITIONS)?,
+            noise: &source.read(episode.noise, TRANSITIONS * ACTIONS)?,
+            behavior: &behavior,
+        };
+        ppo_check::verify(
+            input,
+            previous.as_ref().map(Verified::state),
+            result.state(),
+            episode.first_step,
+            self.epochs,
+        )?;
+        self.verified.set(Some(result));
+        println!(
+            "Hosted PPO: {} epochs, {} bitwise actor, critic and Adam words",
+            self.epochs,
+            3 * PARAMETERS
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schedule_keeps_original_paths_and_continues_adam_steps() -> Result<()> {
+        let root = Path::new("trace");
+        assert_eq!(episode_path(root, 0), root);
+        assert_eq!(episode_path(root, 2), root.join("update_2"));
+        assert_eq!(adam_steps(0, 5)?, 1..=5);
+        assert_eq!(adam_steps(1, 5)?, 6..=10);
+        assert_eq!(adam_steps(2, 5)?, 11..=15);
+        assert!(adam_steps(0, 0).is_err());
+        assert!(adam_steps(usize::MAX, 2).is_err());
+        assert!(adam_steps(i32::MAX as usize, 1).is_err());
         Ok(())
     }
 }

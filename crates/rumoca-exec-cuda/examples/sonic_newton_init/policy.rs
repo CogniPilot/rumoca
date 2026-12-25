@@ -9,7 +9,7 @@ mod mapping;
 
 use crate::{
     Arg::{Address, Float64, Unsigned},
-    CUdeviceptr, CUmodule, CUstream, Result, Source, WORD, WORLDS,
+    CUdeviceptr, CUmodule, CUstream, CudaGraphStage, Result, Source, WORD, WORLDS,
     iteration::Kernel,
     resident::{DOFS, MOTORS, QPOS},
     rollout::transitions::{Graph, History},
@@ -22,6 +22,7 @@ const FEATURES: usize = 32;
 const STEPS: usize = 24;
 const DECIMATION: usize = 4;
 const DECISIONS: usize = STEPS / DECIMATION;
+const NOISE: usize = DECISIONS * COUNT * ACTIONS;
 const REFRESHES: usize = STEPS + 2 * DECISIONS;
 const BLOCK: u32 = 128;
 
@@ -198,25 +199,17 @@ struct Actor {
 
 impl Actor {
     fn load(source: &Source<'_>) -> Result<Self> {
-        let upload = |name, count| {
-            let values = source.words::<8>(name, count)?;
-            if values.iter().any(|&w| !f64::from_le_bytes(w).is_finite()) {
-                return Err(format!("nonfinite input in {name}").into());
-            }
-            // The critic occupies the last row and starts at zero.
-            let tail = if name == "policy_weights" {
-                FEATURES
-            } else {
-                0
-            };
-            source.upload(&values, tail)
-        };
+        let weights = source.words::<8>("policy_weights", ACTIONS * FEATURES)?;
+        if weights.iter().any(|&w| !f64::from_le_bytes(w).is_finite()) {
+            return Err("nonfinite input in policy_weights".into());
+        }
         Ok(Self {
             module: source
                 .device
                 .load_cubin(&source.root.join("policy_actor.cubin"))?,
-            weights: upload("policy_weights", ACTIONS * FEATURES)?,
-            noise: upload("policy_noise", DECISIONS * COUNT * ACTIONS)?,
+            // The critic occupies the last row and starts at zero.
+            weights: source.upload(&weights, FEATURES)?,
+            noise: source.device.alloc::<f64>(NOISE)?,
         })
     }
 
@@ -247,6 +240,7 @@ impl Actor {
 pub(crate) struct Controller<'device> {
     pub(crate) weights: CUdeviceptr,
     pub(crate) history: History,
+    noise: CUdeviceptr,
     signals: Signals,
     steps: Vec<Graph<'device>>,
     transitions: Vec<Graph<'device>>,
@@ -334,12 +328,25 @@ impl<'device> Controller<'device> {
         }
         Ok(Self {
             weights: actor.weights,
+            noise: actor.noise,
             history,
             signals,
             steps,
             transitions,
             pending: Cell::new(None),
         })
+    }
+
+    pub(crate) fn reset_noise(&self, episode: &Source<'_>) -> Result<CudaGraphStage<'static>> {
+        let values = episode.words::<8>("policy_noise", NOISE)?;
+        if values.iter().any(|&w| !f64::from_le_bytes(w).is_finite()) {
+            return Err("nonfinite input in policy_noise".into());
+        }
+        Ok(crate::learner::copy(
+            episode.upload(&values, 0)?,
+            self.noise,
+            NOISE * size_of::<f64>(),
+        ))
     }
 
     pub(crate) fn enqueue(&self, substep: usize, record: bool) -> Result<()> {

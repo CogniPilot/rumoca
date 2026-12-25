@@ -282,11 +282,12 @@ impl<'d> Training<'d> {
         let decisions = (0..DECISIONS)
             .map(|i| Decision::build(driver, task, actor, batch, physics, &ports, i))
             .collect::<Result<_>>()?;
-        let learner = Learner::new(
+        let learner = Learner::new_schedule(
             driver,
             trace.0,
             ports.weights,
             (ports.observations, ports.rewards),
+            1,
         )?;
         // The first pose, warm start and BAM history are immutable input slots.
         // Every subsequent slot is overwritten by the preceding integration.
@@ -310,7 +311,7 @@ impl<'d> Training<'d> {
                 enqueue([tick])?;
             }
         }
-        self.learner.train()?;
+        self.learner.train_at(0)?;
         driver.synchronize()?;
         let elapsed = start.elapsed();
         batch.check_execution(driver)?;
@@ -352,7 +353,7 @@ pub(super) fn run(
     training.sample(driver, batch)?;
     training.ports.check(driver, trace)?;
     super::compare(driver, trace, batch)?;
-    training.learner.check(true)?;
+    training.learner.check_at(0, true)?;
     if samples == 0 {
         return Ok(());
     }
@@ -360,7 +361,7 @@ pub(super) fn run(
     for sample in 1..=samples {
         let ns = training.sample(driver, batch)?;
         check_final(driver, trace, batch)?;
-        training.learner.check(false)?;
+        training.learner.check_at(0, false)?;
         times.extend_from_slice(&ns.to_le_bytes());
         println!(
             "MicroDuck training sample {sample}: {:.6} ms, final state and PPO verified",

@@ -142,6 +142,9 @@ pub(crate) struct NewtonInitArgs {
     /// Train the hosted linear policy for this many full-batch PPO epochs per rollout.
     #[arg(long, requires = "policy_build", value_parser = clap::value_parser!(u32).range(1..))]
     ppo_epochs: Option<u32>,
+    /// Consecutive rollout and PPO updates per timed sample, carrying weights and Adam state.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+    training_updates: u32,
     /// Capture and time the stock Warp 4.1 graph in a separate reference process.
     #[arg(long, num_args = 2, value_names = ["PYTHON", "XML"], requires = "rollout_samples", conflicts_with = "trace")]
     compare_warp: Vec<PathBuf>,
@@ -189,6 +192,7 @@ pub(crate) struct NewtonInitArgs {
 }
 
 pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
+    rollout_batch::validate(args)?;
     ensure!(
         !args.device.check
             || !args.trace.is_empty()
@@ -492,6 +496,7 @@ impl solver::Kernels<'_> {
 
 fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()> {
     let mut zip = ZipArchive::new(fs::File::open(source)?)?;
+    rollout_batch::check_update_count(&mut zip, args.training_updates)?;
     fs::create_dir(target)?;
     if args.cooperative_search_throughput {
         fs::write(target.join("cooperative_search_throughput"), [])?;
@@ -881,7 +886,20 @@ fn write_field(
     format: Format,
     shape: &[usize],
 ) -> Result<()> {
-    let mut entry = zip.by_name(&format!("{name}.npy"))?;
+    let payload = read_field(zip, name, format, shape)?;
+    fs::write(target.join(format!("{name}.bin")), payload)?;
+    Ok(())
+}
+
+fn read_field(
+    zip: &mut ZipArchive<fs::File>,
+    name: &str,
+    format: Format,
+    shape: &[usize],
+) -> Result<Vec<u8>> {
+    let mut entry = zip
+        .by_name(&format!("{name}.npy"))
+        .with_context(|| format!("missing field {name}"))?;
     let (descr, width) = format.numpy();
     let mut prefix = [0; 10];
     entry.read_exact(&mut prefix)?;
@@ -915,8 +933,7 @@ fn write_field(
             .flat_map(|&word| i64::from(i32::from_le_bytes(word)).to_le_bytes())
             .collect();
     }
-    fs::write(target.join(format!("{name}.bin")), payload)?;
-    Ok(())
+    Ok(payload)
 }
 
 #[cfg(test)]

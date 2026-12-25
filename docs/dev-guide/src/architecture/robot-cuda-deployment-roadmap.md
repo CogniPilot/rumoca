@@ -683,6 +683,27 @@ the sort size. Keep the reference contact order and rounding at box corners.
 MicroDuck's initial Hessian, gradient norm and ray each took roughly 12%
 of native kernel time in the new profile.
 
+#### AgiBot across PPO updates
+
+On the same RTX 3090 the compact deterministic AgiBot deployment ran
+five consecutive PPO updates per sample with `--training-updates 5`.
+Each update collected 144 fresh transitions over six decisions in 24
+worlds, then trained for five full-batch epochs. The policy, critic and
+Adam state remained on the GPU across all five updates. The timed region
+includes four resets to the same initial robot pose with fresh noise.
+
+The median of five samples for 720 transitions was 586.340 ms for Rumoca
+and 2,827.776 ms for deterministic Warp ALL. This gives 1,227.96 versus
+254.62 policy transitions/s, or **4.8228×**. The untimed comparison
+matched 1,310,400 physics and status words, 45,360 controller values and
+14,400 parameter and Adam words bitwise. Timed samples checked the last
+state and optimizer after synchronization. A separate three-update
+Nsight capture counted 167 submissions, two device resets, 15 Adam
+launches and zero phase mismatches in each arm. The native graph used
+39,166 kernels and Warp used 69,312. This measures the hosted linear
+policy on short episodes. Long walking episodes, the published policy
+and large-batch MJLab training remain open comparisons.
+
 The current records cover two different AgiBot tasks on the RTX 3090 at
 320 environments. The SONIC 089 control measured 203.3 transitions/s with
 stock Warp and 206.3 transitions/s with the staged substitutions inside its

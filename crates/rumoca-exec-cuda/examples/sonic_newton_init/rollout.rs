@@ -174,7 +174,14 @@ impl<'a> Step<'a> {
         Ok((graph, force))
     }
 
-    fn initialize(&self, source: &Source<'_>, euler: &euler::Replay) -> Result<()> {
+    fn episode_resets<'d>(
+        &self,
+        source: &Source<'d>,
+        euler: &euler::Replay,
+        controller: Option<&Controller<'_>>,
+        updates: usize,
+    ) -> Result<Vec<CudaGraph<'d>>> {
+        let mut stages = Vec::new();
         let pose = self.state.pose.ok_or("missing live state")?;
         let [time, overflow, ..] = euler.rollout_fields();
         for (name, ptr, width) in [
@@ -185,11 +192,24 @@ impl<'a> Step<'a> {
             ("euler_input_overflow", overflow, 1),
         ] {
             let data = source.words::<WORD>(name, STEPS * width)?;
-            source
-                .device
-                .copy_bytes_h2d(ptr, data[..width].repeat(COUNT).as_flattened())?;
+            let initial = source.upload(&data[..width].repeat(COUNT), 0)?;
+            stages.push(copy(initial, ptr, COUNT * width * WORD));
         }
-        Ok(())
+        // The state is shared across reset graphs. Only the noise source changes.
+        let mut resets = Vec::new();
+        for index in 0..updates {
+            let mut nodes = stages.clone();
+            if let Some(actor) = controller {
+                let root = learner::episode_path(source.root, index);
+                nodes.push(actor.reset_noise(&Source {
+                    root: &root,
+                    ..*source
+                })?);
+            }
+            // Every copy has a disjoint destination and context-owned storage.
+            resets.push(unsafe { source.device.build_graph(&nodes)? });
+        }
+        Ok(resets)
     }
 
     pub(crate) fn verify(
@@ -225,13 +245,15 @@ impl<'a> Step<'a> {
         } else {
             Some(controls(source, batch)?)
         };
+        let updates = training_updates(source)?;
         let learner = if source.root.join("policy_update.cubin").is_file() {
             let actor = controller.as_ref().ok_or("PPO needs the controller")?;
-            Some(learner::Learner::new(
+            Some(learner::Learner::new_schedule(
                 source.device,
                 source.root,
                 actor.weights,
                 actor.history.training_inputs(),
+                updates,
             )?)
         } else {
             None
@@ -249,27 +271,45 @@ impl<'a> Step<'a> {
             let record: Vec<_> = history.iter().map(|field| field.record(step)).collect();
             graphs.push(unsafe { (controls, source.device.build_graph(&record)?) });
         }
-        self.initialize(source, &euler)?;
         let replay = Replay {
+            resets: self.episode_resets(source, &euler, controller.as_ref(), updates)?,
             graphs,
             physics,
             controller,
             learner,
         };
-        replay.reset()?;
-        replay.run(true)?;
-        source.device.synchronize()?;
-        self.check_faults(source)?;
-        check_history(source, &history, batch)?;
-        if let Some(actor) = &replay.controller {
-            actor.check(source)?;
-            actor.history.check(source)?;
-        }
-        if let Some(learner) = &replay.learner {
-            learner.check(true)?;
-        }
+        self.verify_schedule(source, &replay, &history, batch)?;
         if source.root.join("rollout_samples.bin").is_file() {
-            self.measure(source, &euler, &replay, &history)?;
+            self.measure(source, &replay, &history)?;
+        }
+        Ok(())
+    }
+
+    fn verify_schedule(
+        &self,
+        source: &Source<'_>,
+        replay: &Replay<'_>,
+        history: &[Field],
+        batch: bool,
+    ) -> Result<()> {
+        replay.reset()?;
+        for index in 0..replay.resets.len() {
+            let root = learner::episode_path(source.root, index);
+            let episode = Source {
+                root: &root,
+                ..*source
+            };
+            replay.run(index, true)?;
+            source.device.synchronize()?;
+            self.check_faults(source)?;
+            check_history(&episode, history, batch)?;
+            if let Some(actor) = &replay.controller {
+                actor.check(&episode)?;
+                actor.history.check(&episode)?;
+            }
+            if let Some(learner) = &replay.learner {
+                learner.check_at(index, true)?;
+            }
         }
         Ok(())
     }
@@ -292,24 +332,25 @@ impl<'a> Step<'a> {
         Ok(())
     }
 
-    fn measure(
-        &self,
-        source: &Source<'_>,
-        euler: &euler::Replay,
-        replay: &Replay<'_>,
-        history: &[Field],
-    ) -> Result<()> {
+    fn measure(&self, source: &Source<'_>, replay: &Replay<'_>, history: &[Field]) -> Result<()> {
         if !source.standalone || !source.root.join("batch_ctrl.bin").is_file() {
             return Err("timing requires independent standalone worlds".into());
         }
         let samples = u32::from_le_bytes(source.words("rollout_samples", 1)?[0]);
         let mut measurements = Vec::new();
+        let updates = replay.resets.len();
+        let root = learner::episode_path(source.root, updates - 1);
+        let last = Source {
+            root: &root,
+            ..*source
+        };
         for sample in 1..=samples {
-            self.initialize(source, euler)?;
             replay.reset()?;
             source.device.synchronize()?;
             let start = std::time::Instant::now();
-            replay.run(false)?;
+            for index in 0..updates {
+                replay.run(index, false)?;
+            }
             source.device.synchronize()?;
             let elapsed = start.elapsed();
             let seconds = elapsed.as_secs_f64();
@@ -318,16 +359,16 @@ impl<'a> Step<'a> {
                 actor.check(source)?;
             }
             if let Some(learner) = &replay.learner {
-                learner.check(false)?;
+                learner.check_at(updates - 1, false)?;
             }
             for field in history {
-                field.check_final(source)?;
+                field.check_final(&last)?;
             }
             measurements.push(u64::try_from(elapsed.as_nanos())?.to_le_bytes());
             println!(
-                "Standalone rollout sample {sample}: {COUNT} worlds, {STEPS} substeps, {:.6} ms, {:.2} world-steps/s, final state verified",
+                "Standalone rollout sample {sample}: {COUNT} worlds, {updates} × {STEPS} substeps, {:.6} ms, {:.2} world-steps/s, final state verified",
                 seconds * 1000.0,
-                (COUNT * STEPS) as f64 / seconds
+                (COUNT * STEPS * updates) as f64 / seconds
             );
         }
         std::fs::write(
@@ -388,7 +429,22 @@ impl<'a> Step<'a> {
     }
 }
 
+fn training_updates(source: &Source<'_>) -> Result<usize> {
+    if !source.root.join("training_updates.bin").try_exists()? {
+        return Ok(1);
+    }
+    if !source.root.join("policy_update.cubin").is_file() || !source.standalone {
+        return Err("training updates require standalone PPO".into());
+    }
+    let count = i64::from_le_bytes(source.words("training_updates", 1)?[0]);
+    if count <= 0 {
+        return Err("training update count must be positive".into());
+    }
+    Ok(count.try_into()?)
+}
+
 struct Replay<'device> {
+    resets: Vec<CudaGraph<'device>>,
     graphs: Vec<(Option<CudaGraph<'device>>, CudaGraph<'device>)>,
     physics: CudaGraph<'device>,
     controller: Option<Controller<'device>>,
@@ -397,13 +453,19 @@ struct Replay<'device> {
 
 impl Replay<'_> {
     fn reset(&self) -> Result<()> {
+        enqueue([&self.resets[0]])?;
         if let Some(learner) = &self.learner {
             learner.reset()?;
         }
         Ok(())
     }
 
-    fn run(&self, record: bool) -> Result<()> {
+    fn run(&self, index: usize, record: bool) -> Result<()> {
+        // The first pose and optimizer initialization are outside timing.
+        // Episode boundaries inside a sample keep the policy and Adam moments live.
+        if index != 0 {
+            enqueue([&self.resets[index]])?;
+        }
         let collect = record || self.learner.is_some();
         for (step, (controls, snapshot)) in self.graphs.iter().enumerate() {
             if let Some(controls) = controls {
@@ -423,7 +485,7 @@ impl Replay<'_> {
             }
         }
         if let Some(learner) = &self.learner {
-            learner.train()?;
+            learner.train_at(index)?;
         }
         Ok(())
     }

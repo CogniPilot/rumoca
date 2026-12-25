@@ -20,6 +20,7 @@ class WarpPolicy:
 
     def __init__(self, build, fixture, model, data):
         self.data = data
+        self.fixture = fixture
         self.weights = np.fromfile(fixture / "policy_weights.bin", "<f8").reshape(29, 32)
         self.noise = np.fromfile(fixture / "policy_noise.bin", "<f8").reshape(STEPS // 4, STEPS, 29)
         self.w, self.eps = wp.array(np.pad(self.weights, ((0, 1), (0, 0)))), wp.array(self.noise)
@@ -102,15 +103,46 @@ class WarpUpdate:
         shapes = (n*32, n*29, n, n, n*31, n*2, n*30, 960, 1)
         (self.obs, self.act, self.reward, self.done, self.pred, self.adv,
          self.slopes, self.grad, self.divisor) = (wp.empty(size, dtype=wp.float64) for size in shapes)
+        self.restore = []
+        self.graph = self.capture_update(0, self.noise)
+
+    def capture_update(self, update, normalized_noise):
+        # Adam's bias correction uses the cumulative epoch, passed by value.
+        policy, n = self.policy, STEPS * (STEPS // 4)
         with wp.ScopedCapture() as capture:
-            for i in range(1, epochs + 1):
+            if update:
+                wp.copy(self.old, policy.w)
+            for i in range(1, self.epochs + 1):
                 self.launch("predict", n*30, policy.w, self.old, self.obs, self.pred)
                 self.launch("advantage", STEPS, self.pred, self.reward, self.adv)
-                self.launch("slopes", n, self.pred, self.adv, self.noise, self.slopes)
+                self.launch("slopes", n, self.pred, self.adv, normalized_noise, self.slopes)
                 self.launch("gradient", 960, self.slopes, self.obs, self.grad)
                 self.launch("divisor", 1, self.grad, self.divisor)
-                self.launch("adam", 960, policy.w, self.first, self.second, self.grad, self.divisor, step=i)
-        self.graph = capture.graph
+                self.launch("adam", 960, policy.w, self.first, self.second, self.grad, self.divisor,
+                            step=update * self.epochs + i)
+        return capture.graph
+
+    def episodes(self, reset, updates):
+        """Capture each episode boundary and keep all graph inputs resident."""
+        graphs = [(None, self.graph)]
+        if updates == 1:
+            return graphs
+        policy = self.policy
+        self.restore = [(dst, wp.clone(dst)) for dst in (self.old, policy.eps)]
+        self.draws = []
+        for update in range(1, updates):
+            path = policy.fixture / f"update_{update}" / "policy_noise.bin"
+            raw = np.fromfile(path, "<f8").reshape(policy.noise.shape)
+            if not np.isfinite(raw).all():
+                raise ValueError(f"Invalid policy noise in {path}")
+            eps, normalized = wp.array(raw), wp.array(raw / 0.05)
+            self.draws.append((eps, normalized))
+            with wp.ScopedCapture() as boundary:
+                for dst, src in reset:
+                    wp.copy(dst, src)
+                wp.copy(policy.eps, eps)
+            graphs.append((boundary.graph, self.capture_update(update, normalized)))
+        return graphs
 
     def launch(self, name, count, *arrays, step=None):
         args = [pointer(array) for array in arrays]
@@ -120,6 +152,8 @@ class WarpUpdate:
                            args, self.kernel.entry("hosted_policy_" + name))
 
     def reset(self):
+        for dst, src in self.restore:
+            wp.copy(dst, src)
         wp.copy(self.policy.w, self.old)
         self.first.zero_()
         self.second.zero_()
@@ -142,3 +176,18 @@ class WarpUpdate:
                 raise RuntimeError(f"Stock Warp training replay differs in {key}")
             trace[key] = values.copy()
         trace["ppo_epochs"] = self.epochs
+
+    def check_history(self, trace):
+        """Read the actual device buffers used by the captured rollout and PPO update."""
+        shape = (STEPS // 4, STEPS)
+        for name, source, tail in (
+            ("noise", self.policy.eps, (29,)), ("observation", self.obs, (32,)),
+            ("action", self.act, (29,)), ("reward", self.reward, ()), ("terminal", self.done, ()),
+        ):
+            key = f"policy_{name}"
+            values = source.numpy().reshape(shape + tail)
+            if not np.isfinite(values).all():
+                raise RuntimeError(f"Nonfinite {key} in the Warp comparison")
+            if key in trace and not np.array_equal(values.view(np.uint64), trace[key].view(np.uint64)):
+                raise RuntimeError(f"Stock Warp rollout differs in {key}")
+            trace[key] = values.copy()

@@ -109,6 +109,31 @@ fn paired_timing_generates_its_own_reference_and_requires_samples() {
 }
 
 #[test]
+fn consecutive_updates_require_timed_deterministic_ppo() {
+    let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
+    assert_eq!(parse(&[]).unwrap().options.training_updates, 1);
+    assert!(parse(&["--training-updates", "0"]).is_err());
+    let timed = ["--rollout-samples", "3"];
+    let policy = ["--policy-build", "model", "--ppo-epochs", "5"];
+    let updates = ["--training-updates", "2"];
+    let validate = |extra: &[&str]| {
+        let flags = parse(&[&updates[..], extra].concat()).unwrap().options;
+        super::rollout_batch::validate(&flags)
+    };
+    assert!(validate(&timed).is_err());
+    assert!(validate(&policy).is_err());
+    let mut options = parse(&[&timed[..], &policy, &updates].concat())
+        .unwrap()
+        .options;
+    assert!(super::rollout_batch::validate(&options).is_ok());
+    options.compare_warp_default = true;
+    assert!(super::rollout_batch::validate(&options).is_err());
+    options.compare_warp_default = false;
+    options.ppo_epochs = Some(u32::MAX);
+    assert!(super::rollout_batch::validate(&options).is_err());
+}
+
+#[test]
 fn compact_scatter_requires_three_positive_record_counts() {
     let parse = |values: &[&str]| {
         let mut args = ROLLOUT.to_vec();

@@ -36,8 +36,21 @@ SELECT pid, max(entry = 'microduck_observe') AS walking,
        sum(entry = 'hosted_policy_adam') AS epochs
 FROM hosted_kernels GROUP BY pid;
 
+-- A subsequent AgiBot episode begins with five state arrays and new
+-- exploration noise, copied between device allocations in one submission.
+CREATE TEMP VIEW hosted_copies AS
+WITH bounds AS (SELECT DISTINCT pid, begin_ns, end_ns FROM hosted_submissions)
+SELECT pid, correlationId AS launch, count(*) AS copies,
+       sum(copyKind != 8) AS off_device
+FROM bounds JOIN CUPTI_ACTIVITY_KIND_MEMCPY
+  ON globalPid >> 24 = pid AND start BETWEEN begin_ns AND end_ns
+GROUP BY pid, correlationId;
+
 CREATE TEMP VIEW hosted_phases AS
-SELECT pid, launch, ordinal,
+WITH sequence AS (
+  SELECT *, ordinal % 56 AS position FROM hosted_submissions
+)
+SELECT pid, launch, ordinal, coalesce(off_device, 0) AS off_device,
   CASE WHEN max(entry = 'hosted_policy_predict') THEN 'update'
        WHEN max(entry = 'hosted_policy_actor') THEN 'decision'
        WHEN max(entry = 'sonic_policy_scatter_motor') THEN 'held'
@@ -45,24 +58,27 @@ SELECT pid, launch, ordinal,
        WHEN max(entry = 'MicroDuckBranches') THEN 'physics'
        WHEN max(entry GLOB '_kinematics_branch_*') THEN 'physics'
        WHEN max(entry = 'Agibot089ResidentKinematics') AND max(entry = 'sonic_newton_continue') THEN 'physics'
+       WHEN count(entry) = 0 AND copies = 6 AND off_device = 0 THEN 'reset'
        ELSE 'other' END AS phase,
   CASE WHEN walking AND ordinal = 25 THEN 'update'
        WHEN walking AND ordinal > 25 THEN 'extra'
        WHEN walking AND ordinal % 4 = 1 THEN 'decision'
        WHEN walking THEN 'physics'
-       WHEN ordinal = 55 THEN 'update'
-       WHEN ordinal > 55 THEN 'extra'
-       WHEN ordinal % 9 = 1 THEN 'decision'
-       WHEN ordinal % 9 = 0 THEN 'transition'
-       WHEN ordinal % 9 IN (3, 5, 7) THEN 'held'
+       WHEN position = 55 THEN 'update'
+       WHEN position = 0 THEN 'reset'
+       WHEN position % 9 = 1 THEN 'decision'
+       WHEN position % 9 = 0 THEN 'transition'
+       WHEN position % 9 IN (3, 5, 7) THEN 'held'
        ELSE 'physics' END AS expected
-FROM hosted_submissions JOIN hosted_runs USING (pid) LEFT JOIN hosted_kernels USING (pid, launch)
+FROM sequence JOIN hosted_runs USING (pid) LEFT JOIN hosted_kernels USING (pid, launch)
+LEFT JOIN hosted_copies USING (pid, launch)
 GROUP BY pid, launch, ordinal;
 
 SELECT arm, count(*) AS submissions, sum(phase != expected) AS wrong_phase,
        sum(phase = 'decision') AS decisions, sum(phase = 'held') AS held,
        sum(phase = 'physics') AS physics, sum(phase = 'transition') AS transitions,
-       sum(phase = 'update') AS updates, epochs, kernels
+       sum(phase = 'update') AS updates, sum(phase = 'reset') AS resets,
+       epochs, kernels, sum(off_device) AS off_device
 FROM hosted_phases JOIN hosted_runs USING (pid) GROUP BY pid ORDER BY arm;
 
 -- Compare order and geometry across all ticks. Names and register counts

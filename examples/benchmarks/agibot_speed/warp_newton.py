@@ -33,6 +33,7 @@ ROW_INPUTS = (
     "jtdaj_adr", "jtdaj_nrow", "jtdaj_nblock",
 )
 STATE_OUTPUTS = ("qacc", "qfrc_constraint", "solver_niter")
+ROLLOUT_STATE = ("qpos", "qvel", "qacc_warmstart", "time", "overflow")
 ROW_OUTPUTS = ("Ma", "force", "state")
 ACTUATION_INPUTS = ("ctrl", "qfrc_applied", "qfrc_bias", "qfrc_passive", "qfrc_gravcomp")
 ACTUATION_OUTPUTS = (
@@ -46,6 +47,17 @@ DYNAMICS_OUTPUTS = STATE_FIELDS[1:-1] + (
 
 def host_fields(owner, names):
     return {name: getattr(owner, name)[0:1].numpy()[0] for name in names}
+
+
+def batch_values(data):
+    result = {f"batch_euler_output_{name}": getattr(data, name)[:STEPS].numpy()
+              for name in ROLLOUT_STATE}
+    for name in ("ctrl", "ne", "nf", "nl", "nefc", *STATE_OUTPUTS):
+        result[f"batch_{name}"] = getattr(data, name)[:STEPS].numpy()
+    count = int(data.nacon.numpy()[0])
+    ids = data.contact.worldid.numpy()[:count]
+    result["batch_contact_count"] = np.bincount(ids, minlength=STEPS)[:STEPS].astype("<i4")
+    return result
 
 
 def capture_euler_step(gpu_model, data, trace, batch=False):
@@ -73,13 +85,7 @@ def capture_euler_step(gpu_model, data, trace, batch=False):
     trace[-1].update({f"euler_output_{name}": value for name, value in
                      host_fields(data, ("qpos", "qvel", "time", "overflow", "qacc_warmstart")).items()})
     if batch:
-        for name in ("qpos", "qvel", "time", "overflow", "qacc_warmstart"):
-            trace[-1][f"batch_euler_output_{name}"] = getattr(data, name)[:STEPS].numpy()
-        for name in ("ctrl", "ne", "nf", "nl", "nefc", *STATE_OUTPUTS):
-            trace[-1][f"batch_{name}"] = getattr(data, name)[:STEPS].numpy()
-        count = int(data.nacon.numpy()[0])
-        ids = data.contact.worldid.numpy()[:count]
-        trace[-1]["batch_contact_count"] = np.bincount(ids, minlength=STEPS)[:STEPS].astype("<i4")
+        trace[-1].update(batch_values(data))
 
 
 def capture(model, initial, worlds, deterministic=False, post_line_gradient=False, euler=False,
@@ -319,10 +325,55 @@ def verify(trace):
     }
 
 
+def capture_audit_step(engine, data):
+    """Save the integrator's temporary solve output only in the untimed graph."""
+    acceleration = wp.empty_like(data.qacc)
+    factor_solve = smooth.factor_solve_i
+    solves = 0
+
+    def snapshot(m, d, mass, factor, diagonal, output, rhs, *args, **kwargs):
+        nonlocal solves
+        factor_solve(m, d, mass, factor, diagonal, output, rhs, *args, **kwargs)
+        if rhs is d.efc.Ma:
+            wp.copy(acceleration, output)
+            solves += 1
+
+    with patch.object(smooth, "factor_solve_i", snapshot), wp.ScopedCapture() as capture:
+        mjw.step(engine, data)
+    if solves != 1:
+        raise RuntimeError("Expected one damping-adjusted solve in the captured Warp step")
+    return capture.graph, acceleration
+
+
+def audit_step(data, policy, expected, step, *, stock_default=False, record=False, acceleration=None):
+    frames = attachment_frames(data, STEPS)
+    if policy and policy.status.numpy().any():
+        raise RuntimeError(f"Stock Warp policy failed at substep {step}")
+    if stock_default:
+        if (data.overflow.numpy().any() or not np.isfinite(data.qpos.numpy()).all()
+                or not np.isfinite(data.qvel.numpy()).all()
+                or not np.array_equal(data.time.numpy(), expected["batch_euler_output_time"][step])):
+            raise RuntimeError(f"Invalid default Warp training state at substep {step}")
+        return
+    values = batch_values(data)
+    values.update({f"batch_{name}": value for name, value in frames.items()})
+    if acceleration is not None:
+        values["batch_euler_step_acceleration"] = acceleration.numpy()
+    for key, value in values.items():
+        target = expected[key][step]
+        if target.shape != value.shape or target.dtype != value.dtype or not np.isfinite(value).all():
+            raise RuntimeError(f"Invalid Warp graph output at substep {step} in {key}")
+        if record:
+            target[...] = value
+        elif not np.array_equal(value.view(np.uint32), target.view(np.uint32)):
+            raise RuntimeError(f"Stock Warp graph differs at substep {step} in {key}")
+
+
 def time_reference(model, initial, trace, samples, policy_factory=None, update_factory=None,
-                   *, stock_default=False):
+                   *, stock_default=False, training_updates=1):
     """Time uninstrumented stock Warp graph submissions after checking every world."""
-    state = ("qpos", "qvel", "qacc_warmstart", "time", "overflow")
+    if training_updates > 1 and (stock_default or not update_factory):
+        raise ValueError("Multiple updates require a deterministic PPO comparison")
     with wp.ScopedDevice("cuda:0"):
         engine, data = gpu_data(model, initial, STEPS)
         if stock_default:
@@ -334,7 +385,7 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
             engine, data = gpu_data(model, initial, STEPS)
         else:
             engine.opt.deterministic = DeterminismType.ALL
-        reset = [(getattr(data, key), wp.clone(getattr(data, key))) for key in state]
+        reset = [(getattr(data, key), wp.clone(getattr(data, key))) for key in ROLLOUT_STATE]
         controls = [wp.array(row, device=data.ctrl.device) for row in trace["batch_ctrl"]]
         policy = policy_factory(data) if policy_factory else None
         learner = update_factory(policy) if update_factory else None
@@ -356,30 +407,15 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
         with wp.ScopedCapture() as capture_graph:
             mjw.step(engine, data)
 
-        def check(step):
-            frames = attachment_frames(data, STEPS)
-            if stock_default:
-                if (data.overflow.numpy().any() or policy.status.numpy().any()
-                        or not np.isfinite(data.qpos.numpy()).all()
-                        or not np.isfinite(data.qvel.numpy()).all()
-                        or not np.array_equal(data.time.numpy(), trace["batch_euler_output_time"][step])):
-                    raise RuntimeError(f"Invalid default Warp training state at substep {step}")
-                return
-            if policy and (policy.status.numpy().any() or not np.array_equal(
-                    data.ctrl.numpy().view(np.uint32), trace["batch_ctrl"][step].view(np.uint32))):
-                raise RuntimeError(f"Stock Warp policy replay differs at substep {step}")
-            for key in state + ("ne", "nf", "nl", "nefc", *STATE_OUTPUTS):
-                name = "batch_euler_output_" + key if key in state else "batch_" + key
-                actual = getattr(data, key).numpy().view(np.uint32)
-                if not np.array_equal(actual, trace[name][step].view(np.uint32)):
-                    raise RuntimeError(f"Stock Warp graph differs at substep {step} in {key}")
-            for key, values in frames.items():
-                if not np.array_equal(values.view(np.uint32), trace[f"batch_{key}"][step].view(np.uint32)):
-                    raise RuntimeError(f"Stock Warp graph differs at substep {step} in {key}")
-            count = int(data.nacon.numpy()[0])
-            contacts = np.bincount(data.contact.worldid.numpy()[:count], minlength=STEPS)
-            if not np.array_equal(contacts, trace["batch_contact_count"][step]):
-                raise RuntimeError(f"Stock Warp graph contact count differs at substep {step}")
+        episodes = learner.episodes(reset, training_updates) if learner else [(None, None)]
+        references = [trace]
+        audit_graph, acceleration = capture_graph.graph, None
+        if training_updates > 1:
+            audit_graph, acceleration = capture_audit_step(engine, data)
+            trace["training_updates"] = np.int64(training_updates)
+            for _ in range(1, training_updates):
+                references.append({name: np.empty_like(value) for name, value in trace.items()
+                                   if name.startswith("batch_")})
 
         elapsed = []
         for sample in range(samples + 1):
@@ -389,34 +425,48 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
                 learner.reset()
             wp.synchronize()
             start = perf_counter_ns()
-            for step, control in enumerate(controls):
-                if policy:
-                    wp.capture_launch(drives[step if step % 4 == 0 else 1])
-                else:
-                    wp.copy(data.ctrl, control)
-                wp.capture_launch(capture_graph.graph)
-                if policy and step % 4 == 3:
-                    wp.capture_launch(transitions[step // 4])
-                if sample == 0:
-                    check(step)
-            if learner:
-                wp.capture_launch(learner.graph)
+            for index, (boundary, update) in enumerate(episodes):
+                # The original trace already includes episode zero's acceleration.
+                # Warm the timed physics graph itself before auditing extra episodes.
+                record = not sample and index > 0
+                physics = audit_graph if record else capture_graph.graph
+                if boundary is not None:
+                    wp.capture_launch(boundary)
+                for step, control in enumerate(controls):
+                    if policy:
+                        wp.capture_launch(drives[step if step % 4 == 0 else 1])
+                    else:
+                        wp.copy(data.ctrl, control)
+                    wp.capture_launch(physics)
+                    if policy and step % 4 == 3:
+                        wp.capture_launch(transitions[step // 4])
+                    if not sample:
+                        audit_step(data, policy, references[index], step, stock_default=stock_default,
+                                   record=record, acceleration=acceleration if record else None)
+                if update is not None:
+                    wp.capture_launch(update)
+                    if not sample and training_updates > 1:
+                        learner.check_history(references[index])
+                        learner.check(references[index])
             wp.synchronize()
             duration = perf_counter_ns() - start
             if learner:
                 # Default Warp uses unordered atomic sums. Keep its numerical
                 # results out of the exact deterministic comparison archive.
-                learner.check({} if stock_default else trace)
+                learner.check({} if stock_default else references[-1])
                 if stock_default and (learner.done.numpy().any() or
                                       np.array_equal(policy.w.numpy(), learner.old.numpy())):
                     raise RuntimeError("Unexpected terminal state or unchanged default Warp policy")
             if sample:
-                check(STEPS - 1)
+                audit_step(data, policy, references[-1], STEPS - 1, stock_default=stock_default)
                 elapsed.append(duration)
                 if stock_default:
                     print(f"Default Warp sample {sample}: {duration / 1e6:.6f} ms, throughput only")
                 else:
                     print(f"Warp rollout sample {sample}: {duration / 1e6:.6f} ms, final state verified")
+        for index, episode in enumerate(references[1:], 1):
+            trace.update({f"update_{index}_{key}": value for key, value in episode.items()
+                          if key != "ppo_epochs"})
         if learner:
             learner.kernel.close()
         if policy:
@@ -446,6 +496,8 @@ def main():
     parser.add_argument("--policy-build", type=Path,
                         help="Run the same Modelica actor and actuators on stock Warp.")
     parser.add_argument("--ppo-epochs", type=int, help="Run the compiled full-batch update after collection.")
+    parser.add_argument("--training-updates", type=int, default=1,
+                        help="Consecutive PPO updates per sample, each with a fresh 24-step rollout.")
     parser.add_argument("--time-default", action="store_true",
                         help="Also measure stock Warp with its default unordered reductions.")
     args = parser.parse_args()
@@ -466,6 +518,12 @@ def main():
         parser.error("Use cargo xtask to supply policy inputs for paired timing")
     if args.ppo_epochs is not None and (not args.policy_build or args.ppo_epochs < 1):
         parser.error("PPO requires --policy-build and a positive epoch count")
+    if args.training_updates < 1:
+        parser.error("--training-updates must be positive")
+    if args.training_updates > 1 and (not args.ppo_epochs or not args.deterministic or args.time_default):
+        parser.error("Multiple training updates require deterministic PPO without --time-default")
+    if args.ppo_epochs and args.ppo_epochs * args.training_updates > np.iinfo(np.uint32).max:
+        parser.error("The final PPO epoch exceeds the Adam iteration range")
     if args.time_default and not args.ppo_epochs:
         parser.error("Default Warp throughput requires a paired PPO update")
     check_gpu_versions()
@@ -490,7 +548,7 @@ def main():
     summary = verify(trace)
     if args.timing_samples:
         trace["warp_ns"] = time_reference(model, initial, trace, args.timing_samples,
-                                          policy_factory, update_factory)
+                                          policy_factory, update_factory, training_updates=args.training_updates)
         if args.time_default:
             trace["warp_default_ns"] = time_reference(model, initial, trace, args.timing_samples,
                                                       policy_factory, update_factory, stock_default=True)

@@ -3326,6 +3326,27 @@ Timed trials check final state and optimizer values after synchronization.
 Use 144 transitions per update to compare policy throughput. Counting all
 576 physics substeps would inflate both training rates fourfold.
 
+Use `--training-updates N` to train over multiple fixed-length episodes
+per timed sample. For example, this runs five updates per sample.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/sequence" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 \
+  --rollout-samples 5 --training-updates 5
+```
+
+The first episode uses the single-update inputs. Each subsequent episode
+restores the starting physics state on device, takes fresh Gaussian draws
+and uses the weights learned by the preceding update. The critic, Adam
+moments and bias-correction step carry across episodes. The timed interval
+includes these boundaries, all five collections and all 25 PPO epochs.
+The clock stops after one final synchronization. Each sample starts from
+the same seed and optimizer state. An untimed pass compares each episode
+bitwise and independently checks PPO in Rust using the previous GPU state.
+The archive records the update count. Supply the same count on replay.
+Multiple updates require the deterministic comparison with PPO enabled.
+
 * Add `--compare-warp-default` to time Warp's unordered reductions separately.
   Only the deterministic ALL reference supplies the bitwise comparison.
 * For native-only replay, replace both `--compare-warp` and
@@ -3380,6 +3401,10 @@ last submission runs the complete PPO update. A physics slot needs 48
 observations across the two processes and a learner slot needs two.
 A single shape means equal grid, block and dynamic shared memory sizes.
 Check entry order, register counts and instruction bytes separately.
+For multiple updates, expect 55 submissions per update plus one device
+reset graph between updates. With `--training-updates 3` both arms should
+report 167 submissions, two resets, 15 Adam calls, zero phase errors
+and no off-device copies.
 
 #### Directed convex collision checks
 
