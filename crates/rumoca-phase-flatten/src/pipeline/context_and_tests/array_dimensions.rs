@@ -13,7 +13,9 @@ impl Context {
                 continue;
             }
             let dims_to_use = try_infer_better_dims(var);
-            self.array_dimensions.insert(name.to_string(), dims_to_use);
+            self.values
+                .dimensions_mut()
+                .insert(name.to_string(), dims_to_use);
         }
     }
 
@@ -21,7 +23,8 @@ impl Context {
     pub(super) fn infer_dims_from_literals(&mut self, flat: &Model) {
         for (name, var) in &flat.variables {
             if self
-                .array_dimensions
+                .values
+                .dimensions()
                 .contains_key(name.to_string().as_str())
             {
                 continue;
@@ -31,7 +34,8 @@ impl Context {
             {
                 #[cfg(feature = "tracing")]
                 tracing::debug!(var = %name, dims = ?inferred_dims, "inferred array dimensions from binding");
-                self.array_dimensions
+                self.values
+                    .dimensions_mut()
                     .insert(name.to_string(), inferred_dims);
             }
         }
@@ -90,14 +94,16 @@ impl Context {
 
         // Check if we should update (MLS §10.1)
         let should_update = self
-            .array_dimensions
+            .values
+            .dimensions()
             .get(name)
             .is_none_or(|existing| dims_are_better(&inferred_dims, existing));
 
         if should_update {
             #[cfg(feature = "tracing")]
             tracing::debug!(var = %name, dims = ?inferred_dims, "inferred array dimensions from builtin");
-            self.array_dimensions
+            self.values
+                .dimensions_mut()
                 .insert(name.to_string(), inferred_dims);
             true
         } else {
@@ -141,10 +147,10 @@ impl Context {
             return None;
         }
 
-        let direct_dims = self.array_dimensions.get(&target_name);
+        let direct_dims = self.values.dimensions().get(&target_name);
         let resolved_name = self.resolve_alias(&target_name);
         let alias_dims = (resolved_name != target_name)
-            .then(|| self.array_dimensions.get(&resolved_name))
+            .then(|| self.values.dimensions().get(&resolved_name))
             .flatten();
 
         // Use better (more complete) dimensions
@@ -152,12 +158,15 @@ impl Context {
 
         // Update if we don't have dims or new dims are better
         let should_update = self
-            .array_dimensions
+            .values
+            .dimensions()
             .get(name)
             .is_none_or(|existing| dims_are_better(&target_dims, existing));
 
         if should_update {
-            self.array_dimensions.insert(name.to_string(), target_dims);
+            self.values
+                .dimensions_mut()
+                .insert(name.to_string(), target_dims);
             Some(())
         } else {
             None
@@ -169,19 +178,19 @@ impl Context {
     /// Returns the dimensions vector if the variable has array dimensions,
     /// or None for scalar variables.
     pub(crate) fn get_array_dimensions(&self, name: &str) -> Option<&Vec<i64>> {
-        self.array_dimensions.get(name)
+        self.values.dimensions().get(name)
     }
 
     /// Look up array dimensions, resolving through aliases if needed.
     pub(crate) fn get_array_dims(&self, name: &str) -> Option<Vec<i64>> {
         // Try direct lookup first
-        if let Some(dims) = self.array_dimensions.get(name) {
+        if let Some(dims) = self.values.dimensions().get(name) {
             return Some(dims.clone());
         }
         // Try alias resolution
         let resolved = self.resolve_alias(name);
         if resolved != name {
-            return self.array_dimensions.get(&resolved).cloned();
+            return self.values.dimensions().get(&resolved).cloned();
         }
         None
     }

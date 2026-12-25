@@ -198,8 +198,8 @@ impl Context {
             .collect();
 
         for (name, val) in new_vals {
-            if self.parameter_values.get(&name).copied() != Some(val) {
-                self.parameter_values.insert(name.clone(), val);
+            if self.values.integers().get(&name).copied() != Some(val) {
+                self.values.integers_mut().insert(name.clone(), val);
                 progress = true;
             }
         }
@@ -227,16 +227,16 @@ impl Context {
         var_context: Option<&'a str>,
     ) -> ParamEvalContext<'a> {
         ParamEvalContext::new(
-            &self.parameter_values,
-            &self.real_parameter_values,
-            &self.boolean_parameter_values,
-            &self.enum_parameter_values,
-            &self.array_dimensions,
+            self.values.integers(),
+            self.values.reals(),
+            self.values.booleans(),
+            self.values.enumerations(),
+            self.values.dimensions(),
             &self.functions,
             var_context,
         )
         .with_translation(
-            &self.aggregate_parameter_values,
+            self.values.aggregates(),
             &self.resource_roots,
             &self.declared_enumeration_literals,
         )
@@ -252,9 +252,7 @@ impl Context {
         let mut param_evaluator = ParamEvaluator::new(&self.param_eval_context(None));
         let new_vals: Vec<(String, rumoca_eval_flat::constant::Value)> = params
             .iter()
-            .filter(|param| {
-                param.aggregate && !self.aggregate_parameter_values.contains_key(param.name)
-            })
+            .filter(|param| param.aggregate && !self.values.aggregates().contains_key(param.name))
             .filter_map(
                 |ParamBinding {
                      name,
@@ -270,7 +268,7 @@ impl Context {
             )
             .collect();
         let progress = !new_vals.is_empty();
-        self.aggregate_parameter_values.extend(new_vals);
+        self.values.aggregates_mut().extend(new_vals);
         progress
     }
 
@@ -297,8 +295,8 @@ impl Context {
 
         let mut progress = false;
         for (name, val) in new_vals {
-            if self.boolean_parameter_values.get(&name).copied() != Some(val) {
-                self.boolean_parameter_values.insert(name, val);
+            if self.values.booleans().get(&name).copied() != Some(val) {
+                self.values.booleans_mut().insert(name, val);
                 progress = true;
             }
         }
@@ -335,12 +333,13 @@ impl Context {
         let mut progress = false;
         for (name, val) in new_vals {
             if self
-                .real_parameter_values
+                .values
+                .reals()
                 .get(&name)
                 .copied()
                 .is_none_or(|existing| existing != val)
             {
-                self.real_parameter_values.insert(name, val);
+                self.values.reals_mut().insert(name, val);
                 progress = true;
             }
         }
@@ -364,13 +363,13 @@ impl Context {
     /// Look up an integer parameter value, resolving through aliases if needed.
     pub(crate) fn get_integer_param(&self, name: &str) -> Option<i64> {
         // Try direct lookup in integer parameters first
-        if let Some(val) = self.parameter_values.get(name).copied() {
+        if let Some(val) = self.values.integers().get(name).copied() {
             return Some(val);
         }
         // Try alias resolution for integers
         let resolved = self.resolve_alias(name);
         if resolved != name
-            && let Some(val) = self.parameter_values.get(&resolved).copied()
+            && let Some(val) = self.values.integers().get(&resolved).copied()
         {
             return Some(val);
         }
@@ -380,13 +379,13 @@ impl Context {
     /// Look up a boolean parameter value, resolving through aliases if needed.
     pub(crate) fn get_boolean_param(&self, name: &str) -> Option<bool> {
         // Try direct lookup first
-        if let Some(val) = self.boolean_parameter_values.get(name) {
+        if let Some(val) = self.values.booleans().get(name) {
             return Some(*val);
         }
         // Try alias resolution
         let resolved = self.resolve_alias(name);
         if resolved != name {
-            return self.boolean_parameter_values.get(&resolved).copied();
+            return self.values.booleans().get(&resolved).copied();
         }
         None
     }

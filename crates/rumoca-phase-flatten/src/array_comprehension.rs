@@ -32,11 +32,12 @@ pub(crate) fn extract_component_array_dimensions(
         let name = instance_data.qualified_name.to_flat_string();
 
         // Don't overwrite existing dimensions (might be more accurate from flat model).
-        if ctx.array_dimensions.contains_key(&name) {
+        if ctx.values.dimensions().contains_key(&name) {
             continue;
         }
 
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert(name, instance_data.dims.clone());
     }
 
@@ -45,8 +46,9 @@ pub(crate) fn extract_component_array_dimensions(
     // the parent path "plug_p.pin" is registered with dimensions [3] for use
     // in array equation expansion (MLS §10.5).
     for (name, dims) in &overlay.array_parent_dims {
-        if !ctx.array_dimensions.contains_key(name.as_str()) {
-            ctx.array_dimensions
+        if !ctx.values.dimensions().contains_key(name.as_str()) {
+            ctx.values
+                .dimensions_mut()
                 .insert(name.to_flat_string(), dims.clone());
         }
     }
@@ -132,7 +134,8 @@ pub(crate) fn expand_array_comprehension_bindings(
             )
         {
             complete_unknown_extents(&mut flat_var.dims, &inferred_dims);
-            ctx.array_dimensions
+            ctx.values
+                .dimensions_mut()
                 .insert(var_name.to_string(), flat_var.dims.clone());
             continue;
         }
@@ -171,7 +174,8 @@ pub(crate) fn expand_array_comprehension_bindings(
 
         if let Some(inferred_dims) = infer_array_dimensions(&flat_binding) {
             complete_unknown_extents(&mut flat_var.dims, &inferred_dims);
-            ctx.array_dimensions
+            ctx.values
+                .dimensions_mut()
                 .insert(var_name.to_string(), flat_var.dims.clone());
             #[cfg(feature = "tracing")]
             tracing::debug!(

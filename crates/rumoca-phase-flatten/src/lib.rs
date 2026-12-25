@@ -1210,8 +1210,8 @@ mod nested_class_constant_scope_tests {
 
         extract_nested_class_constants(&tree, &class_index, &outer, "Outer", &mut ctx);
 
-        assert_eq!(ctx.parameter_values.get("PkgAlias.nX"), Some(&2));
-        assert_eq!(ctx.parameter_values.get("nX"), Some(&2));
+        assert_eq!(ctx.values.integers().get("PkgAlias.nX"), Some(&2));
+        assert_eq!(ctx.values.integers().get("nX"), Some(&2));
         assert!(
             !ctx.constant_values.keys().any(|key| {
                 key == "cellData"

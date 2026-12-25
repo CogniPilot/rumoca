@@ -81,7 +81,7 @@ impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> 
         if self.refuses(ctx, &name, &prefix) {
             return None;
         }
-        scoped_lookup_map(&ctx.boolean_parameter_values, &name, &prefix)
+        scoped_lookup_map(ctx.values.booleans(), &name, &prefix)
     }
 
     fn call_integer(
@@ -309,8 +309,8 @@ pub(crate) fn is_structural_expression(
             // Fallback for constants/parameters injected from class/package scopes
             // that are tracked in scalar lookup maps.
             if scoped_lookup_integer_param(ctx, &cref_name, prefix).is_some()
-                || scoped_lookup_map(&ctx.boolean_parameter_values, &cref_name, prefix).is_some()
-                || scoped_lookup_map(&ctx.enum_parameter_values, &cref_name, prefix).is_some()
+                || scoped_lookup_map(ctx.values.booleans(), &cref_name, prefix).is_some()
+                || scoped_lookup_map(ctx.values.enumerations(), &cref_name, prefix).is_some()
             {
                 return true;
             }
@@ -446,7 +446,7 @@ pub(crate) fn try_resolve_enum_value(
             if let Some(ctx) = ctx {
                 let cref_name = cr.to_string();
                 if let Some(enum_val) =
-                    scoped_lookup_map(&ctx.enum_parameter_values, &cref_name, prefix)
+                    scoped_lookup_map(ctx.values.enumerations(), &cref_name, prefix)
                 {
                     return Some(enum_val);
                 }
@@ -502,10 +502,11 @@ fn scoped_lookup_real_param(ctx: &Context, name: &str, prefix: &ast::QualifiedNa
 /// (MLS 3.7 §10.6.13); it has no Real copy to read.
 fn lookup_real_exact_or_unindexed(ctx: &Context, key: &str) -> Option<f64> {
     let value = |key: &str| {
-        ctx.real_parameter_values
+        ctx.values
+            .reals()
             .get(key)
             .copied()
-            .or_else(|| ctx.parameter_values.get(key).map(|value| *value as f64))
+            .or_else(|| ctx.values.integers().get(key).map(|value| *value as f64))
     };
     value(key).or_else(|| {
         crate::path_utils::unindexed_lookup_variants(key)
@@ -788,7 +789,8 @@ mod tests {
     #[test]
     fn integer_comparison_uses_unindexed_integral_real_scope() {
         let mut ctx = Context::new();
-        ctx.real_parameter_values
+        ctx.values
+            .reals_mut()
             .insert("adaptor.filter.transferFunction[1].nx".to_string(), 1.0);
 
         let prefix = ast::QualifiedName::from_dotted("adaptor.filter[1].transferFunction[1]");
@@ -800,7 +802,7 @@ mod tests {
     #[test]
     fn enum_equality_accepts_suffix_qualification() {
         let mut ctx = Context::new();
-        ctx.enum_parameter_values.insert(
+        ctx.values.enumerations_mut().insert(
             "controllerType".to_string(),
             "Modelica.Blocks.Types.SimpleController.PI".to_string(),
         );
@@ -816,7 +818,7 @@ mod tests {
     #[test]
     fn enum_equality_accepts_shared_type_literal_tail() {
         let mut ctx = Context::new();
-        ctx.enum_parameter_values.insert(
+        ctx.values.enumerations_mut().insert(
             "frameResolve".to_string(),
             "sensor_frame_a2.MultiBody.Types.ResolveInFrameA.frame_resolve".to_string(),
         );
@@ -832,7 +834,7 @@ mod tests {
     #[test]
     fn enum_equality_of_different_enum_types_is_not_decided() {
         let mut ctx = Context::new();
-        ctx.enum_parameter_values.insert(
+        ctx.values.enumerations_mut().insert(
             "mode".to_string(),
             "Modelica.Blocks.Types.Init.PI".to_string(),
         );
@@ -848,7 +850,7 @@ mod tests {
     #[test]
     fn non_structural_boolean_parameter_is_not_structural() {
         let mut ctx = Context::new();
-        ctx.boolean_parameter_values.insert("cp".to_string(), false);
+        ctx.values.booleans_mut().insert("cp".to_string(), false);
         ctx.non_structural_params.insert("cp".to_string());
 
         let expr = cref_expr("cp");
@@ -865,7 +867,7 @@ mod tests {
     #[test]
     fn structural_short_circuit_does_not_read_non_structural_rhs() {
         let mut ctx = Context::new();
-        ctx.boolean_parameter_values.insert("p".to_string(), true);
+        ctx.values.booleans_mut().insert("p".to_string(), true);
         ctx.non_structural_params.insert("p".to_string());
         let and = |lhs, rhs| ast::Expression::Binary {
             op: rumoca_core::OpBinary::And,
@@ -895,7 +897,7 @@ mod tests {
     #[test]
     fn structural_parameter_can_be_evaluated_for_branch_selection() {
         let mut ctx = Context::new();
-        ctx.boolean_parameter_values.insert("cp".to_string(), false);
+        ctx.values.booleans_mut().insert("cp".to_string(), false);
         ctx.structural_params.insert("cp".to_string());
 
         let expr = cref_expr("cp");
@@ -913,7 +915,8 @@ mod tests {
     #[test]
     fn known_constant_boolean_from_lookup_is_structural() {
         let mut ctx = Context::new();
-        ctx.boolean_parameter_values
+        ctx.values
+            .booleans_mut()
             .insert("fixedX".to_string(), false);
 
         let expr = cref_expr("fixedX");
@@ -933,7 +936,7 @@ mod tests {
     #[test]
     fn a_real_lookup_reads_an_integer() {
         let mut ctx = Context::new();
-        ctx.parameter_values.insert("pipe.n".to_string(), 3);
+        ctx.values.integers_mut().insert("pipe.n".to_string(), 3);
         assert_eq!(lookup_real_exact_or_unindexed(&ctx, "pipe.n"), Some(3.0));
         assert_eq!(lookup_real_exact_or_unindexed(&ctx, "pipe[2].n"), Some(3.0));
     }

@@ -417,8 +417,9 @@ mod tests {
     #[test]
     fn test_eval_integer_params_overwrites_stale_seed_value() {
         let mut ctx = Context::new();
-        ctx.parameter_values.insert("pipe.n".to_string(), 3);
-        ctx.parameter_values
+        ctx.values.integers_mut().insert("pipe.n".to_string(), 3);
+        ctx.values
+            .integers_mut()
             .insert("pipe.flowModel.n".to_string(), 5);
 
         let params = vec![(
@@ -452,8 +453,10 @@ mod tests {
     #[test]
     fn test_modified_integer_binding_resolves_in_enclosing_scope() {
         let mut ctx = Context::new();
-        ctx.parameter_values.insert("order".to_string(), 3);
-        ctx.parameter_values.insert("filter.order".to_string(), 2);
+        ctx.values.integers_mut().insert("order".to_string(), 3);
+        ctx.values
+            .integers_mut()
+            .insert("filter.order".to_string(), 2);
 
         let params = vec![(
             "filter.order".to_string(),
@@ -512,8 +515,8 @@ mod tests {
 
         ctx.build_parameter_lookup(&flat, &tree);
 
-        assert_eq!(ctx.real_parameter_values.get("line1.TD"), Some(&0.001));
-        assert_eq!(ctx.real_parameter_values.get("line2.TD"), Some(&0.001));
+        assert_eq!(ctx.values.reals().get("line1.TD"), Some(&0.001));
+        assert_eq!(ctx.values.reals().get("line2.TD"), Some(&0.001));
     }
 
     #[test]
@@ -555,8 +558,8 @@ mod tests {
 
         ctx.build_parameter_lookup(&flat, &tree);
 
-        assert_eq!(ctx.real_parameter_values.get("td"), Some(&0.002));
-        assert_eq!(ctx.real_parameter_values.get("line2.TD"), None);
+        assert_eq!(ctx.values.reals().get("td"), Some(&0.002));
+        assert_eq!(ctx.values.reals().get("line2.TD"), None);
     }
 
     #[test]
@@ -612,7 +615,8 @@ mod tests {
         let expected = 100.0e3 * (1.0e-6_f64 * 15.0e-12_f64).sqrt() / 2.0;
         for name in ["line1.TD", "line2.TD"] {
             let value = ctx
-                .real_parameter_values
+                .values
+                .reals()
                 .get(name)
                 .copied()
                 .expect("line delay should evaluate");
@@ -625,7 +629,8 @@ mod tests {
     #[test]
     fn test_get_integer_param_does_not_answer_from_a_real() {
         let mut ctx = Context::new();
-        ctx.real_parameter_values
+        ctx.values
+            .reals_mut()
             .insert("load.PRef".to_string(), 100.0);
 
         assert_eq!(ctx.get_integer_param("load.PRef"), None);
@@ -638,9 +643,9 @@ mod tests {
     fn test_a_real_parameter_is_written_to_the_real_inventory_only() {
         let mut ctx = Context::new();
         ctx.eval_scalar_passes_declared(DeclaredScalar::Real, &[("gain".to_string(), int_lit(3))]);
-        assert_eq!(ctx.real_parameter_values.get("gain"), Some(&3.0));
-        assert_eq!(ctx.parameter_values.get("gain"), None);
-        assert_eq!(ctx.boolean_parameter_values.get("gain"), None);
+        assert_eq!(ctx.values.reals().get("gain"), Some(&3.0));
+        assert_eq!(ctx.values.integers().get("gain"), None);
+        assert_eq!(ctx.values.booleans().get("gain"), None);
     }
 
     /// An Integer is written to the Integer inventory only; a Real read of it
@@ -649,8 +654,8 @@ mod tests {
     fn test_an_integer_parameter_is_written_to_the_integer_inventory_only() {
         let mut ctx = Context::new();
         ctx.eval_scalar_passes_declared(DeclaredScalar::Integer, &[("n".to_string(), int_lit(3))]);
-        assert_eq!(ctx.parameter_values.get("n"), Some(&3));
-        assert_eq!(ctx.real_parameter_values.get("n"), None);
+        assert_eq!(ctx.values.integers().get("n"), Some(&3));
+        assert_eq!(ctx.values.reals().get("n"), None);
         assert_eq!(
             rumoca_core::EvalLookup::lookup_real(&ctx, "n", ""),
             Some(3.0)
@@ -670,11 +675,11 @@ mod tests {
             DeclaredScalar::Boolean,
             &[("on".to_string(), flag.clone())],
         );
-        assert_eq!(ctx.boolean_parameter_values.get("on"), Some(&true));
+        assert_eq!(ctx.values.booleans().get("on"), Some(&true));
 
         let mut ctx = Context::new();
         ctx.eval_scalar_passes_declared(DeclaredScalar::Real, &[("gain".to_string(), flag)]);
-        assert_eq!(ctx.boolean_parameter_values.get("gain"), None);
+        assert_eq!(ctx.values.booleans().get("gain"), None);
     }
 
     #[test]
@@ -1110,7 +1115,7 @@ mod tests {
         );
 
         ctx.build_parameter_lookup(&flat, &tree);
-        assert_eq!(ctx.array_dimensions.get("realFFT.abs"), Some(&vec![4]));
+        assert_eq!(ctx.values.dimensions().get("realFFT.abs"), Some(&vec![4]));
 
         let changed = ctx
             .recompute_symbolic_component_dimensions(&mut flat, &overlay, &tree)
@@ -1121,7 +1126,7 @@ mod tests {
             flat.variables.get(&abs_name).expect("abs variable").dims,
             vec![401]
         );
-        assert_eq!(ctx.array_dimensions.get("realFFT.abs"), Some(&vec![401]));
+        assert_eq!(ctx.values.dimensions().get("realFFT.abs"), Some(&vec![401]));
     }
 
     #[test]
@@ -1195,7 +1200,7 @@ mod tests {
             vec![7, 2]
         );
         assert_eq!(
-            ctx.array_dimensions.get("model.records.values"),
+            ctx.values.dimensions().get("model.records.values"),
             Some(&vec![7, 2])
         );
     }
@@ -1284,7 +1289,7 @@ mod tests {
             vec![9, 9]
         );
         assert_eq!(
-            ctx.array_dimensions.get("gate.delayTable"),
+            ctx.values.dimensions().get("gate.delayTable"),
             Some(&vec![9, 9])
         );
     }
@@ -1373,7 +1378,7 @@ mod tests {
             vec![9]
         );
         assert_eq!(
-            ctx.array_dimensions.get("delay.LogicValues"),
+            ctx.values.dimensions().get("delay.LogicValues"),
             Some(&vec![9])
         );
     }
@@ -1439,7 +1444,7 @@ mod tests {
             flat.variables.get(&x_name).expect("a.x variable").dims,
             vec![4]
         );
-        assert_eq!(ctx.array_dimensions.get("a.x"), Some(&vec![4]));
+        assert_eq!(ctx.values.dimensions().get("a.x"), Some(&vec![4]));
     }
 
     #[test]
@@ -1490,7 +1495,7 @@ mod tests {
                 .dims,
             vec![0, 2]
         );
-        assert_eq!(ctx.array_dimensions.get("table"), Some(&vec![0, 2]));
+        assert_eq!(ctx.values.dimensions().get("table"), Some(&vec![0, 2]));
     }
 
     #[test]
@@ -1609,12 +1614,14 @@ mod tests {
         ctx.build_parameter_lookup(&flat, &tree);
 
         assert_eq!(
-            ctx.array_dimensions
+            ctx.values
+                .dimensions()
                 .get("adaptor.filter[1].transferFunction[1].a"),
             Some(&vec![2])
         );
         assert_eq!(
-            ctx.parameter_values
+            ctx.values
+                .integers()
                 .get("adaptor.filter[1].transferFunction[1].nx"),
             Some(&1_i64)
         );

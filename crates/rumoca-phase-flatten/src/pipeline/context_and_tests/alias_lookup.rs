@@ -97,20 +97,20 @@ impl rumoca_core::EvalLookup for Context {
         }
 
         if crate::path_utils::is_nested_name(name) {
-            return lookup_with_scope(name, scope, &self.parameter_values);
+            return lookup_with_scope(name, scope, self.values.integers());
         }
         None
     }
 
     fn lookup_real(&self, name: &str, scope: &str) -> Option<f64> {
         for candidate in scoped_lookup_candidates(name, scope) {
-            if let Some(value) = self.real_parameter_values.get(&candidate).copied() {
+            if let Some(value) = self.values.reals().get(&candidate).copied() {
                 return Some(value);
             }
 
             let resolved = self.resolve_alias(&candidate);
             if resolved != candidate
-                && let Some(value) = self.real_parameter_values.get(&resolved).copied()
+                && let Some(value) = self.values.reals().get(&resolved).copied()
             {
                 return Some(value);
             }
@@ -121,10 +121,10 @@ impl rumoca_core::EvalLookup for Context {
         }
 
         if crate::path_utils::is_nested_name(name) {
-            if let Some(value) = lookup_with_scope(name, scope, &self.real_parameter_values) {
+            if let Some(value) = lookup_with_scope(name, scope, self.values.reals()) {
                 return Some(value);
             }
-            if let Some(value) = lookup_with_scope(name, scope, &self.parameter_values) {
+            if let Some(value) = lookup_with_scope(name, scope, self.values.integers()) {
                 return Some(value as f64);
             }
         }
@@ -139,27 +139,27 @@ impl rumoca_core::EvalLookup for Context {
         }
 
         if crate::path_utils::is_nested_name(name) {
-            return lookup_with_scope(name, scope, &self.boolean_parameter_values);
+            return lookup_with_scope(name, scope, self.values.booleans());
         }
         None
     }
 
     fn lookup_enum<'a>(&'a self, name: &str, scope: &str) -> Option<std::borrow::Cow<'a, str>> {
         for candidate in scoped_lookup_candidates(name, scope) {
-            if let Some(value) = self.enum_parameter_values.get(&candidate) {
+            if let Some(value) = self.values.enumerations().get(&candidate) {
                 return Some(std::borrow::Cow::Borrowed(value.as_str()));
             }
 
             let resolved = self.resolve_alias(&candidate);
             if resolved != candidate
-                && let Some(value) = self.enum_parameter_values.get(&resolved)
+                && let Some(value) = self.values.enumerations().get(&resolved)
             {
                 return Some(std::borrow::Cow::Borrowed(value.as_str()));
             }
         }
 
         if crate::path_utils::is_nested_name(name) {
-            return lookup_with_scope(name, scope, &self.enum_parameter_values)
+            return lookup_with_scope(name, scope, self.values.enumerations())
                 .map(std::borrow::Cow::Owned);
         }
         None

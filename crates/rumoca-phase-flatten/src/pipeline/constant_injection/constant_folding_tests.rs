@@ -289,7 +289,7 @@ fn record_array_alias_materializes_indexed_fields() {
     )
     .expect("record array is evaluated");
     ctx.constant_values.insert("source".to_string(), value);
-    assert_eq!(ctx.real_parameter_values["source[1].molarMass"], 0.018);
+    assert_eq!(ctx.values.reals()["source[1].molarMass"], 0.018);
     crate::constant_extraction::materialize_record_constant_alias_fields(
         &mut ctx,
         "medium",
@@ -298,26 +298,26 @@ fn record_array_alias_materializes_indexed_fields() {
         "source",
     );
     assert_eq!(
-        ctx.real_parameter_values
-            .get("medium.fluidConstants[1].molarMass"),
+        ctx.values.reals().get("medium.fluidConstants[1].molarMass"),
         Some(&0.018)
     );
     assert_eq!(
-        ctx.real_parameter_values
-            .get("medium.fluidConstants[2].molarMass"),
+        ctx.values.reals().get("medium.fluidConstants[2].molarMass"),
         Some(&0.044)
     );
     assert_eq!(
-        ctx.parameter_values.get("medium.fluidConstants[2].n"),
+        ctx.values.integers().get("medium.fluidConstants[2].n"),
         Some(&3)
     );
     assert_eq!(
-        ctx.boolean_parameter_values
+        ctx.values
+            .booleans()
             .get("medium.fluidConstants[1].enabled"),
         Some(&true)
     );
     // An effective field override takes precedence over the constructor default.
-    ctx.real_parameter_values
+    ctx.values
+        .reals_mut()
         .insert("source[1].molarMass".into(), 0.020);
     crate::constant_extraction::materialize_record_constant_alias_fields(
         &mut ctx,
@@ -327,8 +327,7 @@ fn record_array_alias_materializes_indexed_fields() {
         "source",
     );
     assert_eq!(
-        ctx.real_parameter_values
-            .get("medium.fluidConstants[1].molarMass"),
+        ctx.values.reals().get("medium.fluidConstants[1].molarMass"),
         Some(&0.020)
     );
 }
@@ -357,7 +356,9 @@ fn scalar_record_alias_keeps_scoped_fields_and_dimensions() {
     )
     .unwrap();
     ctx.constant_values.insert("source".into(), value);
-    ctx.array_dimensions.insert("source.values".into(), vec![2]);
+    ctx.values
+        .dimensions_mut()
+        .insert("source.values".into(), vec![2]);
     let expected = ctx.constant_values["source.values"].clone();
     crate::constant_extraction::materialize_record_constant_alias_fields(
         &mut ctx,
@@ -371,7 +372,7 @@ fn scalar_record_alias_keeps_scoped_fields_and_dimensions() {
         Some(&expected)
     );
     assert_eq!(
-        ctx.array_dimensions.get("medium.data.values"),
+        ctx.values.dimensions().get("medium.data.values"),
         Some(&vec![2])
     );
 }

@@ -46,17 +46,17 @@ pub(crate) fn fold_structural_initial_asserts(
     };
 
     let mut eval_ctx = EvalContext::new();
-    for (name, value) in &ctx.parameter_values {
+    for (name, value) in ctx.values.integers() {
         if frozen(name) {
             eval_ctx.add_parameter(name.clone(), Value::Integer(*value));
         }
     }
-    for (name, value) in &ctx.real_parameter_values {
+    for (name, value) in ctx.values.reals() {
         if frozen(name) {
             eval_ctx.add_parameter(name.clone(), Value::Real(*value));
         }
     }
-    for (name, value) in &ctx.boolean_parameter_values {
+    for (name, value) in ctx.values.booleans() {
         if frozen(name) {
             eval_ctx.add_parameter(name.clone(), Value::Bool(*value));
         }

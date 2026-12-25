@@ -60,10 +60,10 @@ pub(super) fn register_named_record_field_constant(
     // it, in every store; the constructor here may carry only the
     // declaration's default.
     if ctx.flat_parameter_constant_keys.contains(field_full_name)
-        && (ctx.parameter_values.contains_key(field_full_name)
-            || ctx.real_parameter_values.contains_key(field_full_name)
-            || ctx.boolean_parameter_values.contains_key(field_full_name)
-            || ctx.enum_parameter_values.contains_key(field_full_name))
+        && (ctx.values.integers().contains_key(field_full_name)
+            || ctx.values.reals().contains_key(field_full_name)
+            || ctx.values.booleans().contains_key(field_full_name)
+            || ctx.values.enumerations().contains_key(field_full_name))
     {
         return;
     }
@@ -81,7 +81,7 @@ pub(super) fn register_named_record_field_constant(
             ..
         } if declared == DeclaredType::Scalar(DeclaredScalar::Real) => {
             insert_with_prefix(
-                &mut ctx.real_parameter_values,
+                ctx.values.reals_mut(),
                 record_prefix,
                 field_name,
                 field_full_name,
@@ -93,7 +93,7 @@ pub(super) fn register_named_record_field_constant(
             ..
         } => {
             insert_with_prefix(
-                &mut ctx.parameter_values,
+                ctx.values.integers_mut(),
                 record_prefix,
                 field_name,
                 field_full_name,
@@ -105,7 +105,7 @@ pub(super) fn register_named_record_field_constant(
             ..
         } if v.is_finite() => {
             insert_with_prefix(
-                &mut ctx.real_parameter_values,
+                ctx.values.reals_mut(),
                 record_prefix,
                 field_name,
                 field_full_name,
@@ -117,7 +117,7 @@ pub(super) fn register_named_record_field_constant(
             ..
         } => {
             insert_with_prefix(
-                &mut ctx.boolean_parameter_values,
+                ctx.values.booleans_mut(),
                 record_prefix,
                 field_name,
                 field_full_name,
@@ -128,7 +128,7 @@ pub(super) fn register_named_record_field_constant(
             name, subscripts, ..
         } if subscripts.is_empty() => {
             insert_with_prefix(
-                &mut ctx.enum_parameter_values,
+                ctx.values.enumerations_mut(),
                 record_prefix,
                 field_name,
                 field_full_name,

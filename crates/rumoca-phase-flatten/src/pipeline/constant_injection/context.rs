@@ -21,18 +21,9 @@ pub(crate) struct Context {
     pub(crate) declared_dimensions: std::sync::Arc<rumoca_eval_ast::eval::DeclaredDimensions>,
     /// Constant declarations by declaration identity, indexed on first use.
     pub(crate) declared_constants: std::cell::OnceCell<rumoca_ir_ast::DeclaredConstants>,
-    /// Parameter values for evaluating for-equation ranges (name -> integer value).
-    pub parameter_values: rustc_hash::FxHashMap<String, i64>,
-    /// Real parameter values for evaluating function arguments (name -> real value).
-    pub real_parameter_values: rustc_hash::FxHashMap<String, f64>,
-    /// Boolean parameter values for evaluating if-equation conditions.
-    pub boolean_parameter_values: rustc_hash::FxHashMap<String, bool>,
-    /// Enumeration parameter values (name -> qualified enum literal string).
-    pub enum_parameter_values: rustc_hash::FxHashMap<String, String>,
-    /// String and array parameter values (MLS §10.1): a dimension or a
-    /// function result shape reads them whole or by element.
-    pub(crate) aggregate_parameter_values:
-        rustc_hash::FxHashMap<String, rumoca_eval_flat::constant::Value>,
+    /// Evaluated parameter and constant values by kind, including array
+    /// dimensions; every read and write goes through this one owner.
+    pub(crate) values: super::ParameterInventory,
     /// The directory of each loaded top-level package, against which a
     /// foreign file reader resolves MLS §13.5 URIs (SPEC_0040 FLAT-C06).
     pub(crate) resource_roots: rumoca_core::resource_roots::ResourceRoots,
@@ -145,8 +136,6 @@ pub(crate) struct Context {
     /// would silently discard the modification (MLS §7.2.4), so such references
     /// stay symbolic and are expanded member-wise instead.
     pub(crate) expanded_component_keys: rustc_hash::FxHashSet<String>,
-    /// Array dimensions for evaluating size() calls (name -> dims).
-    pub array_dimensions: rustc_hash::FxHashMap<String, Vec<i64>>,
     /// Parameters marked with annotation(Evaluate=true) or declared final (MLS §18.3).
     /// Only these structural parameters can be used for compile-time branch selection.
     pub structural_params: std::collections::HashSet<String>,

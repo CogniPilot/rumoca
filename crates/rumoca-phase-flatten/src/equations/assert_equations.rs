@@ -843,7 +843,7 @@ mod tests {
     #[test]
     fn assert_condition_preserves_runtime_parameter_comparison() {
         let mut ctx = Context::default();
-        ctx.real_parameter_values.insert("m.k".to_string(), 1.0);
+        ctx.values.reals_mut().insert("m.k".to_string(), 1.0);
         let prefix = ast::QualifiedName::from_ident("m");
         let condition = binary_expr(rumoca_core::OpBinary::Gt, var_expr(&["k"]), int_expr(0));
 

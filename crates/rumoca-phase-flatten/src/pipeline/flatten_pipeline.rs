@@ -1026,7 +1026,7 @@ pub(crate) fn finalize_flat_model(
     functions::prune_unreachable_functions(flat);
     functions::validate_flat_function_bindings(flat)?;
     ctx.refresh_enum_parameter_lookup(flat);
-    enum_literals::canonicalize_flat_enum_literals(flat, tree, &ctx.enum_parameter_values);
+    enum_literals::canonicalize_flat_enum_literals(flat, tree, ctx.values.enumerations());
     flat.enum_literal_ordinals = collect_enum_literal_ordinals(tree, closure);
     flat.enumeration_declarations = enum_literals::collect_enumeration_declarations(tree, flat);
     flat.package_constant_ambiguities = ctx.take_package_constant_ambiguities();

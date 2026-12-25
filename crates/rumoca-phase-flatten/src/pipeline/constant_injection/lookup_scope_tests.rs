@@ -287,7 +287,7 @@ fn const_integer_div_builtin_remains_truncating() {
 #[test]
 fn size_call_maps_qualified_class_member_to_instance_scope() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert(
+    ctx.values.dimensions_mut().insert(
         "adaptor.filter[1].transferFunction[1].a".to_string(),
         vec![2],
     );
@@ -310,7 +310,8 @@ fn size_call_maps_qualified_class_member_to_instance_scope() {
 #[test]
 fn const_field_access_resolves_package_constant_value() {
     let mut ctx = Context::new();
-    ctx.real_parameter_values
+    ctx.values
+        .reals_mut()
         .insert("Modelica.Constants.eps".to_string(), 2.0e-16);
     let expr = field_access_expr("Modelica.Constants", "eps");
 
@@ -401,8 +402,10 @@ fn unresolved_enum_literal_is_not_fabricated_during_constant_folding() {
 #[test]
 fn const_flat_expr_preserves_array_parameter_refs() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert("c0".to_string(), vec![0]);
-    ctx.real_parameter_values.insert("c0".to_string(), 0.0);
+    ctx.values
+        .dimensions_mut()
+        .insert("c0".to_string(), vec![0]);
+    ctx.values.reals_mut().insert("c0".to_string(), 0.0);
     let expr = ast::Expression::ComponentReference(comp_ref("c0"));
 
     assert_eq!(try_eval_const_flat_expr_with_scope(&expr, &ctx, ""), None);
@@ -447,7 +450,7 @@ fn structural_bool_pre_eval_keeps_sample_event_indicator_runtime() {
 #[test]
 fn const_boolean_enum_eq_accepts_suffix_qualification() {
     let mut ctx = Context::new();
-    ctx.enum_parameter_values.insert(
+    ctx.values.enumerations_mut().insert(
         "controllerType".to_string(),
         "Modelica.Blocks.Types.SimpleController.PI".to_string(),
     );
@@ -465,7 +468,7 @@ fn const_boolean_enum_eq_accepts_suffix_qualification() {
 #[test]
 fn const_boolean_enum_eq_accepts_shared_type_literal_tail() {
     let mut ctx = Context::new();
-    ctx.enum_parameter_values.insert(
+    ctx.values.enumerations_mut().insert(
         "frameResolve".to_string(),
         "sensor_frame_a2.MultiBody.Types.ResolveInFrameA.frame_resolve".to_string(),
     );
@@ -485,7 +488,7 @@ fn const_boolean_enum_eq_accepts_shared_type_literal_tail() {
 #[test]
 fn const_boolean_enum_eq_of_different_enum_types_is_not_decided() {
     let mut ctx = Context::new();
-    ctx.enum_parameter_values.insert(
+    ctx.values.enumerations_mut().insert(
         "mode".to_string(),
         "Modelica.Blocks.Types.Init.PI".to_string(),
     );

@@ -180,7 +180,7 @@ pub(super) fn collect_context_constant_class_scopes(
     for value in ctx.constant_values.values() {
         collect_expression_class_scopes(value, live_vars, def_map, scopes);
     }
-    for value in ctx.enum_parameter_values.values() {
+    for value in ctx.values.enumerations().values() {
         maybe_add_referenced_class_scope(value, live_vars, scopes);
     }
 }
@@ -206,7 +206,8 @@ pub(super) fn inject_class_import_enum_aliases(
             let lit = literal.ident.text.as_ref();
             let key = format!("{scope}.{}.{}", alias.text, lit);
             let value = format!("{target_path}.{lit}");
-            ctx.enum_parameter_values
+            ctx.values
+                .enumerations_mut()
                 .entry(key)
                 .or_insert_with(|| value.clone());
         }
@@ -214,12 +215,12 @@ pub(super) fn inject_class_import_enum_aliases(
 }
 
 pub(super) fn context_constant_footprint(ctx: &Context) -> usize {
-    ctx.parameter_values.len()
-        + ctx.real_parameter_values.len()
-        + ctx.boolean_parameter_values.len()
-        + ctx.enum_parameter_values.len()
+    ctx.values.integers().len()
+        + ctx.values.reals().len()
+        + ctx.values.booleans().len()
+        + ctx.values.enumerations().len()
         + ctx.constant_values.len()
-        + ctx.array_dimensions.len()
+        + ctx.values.dimensions().len()
 }
 
 pub(super) fn collect_referenced_class_scopes(
@@ -604,9 +605,9 @@ pub(super) fn inject_model_nested_class_constants(
     }
     const MAX_PASSES: usize = 5;
     for _pass in 0..MAX_PASSES {
-        let prev = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len();
+        let prev = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len();
         for ancestor in &model_ancestors {
             extract_nested_class_constants_with_prefix(
                 tree,
@@ -617,9 +618,9 @@ pub(super) fn inject_model_nested_class_constants(
                 ctx,
             );
         }
-        let new = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len();
+        let new = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len();
         if new == prev {
             break;
         }
@@ -656,10 +657,10 @@ pub(super) fn inject_model_extends_redeclare_constants(
 
     const MAX_PASSES: usize = 5;
     for _pass in 0..MAX_PASSES {
-        let prev = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len()
-            + ctx.enum_parameter_values.len();
+        let prev = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len()
+            + ctx.values.enumerations().len();
 
         for (alias_name, package_class, package_context) in &redeclare_packages {
             extract_constants_from_class_with_prefix(class_index, alias_name, package_class, ctx);
@@ -675,10 +676,10 @@ pub(super) fn inject_model_extends_redeclare_constants(
             }
         }
 
-        let new = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len()
-            + ctx.enum_parameter_values.len();
+        let new = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len()
+            + ctx.values.enumerations().len();
         if new == prev {
             break;
         }
@@ -1213,25 +1214,25 @@ fn extract_single_constant_with_prefix_and_function_scope(
     // Integer constants
     if declared == DeclaredType::Scalar(DeclaredScalar::Integer)
         && let Some(val) = try_eval_const_integer_with_scope(expr, ctx, prefix)
-        && (!preserve_existing || !ctx.parameter_values.contains_key(full))
+        && (!preserve_existing || !ctx.values.integers().contains_key(full))
     {
-        insert_with_prefix(&mut ctx.parameter_values, prefix, local, full, val);
+        insert_with_prefix(ctx.values.integers_mut(), prefix, local, full, val);
     }
     // Boolean constants (needed for evaluating conditional integer constants like
     // `nXi = if fixedX then 0 else nS - 1` in replaceable packages)
     if declared == DeclaredType::Scalar(DeclaredScalar::Boolean)
         && let Some(val) = try_eval_const_boolean_with_scope(expr, ctx, prefix)
-        && (!preserve_existing || !ctx.boolean_parameter_values.contains_key(full))
+        && (!preserve_existing || !ctx.values.booleans().contains_key(full))
     {
-        insert_with_prefix(&mut ctx.boolean_parameter_values, prefix, local, full, val);
+        insert_with_prefix(ctx.values.booleans_mut(), prefix, local, full, val);
     }
     // Real constants (and constants of Real-derived units).
     if declared.is(DeclaredScalar::Real)
         && let Some(val) = try_eval_const_real_with_scope(expr, ctx, prefix)
         && val.is_finite()
-        && (!preserve_existing || !ctx.real_parameter_values.contains_key(full))
+        && (!preserve_existing || !ctx.values.reals().contains_key(full))
     {
-        insert_with_prefix(&mut ctx.real_parameter_values, prefix, local, full, val);
+        insert_with_prefix(ctx.values.reals_mut(), prefix, local, full, val);
     }
     if let Some(val) = try_eval_const_flat_expr_with_scope(expr, ctx, prefix)
         && (!preserve_existing || !ctx.constant_values.contains_key(full))
@@ -1248,21 +1249,22 @@ fn extract_single_constant_with_prefix_and_function_scope(
     // MLS 3.7 §4.8: only a declaration of enumeration type holds an
     // enumeration value, whatever its binding spells.
     if component_type_may_be_enumeration(comp, class_index)
-        && (!preserve_existing || !ctx.enum_parameter_values.contains_key(full))
+        && (!preserve_existing || !ctx.values.enumerations().contains_key(full))
         && let Some(val) = try_eval_const_enum_with_scope(expr, ctx, prefix)
     {
-        insert_with_prefix(&mut ctx.enum_parameter_values, prefix, local, full, val);
+        insert_with_prefix(ctx.values.enumerations_mut(), prefix, local, full, val);
     }
     // Array dimensions from shape
-    if (!preserve_existing || !ctx.array_dimensions.contains_key(full)) && !comp.shape.is_empty() {
+    if (!preserve_existing || !ctx.values.dimensions().contains_key(full)) && !comp.shape.is_empty()
+    {
         let dims: Vec<i64> = comp.shape.iter().map(|&d| d as i64).collect();
-        insert_with_prefix(&mut ctx.array_dimensions, prefix, local, full, dims);
+        insert_with_prefix(ctx.values.dimensions_mut(), prefix, local, full, dims);
     }
     // Array dimensions from binding (array literal length)
-    if (!preserve_existing || !ctx.array_dimensions.contains_key(full))
+    if (!preserve_existing || !ctx.values.dimensions().contains_key(full))
         && let Some(dims) = infer_dims_from_expr(expr, ctx, prefix)
     {
-        insert_with_prefix(&mut ctx.array_dimensions, prefix, local, full, dims);
+        insert_with_prefix(ctx.values.dimensions_mut(), prefix, local, full, dims);
     }
     // MLS 3.7 §12.6: a record constant bound by a constructor call that mixes
     // positional and named arguments (`Def(2, c = 30)`) has the value of that
@@ -1304,12 +1306,12 @@ fn record_exact_constant_value(
         .get(qualified_name)
         .cloned()
         .or_else(|| {
-            ctx.parameter_values
-                .get(qualified_name)
-                .map(|value| rumoca_core::Expression::Literal {
+            ctx.values.integers().get(qualified_name).map(|value| {
+                rumoca_core::Expression::Literal {
                     value: rumoca_core::Literal::Integer(*value),
                     span: declaration_span,
-                })
+                }
+            })
         });
     if let Some(value) = value {
         ctx.record_constant_value(qualified_name, def_id, value);
@@ -1364,7 +1366,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         .collect::<rustc_hash::FxHashSet<String>>();
 
     propagate_alias_fields_in_map(
-        &mut ctx.parameter_values,
+        ctx.values.integers_mut(),
         prefix,
         target_name,
         full_name,
@@ -1373,7 +1375,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         &modified_fields,
     );
     propagate_alias_fields_in_map(
-        &mut ctx.real_parameter_values,
+        ctx.values.reals_mut(),
         prefix,
         target_name,
         full_name,
@@ -1382,7 +1384,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         &modified_fields,
     );
     propagate_alias_fields_in_map(
-        &mut ctx.boolean_parameter_values,
+        ctx.values.booleans_mut(),
         prefix,
         target_name,
         full_name,
@@ -1391,7 +1393,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         &modified_fields,
     );
     propagate_alias_fields_in_map(
-        &mut ctx.enum_parameter_values,
+        ctx.values.enumerations_mut(),
         prefix,
         target_name,
         full_name,
@@ -1409,7 +1411,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         &modified_fields,
     );
     propagate_alias_fields_in_map(
-        &mut ctx.array_dimensions,
+        ctx.values.dimensions_mut(),
         prefix,
         target_name,
         full_name,

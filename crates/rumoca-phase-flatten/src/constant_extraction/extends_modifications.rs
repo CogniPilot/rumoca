@@ -1088,7 +1088,7 @@ fn extract_extends_numeric_modification(
         && let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, prefix)
     {
         insert_with_prefix(
-            &mut ctx.parameter_values,
+            ctx.values.integers_mut(),
             prefix,
             target_name,
             full_name,
@@ -1099,7 +1099,7 @@ fn extract_extends_numeric_modification(
         && let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, prefix)
     {
         insert_with_prefix(
-            &mut ctx.boolean_parameter_values,
+            ctx.values.booleans_mut(),
             prefix,
             target_name,
             full_name,
@@ -1110,13 +1110,7 @@ fn extract_extends_numeric_modification(
         && let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, prefix)
         && val.is_finite()
     {
-        insert_with_prefix(
-            &mut ctx.real_parameter_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
+        insert_with_prefix(ctx.values.reals_mut(), prefix, target_name, full_name, val);
     }
 }
 
@@ -1181,7 +1175,7 @@ fn extract_extends_shape_and_alias_modification(
 ) {
     if let Some(val) = try_eval_const_enum_with_scope(qualified_value, ctx, prefix) {
         insert_with_prefix(
-            &mut ctx.enum_parameter_values,
+            ctx.values.enumerations_mut(),
             prefix,
             target_name,
             full_name,
@@ -1190,7 +1184,7 @@ fn extract_extends_shape_and_alias_modification(
     }
     if let Some(dims) = infer_dims_from_expr(qualified_value, ctx, prefix) {
         insert_with_prefix(
-            &mut ctx.array_dimensions,
+            ctx.values.dimensions_mut(),
             prefix,
             target_name,
             full_name,
