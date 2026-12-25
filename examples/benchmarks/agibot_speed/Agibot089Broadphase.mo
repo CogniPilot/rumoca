@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Filter arithmetic adapted from MuJoCo Warp 4.1.0, collision_driver.py.
+// Filter arithmetic adapted from MuJoCo Warp 4.1.0, collision_driver.py and math.py.
 // Copyright 2025 The Newton Developers.
 model Agibot089Broadphase "Plane, sphere, and six-axis oriented box checks for SONIC 089"
   import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics.rotationMatrix;
@@ -12,27 +12,52 @@ model Agibot089Broadphase "Plane, sphere, and six-axis oriented box checks for S
     value := fusedMultiplyAdd(a[3], b[3], fusedMultiplyAdd(a[1], b[1], a[2]*b[2]));
   end dot3;
 
-  function planeFilter
-    input Real radius, margin1, gap1, margin2, gap2;
+  function effectiveMargin
+    input Real margin, gap;
+    output Real combined;
+  algorithm
+    combined := margin + gap;
+  end effectiveMargin;
+
+  function planeWithMargins
+    input Real radius, margin1, margin2;
     input Real floorPosition[3], otherPosition[3], floorOrientation[4];
     output Boolean overlaps;
   protected
     Real rotation[3, 3];
   algorithm
     rotation := rotationMatrix(floorOrientation);
-    overlaps := dot3(otherPosition - floorPosition, rotation[:, 3]) <= radius + (margin1 + gap1) + (margin2 + gap2);
+    overlaps := dot3(otherPosition - floorPosition, rotation[:, 3]) <= radius + margin1 + margin2;
+  end planeWithMargins;
+
+  function planeFilter
+    input Real radius, margin1, gap1, margin2, gap2;
+    input Real floorPosition[3], otherPosition[3], floorOrientation[4];
+    output Boolean overlaps;
+  algorithm
+    overlaps := planeWithMargins(radius, effectiveMargin(margin1, gap1), effectiveMargin(margin2, gap2),
+      floorPosition, otherPosition, floorOrientation);
   end planeFilter;
 
-  function sphereFilter
-    input Real radius1, radius2, margin1, gap1, margin2, gap2;
+  function sphereWithMargins
+    input Real radius1, radius2, margin1, margin2;
     input Real position1[3], position2[3];
     output Boolean overlaps;
   protected
     Real difference[3], bound;
   algorithm
-    bound := radius1 + radius2 + (margin1 + gap1) + (margin2 + gap2);
+    bound := radius1 + radius2 + margin1 + margin2;
     difference := position2 - position1;
     overlaps := dot3(difference, difference) <= bound*bound;
+  end sphereWithMargins;
+
+  function sphereFilter
+    input Real radius1, radius2, margin1, gap1, margin2, gap2;
+    input Real position1[3], position2[3];
+    output Boolean overlaps;
+  algorithm
+    overlaps := sphereWithMargins(radius1, radius2, effectiveMargin(margin1, gap1), effectiveMargin(margin2, gap2),
+      position1, position2);
   end sphereFilter;
 
   function worldBoxCenter
@@ -40,53 +65,60 @@ model Agibot089Broadphase "Plane, sphere, and six-axis oriented box checks for S
     output Real center[3];
   algorithm
     for row in 1:3 loop
+      // The pinned CUDA matrix-vector product rounds the second product first.
       center[row] := fusedMultiplyAdd(rotation[row, 3], localCenter[3],
-        fusedMultiplyAdd(rotation[row, 2], localCenter[2], rotation[row, 1]*localCenter[1])) + position[row];
+        fusedMultiplyAdd(rotation[row, 1], localCenter[1], rotation[row, 2]*localCenter[2])) + position[row];
     end for;
   end worldBoxCenter;
 
-  function projectedRadius
-    input Real extent[3], rotation[3, 3], axis[3];
-    output Real radius;
+  function boxWithMargins
+    input Real localCenter1[3], extent1[3], position1[3], orientation1[4];
+    input Real localCenter2[3], extent2[3], position2[3], orientation2[4];
+    input Real margin1, margin2;
+    output Boolean overlaps;
+  protected
+    Real rotation1[3, 3], rotation2[3, 3], worldCenter[2, 3], normal[6, 3], extent[2, 3];
+    Real margin, projection[2], radius[2];
+    Integer direction, base;
   algorithm
-    radius := abs(extent[1]*dot3(rotation[:, 1], axis)) + abs(extent[2]*dot3(rotation[:, 2], axis))
-      + abs(extent[3]*dot3(rotation[:, 3], axis));
-  end projectedRadius;
-
-  function separatedOnAxis
-    input Real center1[3], center2[3], extent1[3], extent2[3], rotation1[3, 3], rotation2[3, 3], axis[3];
-    input Real margin;
-    output Boolean separated;
-  algorithm
-    separated := projectedRadius(extent1, rotation1, axis) + projectedRadius(extent2, rotation2, axis) + margin
-      < abs(dot3(center2, axis) - dot3(center1, axis));
-  end separatedOnAxis;
+    rotation1 := rotationMatrix(orientation1);
+    rotation2 := rotationMatrix(orientation2);
+    margin := margin1 + margin2;
+    worldCenter[1, :] := worldBoxCenter(localCenter1, position1, rotation1);
+    worldCenter[2, :] := worldBoxCenter(localCenter2, position2, rotation2);
+    extent[1, :] := extent1;
+    extent[2, :] := extent2;
+    for axis in 1:3 loop
+      normal[axis, :] := rotation1[:, axis];
+      normal[axis+3, :] := rotation2[:, axis];
+    end for;
+    overlaps := false;
+    for frame in 1:2 loop
+      for axis in 1:3 loop
+        direction := 3*(frame-1)+axis;
+        for geometry in 1:2 loop
+          base := 3*(geometry-1);
+          projection[geometry] := dot3(worldCenter[geometry, :], normal[direction, :]);
+          radius[geometry] := abs(extent[geometry, 1]*dot3(normal[base+1, :], normal[direction, :]))
+            + abs(extent[geometry, 2]*dot3(normal[base+2, :], normal[direction, :]))
+            + abs(extent[geometry, 3]*dot3(normal[base+3, :], normal[direction, :]));
+        end for;
+        if radius[1] + radius[2] + margin < abs(projection[2] - projection[1]) then
+          return;
+        end if;
+      end for;
+    end for;
+    overlaps := true;
+  end boxWithMargins;
 
   function boxFilter
     input Real localCenter1[3], extent1[3], position1[3], orientation1[4];
     input Real localCenter2[3], extent2[3], position2[3], orientation2[4];
     input Real margin1, gap1, margin2, gap2;
     output Boolean overlaps;
-  protected
-    Real rotation1[3, 3], rotation2[3, 3], center1[3], center2[3], margin;
   algorithm
-    rotation1 := rotationMatrix(orientation1);
-    rotation2 := rotationMatrix(orientation2);
-    center1 := worldBoxCenter(localCenter1, position1, rotation1);
-    center2 := worldBoxCenter(localCenter2, position2, rotation2);
-    margin := (margin1 + gap1) + (margin2 + gap2);
-    overlaps := false;
-    for axis in 1:3 loop
-      if separatedOnAxis(center1, center2, extent1, extent2, rotation1, rotation2, rotation1[:, axis], margin) then
-        return;
-      end if;
-    end for;
-    for axis in 1:3 loop
-      if separatedOnAxis(center1, center2, extent1, extent2, rotation1, rotation2, rotation2[:, axis], margin) then
-        return;
-      end if;
-    end for;
-    overlaps := true;
+    overlaps := boxWithMargins(localCenter1, extent1, position1, orientation1, localCenter2, extent2, position2,
+      orientation2, effectiveMargin(margin1, gap1), effectiveMargin(margin2, gap2));
   end boxFilter;
 
   input Real radius1 = 1, radius2 = 1, margin1 = 0, gap1 = 0, margin2 = 0, gap2 = 0;

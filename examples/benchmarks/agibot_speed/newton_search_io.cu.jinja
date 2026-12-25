@@ -1,0 +1,97 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set layout = solve.layout -%}
+{%- set dofs = layout.shapes["direction"][0] -%}
+{%- set padded = layout.shapes["gradient"][0] -%}
+{%- set matrix = padded * padded -%}
+{%- if layout.shapes["hessian"] != [padded,padded] or layout.shapes["upper"] != [padded,padded]
+       or dofs != 61 or padded != 64 -%}
+    {{ fail("Unexpected SONIC 089 Newton search layout") }}
+{%- endif %}
+#include "{{ model_name }}_ode.cu"
+
+// The generated clock evaluates the Modelica factorization and search.
+// This bridge places the resident gradient and upper Hessian in its input slots.
+extern "C" __global__ void sonic_newton_search_pack(
+    const float* hessian, const float* gradient, const int64_t* active,
+    double* parameters, unsigned worlds)
+{
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t world = i / {{ matrix }};
+    if (world >= worlds || active[world] == 0) return;
+    const size_t cell = i % {{ matrix }};
+    double* p = parameters + world * {{ layout.p_scalars }};
+    if (cell / {{ padded }} <= cell % {{ padded }}) {
+        p[{{ layout.bindings["hessian"].P.index }} + cell] = hessian[i];
+    }
+    if (cell < {{ padded }}) {
+        p[{{ layout.bindings["gradient"].P.index }} + cell] =
+            cell < {{ dofs }} ? gradient[world * {{ dofs }} + cell] : 0.0;
+    }
+}
+
+template<typename Count>
+__device__ void publish_search(
+    const double* parameters, const int* passes, const Count* active,
+    float* factor, float* search, float* squared, float* decrement, unsigned worlds)
+{
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t world = i / {{ matrix }};
+    if (world >= worlds || active[world] == 0 || passes[world] < 0) return;
+    const size_t cell = i % {{ matrix }};
+    const double* p = parameters + world * {{ layout.p_scalars }};
+    if (cell / {{ padded }} <= cell % {{ padded }}) {
+        factor[i] = static_cast<float>(p[{{ layout.bindings["upper"].P.index }} + cell]);
+    }
+    if (cell < {{ dofs }}) {
+        search[world * {{ dofs }} + cell] =
+            static_cast<float>(p[{{ layout.bindings["direction"].P.index }} + cell]);
+    }
+    if (cell == 0) {
+        squared[world] = static_cast<float>(p[{{ layout.bindings["directionSquared"].P.index }}]);
+        decrement[world] = static_cast<float>(p[{{ layout.bindings["decrement"].P.index }}]);
+    }
+}
+
+extern "C" __global__ void sonic_newton_search_publish(
+    const double* parameters, const int* passes, const int64_t* active,
+    float* factor, float* search, float* squared, float* decrement, unsigned worlds)
+{
+    publish_search(parameters, passes, active, factor, search, squared, decrement, worlds);
+}
+
+extern "C" __global__ void sonic_newton_search_next_pack(
+    const float* hessian, const float* cached, const float* gradient, const int* changed,
+    const int* quadratic, double* parameters, unsigned worlds)
+{
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t world = i / {{ matrix }};
+    if (world >= worlds || changed[world] == 0) return;
+    const size_t cell = i % {{ matrix }};
+    double* p = parameters + world * {{ layout.p_scalars }};
+    const bool reuse = quadratic[world] == 0;
+    if (cell / {{ padded }} <= cell % {{ padded }}) {
+        p[{{ layout.bindings["hessian"].P.index }} + cell] = reuse ? cached[i] : hessian[i];
+    }
+    if (cell < {{ padded }}) {
+        p[{{ layout.bindings["gradient"].P.index }} + cell] =
+            cell < {{ dofs }} ? gradient[world * {{ dofs }} + cell] : 0.0;
+    }
+    if (cell == 0) p[{{ layout.bindings["reuseFactor"].P.index }}] = reuse ? 1.0 : 0.0;
+}
+
+extern "C" __global__ void sonic_newton_search_next_tick(
+    double time, double* y, double* p, int* passes, int y_stride, int p_stride,
+    const int* changed, unsigned worlds)
+{
+    const size_t world = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (world >= worlds || changed[world] == 0) return;
+    passes[world] = {{ model_name }}_clock_tick(
+        time, y + world * y_stride, p + world * p_stride);
+}
+
+extern "C" __global__ void sonic_newton_search_next_publish(
+    const double* parameters, const int* passes, const int* changed,
+    float* factor, float* search, float* squared, float* decrement, unsigned worlds)
+{
+    publish_search(parameters, passes, changed, factor, search, squared, decrement, worlds);
+}

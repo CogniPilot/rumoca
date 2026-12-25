@@ -5,6 +5,7 @@
 within RumPakStd.Entities.AgibotA3Ultra;
 package Sonic "SONIC A3-fast observation and action interface"
   import Quat = Rumoca.LieGroups.SO3.Quat;
+  import Network = Rumoca.ReinforcementLearning.SonicNetwork;
 
   function historyStep "Append one proprioceptive sample; seed all ten slots on reset"
     input Real previous[10,93];
@@ -49,6 +50,27 @@ package Sonic "SONIC A3-fast observation and action interface"
     end for;
   end observation;
 
+  function motionReference "Pack lookahead joint states and relative rotations in checkpoint order"
+    input Real position[10,29];
+    input Real velocity[10,29];
+    input Real orientation[10,4];
+    input Real inverseRoot[4], referenceYaw[4];
+    output Real values[640];
+  protected
+    Real rotation[3,3];
+  algorithm
+    for frame in 1:10 loop
+      rotation:=Quat.to_DCM(Quat.product(inverseRoot,Quat.product(referenceYaw,orientation[frame,:])));
+      values[29*(frame-1)+1:29*frame]:=position[frame,:];
+      values[290+29*(frame-1)+1:290+29*frame]:=velocity[frame,:];
+      for row in 1:3 loop
+        for column in 1:2 loop
+          values[580+6*(frame-1)+2*(row-1)+column]:=rotation[row,column];
+        end for;
+      end for;
+    end for;
+  end motionReference;
+
   function positionTarget "Clip training-order policy actions and convert to joint setpoints"
     input Real action[29];
     input Integer trainingIndex[29] "One-based training slot of each deployment-order joint";
@@ -83,25 +105,30 @@ package Sonic "SONIC A3-fast observation and action interface"
       {18,24,1,19,25,2,20,26,3,21,27,4,11,22,28,5,12,23,29,6,13,7,14,8,15,9,16,10,17};
     Real invRoot[4];
     Real referenceYaw[4];
-    Real referenceRotation[10,3,3];
     Real reference[640];
   equation
     invRoot=Quat.inverse(rootQuat);
     referenceYaw={cos(yawOffset/2),0,0,sin(yawOffset/2)};
     nextHistory=historyStep(history,noEvent(reset>0.5),Quat.rotate(invRoot,{0,0,-1}),
       angularVelocity,jointPosition,jointVelocity,standing,lastAction,toTraining);
-    for i in 1:10 loop
-      referenceRotation[i,:,:]=Quat.to_DCM(Quat.product(invRoot,Quat.product(referenceYaw,referenceQuat[i,:])));
-      for j in 1:29 loop
-        reference[29*(i-1)+j]=referencePosition[i,j];
-        reference[290+29*(i-1)+j]=referenceVelocity[i,j];
-      end for;
-      for j in 1:3 loop
-        for k in 1:2 loop
-          reference[580+6*(i-1)+2*(j-1)+k]=referenceRotation[i,j,k];
-        end for;
-      end for;
-    end for;
+    reference=motionReference(referencePosition,referenceVelocity,referenceQuat,invRoot,referenceYaw);
     observation=Sonic.observation(reference,nextHistory);
   end ObservationStep;
+
+  model PolicyStep "One SONIC 089 policy evaluation with externally bound checkpoint weights"
+    extends ObservationStep;
+    parameter Network.Weights weights "Weights and biases from the A3-fast checkpoint"
+      annotation(Evaluate=false);
+    parameter Real actionScale[29](each start=0) "Checkpoint action scale in deployment joint order"
+      annotation(Evaluate=false);
+    output Real action[29] "Raw action in training joint order for the next observation";
+    output Real target[29] "Joint position targets in deployment joint order";
+  protected
+    constant Integer trainingIndex[29] =
+      {sum({if toTraining[training] == joint then training else 0 for training in 1:29})
+        for joint in 1:29};
+  equation
+    action=Network.infer(observation,weights);
+    target=positionTarget(action,trainingIndex,standing,actionScale);
+  end PolicyStep;
 end Sonic;

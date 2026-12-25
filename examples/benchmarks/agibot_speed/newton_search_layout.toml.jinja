@@ -1,0 +1,4 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+y_stride = {{ [solve.layout.y_scalars, 1]|max }}
+p_stride = {{ solve.layout.p_scalars }}
+workspace = {{ solve_blocks.lanes.workspace.call_frame_bytes }}

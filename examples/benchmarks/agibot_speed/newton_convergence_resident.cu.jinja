@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+// Launch and publication follow MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_convergence_owners.cuh"
+#include "warp_launch_abi.cuh"
+#include <cuda_runtime.h>
+#include <stdio.h>
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::Launch1;
+using sonic_warp::Tensor;
+
+template<typename T, typename... Index>
+__device__ T& at(Tensor<T> const& tensor, Index... index) {
+    const int coordinates[] = {index...};
+    size_t offset = 0;
+    #pragma unroll
+    for (int axis = 0; axis < sizeof...(Index); ++axis) {
+        const int coordinate = coordinates[axis];
+        offset += size_t(coordinate < 0 ? coordinate + tensor.shape[axis] : coordinate)
+            * size_t(tensor.strides[axis]);
+    }
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ size_t physical_thread() {
+    return size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
+        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+}
+}
+
+extern "C" __global__ void sonic_newton_continue(
+    cudaGraphConditionalHandle handle, const unsigned* remaining,
+    unsigned* iterations, unsigned limit, bool advance)
+{
+    // The Modelica convergence kernel controls retirement. The replay budget
+    // also bounds execution if the retirement counter is invalid.
+    const unsigned current = advance ? *iterations + 1 : 1;
+    *iterations = current;
+    cudaGraphSetConditional(handle, *remaining > 0 && current < limit);
+}
+
+extern "C" __global__ void sonic_newton_check_convergence(
+    Launch1 dim, Tensor<float> tolerance, int iterations, Tensor<float> inertia, Tensor<float> grad_dot,
+    Tensor<float> decrement, Tensor<float> improvement, Tensor<float> alpha, Tensor<bool> done,
+    Tensor<int> niter, Tensor<int> overflow, Tensor<int> remaining, Tensor<bool> finished)
+{
+    const size_t step = size_t(blockDim.x) * gridDim.x;
+    for (size_t thread = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+         thread < dim.size; thread += step) {
+        const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+        if (at(done, world)) continue;
+        const int64_t previous = at(niter, world), limit = iterations;
+        int64_t next_iteration;
+        bool stop, limit_overflow;
+        const float &tol = at(tolerance, world % tolerance.shape[0]);
+        const void* in[] = {&at(inertia, world), &at(grad_dot, world), &at(decrement, world),
+                            &at(improvement, world), &at(alpha, world), &tol, &previous, &limit};
+        void* out[] = {&next_iteration, &stop, &limit_overflow};
+        if (RMC_NEWTON_CONVERGENCE_STOP(in, out, nullptr)) {
+            at(niter, world) = -1;
+            continue;
+        }
+        at(niter, world) = int(next_iteration);
+        if (stop) {
+            if (limit_overflow) {
+                printf("solver iterations limit reached - please increase iterations beyond %u\n"
+                       "To disable the print warning: m.opt.warn_overflow &= ~mjw.OverflowType.ITERATIONS "
+                       "(or = 0 for all)\n", unsigned(iterations));
+                at(overflow, world) |= 1 << 9;
+            }
+            at(finished, world) = true;
+            atomicAdd(&at(remaining, 0), -1);
+        }
+    }
+}
+
+extern "C" __global__ void sonic_newton_recover_force(
+    Launch dim, Tensor<int> active, Tensor<float> smooth_force, Tensor<float> mass_acceleration,
+    Tensor<float> gradient, Tensor<float> scale, Tensor<float> force)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    const int world = logical / dim.shape[1], axis = logical % dim.shape[1];
+    const bool has_rows = at(active, world) != 0;
+    auto &value = at(force, world, axis);
+    const void* in[] = {&at(mass_acceleration, world, axis), &at(smooth_force, world, axis),
+                        &at(gradient, world, axis), &at(scale, world), &has_rows};
+    void* out[] = {&value};
+    if (RMC_NEWTON_CONVERGENCE_RECOVER(in, out, nullptr)) value = NAN;
+}

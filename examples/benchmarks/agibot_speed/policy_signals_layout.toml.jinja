@@ -1,0 +1,30 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set layout = solve.layout -%}
+{%- set joints = layout.shapes["jointPosition"][0] -%}
+{%- set features = layout.shapes["observation"][0] -%}
+{%- set signals = [
+    ('observation', 'Y', layout.y_scalars, features),
+    ('action', 'P', layout.p_scalars, joints),
+    ('motorEffort', 'Y', layout.y_scalars, joints),
+    ('trainingReward', 'Y', layout.y_scalars, 1),
+    ('terminal', 'Y', layout.y_scalars, 1),
+    ('command', 'P', layout.p_scalars, 3),
+    ('rootQuat', 'P', layout.p_scalars, 4),
+    ('worldVelocity', 'P', layout.p_scalars, 3),
+    ('rootAngularVelocity', 'P', layout.p_scalars, 3),
+    ('jointPosition', 'P', layout.p_scalars, joints),
+    ('jointVelocity', 'P', layout.p_scalars, joints),
+    ('standingPosition', 'P', layout.p_scalars, joints),
+    ('gaitTime', 'P', layout.p_scalars, 1),
+    ('rootHeight', 'P', layout.p_scalars, 1),
+] -%}
+y_stride = {{ layout.y_scalars }}
+p_stride = {{ layout.p_scalars }}
+workspace = {{ solve_blocks.lanes.workspace.call_frame_bytes }}
+{% for name, storage, size, count in signals -%}
+  {%- set index = layout.bindings[name][storage].index -%}
+  {%- if (count > 1 and layout.shapes[name] != [count]) or index < 0 or index + count > size -%}
+    {{- fail("Invalid resident policy signal layout for " ~ name) -}}
+  {%- endif -%}
+{{ name }} = {{ index }}
+{% endfor -%}

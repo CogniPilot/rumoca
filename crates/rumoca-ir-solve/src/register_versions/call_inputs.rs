@@ -1,4 +1,4 @@
-//! Borrow contiguous model inputs staged for a pure call.
+//! Borrow contiguous model inputs staged for a pure call or matrix product.
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
@@ -24,13 +24,25 @@ pub struct BorrowedCallInputs {
 
 impl BorrowedCallInputs {
     pub fn derive(program: &[LinearOp]) -> Self {
-        let mut candidates = candidates(program);
+        Self::derive_for(program, false)
+    }
+
+    /// Borrow both operands of a matrix product when neither needs staging.
+    pub fn derive_matrices(program: &[LinearOp]) -> Self {
+        Self::derive_for(program, true)
+    }
+
+    fn derive_for(program: &[LinearOp], matrices: bool) -> Self {
+        let mut candidates = candidates(program, matrices);
         if candidates.is_empty() {
             return Self::default();
         }
         let Some(versions) = RegisterVersionProgram::derive(program) else {
             return Self::default();
         };
+        if matrices && !versions.single_writer() {
+            return Self::default();
+        }
         for argument in candidates.values_mut().flatten() {
             *argument = argument.filter(|candidate| candidate.is_current(&versions));
         }
@@ -49,6 +61,18 @@ impl BorrowedCallInputs {
             if !allowed.contains(&(reader, piece.producer(), piece.selection().0)) {
                 skipped.remove(&piece.producer());
             }
+        }
+        if matrices {
+            candidates.retain(|_, args| {
+                args.iter()
+                    .all(|arg| arg.is_some_and(|arg| skipped.contains(&arg.load)))
+            });
+            skipped = candidates
+                .values()
+                .flatten()
+                .flatten()
+                .map(|arg| arg.load)
+                .collect();
         }
         let calls = candidates
             .into_iter()
@@ -97,14 +121,14 @@ impl Candidate {
     }
 }
 
-fn candidates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<Candidate>>> {
+fn candidates(program: &[LinearOp], matrices: bool) -> BTreeMap<usize, Vec<Option<Candidate>>> {
     let mut result = BTreeMap::new();
     let mut staged = BTreeMap::<u32, (usize, BorrowedCallInput)>::new();
     for (index, op) in program.iter().enumerate() {
         match op {
             LinearOp::PureCall {
                 input_starts, site, ..
-            } if !staged.is_empty() => {
+            } if !matrices && !staged.is_empty() => {
                 let args: Vec<_> = input_starts
                     .iter()
                     .zip(site.inputs())
@@ -127,6 +151,32 @@ fn candidates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<Candidate>>> {
                     .collect();
                 if args.iter().any(Option::is_some) {
                     result.insert(index, args);
+                }
+            }
+            LinearOp::MatrixMultiply {
+                lhs_start,
+                rhs_start,
+                rows,
+                inner,
+                columns,
+                lanes: 1,
+                ..
+            } if matrices && lhs_start != rhs_start => {
+                let operands = [
+                    (*lhs_start, rows.checked_mul(*inner)),
+                    (*rhs_start, inner.checked_mul(*columns)),
+                ];
+                let args = operands.map(|(register, count)| {
+                    let &(load, input) = staged.get(&register)?;
+                    (Some(input.count) == count).then_some(Candidate {
+                        call: index,
+                        load,
+                        register: register as usize,
+                        input,
+                    })
+                });
+                if args.iter().all(Option::is_some) {
+                    result.insert(index, Vec::from(args));
                 }
             }
             LinearOp::TensorLoad {
@@ -265,5 +315,34 @@ mod tests {
             assert!(plan.arguments(2).is_none());
             assert!(!plan.skips(0));
         }
+    }
+
+    #[test]
+    fn a_matrix_borrows_both_complete_operands_or_keeps_both_loads() {
+        let mut program = vec![
+            load(0, 6),
+            load(6, 3),
+            LinearOp::MatrixMultiply {
+                dst_start: 9,
+                lhs_start: 0,
+                rhs_start: 6,
+                rows: 2,
+                inner: 3,
+                columns: 1,
+                lanes: 1,
+            },
+            LinearOp::StoreOutputRange {
+                start: 9,
+                count: 2,
+                stride: 1,
+            },
+        ];
+        let plan = BorrowedCallInputs::derive_matrices(&program);
+        assert!(plan.skips(0) && plan.skips(1));
+        assert_eq!(plan.arguments(2).unwrap().len(), 2);
+        program.push(LinearOp::StoreOutput { src: 0 });
+        let plan = BorrowedCallInputs::derive_matrices(&program);
+        assert!(plan.arguments(2).is_none());
+        assert!(!plan.skips(0) && !plan.skips(1));
     }
 }

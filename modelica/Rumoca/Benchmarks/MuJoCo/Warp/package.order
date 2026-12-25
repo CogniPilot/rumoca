@@ -7,14 +7,17 @@ FusedUpperCholesky
 QuaternionKinematics
 SpatialGeometry
 PlaneSphere
+ContactMaterial
 ContactRows
 RigidBody
 Integration
 NewtonArithmetic
+NewtonStages
 SparseHessian
 EllipticCone
 FrictionLine
 LineSearch
+NewtonLine
 DenseNewton
 DenseConjugateGradient
 Cuda

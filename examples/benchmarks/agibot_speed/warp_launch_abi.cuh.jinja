@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Reference CUDA argument layout from NVIDIA Warp 1.20.1.
+// SPDX-FileCopyrightText: Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES.
+#pragma once
+
+namespace sonic_warp {
+
+template <unsigned Rank>
+struct LaunchDomain {
+    unsigned shape[Rank];
+    size_t size;
+    size_t lanes_per_coordinate;
+};
+using Launch1 = LaunchDomain<1>;
+using Launch = LaunchDomain<2>;
+using Launch3 = LaunchDomain<3>;
+
+template <typename T>
+struct Tensor {
+    T* data;
+    T* grad;
+    int shape[4];
+    int strides[4];
+    unsigned short rank;
+    unsigned short flags;
+};
+
+struct ScatterFloat {
+    int64_t* keys;
+    float* values;
+    int* count;
+    int capacity;
+};
+
+static_assert(sizeof(Launch1) == 24 && sizeof(Launch) == 24 && sizeof(Launch3) == 32);
+static_assert(sizeof(Tensor<float>) == 56 && sizeof(ScatterFloat) == 32);
+
+}  // namespace sonic_warp

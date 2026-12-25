@@ -1,0 +1,910 @@
+//! Build a resident Newton graph from Modelica, with optional pinned Warp witnesses.
+
+use super::{
+    Args, CallPrecision, checked, compile_resident_model as compile_model, create_build,
+    machine_code, nvcc, prepare_resident_target, prepare_target,
+};
+use anyhow::{Context, Result, ensure};
+use std::{
+    env, fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use zip::ZipArchive;
+
+mod collision_trace;
+mod contact_trace;
+mod convex_trace;
+mod dynamics_trace;
+mod rollout_batch;
+mod solver;
+
+const SAMPLES: usize = 24;
+const DOFS: usize = 61;
+const GRADIENT_STORAGE: usize = 64;
+const ROWS: usize = 448;
+const SPARSE: usize = 10640;
+const HESSIAN_UPDATE_ENTRY: &str =
+    "_update_gradient_h_incremental_sparse__locals__kernel_42091f09_cuda_kernel_forward";
+const PRECISE_CUDA: &[&str] = &["--fmad=false", "--ftz=false"];
+
+#[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+pub(crate) struct NewtonInitArgs {
+    #[command(flatten)]
+    device: Args,
+    /// Existing Warp NPZ capture from the SONIC 089 sparse Newton solver.
+    #[arg(long, requires = "check")]
+    trace: Vec<PathBuf>,
+    /// Verify the initial constraint force and gradient from a deterministic Warp capture.
+    #[arg(long, requires = "check")]
+    gradient: bool,
+    /// Factor the archived Hessian and solve using the GPU-produced gradient.
+    #[arg(long, requires = "gradient")]
+    search: bool,
+    /// Assemble the Hessian from resident constraint state and sparse inputs before search.
+    #[arg(long, requires_all = ["search", "radix", "binned"])]
+    resident_hessian: bool,
+    /// Standalone radix build for deterministic Hessian records.
+    #[arg(long, requires = "resident_hessian")]
+    radix: Option<PathBuf>,
+    /// Standalone Binary32 binned reduction and publication build.
+    #[arg(long, requires = "resident_hessian")]
+    binned: Option<PathBuf>,
+    /// Pinned Warp sparse Hessian seed cubin for the launch ABI audit.
+    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_groups"])]
+    reference_hessian_seed: Option<PathBuf>,
+    /// Pinned Warp deterministic grouped Hessian cubin for the launch ABI audit.
+    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_seed"])]
+    reference_hessian_groups: Option<PathBuf>,
+    /// Compare the live mass and Jacobian ray products against these pinned Warp cubins.
+    #[arg(long, value_names = ["MASS_CUBIN", "JACOBIAN_CUBIN"], num_args = 2, requires = "resident_hessian")]
+    reference_ray: Vec<PathBuf>,
+    /// Extend the resident graph through the first line search and check it against pinned Warp.
+    #[arg(long, requires = "reference_ray")]
+    reference_line_search: Option<PathBuf>,
+    /// Compare the line-search row updates to the pinned ordinary Warp constraint kernel.
+    #[arg(long, requires = "reference_line_search")]
+    reference_row_update: Option<PathBuf>,
+    /// Replay the retained and rebuilt gradients and audit the pinned Warp reset kernel.
+    #[arg(long, requires = "reference_row_update")]
+    reference_gradient_update: Option<PathBuf>,
+    /// Replay per-DOF gradients through the deterministic radix and binned reduction.
+    #[arg(long, value_names = ["INITIAL_CUBIN", "STABLE_CUBIN"], num_args = 2, requires = "reference_gradient_update")]
+    reference_gradient_scatter: Vec<PathBuf>,
+    /// Verify the deterministic constraint transpose with one block per world.
+    #[arg(long, value_names = ["SEED_CUBIN", "BLOCK_CUBIN"], num_args = 2, requires = "reference_gradient_scatter")]
+    reference_force_transpose: Vec<PathBuf>,
+    /// Replay the first incremental Hessian and audit the pinned deterministic Warp launch.
+    #[arg(long, requires = "reference_gradient_update")]
+    reference_hessian_update: Option<PathBuf>,
+    /// Check the second factor and search direction using the live Newton updates.
+    #[arg(long, requires = "reference_hessian_update")]
+    second_search: bool,
+    /// Compare live convergence and force recovery to the pinned Warp cubins.
+    #[arg(long, value_names = ["DONE_CUBIN", "RECOVERY_CUBIN"], num_args = 2, requires = "second_search")]
+    reference_convergence: Vec<PathBuf>,
+    /// Continue the standalone solver to termination and compare its final state.
+    #[arg(long, group = "solve_mode", requires = "reference_convergence")]
+    full_solve: bool,
+    /// Deploy the Modelica blocked Cholesky search with one CUDA warp per world.
+    #[arg(long, value_names = ["INITIAL_CUBIN", "STABLE_CUBIN"], num_args = 2, requires_all = ["full_solve", "reference_force_transpose"])]
+    reference_cooperative_search: Vec<PathBuf>,
+    /// Also time initial, stable, and cached Cholesky at 8192 worlds using captured systems.
+    #[arg(long, requires = "reference_cooperative_search")]
+    cooperative_search_throughput: bool,
+    /// Continue into Euler using euler.cubin from cuda-sonic-free-prefix and an Euler trace.
+    #[arg(long, requires_all = ["solve_mode", "euler_inertia"])]
+    euler_build: Option<PathBuf>,
+    /// Pinned-ABI inertia cubin generated by cuda-sonic-inertia.
+    #[arg(long, requires = "euler_build")]
+    euler_inertia: Option<PathBuf>,
+    /// Regenerate motor efforts, smooth force, and smooth acceleration on the device.
+    #[arg(long, requires = "euler_build")]
+    live_actuation: bool,
+    /// Regenerate the mass matrix, bias, and passive forces from the live pose.
+    #[arg(long, requires = "live_actuation")]
+    live_dynamics: bool,
+    /// Generate rigid contact row values from sparse Jacobians and captured contact records.
+    #[arg(long, requires_all = ["live_dynamics", "resident_hessian"])]
+    live_contact_rows: bool,
+    /// Generate contact coefficients and sparse columns from the resident motion axes.
+    #[arg(long, requires = "live_contact_rows")]
+    live_contact_jacobian: bool,
+    /// Allocate the ordered rigid contact rows and their sparse support on the GPU.
+    #[arg(long, requires = "live_contact_jacobian")]
+    live_contact_allocation: bool,
+    /// Assemble the loop, friction, and joint-limit constraints before contact packing.
+    #[arg(long, requires = "live_contact_allocation")]
+    live_constraint_prefix: bool,
+    /// After snapshot checks, advance the native dynamics from only the initial state.
+    #[arg(long, requires_all = ["live_constraint_prefix", "live_contact_publication", "reference_cooperative_search"])]
+    native_rollout: bool,
+    /// Run the complete resident graph without supplying or loading Warp kernels.
+    #[arg(
+        long,
+        group = "solve_mode",
+        requires_all = ["live_constraint_prefix", "live_contact_publication"],
+        conflicts_with_all = ["reference_hessian_seed", "reference_ray", "native_rollout", "live_convex_gjk"],
+    )]
+    standalone_rollout: bool,
+    /// Time warmed rollouts, including any requested policy and PPO updates.
+    #[arg(long, requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
+    rollout_samples: Option<u32>,
+    /// Drive the resident plant with the generated velocity task and hosted actor.
+    #[arg(long, requires = "standalone_rollout")]
+    policy_build: Option<PathBuf>,
+    /// Train the hosted linear policy for this many full-batch PPO epochs per rollout.
+    #[arg(long, requires = "policy_build", value_parser = clap::value_parser!(u32).range(1..))]
+    ppo_epochs: Option<u32>,
+    /// Capture and time the stock Warp 4.1 graph in a separate reference process.
+    #[arg(long, num_args = 2, value_names = ["PYTHON", "XML"], requires = "rollout_samples", conflicts_with = "trace")]
+    compare_warp: Vec<PathBuf>,
+    /// Compare the rigid direct-motor model with Warp's implicitfast integrator.
+    #[arg(long, requires = "compare_warp")]
+    compare_implicitfast: bool,
+    /// Also time stock Warp with unordered reductions as a separate throughput control.
+    #[arg(long, requires_all = ["compare_warp", "ppo_epochs"])]
+    compare_warp_default: bool,
+    /// Check native GJK, EPA and convex contact manifolds against Warp.
+    #[arg(long, requires = "check")]
+    live_convex_gjk: bool,
+    /// Also probe box pairs absent from ordinary SONIC rollouts using stock Warp.
+    #[arg(long, num_args = 2, value_names = ["PYTHON", "XML"], requires = "live_convex_gjk")]
+    compare_convex_boxes: Vec<PathBuf>,
+    /// Compile and append Modelica mesh self-contacts to the live collision graph.
+    #[arg(
+        long,
+        requires = "live_contact_publication",
+        conflicts_with = "convex_cubin"
+    )]
+    live_convex_contacts: bool,
+    /// Reuse the narrowphase cubin from --live-convex-contacts or --live-convex-gjk.
+    #[arg(long, requires = "live_contact_publication")]
+    convex_cubin: Option<PathBuf>,
+    /// Drive plane-capsule contact geometry from the live pose and broadphase queue.
+    #[arg(long, requires = "live_contact_allocation")]
+    live_collision_geometry: bool,
+    /// Publish ordered contact geometry and material from the model on the GPU.
+    #[arg(long, requires = "live_collision_geometry")]
+    live_contact_publication: bool,
+    /// Replay an existing cubin without recompiling the same Modelica sources.
+    #[arg(long, requires = "check")]
+    replay_cubin: Option<PathBuf>,
+    /// Reuse a previous verification's search build directory and its generated layout.
+    #[arg(long, requires = "search")]
+    replay_search_build: Option<PathBuf>,
+    /// Read resident stage cubins from this previous build instead of recompiling them.
+    #[arg(
+        long,
+        requires = "standalone_rollout",
+        conflicts_with = "full_source_roots"
+    )]
+    replay_stages: Option<PathBuf>,
+}
+
+pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
+    ensure!(
+        !args.device.check
+            || !args.trace.is_empty()
+            || !args.compare_warp.is_empty()
+            || !args.compare_convex_boxes.is_empty(),
+        "--check requires --trace, --compare-warp or --compare-convex-boxes"
+    );
+    if args.live_convex_gjk {
+        return convex_trace::verify(root, args);
+    }
+    verify_newton(root, args)
+}
+
+fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
+    let cubin = build_initial(root, args)?;
+    let output = args.device.output.canonicalize()?;
+    let contact_rows = contact_trace::build(root, args, &output)?;
+    let collision = collision_trace::build(root, args, &output)?;
+    let resident = solver::Kernels::prepare(root, args, &output)?;
+    let hessian = args
+        .resident_hessian
+        .then(|| build_hessian(root, args, &output.join("hessian")))
+        .transpose()?;
+    let search = args
+        .search
+        .then(|| match args.replay_search_build.as_deref() {
+            Some(path) => search_artifact(path),
+            None => build_search(root, &args.device, &output.join("search")),
+        })
+        .transpose()?;
+    let reference = rollout_batch::reference(root, &output, args)?;
+    for (index, trace) in args.trace.iter().chain(&reference).enumerate() {
+        let path = output.join(format!("trace-{index}"));
+        stage_trace(trace, &path, args).with_context(|| format!("read {}", trace.display()))?;
+        resident.stage_fixture(
+            trace,
+            &path,
+            args,
+            contact_rows.as_ref(),
+            collision.as_ref(),
+        )?;
+        println!("Verifying {}", trace.display());
+        let mut run = Command::new("cargo");
+        run.current_dir(root)
+            .args([
+                "run",
+                "--locked",
+                "--profile",
+                "msl-fast",
+                "-p",
+                "rumoca-exec-cuda",
+                "--example",
+                "sonic_newton_init",
+                "--",
+            ])
+            .arg(&cubin)
+            .arg(&path);
+        if let Some((cubin, layout)) = &search {
+            run.arg(cubin).args(layout);
+        }
+        if let Some(hessian) = &hessian {
+            run.arg(hessian)
+                .arg(args.radix.as_ref().context("missing Hessian radix build")?)
+                .arg(
+                    args.binned
+                        .as_ref()
+                        .context("missing Hessian binned build")?,
+                );
+            let system_paths = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+            let paths = std::iter::once(args.device.cudart_dir.canonicalize()?)
+                .chain(env::split_paths(&system_paths));
+            run.env("LD_LIBRARY_PATH", env::join_paths(paths)?);
+        }
+        resident.append(&mut run, args);
+        checked(&mut run)?;
+        if let Some(samples) = args.rollout_samples {
+            rollout_batch::report(&path, samples, args)?;
+        }
+    }
+    Ok(())
+}
+
+fn build_initial(root: &Path, args: &NewtonInitArgs) -> Result<PathBuf> {
+    if let Some(cubin) = &args.replay_cubin {
+        ensure!(
+            cubin.is_file(),
+            "CUDA replay artifact does not exist: {}",
+            cubin.display()
+        );
+        fs::create_dir(&args.device.output)?;
+        return Ok(cubin.canonicalize()?);
+    }
+    build_resident(
+        root,
+        (&args.device, None),
+        if args.standalone_rollout || !args.reference_force_transpose.is_empty() {
+            // The separate transpose and gradient scatter stages own these reductions.
+            "Agibot089NewtonRows"
+        } else {
+            "Agibot089ResidentNewtonInit"
+        },
+        "newton_init_owners.cuh",
+        &["newton_init_resident.cu"],
+        "newton_init.cubin",
+        PRECISE_CUDA,
+    )
+}
+
+fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<PathBuf> {
+    let device = Args {
+        output: output.to_path_buf(),
+        ..args.device.clone()
+    };
+    let candidate = build_resident(
+        root,
+        (&device, args.replay_stages.as_deref()),
+        "Agibot089LiveHessian",
+        "newton_hessian_owners.cuh",
+        &["newton_hessian_resident.cu", "warp_launch_abi.cuh"],
+        "newton_hessian.cubin",
+        PRECISE_CUDA,
+    )?;
+    if let (Some(seed), Some(groups)) =
+        (&args.reference_hessian_seed, &args.reference_hessian_groups)
+    {
+        machine_code::compare_entry_layout(
+            seed,
+            "_update_gradient_init_h_sparse__locals__kernel_cbd11649_cuda_kernel_forward",
+            &candidate,
+            "sonic_newton_hessian_seed",
+        )?;
+        machine_code::compare_entry_layout(
+            groups,
+            "_JTDACJ_sparse__locals__kernel_7b18888a_cuda_kernel_forward",
+            &candidate,
+            "sonic_newton_hessian_groups",
+        )?;
+    }
+    if let Some(reference) = &args.reference_hessian_update {
+        machine_code::compare_entry_layout(
+            reference,
+            HESSIAN_UPDATE_ENTRY,
+            &candidate,
+            "sonic_newton_hessian_delta",
+        )?;
+    }
+    Ok(candidate)
+}
+
+fn build_resident(
+    root: &Path,
+    (device, replay): (&Args, Option<&Path>),
+    model: &str,
+    bindings: &str,
+    sources: &[&str],
+    artifact: &str,
+    floating_point: &[&str],
+) -> Result<PathBuf> {
+    if let Some(replay) = replay {
+        let stage = device
+            .output
+            .file_name()
+            .context("missing stage directory")?;
+        let path = replay.join(stage).join(artifact);
+        ensure!(path.is_file(), "missing generated stage {}", path.display());
+        return Ok(path.canonicalize()?);
+    }
+    let fixture = root.join("examples/benchmarks/agibot_speed");
+    let output = create_build(device)?;
+    let target = output.join("target");
+    prepare_resident_target(
+        root,
+        &fixture,
+        &target,
+        CallPrecision::Binary32Wide,
+        bindings,
+        sources,
+    )?;
+    // These launches consume checked device owners. The fixture's generic
+    // ODE event loop is outside the resident deployment.
+    let manifest_path = target.join("target.toml");
+    let mut manifest: toml::Table = fs::read_to_string(&manifest_path)?.parse()?;
+    manifest["files"]
+        .as_array_mut()
+        .context("resident CUDA target files")?
+        .retain(|file| {
+            file.get("template").and_then(toml::Value::as_str) != Some("model_ode.cu.jinja")
+        });
+    manifest.remove("completion_message");
+    fs::write(manifest_path, toml::to_string(&manifest)?)?;
+    compile_model(root, device, &output, &fixture, model)?;
+    let generated = output.join("generated");
+    let cubin = output.join(artifact);
+    checked(
+        nvcc(device, &generated, None)
+            .args(floating_point)
+            .arg("--cubin")
+            .arg(generated.join(sources[0]))
+            .arg("-o")
+            .arg(&cubin),
+    )?;
+    Ok(cubin)
+}
+
+fn build_search(root: &Path, device: &Args, output: &Path) -> Result<(PathBuf, Vec<String>)> {
+    let device = Args {
+        output: output.to_path_buf(),
+        ..device.clone()
+    };
+    let output = create_build(&device)?;
+    let fixture = root.join("examples/benchmarks/agibot_speed");
+    prepare_target(
+        root,
+        &fixture,
+        &output.join("target"),
+        &["newton_search_io.cu", "newton_search_layout.toml"],
+        CallPrecision::Binary32Wide,
+    )?;
+    compile_model(root, &device, &output, &fixture, "Agibot089BlockedNewton")?;
+    let generated = output.join("generated");
+    checked(
+        nvcc(&device, &generated, None)
+            .args(["--fmad=false", "--ftz=false", "--cubin"])
+            .arg(generated.join("newton_search_io.cu"))
+            .arg("-o")
+            .arg(output.join("newton_search.cubin")),
+    )?;
+    search_artifact(&output)
+}
+
+fn search_artifact(output: &Path) -> Result<(PathBuf, Vec<String>)> {
+    let output = output.canonicalize()?;
+    let cubin = output.join("newton_search.cubin");
+    ensure!(
+        cubin.is_file(),
+        "missing search cubin at {}",
+        cubin.display()
+    );
+    let layout: toml::Table =
+        fs::read_to_string(output.join("generated/newton_search_layout.toml"))?.parse()?;
+    let layout = super::policy_actor::layout_argument_values(
+        &layout,
+        &["y_stride", "p_stride", "workspace"],
+    )?;
+    Ok((cubin, layout))
+}
+
+#[derive(Clone, Copy)]
+enum Format {
+    Bool,
+    F32,
+    I32,
+    WideI32,
+    U64,
+    F64,
+    I64,
+}
+
+impl Format {
+    fn numpy(self) -> (&'static str, usize) {
+        match self {
+            Self::Bool => ("|b1", 1),
+            Self::F32 => ("<f4", 4),
+            Self::I32 | Self::WideI32 => ("<i4", 4),
+            Self::U64 => ("<u8", 8),
+            Self::F64 => ("<f8", 8),
+            Self::I64 => ("<i8", 8),
+        }
+    }
+}
+
+impl solver::Kernels<'_> {
+    fn stage_fixture(
+        &self,
+        trace: &Path,
+        target: &Path,
+        args: &NewtonInitArgs,
+        contacts: Option<&contact_trace::Artifacts>,
+        collision: Option<&collision_trace::Artifacts>,
+    ) -> Result<()> {
+        if let Some(contacts) = contacts {
+            contact_trace::stage(trace, target, contacts, !args.standalone_rollout)?;
+        }
+        if let Some(collision) = collision {
+            let prefix = args
+                .euler_build
+                .as_deref()
+                .context("collision replay needs the free prefix build")?;
+            collision_trace::stage(
+                trace,
+                target,
+                collision,
+                prefix,
+                args.live_contact_publication,
+                !args.standalone_rollout,
+            )?;
+        }
+        self.stage(target)
+    }
+}
+
+fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()> {
+    let mut zip = ZipArchive::new(fs::File::open(source)?)?;
+    fs::create_dir(target)?;
+    if args.cooperative_search_throughput {
+        fs::write(target.join("cooperative_search_throughput"), [])?;
+    }
+
+    use Format::*;
+    for (name, format, shape) in [
+        ("qacc_warmstart", F32, &[SAMPLES, DOFS][..]),
+        ("nefc", WideI32, &[SAMPLES]),
+        ("mass_product_rowadr", WideI32, &[DOFS + 1]),
+        ("mass_product_gather", U64, &[1247]),
+        ("ne", I32, &[SAMPLES]),
+        ("nf", I32, &[SAMPLES]),
+    ] {
+        write_field(&mut zip, target, name, format, shape)?;
+    }
+    if args.gradient {
+        write_field(&mut zip, target, "deterministic", Bool, &[])?;
+        ensure!(
+            fs::read(target.join("deterministic.bin"))? == [1],
+            "initial gradient replay requires deterministic Warp atomics"
+        );
+    }
+    if args.resident_hessian {
+        write_field(&mut zip, target, "mass_tile_indices", I32, &[DOFS, DOFS])?;
+    }
+    if args.standalone_rollout || args.reference_line_search.is_some() {
+        stage_line_search_settings(&mut zip, target)?;
+    }
+    if args.standalone_rollout {
+        // Only model settings, state, controls, and end-to-end comparison values.
+        fs::write(target.join("standalone_rollout"), [])?;
+        rollout_batch::stage(&mut zip, target, args)?;
+        fs::write(target.join("full_solver.bin"), [1])?;
+        for (name, format, shape) in [
+            ("iteration_limit", I64, &[][..]),
+            ("post_line_hessian_slots", I64, &[]),
+            ("post_line_hessian_support", I64, &[]),
+            ("solver_niter", I32, &[SAMPLES]),
+            ("qfrc_constraint", F32, &[SAMPLES, DOFS]),
+            ("qacc", F32, &[SAMPLES, DOFS]),
+        ] {
+            write_field(&mut zip, target, name, format, shape)?;
+        }
+    } else {
+        if args.native_rollout {
+            fs::write(target.join("native_rollout"), [])?;
+        }
+        stage_solver_snapshots(&mut zip, target, args)?;
+    }
+    if let (Some(build), Some(inertia)) = (&args.euler_build, &args.euler_inertia) {
+        let snapshots = !args.standalone_rollout;
+        stage_euler_trace(&mut zip, target, build, inertia)?;
+        if snapshots {
+            write_field(&mut zip, target, "euler_damped_mass", F32, &[SAMPLES, 654])?;
+        }
+        if args.live_actuation {
+            stage_actuation_trace(&mut zip, target, build, snapshots)?;
+        }
+        if args.live_dynamics {
+            dynamics_trace::stage(&mut zip, target, build, snapshots)?;
+        }
+    }
+    Ok(())
+}
+
+fn stage_solver_snapshots(
+    zip: &mut ZipArchive<fs::File>,
+    target: &Path,
+    args: &NewtonInitArgs,
+) -> Result<()> {
+    use Format::*;
+    for (name, format, shape) in [
+        ("qacc_smooth", F32, &[SAMPLES, DOFS][..]),
+        ("Ma_initial_vector", F32, &[SAMPLES, DOFS]),
+        ("Ma_initial", F32, &[SAMPLES, DOFS]),
+        ("M", F32, &[SAMPLES, 654]),
+        ("J", F32, &[SAMPLES, 1, SPARSE]),
+        ("J_colind", WideI32, &[SAMPLES, 1, SPARSE]),
+        ("J_rowadr", I32, &[SAMPLES, ROWS]),
+        ("J_rownnz", WideI32, &[SAMPLES, ROWS]),
+        ("aref", F32, &[SAMPLES, ROWS]),
+        ("Jaref_initial", F32, &[SAMPLES, ROWS]),
+        ("D", F32, &[SAMPLES, ROWS]),
+        ("frictionloss", F32, &[SAMPLES, ROWS]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    let force = zip.index_for_name("initial_force.npy").is_some();
+    let state = zip.index_for_name("initial_state.npy").is_some();
+    ensure!(
+        force == state,
+        "Newton snapshot should contain both initial row-force outputs or neither"
+    );
+    if force {
+        write_field(zip, target, "initial_force", F32, &[SAMPLES, ROWS])?;
+        write_field(zip, target, "initial_state", I32, &[SAMPLES, ROWS])?;
+    }
+    if args.gradient {
+        ensure!(
+            force,
+            "gradient replay requires captured initial row forces"
+        );
+        stage_gradient_trace(zip, target)?;
+    }
+    if args.search {
+        stage_search_trace(zip, target)?;
+    }
+    if args.reference_line_search.is_some() {
+        write_field(zip, target, "initial_inertia_scale", F32, &[SAMPLES])?;
+    }
+    if args.reference_row_update.is_some() {
+        write_field(zip, target, "type", I32, &[SAMPLES, ROWS])?;
+    }
+    if args.reference_gradient_update.is_some() {
+        stage_gradient_update_trace(zip, target)?;
+    }
+    if args.reference_hessian_update.is_some() {
+        stage_hessian_update_trace(zip, target)?;
+    }
+    if args.second_search {
+        stage_second_search_trace(zip, target)?;
+    }
+    if !args.reference_convergence.is_empty() {
+        stage_convergence_trace(zip, target)?;
+    }
+    if args.full_solve {
+        stage_final_solve_trace(zip, target)?;
+    }
+    Ok(())
+}
+
+fn stage_euler_trace(
+    zip: &mut ZipArchive<fs::File>,
+    target: &Path,
+    build: &Path,
+    inertia: &Path,
+) -> Result<()> {
+    use Format::*;
+    for (name, format, shape) in [
+        ("euler_input_qpos", F32, &[SAMPLES, 68][..]),
+        ("euler_input_qvel", F32, &[SAMPLES, DOFS]),
+        ("euler_input_time", F32, &[SAMPLES]),
+        ("euler_input_overflow", I32, &[SAMPLES]),
+        ("euler_step_acceleration", F32, &[SAMPLES, DOFS]),
+        ("euler_output_qpos", F32, &[SAMPLES, 68]),
+        ("euler_output_qvel", F32, &[SAMPLES, DOFS]),
+        ("euler_output_time", F32, &[SAMPLES]),
+        ("euler_output_overflow", I32, &[SAMPLES]),
+        ("euler_output_qacc_warmstart", F32, &[SAMPLES, DOFS]),
+        ("euler_timestep", F32, &[1]),
+        ("euler_warn_badqacc", Bool, &[]),
+        ("dof_damping", F32, &[DOFS]),
+        ("dof_dampingpoly", F32, &[DOFS, 2]),
+        ("mass_rowadr", I32, &[DOFS]),
+        ("mass_rownnz", I32, &[DOFS]),
+        ("jnt_type", I32, &[44]),
+        ("jnt_qposadr", I32, &[44]),
+        ("jnt_dofadr", I32, &[44]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    if zip.file_names().any(|name| name == "implicitfast.npy") {
+        write_field(zip, target, "implicitfast", Bool, &[])?;
+    } else {
+        // Older captures predate the implicitfast comparison and are always Euler.
+        fs::write(target.join("implicitfast.bin"), [0])?;
+    }
+    fs::copy(build.join("euler.cubin"), target.join("euler.cubin"))?;
+    fs::copy(inertia, target.join("inertia_abi.cubin"))?;
+    Ok(())
+}
+
+fn stage_actuation_trace(
+    zip: &mut ZipArchive<fs::File>,
+    target: &Path,
+    build: &Path,
+    snapshots: bool,
+) -> Result<()> {
+    use Format::*;
+    const MOTORS: usize = 31;
+    const JOINTS: usize = 44;
+    for (name, format, shape) in [
+        ("ctrl", F32, &[SAMPLES, MOTORS][..]),
+        ("qfrc_applied", F32, &[SAMPLES, DOFS]),
+        ("jnt_actfrclimited", I32, &[JOINTS]),
+        ("jnt_actgravcomp", I32, &[JOINTS]),
+        ("jnt_actfrcrange", F32, &[JOINTS, 2]),
+        ("dof_jntid", I32, &[DOFS]),
+        ("actuator_ctrladr", I32, &[MOTORS]),
+        ("actuator_trnid", I32, &[MOTORS, 2]),
+        ("actuator_gainprm", F32, &[MOTORS, 10]),
+        ("actuator_gear", F32, &[MOTORS, 6]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    if snapshots {
+        for (name, format, shape) in [
+            ("qfrc_bias", F32, &[SAMPLES, DOFS][..]),
+            ("qfrc_passive", F32, &[SAMPLES, DOFS]),
+            ("qfrc_gravcomp", F32, &[SAMPLES, DOFS]),
+            ("qfrc_actuator", F32, &[SAMPLES, DOFS]),
+            ("actuator_length", F32, &[SAMPLES, MOTORS]),
+            ("actuator_velocity", F32, &[SAMPLES, MOTORS]),
+            ("actuator_force", F32, &[SAMPLES, MOTORS]),
+            ("actuator_moment", F32, &[SAMPLES, MOTORS]),
+            ("moment_rownnz", I32, &[SAMPLES, MOTORS]),
+            ("moment_rowadr", I32, &[SAMPLES, MOTORS]),
+            ("moment_colind", I32, &[SAMPLES, MOTORS]),
+        ] {
+            write_field(zip, target, name, format, shape)?;
+        }
+    }
+    fs::copy(
+        build.join("actuation.cubin"),
+        target.join("actuation.cubin"),
+    )?;
+    Ok(())
+}
+
+fn stage_final_solve_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    for (name, format, shape) in [
+        ("solver_niter", Format::I32, &[SAMPLES][..]),
+        ("Ma", Format::F32, &[SAMPLES, DOFS]),
+        ("force", Format::F32, &[SAMPLES, ROWS]),
+        ("state", Format::I32, &[SAMPLES, ROWS]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    fs::write(target.join("full_solver.bin"), [1])?;
+    Ok(())
+}
+
+fn stage_convergence_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    use Format::*;
+    for (name, format, shape) in [
+        ("iteration_limit", I64, &[][..]),
+        ("post_line_done", Bool, &[SAMPLES]),
+        ("post_line_niter", I32, &[SAMPLES]),
+        ("post_line_overflow", I32, &[SAMPLES]),
+        ("qfrc_constraint", F32, &[SAMPLES, DOFS]),
+        ("qacc", F32, &[SAMPLES, DOFS]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    Ok(())
+}
+
+fn stage_second_search_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    for (name, shape) in [
+        (
+            "post_line_solved_hfactor",
+            &[SAMPLES, GRADIENT_STORAGE, GRADIENT_STORAGE][..],
+        ),
+        ("post_line_solved_search", &[SAMPLES, DOFS]),
+        ("post_line_solved_search_dot", &[SAMPLES]),
+        ("post_line_solved_newton_decrement", &[SAMPLES]),
+    ] {
+        write_field(zip, target, name, Format::F32, shape)?;
+    }
+    if zip.index_for_name("cached_factor_count.npy").is_some() {
+        stage_cached_factor_trace(zip, target)?;
+    }
+    Ok(())
+}
+
+fn stage_cached_factor_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    write_field(zip, target, "cached_factor_count", Format::I64, &[])?;
+    for (name, shape) in [
+        (
+            "cached_factor_factor",
+            &[SAMPLES, GRADIENT_STORAGE, GRADIENT_STORAGE][..],
+        ),
+        ("cached_factor_grad", &[SAMPLES, GRADIENT_STORAGE]),
+        ("cached_factor_search", &[SAMPLES, DOFS]),
+        ("cached_factor_search_dot", &[SAMPLES]),
+        ("cached_factor_newton_decrement", &[SAMPLES]),
+    ] {
+        write_field(zip, target, name, Format::F32, shape)?;
+    }
+    truncate_gradient(&target.join("cached_factor_grad.bin"))
+}
+
+fn stage_hessian_update_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    use Format::*;
+    for (name, format, shape) in [
+        (
+            "post_line_h",
+            F32,
+            &[SAMPLES, GRADIENT_STORAGE, GRADIENT_STORAGE][..],
+        ),
+        ("post_line_quad_changed_count", I32, &[SAMPLES]),
+        ("post_line_hessian_slots", I64, &[]),
+        ("post_line_hessian_support", I64, &[]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    Ok(())
+}
+
+fn stage_gradient_update_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    use Format::*;
+    for (name, format, shape) in [
+        ("post_line_qfrc_constraint", F32, &[SAMPLES, DOFS][..]),
+        ("post_line_grad", F32, &[SAMPLES, GRADIENT_STORAGE]),
+        ("post_line_grad_dot", F32, &[SAMPLES]),
+        ("post_line_grad_scale", F32, &[SAMPLES]),
+        ("post_line_newton_decrement", F32, &[SAMPLES]),
+        ("post_line_state_changed_count", I32, &[SAMPLES]),
+        ("post_line_search_unchanged", Bool, &[SAMPLES]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    truncate_gradient(&target.join("post_line_grad.bin"))
+}
+
+fn stage_line_search_settings(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    for name in ["mass_rownnz", "mass_rowadr"] {
+        write_field(zip, target, name, Format::I32, &[DOFS])?;
+    }
+    for name in ["tolerance", "line_tolerance"] {
+        write_field(zip, target, name, Format::F64, &[])?;
+    }
+    write_field(zip, target, "line_iteration_limit", Format::I64, &[])?;
+    ensure!(
+        fs::read(target.join("line_iteration_limit.bin"))? == 50_i64.to_le_bytes(),
+        "expected a 50-iteration Newton line search archive"
+    );
+    Ok(())
+}
+
+fn stage_search_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    const MATRIX: &[usize] = &[SAMPLES, GRADIENT_STORAGE, GRADIENT_STORAGE];
+    for (name, shape) in [
+        ("initial_h", MATRIX),
+        ("initial_hfactor", MATRIX),
+        ("initial_search", &[SAMPLES, DOFS][..]),
+        ("initial_search_dot", &[SAMPLES]),
+        ("initial_newton_decrement", &[SAMPLES]),
+    ] {
+        write_field(zip, target, name, Format::F32, shape)?;
+    }
+    Ok(())
+}
+
+fn stage_gradient_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
+    use Format::*;
+    for (name, format, shape) in [
+        ("jtdaj_adr", WideI32, &[SAMPLES, ROWS][..]),
+        ("jtdaj_nrow", WideI32, &[SAMPLES, ROWS]),
+        ("jtdaj_nblock", WideI32, &[SAMPLES]),
+        ("dof_frictionadr", WideI32, &[SAMPLES, DOFS]),
+        ("qfrc_smooth", F32, &[SAMPLES, DOFS]),
+        ("initial_qfrc_constraint", F32, &[SAMPLES, DOFS]),
+        ("initial_grad", F32, &[SAMPLES, GRADIENT_STORAGE]),
+        ("initial_grad_dot", F32, &[SAMPLES]),
+    ] {
+        write_field(zip, target, name, format, shape)?;
+    }
+    // Warp stores this solver vector at the padded Cholesky width. Its
+    // gradient publication covers only the live degrees of freedom.
+    truncate_gradient(&target.join("initial_grad.bin"))
+}
+
+fn truncate_gradient(gradient: &Path) -> Result<()> {
+    let payload = fs::read(gradient)?;
+    let active = payload
+        .chunks_exact(GRADIENT_STORAGE * size_of::<f32>())
+        .flat_map(|row| row[..DOFS * size_of::<f32>()].iter().copied())
+        .collect::<Vec<_>>();
+    fs::write(gradient, active)?;
+    Ok(())
+}
+
+fn write_field(
+    zip: &mut ZipArchive<fs::File>,
+    target: &Path,
+    name: &str,
+    format: Format,
+    shape: &[usize],
+) -> Result<()> {
+    let mut entry = zip.by_name(&format!("{name}.npy"))?;
+    let (descr, width) = format.numpy();
+    let mut prefix = [0; 10];
+    entry.read_exact(&mut prefix)?;
+    ensure!(
+        &prefix[..8] == b"\x93NUMPY\x01\x00",
+        "unexpected NumPy format for {name}"
+    );
+    let header_size = usize::from(u16::from_le_bytes([prefix[8], prefix[9]]));
+    let mut header = vec![0; header_size];
+    entry.read_exact(&mut header)?;
+    let tuple = shape
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let comma = if shape.len() == 1 { "," } else { "" };
+    let expected =
+        format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': ({tuple}{comma}), }}");
+    ensure!(
+        std::str::from_utf8(&header)?.trim() == expected,
+        "unexpected shape or storage for {name}"
+    );
+    let mut payload = vec![0; shape.iter().product::<usize>() * width];
+    entry.read_exact(&mut payload)?;
+    ensure!(entry.read(&mut [0])? == 0, "extra data in {name}");
+    if matches!(format, Format::WideI32) {
+        payload = payload
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&word| i64::from(i32::from_le_bytes(word)).to_le_bytes())
+            .collect();
+    }
+    fs::write(target.join(format!("{name}.bin")), payload)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

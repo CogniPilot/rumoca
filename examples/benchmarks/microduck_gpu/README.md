@@ -25,14 +25,23 @@ nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
 ```
 
 The runner records cold export time in `export.log`, NVCC resource usage in
-`nvcc.log` and ten warmed CUDA event timings in `replay.tsv`. Each timed
-sequence advances 1,024 worlds through 24 steps. The runner also executes
-the individual clock ticks, checks every world's results, compares the
-final state with the fused launch and verifies all 24 frames of position,
-velocity and acceleration bit for bit against `reference.f32`.
+`nvcc.log` and ten warmed CUDA event timings in `replay.tsv`. The Rust
+runner reads the generated ABI, allocates resident state and scratch, and
+builds the reset and sequence CUDA graphs. Each timed sequence advances
+1,024 worlds through 24 steps. The runner also executes the individual
+clock ticks, checks every world's results, compares the final state with
+the fused launch and verifies all 24 frames of position, velocity and
+acceleration bit for bit against `reference.f32`.
 
 The pinned arithmetic and reference trace come from
 `1fa1cd5f9:benchmarks/microduck-warp-4.1/microduck-warp-4.1-free-10.40x.tar.gz`.
+Three alternating RTX 3090 trials of the Rust-hosted replay measured
+18.69 µs per batch step versus 218.34 µs for MuJoCo Warp 4.1.0. The
+median paired speedup was 11.65×. The generated run matches the archived
+Rumoca trajectory byte for byte. Across all three Warp pairs, the maximum
+absolute position and velocity differences were 5.96e-8 and 4.77e-7.
+The cold Modelica export took 36.8 s.
+
 The earlier two-module implementation measured 18.82 µs per step on an
 RTX 3090, compared with 20.22 µs for the archive's handwritten CUDA and
 217.88 µs for MuJoCo Warp in three paired runs with the same actions.

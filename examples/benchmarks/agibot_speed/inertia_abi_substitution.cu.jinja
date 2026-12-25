@@ -1,0 +1,115 @@
+{%- set dofs = 61 -%}
+{%- set lane_count = 32 -%}
+#include "free_prefix_owners.cuh"
+
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Upper factor convention adapted from MuJoCo Warp 4.1.0, smooth.py.
+// Copyright 2025 The Newton Developers.
+
+namespace {
+
+constexpr int width = {{ dofs }};
+constexpr int threads = {{ lane_count }};
+constexpr unsigned warp = 0xffffffffu;
+
+template <int (*Operation)(const void* const*, void* const*, const RmcAssertionObserver*), class... Inputs>
+__device__ __forceinline__ void evaluate(float* result, Inputs... values) {
+    const void* inputs[] = {values...};
+    void* outputs[] = {result};
+    if (Operation(inputs, outputs, nullptr) != 0)
+        __trap();
+}
+
+struct SolveFragments {
+    float value[2];
+    float inverse[2];
+};
+
+template <bool Reverse, int Group>
+__device__ __forceinline__ void substitute_group(
+    const float* upper, float* acceleration, int lane, const bool high_valid, SolveFragments& fragments)
+{
+    constexpr int group_start = Group * threads;
+    constexpr int group_size = Group == 0 ? threads : width - threads;
+    constexpr bool cache_scaled = Reverse || Group != 0;
+    float scaled = 0.0f;
+    if constexpr (cache_scaled) {
+        if (Group == 0 || high_valid)
+            evaluate<RMC_INERTIA_SCALE>(&scaled, &fragments.value[Group], &fragments.inverse[Group]);
+    }
+
+    #pragma unroll
+    for (int visit = 0; visit < group_size; ++visit) {
+        const int owner = Reverse ? group_size - 1 - visit : visit;
+        const int row = group_start + owner;
+        if constexpr (!cache_scaled)
+            evaluate<RMC_INERTIA_SCALE>(&scaled, &fragments.value[Group], &fragments.inverse[Group]);
+        if (lane == owner)
+            acceleration[row] = scaled;
+        const auto lane_position = static_cast<unsigned>(lane);
+        const auto owner_position = static_cast<unsigned>(owner);
+        bool later_in_group = Reverse ? lane_position < owner_position : lane_position > owner_position;
+        if constexpr (Group == 0) {
+            // The full fragment occupies every lane in the pinned 32-lane launch.
+            if (owner == threads - 1)
+                later_in_group = Reverse && lane_position != threads - 1;
+            else if (!Reverse && owner == threads - 2)
+                later_in_group = lane_position == threads - 1;
+        }
+        const float pivot = __shfl_sync(warp, scaled, row);
+
+        const bool update_low = Group == 0 ? later_in_group : Reverse;
+        const bool update_high = Group == 1 ? later_in_group && (Reverse || owner + 1 < group_size) : !Reverse;
+        const bool update_high_valid = high_valid || (Reverse && Group == 1 && owner == 1);
+        const auto apply_low = [&]() {
+            if (update_low) {
+                const float* coefficient = upper + (Reverse ? lane * width + row : row * width + lane);
+                evaluate<RMC_INERTIA_ELIMINATE>(&fragments.value[0], &fragments.value[0], coefficient, &pivot);
+                if constexpr (cache_scaled && Group == 0)
+                    evaluate<RMC_INERTIA_SCALE>(&scaled, &fragments.value[0], &fragments.inverse[0]);
+            }
+        };
+        const auto apply_high = [&]() {
+            if (update_high && update_high_valid) {
+                const int high_lane = Reverse && Group == 1 && owner == 1 ? threads : lane + threads;
+                const float* coefficient = upper + (Reverse ? high_lane * width + row : row * width + high_lane);
+                evaluate<RMC_INERTIA_ELIMINATE>(&fragments.value[1], &fragments.value[1], coefficient, &pivot);
+                // At reverse owner one, only lane zero can supply the final broadcast.
+                if (cache_scaled && Group == 1)
+                    evaluate<RMC_INERTIA_SCALE>(&scaled, &fragments.value[1], &fragments.inverse[1]);
+            }
+        };
+        if constexpr (Reverse && Group == 1) {
+            apply_high();
+            apply_low();
+        } else {
+            apply_low();
+            apply_high();
+        }
+    }
+}
+
+template <bool Reverse>
+__device__ __forceinline__ void substitute(float* upper, float* acceleration, int lane)
+{
+    const int high_lane = lane + threads;
+    const bool high_valid = int(threadIdx.x & (threads - 1)) + threads < width;
+    SolveFragments fragments;
+    fragments.value[0] = acceleration[lane];
+    float high_diagonal = 1.0f;
+    evaluate<RMC_INERTIA_RECIPROCAL>(&fragments.inverse[0], upper + lane * (width + 1));
+    if (high_valid) {
+        fragments.value[1] = acceleration[high_lane];
+        high_diagonal = upper[high_lane * (width + 1)];
+    }
+    evaluate<RMC_INERTIA_RECIPROCAL>(&fragments.inverse[1], &high_diagonal);
+    substitute_group<Reverse, Reverse ? 1 : 0>(upper, acceleration, lane, high_valid, fragments);
+    substitute_group<Reverse, Reverse ? 0 : 1>(upper, acceleration, lane, high_valid, fragments);
+}
+}  // namespace
+
+extern "C" __device__ void rumoca_inertia_solve(float* upper, float* rhs) {
+    substitute<false>(upper, rhs, threadIdx.x);
+    substitute<true>(upper, rhs, threadIdx.x);
+}

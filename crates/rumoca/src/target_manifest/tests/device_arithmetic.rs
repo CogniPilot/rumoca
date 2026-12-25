@@ -104,5 +104,5 @@ fn device_arithmetic_prints_only_under_the_selected_device_profile() {
         .iter()
         .find(|file| file.path.ends_with("_ode.cu"))
         .unwrap();
-    assert!(source.content.contains("rsqrt.approx.f32"));
+    assert!(source.content.contains("rsqrtf("));
 }

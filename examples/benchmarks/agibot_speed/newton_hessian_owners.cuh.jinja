@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_HESSIAN" %}
+{%- set signatures = [
+    ("SEED", ["real", "real", "boolean", "boolean", "boolean", "boolean"], [[], [], [], [], [], []], "real", [], false),
+    ("MEMBER", ["real", "real", "real", "real"], [[], [], [], []], "real", [], false),
+    ("DELTA", ["real", "real", "real", "boolean"], [[], [], [], []], "real", [], false),
+    ("PAIR", ["integer"], [[]], "integer", [], true),
+] %}
+{%- set result_tuples = {"PAIR": ["integer"]} %}

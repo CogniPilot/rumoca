@@ -211,6 +211,8 @@ pub struct SolveLaneWorkspace {
     pub cell_bytes: usize,
     pub frame_bytes: usize,
     pub lane_bytes: usize,
+    /// Lane stride when the caller passes its buffers and reports faults directly.
+    pub call_frame_bytes: usize,
 }
 
 impl SolveLaneWorkspace {
@@ -291,7 +293,8 @@ impl SolvePureCallTable {
         )?;
         let bytes = self.host_workspace_bytes(&frames).ok()?;
         let cell_bytes = TypedProgram::HOST_CELL_BYTES;
-        let status = frame.checked_add(bytes.div_ceil(cell_bytes))?;
+        let frame_cells = bytes.div_ceil(cell_bytes);
+        let status = frame.checked_add(frame_cells)?;
         let cells = status.checked_add(SolveLaneWorkspace::STATUS_CELLS)?;
         Some(SolveLaneWorkspace {
             staging,
@@ -301,6 +304,7 @@ impl SolvePureCallTable {
             cell_bytes,
             frame_bytes: frame.checked_mul(cell_bytes)?,
             lane_bytes: cells.checked_mul(cell_bytes)?,
+            call_frame_bytes: frame_cells.max(1).checked_mul(cell_bytes)?,
         })
     }
 }

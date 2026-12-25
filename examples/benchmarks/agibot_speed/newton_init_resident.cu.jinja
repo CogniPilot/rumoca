@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+// Lane ownership follows MuJoCo Warp 4.1.0's sparse Newton initialization.
+// Copyright 2025 The Newton Developers.
+#include "newton_init_owners.cuh"
+
+namespace {
+constexpr unsigned dofs = {{ solve.layout.shapes["vector"][0] }};
+constexpr unsigned mass_entries = {{ solve.layout.shapes["mass"][0] }};
+{%- if solve.layout.shapes["sparseJacobian"] is defined %}
+constexpr unsigned constraint_rows = {{ solve.layout.shapes["rowForces"][0] }};
+constexpr unsigned sparse_entries = {{ solve.layout.shapes["sparseJacobian"][0] }};
+{%- endif %}
+
+__device__ size_t lane() {
+    return static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+}
+}
+
+extern "C" __global__ void sonic_newton_acceleration(
+    const float *smooth, const float *previous, const int64_t *active_rows, float *acceleration,
+    unsigned warm_start, unsigned smooth_computed, unsigned worlds)
+{
+    const size_t i = lane();
+    const size_t world = i / dofs;
+    if (world >= worlds) return;
+    const bool warm = warm_start != 0, computed = smooth_computed != 0;
+    const void *in[] = {smooth + i, previous + i, active_rows + world, &warm, &computed};
+    void *out[] = {acceleration + i};
+    if (RMC_NEWTON_INIT_ACCELERATION(in, out, nullptr)) acceleration[i] = NAN;
+}
+
+extern "C" __global__ void sonic_newton_mass_acceleration(
+    const float *mass, const int64_t *offset, const int64_t *gather,
+    const float *acceleration, const int64_t *active_rows, float *product, unsigned worlds)
+{
+    const size_t i = lane();
+    const size_t world = i / dofs;
+    if (world >= worlds || active_rows[world] == 0) return;
+    const int64_t row = static_cast<int64_t>(i % dofs) + 1;
+    const void *in[] = {mass + world * mass_entries, offset, gather, acceleration + world * dofs, &row};
+    void *out[] = {product + i};
+    if (RMC_NEWTON_INIT_MASS(in, out, nullptr)) product[i] = NAN;
+}
+
+extern "C" __global__ void sonic_newton_jacobian_residual(
+    const float *jacobian, const int64_t *column, const int *offset, const int64_t *entries,
+    const float *acceleration, const int64_t *active_rows, const float *reference,
+    float *residual, unsigned rows, unsigned sparse_stride, unsigned worlds)
+{
+    const size_t i = lane();
+    const size_t world = i / rows;
+    if (world >= worlds || i % rows >= active_rows[world]) return;
+    const size_t first = world * sparse_stride + offset[i];
+    const void *in[] = {jacobian + first, column + first, acceleration + world * dofs, entries + i, reference + i};
+    void *out[] = {residual + i};
+    if (RMC_NEWTON_INIT_RESIDUAL(in, out, nullptr)) residual[i] = NAN;
+}
+
+extern "C" __global__ void sonic_newton_initial_row_force(
+    const float *residual, const float *regularization, const float *friction_loss,
+    const int *equalities, const int *frictions, const int64_t *active_rows,
+    float *force, int *state, unsigned rows, unsigned worlds)
+{
+    const size_t i = lane();
+    const size_t world = i / rows;
+    const unsigned row = i % rows;
+    if (world >= worlds || row >= active_rows[world]) return;
+    const bool equality = row < equalities[world];
+    const bool friction = row < equalities[world] + frictions[world];
+    const void *in[] = {residual + i, regularization + i, friction_loss + i, &equality, &friction};
+    int64_t state_value = -1;
+    void *out[] = {force + i, &state_value};
+    if (RMC_NEWTON_INIT_ROW_FORCE(in, out, nullptr)) force[i] = NAN;
+    state[i] = static_cast<int>(state_value);
+}
+
+{%- if solve.layout.shapes["sparseJacobian"] is defined %}
+
+extern "C" __global__ void sonic_newton_constraint_force(
+    const float *jacobian, const float *force, const int64_t *column,
+    const int64_t *offset, const int64_t *width, const int64_t *head,
+    const int64_t *group_rows, const int64_t *groups, const int64_t *friction_row,
+    const int64_t *active_rows, float *generalized_force, unsigned worlds)
+{
+    const size_t i = lane();
+    const size_t world = i / dofs;
+    if (world >= worlds || active_rows[world] == 0) return;
+    const size_t row = world * constraint_rows;
+    const size_t sparse = world * sparse_entries;
+    const int64_t axis = static_cast<int64_t>(i % dofs);
+    const void *in[] = {jacobian + sparse, force + row, column + sparse,
+        offset + row, width + row, head + row, group_rows + row,
+        groups + world, friction_row + i, &axis};
+    bool predicates[1 + RMC_NEWTON_INIT_CONSTRAINT_FORCE_PREDICATES];
+    void *out[1 + RMC_NEWTON_INIT_CONSTRAINT_FORCE_PREDICATES] = {generalized_force + i};
+    for (unsigned p = 0; p < RMC_NEWTON_INIT_CONSTRAINT_FORCE_PREDICATES; ++p) out[p + 1] = predicates + p;
+    if (RMC_NEWTON_INIT_CONSTRAINT_FORCE(in, out, nullptr)) generalized_force[i] = NAN;
+}
+
+extern "C" __global__ void sonic_newton_gradient(
+    const float *product, const float *smooth_force, const float *generalized_force,
+    const int64_t *active_rows, float *gradient, unsigned worlds)
+{
+    const size_t i = lane();
+    const size_t world = i / dofs;
+    if (world >= worlds || active_rows[world] == 0) return;
+    const float forces[] = {product[i], smooth_force[i], generalized_force[i]};
+    const void *in[] = {forces};
+    void *out[] = {gradient + i};
+    if (RMC_NEWTON_INIT_GRADIENT(in, out, nullptr)) gradient[i] = NAN;
+}
+
+extern "C" __global__ void sonic_newton_gradient_norm(
+    const float *gradient, const int64_t *active_rows, float *norm, unsigned worlds)
+{
+    const size_t world = lane();
+    if (world >= worlds || active_rows[world] == 0) return;
+    const void *in[] = {gradient + world * dofs};
+    bool predicates[1 + RMC_NEWTON_INIT_GRADIENT_NORM_PREDICATES];
+    void *out[1 + RMC_NEWTON_INIT_GRADIENT_NORM_PREDICATES] = {norm + world};
+    for (unsigned p = 0; p < RMC_NEWTON_INIT_GRADIENT_NORM_PREDICATES; ++p) out[p + 1] = predicates + p;
+    if (RMC_NEWTON_INIT_GRADIENT_NORM(in, out, nullptr)) norm[world] = NAN;
+}
+{%- endif %}

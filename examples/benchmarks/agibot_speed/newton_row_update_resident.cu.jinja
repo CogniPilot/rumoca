@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+// Tracked constraint launch follows MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_row_update_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::Launch1;
+using sonic_warp::Tensor;
+
+template<typename T, typename... Index>
+__device__ T& at(Tensor<T> const& tensor, Index... index) {
+    const int coordinates[] = {index...};
+    size_t offset = 0;
+    #pragma unroll
+    for (int axis = 0; axis < sizeof...(Index); ++axis) {
+        const int coord = coordinates[axis];
+        offset += size_t(coord < 0 ? coord + tensor.shape[axis] : coord) * size_t(tensor.strides[axis]);
+    }
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ size_t physical_thread() {
+    return size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
+        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+}
+}
+
+extern "C" __global__ void sonic_newton_reset_row_changes(
+    Launch1 dim, Tensor<int> quadratic, Tensor<int> states)
+{
+    const size_t stride = size_t(blockDim.x) * gridDim.x;
+    for (size_t thread = physical_thread(); thread < dim.size; thread += stride) {
+        const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+        at(quadratic, world) = 0;
+        at(states, world) = 0;
+    }
+}
+
+extern "C" __global__ void sonic_newton_update_rows(
+    Launch dim, Tensor<float> /* cone scale */, Tensor<int> ne, Tensor<int> nf, Tensor<int> nefc,
+    Tensor<float> /* contact friction */, Tensor<int> /* contact dimension */,
+    Tensor<int> /* contact address */, Tensor<int> /* row type */, Tensor<int> /* row contact id */,
+    Tensor<float> diagonal, Tensor<float> friction_loss, int capacity, int stride,
+    Tensor<float> residual, Tensor<bool> exhausted, Tensor<bool> done,
+    Tensor<float> force, Tensor<int> state, Tensor<int> changed_ids, Tensor<int> quadratic_changes,
+    Tensor<int> state_changes, Tensor<float> /* cone coefficient */, Tensor<float> /* cone weight */,
+    Tensor<int> /* cone base */)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    const int world = logical / dim.shape[1], lane = logical % dim.shape[1];
+    if (at(done, world)) return;
+
+    const int equalities = at(ne, world), friction_end = equalities + at(nf, world);
+    const int end = min(at(nefc, world), capacity);
+    int changes = lane == 0 && at(exhausted, world);
+    for (int row = lane; row < end; row += stride) {
+        const bool equality = row < equalities;
+        const bool friction = !equality && row < friction_end;
+        const float loss = friction ? at(friction_loss, world, row) : 0.0f;
+        int &published_state = at(state, world, row);
+        const int64_t previous = published_state;
+        int64_t next = -1;
+        bool quadratic_changed = false, state_changed = false;
+        float &published_force = at(force, world, row);
+        const void* in[] = {&at(residual, world, row), &at(diagonal, world, row),
+                            &loss, &equality, &friction, &previous};
+        void* out[] = {&published_force, &next, &quadratic_changed, &state_changed};
+        if (RMC_NEWTON_ROW_UPDATE(in, out, nullptr)) published_force = NAN;
+        published_state = int(next);
+        if (quadratic_changed) {
+            const int slot = atomicAdd(&at(quadratic_changes, world), 1);
+            at(changed_ids, world, slot) = row;
+        }
+        changes += int(state_changed);
+    }
+    if (changes) atomicAdd(&at(state_changes, world), changes);
+}

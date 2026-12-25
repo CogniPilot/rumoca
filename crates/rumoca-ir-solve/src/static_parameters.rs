@@ -1,7 +1,7 @@
 //! The parameter coordinates that stay fixed while an importer remains in
 //! continuous-time mode.
 
-use crate::SolveLayout;
+use crate::{IndexIntervals, SolveLayout};
 
 /// Parameter coordinates whose values a continuous refresh may cache.
 ///
@@ -35,5 +35,39 @@ impl ContinuousStaticParameters {
 
     pub fn contains(self, index: usize) -> bool {
         index < self.immutable_prefix || self.homotopy_endpoint == Some(index)
+    }
+
+    /// Test the complete read set without enumerating the scalars of each tensor.
+    pub fn contains_intervals(self, reads: &IndexIntervals) -> bool {
+        reads.intervals().all(|read| {
+            let (first, last) = (*read.start(), *read.end());
+            last < self.immutable_prefix
+                || (self.homotopy_endpoint == Some(last)
+                    && (first == last || last == self.immutable_prefix))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_read_coverage_matches_scalar_membership_with_or_without_a_gap() {
+        for immutable_prefix in 0..8 {
+            for homotopy_endpoint in (0..8).map(Some).chain([None]) {
+                let parameters = ContinuousStaticParameters {
+                    immutable_prefix,
+                    homotopy_endpoint,
+                };
+                for mask in 0u16..256 {
+                    let reads = IndexIntervals::of((0..8).filter(|index| mask & (1 << index) != 0));
+                    assert_eq!(
+                        parameters.contains_intervals(&reads),
+                        reads.iter().all(|index| parameters.contains(index))
+                    );
+                }
+            }
+        }
     }
 }

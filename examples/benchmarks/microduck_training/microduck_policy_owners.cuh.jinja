@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary64" %}
+{%- set prefix = "RMC_MICRODUCK" %}
+{%- set signatures = [
+    ("OBSERVE", ["real", "real"], [[22], [21]], "real", [32], false),
+    ("TARGET", ["real"], [[15]], "real", [15], false),
+    ("REWARD", ["real", "real", "real", "real"], [[22], [21], [15], [15]], "real", [2], false),
+] %}

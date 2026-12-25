@@ -8,6 +8,84 @@ use std::fs;
 use std::process::Command;
 
 #[test]
+fn cuda_ode_dense_refresh_borrows_matrix_operands_and_preserves_reduction_order() {
+    let model = Compiler::new()
+        .model("DenseRefresh")
+        .compile_str(
+            "model DenseRefresh
+               input Real w[2,1024] = zeros(2,1024);
+               input Real x[1024] = zeros(1024);
+               output Real y[2] = w*x;
+             end DenseRefresh;",
+            "DenseRefresh.mo",
+        )
+        .unwrap();
+    let (directory, files) = rendered_model_target(&model, "DenseRefresh", "cuda-ode");
+    let source = &files[0];
+    assert!(
+        source
+            .content
+            .contains("const double *__in0 = batch_p + 0;")
+    );
+    assert!(
+        source
+            .content
+            .contains("const double *__in1 = batch_p + 2048;")
+    );
+    assert!(source.content.contains("for (size_t k=0; k<1024; ++k)"));
+    assert!(!source.content.contains(" = batch_p[3071];"));
+
+    let harness = directory.path().join("dense.cpp");
+    fs::write(
+        &harness,
+        format!(
+            r#"#include <cmath>
+struct Dim3 {{ int x; }};
+static Dim3 blockIdx, blockDim, threadIdx;
+#define __global__
+#define __host__
+#define __device__
+#include {:?}
+int main() {{
+    double p[DENSEREFRESH_P_LEN] = {{}};
+    double y[DENSEREFRESH_Y_LEN] = {{}};
+    for (int k=0; k<1024; ++k) {{
+        p[k] = -0.0;
+        p[2048+k] = 1.0;
+    }}
+    p[1024] = 1e16;
+    p[1025] = -1e16;
+    p[1026] = 1.0;
+    int status = DenseRefresh_refresh(0.0, y, p);
+    return status == 0 && y[0] == 0.0 && std::signbit(y[0]) && y[1] == 1.0 ? 0 : 1;
+}}
+"#,
+            source.path
+        ),
+    )
+    .unwrap();
+    let executable = directory.path().join("cuda-dense-refresh");
+    run_checked(
+        Command::new("c++")
+            .args([
+                "-std=c++17",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-ffp-contract=off",
+            ])
+            .arg(&harness)
+            .arg("-o")
+            .arg(&executable),
+        "compile CUDA dense refresh emulation",
+    );
+    run_checked(
+        &mut Command::new(executable),
+        "run CUDA dense refresh emulation",
+    );
+}
+
+#[test]
 fn cuda_ode_clock_override_preserves_schedule_and_initialization() {
     let result = Compiler::new()
         .model("Periodic")

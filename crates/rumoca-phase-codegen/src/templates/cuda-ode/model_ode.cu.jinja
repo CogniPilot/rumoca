@@ -1,6 +1,6 @@
 {%- from "fmi-typed-functions.jinja" import functions as typed_functions, function_prototypes as typed_function_prototypes, cuda_map_point %}
 {%- from "fmi-me-projection.jinja" import device_instance, device_kernel, device_assertions, binding_updates %}
-{%- from "fmi-c-kernel.jinja" import read_only_table_storage, scalar_call_literal_tables, scalar_const %}
+{%- from "fmi-c-kernel.jinja" import read_only_table_storage, scalar_call_literal_tables, scalar_const, ordered_primal_matrix_product %}
 {%- from "fmi-typed-arithmetic.jinja" import ctype, integer %}
 {%- macro unary(operator, arg) -%}
 {%- if operator == "Neg" -%}(-__r{{ arg }})
@@ -56,7 +56,7 @@
 {%- if op.lanes != 1 or op.seed_start is defined %}
 {{ fail("unsupported-feature:scalar.op.TensorLoad.directional") }}
 {%- endif %}
-{%- if not op.borrowed_tensor_load|default(false) %}
+{%- if not (op.borrowed_tensor_load|default(false) or op.borrowed_matrix_load|default(false)) %}
 {%- for offset in range(op.count) %}
     const double __r{{ op.dst + offset }} = {% if op.input == "Y" %}{{ y }}{% elif op.input == "P" %}batch_p{% else %}{{ fail("unsupported-feature:scalar.op.TensorLoad.input") }}{% endif %}[{{ op.input_start + offset }}]; (void)__r{{ op.dst + offset }};
 {%- endfor %}
@@ -65,11 +65,24 @@
 {%- if op.lanes != 1 %}
 {{ fail("unsupported-feature:scalar.op.MatrixMultiply.directional") }}
 {%- endif %}
+{%- if op.borrowed_matrix_inputs is defined %}
+    double __matrix{{ op.dst }}[{{ op.rows * op.columns }}];
+    {
+    {%- for operand in op.borrowed_matrix_inputs %}
+        const double *__in{{ loop.index0 }} = {{ y if operand.source == "Y" else "batch_p" }} + {{ operand.start }};
+    {%- endfor %}
+{{ ordered_primal_matrix_product("__matrix" ~ op.dst, "__in0", "__in1", op.rows, op.inner, op.columns) }}
+    }
+{%- for k in range(op.rows * op.columns) %}
+    const double __r{{ op.dst + k }} = __matrix{{ op.dst }}[{{ k }}]; (void)__r{{ op.dst + k }};
+{%- endfor %}
+{%- else %}
 {%- for row in range(op.rows) %}
 {%- for column in range(op.columns) %}
     const double __r{{ op.dst + row * op.columns + column }} = {% if op.inner == 0 %}0.0{% else %}{% for inner in range(op.inner) %}__r{{ op.lhs_start + row * op.inner + inner }} * __r{{ op.rhs_start + inner * op.columns + column }}{{ " + " if not loop.last else "" }}{% endfor %}{% endif %}; (void)__r{{ op.dst + row * op.columns + column }};
 {%- endfor %}
 {%- endfor %}
+{%- endif %}
 {%- elif op.kind in ["TensorBinary", "TensorTranspose", "TensorFill", "TensorIdentity", "TensorCross", "TensorConcatenate"] and op.lanes != 1 %}
 {{ fail("unsupported-feature:scalar.op." ~ op.kind ~ ".directional") }}
 {%- elif op.kind == "TensorBinary" %}
@@ -135,7 +148,7 @@
                 double *__out = __condition;
 {%- for child in arm.condition.ops %}
 {{ scalar_op(child, y=y, out="__out", factor_worker=factor_worker) }}
-{%- if child.dst is defined and child.dst is not none and not child.passed_away|default(false) and not child.borrowed_tensor_load|default(false) and child.kind not in ["PureCall", "PureCallObservation"] %}
+{%- if child.dst is defined and child.dst is not none and not child.passed_away|default(false) and not (child.borrowed_tensor_load|default(false) or child.borrowed_matrix_load|default(false)) and child.kind not in ["PureCall", "PureCallObservation"] %}
                 (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -145,7 +158,7 @@
                 __taken = 1;
 {%- for child in arm.result.ops %}
 {{ scalar_op(child, y=y, out="__out", factor_worker=factor_worker) }}
-{%- if child.dst is defined and child.dst is not none and not child.passed_away|default(false) and not child.borrowed_tensor_load|default(false) and child.kind not in ["PureCall", "PureCallObservation"] %}
+{%- if child.dst is defined and child.dst is not none and not child.passed_away|default(false) and not (child.borrowed_tensor_load|default(false) or child.borrowed_matrix_load|default(false)) and child.kind not in ["PureCall", "PureCallObservation"] %}
                 (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -156,7 +169,7 @@
             double *__out = __result;
 {%- for child in op.fallback.ops %}
 {{ scalar_op(child, y=y, out="__out", factor_worker=factor_worker) }}
-{%- if child.dst is defined and child.dst is not none and not child.passed_away|default(false) and not child.borrowed_tensor_load|default(false) and child.kind not in ["PureCall", "PureCallObservation"] %}
+{%- if child.dst is defined and child.dst is not none and not child.passed_away|default(false) and not (child.borrowed_tensor_load|default(false) or child.borrowed_matrix_load|default(false)) and child.kind not in ["PureCall", "PureCallObservation"] %}
             (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -278,7 +291,7 @@
 {%- for op in program.ops %}
 {{ scalar_op(op, y=y, out=out, factor_worker=factor_worker) }}
 {%- endfor %}
-{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none and not (out != "batch_p" and op.passed_away|default(false)) and not op.borrowed_tensor_load|default(false) and op.kind not in ["PureCall", "PureCallObservation"] %}
+{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none and not (out != "batch_p" and op.passed_away|default(false)) and not (op.borrowed_tensor_load|default(false) or op.borrowed_matrix_load|default(false)) and op.kind not in ["PureCall", "PureCallObservation"] %}
         (void)__r{{ op.dst }};
 {%- endif %}{% endfor %}
     }
@@ -376,20 +389,20 @@ typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 // on the thread's stack, so a large owner still launches: allocate
 // {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES bytes per lane in device memory and pass
 // the base to `{{ lane_name }}_typed_workspace_attach` once, before any other
-// kernel. A lane's frames start after its staging cells.
-#define {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES ((size_t){{ lane_workspace.lane_bytes }})
+// kernel. The calling scope supplies the arguments, results, and status.
+#define {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES ((size_t){{ lane_workspace.call_frame_bytes }})
 __device__ unsigned char *{{ lane_name }}_typed_workspace;
 typedef struct { unsigned char *rmc_workspace; } RmcTypedLane;
 static __device__ RmcTypedLane rmc_typed_lane(size_t lane_index)
 {
-    RmcTypedLane lane = { {{ lane_name }}_typed_workspace + lane_index * {{ lane_workspace.lane_bytes }}u };
+    RmcTypedLane lane = { {{ lane_name }}_typed_workspace + lane_index * {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES };
     return lane;
 }
 extern "C" __global__ void {{ lane_name }}_typed_workspace_attach(void *base)
 {
     {{ lane_name }}_typed_workspace = (unsigned char *)base;
 }
-#define RMC_TYPED_WORKSPACE_OFFSET {{ lane_workspace.frame_bytes }}
+#define RMC_TYPED_WORKSPACE_OFFSET 0
 #define RMC_TYPED_LANE_FRAME(index) const RmcTypedLane __typed_lane = rmc_typed_lane(index); (void)__typed_lane;
 #define RMC_TYPED_LANE_ROOT RMC_TYPED_ROOT((&__typed_lane))
 {{ typed_function_prototypes(typed_pure_calls, device=true) }}
@@ -477,7 +490,7 @@ void {{ lane_name }}_map_{{ map.family }}_batch(
 {%- set ev = lanes.events %}
 {%- set delays = lanes.delays %}
 {%- set init = none if shared_init else lanes.initialization %}
-{%- set starts = lanes.starts %}
+{%- set starts = lanes.start_runs %}
 {%- set nroots = ev.event_roots | length %}
 {%- set ncross = ev.crossings | length %}
 
@@ -977,9 +990,31 @@ extern "C" __global__ void {{ symbol }}(
 {%- if starts %}
 
 // ---------------------------------------------------------------------------
-// Start values of every y and p slot, as the compiler evaluated them.
-{{ read_only_table_storage(true) }} double {{ name }}_start_y[{{ [y_len, 1] | max }}] = { {% for value in starts.y %}{{ value }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
-{{ read_only_table_storage(true) }} double {{ name }}_start_p[{{ [p_len, 1] | max }}] = { {% for value in starts.p %}{{ value }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
+// Start values use the checked owner's repeated runs and literal payloads.
+{%- macro start_tables(owner, prefix) %}
+{%- for run in owner.runs %}
+{%- if run.kind == "literal" %}
+{{ read_only_table_storage(true) }} uint64_t {{ prefix }}_{{ loop.index0 }}[] = { {% for bits in run.bits %}UINT64_C({{ bits }}){{ ", " if not loop.last }}{% endfor %} };
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+{%- macro copy_start_runs(owner, target, prefix) %}
+{%- for run in owner.runs %}
+    {
+{%- if run.kind == "repeat" %}
+        const uint64_t bits = UINT64_C({{ run.bits }});
+{%- endif %}
+        for (size_t i = 0; i < {{ run.count if run.kind == "repeat" else run.bits | length }}; ++i) {
+{%- if run.kind == "literal" %}
+            const uint64_t bits = {{ prefix }}_{{ loop.index0 }}[i];
+{%- endif %}
+            memcpy(&{{ target }}[{{ run.start }} + i], &bits, sizeof bits);
+        }
+    }
+{%- endfor %}
+{%- endmacro %}
+{{ start_tables(starts.y, name ~ "_start_y") }}
+{{ start_tables(starts.p, name ~ "_start_p") }}
 {%- if starts.y_names %}
 
 #ifndef __CUDACC_RTC__
@@ -1008,14 +1043,18 @@ extern "C" __global__ void {{ name }}_load_starts_batch(
     if (batch >= batch_count) {
         return;
     }
+{%- if starts.y.count %}
     double *batch_y = y + ((long long)batch * (long long)y_stride);
+    {{- copy_start_runs(starts.y, "batch_y", name ~ "_start_y") }}
+{%- else %}
+    (void)y; (void)y_stride;
+{%- endif %}
+{%- if starts.p.count %}
     double *batch_p = p + ((long long)batch * (long long)p_stride);
-    for (int i = 0; i < {{ y_len }}; ++i) {
-        batch_y[i] = {{ name }}_start_y[i];
-    }
-    for (int i = 0; i < {{ p_len }}; ++i) {
-        batch_p[i] = {{ name }}_start_p[i];
-    }
+    {{- copy_start_runs(starts.p, "batch_p", name ~ "_start_p") }}
+{%- else %}
+    (void)p; (void)p_stride;
+{%- endif %}
 }
 {%- endif %}
 #endif  // RUMOCA_OMIT_INITIALIZATION

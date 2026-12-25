@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// Sparse column ownership and contribution order follow MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_force_transpose_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::ScatterFloat;
+using sonic_warp::Tensor;
+
+constexpr int warp_size = 32;
+
+template<typename T, typename... Index>
+__device__ T& at(Tensor<T> const& tensor, Index... index) {
+    const int coordinates[] = {index...};
+    int offset = 0;
+    #pragma unroll
+    for (int axis = 0; axis < sizeof...(Index); ++axis) {
+        offset += coordinates[axis] * tensor.strides[axis];
+    }
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ int warp_prefix(int value) {
+    const unsigned lane = threadIdx.x % warp_size;
+    #pragma unroll
+    for (unsigned offset = 1; offset < warp_size; offset *= 2) {
+        const int other = __shfl_up_sync(0xffffffff, value, offset);
+        if (lane >= offset) value += other;
+    }
+    return value;
+}
+
+__device__ void block_prefix(int* ends, int width) {
+    const unsigned tid = threadIdx.x;
+    const unsigned lane = tid % warp_size;
+    const unsigned warp = tid / warp_size;
+    const int local = warp_prefix(width);
+    if (lane == warp_size - 1) ends[warp] = local;
+    __syncthreads();
+    if (warp == 0) {
+        const auto warps = blockDim.x / warp_size;
+        const int total = warp_prefix(lane < warps ? ends[lane] : 0);
+        if (lane < warps) ends[lane] = total;
+    }
+    __syncthreads();
+    const int prefix = local + (warp ? ends[warp - 1] : 0);
+    __syncthreads();
+    ends[tid] = prefix;
+    __syncthreads();
+}
+
+__device__ void record_value(
+    ScatterFloat records, unsigned thread, int destination, float value,
+    int phase, int* fault, float* fallback)
+{
+    if (phase == 0) return;
+    if (records.count == nullptr) {
+        atomicAdd(fallback, value);
+        return;
+    }
+    const int offset = atomicAdd(records.count, 1);
+    if (offset < records.capacity) {
+        records.keys[offset] = (int64_t(destination) << 32) | thread;
+        records.values[offset] = value;
+    } else if (fault != nullptr) {
+        atomicCAS(fault, 0, 1);
+    }
+}
+}
+
+extern "C" __global__ void sonic_newton_force_seed(
+    Launch dim, Tensor<int> friction_count, Tensor<float> row_force,
+    Tensor<int> friction_address, Tensor<int>, Tensor<int> changed, Tensor<bool> done,
+    Tensor<float> generalized)
+{
+    const auto index = size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
+        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+    if (index >= dim.size) return;
+    const int world = index / dim.shape[1], axis = index % dim.shape[1];
+    if (at(done, world) || at(changed, world) == 0) return;
+    const int address = at(friction_count, world) > 0 ? at(friction_address, world, axis) : -1;
+    const bool present = address >= 0;
+    const float force = present ? at(row_force, world, address) : 0.0f;
+    auto& seed = at(generalized, world, axis);
+    const void* in[] = {&force, &present};
+    void* out[] = {&seed};
+    if (RMC_NEWTON_FORCE_TRANSPOSE_SEED(in, out, nullptr)) seed = NAN;
+}
+
+extern "C" __global__ void sonic_newton_force_transpose(
+    Launch dim, Tensor<int> head, Tensor<int> members, Tensor<int> group_count,
+    Tensor<int> row_width, Tensor<int> row_address, Tensor<int> column, Tensor<float> jacobian,
+    Tensor<float> row_force, Tensor<int>, int capacity, Tensor<int> changed, Tensor<bool> done,
+    Tensor<float> generalized, int phase, int, int* fault,
+    ScatterFloat, ScatterFloat, ScatterFloat records)
+{
+    extern __shared__ int scratch[];
+    int* ends = scratch;
+    auto* groups = reinterpret_cast<int3*>(scratch + blockDim.x);
+    const int tid = threadIdx.x;
+    for (int world = blockIdx.x; world < dim.shape[0]; world += gridDim.x) {
+        if (at(done, world) || at(changed, world) == 0) continue;
+        const int count = min(at(group_count, world), capacity);
+        for (int start = 0; start < count; start += blockDim.x) {
+            int width = 0;
+            int3 group = {0, 0, 0};
+            const int slot = start + tid;
+            if (slot < count) {
+                group.x = at(head, world, slot);
+                group.y = at(members, world, slot);
+                group.z = at(row_address, world, group.x);
+                for (int member = 0; member < group.y; ++member) {
+                    if (at(row_force, world, group.x + member) != 0.0f) {
+                        width = at(row_width, world, group.x);
+                        break;
+                    }
+                }
+            }
+            groups[tid] = group;
+            block_prefix(ends, width);
+
+            int owner = 0;
+            const int total = ends[blockDim.x - 1];
+            for (int entry = tid; entry < total; entry += blockDim.x) {
+                while (ends[owner] <= entry) ++owner;
+                const int first = owner > 0 ? ends[owner - 1] : 0;
+                const int stride = ends[owner] - first;
+                const int3 block = groups[owner];
+                const int packed = block.z + entry - first;
+                const int axis = at(column, world, 0, packed);
+                float partial = 0.0f;
+                for (int member = 0; member < block.y; ++member) {
+                    const float coefficient = at(jacobian, world, 0, packed + member * stride);
+                    const float force = at(row_force, world, block.x + member);
+                    const float components[] = {coefficient, force, partial};
+                    const void* in[] = {components};
+                    void* out[] = {&partial};
+                    if (RMC_NEWTON_FORCE_TRANSPOSE_ROW(in, out, nullptr)) partial = NAN;
+                }
+                const int destination =
+                    (world * generalized.strides[0] + axis * generalized.strides[1]) / int(sizeof(float));
+                record_value(records, world * blockDim.x + tid, destination,
+                             partial, phase, fault, &at(generalized, world, axis));
+            }
+            __syncthreads();
+        }
+    }
+}

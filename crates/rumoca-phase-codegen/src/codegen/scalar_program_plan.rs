@@ -57,6 +57,7 @@ struct ProgramMetadata {
         rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs,
     >,
     call_inputs: solve::BorrowedCallInputs,
+    matrix_inputs: OnceLock<solve::BorrowedCallInputs>,
     lane_coordinates: OnceLock<BTreeMap<usize, Vec<Option<usize>>>>,
     call_results: OnceLock<CallResultViews>,
     output_count: usize,
@@ -395,6 +396,18 @@ impl Object for PlanOpValue {
         }
         let metadata = &self.metadata[self.program_index];
         match key.as_str()? {
+            "borrowed_matrix_inputs" | "borrowed_matrix_load" => {
+                let matrices = metadata.matrix_inputs.get_or_init(|| {
+                    solve::BorrowedCallInputs::derive_matrices(
+                        &self.block.programs()[self.program_index],
+                    )
+                });
+                return if key.as_str()? == "borrowed_matrix_inputs" {
+                    matrices.arguments(self.op_index).map(Value::from_serialize)
+                } else {
+                    Some(Value::from(matrices.skips(self.op_index)))
+                };
+            }
             "packed_call" => {
                 return metadata
                     .packed_calls
@@ -634,6 +647,7 @@ fn build_program_metadata(
         renumbered,
         load_slots: Vec::new(),
         call_inputs: solve::BorrowedCallInputs::derive(program),
+        matrix_inputs: OnceLock::new(),
         lane_coordinates: OnceLock::new(),
         call_results: OnceLock::new(),
         boolean_calls: ScalarBooleanCall::with_demands(program, &demands),

@@ -7,11 +7,28 @@
     ("BODY", ["real", "real", "real", "real", "real", "real", "real", "real", "integer"],
      [[3], [4], [3], [4], [3], [3], [7], [], []], "real", [13], true),
   ] %}
-{%- elif model_name == "ResidentInertialFrame" %}
+{%- elif model_name in ["ResidentInertialFrame", "Agibot089AttachmentFrames"] %}
   {%- set prefix = "RMC_FRAME" %}
   {%- set signatures = [
     ("CENTER", ["real", "real", "real"], [[3], [4], [3]], "real", [3], false),
     ("ORIENTATION", ["real", "real"], [[4], [4]], "real", [4], false),
+  ] %}
+  {%- if model_name == "Agibot089AttachmentFrames" %}
+    {%- set signatures = signatures + [
+      ("LIGHT", ["real", "real", "real", "real", "boolean"], [[3], [3], [4], [3], []], "real", [3], false),
+    ] %}
+  {%- endif %}
+{%- elif model_name == "Agibot089Broadphase" %}
+  {%- set prefix = "RMC_BROAD" %}
+  {%- set scalar_binary_operators = {"MARGIN": "add"} %}
+  {%- set signatures = [
+    ("MARGIN", ["real", "real"], [[], []], "real", [], false),
+    ("PLANE", ["real", "real", "real", "real", "real", "real"],
+     [[], [], [], [3], [3], [4]], "boolean", [], false),
+    ("SPHERE", ["real", "real", "real", "real", "real", "real"],
+     [[], [], [], [], [3], [3]], "boolean", [], false),
+    ("BOX", ["real", "real", "real", "real", "real", "real", "real", "real", "real", "real"],
+     [[3], [3], [3], [4], [3], [3], [3], [4], [], []], "boolean", [], false),
   ] %}
 {%- elif model_name == "Agibot089CenterOfMass" %}
   {%- set prefix = "RMC_COM" %}
@@ -30,6 +47,55 @@
     ("MOMENTUM", ["real", "real"], [[10], [6]], "real", [6], false),
     ("PROJECT", ["real", "real"], [[6], [6]], "real", [], false),
     ("DIAGONAL", ["real", "real"], [[], []], "real", [], false),
+  ] %}
+{%- elif model_name == "Agibot089BodyForces" %}
+  {%- set prefix = "RMC_BODY" %}
+  {%- set signatures = [
+    ("WORLD_ACCEL", ["real"], [[3]], "real", [6], false),
+    ("ACCUMULATE", ["real", "real", "real"], [[6], [6], []], "real", [6], false),
+    ("DERIVATIVE", ["real", "real", "boolean"], [[6], [6], []], "real", [6], false),
+    ("WRENCH", ["real", "real", "real", "real", "boolean"], [[10], [6], [6], [6], []], "real", [6], false),
+    ("SUM_WRENCH", ["real"], [[2, 6]], "real", [6], false),
+    ("PROJECTION", ["real", "real"], [[6], [6]], "real", [], false),
+    ("DAMPER", ["real", "real", "real", "boolean"], [[], [], [2], []], "real", [], false),
+    ("GRAVITY", ["real", "real", "real", "real", "real", "real", "boolean"], [[6], [3], [3], [3], [], [], []], "real", [], false),
+    ("PASSIVE", ["real", "real", "real", "boolean"], [[], [], [], []], "real", [], false),
+  ] %}
+{%- elif model_name == "Agibot089Actuation" %}
+  {%- set prefix = "RMC_MOTOR" %}
+  {%- set signatures = [
+    ("PRODUCT", ["real", "real"], [[], []], "real", [], false),
+    ("ACCUMULATE", ["real", "real", "real"], [[], [], []], "real", [], false),
+    ("JOINT_FORCE", ["real", "real", "real", "boolean", "boolean"], [[], [], [2], [], []], "real", [], false),
+    ("SMOOTH", ["real", "real", "real", "real"], [[], [], [], []], "real", [], false),
+  ] %}
+{%- elif model_name == "Agibot089EulerKinematics" %}
+  {%- set prefix = "RMC_EULER" %}
+  {%- set scalar_binary_operators = {"TIME": "add"} %}
+  {%- set operation_sequences = {"DAMPING_DIAGONAL": ["load", "project_element", "project_element", "project_element", "call", "store"]} %}
+  {%- set signatures = [
+    ("VELOCITY", ["real", "real", "real", "real"], [[], [], [], []], "real", [], false),
+    ("POSITION", ["real", "real", "real", "real", "integer"], [[7], [6], [], [], []], "real", [7], false),
+    ("TIME", ["real", "real"], [[], []], "real", [], false),
+    ("DAMPING_DERIVATIVE", ["real", "real", "real"], [[], [2], []], "real", [], false),
+    ("DAMPING_DIAGONAL", ["real"], [[3]], "real", [], false),
+    ("IMPLICITFAST_MASS", ["real", "real", "real", "real", "real", "boolean"],
+      [[], [], [], [2], [], []], "real", [], false),
+  ] %}
+{%- elif model_name == "Agibot089ResidentInertia" %}
+  {%- set prefix = "RMC_INERTIA" %}
+  {%- set operation_sequences = {"ELIMINATE": ["load", "load", "load", "unary", "call", "store"]} %}
+  {%- set signatures = [
+    ("LOAD", ["real", "integer"], [[654], []], "real", [], false),
+    ("PIVOT", ["real"], [[]], "real", [2], false),
+    ("POSITIVE_PIVOT", ["real"], [[]], "boolean", [], false),
+    ("FIRST_FAILED_PIVOT", ["integer", "integer", "boolean"], [[], [], []], "integer", [], false),
+    ("GUARDED_PIVOT_SCALE", ["real", "boolean"], [[], []], "real", [], false),
+    ("CHECKED_PIVOT_DIAGONAL", ["real", "real", "boolean"], [[], [], []], "real", [], false),
+    ("SCALE", ["real", "real"], [[], []], "real", [], false),
+    ("ELIMINATE", ["real", "real", "real"], [[], [], []], "real", [], false),
+    ("ELIMINATE_FACTOR", ["real", "real", "real"], [[], [], []], "real", [1], false),
+    ("RECIPROCAL", ["real"], [[]], "real", [1], false),
   ] %}
 {%- else %}
   {{- fail("Unknown free-motion operator model " ~ model_name) }}

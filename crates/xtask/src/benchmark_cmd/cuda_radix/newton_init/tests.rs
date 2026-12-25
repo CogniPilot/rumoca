@@ -1,0 +1,207 @@
+use super::NewtonInitArgs;
+use clap::{Parser, error::ErrorKind};
+
+#[derive(Debug, Parser)]
+struct Cli {
+    #[command(flatten)]
+    options: NewtonInitArgs,
+}
+
+#[test]
+fn newton_target_stages_shared_line_search_with_fixture_launch_abi() -> anyhow::Result<()> {
+    use super::super::{CallPrecision, NEWTON_TEMPLATES, prepare_resident_target};
+    use std::{fs, path::Path};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shared = root.join(NEWTON_TEMPLATES);
+    let fixture = root.join("examples/benchmarks/agibot_speed");
+    let build = tempfile::tempdir()?;
+    let target = build.path().join("target");
+    prepare_resident_target(
+        &root,
+        &fixture,
+        &target,
+        CallPrecision::Binary32Wide,
+        "newton_line_owners.cuh",
+        &["newton_line_resident.cu", "warp_launch_abi.cuh"],
+    )?;
+    for (source, template) in [
+        (&shared, "newton_line_resident.cu.jinja"),
+        (&fixture, "warp_launch_abi.cuh.jinja"),
+    ] {
+        assert_eq!(
+            fs::read(source.join(template))?,
+            fs::read(target.join(template))?
+        );
+    }
+    let owners = "newton_line_owners.cuh.jinja";
+    let expected = [
+        fs::read_to_string(shared.join("resident_operators.cuh.jinja"))?,
+        fs::read_to_string(shared.join(owners))?,
+        fs::read_to_string(shared.join("resident_owner_bindings.cuh.jinja"))?,
+    ];
+    assert_eq!(
+        fs::read_to_string(target.join(owners))?,
+        expected.join("\n")
+    );
+    Ok(())
+}
+
+const ROLLOUT: &[&str] = &[
+    "newton",
+    "rumoca",
+    "msl",
+    "out",
+    "--cccl-include",
+    "cccl",
+    "--cudart-dir",
+    "runtime",
+    "--check",
+    "--trace",
+    "capture.npz",
+    "--gradient",
+    "--search",
+    "--resident-hessian",
+    "--radix",
+    "radix",
+    "--binned",
+    "binned",
+    "--euler-build",
+    "prefix",
+    "--euler-inertia",
+    "inertia.cubin",
+    "--live-actuation",
+    "--live-dynamics",
+    "--live-contact-rows",
+    "--live-contact-jacobian",
+    "--live-contact-allocation",
+    "--live-collision-geometry",
+    "--live-contact-publication",
+    "--live-constraint-prefix",
+    "--standalone-rollout",
+];
+
+#[test]
+fn paired_timing_generates_its_own_reference_and_requires_samples() {
+    let mut cli = ROLLOUT.to_vec();
+    let extra = [
+        "--compare-warp",
+        "python",
+        "model.xml",
+        "--rollout-samples",
+        "5",
+    ];
+    cli.extend(extra);
+    assert_eq!(
+        Cli::try_parse_from(&cli).unwrap_err().kind(),
+        ErrorKind::ArgumentConflict
+    );
+    cli.retain(|x| !matches!(*x, "--trace" | "capture.npz"));
+    let options = Cli::try_parse_from(&cli).unwrap().options;
+    assert_eq!(options.rollout_samples, Some(5));
+    assert_eq!(options.compare_warp.len(), 2);
+    assert!(options.trace.is_empty());
+    cli.truncate(cli.len() - 2);
+    assert_eq!(
+        Cli::try_parse_from(cli).unwrap_err().kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+}
+
+#[test]
+fn standalone_rollout_requires_all_live_producers() {
+    let args = Cli::try_parse_from(ROLLOUT).unwrap().options;
+    assert!(args.standalone_rollout);
+    assert!(!args.native_rollout && !args.full_solve && !args.second_search);
+    let flags = ROLLOUT.iter().filter(|&arg| arg.starts_with("--live-"));
+    for flag in flags.chain(
+        [
+            "--gradient",
+            "--check",
+            "--search",
+            "--resident-hessian",
+            "--standalone-rollout",
+        ]
+        .iter(),
+    ) {
+        let missing = ROLLOUT.iter().filter(|&arg| arg != flag);
+        let error = Cli::try_parse_from(missing).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{flag}");
+    }
+}
+
+#[test]
+fn directed_box_probes_require_the_convex_verifier() {
+    let mut cli = vec![
+        "newton",
+        "rumoca",
+        "msl",
+        "out",
+        "--cccl-include",
+        "cccl",
+        "--cudart-dir",
+        "runtime",
+        "--check",
+        "--compare-convex-boxes",
+        "python",
+        "model.xml",
+    ];
+    assert!(Cli::try_parse_from(&cli).is_err());
+    cli.push("--live-convex-gjk");
+    let options = Cli::try_parse_from(cli).unwrap().options;
+    assert!(options.trace.is_empty() && options.compare_convex_boxes.len() == 2);
+}
+
+#[test]
+fn standalone_rollout_accepts_native_convex_or_a_reused_cubin() {
+    let build = ["--live-convex-contacts"];
+    let reuse = ["--convex-cubin", "convex_gjk.cubin"];
+    let args = Cli::try_parse_from(ROLLOUT.iter().chain(&build))
+        .unwrap()
+        .options;
+    assert!(args.live_convex_contacts && args.convex_cubin.is_none());
+    let args = Cli::try_parse_from(ROLLOUT.iter().chain(&reuse))
+        .unwrap()
+        .options;
+    assert!(!args.live_convex_contacts && args.convex_cubin.is_some());
+    let error = Cli::try_parse_from(ROLLOUT.iter().chain(&build).chain(&reuse)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn standalone_rollout_excludes_reference_kernels() {
+    for extra in [
+        &["--reference-ray", "mass.cubin", "jacobian.cubin"][..],
+        &[
+            "--reference-hessian-seed",
+            "seed.cubin",
+            "--reference-hessian-groups",
+            "groups.cubin",
+        ],
+        &["--native-rollout"],
+        &["--full-solve"],
+        &["--live-convex-gjk"],
+    ] {
+        let error = Cli::try_parse_from(ROLLOUT.iter().chain(extra)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{extra:?}");
+    }
+}
+
+#[test]
+fn unordered_warp_control_is_additional_to_paired_training() {
+    let mut cli = ROLLOUT.to_vec();
+    cli.retain(|x| !matches!(*x, "--trace" | "capture.npz"));
+    cli.extend(["--rollout-samples", "5", "--compare-warp-default"]);
+    assert!(Cli::try_parse_from(&cli).is_err());
+    cli.extend([
+        "--compare-warp",
+        "python",
+        "model.xml",
+        "--policy-build",
+        "policy",
+    ]);
+    assert!(Cli::try_parse_from(&cli).is_err());
+    cli.extend(["--ppo-epochs", "5"]);
+    let flags = Cli::try_parse_from(cli).unwrap().options;
+    assert!(flags.compare_warp_default && flags.ppo_epochs == Some(5));
+}

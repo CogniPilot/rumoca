@@ -4,6 +4,7 @@ within Rumoca.Benchmarks.MuJoCo.Warp;
 package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in MuJoCo Warp order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
   import Rumoca.Benchmarks.MuJoCo.ConstraintState;
+  import Rumoca.Benchmarks.MuJoCo.Warp.BinnedSum;
 
   constant Integer massIndexRadix = 4294967296
     "Places the packed inertia address above the 32-bit vector coordinate";
@@ -63,6 +64,24 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
       product[row] := massProductRow(mass, rowOffset, gather, x, row);
     end for;
   end massProduct;
+
+  function sparseJacobianResidual "Form one sparse Newton row in stored column order"
+    input Real coefficient[:];
+    input Integer column[size(coefficient, 1)] "Zero-based velocity coordinates";
+    input Real x[:];
+    input Integer entries;
+    input Real reference;
+    output Real residual;
+  algorithm
+    residual := 0;
+    for j in 1:size(coefficient, 1) loop
+      if j > entries then
+        break;
+      end if;
+      residual := fusedMultiplyAdd(coefficient[j], x[column[j] + 1], residual);
+    end for;
+    residual := residual - reference;
+  end sparseJacobianResidual;
 
   function jacobianProduct "Form dense row products using one ordered accumulation per row"
     input Real jacobian[:, :];
@@ -136,6 +155,20 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end if;
   end scalarConstraint;
 
+  function trackedConstraint "Evaluate a scalar row and report the two Newton state transitions"
+    input Real residual, inverseRegularization, frictionLoss;
+    input Boolean equalityRow, frictionRow;
+    input Integer previousState;
+    output Real force;
+    output Integer state;
+    output Boolean quadraticChanged, stateChanged;
+  algorithm
+    (force, state) := scalarConstraint(residual, inverseRegularization, frictionLoss,
+      equalityRow, frictionRow);
+    quadraticChanged := (previousState == ConstraintState.Quadratic) <> (state == ConstraintState.Quadratic);
+    stateChanged := previousState <> state;
+  end trackedConstraint;
+
   function scalarConstraints "Evaluate equality, dry friction, and unilateral row forces"
     input Real residual[:];
     input Real inverseRegularization[size(residual, 1)];
@@ -179,6 +212,66 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
       coneWeight := zeros(size(residual, 1));
     end if;
   end constraints;
+
+  function sparseConstraintForce "Gather the deterministic sparse JTDAJ block contributions for one DOF"
+    input Real jacobian[:], force[:];
+    input Integer column[size(jacobian, 1)];
+    input Integer rowOffset[size(force, 1)], rowWidth[size(force, 1)];
+    input Integer groupHead[size(force, 1)], groupRows[size(force, 1)];
+    input Integer groups, frictionRow, axis;
+    output Real generalizedForce;
+  protected
+    Real contribution[size(force, 1)], blockForce;
+    Integer head, members, first, width, count;
+    Boolean live;
+  algorithm
+    generalizedForce := if frictionRow >= 0 then force[frictionRow + 1] else 0;
+    contribution := zeros(size(force, 1));
+    count := 0;
+    for group in 1:size(groupHead, 1) loop
+      if group > groups then
+        break;
+      end if;
+      head := groupHead[group] + 1;
+      members := groupRows[group];
+      first := rowOffset[head];
+      width := rowWidth[head];
+      for j in 1:size(jacobian, 1) loop
+        if j > width then
+          break;
+        end if;
+        if column[first + j] == axis then
+          blockForce := 0;
+          live := false;
+          for k in 1:size(force, 1) loop
+            if k > members then
+              break;
+            end if;
+            live := live or force[head + k - 1] <> 0;
+            blockForce := fusedMultiplyAdd(jacobian[first + j + (k - 1)*width], force[head + k - 1], blockForce);
+          end for;
+          if live then
+            count := count + 1;
+            contribution[count] := blockForce;
+          end if;
+          break;
+        end if;
+      end for;
+    end for;
+    if count > 0 then
+      generalizedForce := generalizedForce + BinnedSum.sum(contribution, count);
+    end if;
+  end sparseConstraintForce;
+
+  function deterministicGradientNorm "Round the sum of squared gradient entries as Warp's deterministic atomics"
+    input Real gradient[:];
+    output Real norm;
+  protected
+    Real squares[size(gradient, 1)];
+  algorithm
+    squares := gradient .* gradient;
+    norm := BinnedSum.sum(squares);
+  end deterministicGradientNorm;
 
   function gradientElement "Subtract the smooth and constraint forces in Warp order"
     input Real massAcceleration, smoothForce, generalizedForce;

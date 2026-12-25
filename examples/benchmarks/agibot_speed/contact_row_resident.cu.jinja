@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+// Row scheduling adapted from MuJoCo Warp 4.1.0, constraint.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "contact_row_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+constexpr unsigned DOFS = 61;
+constexpr unsigned PACKED = 10640;
+constexpr unsigned ROWS = 448;
+constexpr unsigned LANES = 8;
+constexpr unsigned COMPONENTS = 4;
+constexpr int FRICTIONLESS = 5;
+constexpr int PYRAMIDAL = 6;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicClearContactVelocity(const int* slots, float* velocity, unsigned worlds)
+{
+    const unsigned index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < worlds * ROWS && slots[index] >= 0) velocity[index] = 0.0f;
+}
+
+extern "C" __global__ __launch_bounds__(128)
+void SonicContactVelocity(const int* addresses, const int* start, const long long* width,
+    const long long* columns, const float* jacobian, const float* speed,
+    int* status, sonic_warp::ScatterFloat records, unsigned worlds)
+{
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned contact = worker / LANES;
+    const unsigned world = contact / ROWS;
+    const unsigned lane = worker % LANES;
+    if (world >= worlds) return;
+    const int* rows = addresses + contact * COMPONENTS;
+    if (rows[0] < 0 || lane >= width[world * ROWS + rows[0]]) return;
+    const unsigned packed = world * PACKED;
+    #pragma unroll
+    for (unsigned component = 0; component < COMPONENTS; ++component) {
+        if (rows[component] < 0) continue;
+        const unsigned index = world * ROWS + rows[component];
+        const int lo = start[index], end = lo + int(width[index]);
+        float value = 0.0f;
+        for (int entry = lo + lane; entry < end; entry += LANES) {
+            const float& coefficient = jacobian[packed + entry];
+            const float& qvel = speed[world * DOFS + columns[packed + entry]];
+            const void* in[] = {&coefficient, &qvel, &value};
+            void* out[] = {&value};
+            if (RMC_CONTACT_VELOCITY(in, out, nullptr)) value = NAN;
+        }
+        const int slot = atomicAdd(records.count, 1);
+        if (slot < records.capacity) {
+            records.keys[slot] = (int64_t(index) << 32) | worker;
+            records.values[slot] = value;
+        } else {
+            atomicExch(status + world, -1);
+        }
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicContactRows(const float* timestep, const float* ratio, const float* body_weight,
+    const int* geom_body, bool reference_safe, const int* ne, const int* nf, const int* nl,
+    const int* nefc, const int* slots, const float* jacobian_velocity, const float* distance,
+    const int* dimension, const float* margin, const int* geom, const float* friction,
+    const float* ref, const float* impedance, int* type, float* position, float* row_margin,
+    float* diagonal, float* velocity, float* reference, float* friction_loss, int* status,
+    unsigned stride, unsigned worlds)
+{
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned world = worker / stride;
+    if (world >= worlds) return;
+
+    const int begin = ne[world] + nf[world] + nl[world];
+    const int end = min(nefc[world], int(ROWS));
+    for (int row = begin + int(worker % stride); row < end; row += int(stride)) {
+        const unsigned index = world * ROWS + row;
+        const int slot = slots[index];
+        if (slot < 0) continue;
+        const unsigned contact = world * ROWS + slot;
+        const float& first_weight = body_weight[2 * geom_body[geom[2 * contact]]];
+        const float& second_weight = body_weight[2 * geom_body[geom[2 * contact + 1]]];
+        float weight;
+        const void* weights[] = {&first_weight, &second_weight};
+        void* combined[] = {&weight};
+        if (RMC_CONTACT_PAIR_WEIGHT(weights, combined, nullptr)) {
+            atomicExch(status + world, -1);
+            continue;
+        }
+        const bool pyramidal = dimension[contact] > 1;
+        const void* in[] = {
+            distance + contact, margin + contact, jacobian_velocity + index, &weight,
+            friction + 5 * contact, ratio, timestep, ref + 2 * contact,
+            impedance + 5 * contact, &pyramidal, &reference_safe,
+        };
+        float values[3];
+        void* out[] = {values};
+        if (RMC_CONTACT_ROW(in, out, nullptr)) {
+            atomicExch(status + world, -1);
+            continue;
+        }
+        type[index] = pyramidal ? PYRAMIDAL : FRICTIONLESS;
+        position[index] = values[2];
+        row_margin[index] = margin[contact];
+        diagonal[index] = values[0];
+        velocity[index] = jacobian_velocity[index];
+        reference[index] = values[1];
+        friction_loss[index] = 0.0f;
+    }
+}

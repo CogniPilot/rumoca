@@ -1,0 +1,53 @@
+{%- for name, kinds, shapes, kind, shape, predicates in signatures %}
+  {%- set found = namespace(owners=[]) %}
+  {%- set operator = (scalar_binary_operators|default({}))[name]|default(none) %}
+  {%- set sequence = (operation_sequences|default({}))[name]|default(none) %}
+  {%- set extra_results = (result_tuples|default({}))[name]|default([]) %}
+  {%- set result_count = 1 + extra_results|length %}
+  {%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+    {%- if owner.inputs|map(attribute="scalar.kind")|list == kinds
+        and owner.inputs|map(attribute="dimensions")|list == shapes
+        and owner.outputs|length >= result_count and (predicates or owner.outputs|length == result_count)
+        and owner.outputs[0].role.kind == "result"
+        and owner.outputs[0].value_type.scalar.kind == kind
+        and owner.outputs[0].value_type.dimensions == shape
+        and (sequence is none or owner.body.operations|map(attribute="operation.operation")|list == sequence) %}
+      {%- if operator is none %}
+        {%- set found.owners = found.owners + [owner] %}
+      {%- else %}
+        {%- set operations = owner.body.operations|map(attribute="operation")|list %}
+        {%- if operations|map(attribute="operation")|list == ["load", "load", "binary", "store"] %}
+          {%- set left, right, binary, result = operations %}
+          {%- if left.slot == 0 and right.slot == 1 and binary.operator == operator
+              and binary.lhs == left.destination and binary.rhs == right.destination
+              and result.slot == 2 and result.source == binary.destination %}
+            {%- set found.owners = found.owners + [owner] %}
+          {%- endif %}
+        {%- endif %}
+      {%- endif %}
+    {%- endif %}
+  {%- endfor %}
+  {%- if found.owners|length != 1 %}{{ fail("Expected one checked resident owner for " ~ name) }}{% endif %}
+  {%- set owner = found.owners[0] %}
+  {%- for value_type in owner.inputs + [owner.outputs[0].value_type] %}
+    {%- if value_type.scalar.kind == "real" and value_type.scalar.profile.format != real_format %}
+      {{- fail("Unexpected Real format for " ~ name) }}
+    {%- endif %}
+  {%- endfor %}
+  {%- for extra_kind in extra_results %}
+    {%- set output = owner.outputs[loop.index] %}
+    {%- if output.role.kind != "result" or output.value_type.scalar.kind != extra_kind or output.value_type.dimensions %}
+      {{- fail("Unexpected tuple output for " ~ name) }}
+    {%- endif %}
+  {%- endfor %}
+  {%- for output in owner.outputs[result_count:] %}
+    {%- if output.role.kind != "assertion_predicate" or output.value_type.dimensions
+        or output.value_type.scalar.kind != "boolean" %}
+      {{- fail("Unexpected additional output for " ~ name) }}
+    {%- endif %}
+  {%- endfor %}
+#define {{ prefix }}_{{ name }} rumoca_pure_{{ owner.id }}
+  {%- if predicates %}
+#define {{ prefix }}_{{ name }}_PREDICATES {{ owner.outputs|length - result_count }}
+  {%- endif %}
+{%- endfor %}

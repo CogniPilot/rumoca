@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// The comparison driver stores each force in a separate world-major plane.
+// Both layouts bind the same Modelica gearbox operator.
+extern "C" __global__ __launch_bounds__(128)
+void MicroDuckGearboxRows(const float* previous, const float* applied,
+    const float* bias, const float* constraint, const float* forces, const int* ids, float* history,
+    int* status, unsigned forceStride, unsigned worlds)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= worlds) return;
+    const unsigned first = i*21 + 6;
+    // The stock non-deterministic deployment assigns friction rows atomically.
+    float dry[15];
+    unsigned assigned = 0;
+    for (unsigned row = 0; row < 15; ++row) {
+        const unsigned joint = ids[i*forceStride + row] - 6;
+        if (joint >= 15 || (assigned & (1u << joint))) {
+            atomicExch(status, 13);
+            return;
+        }
+        assigned |= 1u << joint;
+        dry[joint] = forces[i*forceStride + row];
+    }
+    const void* state[] = {previous + i*15, applied + first, bias + first, constraint + first, dry};
+    void* outputs[] = {history + i*45};
+    if (RMC_WALK_GEARBOX(state, outputs, nullptr)) atomicExch(status, 12);
+}
+
+// At a policy boundary the environment calls forward() on the new state
+// with the old commands before recomputing the servo torques.
+extern "C" __global__ __launch_bounds__(128)
+void MicroDuckHeldControl(float* control, float* friction, float* damping,
+    const unsigned* cursor, unsigned worlds)
+{
+    const unsigned lane = blockIdx.x * blockDim.x + threadIdx.x;
+    if (lane >= worlds || *cursor < worlds) return;
+    const unsigned i = *cursor + lane, previous = i - worlds;
+    for (int j = 0; j < 15; ++j) {
+        control[i*15+j] = control[previous*15+j];
+        friction[i*21+6+j] = friction[previous*21+6+j];
+        damping[i*21+6+j] = damping[previous*21+6+j];
+    }
+}
+
+extern "C" __global__ __launch_bounds__(128)
+void MicroDuckServo(const float* motor, const float* supply, const float* target,
+    const float* position, const float* velocity, float* history,
+    float* control, float* friction, float* damping, float* load,
+    int* status, const unsigned* cursor, unsigned worlds,
+    const float* smooth, const float* advanced, const int* seeded)
+{
+    const unsigned lane = blockIdx.x * blockDim.x + threadIdx.x;
+    if (lane >= worlds) return;
+    const unsigned i = *cursor + lane;
+    const unsigned tick = *cursor / worlds;
+    if (!seeded[tick]) {
+        const unsigned source = tick % 4 == 0 ? i : i-worlds;
+        const void* state[] = {control + (i-worlds)*15,
+            smooth + source*219 + 177 + 6, smooth + source*219 + 156 + 6,
+            advanced + source*193 + 42 + 6, advanced + source*193 + 63};
+        void* carried[] = {history + i*45};
+        if (RMC_WALK_GEARBOX(state, carried, nullptr)) {
+            atomicExch(status, 12);
+            return;
+        }
+    }
+    const void* inputs[] = {motor, supply + i*7, target + i*15, position + i*22 + 7,
+        velocity + i*21 + 6, history + i*45};
+    float result[46];
+    void* outputs[1 + RMC_WALK_SERVO_PREDICATES] = {result};
+    bool predicates[1 + RMC_WALK_SERVO_PREDICATES];
+    for (unsigned p = 0; p < RMC_WALK_SERVO_PREDICATES; ++p) outputs[1+p] = predicates+p;
+    int error = RMC_WALK_SERVO(inputs, outputs, nullptr);
+    for (unsigned p = 0; p < RMC_WALK_SERVO_PREDICATES; ++p) error = error || !predicates[p];
+    if (error) {
+        atomicExch(status, 11);
+        return;
+    }
+    for (int joint = 0; joint < 15; ++joint) {
+        control[i*15 + joint] = result[joint];
+        friction[i*21 + joint + 6] = result[15 + joint];
+        damping[i*21 + joint + 6] = result[30 + joint];
+    }
+    load[i] = result[45];
+}

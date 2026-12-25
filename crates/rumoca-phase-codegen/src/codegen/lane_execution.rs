@@ -118,6 +118,49 @@ fn scalar_block_value(
     )
 }
 
+/// The lane printer can read complete matrix operands directly from the
+/// checked model buffers. Other programs take the ordinary scalar projection.
+pub(super) fn retains_device_matrix(program: &[solve::LinearOp]) -> bool {
+    use solve::LinearOp;
+
+    if !program.iter().any(|op| {
+        matches!(op, LinearOp::MatrixMultiply { rows, inner, columns, lanes: 1, .. }
+            if rows.saturating_mul(*inner).saturating_mul(*columns)
+                >= super::me_projection::DEVICE_CHUNK_MAX_OPS)
+    }) {
+        return false;
+    }
+    let matrices = solve::BorrowedCallInputs::derive_matrices(program);
+    program
+        .iter()
+        .enumerate()
+        .all(|(index, operation)| match operation {
+            LinearOp::MatrixMultiply { .. } => matrices.arguments(index).is_some(),
+            LinearOp::TensorLoad {
+                lanes: 1,
+                seed_start: None,
+                ..
+            }
+            | LinearOp::TensorBinary {
+                lanes: 1,
+                op:
+                    solve::BinaryOp::Add
+                    | solve::BinaryOp::Sub
+                    | solve::BinaryOp::Mul
+                    | solve::BinaryOp::Div,
+                ..
+            }
+            | LinearOp::Const { .. }
+            | LinearOp::LoadY { .. }
+            | LinearOp::LoadP { .. }
+            | LinearOp::LoadTime { .. }
+            | LinearOp::Move { .. }
+            | LinearOp::StoreOutput { .. }
+            | LinearOp::StoreOutputRange { .. } => true,
+            _ => false,
+        })
+}
+
 /// The view of a block without programs.
 fn empty_block() -> Value {
     minijinja::context! {
@@ -247,7 +290,7 @@ pub(super) fn assignment_refresh_runs(
     }
     let exact = blocks
         .get_attr("continuous")?
-        .get_attr("algebraic_assignments")?;
+        .get_attr("device_algebraic_assignments")?;
     if !exact.is_none() && !exact.is_undefined() {
         let plan = exact.get_attr("scalar_plan")?;
         if plan.get_attr("output_count")?.as_usize().unwrap_or(0) > 0 {
@@ -833,16 +876,13 @@ fn float_literal(value: f64) -> String {
     }
 }
 
-fn start_values(values: &solve::SolveInitialValues) -> Vec<String> {
-    values.to_vec().into_iter().map(float_literal).collect()
-}
-
-const KEYS: [&str; 7] = [
+const KEYS: [&str; 8] = [
     "refresh",
     "events",
     "delays",
     "initialization",
     "starts",
+    "start_runs",
     "functions",
     "workspace",
 ];
@@ -936,6 +976,14 @@ fn lane_workspace_value(table: &solve::SolvePureCallTable) -> Result<Value, Code
         })
 }
 
+fn start_values(values: &solve::SolveInitialValues, retain_runs: bool) -> Value {
+    if retain_runs {
+        Value::from_serialize(values)
+    } else {
+        Value::from_iter(values.to_vec().into_iter().map(float_literal))
+    }
+}
+
 fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenError> {
     let problem = handle.problem();
     let pure_calls = handle.inlined_pure_calls();
@@ -949,9 +997,10 @@ fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenErro
         _ => Ok(handle.model().map_or_else(
             || Value::from(()),
             |model| {
+                let retain_runs = key == "start_runs";
                 minijinja::context! {
-                    y => start_values(&model.initial_y),
-                    p => start_values(&model.parameters),
+                    y => start_values(&model.initial_y, retain_runs),
+                    p => start_values(&model.parameters, retain_runs),
                     // Reporting only: a layout with an unnamed slot emits
                     // no name table.
                     y_names => problem

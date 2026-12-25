@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+// Rigid contact eligibility and sparse packing follow MuJoCo Warp 4.1.0.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "contact_allocation_owners.cuh"
+
+namespace {
+constexpr unsigned ROWS = 448;
+constexpr unsigned PACKED = 10640;
+constexpr unsigned MAX_SUPPORT = 23;
+constexpr unsigned COMPONENTS = 4;
+constexpr int CONSTRAINT = 1;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicContactSizes(const int* counts, const int* flags, const int* dimension,
+    const float* distance, const float* margin, const int* geom, const int* geom_body,
+    const int* weld, const int* body_dof_count, const int* body_dof_start,
+    const int64_t* parents, int2* sizes, int* status, unsigned worlds)
+{
+    const unsigned contact = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned world = contact / ROWS;
+    if (world >= worlds || contact % ROWS >= unsigned(counts[world])) return;
+
+    const bool eligible = (flags[contact] & CONSTRAINT) != 0;
+    if (!eligible) {
+        sizes[contact] = make_int2(0, 0);
+        return;
+    }
+    const int body1 = weld[geom_body[geom[2 * contact]]];
+    const int body2 = weld[geom_body[geom[2 * contact + 1]]];
+    const int64_t first1 = body_dof_start[body1] + body_dof_count[body1] - 1;
+    const int64_t first2 = body_dof_start[body2] + body_dof_count[body2] - 1;
+    const int64_t dim = dimension[contact];
+    const void* in[] = {parents, &first1, &first2, &dim, distance + contact, margin + contact, &eligible};
+    int64_t values[2];
+    void* out[] = {values};
+    if (RMC_CONTACT_LAYOUT_EVALUATE(in, out, nullptr) || values[0] < 0 || values[0] > COMPONENTS
+        || values[1] < 0 || values[1] > MAX_SUPPORT) {
+        sizes[contact] = make_int2(0, 0);
+        atomicExch(status + world, -1);
+        return;
+    }
+    sizes[contact] = make_int2(int(values[0]), int(values[1]));
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicPackContactRows(const int* counts, const int2* sizes, const int* prefix_rows,
+    const int* prefix_groups, int* slots, int* addresses, int* start, int64_t* start_wide,
+    int* width, int64_t* width_wide, int* active, int64_t* active_wide, int* head,
+    int64_t* head_wide, int* size, int64_t* size_wide, int* groups, int64_t* groups_wide,
+    int* status, unsigned worlds)
+{
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    if (world >= worlds) return;
+    const unsigned base = world * ROWS;
+    int row = prefix_rows[world], group = prefix_groups[world], offset = 0;
+    for (int index = 0; index < row; ++index) offset += width[base + index];
+    for (int slot = 0; slot < counts[world]; ++slot) {
+        const unsigned contact = base + slot;
+        const int2 current = sizes[contact];
+        if (current.x == 0) continue;
+        if (row + current.x > int(ROWS) || group >= int(ROWS)
+            || offset + current.x * current.y > int(PACKED)) {
+            atomicExch(status + world, -1);
+            break;
+        }
+        head[base + group] = row;
+        head_wide[base + group] = row;
+        size[base + group] = current.x;
+        size_wide[base + group] = current.x;
+        ++group;
+        for (int dim = 0; dim < current.x; ++dim) {
+            const unsigned index = base + row;
+            slots[index] = slot;
+            addresses[contact * COMPONENTS + dim] = row;
+            start[index] = offset;
+            start_wide[index] = offset;
+            width[index] = current.y;
+            width_wide[index] = current.y;
+            offset += current.y;
+            ++row;
+        }
+    }
+    active[world] = row;
+    active_wide[world] = row;
+    groups[world] = group;
+    groups_wide[world] = group;
+}

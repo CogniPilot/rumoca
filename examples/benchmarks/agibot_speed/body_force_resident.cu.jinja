@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Schedule and buffer indexing adapted from MuJoCo Warp 4.1.0, smooth.py and passive.py.
+// Copyright 2025 The Newton Developers.
+
+namespace {
+constexpr unsigned bodies = 47;
+constexpr unsigned joints = 44;
+constexpr unsigned dofs = 61;
+constexpr unsigned padded_dofs = 64;
+constexpr unsigned branches = 11;
+constexpr unsigned spatial = 6;
+constexpr unsigned linear = 3;
+
+__device__ unsigned lane_index() {
+    return blockIdx.x * blockDim.x + threadIdx.x;
+}
+
+template <int (*Operation)(const void* const*, void* const*, const RmcAssertionObserver*), typename... Inputs>
+__device__ __forceinline__ void evaluate(float* destination, Inputs... arguments) {
+    const void* inputs[] = {arguments...};
+    void* outputs[] = {destination};
+    if (Operation(inputs, outputs, nullptr) != 0)
+        asm volatile("trap;");
+}
+
+__device__ void publish(float* destination, const float* source) {
+    for (unsigned component = 0; component < spatial; ++component)
+        destination[component] = source[component];
+}
+
+__device__ void add_wrench(float* current, const float* next) {
+    float pair[2 * spatial];
+    publish(pair, current);
+    publish(pair + spatial, next);
+    evaluate<RMC_BODY_SUM_WRENCH>(current, pair);
+}
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicRootVelocity(float* velocity, unsigned worlds) {
+    const unsigned lane = lane_index();
+    if (lane < worlds * spatial)
+        velocity[(lane / spatial) * bodies * spatial + lane % spatial] = 0.0f;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicBranchVelocity(
+    const int* joint_count, const int* first_joint, const int* first_dof, const int* kind,
+    const int* path, const int* path_start, const float* rate, const float* axis,
+    float* velocity, float* derivative, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * branches)
+        return;
+    const unsigned world = lane / branches;
+    const unsigned branch = lane % branches;
+    rate += world * dofs;
+    axis += world * dofs * spatial;
+    derivative += world * dofs * spatial;
+    velocity += world * bodies * spatial;
+    float current[spatial] = {};
+    const bool rotating = true;
+    for (int index = path_start[branch]; index < path_start[branch + 1]; ++index) {
+        const int body = path[index];
+        int coordinate = first_dof[body];
+        for (int joint = first_joint[body]; joint < first_joint[body] + joint_count[body]; ++joint) {
+            const bool free = kind[joint] == 0;
+            if (free) {
+                for (int offset = 0; offset < 3; ++offset, ++coordinate) {
+                    evaluate<RMC_BODY_ACCUMULATE>(current, current, axis + coordinate * spatial, rate + coordinate);
+                    for (unsigned n = 0; n < spatial; ++n)
+                        derivative[coordinate * spatial + n] = 0.0f;
+                }
+            }
+            const int width = free || kind[joint] == 1 ? 3 : 1;
+            for (int offset = 0; offset < width; ++offset) {
+                const int slot = coordinate + offset;
+                evaluate<RMC_BODY_DERIVATIVE>(derivative + slot * spatial, current, axis + slot * spatial, &rotating);
+            }
+            for (int offset = 0; offset < width; ++offset, ++coordinate)
+                evaluate<RMC_BODY_ACCUMULATE>(current, current, axis + coordinate * spatial, rate + coordinate);
+        }
+        publish(velocity + body * spatial, current);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicRootAcceleration(const float* gravity, float* acceleration, unsigned worlds) {
+    const unsigned world = lane_index();
+    if (world < worlds)
+        evaluate<RMC_BODY_WORLD_ACCEL>(acceleration + world * bodies * spatial, gravity);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicBranchAcceleration(
+    const int* parent, const int* widths, const int* first_dof, const int* path,
+    const int* path_start, const float* rate, const float* derivative, float* acceleration, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * branches)
+        return;
+    const unsigned world = lane / branches;
+    const unsigned branch = lane % branches;
+    const int start = path_start[branch];
+    const int end = path_start[branch + 1];
+    rate += world * dofs;
+    derivative += world * dofs * spatial;
+    acceleration += world * bodies * spatial;
+    float current[spatial];
+    publish(current, acceleration + parent[path[start]] * spatial);
+    for (int index = start; index < end; ++index) {
+        const int body = path[index];
+        for (int dof = first_dof[body]; dof < first_dof[body] + widths[body]; ++dof)
+            evaluate<RMC_BODY_ACCUMULATE>(current, current, derivative + dof * spatial, rate + dof);
+        publish(acceleration + body * spatial, current);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicBodyWrench(
+    const float* inertia, const float* velocity, const float* acceleration, float* wrench, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * bodies)
+        return;
+    const float zero[spatial] = {};
+    if (lane % bodies == 0) {
+        publish(wrench + lane * spatial, zero);
+        return;
+    }
+    const bool subtract_external = false;
+    evaluate<RMC_BODY_WRENCH>(wrench + lane * spatial, inertia + lane * 10,
+        velocity + lane * spatial, acceleration + lane * spatial, zero, &subtract_external);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicSubtreeWrench(const int* subtree_size, const float* wrench, float* subtree, unsigned worlds) {
+    const unsigned lane = lane_index();
+    const unsigned body = lane % bodies;
+    if (lane >= worlds * bodies || body == 0)
+        return;
+    float current[spatial];
+    publish(current, wrench + lane * spatial);
+    for (int offset = 1; offset < subtree_size[body]; ++offset)
+        add_wrench(current, wrench + (lane + offset) * spatial);
+    publish(subtree + lane * spatial, current);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicWorldWrench(const int* subtree_size, float* subtree, unsigned worlds) {
+    const unsigned world = lane_index();
+    if (world >= worlds)
+        return;
+    subtree += world * bodies * spatial;
+    float current[spatial] = {};
+    for (unsigned root = 1; root < bodies; root += subtree_size[root])
+        add_wrench(current, subtree + root * spatial);
+    publish(subtree, current);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicBiasForce(const int* dof_body, const float* axes, const float* wrench, float* bias, unsigned worlds) {
+    const unsigned lane = lane_index();
+    if (lane >= worlds * dofs)
+        return;
+    const unsigned body = (lane / dofs) * bodies + dof_body[lane % dofs];
+    evaluate<RMC_BODY_PROJECTION>(bias + lane, axes + lane * spatial, wrench + body * spatial);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicJointDamper(
+    const int* kind, const int* first_dof, const float* damping, const float* polynomial,
+    const float* rate, float* spring, float* damper, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * joints)
+        return;
+    const unsigned world = lane / joints;
+    const unsigned joint = lane % joints;
+    const int width = kind[joint] == 0 ? 6 : kind[joint] == 1 ? 3 : 1;
+    const bool enabled = true;
+    for (int offset = 0; offset < width; ++offset) {
+        const int dof = first_dof[joint] + offset;
+        const unsigned index = world * dofs + dof;
+        spring[index] = 0.0f;
+        evaluate<RMC_BODY_DAMPER>(damper + index, rate + index, damping + dof, polynomial + 2 * dof, &enabled);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicGravityForce(
+    const float* gravity, const int* root, const float* mass, const float* fraction,
+    const int* dof_body, const int* subtree_size, const int* ancestors,
+    const float* position, const float* center, const float* axis, float* force, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * dofs)
+        return;
+    const unsigned world = lane / dofs;
+    const unsigned dof = lane % dofs;
+    const int body = dof_body[dof];
+    position += world * bodies * linear;
+    center += world * bodies * linear;
+    float current = 0.0f;
+    for (int descendant = body; descendant < body + subtree_size[body]; ++descendant) {
+        if (fraction[descendant] == 0.0f)
+            continue;
+        float contribution;
+        const bool ancestor = ancestors[descendant * padded_dofs + dof] != 0;
+        evaluate<RMC_BODY_GRAVITY>(&contribution, axis + lane * spatial, position + descendant * linear,
+            center + root[descendant] * linear, gravity, mass + descendant, fraction + descendant, &ancestor);
+        current += contribution;
+    }
+    force[lane] = current;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicPassiveForce(
+    const int* compensate_actuator, const int* dof_joint, const float* spring,
+    const float* damper, const float* gravity, float* force, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * dofs)
+        return;
+    const bool compensate = compensate_actuator[dof_joint[lane % dofs]] == 0;
+    evaluate<RMC_BODY_PASSIVE>(force + lane, spring + lane, damper + lane, gravity + lane, &compensate);
+}

@@ -118,4 +118,9 @@ fn a_lane_stages_its_arrays_below_the_owner_frame() {
         "the lane status closes the workspace"
     );
     assert_eq!(workspace.cell_bytes, TypedProgram::HOST_CELL_BYTES);
+    assert_eq!(
+        workspace.call_frame_bytes,
+        (workspace.status - workspace.frame) * workspace.cell_bytes,
+        "direct callers reserve only the linked call frame"
+    );
 }

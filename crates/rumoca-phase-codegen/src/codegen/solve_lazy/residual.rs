@@ -8,6 +8,7 @@ struct ContinuousBlocks {
     ordinary: Value,
     handle: SolveRenderHandle,
     residual: OnceLock<Result<Value, CodegenError>>,
+    assignments: [OnceLock<Result<Value, CodegenError>>; 2],
 }
 
 impl std::fmt::Debug for ContinuousBlocks {
@@ -20,6 +21,27 @@ impl std::fmt::Debug for ContinuousBlocks {
 }
 
 impl ContinuousBlocks {
+    /// Exact refresh in construction order for the selected renderer.
+    fn assignments(&self, device: bool) -> Value {
+        let result = self.assignments[usize::from(device)].get_or_init(|| {
+            let block = super::algebraic_assignment_block(
+                self.handle.problem(),
+                self.handle.inlined_pure_calls(),
+                device,
+            )?;
+            match block {
+                Some(block) => super::super::solve_template_compute_block_json(
+                    &block,
+                    Some(self.handle.clone()),
+                ),
+                None => Ok(Value::from(())),
+            }
+        });
+        result.clone().unwrap_or_else(|error| {
+            Value::from(crate::errors::render_err(error.to_string()).with_source(error))
+        })
+    }
+
     fn residual(&self) -> Value {
         let result = self.residual.get_or_init(|| {
             match super::scalar_lowered_block(
@@ -55,14 +77,16 @@ impl Object for ContinuousBlocks {
             "derivative_rhs",
             "derivative_rhs_scalar",
             "algebraic_assignments",
+            "device_algebraic_assignments",
         ])
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
-        if key.as_str()? == "residual_scalar" {
-            Some(self.residual())
-        } else {
-            self.ordinary.get_item(key).ok()
+        match key.as_str()? {
+            "residual_scalar" => Some(self.residual()),
+            "algebraic_assignments" => Some(self.assignments(false)),
+            "device_algebraic_assignments" => Some(self.assignments(true)),
+            _ => self.ordinary.get_item(key).ok(),
         }
     }
 }
@@ -72,6 +96,7 @@ pub(in crate::codegen) fn continuous_blocks(ordinary: Value, handle: SolveRender
         ordinary,
         handle,
         residual: OnceLock::new(),
+        assignments: Default::default(),
     })
 }
 
@@ -115,7 +140,7 @@ mod tests {
                     minijinja::context! { c => value.clone() }
                 )
                 .unwrap(),
-            "true|implicit_rhs,residual,residual_scalar,derivative_rhs,derivative_rhs_scalar,algebraic_assignments"
+            "true|implicit_rhs,residual,residual_scalar,derivative_rhs,derivative_rhs_scalar,algebraic_assignments,device_algebraic_assignments"
         );
         assert_eq!(
             value.get_attr("residual").unwrap().as_str(),

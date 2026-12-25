@@ -10,7 +10,10 @@
 mod packed_gather;
 pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
 mod graph;
-pub use graph::{CudaGraph, CudaKernelArgument, CudaKernelStage};
+pub use graph::{
+    CudaGraph, CudaGraphSection, CudaGraphStage, CudaGraphTimer, CudaKernelArgument,
+    CudaKernelStage, CudaWhileGraph, CudaWhileSection,
+};
 mod pointwise_map;
 pub use pointwise_map::{CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage};
 
@@ -39,6 +42,11 @@ pub struct CUstream(CUstreamRaw);
 impl CUstream {
     pub const fn null() -> Self {
         Self(std::ptr::null_mut())
+    }
+
+    /// Native stream handle for device libraries that enqueue into this context.
+    pub const fn as_raw(self) -> *mut c_void {
+        self.0
     }
 }
 
@@ -250,6 +258,33 @@ impl CudaDriver {
             "cuModuleGetFunction",
         )?;
         Ok(CUfunction(func))
+    }
+
+    /// Resolve the address and byte size of a device global in a loaded module.
+    pub fn module_global(
+        &self,
+        module: CUmodule,
+        name: &str,
+    ) -> Result<(CUdeviceptr, usize), CudaError> {
+        type Lookup =
+            unsafe extern "C" fn(*mut CUdeviceptr, *mut usize, CUmoduleRaw, *const i8) -> CUresult;
+        let name = CString::new(name).map_err(|error| CudaError::InvalidInput {
+            operation: "cuModuleGetGlobal",
+            message: format!("CUDA global name contains an interior NUL byte: {error}"),
+        })?;
+        let lookup: libloading::Symbol<'_, Lookup> = unsafe {
+            self._lib.get(b"cuModuleGetGlobal_v2\0")
+        }
+        .map_err(|error| CudaError::MissingSymbol(format!("cuModuleGetGlobal_v2: {error}")))?;
+        self.in_context(|| {
+            let mut address = 0;
+            let mut bytes = 0;
+            cuda_check(
+                unsafe { lookup(&mut address, &mut bytes, module.0, name.as_ptr()) },
+                "cuModuleGetGlobal",
+            )?;
+            Ok((address, bytes))
+        })
     }
 
     /// Allocate `n` values of `T` on the device and return the device pointer.

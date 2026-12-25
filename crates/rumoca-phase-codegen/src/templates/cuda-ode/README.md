@@ -15,6 +15,9 @@ and integration (including event location and stopping at time events).
   assignment (`exact_algebraic_assignments`), the kernels assign them in
   checked order (`<model>_refresh`, `<model>_refresh_batch`).
   `<model>_rhs_batch` settles the algebraics in place, then writes derivatives.
+  Large exact-assignment matrix products with proven contiguous operands read
+  the operands in place and accumulate in the issued order. The first product
+  seeds each dot, preserving its sign when it is zero.
   A refresh that retains projection stages (coupled or implicit algebraic
   blocks) runs the shared Model-Exchange projection kernel
   (`fmi3/me_projection.jinja`, SPEC_0044 ME-PROJ-001), compiled into the
@@ -81,7 +84,10 @@ and integration (including event location and stopping at time events).
   loops, such as table interpolation or sorting) are emitted as typed
   `__device__` functions. A failed error-level assertion inside one fails
   the call, which makes that lane's results NaN as a domain error does; the
-  lane does not locate it as an event.
+  lane does not locate it as an event. Allocate `<model>_TYPED_WORKSPACE_BYTES`
+  bytes per lane and attach the buffer with `<model>_typed_workspace_attach`
+  before running the generated entries. The stride covers the linked call
+  frame. The calling scope provides argument and result storage.
 - Floating-point contraction: nvcc fuses a multiply and an add into one FMA
   by default, which rounds once where the C printers round twice. Build with
   `--fmad=false` for results bit-identical to `c-ode`.

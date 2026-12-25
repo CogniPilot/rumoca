@@ -193,6 +193,153 @@ transitions/s with the generated stages and 7,535.58 with stock Warp.
 Each run completed 147,456 transitions with the same realized model
 tensors, task, and PPO configuration.
 
+## Check a native walking rollout with BAM servos
+
+Build the shared CUDA scatter libraries once per toolchain. Both MicroDuck
+and AgiBot use Rumoca's radix sort, binned reduction and publication for
+deterministic Newton gradient norms. Set `CUDA` to the toolkit prefix and
+`CCCL_INCLUDE` to the CCCL 3.4.3 include directory containing `cub/`.
+
+```sh
+for stage in radix binned; do
+  nix develop .#ci-template-cuda --command cargo xtask verify "cuda-$stage" \
+    "$RUMOCA" "$MSL_ROOT" "$BUILD/$stage" --nvcc "$CUDA/bin/nvcc" \
+    --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDA/lib"
+done
+```
+
+The walking runner looks for `radix` and `binned` beside the walking build.
+Pass `--radix DIR --binned DIR` to reuse builds from another directory.
+Rebuild any walking physics cubin that predates the staged Newton solver.
+
+Capture the flat walking task with the pinned reference interpreter and an
+existing checkpoint. Choose fresh output directories. The default capture
+uses seed 17, eight environments, 64 policy decisions and four Euler
+substeps per decision. The Python process only records the stock oracle.
+Keep both walking checks' fixtures in a local build directory. They include
+collision mesh data from Pollen Robotics' separately installed
+[MicroDuck models](https://github.com/pollen-robotics/microduck_rl/blob/5cb94acc14fdaeca0e0e2b20e076b18761db0aaf/LICENSE-MODELS.md).
+
+```sh
+B=examples/benchmarks/agibot_speed
+PYTHONPATH="$B${PYTHONPATH:+:$PYTHONPATH}" nix develop .#ci-template-cuda \
+  --command "$REFERENCE_PYTHON" examples/benchmarks/microduck_training/capture_walking_contact.py \
+  "$CHECKPOINT" "$BUILD/walking-reference"
+nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/walking-native" \
+  --walking-contact "$BUILD/walking-reference" --walking-servo-build "$BUILD/walking-servo"
+```
+
+Repeat `--walking-contact DIR` to check several traces against the same
+binary. Add `--replay-walking` to reuse a physics cubin in the output
+directory. Each `--walking-servo-build` takes a fresh build directory.
+Omitting this option isolates the mechanical model by supplying recorded
+torque, friction and damping.
+
+The Rust runner uploads the hull topology, controller parameters, delayed
+joint targets and randomized model inputs. Only episode starts supply
+position, velocity and acceleration warm starts. All other state slots
+start as NaNs. The GPU graph carries the integrated state across physics
+ticks and the host checks the resulting trace after the final tick.
+
+* `MicroDuckWalkingServo.mo` calls `Rumoca.Actuators.BamServos.evaluateMotor`
+  for each joint. Battery sag depends on the previous motor torques.
+  The gearbox load removes the 15 dry friction forces from the generalized
+  constraints. At each policy boundary Mjlab recomputes forces using the
+  previous controls and current pose. A separate graph repeats that solve
+  without advancing time. When any world resets, Mjlab applies an extra
+  control to the entire batch. The trace supplies a fresh batch of gearbox
+  histories at those boundaries.
+* `MicroDuckWalkingContact.mo` computes body and joint poses, transforms 73
+  geometries, and finds ordered contacts on the two sole meshes. Each
+  branch recomputes its shared prefix and only the first publishes it.
+  The solve uses the packed mass matrix, generalized forces, dry friction,
+  joint limits and pyramidal contact constraints. The Newton line search
+  rounds the reciprocal before a fused subtraction. Damped Euler produces
+  the next position and velocity.
+* The checker compares Float32 words including signed zero, active rows,
+  forces and solver iteration counts. It checks contact ordering within
+  each world's sole independently of global queue interleaving.
+
+The flat profile specializes the two plane–mesh pairs on the horizontal
+floor. The checker rejects active mesh–mesh contacts, external body
+wrenches and more than 64 constraints per world. The reference
+checkpoint `model_5.pt` (SHA-256
+`c3f50051310d52684936ee996e08d0c26c833d974b9e0258b06fd60fa2f3cf7e`)
+gave 12,703 matching contacts and 82,688 active rows in 2,048 physics
+steps. A second capture with `--worlds 4 --steps 48 --seed 779` gave 4,621
+contacts and 30,517 active rows in 768 steps, with a mid-run reset.
+Both exercised every contact count from zero to four. The generated
+Modelica BAM actuator and contact solver matched the reference bitwise
+on both trajectories, including 42,240 motor torques.
+
+For the recorded-target check, the reference supplies the delayed position
+targets, randomization schedule and reset events. This excludes observation
+generation, policy inference, rewards and PPO updates. The runner retains
+intermediate results for every step. Newton scratch is allocated once per
+live world. A conditional CUDA graph repeats the line search, constraint
+updates, dense factorization and convergence check while any world remains
+active. Finished worlds keep their accepted state until force recovery.
+
+The two robots share `NewtonStages`, `NewtonLine` and `NewtonArithmetic`
+in the Modelica Warp package. The CUDA adapters live in
+`crates/rumoca-exec-cuda/templates/newton`. MicroDuck uses 21 physical
+coordinates, a 24-column padded dense Newton matrix and 64 row slots.
+The initial Hessian uses 128 threads per world. Each search and factorization
+uses a 32-thread warp. Changed rows update the 231 physical upper entries.
+
+## Compare one hosted walking PPO update
+
+Use fresh output directories. Set `CUDA` to the toolkit prefix. Build the
+shared controller once and let the second command capture the Warp reference
+and run the native Rust replay. As in the walking check above, set
+`REFERENCE_PYTHON` to the interpreter with the pinned Pollen dependencies.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-policy-actor \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/policy" --nvcc "$CUDA/bin/nvcc" \
+  --cccl-include "$CUDA/include/cccl" --cudart-dir "$CUDA/lib" --check
+nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/hosted-native" --nvcc "$CUDA/bin/nvcc" \
+  --walking-contact "$BUILD/hosted-reference" --walking-servo-build "$BUILD/hosted-servo" \
+  --walking-policy-build "$BUILD/policy" --walking-reference "$REFERENCE_PYTHON" "$CHECKPOINT" \
+  --ppo-epochs 5 --timing-samples 5 --default-warp-control
+```
+
+The checkpoint initializes the reference environment. Both runners start
+from the same grounded state after settling with zero actions at seed 17.
+They share generated Modelica kernels for the observations, linear Gaussian
+actor, delayed targets, BAM servos, reward and PPO update. The actor takes
+32 features. Fifteen outputs drive motors and the remaining 14 rows in the
+shared 29-action layout are zero. Both use the same initial weights and
+noise. The task requests 0.25 m/s forward with no turns or lateral motion.
+
+Each sample runs 24 worlds for six decisions, with four Euler ticks per
+decision, five intermediate force refreshes and five full-batch PPO epochs.
+The flat task uses a 5 ms timestep, pyramidal friction, up to ten Newton
+iterations and up to twenty line-search iterations. The replay uses the
+reference tolerances. At each intermediate decision boundary, a held
+forward pass precedes observation. This pass ends after force recovery and
+leaves the tick cursor unchanged. Both paths recompute the frames after the servo update.
+The first target is the home position. Each subsequent target uses the
+previous decision's action. Any episode termination fails this short test.
+The checkpoint's full policy and long-run reset behavior are outside its scope.
+
+Timings include graph submission through synchronization for 144 policy
+transitions and 576 physics steps per update. Both submit 24 tick graphs
+with the policy kernels inside them and a single graph containing all
+five PPO epochs. Both synchronize after PPO. Compilation, capture, warmup,
+restoring initial state and verification are outside the timer. The native
+path checks the deterministic Warp 4.1 (`ALL`) trace bitwise. Optional
+`--default-warp-control` additionally times Warp with `NONE`, which can
+follow different trajectories. That rate is a throughput control only.
+
+For a separate launch audit, run the paired test with `--timing-samples 1`
+under `nsys profile --cuda-graph-trace=node --trace=cuda`. Export the trace
+to SQLite and run `sqlite3 -readonly trace.sqlite < crates/rumoca-exec-cuda/examples/common/hosted_launch_audit.sql`.
+The 24-world fixture has 25 graph submissions, 217 line searches and five
+Adam updates per arm. Collect throughput without the profiler.
+
 ## Watch a run
 
 Open TensorBoard for live reward, loss, and throughput charts.

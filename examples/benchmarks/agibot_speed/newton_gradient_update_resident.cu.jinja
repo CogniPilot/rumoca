@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+// Launch follows MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_gradient_update_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+using sonic_warp::Launch1;
+using sonic_warp::Tensor;
+
+template<typename T>
+__device__ T& world_item(Tensor<T> const& tensor, int world) {
+    const int coordinate = world < 0 ? world + tensor.shape[0] : world;
+    const auto offset = size_t(coordinate) * size_t(tensor.strides[0]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+}
+
+extern "C" __global__ void sonic_newton_gradient_update(
+    Launch1 dim, Tensor<int> changed_count, Tensor<float> alpha, Tensor<bool> done,
+    Tensor<float> norm, Tensor<float> decrement, Tensor<float> scale, Tensor<bool> unchanged)
+{
+    const size_t thread = size_t(blockIdx.z * gridDim.y + blockIdx.y)
+        * size_t(gridDim.x * blockDim.x) + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+    if (thread >= dim.size) return;
+    const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    const bool finished = world_item(done, world);
+    const bool changed = world_item(changed_count, world) != 0;
+    world_item(unchanged, world) = finished || !changed;
+    if (finished) return;
+
+    float &old_scale = world_item(scale, world), &old_norm = world_item(norm, world);
+    float &old_decrement = world_item(decrement, world);
+    const void* in[] = {&old_scale, &old_norm, &old_decrement, &world_item(alpha, world), &changed};
+    void* out[] = {&old_scale, &old_norm, &old_decrement};
+    if (RMC_NEWTON_GRADIENT_UPDATE(in, out, nullptr)) old_scale = NAN;
+}
+
+extern "C" __global__ void sonic_newton_widen_changed_rows(
+    const int* states_changed, int64_t* changed_world, unsigned worlds)
+{
+    const size_t world = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (world < worlds) changed_world[world] = states_changed[world];
+}

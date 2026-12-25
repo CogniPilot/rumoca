@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_CONVEX" %}
+{%- set signatures = [
+    ("PHASE", ["integer","real","real","real","real","real","real","real","real","real",
+               "real","real","integer","integer"],
+     [[2],[],[2],[2],[3],[3],[4],[4],[3],[3],[143,3],[143,3],[1277],[1277]], "real", [65], true),
+    ("EPA", ["integer","real","real","real","real","real","real","real","real","real",
+             "real","real","integer","integer","real"],
+     [[2],[],[2],[2],[3],[3],[4],[4],[3],[3],[143,3],[143,3],[1277],[1277],[65]], "real", [33], true),
+    ("CONTACTS", ["integer","real","real","real","real","real","real","real","real","real","real",
+                  "real","real","integer","integer","integer","integer","real"],
+     [[2],[2],[2],[3],[3],[4],[4],[3],[3],[143,3],[143,3],[278,3],[278,3],[143,13],[143,13],
+      [278,20],[278,20],[33]], "real", [26], true),
+] %}

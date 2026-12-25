@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_LINE" %}
+{%- set scalar_binary_operators = {"ADD": "add"} %}
+{%- set signatures = [
+    ("ADD", ["real", "real"], [[], []], "real", [], false),
+    ("SMOOTH", ["real", "real", "real", "real", "real"], [[], [], [], [], [2]], "real", [2], false),
+    ("EQUALITY", ["real", "real", "real", "real"], [[], [], [], [2]], "real", [2], false),
+    ("ROW", ["real", "real", "real", "real", "real", "boolean", "boolean"], [[], [], [], [], [], [], []], "real", [4], false),
+    ("ROW_TRIALS", ["real", "real", "real", "real", "real", "boolean"], [[], [], [], [], [3], []], "real", [3, 3], false),
+    ("QUADRATIC", ["real", "real"], [[2], []], "real", [3], false),
+    ("FIRST", ["real", "real", "real", "real", "real", "real", "real", "real", "real"],
+      [[2], [3], [], [], [], [], [], [], []], "real", [7], false),
+    ("TRIALS", ["real", "real"], [[4], [4]], "real", [3], false),
+    ("BRACKET", ["real", "real", "real", "real", "real", "real", "real"],
+      [[4], [4], [3], [3, 3], [], [], []], "real", [11], false),
+    ("ADVANCE", ["real", "real", "real"], [[], [], []], "real", [1], false),
+] %}

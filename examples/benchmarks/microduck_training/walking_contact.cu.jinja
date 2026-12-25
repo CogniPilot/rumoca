@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Geometry-frame scheduling follows MuJoCo Warp 4.1.0 smooth.py.
+// Copyright 2025 The Newton Developers.
+
+namespace {
+constexpr unsigned GEOMETRIES = 73;
+constexpr unsigned BODIES = 18;
+constexpr unsigned BRANCHES = 4;
+constexpr unsigned JOINTS = 16;
+constexpr unsigned COORDINATES = 22;
+constexpr unsigned SOLES = 2;
+constexpr unsigned VERTICES = 64;
+constexpr unsigned INCIDENT = 9;
+}
+
+// One lane per root-to-leaf path. A repeated prefix is recomputed locally
+// and only its first branch writes the shared body and joint buffers.
+extern "C" __global__ __launch_bounds__(256)
+void MicroDuckBranches(const int* starts, const int* schedule, const float* qpos,
+    const float* reference, const float* localPosition, const float* localOrientation,
+    const float* localAnchor, const float* localAxis, float* position, float* orientation,
+    float* anchor, float* axis, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned lane = blockIdx.x * blockDim.x + threadIdx.x;
+    if (lane >= worlds * BRANCHES) return;
+    const unsigned world = *cursor + lane / BRANCHES;
+    const unsigned branch = lane % BRANCHES;
+    float parent[7] = {0,0,0,1,0,0,0};
+    if (branch == 0) {
+        for (int i = 0; i < 3; ++i) position[world * BODIES * 3 + i] = parent[i];
+        for (int i = 0; i < 4; ++i) orientation[world * BODIES * 4 + i] = parent[i+3];
+    }
+    for (int row = starts[branch]; row < starts[branch + 1]; ++row) {
+        const int* entry = schedule + 5 * row;
+        const int body = entry[0], joint = entry[1], start = entry[3];
+        const int64_t kind = entry[2];
+        float q[7] = {};
+        const int width = kind == 0 ? 7 : kind == 3 ? 1 : 0;
+        for (int i = 0; i < width; ++i) q[i] = qpos[world * COORDINATES + start + i];
+        const void* inputs[] = {parent, parent + 3, localPosition + 3 * body,
+            localOrientation + 4 * body, localAnchor + 3 * joint, localAxis + 3 * joint,
+            q, reference + start, &kind};
+        float frame[13];
+        bool predicates[1 + RMC_SOLE_BODY_PREDICATES];
+        void* output[1 + RMC_SOLE_BODY_PREDICATES] = {frame};
+        for (int i = 0; i < RMC_SOLE_BODY_PREDICATES; ++i) output[1+i] = predicates + i;
+        int error = RMC_SOLE_BODY(inputs, output, nullptr);
+        for (int i = 0; i < RMC_SOLE_BODY_PREDICATES; ++i) error = error || !predicates[i];
+        if (error) {
+            atomicExch(status, 6);
+            return;
+        }
+        for (int i = 0; i < 7; ++i) parent[i] = frame[i];
+        if (!entry[4]) continue;
+        const unsigned target = world * BODIES + body;
+        for (int i = 0; i < 3; ++i) position[3 * target + i] = frame[i];
+        for (int i = 0; i < 4; ++i) orientation[4 * target + i] = frame[i+3];
+        if (kind < 0) continue;
+        const unsigned address = world * JOINTS + joint;
+        for (int i = 0; i < 3; ++i) {
+            anchor[3 * address + i] = frame[i+7];
+            axis[3 * address + i] = frame[i+10];
+        }
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void MicroDuckGeometry(const int* parent, const float* localPosition, const float* localQuaternion,
+    const float* bodyPosition, const float* bodyQuaternion,
+    float* position, float* quaternion, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= worlds * GEOMETRIES) return;
+    const unsigned lane = *cursor * GEOMETRIES + batch;
+    const unsigned geometry = lane % GEOMETRIES;
+    const unsigned body = (lane / GEOMETRIES) * BODIES + parent[geometry];
+    const void* point[] = {bodyPosition + 3 * body, bodyQuaternion + 4 * body, localPosition + 3 * geometry};
+    const void* orientation[] = {bodyQuaternion + 4 * body, localQuaternion + 4 * geometry};
+    void* center[] = {position + 3 * lane};
+    void* rotation[] = {quaternion + 4 * lane};
+    if (RMC_SOLE_CENTER(point, center, nullptr) || RMC_SOLE_ORIENTATION(orientation, rotation, nullptr))
+        atomicExch(status, 1);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void MicroDuckWalkingContact(const int* soles, const float* position, const float* quaternion,
+    const float* vertex, const int64_t* neighbor, const int64_t* faceCounts, const float* normals,
+    const int64_t* cornerCounts, const float* corners,
+    const int* priority, const int* dimension, const float* friction, const float* reference,
+    const float* impedance, const float* adhesion, const float* margin, const float* gap,
+    float* contacts, float* material, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= SOLES * worlds) return;
+    const unsigned lane = *cursor * SOLES + batch;
+    const unsigned foot = lane % SOLES;
+    const unsigned plane = (lane / SOLES) * GEOMETRIES;
+    const unsigned sole = soles[foot];
+    const unsigned index = plane + sole;
+    float rotation[9];
+    int64_t anchor, face;
+    const void* pose[] = {quaternion + 4 * index};
+    void* matrix[] = {rotation};
+    const void* support[] = {rotation, vertex + foot * VERTICES * 3, neighbor + foot * VERTICES * INCIDENT};
+    void* seed[] = {&anchor};
+    if (RMC_SOLE_ROTATION(pose, matrix, nullptr) || RMC_SOLE_SUPPORT(support, seed, nullptr)
+        || anchor < 1 || anchor > VERTICES) {
+        atomicExch(status, 2);
+        return;
+    }
+    const unsigned root = foot * VERTICES + anchor - 1;
+    const void* incident[] = {rotation, normals + 3 * INCIDENT * root, faceCounts + root};
+    void* selected[] = {&face};
+    if (RMC_SOLE_FACE(incident, selected, nullptr) || face < 1 || face > faceCounts[root]) {
+        atomicExch(status, 3);
+        return;
+    }
+    const unsigned polygon = INCIDENT * root + face - 1;
+    const void* inputs[] = {position + 3 * index, rotation, corners + 12 * polygon,
+        cornerCounts + polygon, margin + sole, gap + sole};
+    void* samples[] = {contacts + 56 * lane};
+    if (RMC_SOLE_CONTACTS(inputs, samples, nullptr)) {
+        atomicExch(status, 4);
+        return;
+    }
+    const int64_t priorities[] = {priority[0], priority[sole]};
+    const int64_t dims[] = {dimension[0], dimension[sole]};
+    float pairFriction[6], pairReference[4], pairImpedance[10];
+    const float pairAdhesion[] = {adhesion[0], adhesion[sole]};
+    for (unsigned i = 0; i < 3; ++i) {
+        pairFriction[i] = friction[3 * plane + i];
+        pairFriction[3 + i] = friction[3 * index + i];
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        pairReference[i] = reference[i];
+        pairReference[2 + i] = reference[2 * sole + i];
+    }
+    for (unsigned i = 0; i < 5; ++i) {
+        pairImpedance[i] = impedance[i];
+        pairImpedance[5 + i] = impedance[5 * sole + i];
+    }
+    const void* properties[] = {priorities, dims, pairFriction, pairReference, pairImpedance, pairAdhesion};
+    void* output[1 + RMC_SOLE_MATERIAL_PREDICATES] = {material + 14 * lane};
+    bool predicates[1 + RMC_SOLE_MATERIAL_PREDICATES];
+    for (unsigned p = 0; p < RMC_SOLE_MATERIAL_PREDICATES; ++p) output[p + 1] = predicates + p;
+    int error = RMC_SOLE_MATERIAL(properties, output, nullptr);
+    for (unsigned p = 0; p < RMC_SOLE_MATERIAL_PREDICATES; ++p) error = error || !predicates[p];
+    if (error) atomicExch(status, 5);
+}
+
+extern "C" __global__ __launch_bounds__(64)
+void MicroDuckSpatial(const float* position, const float* orientation, const float* anchor,
+    const float* axis, const float* localCenter, const float* localRotation, const float* mass,
+    const float* subtreeMass, const float* inertia, float* spatial, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= worlds) return;
+    const unsigned world = *cursor + batch;
+    // Body 0 is inert and body 1 (the floor) is the root of the compact 17-body layout.
+    const unsigned first = world * BODIES + 1;
+    const void* inputs[] = {position + 3 * first, orientation + 4 * first,
+        anchor + 3 * JOINTS * world, axis + 3 * JOINTS * world, localCenter + 3 * first,
+        localRotation + 4 * first, mass + first, subtreeMass + first, inertia + 3 * first};
+    void* outputs[1 + RMC_SOLE_SPATIAL_PREDICATES] = {spatial + world * 21 * 26};
+    bool predicates[1 + RMC_SOLE_SPATIAL_PREDICATES];
+    for (unsigned p = 0; p < RMC_SOLE_SPATIAL_PREDICATES; ++p) outputs[1+p] = predicates+p;
+    int error = RMC_SOLE_SPATIAL(inputs, outputs, nullptr);
+    for (unsigned p = 0; p < RMC_SOLE_SPATIAL_PREDICATES; ++p) error = error || !predicates[p];
+    if (error) atomicExch(status, 7);
+}
+
+extern "C" __global__ __launch_bounds__(64)
+void MicroDuckDynamics(const float* spatial, const float* velocity, const float* armature,
+    const float* damping, const float* gravity, const float* control, const float* controlRange,
+    const float* forceRange, const float* applied, float* smooth, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= worlds) return;
+    const unsigned world = *cursor + batch;
+    const void* inputs[] = {spatial + 21 * 26 * world, velocity + 21 * world, armature + 21 * world,
+        damping + 21 * world, gravity, control + 15 * world, controlRange, forceRange, applied + 21 * world};
+    void* outputs[1 + RMC_SOLE_DYNAMICS_PREDICATES] = {smooth + 219 * world};
+    bool predicates[1 + RMC_SOLE_DYNAMICS_PREDICATES];
+    for (unsigned p = 0; p < RMC_SOLE_DYNAMICS_PREDICATES; ++p) outputs[1+p] = predicates+p;
+    int error = RMC_SOLE_DYNAMICS(inputs, outputs, nullptr);
+    for (unsigned p = 0; p < RMC_SOLE_DYNAMICS_PREDICATES; ++p) error = error || !predicates[p];
+    if (error) atomicExch(status, 8);
+}
+
+extern "C" __global__ __launch_bounds__(64)
+void MicroDuckRows(const float* spatial, const float* qpos, const float* velocity,
+    const float* contacts, const float* material, const float* bodyWeight, const float* dry,
+    const float* dofWeight, const float* dryRef, const float* dryImp, const float* stopRef,
+    const float* stopImp, const float* bounds, const float* safety, const float* ratio,
+    const float* timestep, float* rows, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= worlds) return;
+    const unsigned world = *cursor + batch;
+    const void* inputs[] = {spatial + 21 * 26 * world, qpos + COORDINATES * world,
+        velocity + 21 * world, contacts + 112 * world, material + 28 * world,
+        bodyWeight + 2 * (world * BODIES + 1), dry + 21 * world, dofWeight + 21 * world,
+        dryRef, dryImp, stopRef, stopImp, bounds, safety, ratio, timestep};
+    void* outputs[1 + RMC_SOLE_ROWS_PREDICATES] = {rows + 64 * 28 * world};
+    bool predicates[1 + RMC_SOLE_ROWS_PREDICATES];
+    for (unsigned p = 0; p < RMC_SOLE_ROWS_PREDICATES; ++p) outputs[1+p] = predicates+p;
+    int error = RMC_SOLE_ROWS(inputs, outputs, nullptr);
+    for (unsigned p = 0; p < RMC_SOLE_ROWS_PREDICATES; ++p) error = error || !predicates[p];
+    if (error) atomicExch(status, 9);
+}
+
+// A graph edge ensures all readers have finished before the next substep.
+extern "C" __global__ void MicroDuckNext(unsigned* cursor, unsigned worlds)
+{
+    if (blockIdx.x == 0 && threadIdx.x == 0) *cursor += worlds;
+}

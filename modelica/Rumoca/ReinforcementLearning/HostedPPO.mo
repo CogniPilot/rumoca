@@ -6,6 +6,19 @@ package HostedPPO "PPO updates for externally stepped continuous environments"
   constant Integer horizon = 48 "Maximum transitions in one episode";
   constant Integer coefficients = (actions+1)*features;
 
+  function actionFromObservation "Evaluate one held policy output with supplied exploration noise"
+    input Real weights[features];
+    input Real observation[features];
+    input Real perturbation;
+    input Boolean linear;
+    output Real action;
+  protected
+    Real mean;
+  algorithm
+    mean := weights*observation + perturbation;
+    action := if linear then mean else tanh(mean);
+  end actionFromObservation;
+
   function episodeGradient "Accumulate the actor and critic gradient for a finite episode"
     input Real weights[actions+1,features];
     input Real oldWeights[actions+1,features];

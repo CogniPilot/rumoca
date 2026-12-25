@@ -602,7 +602,7 @@ pub(crate) enum VerifyCommand {
         output: std::path::PathBuf,
     },
     /// Run the pinned MicroDuck CUDA replay and optionally compare it against Warp.
-    MicroduckCuda(crate::benchmark_cmd::microduck_cuda::MicroduckCudaArgs),
+    MicroduckCuda(Box<crate::benchmark_cmd::microduck_cuda::MicroduckCudaArgs>),
     /// Run the pinned MicroDuck CPU replay and compare it against MuJoCo.
     MicroduckCpu(crate::benchmark_cmd::microduck_cpu::Args),
     /// Report the archived paired MicroDuck CPU timings.
@@ -611,6 +611,10 @@ pub(crate) enum VerifyCommand {
     HobieReplay(crate::benchmark_cmd::hobie_replay::Args),
     /// Compile and compare the pinned AgiBot free and collision physics steps.
     AgibotSpeed(crate::benchmark_cmd::agibot_speed::Args),
+    /// Replay the captured SONIC 089 collision graphs with four worlds.
+    AgibotWarpReplay(crate::benchmark_cmd::agibot_warp_replay::Args),
+    /// Measure the stock MJLab CUDA graph on the pinned SONIC 089 robot.
+    MjlabAgibot(crate::benchmark_cmd::mjlab_agibot::Args),
     #[command(flatten)]
     Cuda(crate::benchmark_cmd::cuda_radix::CudaCommand),
     /// Check MicroDuck replay timing, trajectory agreement and an optional baseline.
@@ -853,11 +857,17 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::EphemerisBenchmark(args) => {
             crate::benchmark_cmd::ephemeris::run(root, &args)
         }
-        VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
+        VerifyCommand::MicroduckCuda(args) => {
+            crate::benchmark_cmd::microduck_cuda::run(root, *args)
+        }
         VerifyCommand::MicroduckCpu(args) => crate::benchmark_cmd::microduck_cpu::run(root, &args),
         VerifyCommand::MicroduckCpuHistory => crate::benchmark_cmd::microduck_cpu::historical(root),
         VerifyCommand::HobieReplay(args) => crate::benchmark_cmd::hobie_replay::run(&args),
         VerifyCommand::AgibotSpeed(args) => crate::benchmark_cmd::agibot_speed::run(root, &args),
+        VerifyCommand::AgibotWarpReplay(args) => {
+            crate::benchmark_cmd::agibot_warp_replay::run(root, &args)
+        }
+        VerifyCommand::MjlabAgibot(args) => crate::benchmark_cmd::mjlab_agibot::run(root, &args),
         VerifyCommand::Cuda(command) => command.run(root),
         VerifyCommand::MicroduckSpeedGate(args) => {
             crate::benchmark_cmd::microduck_speed::run(&args)

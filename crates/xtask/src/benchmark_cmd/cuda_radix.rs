@@ -11,6 +11,17 @@ use toml::{Table, Value};
 pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
+mod machine_code;
+mod microduck_policy;
+mod newton_init;
+mod policy_actor;
+mod policy_fixture;
+mod policy_update;
+pub(super) use policy_fixture::{median_ns, stage_policy_draws};
+mod resident_sources;
+mod sonic_inertia;
+
+pub(super) const NEWTON_TEMPLATES: &str = "crates/rumoca-exec-cuda/templates/newton";
 
 #[derive(clap::Subcommand, Clone, Debug, Eq, PartialEq)]
 pub(crate) enum CudaCommand {
@@ -29,6 +40,21 @@ pub(crate) enum CudaCommand {
     /// Compile and replay the resident SONIC 089 free-motion prefix.
     #[command(name = "cuda-sonic-free-prefix")]
     SonicFreePrefix(free_prefix::FreePrefixArgs),
+    /// Replay existing SONIC 089 CUDA cubins against the captured snapshots.
+    #[command(name = "cuda-sonic-free-prefix-replay")]
+    SonicFreePrefixReplay(free_prefix::ReplayArgs),
+    /// Build the standalone SONIC 089 inertia cubin with the reference launch ABI.
+    #[command(name = "cuda-sonic-inertia")]
+    SonicInertia(sonic_inertia::Args),
+    /// Repeat paired SONIC 089 inertia measurements using an existing build.
+    #[command(name = "cuda-sonic-inertia-replay")]
+    SonicInertiaReplay(sonic_inertia::ReplayArgs),
+    /// Verify and time the resident Modelica policy action used by hosted PPO.
+    #[command(name = "cuda-policy-actor")]
+    PolicyActor(Args),
+    /// Build and verify the native SONIC 089 sparse Newton initial state.
+    #[command(name = "cuda-sonic-newton-init")]
+    SonicNewtonInit(Box<newton_init::NewtonInitArgs>),
 }
 
 impl CudaCommand {
@@ -39,6 +65,11 @@ impl CudaCommand {
             Self::Counter(args) => counter::run(root, args),
             Self::Binned(args) => binned::run(root, args),
             Self::SonicFreePrefix(args) => free_prefix::run(root, args),
+            Self::SonicFreePrefixReplay(args) => free_prefix::run_replay(root, args),
+            Self::SonicInertia(args) => sonic_inertia::run(root, args),
+            Self::SonicInertiaReplay(args) => sonic_inertia::run_replay(root, args),
+            Self::PolicyActor(args) => policy_actor::run(root, args),
+            Self::SonicNewtonInit(args) => newton_init::run(root, args),
         }
     }
 }
@@ -67,6 +98,9 @@ pub(crate) struct Args {
     nvcc: PathBuf,
     #[arg(long)]
     check: bool,
+    /// Include the complete Rumoca and MSL trees even for standalone Newton stages.
+    #[arg(long)]
+    full_source_roots: bool,
 }
 
 fn checked(command: &mut Command) -> Result<()> {
@@ -126,9 +160,17 @@ max_unrolled_passes = 32
     let files = target["files"]
         .as_array_mut()
         .context("CUDA target files")?;
+    let shared = root.join(NEWTON_TEMPLATES);
     for &name in output_files {
         let template = format!("{name}.jinja");
-        fs::copy(source.join(&template), directory.join(&template))?;
+        let common = shared.join(&template);
+        let input = if common.try_exists()? {
+            common
+        } else {
+            source.join(&template)
+        };
+        fs::copy(&input, directory.join(&template))
+            .with_context(|| format!("stage CUDA template {}", input.display()))?;
         files.push(Value::Table(Table::from_iter([
             ("path".into(), Value::String(name.into())),
             ("template".into(), Value::String(template)),
@@ -188,16 +230,59 @@ fn compile_model(
     fixture: &Path,
     model: &str,
 ) -> Result<()> {
+    compile_model_with(root, &args.compiler, &args.msl, output, fixture, model)
+}
+
+fn compile_model_with(
+    root: &Path,
+    compiler: &Path,
+    msl: &Path,
+    output: &Path,
+    fixture: &Path,
+    model: &str,
+) -> Result<()> {
+    compile_with_roots(
+        compiler,
+        output,
+        fixture,
+        model,
+        &[&root.join("modelica/Rumoca"), msl],
+    )
+}
+
+fn compile_resident_model(
+    root: &Path,
+    args: &Args,
+    output: &Path,
+    fixture: &Path,
+    model: &str,
+) -> Result<()> {
+    if args.full_source_roots {
+        return compile_model(root, args, output, fixture, model);
+    }
+    let package = resident_sources::stage(&root.join("modelica/Rumoca"), output)?;
+    compile_with_roots(&args.compiler, output, fixture, model, &[&package])
+}
+
+fn compile_with_roots(
+    compiler: &Path,
+    output: &Path,
+    fixture: &Path,
+    model: &str,
+    roots: &[&Path],
+) -> Result<()> {
+    let mut command = Command::new(compiler);
+    command
+        .arg("--cache-dir")
+        .arg(output.join("cache"))
+        .arg("compile")
+        .arg(fixture.join(format!("{model}.mo")))
+        .args(["--model", model]);
+    for source in roots {
+        command.arg("--source-root").arg(source);
+    }
     checked(
-        Command::new(&args.compiler)
-            .arg("--cache-dir")
-            .arg(output.join("cache"))
-            .arg("compile")
-            .arg(fixture.join(format!("{model}.mo")))
-            .args(["--model", model, "--source-root"])
-            .arg(root.join("modelica/Rumoca"))
-            .arg("--source-root")
-            .arg(&args.msl)
+        command
             .arg("--target")
             .arg(output.join("target"))
             .arg("-o")
@@ -216,10 +301,11 @@ fn prepare_resident_target(
     let mut files = vec![bindings];
     files.extend_from_slice(output_files);
     prepare_target(root, fixture, target, &files, precision)?;
-    let owners = fs::read_to_string(fixture.join("resident_operators.cuh.jinja"))?;
+    let shared = root.join(NEWTON_TEMPLATES);
+    let owners = fs::read_to_string(shared.join("resident_operators.cuh.jinja"))?;
     let selector = target.join(format!("{bindings}.jinja"));
     let signatures = fs::read_to_string(&selector)?;
-    let render = fs::read_to_string(fixture.join("resident_owner_bindings.cuh.jinja"))?;
+    let render = fs::read_to_string(shared.join("resident_owner_bindings.cuh.jinja"))?;
     fs::write(selector, format!("{owners}\n{signatures}\n{render}"))?;
     Ok(())
 }

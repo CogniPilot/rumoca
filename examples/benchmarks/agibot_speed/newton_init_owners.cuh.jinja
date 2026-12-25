@@ -1,0 +1,20 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_INIT" %}
+{%- set shape = solve.layout.shapes %}
+{%- set signatures = [
+    ("ACCELERATION", ["real", "real", "integer", "boolean", "boolean"], [[], [], [], [], []], "real", [], false),
+    ("MASS", ["real", "integer", "integer", "real", "integer"], [shape["mass"], shape["rowOffset"], shape["gather"], shape["vector"], []], "real", [], false),
+    ("RESIDUAL", ["real", "integer", "real", "integer", "real"], [shape["coefficient"], shape["column"], shape["vector"], [], []], "real", [], false),
+    ("ROW_FORCE", ["real", "real", "real", "boolean", "boolean"], [[], [], [], [], []], "real", [], false),
+] %}
+{%- if shape["sparseJacobian"] is defined %}
+{%- set signatures = signatures + [
+    ("CONSTRAINT_FORCE", ["real", "real", "integer", "integer", "integer", "integer", "integer", "integer", "integer", "integer"],
+      [shape["sparseJacobian"], shape["rowForces"], shape["sparseColumns"], shape["constraintOffset"],
+       shape["constraintWidth"], shape["groupHead"], shape["groupRows"], [], [], []], "real", [], true),
+    ("GRADIENT", ["real"], [[3]], "real", [], false),
+    ("GRADIENT_NORM", ["real"], [shape["vector"]], "real", [], true),
+] %}
+{%- endif %}
+{%- set result_tuples = {"ROW_FORCE": ["integer"]} %}

@@ -27,6 +27,7 @@ rustc-demangle = "0.1"
 clap = { workspace = true }
 clap_complete = { workspace = true }
 num_cpus = { workspace = true }
+object = { version = "0.37", default-features = false, features = ["elf", "read_core", "std"] }
 serde_json = { workspace = true }
 serde = { workspace = true }
 quick-xml = { workspace = true }

@@ -1,17 +1,31 @@
 """Capture the sparse Newton solver boundary for SONIC 089."""
 
 import argparse
+from collections import defaultdict
+from contextlib import nullcontext
 import json
 from pathlib import Path
+from time import perf_counter_ns
 from unittest.mock import patch
 
 import mujoco_warp as mjw
-from mujoco_warp._src import solver
-from mujoco_warp._src.types import ConstraintType, DeterminismType, SolverType
+from mujoco_warp._src import smooth, solver
+from mujoco_warp._src.types import (
+    ConstraintType,
+    DeterminismType,
+    DisableBit,
+    IntegratorType,
+    OverflowType,
+    SolverType,
+    TrnType,
+)
 import numpy as np
 import warp as wp
 
-from reference import STEPS, check_gpu_versions, gpu_data, load, start_state
+from free_prefix_reference import FORCE_MODEL, MODEL_FIELDS, STATE_FIELDS
+from reference import STEPS, check_gpu_versions, gpu_data, load, self_contact_state, start_state
+from warp_newton_collision import Collision, attachment_frames
+from warp_newton_contacts import ContactRows
 
 STATE_INPUTS = ("ne", "nf", "nl", "nefc", "M", "qfrc_smooth", "qacc_smooth", "qacc_warmstart")
 ROW_INPUTS = (
@@ -20,24 +34,84 @@ ROW_INPUTS = (
 )
 STATE_OUTPUTS = ("qacc", "qfrc_constraint", "solver_niter")
 ROW_OUTPUTS = ("Ma", "force", "state")
+ACTUATION_INPUTS = ("ctrl", "qfrc_applied", "qfrc_bias", "qfrc_passive", "qfrc_gravcomp")
+ACTUATION_OUTPUTS = (
+    "actuator_length", "actuator_velocity", "actuator_force", "qfrc_actuator",
+    "actuator_moment", "moment_rownnz", "moment_rowadr", "moment_colind",
+)
+DYNAMICS_OUTPUTS = STATE_FIELDS[1:-1] + (
+    "cvel", "cdof_dot", "cacc", "cfrc_int", "qfrc_spring", "qfrc_damper",
+)
 
 
 def host_fields(owner, names):
     return {name: getattr(owner, name)[0:1].numpy()[0] for name in names}
 
 
-def capture(model, initial, worlds, deterministic=False):
+def capture_euler_step(gpu_model, data, trace, batch=False):
+    """Capture the consumer of the live final Newton mass product."""
+    before = host_fields(data, ("qpos", "qvel", "time"))
+    previous_steps = len(trace)
+    factor_solve = smooth.factor_solve_i
+
+    def record_integration(m, d, mass, factor, diagonal, output, rhs, *args, **kwargs):
+        factor_solve(m, d, mass, factor, diagonal, output, rhs, *args, **kwargs)
+        if rhs is d.efc.Ma:
+            if batch:
+                trace[-1]["batch_euler_step_acceleration"] = output[:STEPS].numpy()
+            trace[-1].update({
+                "euler_damped_mass": mass[0:1].numpy()[0],
+                "euler_step_acceleration": output[0:1].numpy()[0],
+                "euler_input_overflow": d.overflow[0:1].numpy()[0],
+            })
+
+    with patch.object(smooth, "factor_solve_i", record_integration):
+        mjw.step(gpu_model, data)
+    if len(trace) != previous_steps + 1 or "euler_step_acceleration" not in trace[-1]:
+        raise RuntimeError("Expected one Newton solve followed by the damping-adjusted Euler solve")
+    trace[-1].update({f"euler_input_{name}": value for name, value in before.items()})
+    trace[-1].update({f"euler_output_{name}": value for name, value in
+                     host_fields(data, ("qpos", "qvel", "time", "overflow", "qacc_warmstart")).items()})
+    if batch:
+        for name in ("qpos", "qvel", "time", "overflow", "qacc_warmstart"):
+            trace[-1][f"batch_euler_output_{name}"] = getattr(data, name)[:STEPS].numpy()
+        for name in ("ctrl", "ne", "nf", "nl", "nefc", *STATE_OUTPUTS):
+            trace[-1][f"batch_{name}"] = getattr(data, name)[:STEPS].numpy()
+        count = int(data.nacon.numpy()[0])
+        ids = data.contact.worldid.numpy()[:count]
+        trace[-1]["batch_contact_count"] = np.bincount(ids, minlength=STEPS)[:STEPS].astype("<i4")
+
+
+def capture(model, initial, worlds, deterministic=False, post_line_gradient=False, euler=False,
+            motor_seed=None, contact_rows=False, collision=False, batch=False, policy_factory=None):
     with wp.ScopedDevice("cuda:0"):
         gpu_model, data = gpu_data(model, initial, worlds)
         if not gpu_model.is_sparse or gpu_model.opt.solver != SolverType.NEWTON:
             raise RuntimeError("Expected the sparse Newton fixture")
+        implicit = gpu_model.opt.integrator == IntegratorType.IMPLICITFAST
+        if euler and implicit:
+            # With fixed-gain, unbiased torque motors the only velocity derivative
+            # in this robot's implicitfast solve is the diagonal joint damping.
+            if (gpu_model.body_freeadr.size or gpu_model.ntendon or gpu_model.nflex
+                    or gpu_model.opt.disableflags & DisableBit.DAMPER
+                    or np.any(model.actuator_damping) or np.any(model.actuator_dampingpoly)
+                    or np.any(model.actuator_trntype != TrnType.JOINT)
+                    or np.any(model.actuator_gaintype) or np.any(model.actuator_biastype)
+                    or np.any(model.actuator_dyntype) or model.opt.density or model.opt.viscosity):
+                raise RuntimeError("Expected the rigid direct-motor SONIC 089 implicitfast fixture")
+        elif euler and gpu_model.opt.integrator != IntegratorType.EULER:
+            raise RuntimeError("Expected Euler or the pinned implicitfast integrator")
+        if euler and np.any(data.xfrc_applied.numpy()):
+            raise RuntimeError("Expected no external body wrenches in the Euler capture")
         if deterministic:
             gpu_model.opt.deterministic = DeterminismType.ALL
         trace = []
+        cached_factors = []
         original = solver._solve
         original_product = solver._mul_m_compact_aware
         original_jacobian = solver._mul_jac_vec
         original_factorization = solver._cholesky_factorize_solve
+        original_iteration = solver._solver_iteration
         product = {}
         hessian = {}
 
@@ -70,7 +144,42 @@ def capture(model, initial, worlds, deterministic=False):
                 hessian.update({f"initial_{name}": values for name, values in
                                 host_fields(context, ("hfactor", "search", "search_dot", "newton_decrement")).items()})
             else:
+                first_update = post_line_gradient and "post_line_grad" not in hessian
+                cached_world = None
+                if post_line_gradient and kwargs.get("skip_unchanged") and len(cached_factors) < STEPS:
+                    before = (context.state_changed_count.numpy() > 0) & (context.quad_changed_count.numpy() == 0)
+                    candidates = np.flatnonzero(before & ~context.done.numpy())
+                    if candidates.size:
+                        cached_world = int(candidates[0])
+                        cached = {"factor": context.hfactor[cached_world:cached_world + 1].numpy()[0],
+                                  "grad": context.grad[cached_world:cached_world + 1].numpy()[0]}
+                if first_update:
+                    fields = ("grad", "grad_dot", "grad_scale", "newton_decrement",
+                              "search_unchanged", "state_changed_count")
+                    hessian.update({f"post_line_{name}": values for name, values in host_fields(context, fields).items()})
+                    hessian["post_line_qfrc_constraint"] = d.qfrc_constraint[0:1].numpy()[0]
+                    hessian["post_line_h"] = context.h[0:1].numpy()[0]
+                    hessian["post_line_quad_changed_count"] = context.quad_changed_count[0:1].numpy()[0]
                 original_factorization(m, d, context, **kwargs)
+                if cached_world is not None:
+                    for name in ("search", "search_dot", "newton_decrement"):
+                        cached[name] = getattr(context, name)[cached_world:cached_world + 1].numpy()[0]
+                    cached_factors.append(cached)
+                if first_update:
+                    fields = ("hfactor", "search", "search_dot", "newton_decrement")
+                    hessian.update({f"post_line_solved_{name}": values
+                                    for name, values in host_fields(context, fields).items()})
+
+        def record_iteration(m, d, ctx, nsolving, **kwargs):
+            result = original_iteration(m, d, ctx, nsolving, **kwargs)
+            if post_line_gradient and "post_line_done" not in hessian:
+                hessian["post_line_done"] = ctx.done[0:1].numpy()[0]
+                hessian["post_line_niter"] = d.solver_niter[0:1].numpy()[0]
+                hessian["post_line_overflow"] = d.overflow[0:1].numpy()[0]
+            return result
+
+        contact_trace = ContactRows(gpu_model, data) if contact_rows else None
+        collision_trace = Collision(gpu_model, data) if collision else None
 
         def record(m, d, context, compact=False):
             if compact or m is not gpu_model or d is not data:
@@ -78,12 +187,21 @@ def capture(model, initial, worlds, deterministic=False):
             inputs = host_fields(d, STATE_INPUTS)
             inputs.update(host_fields(d.efc, ROW_INPUTS))
             inputs.update(host_fields(d, ("dof_frictionadr",)))
+            if euler:
+                inputs.update(host_fields(d, ACTUATION_INPUTS + ACTUATION_OUTPUTS))
+                inputs.update({name: value.ravel() for name, value in
+                               host_fields(d, DYNAMICS_OUTPUTS).items()})
+            if contact_trace:
+                inputs.update(contact_trace.snapshot(d, inputs))
+            if collision_trace:
+                inputs.update(collision_trace.snapshot(d, STEPS if batch else 0))
             product.clear()
             hessian.clear()
             with (
                 patch.object(solver, "_mul_m_compact_aware", record_product),
                 patch.object(solver, "_mul_jac_vec", record_jacobian),
                 patch.object(solver, "_cholesky_factorize_solve", record_factorization),
+                patch.object(solver, "_solver_iteration", record_iteration),
             ):
                 original(m, d, context, compact=compact)
             if len(product) != 6:
@@ -92,11 +210,29 @@ def capture(model, initial, worlds, deterministic=False):
             outputs.update(host_fields(d.efc, ROW_OUTPUTS))
             if "initial_search" not in hessian:
                 raise RuntimeError("Missing initial Newton factorization")
+            if post_line_gradient and "post_line_grad" not in hessian:
+                raise RuntimeError("Missing first gradient rebuild boundary")
             trace.append(dict(inputs, **outputs, **product, **hessian))
 
-        with patch.object(solver, "_solve", record):
-            for _ in range(STEPS):
-                mjw.step(gpu_model, data)
+        collision_record = collision_trace.record() if collision_trace else nullcontext()
+        policy = policy_factory(data) if policy_factory else None
+        signals = defaultdict(list)
+        with patch.object(solver, "_solve", record), collision_record:
+            rng = None if motor_seed is None else np.random.default_rng(motor_seed)
+            for step in range(STEPS):
+                if policy:
+                    policy.drive(step)
+                elif rng is not None and step % 4 == 0:
+                    signed = rng.uniform(-1, 1, data.ctrl.shape).astype(np.float32)
+                    wp.copy(data.ctrl, wp.array(signed, device=data.ctrl.device))
+                if euler:
+                    capture_euler_step(gpu_model, data, trace, batch)
+                else:
+                    mjw.step(gpu_model, data)
+                if policy:
+                    policy.read(signals, step)
+        if policy:
+            policy.close()
         if len(trace) != STEPS:
             raise RuntimeError(f"Expected {STEPS} Newton solves, recorded {len(trace)}")
         tile, = gpu_model.M_tiles
@@ -115,7 +251,41 @@ def capture(model, initial, worlds, deterministic=False):
             "row_capacity": data.njmax,
             "deterministic": bool(deterministic),
         }
-    return {name: np.stack([step[name] for step in trace]) for name in trace[0]} | topology, options
+        if euler:
+            options["implicitfast"] = implicit
+            for name, dtype in (MODEL_FIELDS | FORCE_MODEL).items():
+                values = getattr(gpu_model, name).numpy().astype(dtype, copy=False)
+                if dtype == "<f4":
+                    if values.shape[0] != 1:
+                        raise RuntimeError(f"Expected one model instance for {name}")
+                    values = values[0]
+                topology[name] = values
+            topology["gravity"] = gpu_model.opt.gravity.numpy()[0]
+            topology["euler_timestep"] = gpu_model.opt.timestep.numpy()
+            topology["euler_warn_badqacc"] = bool(int(gpu_model.opt.warn_overflow) & OverflowType.BADQACC)
+        if contact_trace:
+            topology.update(contact_trace.constants)
+        if collision_trace:
+            topology.update(collision_trace.constants)
+        if post_line_gradient:
+            update = solver._update_gradient_h_incremental_sparse(False)
+            options["post_line_hessian_slots"] = solver._jtdaj_groups_per_world(worlds, data.njmax, update)
+            options["post_line_hessian_support"] = int(gpu_model.max_efc_J_rownnz)
+        if cached_factors:
+            options["cached_factor_count"] = len(cached_factors)
+        if motor_seed is not None:
+            options["motor_seed"] = motor_seed
+        if policy:
+            topology.update(policy_weights=policy.weights, policy_noise=policy.noise)
+            topology.update({name: np.stack(values) for name, values in signals.items()})
+    cached_fields = {}
+    if cached_factors:
+        for name in cached_factors[0]:
+            values = np.stack([case[name] for case in cached_factors])
+            padded = np.zeros((STEPS, *values.shape[1:]), dtype=values.dtype)
+            padded[:len(values)] = values
+            cached_fields[f"cached_factor_{name}"] = padded
+    return {name: np.stack([step[name] for step in trace]) for name in trace[0]} | topology | cached_fields, options
 
 
 def verify(trace):
@@ -149,20 +319,181 @@ def verify(trace):
     }
 
 
+def time_reference(model, initial, trace, samples, policy_factory=None, update_factory=None,
+                   *, stock_default=False):
+    """Time uninstrumented stock Warp graph submissions after checking every world."""
+    state = ("qpos", "qvel", "qacc_warmstart", "time", "overflow")
+    with wp.ScopedDevice("cuda:0"):
+        engine, data = gpu_data(model, initial, STEPS)
+        if stock_default:
+            if engine.opt.deterministic != DeterminismType.NONE:
+                raise RuntimeError("Unexpected MuJoCo Warp 4.1 determinism default")
+            # Warm the separate non-deterministic kernels outside capture and timing.
+            mjw.step(engine, data)
+            wp.synchronize()
+            engine, data = gpu_data(model, initial, STEPS)
+        else:
+            engine.opt.deterministic = DeterminismType.ALL
+        reset = [(getattr(data, key), wp.clone(getattr(data, key))) for key in state]
+        controls = [wp.array(row, device=data.ctrl.device) for row in trace["batch_ctrl"]]
+        policy = policy_factory(data) if policy_factory else None
+        learner = update_factory(policy) if update_factory else None
+        drives = {}
+        transitions = {}
+        if policy:
+            for i in (1, *range(0, STEPS, 4)):
+                with wp.ScopedCapture() as drive:
+                    policy.drive(i)
+                    if learner and i % 4 == 0:
+                        learner.collect(i // 4, False)
+                drives[i] = drive.graph
+            for decision in range(STEPS // 4):
+                with wp.ScopedCapture() as after:
+                    policy.gather()
+                    if learner:
+                        learner.collect(decision, True)
+                transitions[decision] = after.graph
+        with wp.ScopedCapture() as capture_graph:
+            mjw.step(engine, data)
+
+        def check(step):
+            frames = attachment_frames(data, STEPS)
+            if stock_default:
+                if (data.overflow.numpy().any() or policy.status.numpy().any()
+                        or not np.isfinite(data.qpos.numpy()).all()
+                        or not np.isfinite(data.qvel.numpy()).all()
+                        or not np.array_equal(data.time.numpy(), trace["batch_euler_output_time"][step])):
+                    raise RuntimeError(f"Invalid default Warp training state at substep {step}")
+                return
+            if policy and (policy.status.numpy().any() or not np.array_equal(
+                    data.ctrl.numpy().view(np.uint32), trace["batch_ctrl"][step].view(np.uint32))):
+                raise RuntimeError(f"Stock Warp policy replay differs at substep {step}")
+            for key in state + ("ne", "nf", "nl", "nefc", *STATE_OUTPUTS):
+                name = "batch_euler_output_" + key if key in state else "batch_" + key
+                actual = getattr(data, key).numpy().view(np.uint32)
+                if not np.array_equal(actual, trace[name][step].view(np.uint32)):
+                    raise RuntimeError(f"Stock Warp graph differs at substep {step} in {key}")
+            for key, values in frames.items():
+                if not np.array_equal(values.view(np.uint32), trace[f"batch_{key}"][step].view(np.uint32)):
+                    raise RuntimeError(f"Stock Warp graph differs at substep {step} in {key}")
+            count = int(data.nacon.numpy()[0])
+            contacts = np.bincount(data.contact.worldid.numpy()[:count], minlength=STEPS)
+            if not np.array_equal(contacts, trace["batch_contact_count"][step]):
+                raise RuntimeError(f"Stock Warp graph contact count differs at substep {step}")
+
+        elapsed = []
+        for sample in range(samples + 1):
+            for dst, src in reset:
+                wp.copy(dst, src)
+            if learner:
+                learner.reset()
+            wp.synchronize()
+            start = perf_counter_ns()
+            for step, control in enumerate(controls):
+                if policy:
+                    wp.capture_launch(drives[step if step % 4 == 0 else 1])
+                else:
+                    wp.copy(data.ctrl, control)
+                wp.capture_launch(capture_graph.graph)
+                if policy and step % 4 == 3:
+                    wp.capture_launch(transitions[step // 4])
+                if sample == 0:
+                    check(step)
+            if learner:
+                wp.capture_launch(learner.graph)
+            wp.synchronize()
+            duration = perf_counter_ns() - start
+            if learner:
+                # Default Warp uses unordered atomic sums. Keep its numerical
+                # results out of the exact deterministic comparison archive.
+                learner.check({} if stock_default else trace)
+                if stock_default and (learner.done.numpy().any() or
+                                      np.array_equal(policy.w.numpy(), learner.old.numpy())):
+                    raise RuntimeError("Unexpected terminal state or unchanged default Warp policy")
+            if sample:
+                check(STEPS - 1)
+                elapsed.append(duration)
+                if stock_default:
+                    print(f"Default Warp sample {sample}: {duration / 1e6:.6f} ms, throughput only")
+                else:
+                    print(f"Warp rollout sample {sample}: {duration / 1e6:.6f} ms, final state verified")
+        if learner:
+            learner.kernel.close()
+        if policy:
+            policy.close()
+    return np.asarray(elapsed, dtype="<u8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xml", type=Path)
-    parser.add_argument("scene", choices=("free", "collision"))
+    parser.add_argument("scene", choices=("free", "collision", "self-contact"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--worlds", type=int, default=1024)
     parser.add_argument("--deterministic", action="store_true")
+    parser.add_argument("--post-line-gradient", action="store_true",
+                        help="Capture the first iteration before the next factorization or cached solve.")
+    parser.add_argument("--euler", action="store_true", help="Capture the damping solve and accepted next state.")
+    parser.add_argument("--implicitfast", action="store_true",
+                        help="Use Warp implicitfast for the rigid direct-motor damping comparison.")
+    parser.add_argument("--motor-seed", type=int, help="Hold seeded motor commands for four substeps.")
+    parser.add_argument("--contact-rows", action="store_true", help="Capture inputs to the rigid contact rows.")
+    parser.add_argument("--collision", action="store_true", help="Capture live geometry and broadphase candidates.")
+    parser.add_argument("--rollout-batch", action="store_true",
+                        help="Save independent motor commands and outcomes for the first 24 worlds.")
+    parser.add_argument("--timing-samples", type=int,
+                        help="Measure stock Warp for cargo xtask's paired physics comparison.")
+    parser.add_argument("--policy-build", type=Path,
+                        help="Run the same Modelica actor and actuators on stock Warp.")
+    parser.add_argument("--ppo-epochs", type=int, help="Run the compiled full-batch update after collection.")
+    parser.add_argument("--time-default", action="store_true",
+                        help="Also measure stock Warp with its default unordered reductions.")
     args = parser.parse_args()
     if args.worlds < 1:
         parser.error("--worlds must be positive")
+    if args.contact_rows and not args.euler:
+        parser.error("--contact-rows requires --euler")
+    if args.implicitfast and not args.euler:
+        parser.error("--implicitfast requires --euler to capture the damping solve")
+    if args.collision and not args.contact_rows:
+        parser.error("--collision requires --contact-rows")
+    if args.rollout_batch and (not args.collision or args.worlds < STEPS or args.motor_seed is None):
+        parser.error("--rollout-batch requires --collision, --motor-seed and at least 24 worlds")
+    if args.timing_samples is not None and (args.timing_samples < 1 or not args.rollout_batch
+                                            or not args.deterministic or args.worlds != STEPS):
+        parser.error("Timing requires a positive sample count and 24 deterministic rollout worlds")
+    if args.policy_build and not args.timing_samples:
+        parser.error("Use cargo xtask to supply policy inputs for paired timing")
+    if args.ppo_epochs is not None and (not args.policy_build or args.ppo_epochs < 1):
+        parser.error("PPO requires --policy-build and a positive epoch count")
+    if args.time_default and not args.ppo_epochs:
+        parser.error("Default Warp throughput requires a paired PPO update")
     check_gpu_versions()
     model = load(args.xml.resolve())
-    trace, options = capture(model, start_state(model, args.scene), args.worlds, args.deterministic)
+    initial = self_contact_state(model) if args.scene == "self-contact" else start_state(model, args.scene)
+    if args.implicitfast:
+        import mujoco
+
+        model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+    policy_factory = None
+    update_factory = None
+    if args.policy_build:
+        from functools import partial
+        from warp_newton_policy import WarpPolicy, WarpUpdate
+
+        policy_factory = partial(WarpPolicy, args.policy_build, args.output.parent, model)
+        if args.ppo_epochs:
+            update_factory = partial(WarpUpdate, build=args.policy_build, epochs=args.ppo_epochs)
+    trace, options = capture(model, initial, args.worlds, args.deterministic,
+                             args.post_line_gradient, args.euler, None if policy_factory else args.motor_seed,
+                             args.contact_rows, args.collision, args.rollout_batch, policy_factory)
     summary = verify(trace)
+    if args.timing_samples:
+        trace["warp_ns"] = time_reference(model, initial, trace, args.timing_samples,
+                                          policy_factory, update_factory)
+        if args.time_default:
+            trace["warp_default_ns"] = time_reference(model, initial, trace, args.timing_samples,
+                                                      policy_factory, update_factory, stock_default=True)
     with args.output.open("xb") as archive:
         np.savez_compressed(archive, **trace, **options)
     print(json.dumps({

@@ -37,6 +37,19 @@ pub(crate) struct Product {
     digest: [u8; 20],
 }
 
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProductInventory {
+    products: Vec<Product>,
+}
+
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+#[derive(Serialize)]
+struct ProductInventoryRef<'a> {
+    products: &'a [Product],
+}
+
 impl Product {
     fn present(&self) -> Result<bool> {
         if let Ok(resolved) = self.path.canonicalize()
@@ -153,7 +166,7 @@ impl OutputRecord {
         Ok(Self {
             scope,
             named_file,
-            receipt: state.join(format!("{key}.json")),
+            receipt: state.join(format!("{key}.toml")),
             lock,
             lease,
         })
@@ -165,18 +178,33 @@ impl OutputRecord {
         if self.lease.is_none() {
             return Ok(());
         }
-        check_regular_file(&self.receipt)?;
-        let products = match fs::read(&self.receipt) {
-            Ok(bytes) => serde_json::from_slice::<Vec<Product>>(&bytes).with_context(|| {
+        let legacy = self.receipt.with_extension("json");
+        let mut old_receipt = false;
+        let products = if check_regular_file(&self.receipt)? {
+            let text = fs::read_to_string(&self.receipt)?;
+            toml::from_str::<ProductInventory>(&text)
+                .with_context(|| {
+                    format!(
+                        "Read compiler product record '{}'",
+                        display_product_path(&self.receipt)
+                    )
+                })?
+                .products
+        } else if check_regular_file(&legacy)? {
+            old_receipt = true;
+            serde_json::from_slice(&fs::read(&legacy)?).with_context(|| {
                 format!(
                     "Read compiler product record '{}'",
-                    display_product_path(&self.receipt)
+                    display_product_path(&legacy)
                 )
-            })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error.into()),
+            })?
+        } else {
+            Vec::new()
         };
         self.remove_products(&products)?;
+        if old_receipt {
+            fs::remove_file(legacy)?;
+        }
         if let Some(path) = &self.named_file {
             require_absent(path)?;
         }
@@ -213,7 +241,9 @@ impl OutputRecord {
             None
         } else if directory_exists(&self.scope)? {
             let lease = lock_record(&self.lock)?;
-            if check_regular_file(&self.receipt)? {
+            if check_regular_file(&self.receipt)?
+                || check_regular_file(&self.receipt.with_extension("json"))?
+            {
                 bail!(
                     "Compiler product record '{}' appeared while compiling",
                     display_product_path(&self.receipt)
@@ -335,7 +365,8 @@ fn lock_record(lock: &Path) -> Result<File> {
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 fn write_record(receipt: &Path, products: &[Product]) -> Result<()> {
     let mut staged = NamedTempFile::new_in(parent(receipt)?)?;
-    serde_json::to_writer(&mut staged, products)?;
+    let contents = toml::to_string(&ProductInventoryRef { products })?;
+    std::io::Write::write_all(&mut staged, contents.as_bytes())?;
     staged
         .persist(receipt)
         .context("Publish compiler product record")?;

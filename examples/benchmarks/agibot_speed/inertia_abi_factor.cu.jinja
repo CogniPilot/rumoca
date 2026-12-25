@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Upper factor and lane convention from MuJoCo Warp 4.1.0 and NVIDIA Warp 1.20.1.
+// Copyright 2025 The Newton Developers.
+// SPDX-FileCopyrightText: Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES.
+#include "free_prefix_owners.cuh"
+{# Upper factor for one 61 by 61 tile, with 32 lanes and a strided 4 by 8 register mapping. #}
+{%- set width = 61 -%}
+{%- set rows_per_panel = 4 -%}
+{%- set columns_per_panel = 8 -%}
+{%- set column_groups = 8 -%}
+{# The first pivot panel carries shuffle operands as unsigned bit patterns. #}
+{%- macro load_entry(col, row) -%}
+    {%- if row == 0 %}load_payload(&{% endif -%}
+    lane_tile[{{ col * columns_per_panel + row * rows_per_panel * width }}]
+    {%- if row == 0 %}){% endif -%}
+{%- endmacro -%}
+{%- macro sample(col, row) -%}
+    {%- if row == 0 %}__uint_as_float({% endif -%}
+    entry_{{ col }}_{{ row }}
+    {%- if row == 0 %}){% endif -%}
+{%- endmacro -%}
+{%- macro encode(row, value) -%}
+    {%- if row == 0 %}__float_as_uint({% endif -%}
+    {{ value }}
+    {%- if row == 0 %}){% endif -%}
+{%- endmacro -%}
+{%- macro shuffle(col, row, source) -%}
+    {%- if row == 0 %}__uint_as_float({% endif -%}
+    __shfl_sync(full_warp, entry_{{ col }}_{{ row }}, {{ source }})
+    {%- if row == 0 %}){% endif -%}
+{%- endmacro -%}
+
+namespace {
+
+constexpr unsigned full_warp = 0xffffffffu;
+
+__device__ __forceinline__ unsigned load_payload(const float* source) {
+    static_assert(sizeof(unsigned) == sizeof(float));
+    unsigned payload;
+    memcpy(&payload, source, sizeof(payload));
+    return payload;
+}
+
+template <int (*Operation)(const void* const*, void* const*, const RmcAssertionObserver*), class Output, class... Inputs>
+__device__ __forceinline__ void evaluate(Output* result, Inputs... values) {
+    const void* inputs[] = {values...};
+    void* outputs[] = {result};
+    if (Operation(inputs, outputs, nullptr) != 0)
+        __trap();
+}
+
+__device__ __forceinline__ float stored_pivot(float diagonal) {
+    float pivot[2];
+    evaluate<RMC_INERTIA_PIVOT>(pivot, &diagonal);
+    return pivot[1];
+}
+
+__device__ __forceinline__ float scaled_entry(float value, float scale) {
+    float result;
+    evaluate<RMC_INERTIA_SCALE>(&result, &value, &scale);
+    return result;
+}
+
+template <bool FinalUpdate>
+__device__ __forceinline__ float updated_entry(float residual, float left, float right) {
+    float result[1];
+    if constexpr (FinalUpdate)
+        evaluate<RMC_INERTIA_ELIMINATE>(result, &residual, &right, &left);
+    else
+        evaluate<RMC_INERTIA_ELIMINATE_FACTOR>(result, &residual, &left, &right);
+    return result[0];
+}
+
+__device__ __forceinline__ int factor(float* upper, unsigned lane) {
+    static constexpr int width = {{ width }};
+    const unsigned local_row = lane / {{ columns_per_panel }};
+    const unsigned local_column = lane % {{ columns_per_panel }};
+    const float* lane_tile = upper + local_row * width + local_column;
+    const bool within_last_columns = local_column + {{ (column_groups - 1) * columns_per_panel }} < width;
+    // The terminal pivot uses a column bit from the diagonal lanes.
+    const unsigned owned_columns = local_row == local_column % {{ rows_per_panel }} ? (1u << local_column) : 0u;
+    int64_t status = 0;
+    {%- for col in range(column_groups - 1) %}
+      {%- for row in range((col + 1) * 2) %}
+    {% if row == 0 %}unsigned{% else %}float{% endif %} entry_{{ col }}_{{ row }} =
+            {{ load_entry(col, row) }};
+      {%- endfor %}
+    {%- endfor %}
+    {%- set tail = column_groups - 1 %}
+    {%- set last_row = 2 * column_groups - 1 %}
+    // The first pivot broadcasts the top tail fragment before padding the rest.
+    unsigned entry_{{ tail }}_0 = 0u;
+    {%- for row in range(1, last_row + 1) %}
+    float entry_{{ tail }}_{{ row }};
+    {%- endfor %}
+    if (within_last_columns) {
+        {%- for row in range(last_row) %}
+        entry_{{ tail }}_{{ row }} = {{ load_entry(tail, row) }};
+        {%- endfor %}
+    }
+    if (within_last_columns && local_row == 0)
+        entry_{{ tail }}_{{ last_row }} = upper[{{ tail * columns_per_panel + last_row * rows_per_panel * width }} + local_column];
+
+    {%- for pivot in range(width) %}
+      {%- set col_group = pivot // columns_per_panel %}
+      {%- set row_group = pivot // rows_per_panel %}
+      {%- set pivot_row_lane = pivot % rows_per_panel %}
+      {%- set pivot_col_lane = pivot % columns_per_panel %}
+      {%- set column_base = col_group * columns_per_panel %}
+      {%- set source_group = pivot_row_lane * columns_per_panel %}
+      {%- set owner = source_group + pivot_col_lane %}
+    {
+        const float diagonal = {{ sample(col_group, row_group) }};
+        bool positive;
+        evaluate<RMC_INERTIA_POSITIVE_PIVOT>(&positive, &diagonal);
+        {%- if pivot == width - 1 %}
+        if ((owned_columns & (1u << {{ pivot_col_lane }})) != 0)
+            upper[{{ pivot * (width + 1) }}] = stored_pivot(diagonal);
+        {%- else %}
+        float inverse_root;
+        // Follow the reference's scale initialization order with the checked Modelica call.
+        const bool inactive = false;
+        evaluate<RMC_INERTIA_GUARDED_PIVOT_SCALE>(&inverse_root, &diagonal, &inactive);
+        if (positive)
+            evaluate<RMC_INERTIA_GUARDED_PIVOT_SCALE>(&inverse_root, &diagonal, &positive);
+        const float scale = __shfl_sync(full_warp, inverse_root, {{ owner }});
+        {%- endif %}
+        const bool failed = __shfl_sync(full_warp, static_cast<int>(!positive), {{ owner }}) != 0;
+        const int64_t pivot_number = {{ pivot + 1 }};
+        evaluate<RMC_INERTIA_FIRST_FAILED_PIVOT>(&status, &status, &pivot_number, &failed);
+
+        {%- if pivot < width - 1 %}
+        {%- if pivot == 0 %}
+        const bool owns_pivot = (local_row | local_column) == 0;
+        {%- else %}
+        const bool owns_pivot = local_row == {{ pivot_row_lane }} && local_column == {{ pivot_col_lane }};
+        {%- endif %}
+        const float invalid_pivot = NAN;
+        float checked_diagonal;
+        {%- if pivot == 0 %}
+        const bool validate_pivot = true;
+        evaluate<RMC_INERTIA_CHECKED_PIVOT_DIAGONAL>(&checked_diagonal, &diagonal, &invalid_pivot, &validate_pivot);
+        entry_0_0 = owns_pivot ? __float_as_uint(checked_diagonal) : entry_0_0;
+        {%- else %}
+        evaluate<RMC_INERTIA_CHECKED_PIVOT_DIAGONAL>(&checked_diagonal, &diagonal, &invalid_pivot, &owns_pivot);
+        entry_{{ col_group }}_{{ row_group }} = {{ encode(row_group, "checked_diagonal") }};
+        {%- endif %}
+        if (local_row == {{ pivot_row_lane }}) {
+            {%- for col in range(col_group, column_groups) %}
+              {%- if col == col_group and pivot_col_lane %}
+                {# Match the reference's absolute column guard in the interior and at the tail. -#}
+                {%- if (32 <= column_base and column_base <= 48 and 2 <= pivot_col_lane and pivot_col_lane <= 6) or pivot >= width - 3 %}
+            if ((local_column | {{ column_base }}u) >= {{ pivot }}u) {
+                {%- else %}
+            if (local_column >= {{ pivot_col_lane }}) {
+                {%- endif %}
+              {%- endif %}
+                entry_{{ col }}_{{ row_group }} = {{ encode(row_group, "scaled_entry(" ~ sample(col, row_group) ~ ", scale)") }};
+                {%- if col == column_groups - 1 %}
+                if (within_last_columns)
+                {%- endif %}
+                    upper[{{ pivot * width + col * columns_per_panel }} + local_column] = {{ sample(col, row_group) }};
+              {%- if col == col_group and pivot_col_lane %}
+            }
+              {%- endif %}
+            {%- endfor %}
+        }
+
+        {%- set next_col_group = (pivot + 1) // columns_per_panel %}
+        {%- set next_row_group = (pivot + 1) // rows_per_panel %}
+        {%- set final_update = "true" if pivot == width - 2 else "false" %}
+        {%- for col in range(next_col_group, column_groups) %}
+        const float right_{{ col }} = {{ shuffle(col, row_group, source_group ~ " + local_column") }};
+        {%- endfor %}
+        {%- for row in range(2 * next_col_group, 2 * column_groups) %}
+          {%- set col = row // 2 %}
+        const float left_{{ row }} = {{ shuffle(col, row_group, (source_group + (row % 2) * rows_per_panel) ~ " + local_row") }};
+        {%- endfor %}
+        {%- for col in range(next_col_group, column_groups) %}
+          {%- if pivot == 0 and col == tail %}
+        // Reset the padding before the unconditional fragment updates.
+        if (!within_last_columns) {
+            {%- for row in range(last_row) %}
+            entry_{{ tail }}_{{ row }} = {{ "0u" if row == 0 else "0.0f" }};
+            {%- endfor %}
+        }
+        if (!within_last_columns || local_row != 0)
+            entry_{{ tail }}_{{ last_row }} = 0.0f;
+          {%- endif %}
+          {%- for row in range(next_row_group, 2 * (col + 1)) %}
+        entry_{{ col }}_{{ row }} = {{ encode(row, "updated_entry<" ~ final_update ~ ">(" ~ sample(col, row) ~ ", left_" ~ row ~ ", right_" ~ col ~ ")") }};
+          {%- endfor %}
+        {%- endfor %}
+        {%- endif %}
+    }
+    {%- endfor %}
+    __syncwarp(full_warp);
+    return static_cast<int>(status);
+}
+
+} // namespace
+
+extern "C" __device__ void rumoca_inertia_factor(float* upper, int* info) {
+    // The pinned launch maps exactly one warp to the factor tile.
+    __builtin_assume(threadIdx.x < {{ rows_per_panel * columns_per_panel }});
+    const int status = factor(upper, threadIdx.x);
+    if (threadIdx.x == 0)
+        *info = status;
+    __syncthreads();
+}

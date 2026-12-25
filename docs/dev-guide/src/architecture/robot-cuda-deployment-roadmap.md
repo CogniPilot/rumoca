@@ -7,9 +7,21 @@ and task equations. The parity target uses the pinned reference launch
 schedule and precision. The candidate compiles and runs in an environment
 without Python, Warp, or MuJoCo. The reference comparison runs separately.
 
+For the production path, connect the SONIC policy and robot in Modelica.
+Solve IR owns the checked operations and dependency order, and
+`rumoca-phase-codegen` renders the scheduled kernels through its built-in
+CUDA target. The target manifest selects deployment policy. The runtime
+binds the checkpoint tensors once
+as shared read-only device data and allocates history and activations per
+world. The reference replay adapters bind captured Warp buffers for parity
+checks.
+
 The release gate covers physics, machine code, and matched training throughput
-on both robots. After that gate passes, add a faster target and keep the
-parity target available for diagnosis and regression testing.
+on both robots. The SONIC 089 inertia solve can qualify through bitwise
+physics agreement and repeatably lower latency than the stock cuSolverDx
+kernel on the same RTX 3090 workload. After the release gate passes, add a
+faster target and keep the parity target available for diagnostics and
+regression testing.
 
 ## Verified starting point
 
@@ -21,17 +33,514 @@ and CCCL 3.4.3.
 | Standalone deterministic scatter | Rust builds and runs radix sort, integer counter prefixes, binned reduction, and publication through the Modelica CUDA target. The binned probe matched 15,000 Binary32 outputs against the stock native library. The radix and counter checks include matching machine code, with a checked relocation difference for the counter diagnostic. Binned reduction and publication still differ at the instruction level. |
 | Integer buffers | The standalone target runs aligned 32-bit and 64-bit fills and strided Integer scans. All five entry sections match the pinned Warp machine code. The captured AgiBot rollout replaced 16 fills and two scan pairs. MicroDuck replaced 18 fills and one scan pair. Both retained bitwise rollout and PPO results. |
 | Rust-owned graph | `rumoca-exec-cuda` loads cubins and binds device buffers and graph dependencies. A compiler-issued Map composition matched 32,896 results bitwise against the generated CPU reference across two replays over 257 worlds. |
-| AgiBot free-motion prefix | `cargo xtask verify cuda-sonic-free-prefix` renders Modelica device functions through the CUDA target's Jinja templates and assembles four cubins. The Rust graph replays eight stages from kinematics through sparse mass assembly. On the RTX 3090, it matched 23,216,640 Binary32 values from frozen MuJoCo Warp outputs across 320 worlds and 24 snapshots. Later stages, rollout integration, machine-code parity, and throughput remain open for this direct deployment. |
+| AgiBot free-motion prefix | `cargo xtask verify cuda-sonic-free-prefix` renders Modelica device functions through the CUDA target's Jinja templates and assembles cubins with NVCC. The eight-stage kinematics and mass assembly replay matched 23,216,640 Binary32 values from MuJoCo Warp across 320 worlds and 24 snapshots. The 26-stage replay through smooth force assembly matched 37,470,720 values on the same workload. |
+| AgiBot Euler integration | The direct graph runs 31 generated kernels and one native device copy. After the initial upload, position, velocity, and time stay on the GPU across all 24 steps. The graph computes through smooth force assembly and uses frozen stock solver accelerations for integration. Across 320 worlds it matched 44,917,440 values bitwise. The 20 audited force and Euler entries matched stock grid, block, and dynamic shared-memory sizes. Each audited entry's instruction bytes differed. |
+| AgiBot inertia solves | The 34-node direct graph matched 45,854,400 values across 320 worlds and 24 steps. The standalone Modelica-generated solves matched all 936,960 acceleration values, 57,154,560 written factor values, and both 640-case failed-pivot suites. The same cubin was faster than stock Warp in all 20 paired replays, with a median paired latency reduction of 4.096 µs (0.81%) for the two launches. The direct graph still receives the final constraint acceleration and the Newton solver's carried mass-acceleration vector from the reference. |
+| AgiBot Newton initialization | The native Modelica-generated setup matched 17,187 values bitwise across 48 archived systems. The comparison covers initial acceleration, packed inertia multiplication, sparse Jacobian residual, and the contact fixture's initial row forces and states. The final constraint acceleration and carried mass-acceleration still come from the reference in the full prefix replay. |
+| AgiBot geometry frames | The direct CUDA graph computes each of the 66 collision geometries' poses from resident body poses and the model's local geometry transforms. At four worlds it matched 617,532 Binary32 values over 24 snapshots and 35 graph stages, including 44,352 geometry position and orientation words. |
+| Standalone AgiBot broadphase | The native launch matches Warp's 128-thread block and 22 parameter descriptors. The Modelica broadphase matched 2,292 candidate records at four worlds, 276,423 at 320, and 442,242 at 512. At 512 worlds the capped grid of 5,904 blocks exercised the stride loop, and the resident prefix matched 79,044,096 other values bitwise over 24 steps. Both cubins use alignment-checked 128-bit quaternion loads and an empty thread stack. The native entry uses 55 registers and 14,464 instruction bytes. Warp uses 56 registers and 14,208 instruction bytes. The first difference is at `0x92`. NVRTC 13.4.92 reproduced all captured stock text bytes with `--fmad=true`. The paired replay checks 170 cutoff decisions, including independently oriented boxes with nonzero local centers. The same-pose comparison measures about 30 µs per reset and launch for both kernels at 512 worlds. The queue comparison preserves multiplicities and compares sorted records because atomic publication order can vary. |
 | AgiBot collision rollout | At 320 worlds over 24 physics steps, matched 48,998,424 checked values, 2,945,328 constraint fields, and 1,117,038 sorted contact fields bitwise. Both paired PPO runs matched actor and critic weights. The captured graphs matched 361 launch descriptors and 754 dependency edges. |
 | MicroDuck walking and PPO | At 1,024 worlds over 192 policy steps and 768 physics substeps, matched 1,806,918,645 values bitwise. Also matched six PPO updates and 147,456 policy transitions per engine. The captured walking graphs matched 294 launch descriptors and 627 dependency edges. |
 
-The latest same-process captures retain the original CUDA function handle for
+The same-process captures above retain the original CUDA function handle for
 20 of 361 AgiBot launches and 98 of 294 MicroDuck launches. Five rebound
 AgiBot launches reuse their original entry names. The next inventory must
-establish the provenance of each loaded module and entry. Both robot rollouts
-still depend on a Warp-built graph and use stock kernels for portions of
-collision, constraints, and conditional control.
-Standalone training throughput remains unmeasured. [AgiBot verification](../../../../examples/benchmarks/agibot_speed/README.md#standalone-binned-force-scatter) · [MicroDuck verification](../../../../examples/benchmarks/microduck_training/README.md)
+establish the provenance of each loaded module and entry. Both of those
+rollouts depend on a Warp-built graph and use stock kernels for portions
+of collision, constraints, and conditional control. Separate Rust graph
+benchmarks now measure short standalone training updates on both robots.
+See [AgiBot verification](../../../../examples/benchmarks/agibot_speed/README.md#standalone-gpu-training)
+and [MicroDuck verification](../../../../examples/benchmarks/microduck_training/README.md).
+
+`Sonic.PolicyStep` compiles to Base Modelica and emits CUDA through the
+built-in `cuda-ode` target. The CUDA start kernel now consumes the checked
+repeat and literal runs, shrinking the full source from 73,379,129 to
+1,288,428 bytes. The repeat and literal paths preserved the original bits
+and respected the lane strides in a two-lane RTX 3090 replay. The full
+policy cubin returned all 29 expected actions in a single-lane test with
+zero matrices and a supplied decoder bias. An FMI 3 probe verified that
+setting array parameters during initialization changes the resulting action.
+The [published SONIC 089 A3-fast checkpoint](https://huggingface.co/sonic-for-a3/sonic/commit/a4e3b648d49d9eed0b226d8aa5399bbcf1749f2a)
+also ran on the RTX 3090. On a single reset observation, the Binary64 CUDA
+policy differed from the Binary32 ONNX Runtime policy by at most 5.37e-7
+across 29 action channels. The checkpoint's encoder matrices are already
+output-major. Its decoder matrices must be transposed before binding to the
+Modelica weight arrays. Both paths use the same 24 tensors.
+The full policy FMU export hit a 150-second watchdog. The CUDA policy borrows
+the weight tensors directly. Reserving only its linked call frame reduces the
+emitted workspace stride from 115,429,064 to 92,624 bytes per lane. Four lanes
+passed with distinct decoder biases. The released checkpoint produced the
+same Binary32 observations and action values before and after the change. The CUDA
+parameter column still holds 14,417,215 doubles per world. The next deployment
+step needs one shared weight allocation, per-world storage for the changing
+inputs, and a verified CUDA rollout. For the 2,048-feature
+`SonicNetwork.DenseRow` probe, the target emits a compact multiply in the
+typed function and expands the active refresh into individual scalar
+operations. The active lane refresh scalarizes the checked call while
+preparing its executable view. For direct Solve matrix products, the CUDA
+lane renderer now uses proven contiguous operands and an ordered loop. A
+2-by-1,024 Modelica probe went from 571,084 to 33,614 generated CUDA bytes.
+NVCC 13.4.92 produced the cubin in 8.4 seconds after the previous source
+hit a 45-second watchdog. Its eight checked RTX 3090 results matched bitwise
+across four lanes, including negative zero and cancellation-sensitive sums.
+The typed column-product printer currently starts with positive zero,
+which differs from the typed evaluator for a dot product of negative
+zeros. Check that case before retaining the checkpoint call on the device.
+The checkpoint also needs a shared tensor binding across worlds.
+
+The deployment unit for SONIC 089 is a Modelica model that connects the
+checkpoint policy, observation history, actuator targets, and AgiBot physics.
+The CUDA target consumes the connected Solve graph. Bind checkpoint tensors
+once per device batch, evaluate the policy every 20 ms, and apply the held
+action across four 5 ms physics steps. Carry the state and history on the GPU
+between decisions. The Sim velocity-tracking PPO run measures a different
+policy and gives a baseline for the host overhead.
+
+A debugger sample of the full policy CUDA build stopped in scalar coordinate
+projection during source incidence construction, before CUDA rendering.
+Exposing all network stages as Modelica tensor equations, including the
+reference packing, still took more than 100 seconds without emitting CUDA.
+Keeping the rotations and packing in one Modelica function let the source
+incidence pass finish. The next sample stopped in Solve refresh analysis,
+expanding the checkpoint's parameter reads into a scalar set. The refresh
+proof now checks the compact read intervals against the static parameter
+inventory. During implicit Jacobian-vector product construction, a debugger
+sample found the automatic differentiation pass expanding typed function
+arguments into scalar register lists. It now packs an interleaved input into
+two contiguous planes with one checked transpose. The full policy then reached
+runtime-value construction, which requires initial values for input slots.
+The checkpoint and action scales are now settable Modelica parameters. The
+reference-packing probe matched all 640 entries and the standalone SONIC
+quantizer checks passed.
+
+The standalone Newton initialization replay matched 16,035 values on 24
+deterministic collision snapshots and 9,408 values on 24 deterministic
+free-motion snapshots. Its seven launches cover initial acceleration, the
+mass product, the Jacobian residual, row force and state, generalized
+constraint force, gradient, and gradient norm. The checks compare all 61 live
+gradient coordinates in Warp's 64-element storage. The cubin uses PTX
+generated by NVCC 13.4.92 and assembled with `ptxas -O0` for the numerical
+replay. The force gather assigns a worker per degree of freedom. Stock Warp
+scatters per sparse block column, so launch and machine-code parity for this
+stage remain open.
+
+The same CUDA graph now passes its live gradient to the generated Modelica
+Newton clock. The `--search` option of `cargo xtask verify cuda-sonic-newton-init`
+checks the upper factor, search direction, squared norm, and decrement against
+the captures. The isolated replay, using the captured initial Hessian,
+matched 67,467 collision values and 60,840 free-motion values bitwise. The
+`--resident-hessian` path consumes the live row-state output and checks its
+upper entries against that capture before checking the resulting search.
+The initial per-entry gather generated an 18 MiB owner header. Its assembly
+was stopped after `ptxas` reached about 30 GiB of resident memory. Its
+optimized PTX declared 5,424 bytes of entry-local storage, with more local
+storage in called functions. In the captured sm86 cubins, Warp's seed uses
+48 registers and a zero-byte frame.
+Its deterministic grouped scatter uses 56 registers and an eight-byte frame.
+These figures compare candidate PTX allocation with assembled Warp frames.
+
+The per-entry gather scanned the sparse support of every group for both
+coordinates, then reduced contributions in a private array. On 24 collision
+snapshots it visited 1,335,046 entry/group combinations and read 16,327,285
+column indices. The captured Warp schedule assigns a warp to a group and
+enumerates 60,259 supported triangular pairs in the same snapshots. Those
+are logical counts, independent of memory coalescing and cache behavior.
+The replacement standalone replay assigns eight threads to a seed row and
+one warp to a sparse group. Its generated arithmetic owner header is about
+30 KiB. The native deterministic scatter pipeline sorts, reduces, and
+publishes its records on the same stream before search. The standalone
+kernels match the pinned Warp 4.1 cubin's CUDA argument offsets, sizes,
+and ordinals for the seed (11 arguments, 544 bytes) and grouped scatter
+(25 arguments, 1,104 bytes). The replay uses 448 group slots per world,
+128 threads per block, and the reference record capacity for 23 support
+columns. Record keys contain the destination and launch thread ID.
+
+On the RTX 3090, the replay matched 55,296 Hessian words in each of the
+24-snapshot collision and free-motion captures. Each count includes 5,376
+lower-triangle cells cleared by the seed. A sentinel check covers the lower
+cells outside that footprint. The full initial search replay matched
+122,763 collision words and 116,136 free-motion words bitwise, including the
+upper factor, direction, squared norm, and decrement. The Hessian archive
+supplies expected values to the comparator.
+
+| sm86 kernel | Rumoca instruction bytes | Warp instruction bytes | First different byte | Rumoca registers | Warp registers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Seed | 12,928 | 11,392 | `0x32` | 28 | 48 |
+| Grouped scatter | 12,544 | 16,896 | `0x42` | 40 | 56 |
+
+Both seed entries have zero-byte frames. Both grouped entries have
+eight-byte frames and one local-memory instruction site. Compiling the
+same generated source through NVRTC 13.4.92, or enabling FMA contraction in
+NVCC 13.4.92, preserved every seed instruction byte and changed only 42 or
+40 grouped instruction bytes, respectively. As a second control, using
+Warp-style negative-index wrapping and 64-bit stride arithmetic grew the
+grouped entry from 12,544 to 18,944 bytes and shrank the seed from 12,928 to
+11,008 bytes. The wrapped-only group was 14,720 bytes and the wide-only
+group was 16,384 bytes. All three controls emit different instructions
+from the stock 16,896-byte group. These are static code comparisons.
+
+The replay reads the device counter after execution. The collision capture
+emits 50,851 records, or 1.64% of the 3,096,576 slots sorted. The free-motion
+capture emits 5,300 records, or 0.17%. Pinned Warp also sorts the
+sentinel-filled capacity during CUDA graph capture. Outside capture it
+reads the counter and sorts the valid prefix. This is an optimization
+opportunity in the graph deployment once parity is verified. The
+standalone Newton loop results are below.
+
+The same device search vector now feeds both sparse ray products for the
+first line search. The RTX 3090 replay matched 2,928 mass product values and
+4,561 active Jacobian product values bitwise against the pinned Warp 4.1
+kernels in separate comparison graphs. Inactive Jacobian rows retained
+their sentinels. The CUDA parameter bank matches at 360 bytes for the mass
+product and 688 bytes for the Jacobian product. Their instruction streams
+first differ at `0x1d4` and `0xfd`, respectively.
+
+The first standalone line search consumes the live ray products, Newton
+direction and decrement, acceleration and residual buffers, and ordered
+inertia trace. The RTX 3090 replay matched all 48 inertia scales and 10,609
+values across seven line-search output fields bitwise. The collision and
+free-motion snapshots included 18 accepted bracket steps. The launch uses
+one 32-thread block per world and 80 bytes
+of dynamic shared memory per block. The 44 arguments match at 2,336 bytes.
+The generated instruction section is 43,776 bytes and the pinned reference
+is 54,144 bytes, with a difference at the first byte. The generated kernel
+uses 117 registers, a 56-byte stack frame, and no static shared memory
+on sm86. The reference uses 104 registers, an eight-byte frame, and
+128 bytes of static shared memory. Subsequent Newton iterations still need
+standalone execution.
+
+The next standalone stage updates the scalar constraint forces and regions
+from the line search's device residual. It publishes separate counts for
+all state changes and for transitions into or out of the quadratic region.
+The RTX 3090 replay checked 9,440 values across the same 48 snapshots,
+including 222 quadratic transitions. Row forces, states, and counters
+matched bitwise. Changed row IDs matched after sorting each world's list
+because ordinary Warp and the generated kernel reserve list slots with
+atomics. The launch ABI matches all 25 arguments at 1,264 bytes. The
+generated kernel specializes for pyramidal constraints and uses 47
+registers per thread, compared with 56 in the pinned reference. The
+instruction sections differ at byte `0x4d`. The counters and changed row
+IDs are the inputs for the next gradient and Hessian updates.
+
+The live state-change count now selects whether to rescale the retained
+gradient or rebuild the generalized force, gradient, and squared norm.
+The deterministic RTX 3090 capture compares the first update before the
+next factorization. All 6,096 values matched bitwise across 30 systems that
+retained the direction and 18 that rebuilt it. The reset kernel matches
+all eight launch arguments at 416 bytes. Its instruction section differs
+from Warp at byte `0x12d` and uses 22 registers per thread versus 21. A
+CUDA 13.4.92 NVRTC build emitted the same instruction bytes as NVCC. A
+control that copied the reference's source-level branch and store order
+matched the reference section size of 5,120 bytes but still differed in
+instructions.
+
+The incremental Hessian uses the live quadratic transition list and
+updated row regions. Each reference warp visits one changed-row slot, and
+its lanes emit signed Jacobian products into the deterministic reduction.
+Across 24 collision and 24 free-motion snapshots, all 110,592 matrix
+entries and 48 transition counters matched bitwise before the next solve.
+The collision snapshots emitted 15,391 contributions. The free-motion
+snapshots emitted zero and retained the previous matrix bitwise. The
+launch uses 256 threads per block and 448 changed-row slots per world in
+this capture. The 18-argument layout matches at 712 bytes. The generated
+entry uses 56 registers versus 38 and its instruction section differs at
+byte `0x22`. Selecting the existing checked `word` Integer deployment
+left the generated instruction section unchanged. A diagnostic using a
+32-bit triangular-coordinate decode reduced the section from 13,952 to
+10,240 bytes and the register count from 56 to 46. Warp still emits
+8,192 bytes. The generated kernel continues to use the Modelica decoder.
+The standalone second search reads the updated Hessian, gradient, and
+transition counters from device memory. It preserves the previous factor
+and direction in 30 systems and refactorizes in 18. The factor, direction,
+squared direction, and Newton decrement matched all 102,864 checked values
+bitwise. Eight cached-factor cases recorded from later iterations
+exercised the same generated search entry and matched another 17,144
+values bitwise. The replay submits these cases separately so it can verify
+cached substitution even when the first update has no such cases. The
+generated factorization uses scalar clock lanes with 255 registers and a
+164,704-byte stack frame per thread. Warp uses one cooperating 32-thread
+block per world with 128 registers per thread and 7,504 bytes of dynamic
+shared memory per block. The second solve has numerical parity on these
+captures. Launch and machine-code parity for Cholesky remain open.
+
+The first convergence check now runs from the live line search, updated
+gradient norm, and second Cholesky decrement. On the 48 deterministic
+snapshots, the device mask retired 30 worlds and left 18 collision worlds
+in the solve. Iteration counters, overflow flags, the remaining-world
+count, and force recovery matched 3,074 values bitwise against the pinned
+kernels. The retired worlds also matched 1,830 acceleration and 1,830
+constraint-force values against the final Warp step. A separate probe
+started one continuing world immediately before its iteration limit and
+matched the retirement and overflow behavior.
+
+The convergence and force-recovery argument layouts match at 648 and 360
+bytes. Their instruction sections have the same sizes as the reference,
+8,960 and 3,712 bytes, and differ at bytes `0xa2` and `0x1d4`. Compiling
+with NVRTC produced the same instruction bytes as NVCC. A 32-bit offset
+control also left instruction differences on both kernels.
+
+The standalone replay now advances all continuing worlds to convergence
+with Rumoca-generated kernels. On the RTX 3090, all 24 collision worlds
+retired by iteration nine and all 24 free-motion worlds retired after one
+iteration. Final acceleration, generalized constraint force, iteration
+count, mass–acceleration product, and constraint row force and state
+matched 17,954 active values bitwise against the deterministic Warp
+capture with both the host-driven loop and its device-side replacement.
+The standalone continuation now reads the remaining-world counter on
+the GPU through a CUDA graph while node. The graph also runs force
+recovery on exit. One cold CUDA-event measurement of the continuation
+and recovery took 49.368 s for the collision capture and 0.041 ms for
+free motion, which skipped the loop body. Full-step rollout and training
+throughput remain unmeasured for this path.
+
+One matched Nsight Systems capture per implementation placed the
+collision continuation at 49.574 s with the device condition and 49.668 s
+with the host condition. The device interval had zero device-to-host
+copies. The host interval had nine four-byte copies. The device trace
+spent 31.052 s in the deterministic gradient norm and 18.273 s in the
+generalized constraint force rebuild. Together they accounted for over
+99% of the continuation.
+The eight Cholesky clock launches used 228 ms. The two dominant kernels
+both use 255 registers per thread. The pinned build's assembler reports
+7,888 and 9,744 bytes of cumulative stack and 49.5 and 54.6 seconds of
+assembly time for those entries, respectively. Both call generated
+whole-array Modelica reductions. Warp distributes those calculations
+across lanes and uses its deterministic accumulation pipeline.
+
+The deterministic gradient scatter replay now emits each Binary32
+square from the same DOF lane as the gradient and uses the standalone
+radix, binned reduction, and publication stages. Both gradient entry
+parameter layouts match at 15 arguments and 560 bytes. The generated
+instruction sections still differ from the pinned entries. Direct GPU
+replay matched all 4,026 record keys and Binary32 square payloads
+against the two pinned producer kernels across the 48 captured worlds.
+The final solves retained bitwise parity. On the same
+24-world collision capture, Nsight measured 19.283 s for continuation
+and recovery. The gradient producer and its sort, reduction, and
+publication kernels used 0.421 ms of active kernel time across eight
+iterations. The generalized constraint force rebuild still used
+19.026 s in that capture.
+
+The standalone transpose now seeds friction and scatters the fused
+column contributions using one 448-thread block and 7,168 bytes of
+dynamic shared memory per world, matching the pinned launch. The seed
+and transpose parameter layouts match at 416 and 816 bytes. The
+transpose matched 16,294 record keys and Binary32 payloads against
+the pinned kernel. The full replay still matched all 17,954 final
+values. The instruction sections differ, and the candidate has not
+matched Warp's side-stream schedule.
+
+On the same collision capture, Nsight measured 256.141 ms for
+continuation and recovery with both scatter replacements. The
+eight post-line Cholesky clock launches consumed 231.589 ms. The
+force-seed and transpose producers together consumed 0.066 ms.
+The result measures continuation of the captured Newton solves.
+
+The earlier bitwise-matching Warp-hosted Modelica probe provides a second
+comparison at the reference group schedule. Its packed-vector grouped entry
+uses 72 registers, a 288-byte stack frame, and 45 local load/store instruction
+sites. The stock deterministic grouped entry uses 56 registers, an eight-byte
+frame, and one such site. The generated entry first initializes and packs
+four-element vectors for left Jacobian values, right Jacobian values, row
+weights, and active-row flags. Both the stock entry and the later scalar
+Modelica variant accumulate each active row directly into a scalar. The
+scalar variant also uses 56 registers, an eight-byte frame, and one local
+load/store site. The 16,896-byte executable sections have identical opcodes
+at all 950 disassembled instruction positions. There are 370 byte differences
+across 286 instruction words. The printed instruction operands match after
+normalizing constant-buffer offsets. The Warp-hosted scalar wrapper omits six
+array descriptors used only by the elliptic branch. Retain the scalar
+accumulation and the reference ABI in the standalone device graph.
+
+The checked-order AgiBot collision graph at four worlds matched the stock
+Warp 4.1 replay over 24 substeps. Its median paired speedup was 1.035× over
+20 timed pairs. In one separately profiled substep, deterministic reduce-by-key
+and radix-sort onesweep used 3.80 ms of 6.20 ms of active kernel time. The two
+Rumoca inertia solves used 0.43 ms in that sample. Keep this trace as an
+optimization lead after standalone parity. The four-world MJLab 4.2 reference
+uses a separate 20 ms policy step over four 5 ms physics substeps and measured
+603 policy transitions/s. Use the same cadence and the shared Sim training
+system's plant interface for the standalone training comparison.
+
+The RTX 3090 PPO reference at 8,192 worlds measured 63,463 transitions/s
+median over three warmed MJLab 4.2 samples. Each sample collected 393,216
+transitions and completed two updates. The paired pinned Warp 4.1 graphs at
+four worlds used the same 512/256/128 network widths, 24 policy decisions per
+update, five learning epochs, four minibatches, and matching initial
+conditions. The median rates were 100.32 transitions/s for stock Warp and
+103.24 for the graph with Rumoca substitutions. Actor and critic weights
+matched bitwise in all three pairs. The two rates within the Warp 4.1 pair
+isolate those substitutions. The 8,192-world result establishes the MJLab
+PPO reference for the future standalone comparison.
+
+A short follow-up on the RTX 3090 used three warmed samples of 196,608
+transitions each, with 8,192 worlds and 24 decisions per world. Both rates
+include rollout and a PPO update. Sim reached 12,368 transitions/s with Warp
+4.2 physics and WASM PPO. Direct MJLab reached 75,464 transitions/s with
+GPU PPO. The actor and critic widths and optimizer schedules differ between
+the runners. These medians measure the current hosted training path against
+MJLab and leave matched native Modelica CUDA training throughput open.
+
+An earlier 8,192-world Sim run with the batched WASM learner measured
+25,431 transitions/s over three warmed updates. Its direct MJLab comparison
+measured 63,069 transitions/s. The Sim learner made 2,048 gradient calls per
+update in that experiment and 16,384 in the follow-up. For samples at the
+two Sim medians, the PPO update grew from 1.19 to 5.15 seconds, browser wait
+for the runner grew from 5.04 to 8.05 seconds, and the runner's measured GPU
+physics interval stayed near 2.0 seconds. These measurements use different
+learner batching and host timings.
+
+The AgiBot inertia solve meets the numerical and speed criteria. Its
+deployment audit captures the remaining differences in per-lane ownership
+and data movement.
+The stock cubin is reproducible from its captured link inputs, and its
+entry and reachable code match the separately assembled PTX. The native
+experiment matches the kernel argument layout, shared-memory sizes, and
+acceleration words. Its instruction bytes and paired graph timings still
+differ. Wrapper substitution with both solver bodies held fixed isolated
+the largest timing difference to the packed-matrix gather. The CUDA
+compiler's allocation depends on how the schedule describes the lifetime
+of each per-lane fragment and the tail bounds checks. Keep those details
+alongside register ownership, shuffle sources, and floating-point
+contraction when carrying the schedule into Solve IR. [Inertia replay and counters](../../../../examples/benchmarks/agibot_speed/README.md#direct-cuda-force-inertia-and-euler-replay)
+
+The generated CUDA launcher reproduces the full reference
+entry and its reachable CUDA helpers when linked to the two pinned
+reference solver bodies. Specializing the vector transfers to two
+fragments changes the stack allocation from 1,056 to 1,048 bytes and
+breaks that match. Keeping the reference transfers and replacing only
+substitution first changes byte `0xc0`. Replacing only factorization
+first changes byte `0x12`.
+The earlier factor-publication check compared unwritten buffers. Use the
+explicit publication diagnostic and distinct buffer prefills to verify
+the factor words and special-value encodings. The factorization template
+initializes inactive fragment slots at the first
+pivot. That restores all 15 reference local stores in the generated
+factorization. The factorization entry's 32-lane bound restores the
+reference transfer loops and lower-triangle clear in linked PTX. Carry
+this lane bound from the launch contract into CUDA lowering so the
+compiler can use it across the factorization and its caller. The
+factor-entry control still spills one additional register pair near
+the end of the indexed gather, extending the stack frame by eight
+bytes. Expressing the penultimate gather bound in lane coordinates
+restores the reference's 1,056-byte frame and passes the full numerical
+replay. Initializing the top tail slot before its conditional load
+also restores the reference frame with the original signed gather.
+This build matches the archived accelerations and the gather index
+instruction. The next instruction, at byte `0xc0`, differs in how
+CUDA schedules the uniform lookup stride.
+The paired graph result qualifies the cuSolverDx exception. Keep the
+acceleration, factor, and failed-pivot checks in the inertia regression
+gate. [Standalone inertia comparison](../../../../examples/benchmarks/agibot_speed/README.md#direct-cuda-force-inertia-and-euler-replay)
+
+The 8,192-world Sim profile ran 24 policy decisions per lane at 20 ms
+with the stock Warp 4.2 preview backend. It completed 196,608 transitions
+and one browser WASM PPO update in 57.3 s after setup and warmup. Advance
+requests took 41.8 s, including 2.11 s of physics stream intervals.
+The runner spent 8.74 s serializing observations, 4.73 s packing their
+Python objects, and 3.21 s decoding actions. Its device readback took
+15 ms. The request and response bodies on the Node-to-runner connection
+totaled 280 MB. The PPO update spent 6.63 s on episode input bindings and
+2.55 s in 16,384 gradient reads. A short Nsight capture confirmed 347 ms
+of CUDA kernels and 1.48 ms of PCIe copies across four Sim decisions.
+The separate profiled MJLab 4.2 run used the same lane count and cadence.
+It spent 2.05 s in physics stream intervals and 0.30 s on GPU PPO in a
+2.53 s collection and update. The PPO implementations differ, so these
+profiles identify host overhead rather than qualifying native training
+parity.
+
+A later local comparison ran three updates per variant at the same lane
+count and decision cadence with binary WebSocket transport and the same
+batched WASM learner. The Sim rate rose from 23,475 to 24,625 transitions/s
+after reusing observation layouts, generating one noise vector per paired
+sample, and validating each transition once per update. Mean host actor
+time fell from 1.77 s to 1.13 s per rollout. The new run spent 5.23 s in
+physics requests per rollout, of which 2.02 s was measured on the GPU.
+The browser and runner exchanged about 104 MB per rollout. This leaves
+the per-decision host handoff as the largest remaining measured cost.
+Replay of 108 requests matched bitwise with fixed observations, including
+actions after the first PPO update. Independently simulated runs can
+produce different observations, so the replay isolates the host changes.
+
+The resident controller replay joins Modelica observations, the hosted
+policy, and Modelica motor effort in a three-launch CUDA graph. At 8,192
+worlds on the RTX 3090, the isolated actor took about 0.11 ms and the
+combined graph took about 0.24 ms per decision. All 237,568 linear
+actions and motor efforts matched the host-action control bitwise. The
+isolated tanh path was within three ULP of the host calculation. The
+replay covers the controller connection using the existing velocity-task
+actor. The full physics and PPO graph needs its own throughput measurement.
+[Resident policy replay](../../../../examples/benchmarks/agibot_speed/README.md#resident-policy-and-actuator-replay)
+
+The Rust replay also inserts the generated state gather and motor scatter
+into the native rigid-body graph. At 320 worlds across 24 substeps, all
+1,605,120 bridge cells, 276,423 broadphase candidate records, and
+49,402,560 physics-stage values matched bitwise. This replay supplies
+archived efforts and constraint-solver inputs. A live
+comparison with MJLab's default Warp 4.2 configuration reproduced a
+3.73e-8 position difference after one substep between two stock runs with
+matching initial commands. Use the captured Warp snapshots for bitwise
+stage checks and qualify a reproducible live workload separately.
+
+The native Newton replay now derives the packed mass matrix, bias, passive
+forces, and motor efforts from the resident pose. The generated stages feed
+Newton initialization on the same device buffers, and the Euler tail updates
+the pose and warm start in place. On the RTX 3090, the free-motion and seeded
+collision captures each matched 118,560 dynamics outputs and 21,768 Euler
+outputs bitwise over 24 snapshots against Warp 4.1. The replay uses captured
+sparse constraint rows and exercises the Euler integrator. MJLab's timed
+training workload uses Warp 4.2 and `implicitfast`.
+[Native Newton replay](../../../../examples/benchmarks/agibot_speed/README.md#resident-dynamics-through-euler)
+
+The collision replay can also recompute the contact row velocities and
+scalar row parameters. The CUDA graph runs an eight-lane partial sum,
+captures the deterministic radix and binned reduction, and passes those
+results to the contact row update before Newton. In the seeded collision
+capture, 17,568 contact values matched Warp 4.1 bitwise, and the solver
+and Euler checks still matched. The graph receives the contact records,
+Jacobians, and allocation from the reference fixture.
+[Resident rigid contact rows](../../../../examples/benchmarks/agibot_speed/README.md#resident-rigid-contact-rows)
+
+The next native stage generates the rigid contact Jacobian from live subtree
+centers and motion axes. It writes 26,352 contact coefficients and their
+column indices bit for bit in the seeded collision replay. These buffers
+feed the velocity reduction and every Newton consumer. The fixture still
+supplies collision records, sparse row allocation, and the non-contact
+rows. The compact snapshot launch and its output ABI differ from the pinned
+Warp contact-Jacobian entry. The native kernel used 40 registers per thread
+and zero local bytes per thread in the traced replay. The corresponding
+Warp cubin reports 80 registers per thread. These measurements describe
+different launch contracts.
+[Resident rigid contact Jacobian](../../../../examples/benchmarks/agibot_speed/README.md#resident-rigid-contact-jacobian)
+
+The native graph can derive rigid contact row widths, sparse offsets,
+active row counts, and JTDAJ group tables from the recorded contacts. The
+collision verifier matches the allocation of 2,196 rows and runs the same
+Jacobian, Newton, and Euler checks downstream. The allocator begins from
+captured non-contact rows and uses the recorded contact order. Its direct
+ordered pack differs from Warp's reservation and permutation sequence.
+[Resident rigid contact allocation](../../../../examples/benchmarks/agibot_speed/README.md#resident-rigid-contact-allocation)
+
+The native graph now publishes plane-capsule contact geometry from the live
+body pose and NXN candidate queue. The seeded collision replay matches all
+866 candidate records and 7,137 geometry values from 549 contacts. The
+generated count, distances, positions and frames feed the allocator and
+Jacobian in the same CUDA graph. The verifier retains the captured record
+order and material parameters. The endpoint calculation uses explicit fused
+operations to reproduce the Warp Binary32 result.
+[Resident collision geometry](../../../../examples/benchmarks/agibot_speed/README.md#resident-collision-geometry)
+
+The contact publication replay removes the captured slot and material inputs
+for the plane-capsule path. The device produces the ordered records and
+feeds them to contact allocation, Jacobian assembly, and row updates.
+Stock, varied-material, and contact-disabled fixtures match through
+Newton and Euler. The serial publication scan took 73.7 µs in a single
+24-snapshot trace. Warp's atomic publication and sort remain the deployment
+reference. The standalone graph now adds convex contacts and produces
+the equality, joint-limit, and DOF friction rows on the device. An
+independent 24-world self-contact replay checked 2,134 contacts and
+221,184 output words over 24 consecutive steps.
+[Resident contact publication](../../../../examples/benchmarks/agibot_speed/README.md#resident-contact-publication)
 
 ## Delivery sequence
 
@@ -100,8 +609,8 @@ Run the generated stages inside the native Rust graph.
   implementation for each pinned stage.
 - Compare the loaded cubin entries and their reachable device functions
   against the frozen reference. Verify relocation differences by resolving the
-  target symbol and data. Keep every other instruction difference open until
-  it is resolved.
+  target symbol and data. Record a qualifying numerical and timing result
+  for the SONIC 089 inertia exception. Resolve other instruction differences.
 
 **Exit test** — Both robots complete standalone contact rollouts. Save the
 bitwise comparisons of contacts, constraints, forces, and state alongside the
@@ -109,6 +618,97 @@ launch, ABI, and machine-code checks. Every reachable entry has a provenance
 record and evidence for the pinned parity contract.
 
 ### PR 5 — Complete standalone training and the throughput gate
+
+The short hosted-policy test compares a native Rust graph with stock
+MuJoCo Warp 4.1.0 on the same RTX 3090. Each timed sample includes
+24 worlds, six decisions, four substeps per decision and five full-batch
+PPO epochs. Both arms use identical Modelica controller and learner
+kernels. The reference runs in a separate process. The native graph
+matches deterministic ALL on the checked state, observations, actions,
+rewards, terminal flags and all 2,880 final parameter and Adam words.
+The additional default NONE timing uses unordered reductions and has
+no bitwise comparison. Use that column for the speed target.
+
+| Robot and schedule | Rumoca transitions/s | Warp ALL | Warp NONE | Rumoca / NONE |
+| --- | ---: | ---: | ---: | ---: |
+| AgiBot, full Hessian scatter | 270.11 | 254.54 | 4,963.20 | 0.0544× |
+| MicroDuck, staged dense Newton | 2,856.57 | 1,838.28 | 6,952.58 | 0.4109× |
+
+These are five-sample medians for a single repeated, short update with
+a linear policy. The test resets weights and optimizer state outside
+each sample. The published networks, multi-update learning, large
+batches and end-to-end MJLab throughput remain separate gates.
+
+Against deterministic ALL these rates are 1.0612× for AgiBot and
+1.5539× for MicroDuck. The staged MicroDuck solver raised throughput
+from 506.12 transitions/s on the serial deployment. A separate Nsight
+trace counted 25 graph submissions and 217 line searches in each arm.
+Both used 24 blocks of 32 threads for line search. Rumoca used 69
+registers and zero bytes of dynamic shared memory per block versus
+90 registers and 80 bytes in Warp. The compact 64-row native schedule
+avoids replaying Warp's counter records across 1,500 padded rows.
+The numerical checks do not imply identical machine code.
+
+For future deterministic schedules, profile row construction, spatial
+kinematics and dynamics together (46% of MicroDuck kernel time), and
+check whether the gradient records can be produced in key order. On
+AgiBot, keyed reduction and radix sort used about 85% of kernel time.
+Keep the reference contact order and rounding at box corners when
+changing the record layout.
+
+The current records cover two different AgiBot tasks on the RTX 3090 at
+320 environments. The SONIC 089 control measured 203.3 transitions/s with
+stock Warp and 206.3 transitions/s with the staged substitutions inside its
+Warp graph. It used 8 decisions per environment per PPO update. One native
+P1.0 browser round collected 15,360 transitions, at 126.3 transitions/s for
+collection and PPO and 48.5 transitions/s including the initial and updated
+policy validations. The browser used 48 decisions per environment per
+update. These rates establish separate baselines for the work below.
+In a Sim diagnostic with the same seed and 320 environments, packing four
+worlds into each block preserved published frame values on a nine-world
+replay and produced the same first-update rewards and gradient norm at 320
+worlds. Its rollout-plus-PPO rate fell to 77.6 transitions/s. Keep one world
+per block for this scalar deployment while qualifying the staged solver.
+At 32 environments, the browser spent 55.6 of its 56.0 exploration seconds
+waiting for physics calls, including transport. An earlier staged CUDA
+trace attributed 93% of the staged kernel time to the coupled contact and
+acceleration solve. Compare the resident solver stages before changing PPO.
+
+The retired P1.0 preview is an archived diagnostic. Its four-world Nsight
+profile attributed 2.60 s of 2.79 s of active GPU kernel time to the coupled
+contact and acceleration kernel over eight warmed 20 ms policy decisions.
+The device copies accounted for 0.28 ms. Userspace `perf` sampled mainly the
+CUDA driver and its clock reads while the runner waited for results. These
+measurements apply to the P1.0 runner.
+
+For a transport control, run the same SONIC 089 Warp 4.2 graph directly and
+through the shared Sim training worker. Both runs use four worlds, two warmup
+decisions, eight timed decisions, identical commands and actions, and
+deterministic contact and constraint ordering. The direct run reproduced all
+11 published batches from Sim. Direct device-resident collection reached
+283.6 transitions/s. Publishing the same tensors to the host and encoding the
+frames reached 210.3 transitions/s. The shared Sim worker measured 123.7
+transitions/s in one probe, including its per-step transport. This control
+isolates host publication and trainer transport from changes to the physics
+graph. The stock MJLab 603 transitions/s result uses its default determinism
+settings and a different policy, so it is a separate workload.
+
+The SONIC 089 checked-order preview uses the shared Sim worker with the
+preserved Warp 4.1 graph and generated Rumoca stages. A direct paired check
+reproduced all 11 warmup and timed output batches, including reset. Five
+alternating samples measured 162.6 transitions/s for the generated stages
+and 163.1 transitions/s for stock Warp. Both paths included host frame
+publication, with four worlds and 20 ms policy decisions.
+
+The Sim comparison primes one full short rollout, resets, and then measures
+eight decisions after two more warmup steps. In one paired run the generated
+graph reached 102.7 transitions/s through Sim, versus 100.4 for stock Warp
+4.1. The generated backend spent 218 ms in the child process out of 312 ms
+of Sim rollout wall time. In a separate Nsight capture of the generated
+graph, reduce-by-key and radix-sort onesweep accounted for 89 of 147 ms of
+active GPU kernel time. The first request to exercise the full contact path
+also had a 930 ms gap between CUDA API calls. Keep the priming run outside
+the timed window and measure startup separately.
 
 - Connect the native Rust graph to observations, action application, reward,
   termination, reset, and policy updates. Use the same realized task
@@ -124,6 +724,41 @@ record and evidence for the pinned parity contract.
   transitions per second and physics world-steps per second, with run-to-run
   variation and stage timing. Use enough paired trials to resolve an ambiguous
   result before claiming throughput parity.
+- For the AgiBot MJLab comparison, run the SONIC 089 task in
+  [MJLab at `ee7df03`](https://github.com/mujocolab/mjlab/blob/ee7df0329cac999e9dec69415ee2346151fc9be9/uv.lock)
+  with MuJoCo Warp 4.2.0 and RSL-RL 5.5.2. The custom Warp 4.1.0 plus RSL-RL
+  5.0.1 replay is a physics and training control for that fixture. The
+  archived P1.0 Sim preview used 40 ms decisions and a WASM learner. It
+  reset at rollout boundaries. The SONIC 089 reference also
+  resets terminal environments during collection. Use the same robot, solver
+  and precision settings, 5 ms substeps, 20 ms action interval, batch, policy,
+  PPO configuration, and seeded commands and resets for the matched trial.
+- Use the shipped G1 flat-velocity optimizer and network settings with the
+  SONIC 089 A3 robot and its velocity-tracking signals. The baseline uses
+  24 decisions per environment per update, five PPO epochs, four minibatches,
+  and 512/256/128 actor and critic layers. Qualify the full native contact and
+  acceleration path at four worlds first, then exceed the matched reference's
+  four-world rollout rate before scaling. The initial RTX 3090 target is
+  603 policy transitions/s, or about 6.6 ms for one four-world policy step.
+  The two eight-decision probes performed zero PPO updates. Once the
+  four-world comparison passes, sweep equal batch sizes and compare each
+  engine's best stable rate under the same hardware and memory limits. Keep
+  the existing 4.1 Euler deployment available as the machine-code parity
+  control. The MJLab configuration uses `implicitfast` and has its own parity
+  target.
+- Treat 2× warmed training throughput and a model-to-CUDA build in ten
+  seconds as separate milestones. Record relative time to the same walking
+  evaluation threshold across seeds before making a training-time claim.
+  AgiBot's released SONIC recipe uses Isaac Lab with PhysX. This comparison
+  measures the shared velocity-tracking workload with MuJoCo Warp as the
+  reference engine. [SONIC 089 launcher](https://github.com/AgibotTech/sonic_for_a3/blob/main/train_a3_089.sh)
+- Count one transition per completed policy action per environment in the
+  exploration rollout. Divide by synchronized wall time for rollout collection
+  and PPO updates after warmup. Capture transfers and host overhead in that
+  interval. Time interactive rendering and evaluation separately and report a
+  second inclusive rate for the browser experience. A Sim UI tick can advance
+  several physics substeps and can belong to validation, so its aggregate rate
+  does not measure PPO throughput.
 
 **Exit test** — A fresh checkout trains both robots through the native path.
 The matched CPU and GPU reports show at least reference throughput for both
@@ -131,6 +766,14 @@ robots and pass the numerical and deployment checks. Publish the reproducible
 commands, artifact hashes, raw results, and provenance with the parity change.
 
 ### PR 6 — Make the native path faster
+
+The preserved MicroDuck prototype measured 18.82 µs versus 195.67 µs per
+1,024-world Float32 free-motion batch step. Nine interleaved trials compared
+the same 24 staged actions on the RTX 3090. The prototype keeps the
+sequence resident and combines finiteness checks with the lanes producing
+the values. Its generated-program changes identify scheduling choices to
+carry into Solve IR with proofs for the sequence bounds and reduction
+coverage. [Preserved MicroDuck benchmark](https://github.com/CogniPilot/rumoca/tree/1fa1cd5f9/benchmarks/microduck-warp-4.1)
 
 - Keep both models on the pinned parity target for the regression suite.
   Use a separate target for improvements. Rank legal scheduling changes with
@@ -145,6 +788,26 @@ commands, artifact hashes, raw results, and provenance with the parity change.
 **Exit test** — The optimized target exceeds stock MuJoCo Warp's end-to-end
 AgiBot training throughput in repeated paired runs, with the original parity
 target and both robot qualification checks available.
+
+#### AgiBot optimization backlog after parity
+
+Record measured inefficiencies here during parity work. Start these experiments
+on the optimized target after PR 4 and PR 5 pass. Use matching workloads and
+compare the affected kernel and end-to-end training throughput.
+
+| Opportunity | Evidence from the parity work | Experiment after parity |
+| --- | --- | --- |
+| Reduce inactive Hessian scatter records | The original sort processes 3,096,576 slots. The standalone collision replay uses 50,851 slots and free motion uses 5,300. | After deployment parity, test a device-side sort and reduction scoped to live records, preserving destination and thread order without a counter readback during timing. |
+| Reduce inactive contact velocity records | The 24-snapshot collision replay emitted 17,568 contributions and sorted 86,016 slots. | Size the scatter from live contact allocation on the device and measure the captured sort, reduction, and row update together. |
+| Parallelize the ordered contact pack | A 24-snapshot replay with additional rejected contacts spent 30.944 µs packing rows in one thread per world. The preceding support calculation took 6.816 µs in the same graph. | Use segmented exclusive scans over the row and nonzero counts. Compare the exact row and group addresses before measuring the end-to-end cost. |
+| Specialize the grid mapping for one block per world | The 320-block, 32-lane launch visits each index in one grid-stride iteration. At the last barrier before factorization, both builds carry 32 registers whose first use is in a later iteration. | Generate a one-block-per-world schedule when the launch contract proves full coverage, then measure register pressure, spills, and throughput. |
+| Reduce register spills through tile scheduling | The pinned Warp inertia executable contains 382 local-load and 202 local-store instructions. An earlier Rumoca register-tile experiment emitted zero static local-memory instructions and matched the archived acceleration bits. Its two-launch graph took 230–248 µs versus 499–501 µs for Warp in three paired trials. | Measure actual local-memory traffic and occupancy for the lower-spill schedule, then qualify factorization, failed pivots, and full training. |
+| Elide inactive tail-fragment work | A dependency check found 207 padded fragment entries that cannot reach a published upper-triangle entry or an in-bounds update. Rumoca's parity build currently emits 16 additional floating-point selects around the first tail scale and update. | Specialize the final partial fragment while keeping every participating lane and shuffle source valid. Check factor and special-value bits before timing. |
+| Reduce the lower-triangle clear | The dense clear visits all 3,721 tile positions to write 1,830 lower-triangle entries. The loop's remainder path can visit only zero or one entry per lane at the pinned shape, and Rumoca carries three of its store addresses across factorization. | Derive lower-triangle stores directly from the tile layout. Check which consumers require explicit zeros and test whether the clear can be limited to those paths. |
+| Reduce RHS transfers and synchronization | Each solve loads the RHS into a shared tile, copies it to a scratch result tile, and stores the final RHS. The parity audit found static transfer paths outside the pinned lane range. In nine paired trials a two-fragment transfer schedule ran 6.144 µs faster per two-launch graph than Warp. | Specialize the two active fragments. Check shared scratch ownership and synchronization before testing reuse of the RHS buffer or merging transfers. |
+
+The profiling scope, numerical checks, and reference comparisons for these
+observations are recorded in the [AgiBot inertia benchmark](../../../../examples/benchmarks/agibot_speed/README.md).
 
 ## One-day execution plan
 

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Schedule and buffer indexing adapted from MuJoCo Warp 4.1.0, smooth.py and forward.py.
+// Copyright 2025 The Newton Developers.
+
+namespace {
+constexpr unsigned motors = 31;
+constexpr unsigned dofs = 61;
+
+__device__ unsigned lane_index() {
+    return blockIdx.x * blockDim.x + threadIdx.x;
+}
+
+template <int (*Operation)(const void* const*, void* const*, const RmcAssertionObserver*), typename... Inputs>
+__device__ __forceinline__ float evaluate(Inputs... arguments) {
+    float result;
+    const void* inputs[] = {arguments...};
+    void* outputs[] = {&result};
+    if (Operation(inputs, outputs, nullptr) != 0)
+        asm volatile("trap;");
+    return result;
+}
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicMotorTransmission(
+    const int* joint_position, const int* joint_dof, const int* transmission, const float* gear,
+    const float* qpos, float* length, int* rows, int* addresses, int* columns,
+    float* moment, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * motors)
+        return;
+    const unsigned motor = lane % motors;
+    const unsigned world = lane / motors;
+    const int joint = transmission[2 * motor];
+    const float* ratio = gear + 6 * motor;
+    length[lane] = evaluate<RMC_MOTOR_PRODUCT>(qpos + world * 68 + joint_position[joint], ratio);
+    // This fixture has one nonempty row per motor. The deterministic reference
+    // counter orders the sole record for each motor by the launch lane.
+    rows[lane] = 1;
+    addresses[lane] = motor;
+    columns[lane] = joint_dof[joint];
+    moment[lane] = *ratio;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicMotorVelocity(
+    const int* rows, const int* addresses, const int* columns, const float* moment,
+    const float* qvel, float* speed, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * motors)
+        return;
+    const unsigned world = lane / motors;
+    const unsigned first = world * motors + addresses[lane];
+    float current = 0.0f;
+    for (unsigned row = first; row < first + rows[lane]; ++row)
+        current = evaluate<RMC_MOTOR_ACCUMULATE>(moment + row, qvel + world * dofs + columns[row], &current);
+    speed[lane] = current;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicMotorForce(const int* control_slot, const float* gains, const float* control, float* force, unsigned worlds) {
+    const unsigned lane = lane_index();
+    if (lane >= worlds * motors)
+        return;
+    const unsigned world = lane / motors;
+    const unsigned motor = lane % motors;
+    const float zero = 0.0f;
+    force[lane] = evaluate<RMC_MOTOR_ACCUMULATE>(gains + 10 * motor, control + world * motors + control_slot[motor], &zero);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicClearActuatorForce(float* force, unsigned worlds) {
+    const unsigned lane = lane_index();
+    if (lane < worlds * dofs)
+        force[lane] = 0.0f;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicScatterActuatorForce(
+    const int* rows, const int* addresses, const int* columns, const float* moment,
+    const float* actuator, float* force, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * motors)
+        return;
+    const unsigned world = lane / motors;
+    const unsigned first = world * motors + addresses[lane];
+    // The pinned hinge mapping admits a single writer to each destination.
+    for (unsigned row = first; row < first + rows[lane]; ++row)
+        atomicAdd(force + world * dofs + columns[row], evaluate<RMC_MOTOR_PRODUCT>(moment + row, actuator + lane));
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicLimitActuatorForce(
+    const int* limited, const int* compensation, const float* bounds, const int* dof_joint,
+    const float* gravity, float* actuator, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane >= worlds * dofs)
+        return;
+    const int joint = dof_joint[lane % dofs];
+    const bool compensate = compensation[joint] != 0;
+    const bool limit = limited[joint] != 0;
+    actuator[lane] = evaluate<RMC_MOTOR_JOINT_FORCE>(actuator + lane, gravity + lane, bounds + 2 * joint, &compensate, &limit);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicSmoothForce(
+    const float* passive, const float* bias, const float* actuator, const float* applied,
+    float* force, unsigned worlds)
+{
+    const unsigned lane = lane_index();
+    if (lane < worlds * dofs)
+        force[lane] = evaluate<RMC_MOTOR_SMOOTH>(passive + lane, bias + lane, actuator + lane, applied + lane);
+}

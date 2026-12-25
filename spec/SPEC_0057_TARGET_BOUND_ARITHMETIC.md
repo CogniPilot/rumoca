@@ -37,7 +37,9 @@ specializes the admission and arithmetic contracts of SPEC_0045 and SPEC_0048.
 | `rumoca_ptx_div_approx_ftz_f32` | numerator, denominator | `div.approx.ftz.f32` |
 | `rumoca_ptx_sub_div_approx_ftz_f32` | base, numerator, denominator | `div.approx.ftz.f32` and `sub.ftz.f32` in a single contraction-enabled PTX expression |
 
-cuda-ode prints these sequences in its device source, one thread per lane.
+cuda-ode emits CUDA source for these operations, one thread per lane.
+The reciprocal square root uses `rsqrtf` with `--ftz=false` on the pinned
+CUDA toolchain to produce `rsqrt.approx.f32`.
 A consolidated hardware replay has a separate proof obligation
 for the floating-point environment of any surrounding arithmetic.
 

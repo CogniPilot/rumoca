@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_CONVERGENCE" %}
+{%- set signatures = [
+    ("STOP", ["real", "real", "real", "real", "real", "real", "integer", "integer"],
+      [[], [], [], [], [], [], [], []], "integer", [], false),
+    ("RECOVER", ["real", "real", "real", "real", "boolean"], [[], [], [], [], []], "real", [], false),
+] %}
+{%- set result_tuples = {"STOP": ["boolean", "boolean"]} %}

@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+// Launch and gating follow MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_gradient_scatter_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::ScatterFloat;
+using sonic_warp::Tensor;
+
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int row) {
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + row * tensor.strides[0]);
+}
+
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int row, int column) {
+    const int offset = row * tensor.strides[0] + column * tensor.strides[1];
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+template<bool stable>
+__device__ void emit(
+    Launch dim, Tensor<float> smooth, Tensor<float> constraint, Tensor<float> mass,
+    Tensor<int> changed, Tensor<bool> done, Tensor<float> gradient,
+    Tensor<float> norm, int phase, int* fault, ScatterFloat records)
+{
+    const auto lane = size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
+        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+    if (lane >= dim.size) return;
+    const int world = lane / dim.shape[1], axis = lane % dim.shape[1];
+    if (at(done, world) || (stable && at(changed, world) == 0)) return;
+
+    float square;
+    auto& value = at(gradient, world, axis);
+    const void* in[] = {&at(smooth, world, axis), &at(constraint, world, axis), &at(mass, world, axis)};
+    void* out[] = {&value, &square};
+    if (RMC_NEWTON_GRADIENT_SCATTER_CONTRIBUTION(in, out, nullptr)) {
+        value = NAN;
+        square = NAN;
+    }
+    if (phase == 0) return;
+    const int slot = atomicAdd(records.count, 1);
+    if (slot < records.capacity) {
+        const int destination = (world * norm.strides[0]) / int(sizeof(float));
+        records.keys[slot] = (int64_t(destination) << 32) | uint32_t(lane);
+        records.values[slot] = square;
+    } else {
+        atomicCAS(fault, 0, 1);
+    }
+}
+}
+
+#define SONIC_GRADIENT_SCATTER(NAME, STABLE) \
+extern "C" __global__ void NAME( \
+    Launch dim, Tensor<float> smooth, Tensor<float> constraint, Tensor<float> mass, \
+    Tensor<int> changed, Tensor<bool> done, Tensor<float> gradient, Tensor<float> norm, \
+    int phase, int, int* fault, ScatterFloat, ScatterFloat, ScatterFloat, ScatterFloat records) \
+{ \
+    emit<STABLE>(dim, smooth, constraint, mass, changed, done, gradient, norm, phase, fault, records); \
+}
+
+SONIC_GRADIENT_SCATTER(sonic_newton_initial_gradient_scatter, false)
+SONIC_GRADIENT_SCATTER(sonic_newton_stable_gradient_scatter, true)

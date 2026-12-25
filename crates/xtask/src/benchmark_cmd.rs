@@ -3,6 +3,7 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 pub(crate) mod agibot_speed;
+pub(crate) mod agibot_warp_replay;
 pub(crate) mod cuda_map_stages;
 pub(crate) mod cuda_radix;
 pub(crate) mod ephemeris;
@@ -11,6 +12,7 @@ pub(crate) mod manifest;
 pub(crate) mod microduck_cpu;
 pub(crate) mod microduck_cuda;
 pub(crate) mod microduck_speed;
+pub(crate) mod mjlab_agibot;
 pub(crate) mod neural;
 pub(crate) mod python_reference;
 

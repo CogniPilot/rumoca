@@ -1,0 +1,18 @@
+{%- set slots = solve.layout.bindings -%}
+{%- set runs = assignment_refresh_runs(solve_blocks, me_refresh|default(none)) -%}
+constexpr int y_count = {{ solve.layout.y_scalars }};
+constexpr int p_count = {{ solve.layout.p_scalars }};
+constexpr int workspace_bytes = {{ solve_blocks.lanes.workspace.call_frame_bytes }};
+constexpr unsigned refresh_stage_count = {{ runs|length }};
+{% set state_fields = [
+    ('position', 'position', 58), ('velocity', 'velocity', 57),
+    ('reset_position', 'resetPosition', 58), ('next_position', 'nextPosition', 58),
+    ('next_velocity', 'nextVelocity', 57)] %}
+{% for name, binding, width in state_fields -%}
+constexpr int {{ name }} = {{ slots[binding].Y.index }};
+static_assert({{ name }} >= 0 && {{ name }} + {{ width }} <= y_count);
+{% for other, other_binding, other_width in state_fields[:loop.index0] -%}
+static_assert({{ name }} + {{ width }} <= {{ other }} || {{ other }} + {{ other_width }} <= {{ name }});
+{% endfor -%}
+{% endfor -%}
+static_assert(y_count > 0 && p_count > 0 && workspace_bytes > 0);

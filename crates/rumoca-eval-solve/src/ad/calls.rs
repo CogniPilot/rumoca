@@ -26,20 +26,29 @@ impl<'a> AdBuilder<'a> {
         let mut directional_inputs = Vec::with_capacity(directional.inputs().len());
         for (&start, value_type) in input_starts.iter().zip(site.inputs()) {
             let count = value_type.scalar_count() as usize;
+            let carries_tangent = matches!(
+                value_type.element_type(),
+                rumoca_ir_solve::SolveScalarType::Real { .. }
+            );
+            if carries_tangent
+                && let Some((primal, tangent)) = self.planar_dual_range(start, count)?
+            {
+                directional_inputs.extend([primal, tangent]);
+                continue;
+            }
             let mut primals = Vec::with_capacity(count);
-            let mut tangents = Vec::with_capacity(count);
+            let mut tangents = Vec::with_capacity(if carries_tangent { count } else { 0 });
             for offset in 0..count {
                 let register =
                     checked_ad_reg_offset(start, offset, self.span, "typed pure-call AD input")?;
                 let value = self.lookup(register)?;
                 primals.push(value.re);
-                tangents.push(value.du);
+                if carries_tangent {
+                    tangents.push(value.du);
+                }
             }
             directional_inputs.push(self.pack_registers(&primals)?);
-            if matches!(
-                value_type.element_type(),
-                rumoca_ir_solve::SolveScalarType::Real { .. }
-            ) {
+            if carries_tangent {
                 directional_inputs.push(self.pack_registers(&tangents)?);
             }
         }

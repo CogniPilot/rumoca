@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_RAY" %}
+{%- set operation_sequences = {"ACCUMULATE": ["load", "load", "load", "native", "store"]} %}
+{%- set scalar_binary_operators = {"TRACE": "add"} %}
+{%- set signatures = [
+    ("ACCUMULATE", ["real", "real", "real"], [[], [], []], "real", [], false),
+    ("TRACE", ["real", "real"], [[], []], "real", [], false),
+    ("INVERSE_TRACE", ["real"], [[]], "real", [], false),
+] %}

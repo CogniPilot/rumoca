@@ -33,6 +33,8 @@ https://github.com/google-deepmind/mujoco/tree/4.1.0/src/engine
 MuJoCo Warp and NVIDIA Warp numerical reference routines
 --------------------------------------------------------
 Copyright 2025 The Newton Developers
+Copyright 2026 The Newton Developers
+Copyright (c) 2022, 2024 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 Copyright 2026 CogniPilot Foundation (Rumoca ports and replay code)
 
@@ -50,11 +52,18 @@ mesh face reconstruction, polygon clipping, manifold scheduling, margin
 adjustment, contact reduction, sparse rigid-contact and joint constraint assembly, deterministic
 contact and sparse row ordering,
 sparse Newton initialization, gradient and force updates, and the Newton
-line search. UpperCholesky.mo follows
-the scalar tile reference in NVIDIA Warp 1.20.1. The adapted
-routines are licensed under the Apache License, Version 2.0.
+line search. The MicroDuck plane-convex contact port in
+examples/benchmarks/microduck_training/MicroDuckWalkingContact.mo adapts
+MuJoCo Warp's collision_primitive.py, collision_core.py and sort.py.
+
+UpperCholesky.mo follows the scalar tile reference in NVIDIA Warp 1.20.1.
+The AgiBot benchmark adapts Warp's CUDA launch and tile layouts, strided
+buffer operations, and deterministic.cu counter and reduction code for
+Rumoca-generated Modelica operators. These source adaptations are under
+the Apache License, Version 2.0. See LICENSE.
 https://github.com/google-deepmind/mujoco_warp/tree/v4.1.0
 https://github.com/NVIDIA/warp/tree/v1.20.1
+https://github.com/NVIDIA/warp/blob/v1.20.1/warp/native/deterministic.cu
 
 Warp/BinnedSum.mo also follows the reproducible floating-point summation
 algorithm adapted by NVIDIA Warp from reproducible_floating_sums.

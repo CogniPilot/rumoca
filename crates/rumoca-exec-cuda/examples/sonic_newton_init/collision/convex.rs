@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Feed resident poses and the published broadphase queue into the same
+//! checked narrowphase kernels used by the independent stage verifier.
+
+use super::{
+    Arg, Buffers, CAPACITY, CUdeviceptr, Kernel, ROWS, Result, Source, WORLDS, WORLDS_USIZE,
+    capsule_inputs,
+};
+
+#[path = "../../sonic_convex_gjk/geometry.rs"]
+mod geometry;
+
+pub(super) const ACTIVE_WORDS: usize = WORLDS_USIZE * (1 + ROWS);
+const LANES: u32 = 64;
+pub(super) const BROADPHASE: usize = 4;
+pub(super) const FAMILIES: &[(i32, i32)] = &geometry::FAMILIES;
+
+pub(super) fn bind(
+    source: &Source<'_>,
+    buffers: &Buffers,
+    active: CUdeviceptr,
+    status: CUdeviceptr,
+    material: Vec<Arg>,
+    plane: [Kernel; 2],
+) -> Result<Vec<Kernel>> {
+    let narrowphase = source
+        .device
+        .load_cubin(&source.root.join("convex_gjk.cubin"))?;
+    let publication = source
+        .device
+        .load_cubin(&source.root.join("convex_publication.cubin"))?;
+    let records = source.output(CAPACITY * 26)?;
+    let outcome = source.output(CAPACITY)?;
+    let mut input = capsule_inputs(buffers)
+        .map(Arg::Address)
+        .collect::<Vec<_>>();
+    input.extend(geometry::mesh_inputs(source.device, source.root)?);
+    input.extend(
+        [
+            source.output(CAPACITY * 65)?,
+            source.output(CAPACITY * 33)?,
+            records,
+            outcome,
+        ]
+        .map(Arg::Address),
+    );
+    let limits = [Arg::Unsigned(CAPACITY as u32), Arg::Unsigned(WORLDS)];
+    input.extend(limits.clone());
+    let launch = ([(CAPACITY as u32).div_ceil(LANES), 1, 1], [LANES, 1, 1], 0);
+    let mut kernels = Vec::new();
+    for &(first, second) in FAMILIES {
+        let mut args = input.clone();
+        args.extend([Arg::Unsigned(first as u32), Arg::Unsigned(second as u32)]);
+        kernels.push(Kernel::bind(
+            source,
+            narrowphase,
+            "SonicConvexPairContacts",
+            launch,
+            args,
+            &[BROADPHASE + kernels.len()],
+        )?);
+    }
+    // Evaluate convex families first, but append their contacts after the floor.
+    kernels.extend(plane);
+    let collect = [
+        buffers["ncollision"],
+        buffers["collision_pair"],
+        buffers["collision_worldid"],
+        buffers["geom_type"],
+        records,
+        outcome,
+        active,
+        status,
+    ]
+    .into_iter()
+    .map(Arg::Address)
+    .chain(limits)
+    .collect();
+    kernels.push(Kernel::bind(
+        source,
+        publication,
+        "SonicCollectConvex",
+        launch,
+        collect,
+        &[BROADPHASE + kernels.len()],
+    )?);
+    let publish = [active, records, buffers["collision_pair"]]
+        .into_iter()
+        .map(Arg::Address)
+        .chain(material)
+        .chain([Arg::Unsigned(WORLDS)])
+        .collect();
+    kernels.push(Kernel::linear(
+        source,
+        publication,
+        "SonicPublishConvex",
+        1,
+        32,
+        publish,
+        &[BROADPHASE + kernels.len()],
+    )?);
+    Ok(kernels)
+}

@@ -4,6 +4,8 @@
 # Copyright 2026 CogniPilot Foundation
 
 import argparse
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 import ctypes as ct
 import hashlib
 from importlib.metadata import version
@@ -95,8 +97,14 @@ class Sonic089Rollout:
         self.actions = torch.zeros((self.num_envs, self.num_actions), device=self.device)
         self.episode_length_buf = torch.zeros(self.num_envs, dtype=torch.int32, device=self.device)
 
-    def reset(self, mask):
+    def reset_physics(self, mask):
         mjw.reset_data(self.engine, self.data, wp.from_torch(mask))
+
+    def advance_physics(self):
+        wp.capture_launch(self.graph)
+
+    def reset(self, mask):
+        self.reset_physics(mask)
         self.position.copy_(torch.where(mask[:, None], self.signals.pose, self.position))
         self.velocity.copy_(torch.where(mask[:, None], self.signals.velocity, self.velocity))
         self.episode_length_buf.masked_fill_(mask, 0)
@@ -113,7 +121,7 @@ class Sonic089Rollout:
         for _ in range(4):
             self.evaluate()
             self.controls.index_copy_(1, self.signals.motor_ids, self.signals.output("motorEffort"))
-            wp.capture_launch(self.graph)
+            self.advance_physics()
         self.evaluate()
         reward = self.signals.output("trainingReward").squeeze(-1)
         terminal = self.signals.output("terminal").squeeze(-1) > 0.5
@@ -142,7 +150,31 @@ def parameters(network):
     return torch.cat([parameter.detach().reshape(-1) for parameter in network.parameters()])
 
 
-def train(environment, steps, updates, seed):
+class TrainingProfile:
+    """CUDA stream intervals and NVTX ranges for the reference training phases."""
+
+    def __init__(self):
+        self.events = {}
+
+    @contextmanager
+    def phase(self, name):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        with torch.cuda.nvtx.range(name):
+            start.record()
+            try:
+                yield
+            finally:
+                end.record()
+                self.events.setdefault(name, []).append((start, end))
+
+    def milliseconds(self):
+        return {name: sum(start.elapsed_time(end) for start, end in records)
+                for name, records in self.events.items()}
+
+
+def train(environment, steps, updates, seed, learner_config=None, profile=None):
+    phase = profile.phase if profile is not None else lambda _: nullcontext()
     def synchronize():
         if environment.device.type == "cuda":
             torch.cuda.synchronize(environment.device)
@@ -152,7 +184,7 @@ def train(environment, steps, updates, seed):
         environment.reset(torch.ones(environment.num_envs, dtype=torch.bool, device=environment.device))
         environment.evaluate()
         observation = environment.observation()
-    config = rollout_configuration(steps)
+    config = rollout_configuration(steps) if learner_config is None else deepcopy(learner_config)
     learner = PPO.construct_algorithm(observation, environment, config, str(environment.device))
     before = {name: parameters(getattr(learner, name)) for name in ("actor", "critic")}
     losses, phases = [], []
@@ -163,15 +195,20 @@ def train(environment, steps, updates, seed):
         begin_rollout = perf_counter()
         with torch.inference_mode():
             for _ in range(steps):
-                action = learner.act(observation)
-                observation, reward, done, extras, terminal = environment.step(action)
-                learner.process_env_step(observation, reward, done, extras)
-                totals[0].add_(reward.sum(dtype=torch.float64))
-                totals[1].add_(terminal.count_nonzero())
-            learner.compute_returns(observation)
+                with phase("policy inference"):
+                    action = learner.act(observation)
+                with phase("environment step"):
+                    observation, reward, done, extras, terminal = environment.step(action)
+                with phase("rollout storage"):
+                    learner.process_env_step(observation, reward, done, extras)
+                    totals[0].add_(reward.sum(dtype=torch.float64))
+                    totals[1].add_(terminal.count_nonzero())
+            with phase("compute returns"):
+                learner.compute_returns(observation)
         synchronize()
         end_rollout = perf_counter()
-        losses.append(learner.update())
+        with phase("PPO update"):
+            losses.append(learner.update())
         synchronize()
         phases.append((end_rollout - begin_rollout, perf_counter() - end_rollout))
     elapsed = perf_counter() - started
@@ -184,6 +221,7 @@ def train(environment, steps, updates, seed):
     transitions = updates * steps * environment.num_envs
     return dict(transitions=transitions, training_wall_seconds=elapsed,
                 transitions_per_wall_second=transitions / elapsed, rollout_and_update_seconds=phases,
+                **({"phase_device_interval_ms": profile.milliseconds()} if profile else {}),
                 last_losses=losses[-1], weight_change=changes, last_reward=reward.mean().item(),
                 mean_reward=totals[0].item() / transitions, fall_resets=int(totals[1].item()),
                 weight_sha256={name: hashlib.sha256(value.cpu().numpy().tobytes()).hexdigest()
@@ -191,6 +229,7 @@ def train(environment, steps, updates, seed):
 
 
 def train_pair(args, model, initial, engine, reference, candidate, reference_graph, rumoca_graph):
+    config = args.training_config
     # SONIC's XML orders legs before the waist and arms. VelocityTask uses
     # waist and arms first, then legs. Head drives remain at their reset value.
     motor_ids = [*range(12, 29), *range(12)]
@@ -204,12 +243,12 @@ def train_pair(args, model, initial, engine, reference, candidate, reference_gra
                 ("mujoco-warp", reference, reference_graph), ("rumoca-substitutions", candidate, rumoca_graph),
             )}
             for environment in cases.values():
-                train(environment, args.training_rollout_steps, 1, args.training_seed)
+                train(environment, args.training_rollout_steps, 1, args.training_seed, config)
             results = {label: [] for label in cases}
             for pair in range(args.training_pairs):
                 order = cases if pair % 2 == 0 else reversed(cases)
                 for label in order:
-                    result = train(cases[label], args.training_rollout_steps, args.training_updates, args.training_seed)
+                    result = train(cases[label], args.training_rollout_steps, args.training_updates, args.training_seed, config)
                     results[label].append(result)
         finally:
             stream.synchronize()
@@ -221,6 +260,7 @@ def train_pair(args, model, initial, engine, reference, candidate, reference_gra
              for label, samples in results.items()}
     return dict(model="SONIC 089", worlds=reference.nworld, physics_steps_per_transition=4,
                 updates=args.training_updates, rollout_steps=args.training_rollout_steps, seed=args.training_seed,
+                policy=rollout_configuration(args.training_rollout_steps) if config is None else config,
                 reset_pose_sha256=hashlib.sha256(initial.qpos.tobytes() + initial.qvel.tobytes()).hexdigest(),
                 signals_sha256=hashlib.sha256(args.training_signals.read_bytes()).hexdigest(),
                 mujoco_warp_version=version("mujoco-warp"), rsl_rl_version=version("rsl-rl-lib"),

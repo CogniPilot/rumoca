@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+// Sparse launch and gather ordering follow MuJoCo Warp 4.1.0.
+// Copyright 2025 The Newton Developers.
+// Tensor coordinates follow NVIDIA Warp 1.20.1.
+// Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_ray_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::Launch1;
+using sonic_warp::Launch3;
+using sonic_warp::ScatterFloat;
+using sonic_warp::Tensor;
+
+template<typename T, typename... Index>
+__device__ T& element(Tensor<T> const& tensor, Index... index) {
+    int coordinates[] = {index...};
+    size_t offset = 0;
+    #pragma unroll
+    for (int axis = 0; axis < sizeof...(Index); ++axis) {
+        const int coord = coordinates[axis];
+        offset += size_t(coord < 0 ? coord + tensor.shape[axis] : coord) * size_t(tensor.strides[axis]);
+    }
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ size_t physical_thread() {
+    return size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
+        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+}
+
+template<unsigned Rank>
+__device__ size_t first_two_coordinates(size_t linear, sonic_warp::LaunchDomain<Rank> const& dim) {
+    if (dim.lanes_per_coordinate > 1) linear /= dim.lanes_per_coordinate;
+    if constexpr (Rank == 3) linear /= dim.shape[2];
+    return linear;
+}
+
+__device__ float accumulate(float const& coefficient, float const& direction, float value) {
+    const void* input[] = {&coefficient, &direction, &value};
+    void* output[] = {&value};
+    return RMC_NEWTON_RAY_ACCUMULATE(input, output, nullptr) ? NAN : value;
+}
+}
+
+extern "C" __global__ void sonic_newton_inertia_scale(
+    Launch1 dim, int nv, Tensor<int> widths, Tensor<int> offsets, Tensor<float> mass,
+    Tensor<int> /* compact dof count */, Tensor<int> /* compact dof map */, Tensor<float> scale)
+{
+    const size_t stride = size_t(blockDim.x) * gridDim.x;
+    for (size_t thread = physical_thread(); thread < dim.size; thread += stride) {
+        const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+        float trace = 0.0f;
+        for (int axis = 0; axis < nv; ++axis) {
+            const int diagonal = element(offsets, axis) + element(widths, axis) - 1;
+            const void* in[] = {&trace, &element(mass, world, diagonal)};
+            void* out[] = {&trace};
+            if (RMC_NEWTON_RAY_TRACE(in, out, nullptr)) trace = NAN;
+        }
+        const void* in[] = {&trace};
+        float &value = element(scale, world);
+        void* out[] = {&value};
+        if (RMC_NEWTON_RAY_INVERSE_TRACE(in, out, nullptr)) value = NAN;
+    }
+}
+
+extern "C" __global__ void sonic_newton_mass_ray(
+    Launch dim, Tensor<int> row_start, Tensor<uint64_t> entries, Tensor<float> mass,
+    Tensor<float> direction, Tensor<bool> skip, Tensor<float> product)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const size_t logical = first_two_coordinates(thread, dim);
+    const int world = logical / dim.shape[1], row = logical % dim.shape[1];
+    if (element(skip, world)) return;
+    const int start = element(row_start, row), end = element(row_start, row + 1);
+    float value = 0.0f;
+    for (int i = start; i < end; ++i) {
+        const uint64_t entry = element(entries, i);
+        value = accumulate(element(mass, world, int(entry >> 32)),
+                           element(direction, world, int(entry)), value);
+    }
+    element(product, world, row) = value;
+}
+
+extern "C" __global__ void sonic_newton_jacobian_ray(
+    Launch3 dim, Tensor<int> active, Tensor<int> widths, Tensor<int> offsets, Tensor<int> columns,
+    Tensor<float> jacobian, Tensor<float> /* reference acceleration */, Tensor<int> /* compact map */,
+    int capacity, Tensor<float> direction, Tensor<bool> skip, int stride, Tensor<float> product,
+    int /* phase */, int /* debug */, int* /* overflow */,
+    ScatterFloat /* Jacobian adjoint */, ScatterFloat /* direction adjoint */)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const size_t logical = first_two_coordinates(thread, dim);
+    const int world = logical / dim.shape[1], slot = logical % dim.shape[1];
+    if (element(skip, world)) return;
+    const int rows = min(element(active, world), capacity);
+    for (int row = slot; row < rows; row += stride) {
+        const int start = element(offsets, world, row);
+        const int width = element(widths, world, row);
+        float value = 0.0f;
+        for (int member = 0; member < width; ++member) {
+            const int i = start + member;
+            const int col = element(columns, world, 0, i);
+            value = accumulate(element(jacobian, world, 0, i), element(direction, world, col), value);
+        }
+        element(product, world, row) = value;
+    }
+}

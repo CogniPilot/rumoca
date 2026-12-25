@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Upper Cholesky operation order follows NVIDIA Warp 1.20.1.
+namespace rumoca_dense {
+
+__device__ inline void factor_pivot(float entry, float (&values)[2])
+{
+    const void* in[] = {&entry};
+    void* out[] = {values};
+    if (RMC_NEWTON_SEARCH_PIVOT(in, out, nullptr)) values[0] = values[1] = NAN;
+}
+
+__device__ inline float inverse_diagonal(float diagonal)
+{
+    const void* in[] = {&diagonal};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_RECIPROCAL(in, out, nullptr) ? NAN : result;
+}
+
+__device__ inline float scale_entry(float entry, float scale)
+{
+    const float operands[] = {entry, scale};
+    const void* in[] = {operands};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_SCALE(in, out, nullptr) ? NAN : result;
+}
+
+__device__ inline float eliminate(float entry, float first, float second)
+{
+    const float operands[] = {entry, first, second};
+    const void* in[] = {operands};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_ELIMINATE(in, out, nullptr) ? NAN : result;
+}
+
+// Called by one full warp. Each participating lane owns one upper column
+// and one right-hand side entry. Keep the upper Hessian for later updates
+// and use the strict lower triangle as shared scratch for transpose(U).
+template<int N>
+__device__ float solve(float* matrix, float rhs)
+{
+    static_assert(N > 0 && N < 32);
+    constexpr unsigned columns = (1u << N) - 1u;
+    const int lane = threadIdx.x;
+    __syncwarp();
+    float result = 0.0f;
+    if (lane < N) {
+        float column[N];
+        #pragma unroll
+        for (int row = 0; row < N; ++row)
+            column[row] = row <= lane ? matrix[row * N + lane] : 0.0f;
+
+        float inverse = 0.0f;
+        #pragma unroll
+        for (int pivot = 0; pivot < N; ++pivot) {
+            float values[2];
+            factor_pivot(__shfl_sync(columns, column[pivot], pivot), values);
+            const float upper = scale_entry(column[pivot], values[0]);
+            if (lane > pivot) matrix[lane * N + pivot] = upper;
+            #pragma unroll
+            for (int row = pivot + 1; row < N; ++row) {
+                const float left = __shfl_sync(columns, upper, row);
+                column[row] = eliminate(column[row], left, upper);
+            }
+
+            // Forward substitution consumes each new factor row in pivot order.
+            if (lane == pivot) {
+                inverse = inverse_diagonal(values[1]);
+                rhs = scale_entry(rhs, inverse);
+            }
+            const float solved = __shfl_sync(columns, rhs, pivot);
+            if (lane > pivot) rhs = eliminate(rhs, upper, solved);
+        }
+
+        __syncwarp(columns);
+        #pragma unroll
+        for (int pivot = N - 1; pivot >= 0; --pivot) {
+            if (lane == pivot) rhs = scale_entry(rhs, inverse);
+            const float solved = __shfl_sync(columns, rhs, pivot);
+            if (lane < pivot) rhs = eliminate(rhs, matrix[pivot * N + lane], solved);
+        }
+        result = rhs;
+    }
+    __syncwarp();
+    return result;
+}
+}  // namespace rumoca_dense

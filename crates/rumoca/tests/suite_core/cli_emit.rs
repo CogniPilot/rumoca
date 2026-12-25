@@ -503,7 +503,7 @@ fn missing_or_malformed_inventory_preserves_an_existing_product() {
         let receipt = fs::read_dir(state_dir)
             .expect("read inventory directory")
             .map(|entry| entry.expect("read inventory entry").path())
-            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .find(|path| path.extension().is_some_and(|ext| ext == "toml"))
             .expect("locate inventory");
         if corrupt {
             fs::write(receipt, b"[{").expect("damage inventory");

@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_CONTACT_JAC" %}
+{%- set signatures = [
+    ("COLUMN", ["real", "real", "real", "real", "real", "real", "real", "boolean", "boolean"],
+     [[6], [3], [3], [3, 3], [2], [4], [], [], []], "real", [8], false),
+] %}

@@ -9,6 +9,7 @@ use std::{
     fs::{self, File},
     path::{Path, PathBuf},
     process::Command,
+    time::Instant,
 };
 use toml::{Table, Value};
 
@@ -43,8 +44,11 @@ pub(crate) struct Args {
     assets: PathBuf,
     output: PathBuf,
     /// Interpreter used only for the pinned MuJoCo reference.
-    #[arg(long)]
-    python: PathBuf,
+    #[arg(long, required_unless_present = "compile_only")]
+    python: Option<PathBuf>,
+    /// Emit the two CUDA sources and ABI headers without assembling or replaying.
+    #[arg(long, conflicts_with = "baseline")]
+    compile_only: bool,
     #[arg(long, value_enum, default_value = "both")]
     backend: Backend,
     /// Previous gate.json from the same runner, for a second regression check.
@@ -114,7 +118,7 @@ fn median(mut samples: Vec<f64>) -> Result<f64> {
     Ok((samples[index] + samples[(samples.len() - 1) / 2]) * 0.5)
 }
 
-fn fixture_protocol(fixture: &Path, assets: &Path) -> Result<String> {
+pub(super) fn fixture_protocol(fixture: &Path, assets: &Path) -> Result<String> {
     let pins = fs::read_to_string(fixture.join("SHA256SUMS"))?;
     for line in pins.lines() {
         let (expected, relative) = line.split_once("  ").context("invalid SHA256SUMS row")?;
@@ -164,6 +168,7 @@ struct Benchmark<'a> {
     root: &'a Path,
     args: &'a Args,
     fixture: PathBuf,
+    assets: PathBuf,
     target: PathBuf,
     output: PathBuf,
     core: usize,
@@ -229,18 +234,35 @@ impl Benchmark<'_> {
         };
         first.insert("template".into(), Value::String(source_template.into()));
         files.push(Value::Table(Table::from_iter([
-            ("path".into(), Value::String("rollout.solve.json".into())),
-            ("template".into(), Value::String("layout.json.jinja".into())),
+            ("path".into(), Value::String("layout.h".into())),
+            (
+                "template".into(),
+                Value::String("gpu_layout.h.jinja".into()),
+            ),
         ])));
         manifest.extend(fs::read_to_string(self.fixture.join("profile.toml"))?.parse::<Table>()?);
         fs::write(self.target.join("target.toml"), toml::to_string(&manifest)?)?;
-        for file in [source_template, "layout.json.jinja"] {
+        for file in [source_template, "gpu_layout.h.jinja"] {
             fs::copy(self.fixture.join(file), self.target.join(file))?;
         }
         Ok(())
     }
 
-    fn build_scene(&self, scene: &str, directory: &Path) -> Result<()> {
+    fn stage_assets(&self) -> Result<()> {
+        fs::create_dir(&self.assets)?;
+        let name = "AgibotA3UltraP1.mo";
+        let model = fs::read_to_string(self.args.assets.join(name))?;
+        let model = model.replace(
+            "Rumoca.Systems.Humanoid.AgibotA3Ultra.Geometry",
+            "RumPakStd.Entities.AgibotA3Ultra.Geometry",
+        );
+        fs::write(self.assets.join(name), model)?;
+        let contacts = "Sonic089CollisionGeometry.mo";
+        fs::copy(self.args.assets.join(contacts), self.assets.join(contacts))?;
+        Ok(())
+    }
+
+    fn compile_scene(&self, scene: &str, directory: &Path) -> Result<()> {
         fs::create_dir(directory)?;
         let source = directory.join("AgibotVelocityTraining.mo");
         let kinematics = if self.args.branch_kinematics {
@@ -257,7 +279,7 @@ impl Benchmark<'_> {
                 scene == "collision",
             ),
         )?;
-        let mut compile = self.command(&self.args.compiler);
+        let mut compile = Command::new(&self.args.compiler);
         compile
             .arg("--cache-dir")
             .arg(self.output.join("cache"))
@@ -267,7 +289,7 @@ impl Benchmark<'_> {
         for root in [
             self.root.join("modelica/Rumoca"),
             self.root.join("modelica/packs/RumPakStd"),
-            self.args.assets.clone(),
+            self.assets.clone(),
             self.args.msl.clone(),
         ] {
             compile.arg("--source-root").arg(root);
@@ -277,8 +299,17 @@ impl Benchmark<'_> {
             .arg(&self.target)
             .arg("-o")
             .arg(directory);
+        let start = Instant::now();
         logged(&mut compile, &directory.join("export.log"))?;
-        write_layout(directory, self.args.staged_gpu)?;
+        println!(
+            "agibot/{scene} compile {:.3} s",
+            start.elapsed().as_secs_f64()
+        );
+        Ok(())
+    }
+
+    fn build_scene(&self, scene: &str, directory: &Path) -> Result<()> {
+        self.compile_scene(scene, directory)?;
         let cxx = std::env::var_os("CXX").unwrap_or_else(|| "c++".into());
         let mut host = self.command(&cxx);
         host.args([
@@ -356,8 +387,7 @@ impl Benchmark<'_> {
             entries.push("AgibotVelocityTraining_refresh_batch".into());
         }
         if self.args.staged_gpu {
-            let layout = read_layout(directory)?;
-            let runs = exact_refresh_runs(&layout)?;
+            let runs = exact_refresh_runs(directory)?;
             entries
                 .extend((0..runs).map(|run| format!("AgibotVelocityTraining_refresh_stage_{run}")));
         }
@@ -389,7 +419,12 @@ impl Benchmark<'_> {
                 };
                 rumoca.arg(directory.join("device.cubin")).args(launch);
             }
-            let mut reference = self.command(&self.args.python);
+            let mut reference = self.command(
+                self.args
+                    .python
+                    .as_deref()
+                    .context("MuJoCo reference interpreter required")?,
+            );
             reference
                 .arg(self.fixture.join("reference.py"))
                 .arg(self.args.assets.join("a3_089_rigid_foot_loop.xml"))
@@ -419,71 +454,15 @@ impl Benchmark<'_> {
     }
 }
 
-fn read_layout(directory: &Path) -> Result<serde_json::Value> {
-    Ok(serde_json::from_slice(&fs::read(
-        directory.join("rollout.solve.json"),
-    )?)?)
-}
-
-fn exact_refresh_runs(layout: &serde_json::Value) -> Result<u32> {
-    layout["exact_refresh_runs"]
-        .as_u64()
-        .and_then(|runs| u32::try_from(runs).ok())
+fn exact_refresh_runs(directory: &Path) -> Result<u32> {
+    let header = fs::read_to_string(directory.join("layout.h"))?;
+    header
+        .lines()
+        .find_map(|line| line.strip_prefix("constexpr unsigned refresh_stage_count = "))
+        .and_then(|count| count.strip_suffix(';'))
+        .and_then(|count| count.parse::<u32>().ok())
         .filter(|&runs| runs != 0)
         .context("the generated target has no supported exact refresh run count")
-}
-
-fn write_layout(directory: &Path, staged: bool) -> Result<()> {
-    let data = read_layout(directory)?;
-    let layout = &data["layout"];
-    let mut header = String::new();
-    use std::fmt::Write;
-    let count = |value: &serde_json::Value, name: &str| -> Result<u64> {
-        value
-            .as_u64()
-            .filter(|size| (1..=i32::MAX as u64).contains(size))
-            .with_context(|| format!("invalid {name}"))
-    };
-    let y_count = count(&layout["y_scalars"], "y_count")?;
-    for (name, value) in [
-        ("y_count", &layout["y_scalars"]),
-        ("p_count", &layout["p_scalars"]),
-        ("workspace_bytes", &data["workspace_bytes"]),
-    ] {
-        writeln!(header, "constexpr int {name} = {};", count(value, name)?)?;
-    }
-    let runs = if staged {
-        exact_refresh_runs(&data)?
-    } else {
-        0
-    };
-    writeln!(header, "constexpr unsigned refresh_stage_count = {runs};")?;
-    let mut published = Vec::new();
-    for (name, binding, width) in [
-        ("position", "position", 58),
-        ("velocity", "velocity", 57),
-        ("reset_position", "resetPosition", 58),
-        ("next_position", "nextPosition", 58),
-        ("next_velocity", "nextVelocity", 57),
-    ] {
-        let index = layout["bindings"][binding]["Y"]["index"]
-            .as_u64()
-            .with_context(|| format!("missing Solve binding {binding}"))?;
-        ensure!(
-            index <= y_count && width <= y_count - index,
-            "out-of-range AgiBot binding {binding}"
-        );
-        ensure!(
-            published
-                .iter()
-                .all(|&(start, end)| index + width <= start || end <= index),
-            "overlapping AgiBot binding {binding}"
-        );
-        published.push((index, index + width));
-        writeln!(header, "constexpr int {name} = {index};")?;
-    }
-    fs::write(directory.join("layout.h"), header)?;
-    Ok(())
 }
 
 fn check_ratio(name: &str, ratio: f64, baseline: Option<&Gate>, require_win: bool) -> Result<()> {
@@ -546,6 +525,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         root,
         args,
         fixture,
+        assets: output.join("modelica"),
         target: output.join("target"),
         output,
         core: match args.core {
@@ -553,7 +533,14 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
             None => super::first_allowed_core()?,
         },
     };
+    benchmark.stage_assets()?;
     benchmark.stage_target()?;
+    if args.compile_only {
+        for scene in ["free", "collision"] {
+            benchmark.compile_scene(scene, &benchmark.output.join(scene))?;
+        }
+        return Ok(());
+    }
     let mut gate = Gate {
         protocol,
         ratios: BTreeMap::new(),

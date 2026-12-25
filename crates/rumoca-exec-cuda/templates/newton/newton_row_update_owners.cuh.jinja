@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_ROW" %}
+{%- set signatures = [
+    ("UPDATE", ["real", "real", "real", "boolean", "boolean", "integer"],
+      [[], [], [], [], [], []], "real", [], false),
+] %}
+{%- set result_tuples = {"UPDATE": ["integer", "boolean", "boolean"]} %}

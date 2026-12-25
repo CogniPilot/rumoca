@@ -316,13 +316,6 @@ fn solve_template_blocks_value(
                 Ok(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
                 Err(_) => Value::from(()),
             },
-            // Exact algebraic refresh for pure-RHS targets: render before
-            // `derivative_rhs` so every algebraic `y` slot it reads is set.
-            // Absent (none) unless every algebraic slot has an exact assignment.
-            algebraic_assignments => match solve_lazy::explicit_algebraic_assignment_block(solve_problem, pure_calls)? {
-                Some(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
-                None => Value::from(()),
-            },
         }, handle.clone()),
         // The explicit initialization's parameter assignments (computed
         // parameters such as a weight matrix built from other parameters) for
