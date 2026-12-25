@@ -1353,17 +1353,18 @@ impl ShapeAnalyzer<'_> {
         input_values: Vec<Option<ProvenValue>>,
         span: Span,
     ) -> Result<(usize, ValueShape), ToDaeError> {
-        let function = self
-            .flat
+        // The model outlives this analyzer, so the callee is borrowed through a
+        // copy of that reference rather than cloned for every call site.
+        let flat = self.flat;
+        let function = flat
             .functions
             .get(&function_name)
-            .cloned()
             .ok_or_else(|| ToDaeError::unresolved_reference(reference.as_str(), span))?;
         let FunctionCallShapeCertificate {
             specialization,
             prefix,
             vectorized_inputs,
-        } = project_regular_call(reference, &function, &actual_inputs, &input_values, span)?;
+        } = project_regular_call(reference, function, &actual_inputs, &input_values, span)?;
 
         let occurrence = FunctionSpecializationKey {
             function: function_name,
