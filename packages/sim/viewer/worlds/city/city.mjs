@@ -13,6 +13,7 @@ import {mountDriveRecording} from '../../drive-recording.mjs';
 import {mountDistrictMap} from './district-map.mjs';
 import {catalogModelId, modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
 import {mountModelExplorer} from '../../model-explorer.mjs';
+import {frameQueue} from '../../frame-queue.mjs';
 import {mountPlanarMirrors} from '../../planar-mirrors.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from '../../scene-camera.mjs';
 import {inspectParameters} from '../../runtime-inspector.mjs';
@@ -139,18 +140,27 @@ function createRenderer(canvas, address, controls, signal) {
     label.hidden = false;
   }
   const mirrors = mountPlanarMirrors(renderer, signal);
+  const frames = frameQueue(renderer.getContext());
   return {
     captureRenderer: renderer,
+    /** Draws the scene, unless the GPU is behind; returns whether it drew. */
     render(scene, camera, mirroredBody) {
       if (native?.selected) {
         mirrors(scene, camera);
         native.draw(scene, camera);
-      } else {
-        mirrors(scene, camera, mirroredBody);
-        renderer.render(scene, camera);
+        return true;
       }
+      if (!frames.ready()) return false;
+      mirrors(scene, camera, mirroredBody);
+      renderer.render(scene, camera);
+      frames.submitted();
+      return true;
     },
-    setSize(width, height, updateStyle) { renderer.setSize(width, height, updateStyle); },
+    setSize(width, height, updateStyle) {
+      renderer.setSize(width, height, updateStyle);
+      // A resized canvas is blank, so its next frame is always drawn.
+      frames.clear();
+    },
     setPixelRatio(ratio) { renderer.setPixelRatio(ratio); },
   };
 }
@@ -307,7 +317,7 @@ async function run() {
       if (!seen.size) peerShown = undefined;
     }
     surface?.draw(camera,session.time());
-    renderer.render(scene, camera, mirroredBody);
+    const rendered = renderer.render(scene, camera, mirroredBody);
     audio.update(camera, !hud.paused);
 
     // The readout: the followed entity's pose, every scalar output by its own name, and the room.
@@ -324,6 +334,7 @@ async function run() {
     readout.textContent = line + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
     // The header's one line on a small screen.
     $('hudCompactReadout').textContent = shown.slice(0, 2).map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
+    return rendered;
   }
 
   mountModelExplorer(document.body, [
@@ -363,7 +374,6 @@ async function run() {
     const elapsed = (now - last) / 1000;
     owed = hud.paused ? 0 : Math.min(owed + elapsed, 0.25);
     last = now;
-    frames++;
     if (now - since >= 1000) {
       $('runStats').textContent = (frames * 1000 / (now - since)).toFixed(0) + ' FPS · ' + (simulated * 1000 / (now - since)).toFixed(2) + '× real time';
       frames = 0; simulated = 0; since = now;
@@ -384,7 +394,7 @@ async function run() {
     }
     values = session.read_bound(read);
     room?.send(frameOf(layout, values, frame), now);
-    draw();
+    if (draw()) frames++;
     requestAnimationFrame(tick);
   }
   draw();
