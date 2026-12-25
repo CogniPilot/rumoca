@@ -249,3 +249,37 @@ pub(crate) mod test_support {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use rumoca_ir_ast as ast;
+
+    use super::test_support::TestBodies;
+    use super::written_path;
+
+    /// A modification that names a class Instantiate never placed is refused
+    /// with EI098, naming the class, instead of being read somewhere else.
+    #[test]
+    fn a_written_scope_with_no_path_is_refused_with_its_class() {
+        let bodies = TestBodies::default();
+        let known = bodies.scope("a.b");
+        assert_eq!(
+            written_path(&bodies, Some(known)).expect("a written body has its path"),
+            Some(ast::QualifiedName::from_dotted("a.b"))
+        );
+
+        let unknown = ast::SourceScope::Lexical(rumoca_core::DefId::new(42));
+        let error = written_path(&bodies, Some(unknown))
+            .expect_err("a class with no path is a fault in the writer");
+
+        assert!(matches!(
+            *error,
+            crate::InstantiateError::MissingSourceContext { .. }
+        ));
+        assert_eq!(
+            error.to_string(),
+            "missing source context: a modification names a scope Instantiate did not write: \
+             no class has definition id 42"
+        );
+    }
+}
