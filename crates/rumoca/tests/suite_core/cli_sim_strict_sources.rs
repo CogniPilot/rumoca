@@ -2,7 +2,7 @@
 //! it when the package namespace or a local redeclaration changes.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn simulate(base: &Path, roots: &[&Path]) -> Output {
@@ -69,6 +69,23 @@ fn write_root(root: &Path, first: u32) {
     .unwrap();
 }
 
+/// A saved source selection under `base`'s cache. The store keeps each entry
+/// in a subfolder named by the first two digits of its key.
+fn saved_selection(base: &Path) -> PathBuf {
+    let paths = |dir: &Path| -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect()
+    };
+    paths(&base.join("cache/source-roots-v2/strict-source-closures"))
+        .into_iter()
+        .filter(|path| path.is_dir())
+        .flat_map(|shard| paths(&shard))
+        .find(|path| path.extension().is_some_and(|extension| extension == "bin"))
+        .expect("the first run saves its selection")
+}
+
 #[test]
 fn source_selection_follows_sibling_imports_redeclares_and_root_order() {
     let temp = tempfile::tempdir().unwrap();
@@ -90,11 +107,7 @@ fn source_selection_follows_sibling_imports_redeclares_and_root_order() {
     let roots = [primary.as_path(), alternate.as_path()];
     check_result(base, simulate(base, &roots), "0,2,2", false);
     check_result(base, simulate(base, &roots), "0,2,2", true);
-    let closure = fs::read_dir(base.join("cache/source-roots/strict-source-closures"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|extension| extension == "bin"))
-        .unwrap();
+    let closure = saved_selection(base);
     let serialized = fs::read(&closure).unwrap();
     let contains = |name: &[u8]| serialized.windows(name.len()).any(|window| window == name);
     assert!(contains(b"First.mo") && !contains(b"Second.mo"));
