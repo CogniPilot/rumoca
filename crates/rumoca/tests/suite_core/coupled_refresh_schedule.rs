@@ -47,6 +47,71 @@ package BlockAffine
 end BlockAffine;
 "#;
 
+/// Two equal models with the unknowns `a` and `f` in one linear block. `half`
+/// divides an array, which has no affinity rule. `InBlock` calls it in a row of
+/// the block and `OwnVariable` outside it, both with an argument that reads
+/// only the state. `OfUnknown` calls it with an unknown of the block, and
+/// `Checked` is `InBlock` with a function that asserts its input.
+const KNOWN_CALL_SOURCE: &str = r#"
+package KnownCall
+  function half
+    input Real r[2];
+    output Real g[2];
+  algorithm
+    g := r/2;
+    annotation(Inline=false);
+  end half;
+  model InBlock
+    Real x(start=1, fixed=true);
+    Real r[2] = {x,1};
+    Real a[2];
+    Real f[2];
+  equation
+    der(x) = -a[1];
+    a = {1,2} - x*f;
+    f = a - half(r);
+  end InBlock;
+  model OwnVariable
+    Real x(start=1, fixed=true);
+    Real r[2] = {x,1};
+    Real a[2];
+    Real f[2];
+    Real g[2] = half(r);
+  equation
+    der(x) = -a[1];
+    a = {1,2} - x*f;
+    f = a - g;
+  end OwnVariable;
+  function checkedHalf
+    input Real r[2];
+    output Real g[2];
+  algorithm
+    assert(r[1] > 0.5, "checkedHalf needs r[1] > 0.5");
+    g := r/2;
+    annotation(Inline=false);
+  end checkedHalf;
+  model Checked
+    Real x(start=1, fixed=true);
+    Real r[2] = {x,1};
+    Real a[2];
+    Real f[2];
+  equation
+    der(x) = -a[1];
+    a = {1,2} - x*f;
+    f = a - checkedHalf(r);
+  end Checked;
+  model OfUnknown
+    Real x(start=1, fixed=true);
+    Real a[2];
+    Real f[2];
+  equation
+    der(x) = -a[1];
+    a = {1,2} - x*f;
+    f = a - half(a);
+  end OfUnknown;
+end KnownCall;
+"#;
+
 const ZERO_SOURCE: &str = r#"
 model ZeroRefresh
   connector Port
@@ -172,6 +237,115 @@ fn state_dependent_tensor_coefficients_issue_block_affinity() {
                 .refresh_owners
                 .algebraic_projection_block_is_affine(index)
         );
+    }
+}
+
+/// Whether each block of more than one unknown is certified affine.
+fn coupled_block_flags(source: &str, model: &str) -> Vec<bool> {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, "known_call.mo")
+        .unwrap();
+    let model = lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).unwrap();
+    let continuous = &model.problem.continuous;
+    continuous
+        .algebraic_projection_plan
+        .blocks
+        .scalar_blocks()
+        .iter()
+        .enumerate()
+        .filter(|(_, block)| block.y_indices.len() > 1)
+        .map(|(index, _)| {
+            continuous
+                .refresh_owners
+                .algebraic_projection_block_is_affine(index)
+        })
+        .collect()
+}
+
+#[test]
+fn a_call_with_known_arguments_is_a_coefficient_of_its_block() {
+    let in_block = coupled_block_flags(KNOWN_CALL_SOURCE, "KnownCall.InBlock");
+    assert!(!in_block.is_empty() && in_block.iter().all(|&affine| affine));
+    assert_eq!(
+        in_block,
+        coupled_block_flags(KNOWN_CALL_SOURCE, "KnownCall.OwnVariable")
+    );
+    let of_unknown = coupled_block_flags(KNOWN_CALL_SOURCE, "KnownCall.OfUnknown");
+    assert!(!of_unknown.is_empty() && of_unknown.iter().all(|&affine| !affine));
+}
+
+#[test]
+fn a_coefficient_call_still_checks_its_assertion() {
+    let flags = coupled_block_flags(KNOWN_CALL_SOURCE, "KnownCall.Checked");
+    assert!(!flags.is_empty() && flags.iter().all(|&affine| affine));
+    let compiled = Compiler::new()
+        .model("KnownCall.Checked")
+        .compile_str(KNOWN_CALL_SOURCE, "known_call.mo")
+        .unwrap();
+    let run = |t_end: f64| {
+        simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end,
+                dt: Some(0.05),
+                ..Default::default()
+            },
+        )
+    };
+    // x falls from 1 and passes 0.5 between the two end times.
+    let result = run(0.4).unwrap();
+    let x = result.names.iter().position(|name| name == "x").unwrap();
+    assert!(result.data[x].iter().all(|&value| value > 0.5));
+    let error = run(2.0).expect_err("the assertion must stop the run");
+    assert!(
+        format!("{error:?}").contains("checkedHalf needs r[1] > 0.5"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_call_with_known_arguments_keeps_the_solution() {
+    let run = |model: &str| {
+        let compiled = Compiler::new()
+            .model(model)
+            .compile_str(KNOWN_CALL_SOURCE, "known_call.mo")
+            .unwrap();
+        simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 0.5,
+                dt: Some(0.05),
+                rtol: 1e-9,
+                atol: 1e-9,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let (in_block, own_variable) = (run("KnownCall.InBlock"), run("KnownCall.OwnVariable"));
+    let at = |result: &rumoca_sim::SimResult, name: &str, row: usize| {
+        let column = result.names.iter().position(|value| value == name).unwrap();
+        result.data[column][row]
+    };
+    assert_eq!(in_block.times, own_variable.times);
+    for row in 0..in_block.times.len() {
+        let x = at(&in_block, "x", row);
+        // a = c - x*(a - r/2), for c = {1, 2} and r = {x, 1}.
+        for (index, c, r) in [(1, 1.0, x), (2, 2.0, 1.0)] {
+            let a = (c + x * r / 2.0) / (1.0 + x);
+            for (name, expected) in [
+                (format!("a[{index}]"), a),
+                (format!("f[{index}]"), a - r / 2.0),
+            ] {
+                let actual = at(&in_block, &name, row);
+                assert!(
+                    (actual - expected).abs() < 1e-9,
+                    "{name} = {actual}, expected {expected}"
+                );
+                assert!((actual - at(&own_variable, &name, row)).abs() < 1e-8);
+            }
+        }
     }
 }
 

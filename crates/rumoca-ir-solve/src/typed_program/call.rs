@@ -439,10 +439,12 @@ impl SolvePureCallSite {
         &self,
         inputs: &[crate::affinity::Degree],
     ) -> Option<Vec<crate::affinity::Degree>> {
-        if inputs.len() != self.inputs.len() {
-            return None;
-        }
-        self.affinity.as_ref()?.output_degrees(inputs)
+        affinity::output_degrees(
+            self.affinity.as_deref(),
+            self.inputs.len(),
+            self.outputs.len(),
+            inputs,
+        )
     }
 
     pub(crate) fn projected_input_coordinate(&self, output: usize) -> Option<(usize, usize)> {
@@ -522,10 +524,12 @@ impl SolvePureCallDirectionalSite {
         &self,
         inputs: &[crate::affinity::Degree],
     ) -> Option<Vec<crate::affinity::Degree>> {
-        if inputs.len() != self.inputs.len() {
-            return None;
-        }
-        self.affinity.as_ref()?.output_degrees(inputs)
+        affinity::output_degrees(
+            self.affinity.as_deref(),
+            self.inputs.len(),
+            self.outputs.len(),
+            inputs,
+        )
     }
 
     pub(crate) fn projected_input_coordinate(&self, output: usize) -> Option<(usize, usize)> {

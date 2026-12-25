@@ -70,13 +70,27 @@ impl InputInteractions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::typed_program) struct Affinity(Box<[InputInteractions]>);
 
-impl Affinity {
-    pub(in crate::typed_program) fn output_degrees(
-        &self,
-        inputs: &[Degree],
-    ) -> Option<Vec<Degree>> {
-        self.0.iter().map(|output| output.degree(inputs)).collect()
+/// The degrees of a pure call's outputs, given those of its `input_count`
+/// inputs. The outputs are functions of the inputs alone, so inputs that are
+/// all independent leave every output independent, whatever the body does. Any
+/// other call needs the body's `summary`, which says what each output reads.
+pub(in crate::typed_program) fn output_degrees(
+    summary: Option<&Affinity>,
+    input_count: usize,
+    output_count: usize,
+    inputs: &[Degree],
+) -> Option<Vec<Degree>> {
+    if inputs.len() != input_count {
+        return None;
     }
+    if inputs.iter().all(|&input| input == Degree::Independent) {
+        return Some(vec![Degree::Independent; output_count]);
+    }
+    summary?
+        .0
+        .iter()
+        .map(|output| output.degree(inputs))
+        .collect()
 }
 
 pub(in crate::typed_program) fn derive(
