@@ -3372,6 +3372,29 @@ fresh CUDA context. Check for `replaying at full scatter capacity` in the
 log before interpreting results. Passing `--scatter-capacity 1 1 1` on this
 fixture exercises the retry. Omit the option to always use full buffers.
 
+To reduce each world's 61 gradient squares with one CUDA warp, add
+`--warp-gradient`. Here “warp” means a group of 32 NVIDIA threads. The
+native solver uses the same generated Modelica binned sum operators as
+MicroDuck. Each lane handles its own axis and, when present, the axis
+32 places later. No per-axis sort or cross-world reduction is needed.
+Use a `--binned` directory built with `cargo xtask verify cuda-binned`
+so its generated headers are available.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/local-gradient" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 \
+  --warp-gradient --training-updates 5 --rollout-samples 5
+```
+
+This regenerates the gradient kernel even during stage replay. The ordinary
+keyed kernel remains available by omitting `--warp-gradient`. To measure
+the difference, replay `"$BUILD/local-gradient/reference.npz"` using the
+same counts and scatter budgets. A fresh batch capture includes the initial
+and final Newton gradients and squared norms from every world and substep.
+Both paths compare those fields bitwise. The local reduction rejects old
+archives missing these fields.
+
 This is a short hosted-policy benchmark. It does not exercise the Sim
 GUI, run the published SONIC network or train MJLab's default RSL-RL MLP.
 

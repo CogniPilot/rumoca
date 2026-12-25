@@ -127,6 +127,10 @@ pub(super) fn stage(
 ) -> Result<()> {
     if !zip.file_names().any(|name| name == "batch_ctrl.npy") {
         ensure!(
+            !args.warp_gradient,
+            "--warp-gradient requires a batch trace with initial and final gradients"
+        );
+        ensure!(
             args.policy_build.is_none(),
             "policy comparison needs independent controls"
         );
@@ -168,14 +172,33 @@ pub(super) fn stage(
             i64::from(args.training_updates).to_le_bytes(),
         )?;
     }
+    // Earlier record-based comparisons did not retain these solver boundaries.
+    // The local reduction always needs a direct witness for both passes.
+    let captured_gradients = has_gradient_trace(zip);
+    ensure!(
+        !args.warp_gradient || captured_gradients,
+        "recapture with --compare-warp to verify --warp-gradient on a trace with solver gradients"
+    );
     for index in 0..args.training_updates {
         let mut episode = Episode::new(zip, target, index)?;
         episode.stage_batch(attachments)?;
+        if captured_gradients {
+            episode.stage_gradients()?;
+        }
         if args.policy_build.is_some() {
             episode.stage_policy(args.ppo_epochs.is_some())?;
         }
     }
     Ok(())
+}
+
+fn has_gradient_trace(zip: &ZipArchive<File>) -> bool {
+    zip.file_names().any(|name| {
+        name.ends_with("batch_initial_grad.npy")
+            || name.ends_with("batch_initial_grad_dot.npy")
+            || name.ends_with("batch_final_grad.npy")
+            || name.ends_with("batch_final_grad_dot.npy")
+    })
 }
 
 struct Episode<'a> {
@@ -234,6 +257,22 @@ impl<'a> Episode<'a> {
             let shape = [SAMPLES, SAMPLES, width];
             let rank = if width == 1 { 2 } else { 3 };
             self.field(&format!("batch_{name}"), storage, &shape[..rank])?;
+        }
+        Ok(())
+    }
+
+    fn stage_gradients(&mut self) -> Result<()> {
+        for phase in ["initial", "final"] {
+            self.field(
+                &format!("batch_{phase}_grad"),
+                Format::F32,
+                &[SAMPLES, SAMPLES, DOFS],
+            )?;
+            self.field(
+                &format!("batch_{phase}_grad_dot"),
+                Format::F32,
+                &[SAMPLES, SAMPLES],
+            )?;
         }
         Ok(())
     }
@@ -434,6 +473,19 @@ mod tests {
                 .field("batch_site_xpos", Format::F64, &[24, 24, 12])
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_gradients_cannot_skip_the_stage_check() -> Result<()> {
+        let legacy = archive(None, &["initial_grad_dot"])?;
+        assert!(!has_gradient_trace(&legacy));
+        let mut partial = archive(Some(2), &["update_1_batch_final_grad_dot"])?;
+        assert!(has_gradient_trace(&partial));
+        let target = tempfile::tempdir()?;
+        let mut episode = Episode::new(&mut partial, target.path(), 1)?;
+        let error = episode.stage_gradients().unwrap_err();
+        assert!(error.to_string().contains("update_1_batch_initial_grad"));
         Ok(())
     }
 

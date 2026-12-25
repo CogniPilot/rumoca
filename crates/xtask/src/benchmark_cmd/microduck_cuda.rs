@@ -437,19 +437,11 @@ impl Benchmark {
             .binned
             .clone()
             .unwrap_or_else(|| args.output.with_file_name("binned"));
-        let generated = args.output.join("generated");
-        fs::create_dir_all(&generated)?;
-        for owner in ["encoding", "reduce", "round", "apply"] {
-            let name = format!("binned_{owner}.cuh");
-            let source = binned.join("generated").join(&name);
-            fs::copy(&source, generated.join(name)).with_context(|| {
-                format!(
-                    "build {} with cargo xtask verify cuda-binned",
-                    source.display()
-                )
-            })?;
-        }
-        super::cuda_radix::binned::stage_bridges(root, &generated)
+        super::cuda_radix::binned::stage_gradient_headers(
+            root,
+            &binned,
+            &args.output.join("generated"),
+        )
     }
 
     fn replay_walking(args: &MicroduckCudaArgs, trace: &Path, servo: Option<&Path>) -> Result<()> {

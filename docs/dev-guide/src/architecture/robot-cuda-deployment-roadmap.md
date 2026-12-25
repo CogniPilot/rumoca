@@ -704,6 +704,39 @@ launches and zero phase mismatches in each arm. The native graph used
 policy on short episodes. Long walking episodes, the published policy
 and large-batch MJLab training remain open comparisons.
 
+#### Per-world AgiBot gradient reduction
+
+`--warp-gradient` assigns each world 32 threads. Lanes 0 through 28 each
+process two axes, and the last three lanes process one. They reuse
+MicroDuck's generated binned sum and rounding operators. This removes
+the fixed-width gradient sort while retaining keyed reduction for the
+sparse Hessian and force transpose.
+
+| Five-update schedule | Median ms | Policy transitions/s |
+| --- | ---: | ---: |
+| Stock MuJoCo Warp 4.1.0, deterministic ALL | 2,823.703 | 254.98 |
+| Rumoca keyed gradient, replay of the same archive | 571.794 | 1,259.19 |
+| Rumoca local gradient, paired with Warp | 535.907 | 1,343.52 |
+
+The local path gained 6.7% over the keyed replay and achieved **5.2690×**
+the paired deterministic throughput. The extra 357,120 initial and final
+gradient components and squared norms matched bitwise across the five
+updates. They were recorded outside timing. The existing trajectory,
+controller and optimizer checks also passed.
+
+In a three-update Nsight run, both engines made 72 initial and 442
+subsequent gradient launches. The local kernel used 24 blocks of 32
+threads and 82 registers per thread. Stock Warp used six blocks of
+256 threads and 24 registers per thread. The native kernel count dropped
+from 39,166 to 36,226. Both engines submitted 167 graphs and performed
+only device-to-device copies in the measured interval.
+
+An isolated MicroDuck rerun checked the shared reduction with one PPO
+update per sample. Across five samples the medians were 18.681 ms for
+Rumoca and 76.327 ms for deterministic Warp ALL, or 7,708.26 and 1,886.63
+policy transitions/s (**4.0857×**). All 23,848 contact and constraint
+rows and 2,880 actor, critic and Adam values matched bitwise.
+
 The current records cover two different AgiBot tasks on the RTX 3090 at
 320 environments. The SONIC 089 control measured 203.3 transitions/s with
 stock Warp and 206.3 transitions/s with the staged substitutions inside its

@@ -128,6 +128,9 @@ pub(crate) struct NewtonInitArgs {
         conflicts_with_all = ["reference_hessian_seed", "reference_ray", "native_rollout", "live_convex_gjk"],
     )]
     standalone_rollout: bool,
+    /// Compile a per-world binned warp reduction for the gradient norm, even during stage replay.
+    #[arg(long, requires = "standalone_rollout")]
+    warp_gradient: bool,
     /// Initial per-world record budgets. Retry at full capacity if any producer overflows.
     #[arg(long, requires = "standalone_rollout", num_args = 3,
         value_names = ["HESSIAN", "DELTA", "TRANSPOSE"],
@@ -360,6 +363,37 @@ fn build_resident(
         ensure!(path.is_file(), "missing generated stage {}", path.display());
         return Ok(path.canonicalize()?);
     }
+    let output = generate_resident(root, device, model, bindings, sources)?;
+    compile_kernel(device, &output, sources[0], artifact, floating_point)
+}
+
+fn compile_kernel(
+    device: &Args,
+    output: &Path,
+    source: &str,
+    artifact: &str,
+    flags: &[&str],
+) -> Result<PathBuf> {
+    let generated = output.join("generated");
+    let cubin = output.join(artifact);
+    checked(
+        nvcc(device, &generated, None)
+            .args(flags)
+            .arg("--cubin")
+            .arg(generated.join(source))
+            .arg("-o")
+            .arg(&cubin),
+    )?;
+    Ok(cubin)
+}
+
+fn generate_resident(
+    root: &Path,
+    device: &Args,
+    model: &str,
+    bindings: &str,
+    sources: &[&str],
+) -> Result<PathBuf> {
     let fixture = root.join("examples/benchmarks/agibot_speed");
     let output = create_build(device)?;
     let target = output.join("target");
@@ -384,17 +418,7 @@ fn build_resident(
     manifest.remove("completion_message");
     fs::write(manifest_path, toml::to_string(&manifest)?)?;
     compile_model(root, device, &output, &fixture, model)?;
-    let generated = output.join("generated");
-    let cubin = output.join(artifact);
-    checked(
-        nvcc(device, &generated, None)
-            .args(floating_point)
-            .arg("--cubin")
-            .arg(generated.join(sources[0]))
-            .arg("-o")
-            .arg(&cubin),
-    )?;
-    Ok(cubin)
+    Ok(output)
 }
 
 fn build_search(root: &Path, device: &Args, output: &Path) -> Result<(PathBuf, Vec<String>)> {
@@ -490,7 +514,11 @@ impl solver::Kernels<'_> {
                 !args.standalone_rollout,
             )?;
         }
-        self.stage(target)
+        self.stage(target)?;
+        if args.warp_gradient {
+            fs::write(target.join("warp_gradient"), [])?;
+        }
+        Ok(())
     }
 }
 

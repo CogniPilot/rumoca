@@ -50,7 +50,7 @@ CREATE TEMP VIEW hosted_phases AS
 WITH sequence AS (
   SELECT *, ordinal % 56 AS position FROM hosted_submissions
 )
-SELECT pid, launch, ordinal, coalesce(off_device, 0) AS off_device,
+SELECT pid, launch, ordinal,
   CASE WHEN max(entry = 'hosted_policy_predict') THEN 'update'
        WHEN max(entry = 'hosted_policy_actor') THEN 'decision'
        WHEN max(entry = 'sonic_policy_scatter_motor') THEN 'held'
@@ -78,8 +78,20 @@ SELECT arm, count(*) AS submissions, sum(phase != expected) AS wrong_phase,
        sum(phase = 'decision') AS decisions, sum(phase = 'held') AS held,
        sum(phase = 'physics') AS physics, sum(phase = 'transition') AS transitions,
        sum(phase = 'update') AS updates, sum(phase = 'reset') AS resets,
-       epochs, kernels, sum(off_device) AS off_device
+       epochs, kernels,
+       (SELECT coalesce(sum(off_device), 0) FROM hosted_copies c
+        WHERE c.pid = hosted_phases.pid) AS off_device
 FROM hosted_phases JOIN hosted_runs USING (pid) GROUP BY pid ORDER BY arm;
+
+-- Gradient reductions may use different schedules even when both arms
+-- execute the same number of Newton sweeps.
+SELECT arm, entry, count(*) AS launches, gridX, blockX, registersPerThread
+FROM hosted_kernels JOIN hosted_runs USING (pid)
+WHERE NOT walking AND (entry GLOB '_update_gradient_grad_*'
+    OR entry GLOB 'sonic_newton_initial_gradient_*'
+    OR entry GLOB 'sonic_newton_stable_gradient_*')
+GROUP BY pid, entry, gridX, blockX, registersPerThread
+ORDER BY arm, entry;
 
 -- Compare order and geometry across all ticks. Names and register counts
 -- remain visible even where both grids and block sizes agree.

@@ -396,6 +396,16 @@ impl<'a> Step<'a> {
             .count
             .ok_or("missing contact count")?;
         let mut history = Vec::new();
+        let [_, initial, initial_dot] = self.gradient.outputs();
+        let [_, final_grad, final_dot, _] = self.iteration.gradient.outputs;
+        let audit_gradients = source.root.join("batch_initial_grad.bin").try_exists()?
+            || !self.scatter.uses_records();
+        let gradients = [
+            ("initial_grad", initial, DOFS),
+            ("initial_grad_dot", initial_dot, 1),
+            ("final_grad", final_grad, DOFS),
+            ("final_grad_dot", final_dot, 1),
+        ];
         for (name, ptr, width) in [
             ("status_collision", self.geometry.status(), 1),
             ("status_constraints", self.contacts.status(), 1),
@@ -416,6 +426,7 @@ impl<'a> Step<'a> {
             ("euler_output_qacc_warmstart", self.state.warmstart, DOFS),
         ]
         .into_iter()
+        .chain(gradients.into_iter().filter(|_| audit_gradients))
         .chain(self.geometry.attachment_outputs())
         {
             history.push(Field {

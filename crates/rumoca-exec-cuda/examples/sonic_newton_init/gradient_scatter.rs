@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Bind the per-DOF gradient to the same radix and binned reduction as the Hessian.
+//! Reduce gradient squares either through keyed records or within one warp per world.
 
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUstream, CudaGraphStage, CudaKernelStage, DOFS, Result, Source,
@@ -32,7 +32,7 @@ pub(crate) struct Replay {
     fields: Fields,
     arguments: [Arg; 15],
     fault: CUdeviceptr,
-    scatter: Scatter,
+    scatter: Option<Scatter>,
     reference: Option<Reference>,
 }
 
@@ -83,10 +83,22 @@ impl Replay {
                 libraries: libraries.map(Path::to_owned),
             })
         })?;
-        let [radix, binned] = libraries;
-        let scatter = Scatter::prepare(source, radix, binned, CELLS, fields.norm, WORLD_COUNT)?;
+        let (entry, scatter) = if source.root.join("warp_gradient").try_exists()? {
+            if !source.standalone {
+                return Err("warp-local gradient requires standalone rollout".into());
+            }
+            let name = match pass {
+                Pass::Initial => "sonic_newton_initial_gradient_warp",
+                Pass::Stable => "sonic_newton_stable_gradient_warp",
+            };
+            (name, None)
+        } else {
+            let [radix, binned] = libraries;
+            let scatter = Scatter::prepare(source, radix, binned, CELLS, fields.norm, WORLD_COUNT)?;
+            (entry, Some(scatter))
+        };
         let fault = source.upload(&[0_i32.to_le_bytes()], 0)?;
-        let arguments = arguments(fields, fault, &scatter);
+        let arguments = arguments(fields, fault, scatter.as_ref());
         Ok(Self {
             function: source.device.get_function(module, entry)?,
             fields,
@@ -98,10 +110,15 @@ impl Replay {
     }
 
     fn kernel<'a>(&self, arguments: &'a [Arg], predecessors: &'a [usize]) -> CudaKernelStage<'a> {
+        let (blocks, threads) = if self.scatter.is_some() {
+            ((CELLS as u32).div_ceil(BLOCK), BLOCK)
+        } else {
+            (WORLDS, 32)
+        };
         CudaKernelStage {
             function: self.function,
-            grid: [(CELLS as u32).div_ceil(BLOCK), 1, 1],
-            block: [BLOCK, 1, 1],
+            grid: [blocks, 1, 1],
+            block: [threads, 1, 1],
             shared_bytes: 0,
             arguments,
             predecessors,
@@ -117,16 +134,23 @@ impl Replay {
             done,
             ..self.fields
         };
-        let args = arguments(fields, self.fault, &self.scatter);
+        let args = arguments(fields, self.fault, self.scatter.as_ref());
         Kernel::rebind(self.kernel(&[], predecessors), args.into())
     }
 
-    pub(crate) fn reset_stages(&self) -> [CudaGraphStage<'static>; 2] {
-        self.scatter.reset_stages()
+    pub(crate) fn reset_stages(&self) -> impl Iterator<Item = CudaGraphStage<'static>> {
+        self.scatter.iter().flat_map(Scatter::reset_stages)
+    }
+
+    pub(crate) fn uses_records(&self) -> bool {
+        self.scatter.is_some()
     }
 
     pub(crate) fn publish(&self, source: &Source<'_>, stream: CUstream) -> Result<()> {
-        self.scatter.enqueue(source.device, stream)
+        if let Some(scatter) = &self.scatter {
+            scatter.enqueue(source.device, stream)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn enqueue_producer(&self, source: &Source<'_>) -> Result<()> {
@@ -149,16 +173,18 @@ impl Replay {
         let [radix, binned] = reference.libraries.each_ref();
         let scatter = Scatter::prepare(source, radix, binned, CELLS, fields.norm, WORLD_COUNT)?;
         let fault = source.upload(&[0_i32.to_le_bytes()], 0)?;
-        let args = arguments(fields, fault, &scatter);
+        let args = arguments(fields, fault, Some(&scatter));
         let stage = CudaKernelStage {
             function: reference.function,
             ..self.kernel(&args, &[])
         };
         let graph = unsafe { source.device.build_kernel_graph(&[stage]) }?;
         unsafe { graph.enqueue(CUstream::null()) }?;
-        let compared =
-            self.scatter
-                .compare_records(source.device, &scatter, "Newton gradient scatter")?;
+        let compared = self
+            .scatter
+            .as_ref()
+            .ok_or("gradient record comparison requires keyed reduction")?
+            .compare_records(source.device, &scatter, "Newton gradient scatter")?;
         println!(
             "Newton gradient scatter: {compared} contribution keys and Binary32 squares matched pinned Warp bitwise"
         );
@@ -169,13 +195,16 @@ impl Replay {
         let mut flag = [0; 4];
         source.device.copy_bytes_d2h(&mut flag, self.fault)?;
         if flag != [0; 4] {
+            if !self.uses_records() {
+                return Err("warp-local gradient launch or contribution failed".into());
+            }
             return Err("Newton gradient scatter exceeded its DOF capacity".into());
         }
         Ok(())
     }
 }
 
-fn arguments(fields: Fields, fault: CUdeviceptr, scatter: &Scatter) -> [Arg; 15] {
+fn arguments(fields: Fields, fault: CUdeviceptr, scatter: Option<&Scatter>) -> [Arg; 15] {
     let dofs = |address| contiguous(address, 4, &[WORLD_COUNT, DOFS]);
     let empty = || Arg::Aggregate(Box::new([0; 4]));
     [
@@ -193,6 +222,6 @@ fn arguments(fields: Fields, fault: CUdeviceptr, scatter: &Scatter) -> [Arg; 15]
         empty(),
         empty(),
         empty(),
-        scatter.descriptor(),
+        scatter.map_or_else(empty, Scatter::descriptor),
     ]
 }

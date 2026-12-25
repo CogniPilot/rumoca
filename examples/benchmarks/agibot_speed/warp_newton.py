@@ -60,6 +60,12 @@ def batch_values(data):
     return result
 
 
+def gradient_values(phase, gradient, squared, width):
+    # The Cholesky buffer has extra lanes after the live DOFs.
+    return {f"batch_{phase}_grad": gradient[:STEPS].numpy()[:, :width].copy(),
+            f"batch_{phase}_grad_dot": squared[:STEPS].numpy()}
+
+
 def capture_euler_step(gpu_model, data, trace, batch=False):
     """Capture the consumer of the live final Newton mass product."""
     before = host_fields(data, ("qpos", "qvel", "time"))
@@ -143,6 +149,8 @@ def capture(model, initial, worlds, deterministic=False, post_line_gradient=Fals
             if not hessian:
                 hessian.update({f"initial_{name}": values for name, values in
                                 host_fields(context, ("h", "grad", "Jaref", "grad_dot", "inertia_scale")).items()})
+                if batch:
+                    hessian.update(gradient_values("initial", context.grad, context.grad_dot, model.nv))
                 hessian["initial_state"] = d.efc.state[0:1].numpy()[0]
                 hessian["initial_force"] = d.efc.force[0:1].numpy()[0]
                 hessian["initial_qfrc_constraint"] = d.qfrc_constraint[0:1].numpy()[0]
@@ -213,6 +221,8 @@ def capture(model, initial, worlds, deterministic=False, post_line_gradient=Fals
             if len(product) != 6:
                 raise RuntimeError(f"Incomplete initial Newton products: {sorted(product)}")
             outputs = host_fields(d, STATE_OUTPUTS)
+            if batch:
+                outputs.update(gradient_values("final", context.grad, context.grad_dot, model.nv))
             outputs.update(host_fields(d.efc, ROW_OUTPUTS))
             if "initial_search" not in hessian:
                 raise RuntimeError("Missing initial Newton factorization")
@@ -325,11 +335,29 @@ def verify(trace):
     }
 
 
-def capture_audit_step(engine, data):
-    """Save the integrator's temporary solve output only in the untimed graph."""
+def capture_audit_step(engine, data, gradient_shape):
+    """Retain solver temporaries only in the untimed graph."""
     acceleration = wp.empty_like(data.qacc)
+    gradients = {phase: (wp.empty(gradient_shape, dtype=wp.float32), wp.empty_like(data.time))
+                 for phase in ("initial", "final")}
     factor_solve = smooth.factor_solve_i
+    solve = solver._solve
+    update = solver._update_gradient
     solves = 0
+    initial = False
+
+    def save_initial(m, d, ctx, *args, **kwargs):
+        nonlocal initial
+        update(m, d, ctx, *args, **kwargs)
+        if not initial:
+            wp.copy(gradients["initial"][0], ctx.grad)
+            wp.copy(gradients["initial"][1], ctx.grad_dot)
+            initial = True
+
+    def save_final(m, d, ctx, *args, **kwargs):
+        solve(m, d, ctx, *args, **kwargs)
+        wp.copy(gradients["final"][0], ctx.grad)
+        wp.copy(gradients["final"][1], ctx.grad_dot)
 
     def snapshot(m, d, mass, factor, diagonal, output, rhs, *args, **kwargs):
         nonlocal solves
@@ -338,14 +366,17 @@ def capture_audit_step(engine, data):
             wp.copy(acceleration, output)
             solves += 1
 
-    with patch.object(smooth, "factor_solve_i", snapshot), wp.ScopedCapture() as capture:
+    with (patch.object(smooth, "factor_solve_i", snapshot),
+          patch.object(solver, "_solve", save_final),
+          patch.object(solver, "_update_gradient", save_initial),
+          wp.ScopedCapture() as capture):
         mjw.step(engine, data)
-    if solves != 1:
-        raise RuntimeError("Expected one damping-adjusted solve in the captured Warp step")
-    return capture.graph, acceleration
+    if solves != 1 or not initial:
+        raise RuntimeError("Missing gradient or damping-adjusted solve in the captured Warp step")
+    return capture.graph, (acceleration, gradients)
 
 
-def audit_step(data, policy, expected, step, *, stock_default=False, record=False, acceleration=None):
+def audit_step(data, policy, expected, step, *, stock_default=False, temporaries=None):
     frames = attachment_frames(data, STEPS)
     if policy and policy.status.numpy().any():
         raise RuntimeError(f"Stock Warp policy failed at substep {step}")
@@ -357,13 +388,16 @@ def audit_step(data, policy, expected, step, *, stock_default=False, record=Fals
         return
     values = batch_values(data)
     values.update({f"batch_{name}": value for name, value in frames.items()})
-    if acceleration is not None:
+    if temporaries is not None:
+        acceleration, gradients = temporaries
         values["batch_euler_step_acceleration"] = acceleration.numpy()
+        for phase, (gradient, squared) in gradients.items():
+            values.update(gradient_values(phase, gradient, squared, data.qvel.shape[1]))
     for key, value in values.items():
         target = expected[key][step]
         if target.shape != value.shape or target.dtype != value.dtype or not np.isfinite(value).all():
             raise RuntimeError(f"Invalid Warp graph output at substep {step} in {key}")
-        if record:
+        if temporaries is not None:
             target[...] = value
         elif not np.array_equal(value.view(np.uint32), target.view(np.uint32)):
             raise RuntimeError(f"Stock Warp graph differs at substep {step} in {key}")
@@ -409,9 +443,9 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
 
         episodes = learner.episodes(reset, training_updates) if learner else [(None, None)]
         references = [trace]
-        audit_graph, acceleration = capture_graph.graph, None
+        audit_graph, temporaries = capture_graph.graph, None
         if training_updates > 1:
-            audit_graph, acceleration = capture_audit_step(engine, data)
+            audit_graph, temporaries = capture_audit_step(engine, data, trace["initial_grad"].shape)
             trace["training_updates"] = np.int64(training_updates)
             for _ in range(1, training_updates):
                 references.append({name: np.empty_like(value) for name, value in trace.items()
@@ -442,7 +476,7 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
                         wp.capture_launch(transitions[step // 4])
                     if not sample:
                         audit_step(data, policy, references[index], step, stock_default=stock_default,
-                                   record=record, acceleration=acceleration if record else None)
+                                   temporaries=temporaries if record else None)
                 if update is not None:
                     wp.capture_launch(update)
                     if not sample and training_updates > 1:

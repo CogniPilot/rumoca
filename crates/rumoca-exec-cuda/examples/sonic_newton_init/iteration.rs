@@ -135,13 +135,17 @@ impl Inputs<'_> {
         let transpose = self.gradient.transpose();
         let transpose_stages =
             transpose.map(|transpose| transpose.iteration(buffers.done, [&[4], &[7, 8, 9]]));
-        let gradient_parents = if transpose.is_some() {
-            &[0, 1][..]
-        } else {
-            &[6, 7, 8, 9][..]
-        };
-        let gradient_scatter =
-            scatter.map(|scatter| scatter.iteration(buffers.done, gradient_parents));
+        let gradient_scatter = scatter.map(|scatter| {
+            // After transpose publication the next section already waits for
+            // every gradient input. Only the keyed path needs the reset nodes.
+            let parents: &[usize] = match (transpose.is_some(), scatter.uses_records()) {
+                (true, true) => &[0, 1],
+                (true, false) => &[],
+                (false, true) => &[6, 7, 8, 9],
+                (false, false) => &[6, 7],
+            };
+            scatter.iteration(buffers.done, parents)
+        });
         let mut finish = self.search.iteration(source, buffers.done)?;
         let final_search = finish.len() - 1;
         finish.push(self.convergence.iteration(source, &[final_search])?);
@@ -157,7 +161,9 @@ impl Inputs<'_> {
             } else {
                 &mut before
             };
-            stages.extend(scatter.reset_stages());
+            for reset in scatter.reset_stages() {
+                stages.push(reset);
+            }
             stages.push(producer.stage());
         }
         let first_reset = before.len();

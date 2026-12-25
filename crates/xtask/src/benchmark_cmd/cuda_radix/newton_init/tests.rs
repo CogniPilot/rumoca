@@ -82,6 +82,57 @@ const ROLLOUT: &[&str] = &[
 ];
 
 #[test]
+fn warp_gradient_is_opt_in_and_allows_reuse_of_other_stages() {
+    let args = Cli::try_parse_from(ROLLOUT).unwrap().options;
+    assert!(!args.warp_gradient);
+    let mut standalone = ROLLOUT.to_vec();
+    standalone.extend(["--warp-gradient", "--replay-stages", "previous"]);
+    let args = Cli::try_parse_from(standalone).unwrap().options;
+    assert!(args.warp_gradient && args.standalone_rollout);
+    assert_eq!(args.replay_stages, Some("previous".into()));
+
+    let mut missing = ROLLOUT.to_vec();
+    missing.truncate(missing.iter().position(|arg| *arg == "--check").unwrap());
+    missing.push("--warp-gradient");
+    assert_eq!(
+        Cli::try_parse_from(missing).unwrap_err().kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+}
+
+#[test]
+fn warp_gradient_stages_the_cuda_binned_owners_and_bridges() -> anyhow::Result<()> {
+    use super::super::{binned::stage_gradient_headers, scatter_fixtures};
+    use std::{fs, path::Path};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let build = tempfile::tempdir()?;
+    let binned = build.path().join("binned");
+    let generated = build.path().join("warp-gradient/generated");
+    fs::create_dir_all(binned.join("generated"))?;
+    let owners = [
+        "binned_encoding.cuh",
+        "binned_reduce.cuh",
+        "binned_round.cuh",
+        "binned_apply.cuh",
+    ];
+    for name in owners {
+        fs::write(binned.join("generated").join(name), name)?;
+    }
+    stage_gradient_headers(&root, &binned, &generated)?;
+    for name in owners {
+        assert_eq!(fs::read_to_string(generated.join(name))?, name);
+    }
+    for bridge in ["binned_reduce_operators.cuh", "binned_apply_warp.cu"] {
+        assert_eq!(
+            fs::read(generated.join(bridge))?,
+            fs::read(scatter_fixtures(&root).join(bridge))?
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn paired_timing_generates_its_own_reference_and_requires_samples() {
     let mut cli = ROLLOUT.to_vec();
     let extra = [

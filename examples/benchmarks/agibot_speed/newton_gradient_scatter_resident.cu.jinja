@@ -4,6 +4,9 @@
 // Copyright 2026 CogniPilot Foundation.
 #include "newton_gradient_scatter_owners.cuh"
 #include "warp_launch_abi.cuh"
+#ifdef RMC_WARP_GRADIENT
+#include "newton_binned_warp.cuh"
+#endif
 
 namespace {
 using sonic_warp::Launch;
@@ -27,6 +30,33 @@ __device__ void emit(
     Tensor<int> changed, Tensor<bool> done, Tensor<float> gradient,
     Tensor<float> norm, int phase, int* fault, ScatterFloat records)
 {
+#ifdef RMC_WARP_GRADIENT
+    constexpr int axes = 61;
+    const int lane = threadIdx.x, world = blockIdx.x;
+    if (world >= dim.shape[0]) return;
+    if (blockDim.x != 32 || dim.shape[1] != axes || dim.size != size_t(dim.shape[0]) * axes) {
+        if (lane == 0) atomicCAS(fault, 0, 1);
+        return;
+    }
+    // Gating is uniform across a whole world. Lanes without a second axis
+    // must still participate in every shuffle of the binned reduction.
+    if (at(done, world) || (stable && at(changed, world) == 0)) return;
+    float squares[2] = {};
+    #pragma unroll
+    for (int item = 0; item < 2; ++item) {
+        const int axis = lane + 32 * item;
+        if (axis >= axes) continue;
+        auto& value = at(gradient, world, axis);
+        const void* in[] = {&at(smooth, world, axis), &at(constraint, world, axis), &at(mass, world, axis)};
+        void* out[] = {&value, &squares[item]};
+        if (RMC_NEWTON_GRADIENT_SCATTER_CONTRIBUTION(in, out, nullptr)) {
+            value = NAN;
+            squares[item] = NAN;
+            atomicCAS(fault, 0, 1);
+        }
+    }
+    if (phase != 0) rumoca_warp_sum::accumulate<axes>(lane, squares, &at(norm, world));
+#else
     const auto lane = size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
         + size_t(blockIdx.x * blockDim.x + threadIdx.x);
     if (lane >= dim.size) return;
@@ -50,6 +80,7 @@ __device__ void emit(
     } else {
         atomicCAS(fault, 0, 1);
     }
+#endif
 }
 }
 
@@ -62,5 +93,10 @@ extern "C" __global__ void NAME( \
     emit<STABLE>(dim, smooth, constraint, mass, changed, done, gradient, norm, phase, fault, records); \
 }
 
+#ifdef RMC_WARP_GRADIENT
+SONIC_GRADIENT_SCATTER(sonic_newton_initial_gradient_warp, false)
+SONIC_GRADIENT_SCATTER(sonic_newton_stable_gradient_warp, true)
+#else
 SONIC_GRADIENT_SCATTER(sonic_newton_initial_gradient_scatter, false)
 SONIC_GRADIENT_SCATTER(sonic_newton_stable_gradient_scatter, true)
+#endif

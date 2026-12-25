@@ -4,8 +4,11 @@
 //! Deploy the same generated kernels for both standalone and audited rollouts.
 //! The audit supplies a matching reference for each generated entry point.
 
-use super::{NewtonInitArgs, PRECISE_CUDA, build_resident, machine_code};
-use anyhow::{Result, ensure};
+use super::super::binned::stage_gradient_headers;
+use super::{
+    NewtonInitArgs, PRECISE_CUDA, build_resident, compile_kernel, generate_resident, machine_code,
+};
+use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -28,6 +31,35 @@ struct Deployment<'a> {
 }
 
 impl<'a> Deployment<'a> {
+    // This entry uses a different launch contract. Keep the ordinary scatter
+    // artifact intact and never take this one from --replay-stages.
+    fn warp_gradient(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Self> {
+        let binned = args
+            .binned
+            .as_deref()
+            .context("--warp-gradient requires --binned")?;
+        let mut device = args.device.clone();
+        device.output = output.join("warp-gradient");
+        let program = GRADIENT_SCATTER;
+        let source = format!("{}_resident.cu", program.source);
+        let directory = generate_resident(
+            root,
+            &device,
+            program.model,
+            &format!("{}_owners.cuh", program.source),
+            &[&source, "warp_launch_abi.cuh", "newton_binned_warp.cuh"],
+        )?;
+        stage_gradient_headers(root, binned, &directory.join("generated"))?;
+        let mut flags = program.flags.to_vec();
+        flags.push("-DRMC_WARP_GRADIENT=1");
+        let cubin = compile_kernel(&device, &directory, &source, program.artifact, &flags)?;
+        Ok(Self {
+            program,
+            cubin: Some(cubin),
+            references: &[],
+        })
+    }
+
     fn build(
         root: &Path,
         args: &NewtonInitArgs,
@@ -239,7 +271,11 @@ impl<'a> Kernels<'a> {
         };
         Ok(Self {
             convergence: deploy(CONVERGENCE, &args.reference_convergence)?,
-            gradient_scatter: deploy(GRADIENT_SCATTER, &args.reference_gradient_scatter)?,
+            gradient_scatter: if args.warp_gradient {
+                Deployment::warp_gradient(root, args, output)?
+            } else {
+                deploy(GRADIENT_SCATTER, &args.reference_gradient_scatter)?
+            },
             force_transpose: deploy(FORCE_TRANSPOSE, &args.reference_force_transpose)?,
             cooperative_search: deploy(COOPERATIVE_SEARCH, &args.reference_cooperative_search)?,
             gradient_update: deploy(GRADIENT_UPDATE, args.reference_gradient_update.as_slice())?,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-// Fixed-width runs have one destination and one contribution per lane.
+// Fixed-width runs have one destination and one or two contributions per lane.
 // Reuse the generated deposit, merge and final rounding owners without
 // constructing a stream of keys or invoking a device-wide sort.
 namespace rumoca_warp_sum {
@@ -23,12 +23,22 @@ namespace wide {
 #undef RMC_BINNED_APPLY_DEVICE_ONLY
 }
 
-template<int width>
-__device__ void accumulate(int lane, float contribution, float* destination)
+template<int width, typename Contribution>
+__device__ void accumulate(int lane, Contribution contribution, float* destination)
 {
-    static_assert(width > 0 && width <= 32);
+    static_assert(width > 0 && width <= 64);
     float partial[6] = {};
-    if (lane < width) deposit(contribution, partial);
+    if constexpr (width <= 32) {
+        if (lane < width) deposit(contribution, partial);
+    } else {
+        // Fold the distance-32 partners before the intra-warp shuffle tree.
+        deposit(contribution[0], partial);
+        if (lane + 32 < width) {
+            float partner[6];
+            deposit(contribution[1], partner);
+            merge(partial, partner, partial);
+        }
+    }
     // Every thread participates in each shuffle. Only present partners
     // enter merge, including for widths that are not powers of two.
     #pragma unroll 1
