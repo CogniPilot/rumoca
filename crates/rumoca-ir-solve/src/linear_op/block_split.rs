@@ -240,23 +240,44 @@ fn live_out_registers(
     let mut live_out = BTreeSet::new();
     let mut validation = ScalarProgramValidationCache::default();
     for (index, op) in dependent.iter().enumerate() {
-        loop {
-            match validate_op_sources(op, index, &defined, None, None, &mut validation) {
-                Ok(_) => break,
-                Err(ScalarProgramRegisterError::UndefinedRegister { register, .. })
-                    if supplied.get(register as usize) == Some(&true)
-                        && live_out.insert(register) =>
-                {
-                    defined.insert(register, 1);
-                }
-                Err(_) => return None,
-            }
+        for read in op_read_register_ranges(op)? {
+            receive_reads(read, &mut defined, &supplied, &mut live_out)?;
         }
+        validate_op_sources(op, index, &defined, None, None, &mut validation).ok()?;
         if let Some(start) = op.dst_register() {
             defined.insert(start, op.dst_register_count());
         }
     }
     Some(live_out.into_iter().collect())
+}
+
+/// Mark live-out every register of `read` the dependent part has not yet
+/// defined; `None` when one is not supplied by the invariant part either.
+/// Each search skips a whole run of defined registers, so a read costs one
+/// search per register it receives, not one per register it covers.
+fn receive_reads(
+    read: RegisterReadRange,
+    defined: &mut DefinedRegisters,
+    supplied: &[bool],
+    live_out: &mut BTreeSet<Reg>,
+) -> Option<()> {
+    let stride = read.stride.max(1);
+    let mut ordinal = 0;
+    while ordinal < read.count {
+        let start = read.start + (ordinal * read.stride) as Reg;
+        let Some(register) =
+            defined.first_undefined_strided(start, read.count - ordinal, read.stride)
+        else {
+            return Some(());
+        };
+        if supplied.get(register as usize) != Some(&true) {
+            return None;
+        }
+        live_out.insert(register);
+        defined.insert(register, 1);
+        ordinal = (register - read.start) as usize / stride + 1;
+    }
+    Some(())
 }
 
 /// Whether evaluating `op` twice at the same operands gives the same result

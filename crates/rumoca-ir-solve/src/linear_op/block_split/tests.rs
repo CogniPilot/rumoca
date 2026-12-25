@@ -132,3 +132,49 @@ fn a_program_without_invariant_work_does_not_split() {
     let program = vec![L::LoadY { dst: 0, index: 0 }, L::StoreOutput { src: 0 }];
     assert!(BlockResidualSplit::derive(&program, &[0]).is_none());
 }
+
+/// `k` parameters hoist; one concatenate of them and an unknown stays
+/// dependent and receives all `k`, as a matrix row next to an unknown does.
+fn packed_parameters(k: u32) -> Vec<LinearOp> {
+    let mut program = (0..k)
+        .map(|dst| L::LoadP {
+            dst,
+            index: dst as usize,
+        })
+        .collect::<Vec<_>>();
+    program.push(L::LoadY { dst: k, index: 0 });
+    program.push(L::TensorConcatenate {
+        dst_start: k + 1,
+        sources: (0..=k)
+            .map(|start| TensorConcatenateSource {
+                start,
+                dimensions: Box::new([1]),
+            })
+            .collect(),
+        dimensions: Box::new([k + 1]),
+        axis: 0,
+        lanes: 1,
+    });
+    program.push(L::StoreOutputRange {
+        start: k + 1,
+        count: k as usize + 1,
+        stride: 1,
+    });
+    program
+}
+
+#[test]
+fn live_out_searches_grow_with_the_sources_not_their_square() {
+    for k in [64, 256, 1024] {
+        let program = packed_parameters(k);
+        super::super::defined_registers::LOOKUPS.with(|lookups| lookups.set(0));
+        let split = BlockResidualSplit::derive(&program, &[0]).expect("a split");
+        let lookups = super::super::defined_registers::LOOKUPS.with(std::cell::Cell::get);
+        assert_eq!(split.live_out(), (0..k).collect::<Vec<_>>());
+        split.check(&program, &[0]).expect("the split checks");
+        assert!(
+            lookups <= 6 * k as usize,
+            "{lookups} searches for {k} sources"
+        );
+    }
+}
