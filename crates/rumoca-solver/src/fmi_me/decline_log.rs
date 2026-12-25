@@ -29,6 +29,32 @@ pub(super) struct DeclineLog {
     programs: Rc<RefCell<Vec<SimProgramAdoption>>>,
 }
 
+thread_local! {
+    static THREAD_DECLINES: RefCell<Vec<SimNativeDecline>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Take the compile requests every execution backend declined on this thread
+/// since the last take. A run that fails before it has a session, and so has
+/// no execution receipt, still reports them this way.
+#[must_use]
+pub fn take_native_declines() -> Vec<SimNativeDecline> {
+    THREAD_DECLINES.take()
+}
+
+fn tally(declines: &mut Vec<SimNativeDecline>, program: &str, reason: &str) {
+    match declines
+        .iter_mut()
+        .find(|entry| entry.program == program && entry.reason == reason)
+    {
+        Some(entry) => entry.count += 1,
+        None => declines.push(SimNativeDecline {
+            program: program.to_owned(),
+            reason: reason.to_owned(),
+            count: 1,
+        }),
+    }
+}
+
 impl DeclineLog {
     pub(super) fn snapshot(&self) -> Vec<SimNativeDecline> {
         self.declines.borrow().clone()
@@ -39,18 +65,8 @@ impl DeclineLog {
     }
 
     fn record(&self, program: &str, reason: &str) {
-        let mut log = self.declines.borrow_mut();
-        match log
-            .iter_mut()
-            .find(|entry| entry.program == program && entry.reason == reason)
-        {
-            Some(entry) => entry.count += 1,
-            None => log.push(SimNativeDecline {
-                program: program.to_owned(),
-                reason: reason.to_owned(),
-                count: 1,
-            }),
-        }
+        tally(&mut self.declines.borrow_mut(), program, reason);
+        THREAD_DECLINES.with_borrow_mut(|declines| tally(declines, program, reason));
     }
 
     /// Record whether `program` is bound, replacing an earlier record of it:
@@ -482,5 +498,23 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_thread_reports_the_declines_of_every_backend_until_they_are_taken() {
+        drop(take_native_declines());
+        for reason in ["first", "second", "first"] {
+            let log = DeclineLog::default();
+            assert!(
+                log.observe::<(), String>("expression", Err(reason.into()))
+                    .is_err()
+            );
+        }
+        let taken = take_native_declines();
+        let counts = taken
+            .iter()
+            .map(|decline| (decline.reason.as_str(), decline.count));
+        assert_eq!(counts.collect::<Vec<_>>(), [("first", 2), ("second", 1)]);
+        assert!(take_native_declines().is_empty());
     }
 }
