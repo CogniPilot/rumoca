@@ -3333,6 +3333,24 @@ Use 144 transitions per update to compare policy throughput. Counting all
   Use a fresh output path. With unchanged sources and toolchain,
   `--replay-stages "$BUILD/paired"` reuses the resident kernels.
 
+To compare a smaller deterministic scatter schedule with the full-capacity
+baseline above, pass the three initial record budgets per world in order
+for the initial Hessian, incremental Hessian and force transpose.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/compact" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 --rollout-samples 5
+```
+
+The budgets are pooled across all 24 worlds. They size temporary records
+for keyed sorting and binned summation. The same contact, Jacobian and
+solver limits apply. An overflow flag persists across the whole rollout.
+The runner discards that attempt and starts again with full buffers and a
+fresh CUDA context. Check for `replaying at full scatter capacity` in the
+log before interpreting results. Passing `--scatter-capacity 1 1 1` on this
+fixture exercises the retry. Omit the option to always use full buffers.
+
 This is a short hosted-policy benchmark. It does not exercise the Sim
 GUI, run the published SONIC network or train MJLab's default RSL-RL MLP.
 

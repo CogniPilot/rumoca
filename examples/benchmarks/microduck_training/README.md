@@ -195,22 +195,21 @@ tensors, task, and PPO configuration.
 
 ## Check a native walking rollout with BAM servos
 
-Build the shared CUDA scatter libraries once per toolchain. Both MicroDuck
-and AgiBot use Rumoca's radix sort, binned reduction and publication for
-deterministic Newton gradient norms. Set `CUDA` to the toolkit prefix and
+Build the shared Modelica binned operators once per toolchain. MicroDuck
+uses the same deposit, merge and rounding equations as AgiBot. A warp
+reduces the 21 squared gradients of one world directly, without sorting
+or loading scatter libraries at runtime. Set `CUDA` to the toolkit prefix and
 `CCCL_INCLUDE` to the CCCL 3.4.3 include directory containing `cub/`.
 
 ```sh
-for stage in radix binned; do
-  nix develop .#ci-template-cuda --command cargo xtask verify "cuda-$stage" \
-    "$RUMOCA" "$MSL_ROOT" "$BUILD/$stage" --nvcc "$CUDA/bin/nvcc" \
-    --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDA/lib"
-done
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-binned \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/binned" --nvcc "$CUDA/bin/nvcc" \
+  --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDA/lib"
 ```
 
-The walking runner looks for `radix` and `binned` beside the walking build.
-Pass `--radix DIR --binned DIR` to reuse builds from another directory.
-Rebuild any walking physics cubin that predates the staged Newton solver.
+The walking build looks for `binned/generated` beside its output directory.
+Pass `--binned DIR` to use a different build. Rebuild walking physics cubins
+that predate the fused `MicroDuckGradientNorm` entry point.
 
 Capture the flat walking task with the pinned reference interpreter and an
 existing checkpoint. Choose fresh output directories. The default capture
@@ -285,6 +284,13 @@ The two robots share `NewtonStages`, `NewtonLine` and `NewtonArithmetic`
 in the Modelica Warp package. The CUDA adapters live in
 `crates/rumoca-exec-cuda/templates/newton`. MicroDuck uses 21 physical
 coordinates, a 24-column padded dense Newton matrix and 64 row slots.
+Each world has a 256-thread block to assemble constraints. Ballot masks
+preserve the order of active joint stops and sole contacts. Each contact
+uses one warp to reduce the 24 velocity products in the original order.
+Spatial frames use one warp per world. Dynamics uses two warps per world
+to evaluate the ordered body forces and packed inertia rows in parallel.
+The mass product reads the Modelica layout tables in place, avoiding a
+private copy of the gather indices in every thread.
 The initial Hessian uses 128 threads per world. Each search and factorization
 uses a 32-thread warp. Changed rows update the 231 physical upper entries.
 
@@ -303,7 +309,7 @@ nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
   "$RUMOCA" "$MSL_ROOT" "$BUILD/hosted-native" --nvcc "$CUDA/bin/nvcc" \
   --walking-contact "$BUILD/hosted-reference" --walking-servo-build "$BUILD/hosted-servo" \
   --walking-policy-build "$BUILD/policy" --walking-reference "$REFERENCE_PYTHON" "$CHECKPOINT" \
-  --ppo-epochs 5 --timing-samples 5 --default-warp-control
+  --ppo-epochs 5 --timing-samples 5
 ```
 
 The checkpoint initializes the reference environment. Both runners start

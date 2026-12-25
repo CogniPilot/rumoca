@@ -28,10 +28,8 @@ pub(crate) struct MicroduckCudaArgs {
     /// Verify a native walking rollout. Repeat to check multiple traces on one cubin.
     #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel", "compile_only"])]
     walking_contact: Vec<PathBuf>,
-    /// Reuse the standalone cuda-radix and cuda-binned builds for the gradient scatter.
-    #[arg(long, requires_all = ["walking_contact", "binned"])]
-    radix: Option<PathBuf>,
-    #[arg(long, requires_all = ["walking_contact", "radix"])]
+    /// Use the generated Modelica headers from this cuda-binned build.
+    #[arg(long, requires = "walking_contact")]
     binned: Option<PathBuf>,
     /// Use the walking cubin already built in OUTPUT to check additional traces.
     #[arg(long, requires = "walking_contact")]
@@ -170,6 +168,7 @@ impl Benchmark {
             }
             parts.push(shared.join("newton_dense_factor.cuh.jinja"));
             parts.push(shared.join("newton_line_resident.cu.jinja"));
+            parts.push(shared.join("newton_binned_warp.cuh.jinja"));
         }
         parts.push(self.training.join(name));
         if matches!(variant, CudaTarget::Walking) {
@@ -392,7 +391,7 @@ impl Benchmark {
         Ok(())
     }
 
-    fn verify_walking_contact(&self, args: &MicroduckCudaArgs) -> Result<()> {
+    fn verify_walking_contact(&self, root: &Path, args: &MicroduckCudaArgs) -> Result<()> {
         let dir = &args.output;
         training::validate(args)?;
         if !args.replay_walking {
@@ -400,6 +399,7 @@ impl Benchmark {
             self.stage_target(&dir.join("target"), CudaTarget::Walking)?;
             let model = "MicroDuckWalkingContact";
             self.compile(dir, model, &self.training.join(format!("{model}.mo")))?;
+            Self::stage_gradient_headers(root, args)?;
             self.compile_cubin(dir, model, "walking-contact.cubin")?;
         }
         println!(
@@ -432,6 +432,26 @@ impl Benchmark {
         Ok(())
     }
 
+    fn stage_gradient_headers(root: &Path, args: &MicroduckCudaArgs) -> Result<()> {
+        let binned = args
+            .binned
+            .clone()
+            .unwrap_or_else(|| args.output.with_file_name("binned"));
+        let generated = args.output.join("generated");
+        fs::create_dir_all(&generated)?;
+        for owner in ["encoding", "reduce", "round", "apply"] {
+            let name = format!("binned_{owner}.cuh");
+            let source = binned.join("generated").join(&name);
+            fs::copy(&source, generated.join(name)).with_context(|| {
+                format!(
+                    "build {} with cargo xtask verify cuda-binned",
+                    source.display()
+                )
+            })?;
+        }
+        super::cuda_radix::binned::stage_bridges(root, &generated)
+    }
+
     fn replay_walking(args: &MicroduckCudaArgs, trace: &Path, servo: Option<&Path>) -> Result<()> {
         let mut run = Command::new("cargo");
         run.args([
@@ -448,16 +468,6 @@ impl Benchmark {
         ])
         .arg(args.output.join("walking-contact.cubin"))
         .arg(trace)
-        .arg(
-            args.radix
-                .clone()
-                .unwrap_or_else(|| args.output.with_file_name("radix")),
-        )
-        .arg(
-            args.binned
-                .clone()
-                .unwrap_or_else(|| args.output.with_file_name("binned")),
-        )
         .args(servo);
         if let Some(build) = &args.walking_policy_build {
             run.arg(build)
@@ -613,7 +623,7 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
         return bench.build_implicit(&args.output);
     }
     if !args.walking_contact.is_empty() {
-        return bench.verify_walking_contact(&args);
+        return bench.verify_walking_contact(root, &args);
     }
     verify_checksums(&bench.gate.join("fixture"))?;
     verify_checksums(&bench.free_fixture)?;

@@ -52,14 +52,17 @@ mesh face reconstruction, polygon clipping, manifold scheduling, margin
 adjustment, contact reduction, sparse rigid-contact and joint constraint assembly, deterministic
 contact and sparse row ordering,
 sparse Newton initialization, gradient and force updates, and the Newton
-line search. The MicroDuck plane-convex contact port in
+line search. The MicroDuck walking port in
 examples/benchmarks/microduck_training/MicroDuckWalkingContact.mo adapts
-MuJoCo Warp's collision_primitive.py, collision_core.py and sort.py.
+MuJoCo Warp's collision_primitive.py, collision_core.py, sort.py, smooth.py,
+constraint.py and solver.py.
 
 UpperCholesky.mo follows the scalar tile reference in NVIDIA Warp 1.20.1.
 The AgiBot benchmark adapts Warp's CUDA launch and tile layouts, strided
 buffer operations, and deterministic.cu counter and reduction code for
-Rumoca-generated Modelica operators. These source adaptations are under
+Rumoca-generated Modelica operators. AgiBot and MicroDuck share the
+binned reduction and publication adapters in
+crates/rumoca-exec-cuda/fixtures/scatter/. These source adaptations are under
 the Apache License, Version 2.0. See LICENSE.
 https://github.com/google-deepmind/mujoco_warp/tree/v4.1.0
 https://github.com/NVIDIA/warp/tree/v1.20.1

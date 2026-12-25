@@ -109,6 +109,27 @@ fn paired_timing_generates_its_own_reference_and_requires_samples() {
 }
 
 #[test]
+fn compact_scatter_requires_three_positive_record_counts() {
+    let parse = |values: &[&str]| {
+        let mut args = ROLLOUT.to_vec();
+        args.push("--scatter-capacity");
+        args.extend_from_slice(values);
+        Cli::try_parse_from(args)
+    };
+    assert!(parse(&["4096", "2048"]).is_err());
+    assert!(parse(&["4096", "0", "448"]).is_err());
+    let args = parse(&["4096", "2048", "448"]).unwrap().options;
+    assert_eq!(args.scatter_capacity, [4096, 2048, 448]);
+    assert!(
+        Cli::try_parse_from(ROLLOUT)
+            .unwrap()
+            .options
+            .scatter_capacity
+            .is_empty()
+    );
+}
+
+#[test]
 fn standalone_rollout_requires_all_live_producers() {
     let args = Cli::try_parse_from(ROLLOUT).unwrap().options;
     assert!(args.standalone_rollout);

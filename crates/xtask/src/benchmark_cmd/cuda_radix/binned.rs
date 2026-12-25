@@ -77,8 +77,13 @@ fn emit_schedule(root: &Path, args: &Args, fixture: &Path, output: &Path) -> Res
     fs::write(integers, format!("{expressions}\n{template}"))?;
     compile_model(root, args, output, fixture, "WarpScatterIntegers")?;
     let generated = output.join("generated");
+    stage_bridges(root, &generated)
+}
+
+pub(crate) fn stage_bridges(root: &Path, generated: &Path) -> Result<()> {
+    let shared = super::scatter_fixtures(root);
     for path in ["binned_reduce_operators.cuh", "binned_apply_warp.cu"] {
-        fs::copy(fixture.join(path), generated.join(path))?;
+        fs::copy(shared.join(path), generated.join(path))?;
     }
     Ok(())
 }

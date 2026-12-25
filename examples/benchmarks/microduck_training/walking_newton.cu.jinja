@@ -26,18 +26,6 @@ struct Sample {
 };
 static_assert(sizeof(Sample) == 193 * sizeof(float));
 
-template<auto operation, int assertions = 0, typename T, typename... Ptr>
-__device__ inline void apply(int* status, T* result, Ptr... inputs)
-{
-    const void* in[] = {inputs...};
-    bool predicates[1 + assertions];
-    void* out[1 + assertions] = {result};
-    for (int k = 0; k < assertions; ++k) out[k+1] = predicates+k;
-    int error = operation(in, out, nullptr);
-    for (int k = 0; k < assertions; ++k) error = error || !predicates[k];
-    if (error) atomicExch(status, 10);
-}
-
 template<bool damped>
 __device__ void solve_mass(float* matrix, const float* smooth, const float* damping,
                            const float* step, const float* rhs, float* result, int* status)
@@ -66,7 +54,7 @@ using namespace walking;
     float* position, float* velocity, const float* damping, const float* tolerance, \
     const float* line_tolerance, const float* step, Sample* output, int* status, \
     const unsigned* cursor, unsigned worlds, const int* reset, unsigned samples, \
-    Newton* scratch, int* remaining, int64_t* keys, float* values, int* count, float* norm
+    Newton* scratch, int* remaining, float* norm
 #define WALKING_WORLD(batch_index) \
     const unsigned batch = (batch_index); \
     if (batch >= worlds) return; \
@@ -127,7 +115,8 @@ extern "C" __global__ void MicroDuckMomentum(WALKING_ARGS)
     const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
     WALKING_WORLD(tid / nv);
     const int64_t axis = tid % nv + 1;
-    apply<RMC_SOLE_MASS>(status, s.ma + axis - 1, smooth + 219*world, sample.qacc, &axis);
+    apply<RMC_SOLE_MASS, RMC_SOLE_MASS_PREDICATES>(
+        status, s.ma + axis - 1, smooth + 219*world, sample.qacc, &axis);
 }
 
 extern "C" __global__ void MicroDuckConstraint(WALKING_ARGS)
@@ -170,23 +159,18 @@ extern "C" __global__ void MicroDuckScale(WALKING_ARGS)
     if (RMC_NEWTON_GRADIENT_UPDATE(in, out, nullptr)) atomicExch(status, 12);
 }
 
-extern "C" __global__ void MicroDuckGradient(WALKING_ARGS)
+extern "C" __global__ void MicroDuckGradientNorm(WALKING_ARGS)
 {
-    const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
-    WALKING_WORLD(tid / nv);
+    WALKING_WORLD(blockIdx.x);
     if (s.done || !s.refresh) return;
-    const unsigned axis = tid % nv;
-    float square;
-    const void* in[] = {smooth + 219*world + 198 + axis, sample.constraint + axis, s.ma + axis};
-    void* out[] = {s.gradient + axis, &square};
-    if (RMC_NEWTON_GRADIENT_SCATTER_CONTRIBUTION(in, out, nullptr)) atomicExch(status, 14);
-    const int slot = atomicAdd(count, 1);
-    if (unsigned(slot) >= nv*worlds) {
-        atomicExch(status, 15);
-        return;
+    const int axis = threadIdx.x;
+    float square = 0;
+    if (axis < nv) {
+        const void* in[] = {smooth + 219*world + 198 + axis, sample.constraint + axis, s.ma + axis};
+        void* out[] = {s.gradient + axis, &square};
+        if (RMC_NEWTON_GRADIENT_SCATTER_CONTRIBUTION(in, out, nullptr)) atomicExch(status, 14);
     }
-    keys[slot] = (int64_t(batch) << 32) | tid;
-    values[slot] = square;
+    rumoca_warp_sum::accumulate<nv>(axis, square, norm + batch);
 }
 
 extern "C" __global__ void MicroDuckHessian(WALKING_ARGS)
@@ -240,7 +224,8 @@ extern "C" __global__ void MicroDuckRay(WALKING_ARGS)
     WALKING_WORLD(tid / nv);
     if (s.done || !s.refresh) return;
     const int64_t axis = tid % nv + 1;
-    apply<RMC_SOLE_MASS>(status, s.mv + axis - 1, smooth + 219*world, s.direction, &axis);
+    apply<RMC_SOLE_MASS, RMC_SOLE_MASS_PREDICATES>(
+        status, s.mv + axis - 1, smooth + 219*world, s.direction, &axis);
 }
 
 extern "C" __global__ void MicroDuckLine(WALKING_ARGS)

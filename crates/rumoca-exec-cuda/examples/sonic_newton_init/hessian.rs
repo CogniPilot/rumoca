@@ -75,7 +75,7 @@ impl Replay {
             source,
             Path::new(&artifacts.radix),
             Path::new(&artifacts.binned),
-            records,
+            source.capacities.hessian(records),
             matrix,
             worlds * MATRIX,
         )?;
@@ -137,6 +137,9 @@ impl Replay {
     pub(crate) fn check_fault(&self, source: &Source<'_>) -> Result<()> {
         let mut fault = [0; 4];
         source.device.copy_bytes_d2h(&mut fault, self.fault)?;
+        if i32::from_le_bytes(fault) == 1 {
+            return Err(crate::scatter_capacity::Overflow("initial Hessian").into());
+        }
         if fault != [0; 4] {
             return Err(format!(
                 "Newton Hessian scatter failed (status {})",

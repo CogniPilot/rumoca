@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Flat walking specialization of MuJoCo Warp 4.1.0 plane-convex contact,
-// constraint assembly and Newton line search.
-// collision_primitive.py, constraint.py and solver.py
+// Flat walking specialization of MuJoCo Warp 4.1.0 rigid body dynamics,
+// plane-convex contact, constraint assembly and Newton line search.
+// smooth.py, collision_primitive.py, constraint.py and solver.py
 // Copyright 2025 The Newton Developers
 // collision_core.py and sort.py
 // Copyright 2026 The Newton Developers
@@ -16,7 +16,7 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
   import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
   import Rigid = Rumoca.Benchmarks.MuJoCo.Warp.RigidBody;
   import Rows = Rumoca.Benchmarks.MuJoCo.Warp.ContactRows;
-  import Spatial = Rumoca.Benchmarks.MuJoCo.Examples.WarpFrameEulerCuda;
+  import Geometry = Rumoca.Benchmarks.MuJoCo.Warp.SpatialGeometry;
   import Rumoca.Benchmarks.MuJoCo.Warp.ContactMaterial.implicitPair;
   import Rumoca.MathUtilities.fusedMultiplyAdd;
 
@@ -135,125 +135,240 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
     end for;
   end planeFace;
 
-  function spatialState "The fixed floor is the first body of the compact dynamic tree"
-    input Real position[17,3], orientation[17,4], anchor[16,3], axis[16,3];
-    input Real localCenter[17,3], localRotation[17,4], mass[17], subtreeMass[17], inertia[17,3];
-    output Real state[21,26] "Motion axes, then body centers, rotations, subtree centers and inertias";
+  function subtreeCenter "One ordered moment per dynamic subtree, as in Warp smooth.py"
+    input Real centers[17,3], mass[17], subtreeMass;
+    input Integer body;
+    output Real center[3];
   protected
-    Real center[17,3], rotation[17,4], subtree[17,3], axes[21,6], bodyInertia[17,10];
+    Real moment[3];
   algorithm
-    for i in 1:17 loop
-      center[i,:] := Frames.transformPoint(position[i,:], orientation[i,:], localCenter[i,:]);
-      rotation[i,:] := Frames.multiplyQuaternion(orientation[i,:], localRotation[i,:]);
-    end for;
-    (subtree,axes,bodyInertia) := Spatial.evaluateSpatial(center,rotation,orientation,anchor,
-      axis,mass,subtreeMass,inertia);
-    state := zeros(21,26);
-    state[:,1:6] := axes;
-    state[1:17,7:9] := center;
-    state[1:17,10:13] := rotation;
-    state[1:17,14:16] := subtree;
-    state[1:17,17:26] := bodyInertia;
-  end spatialState;
-
-  function dynamics
-    input Real state[21,26], velocity[21], armature[21], damping[21], gravity[3];
-    input Real control[15], controlRange[15,2], forceRange[15,2], applied[21];
-    output Real values[219] "Packed lower inertia, bias, actuator and smooth generalized forces";
-  protected
-    Real axes[21,6], inertia[17,10], bodyVelocity[17,6], axisRate[21,6];
-    Real acceleration[17,6], wrench[17,6], bias[21], passive[21], actuator[21], clipped;
-  algorithm
-    axes := state[:,1:6];
-    inertia := state[1:17,17:26];
-    (bodyVelocity,axisRate) := Rigid.velocityKinematics(axes,velocity,Layout.bodyParent,
-      Layout.bodyFirstJoint,Layout.bodyJointCount,Layout.jointType,Layout.velocityStart);
-    acceleration := Rigid.bodyBiasAcceleration(axisRate,velocity,Layout.bodyParent,
-      Layout.bodyFirstAxis,Layout.bodyAxisCount,gravity);
-    wrench := Rigid.bodyBiasWrench(inertia,bodyVelocity,acceleration);
-    bias := Rigid.generalizedBias(wrench,Layout.subtreeSize,axes,Layout.axisBody);
-    passive := Rigid.linearDamping(velocity,damping);
-    actuator := zeros(21);
-    for i in 1:15 loop
-      clipped := max(controlRange[i,1], min(controlRange[i,2], control[i]));
-      actuator[6+i] := max(forceRange[i,1], min(forceRange[i,2], clipped));
-    end for;
-    values[1:156] := Rigid.packedInertia(inertia,Layout.subtreeSize,axes,Layout.axisBody,
-      armature,Layout.packedStart,Layout.massColumn);
-    values[157:177] := bias;
-    values[178:198] := actuator;
-    values[199:219] := Rigid.smoothForce(passive,bias,actuator,applied);
-  end dynamics;
-
-  function walkingRows "Dense velocity, reference, inverse regularization and friction after J"
-    input Real state[21,26], position[22], velocity[21], samples[8,14], pair[2,14];
-    input Real bodyWeight[17,2], dry[21], dofWeight[21];
-    input Real dryRef[21,2], dryImp[21,5], stopRef[16,2], stopImp[16,5];
-    input Real bounds[16,2], safety[16], inverseSqrtRatio, stepSize;
-    output Real rows[64,28];
-  protected
-    Integer row, joint, foot, count, bodies[8,2];
-    Boolean active[8];
-    Real distance, signJ, parameters[3], point[8,3], frame[8,3,3], friction[8,5];
-    Real reference[8,2], impedance[8,5], jacobian[32,24], speed[32], aref[32], weight[32];
-  algorithm
-    rows := zeros(64,28);
-    row := 0;
-    for axis in 7:21 loop
-      assert(dry[axis] > 0, "Walking profile requires friction on every hinge");
-      row := row + 1;
-      parameters := Rows.stiffnessDampingImpedance(dryRef[axis,:],dryImp[axis,:],0,stepSize,true);
-      rows[row,axis] := 1;
-      rows[row,25] := velocity[axis];
-      rows[row,26] := 0 - parameters[2]*velocity[axis];
-      rows[row,27] := 1/max(dofWeight[axis]*(1-parameters[3])/parameters[3],1e-15);
-      rows[row,28] := dry[axis];
-    end for;
-    for axis in 7:21 loop
-      joint := axis - 5;
-      for side in 1:2 loop
-        signJ := if side == 1 then 1 else -1;
-        distance := signJ*(position[axis+1]-bounds[joint,side])-safety[joint];
-        if distance < 0 then
-          row := row + 1;
-          parameters := Rows.stiffnessDampingImpedance(stopRef[joint,:],stopImp[joint,:],
-            distance,stepSize,true);
-          rows[row,axis] := signJ;
-          rows[row,25] := signJ*velocity[axis];
-          rows[row,26] := fusedMultiplyAdd(-parameters[1]*parameters[3],distance,
-            -parameters[2]*rows[row,25]);
-          rows[row,27] := 1/max(dofWeight[axis]*(1-parameters[3])/parameters[3],1e-15);
-        end if;
-      end for;
-    end for;
-    for i in 1:8 loop
-      foot := if i <= 4 then 1 else 2;
-      bodies[i,1] := 1;
-      bodies[i,2] := if foot == 1 then 7 else 17;
-      active[i] := samples[i,5] >= 0;
-      point[i,:] := samples[i,2:4];
-      frame[i,1,:] := samples[i,6:8];
-      frame[i,2,:] := samples[i,9:11];
-      frame[i,3,:] := samples[i,12:14];
-      friction[i,:] := pair[foot,2:6];
-      reference[i,:] := pair[foot,7:8];
-      impedance[i,:] := pair[foot,9:13];
-    end for;
-    (jacobian,speed,aref,weight,count,,) := Rows.assemble(state[1:17,14:16], Layout.bodyRoot,
-      state[:,1:6],Layout.bodyAffects,velocity,bodyWeight[:,1],bodies,active,fill(3,8),
-      point,frame,samples[:,1],zeros(8),friction,reference,impedance,inverseSqrtRatio,
-      stepSize,true,32,24);
-    for i in 1:32 loop
-      if i > count then
+    moment := zeros(3);
+    for offset in 0:15 loop
+      if offset >= Layout.subtreeSize[body] then
         break;
       end if;
-      row := row + 1;
-      rows[row,1:24] := jacobian[i,:];
-      rows[row,25] := speed[i];
-      rows[row,26] := aref[i];
-      rows[row,27] := weight[i];
+      for i in 1:3 loop
+        moment[i] := fusedMultiplyAdd(centers[body+offset,i],mass[body+offset],moment[i]);
+      end for;
     end for;
-  end walkingRows;
+    center := Geometry.centerFromMoment(moment,subtreeMass,centers[body,:]);
+  end subtreeCenter;
+
+  function floorCenter "The floor's only child subtree is the floating base"
+    input Real origin[3], floorMass, baseCenter[3], baseMass, totalMass;
+    output Real center[3];
+  protected
+    Real moment[3];
+  algorithm
+    for i in 1:3 loop
+      moment[i] := fusedMultiplyAdd(baseCenter[i],baseMass,origin[i]*floorMass);
+    end for;
+    center := Geometry.centerFromMoment(moment,totalMass,origin);
+  end floorCenter;
+
+  function freeAxes
+    input Real orientation[4], center[3], anchor[3];
+    output Real axes[6,6];
+  algorithm
+    axes := zeros(6,6);
+    for i in 1:3 loop
+      axes[i,i+3] := 1;
+    end for;
+    axes[4:6,:] := Geometry.rotationalAxes(orientation,center-anchor);
+  end freeAxes;
+
+  function hingeAxis
+    input Real axis[3], center[3], anchor[3];
+    output Real motion[6];
+  algorithm
+    motion := Geometry.angularAxis(axis,center-anchor);
+  end hingeAxis;
+
+  function baseMotion "Differentiate all rotation axes before applying their velocities"
+    input Real axes[6,6], rates[6], gravity[3];
+    output Real motion[2,6];
+  protected
+    Real linear[6];
+  algorithm
+    motion := zeros(2,6);
+    motion[2,4:6] := -gravity;
+    for i in 1:3 loop
+      motion[1,:] := Rigid.addVelocity(motion[1,:],axes[i,:],rates[i]);
+      motion[2,:] := Rigid.addVelocity(motion[2,:],zeros(6),rates[i]);
+    end for;
+    linear := motion[1,:];
+    for i in 4:6 loop
+      motion[2,:] := Rigid.addVelocity(motion[2,:],Rigid.motionCross(linear,axes[i,:]),rates[i]);
+      motion[1,:] := Rigid.addVelocity(motion[1,:],axes[i,:],rates[i]);
+    end for;
+  end baseMotion;
+
+  function walkingWrench "Follow the base and the ordered hinge prefix of one body"
+    input Real base[2,6], axes[21,6], rates[21], inertia[10];
+    input Integer body;
+    output Real wrench[6];
+  protected
+    Real velocity[6], acceleration[6];
+    Integer first, last, axis;
+  algorithm
+    velocity := base[1,:];
+    acceleration := base[2,:];
+    if body > 2 then
+      last := Layout.bodyFirstAxis[body];
+      first := Layout.massColumn[Layout.packedStart[last]+6];
+      for offset in 0:4 loop
+        axis := first + offset;
+        if axis > last then
+          break;
+        end if;
+        acceleration := Rigid.addVelocity(acceleration,Rigid.motionCross(velocity,axes[axis,:]),rates[axis]);
+        velocity := Rigid.addVelocity(velocity,axes[axis,:],rates[axis]);
+      end for;
+    end if;
+    wrench := Rigid.bodyWrench(inertia,velocity,acceleration,zeros(6),false);
+  end walkingWrench;
+
+  function axisForce "Project the ordered subtree wrench and apply the motor limits"
+    input Real wrenches[17,6], motion[6], velocity, damping, applied;
+    input Real control, controlRange[2], forceRange[2];
+    input Integer axis;
+    output Real values[3];
+  protected
+    Real composite[6], passive[1], result[1], clipped;
+    Integer body;
+  algorithm
+    body := Layout.axisBody[axis];
+    composite := wrenches[body,:];
+    for offset in 1:15 loop
+      if offset >= Layout.subtreeSize[body] then
+        break;
+      end if;
+      composite := composite + wrenches[body+offset,:];
+    end for;
+    values[1] := Rigid.spatialDot(motion,composite);
+    values[2] := 0;
+    if axis > 6 then
+      clipped := max(controlRange[1],min(controlRange[2],control));
+      values[2] := max(forceRange[1],min(forceRange[2],clipped));
+    end if;
+    passive := Rigid.linearDamping({velocity},{damping});
+    result := Rigid.smoothForce(passive,{values[1]},{values[2]},{applied});
+    values[3] := result[1];
+  end axisForce;
+
+  function massSpan
+    input Integer axis;
+    output Integer span[2];
+  algorithm
+    span := {Layout.packedStart[axis],Layout.diagonal[axis]};
+  end massSpan;
+
+  function massRow "The longest row contains six base axes and five hinges"
+    input Real inertia[17,10], axes[21,6], armature;
+    input Integer axis;
+    output Real values[11];
+  protected
+    Real composite[10], momentum[6];
+    Integer body, first, count;
+  algorithm
+    body := Layout.axisBody[axis];
+    composite := inertia[body,:];
+    for offset in 1:15 loop
+      if offset >= Layout.subtreeSize[body] then
+        break;
+      end if;
+      composite := composite + inertia[body+offset,:];
+    end for;
+    momentum := Rigid.inertiaProduct(composite,axes[axis,:],true);
+    first := Layout.packedStart[axis];
+    count := Layout.diagonal[axis] - first + 1;
+    values := zeros(11);
+    for i in 1:10 loop
+      if i >= count then
+        break;
+      end if;
+      values[i] := Rigid.spatialDot(axes[Layout.massColumn[first+i-1],:],momentum);
+    end for;
+    values[count] := armature + Rigid.spatialDot(axes[axis,:],momentum);
+  end massRow;
+
+  function jointRow "Jacobian entry and four tail values for friction or a joint stop"
+    input Real position, velocity, dry, dofWeight, reference[2], impedance[5];
+    input Real bounds[2], safety, stepSize;
+    input Integer side "Zero for dry friction, one or two for lower or upper stop";
+    output Real row[5] "An inactive stop has a zero Jacobian";
+  protected
+    Real distance, signJ, parameters[3];
+  algorithm
+    row := zeros(5);
+    assert(side <> 0 or dry > 0, "Walking profile requires friction on every hinge");
+    signJ := if side == 2 then -1 else 1;
+    distance := if side == 0 then 0 else signJ*(position-bounds[max(1,side)])-safety;
+    if side == 0 or distance < 0 then
+      parameters := Rows.stiffnessDampingImpedance(reference,impedance,distance,stepSize,true);
+      row[1] := signJ;
+      row[2] := signJ*velocity;
+      row[3] := if side == 0 then 0 - parameters[2]*velocity
+        else fusedMultiplyAdd(-parameters[1]*parameters[3],distance,-parameters[2]*row[2]);
+      row[4] := 1/max(dofWeight*(1-parameters[3])/parameters[3],1e-15);
+      row[5] := if side == 0 then dry else 0;
+    end if;
+  end jointRow;
+
+  function contactActive
+    input Real contact[14];
+    output Boolean eligible;
+  algorithm
+    eligible := contact[5] >= 0 and contact[1] < 0;
+  end contactActive;
+
+  function contactAxis "One column for all four pyramidal edges of a sole contact"
+    input Real state[21,26], contact[14], material[14], velocity[21];
+    input Integer foot, column;
+    output Real edge[8] "Four Jacobian entries followed by their rounded velocity products";
+  protected
+    Integer body;
+    Real motion[3], speed, normal, tangent1, tangent2;
+  algorithm
+    body := if foot == 1 then 7 else 17;
+    motion := zeros(3);
+    speed := 0;
+    // The inert floor contributes no motion. Padding still goes through projection
+    // and the cone arithmetic to preserve each signed zero.
+    if column <= 21 then
+      speed := velocity[column];
+      if Layout.bodyAffects[body,column] then
+        motion := state[column,4:6] + Rumoca.Benchmarks.MuJoCo.Warp.SpatialGeometry.crossProduct(
+          state[column,1:3],contact[2:4]-state[Layout.bodyRoot[body],14:16]);
+      end if;
+    end if;
+    normal := projection(motion,contact[6:8]);
+    tangent1 := projection(motion,contact[9:11]);
+    tangent2 := projection(motion,contact[12:14]);
+    edge[1] := fusedMultiplyAdd(tangent1,material[2],normal);
+    edge[2] := fusedMultiplyAdd(tangent1,-material[2],normal);
+    edge[3] := fusedMultiplyAdd(tangent2,material[3],normal);
+    edge[4] := fusedMultiplyAdd(tangent2,-material[3],normal);
+    edge[5:8] := edge[1:4]*speed;
+  end contactAxis;
+
+  function contactTail "Finish a pyramidal row after the ordered velocity reduction"
+    input Real contact[14], material[14], bodyWeight[17,2], inverseSqrtRatio, stepSize, speed;
+    input Integer foot;
+    output Real tail[4];
+  protected
+    Integer body;
+    Real parameters[3], weight;
+  algorithm
+    body := if foot == 1 then 7 else 17;
+    weight := Rows.pyramidalInverseWeight(bodyWeight[1,1]+bodyWeight[body,1],material[2],
+      inverseSqrtRatio);
+    parameters := Rows.stiffnessDampingImpedance(material[7:8],material[9:13],contact[1],stepSize,true);
+    tail[1] := speed;
+    tail[2] := fusedMultiplyAdd(-parameters[1]*parameters[3],contact[1],-parameters[2]*speed);
+    tail[3] := 1/max(weight*(1-parameters[3])/parameters[3],1e-15);
+    tail[4] := 0;
+  end contactTail;
 
   input Real bodyPosition[3] = zeros(3), bodyOrientation[4] = {1,0,0,0};
   input Real localPosition[3] = zeros(3), localOrientation[4] = {1,0,0,0};
@@ -275,24 +390,37 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
   input Real friction[2,3] = ones(2,3), reference[2,2] = ones(2,2);
   input Real impedance[2,5] = ones(2,5), adhesion[2] = zeros(2);
   output Real material[14] = implicitPair(priority, dimensions, friction, reference, impedance, adhesion);
-  input Real positions[17,3] = zeros(17,3), orientations[17,4] = zeros(17,4);
-  input Real anchors[16,3] = zeros(16,3), axes[16,3] = zeros(16,3);
-  input Real localCenters[17,3] = zeros(17,3), localRotations[17,4] = zeros(17,4);
-  input Real masses[17] = ones(17), subtreeMass[17] = ones(17), inertia[17,3] = ones(17,3);
-  output Real spatial[21,26] = spatialState(positions,orientations,anchors,axes,
-    localCenters,localRotations,masses,subtreeMass,inertia);
-  input Real velocity[21] = zeros(21), armature[21] = zeros(21), damping[21] = zeros(21);
-  input Real gravity[3] = {0,0,-9.81}, control[15] = zeros(15), applied[21] = zeros(21);
-  input Real controlRange[15,2] = zeros(15,2), forceRange[15,2] = zeros(15,2);
-  output Real smooth[219] = dynamics(spatial,velocity,armature,damping,gravity,control,
-    controlRange,forceRange,applied);
-  input Real configuration[22] = zeros(22), samples[8,14] = zeros(8,14), pair[2,14] = ones(2,14);
-  input Real bodyWeight[17,2] = ones(17,2), dry[21] = ones(21), dofWeight[21] = ones(21);
-  input Real dryRef[21,2] = ones(21,2), dryImp[21,5] = ones(21,5);
-  input Real stopRef[16,2] = ones(16,2), stopImp[16,5] = ones(16,5);
-  input Real bounds[16,2] = zeros(16,2), safety[16] = zeros(16), inverseSqrtRatio = 1, stepSize = 0.005;
-  output Real rows[64,28] = walkingRows(spatial,configuration,velocity,samples,pair,
-    bodyWeight,dry,dofWeight,dryRef,dryImp,stopRef,stopImp,bounds,safety,inverseSqrtRatio,stepSize);
+  input Real centers[17,3] = zeros(17,3), masses[17] = ones(17), mass = 1, subtreeMass = 1;
+  input Real rootCenter[3] = zeros(3), principal[3] = ones(3), bodyInertia[10] = zeros(10);
+  input Integer bodyIndex = 2, axisIndex = 1;
+  output Real center[3] = subtreeCenter(centers,masses,subtreeMass,bodyIndex);
+  output Real floorMoment[3] = floorCenter(position,mass,rootCenter,mass,subtreeMass);
+  output Real shiftedInertia[10] = Geometry.bodyInertia(position,orientation,mass,principal,rootCenter);
+  output Real baseAxes[6,6] = freeAxes(bodyOrientation,rootCenter,localAnchor);
+  output Real hinge[6] = hingeAxis(localAxis,rootCenter,localAnchor);
+  input Real spatial[21,26] = zeros(21,26), smooth[219] = zeros(219);
+  input Real velocity[21] = zeros(21), armature = 0, damping = 0, speed = 0;
+  input Real gravity[3] = {0,0,-9.81}, control = 0, applied = 0;
+  input Real controlRange[2] = zeros(2), forceRange[2] = zeros(2);
+  input Real axes[21,6] = zeros(21,6), rates[6] = zeros(6), motion[6] = zeros(6);
+  input Real inertia[17,10] = zeros(17,10), wrenches[17,6] = zeros(17,6);
+  output Real base[2,6] = baseMotion(baseAxes,rates,gravity);
+  output Real wrench[6] = walkingWrench(base,axes,velocity,bodyInertia,bodyIndex);
+  output Real forceComponents[3] = axisForce(wrenches,motion,speed,damping,applied,control,controlRange,forceRange,axisIndex);
+  output Integer packedSpan[2] = massSpan(axisIndex);
+  output Real packedRow[11] = massRow(inertia,axes,armature,axisIndex);
+  input Real configuration[22] = zeros(22), rows[64,28] = ones(64,28);
+  input Real samplePoint[14] = zeros(14), bodyWeight[17,2] = ones(17,2);
+  input Real hingePosition = 0, hingeSpeed = 0, dry = 1, dofWeight = 1;
+  input Real rowRef[2] = ones(2), rowImp[5] = ones(5), bounds[2] = zeros(2), safety = 0;
+  input Real inverseSqrtRatio = 1, stepSize = 0.005, edgeSpeed = 0;
+  input Integer side = 0, foot = 1, column = 1;
+  output Real hingeRow[5] = jointRow(hingePosition,hingeSpeed,dry,dofWeight,rowRef,rowImp,
+    bounds,safety,stepSize,side);
+  output Boolean penetrating = contactActive(samplePoint);
+  output Real edges[8] = contactAxis(spatial,samplePoint,material,velocity,foot,column);
+  output Real edgeTail[4] = contactTail(samplePoint,material,bodyWeight,inverseSqrtRatio,
+    stepSize,edgeSpeed,foot);
 
   // Warp's dense walking specialization rounds the reciprocal before the FMA.
   package WalkingNewton
@@ -336,8 +464,18 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
     input Real smooth[219], vector[21];
     input Integer axis;
     output Real value;
+  protected
+    Integer point, pastLast;
   algorithm
-    value := Arithmetic.massProductRow(smooth[1:156],Layout.warpRowOffset,Layout.warpGather,vector,axis);
+    // Read the original one-based tables directly in massProductRow order.
+    // Packing the complete gather into arguments here builds it in every lane.
+    value := 0;
+    point := Layout.rowStart[axis];
+    pastLast := Layout.rowStart[axis+1];
+    while point < pastLast loop
+      value := fusedMultiplyAdd(smooth[Layout.massEntry[point]],vector[Layout.columns[point]],value);
+      point := point + 1;
+    end while;
   end momentum;
 
   function projectRow

@@ -106,7 +106,7 @@ impl Replay {
             source,
             radix,
             binned,
-            RECORDS,
+            source.capacities.transpose(RECORDS),
             fields.generalized,
             WORLD_COUNT * DOFS,
         )?;
@@ -159,7 +159,7 @@ impl Replay {
         let mut flag = [0; 4];
         source.device.copy_bytes_d2h(&mut flag, self.fault)?;
         if flag != [0; 4] {
-            return Err("Newton constraint transpose exceeded its record capacity".into());
+            return Err(crate::scatter_capacity::Overflow("force transpose").into());
         }
         Ok(())
     }

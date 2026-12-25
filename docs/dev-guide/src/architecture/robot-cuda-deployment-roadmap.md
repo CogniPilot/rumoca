@@ -649,12 +649,39 @@ registers and zero bytes of dynamic shared memory per block versus
 avoids replaying Warp's counter records across 1,500 padded rows.
 The numerical checks do not imply identical machine code.
 
-For future deterministic schedules, profile row construction, spatial
-kinematics and dynamics together (46% of MicroDuck kernel time), and
-check whether the gradient records can be produced in key order. On
-AgiBot, keyed reduction and radix sort used about 85% of kernel time.
-Keep the reference contact order and rounding at box corners when
-changing the record layout.
+#### First deterministic optimizations
+
+The baseline above is preserved at `2fa4d4441`. The following measurements
+use the same 24-world protocol. Each comparison times the Warp reference
+again. All rates count policy transitions, including five PPO epochs in
+the elapsed time. Ratios use the within-run medians, since GPU load varies.
+
+| Robot | Rumoca ms/update | Warp ALL ms/update | Rumoca transitions/s | Warp ALL transitions/s | Rumoca / ALL |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AgiBot | 129.202 | 621.680 | 1,114.53 | 231.63 | 4.8117× |
+| MicroDuck | 19.219 | 84.977 | 7,492.59 | 1,694.58 | 4.4215× |
+
+* AgiBot used `--scatter-capacity 4096 8192 1024`. The three pooled
+  buffers hold 98,304 initial Hessian, 196,608 incremental Hessian and
+  24,576 transpose records. The producer order within the sorted keys,
+  binned arithmetic and solver limits are unchanged. Tests with smaller
+  pools triggered each overflow check and completed at full capacity.
+  The timed run needed no retry. A separate Nsight trace showed the
+  same 55 submissions and 12,752 native kernels. Keyed reduction and
+  radix onesweep fell from about 85% to 45% of native kernel time.
+* MicroDuck assigned each world separate blocks for spatial frames,
+  inertia and forces, and constraint assembly. Those stages previously
+  took 46% of kernel time. Reading the packed mass lookup tables directly
+  removed the 2,512-byte thread stack from the mass products. The 21
+  gradient contributions now fit in one warp with the shared Modelica
+  binned operators. Nsight counted 2,818 native kernels, down from 4,236,
+  with the same 25 submissions, 217 line searches and five Adam updates.
+  Both longer recorded-target checks matched all 113,205 active rows.
+
+For the next pass, measure the live record count on device before choosing
+the sort size. Keep the reference contact order and rounding at box corners.
+MicroDuck's initial Hessian, gradient norm and ray each took roughly 12%
+of native kernel time in the new profile.
 
 The current records cover two different AgiBot tasks on the RTX 3090 at
 320 environments. The SONIC 089 control measured 203.3 transitions/s with
@@ -797,7 +824,7 @@ compare the affected kernel and end-to-end training throughput.
 
 | Opportunity | Evidence from the parity work | Experiment after parity |
 | --- | --- | --- |
-| Reduce inactive Hessian scatter records | The original sort processes 3,096,576 slots. The standalone collision replay uses 50,851 slots and free motion uses 5,300. | After deployment parity, test a device-side sort and reduction scoped to live records, preserving destination and thread order without a counter readback during timing. |
+| Reduce inactive Hessian scatter records | The original sort processes 3,096,576 slots. The compact schedule uses 98,304 initial and 196,608 incremental slots in the hosted test. | Test a device-side sort and reduction scoped to live records, preserving destination and thread order without a counter readback during timing. |
 | Reduce inactive contact velocity records | The 24-snapshot collision replay emitted 17,568 contributions and sorted 86,016 slots. | Size the scatter from live contact allocation on the device and measure the captured sort, reduction, and row update together. |
 | Parallelize the ordered contact pack | A 24-snapshot replay with additional rejected contacts spent 30.944 µs packing rows in one thread per world. The preceding support calculation took 6.816 µs in the same graph. | Use segmented exclusive scans over the row and nonzero counts. Compare the exact row and group addresses before measuring the end-to-end cost. |
 | Specialize the grid mapping for one block per world | The 320-block, 32-lane launch visits each index in one grid-stride iteration. At the last barrier before factorization, both builds carry 32 registers whose first use is in a later iteration. | Generate a one-block-per-world schedule when the launch contract proves full coverage, then measure register pressure, spills, and throughput. |

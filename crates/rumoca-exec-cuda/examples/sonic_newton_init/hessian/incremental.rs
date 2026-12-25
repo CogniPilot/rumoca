@@ -85,6 +85,9 @@ impl Replay {
     pub(crate) fn check_fault(&self, source: &Source<'_>) -> Result<()> {
         let mut fault = [0; 4];
         source.device.copy_bytes_d2h(&mut fault, self.fault)?;
+        if i32::from_le_bytes(fault) == 1 {
+            return Err(crate::scatter_capacity::Overflow("incremental Hessian").into());
+        }
         if fault != [0; 4] {
             return Err(format!(
                 "incremental Hessian scatter failed with status {}",
@@ -113,7 +116,7 @@ impl Replay {
             source,
             Path::new(radix),
             Path::new(binned),
-            layout.records,
+            source.capacities.delta(layout.records),
             matrix,
             WORLD_COUNT * MATRIX,
         )?;

@@ -128,6 +128,11 @@ pub(crate) struct NewtonInitArgs {
         conflicts_with_all = ["reference_hessian_seed", "reference_ray", "native_rollout", "live_convex_gjk"],
     )]
     standalone_rollout: bool,
+    /// Initial per-world record budgets. Retry at full capacity if any producer overflows.
+    #[arg(long, requires = "standalone_rollout", num_args = 3,
+        value_names = ["HESSIAN", "DELTA", "TRANSPOSE"],
+        value_parser = clap::value_parser!(u32).range(1..))]
+    scatter_capacity: Vec<u32>,
     /// Time warmed rollouts, including any requested policy and PPO updates.
     #[arg(long, requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
     rollout_samples: Option<u32>,
@@ -519,6 +524,14 @@ fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()
     if args.standalone_rollout {
         // Only model settings, state, controls, and end-to-end comparison values.
         fs::write(target.join("standalone_rollout"), [])?;
+        if !args.scatter_capacity.is_empty() {
+            let words: Vec<_> = args
+                .scatter_capacity
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            fs::write(target.join("scatter_capacity.bin"), words)?;
+        }
         rollout_batch::stage(&mut zip, target, args)?;
         fs::write(target.join("full_solver.bin"), [1])?;
         for (name, format, shape) in [

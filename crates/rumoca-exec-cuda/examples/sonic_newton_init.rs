@@ -20,10 +20,11 @@ mod sonic_newton_init {
     pub(super) mod iteration;
     pub(super) mod policy;
     pub(super) mod rollout;
+    pub(super) mod scatter_capacity;
 }
 use sonic_newton_init::{
     actuation, contact_rows, convergence, cooperative_search, dynamics, euler, force_transpose,
-    gradient_scatter, iteration, policy, rollout,
+    gradient_scatter, iteration, policy, rollout, scatter_capacity,
 };
 
 #[path = "sonic_newton_init/collision.rs"]
@@ -67,6 +68,7 @@ struct Source<'a> {
     root: &'a Path,
     device: &'a CudaDriver,
     standalone: bool,
+    capacities: scatter_capacity::Capacities,
 }
 
 impl Source<'_> {
@@ -1030,6 +1032,14 @@ fn prepare_post_line(
 }
 
 fn main() -> Result<()> {
+    let trace = std::env::args_os()
+        .nth(2)
+        .ok_or("missing Newton initialization trace")?;
+    let capacities = scatter_capacity::Capacities::read(Path::new(&trace))?;
+    capacities.run(replay)
+}
+
+fn replay(capacities: scatter_capacity::Capacities) -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let cubin = args.next().ok_or("missing Newton initialization cubin")?;
     let trace = args.next().ok_or("missing Newton initialization trace")?;
@@ -1038,6 +1048,7 @@ fn main() -> Result<()> {
         root: Path::new(&trace),
         device: &device,
         standalone: Path::new(&trace).join("standalone_rollout").is_file(),
+        capacities,
     };
     let module = device.load_cubin(Path::new(&cubin))?;
     let routing = Routing::read(&source)?;

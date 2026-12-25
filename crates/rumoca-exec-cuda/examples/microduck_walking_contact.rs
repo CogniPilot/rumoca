@@ -17,8 +17,6 @@ mod episodes;
 mod learner;
 #[path = "microduck_walking_contact/mesh.rs"]
 mod mesh;
-#[path = "microduck_walking_contact/scatter.rs"]
-mod scatter;
 #[path = "microduck_walking_contact/servo.rs"]
 mod servo;
 #[path = "microduck_walking_contact/training.rs"]
@@ -303,22 +301,16 @@ fn kernel<'a>(
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if !matches!(args.len(), 4 | 5 | 7) {
-        return Err("usage: microduck_walking_contact CUBIN TRACE_DIRECTORY RADIX BINNED [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());
+    if !matches!(args.len(), 2 | 3 | 5) {
+        return Err("usage: microduck_walking_contact CUBIN TRACE_DIRECTORY [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());
     }
     let trace = Trace(Path::new(&args[1]));
     let driver = CudaDriver::new()?;
     let module = driver.load_cubin(Path::new(&args[0]))?;
-    let batch = Buffers::new(&driver, &trace, args.get(4).map(Path::new), args.len() == 7)?;
-    let scatter = scatter::Scatter::prepare(
-        &driver,
-        Path::new(&args[2]),
-        Path::new(&args[3]),
-        batch.worlds,
-    )?;
-    with_stages(&driver, module, &batch, &trace, &scatter, |stages| {
-        if let Some(build) = args.get(5) {
-            let samples = args[6].to_str().ok_or("expected a timing count")?.parse()?;
+    let batch = Buffers::new(&driver, &trace, args.get(2).map(Path::new), args.len() == 5)?;
+    with_stages(&driver, module, &batch, &trace, |stages| {
+        if let Some(build) = args.get(3) {
+            let samples = args[4].to_str().ok_or("expected a timing count")?.parse()?;
             return training::run(&driver, &trace, &batch, &stages, Path::new(build), samples);
         }
         let physics = Physics::build(&driver, &stages)?;
@@ -395,7 +387,6 @@ fn with_stages(
     module: rumoca_exec_cuda::CUmodule,
     batch: &Buffers,
     trace: &Trace,
-    scatter: &scatter::Scatter<'_>,
     replay: impl FnOnce(PhysicsStages<'_>) -> Result<()>,
 ) -> Result<()> {
     let branches = branches::arguments(batch, driver, trace)?;
@@ -404,7 +395,7 @@ fn with_stages(
     let spatial = dynamics::spatial(batch, driver, trace)?;
     let smooth = dynamics::smooth(batch, driver, trace)?;
     let rows = dynamics::rows(batch, driver, trace)?;
-    let solver = advance::Solver::new(driver, module, batch, trace, scatter)?;
+    let solver = advance::Solver::new(driver, module, batch, trace)?;
     let body = solver.iteration()?;
     let forward = solver.solve(&body)?;
     let n = batch.worlds;
@@ -434,8 +425,8 @@ fn with_stages(
         ),
         kernel(
             driver.get_function(module, "MicroDuckSpatial")?,
-            n,
-            64,
+            n * 32,
+            32,
             &spatial,
             &[0],
         ),
@@ -443,8 +434,8 @@ fn with_stages(
     let smooth_fn = driver.get_function(module, "MicroDuckDynamics")?;
     let rows_fn = driver.get_function(module, "MicroDuckRows")?;
     let forces = [
-        kernel(smooth_fn, n, 64, &smooth, &[]),
-        kernel(rows_fn, n, 64, &rows, &[]),
+        kernel(smooth_fn, n * 64, 64, &smooth, &[]),
+        kernel(rows_fn, n * 256, 256, &rows, &[]),
     ];
     let integration = solver.integrate(forward.clone(), &next)?;
     let actuation = &batch.actuation;

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+// Fixed-width runs have one destination and one contribution per lane.
+// Reuse the generated deposit, merge and final rounding owners without
+// constructing a stream of keys or invoking a device-wide sort.
+namespace rumoca_warp_sum {
+namespace word {
+#include "binned_encoding.cuh"
+}
+#include "binned_reduce.cuh"
+#include "binned_reduce_operators.cuh"
+
+namespace publish {
+#undef RMC_FMI_CALL_REAL_BITS
+namespace wide {
+#include "binned_round.cuh"
+}
+#undef RMC_FMI_CALL_REAL_BITS
+#include "binned_apply.cuh"
+#define RMC_BINNED_APPLY_DEVICE_ONLY
+#include "binned_apply_warp.cu"
+#undef RMC_BINNED_APPLY_DEVICE_ONLY
+}
+
+template<int width>
+__device__ void accumulate(int lane, float contribution, float* destination)
+{
+    static_assert(width > 0 && width <= 32);
+    float partial[6] = {};
+    if (lane < width) deposit(contribution, partial);
+    // Every thread participates in each shuffle. Only present partners
+    // enter merge, including for widths that are not powers of two.
+    #pragma unroll 1
+    for (int stride = 16; stride; stride >>= 1) {
+        float partner[6];
+        #pragma unroll
+        for (int i = 0; i < 6; ++i)
+            partner[i] = __shfl_down_sync(0xffffffffu, partial[i], stride);
+        if (lane < stride && lane + stride < width) merge(partial, partner, partial);
+    }
+    if (lane == 0) {
+        publish::BinnedAccumulator result;
+        for (int i = 0; i < 3; ++i) {
+            result.primary[i] = partial[i];
+            result.carries[i] = partial[i+3];
+        }
+        publish::apply_binned(0, &result, destination);
+    }
+}
+}

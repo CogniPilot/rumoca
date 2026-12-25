@@ -43,6 +43,7 @@ static __device__ void apply_binned(
     *destination = value;
 }
 
+#ifndef RMC_BINNED_APPLY_DEVICE_ONLY
 extern "C" __global__ void rumoca_apply_binned_float_scalar(
     const int* unique_dests, const BinnedAccumulator* aggregates, const int* num_runs,
     float* dest_array, int dest_size)
@@ -65,3 +66,4 @@ extern "C" __global__ void rumoca_apply_binned_float_component(
     apply_binned(static_cast<int>(run), aggregates,
                  dest_array + static_cast<int64_t>(destination) * components + component);
 }
+#endif

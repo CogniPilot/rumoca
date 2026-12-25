@@ -3,7 +3,7 @@
 
 //! Damped integration consumes the solution on the same device.
 
-use super::{Arg, Buffers, CudaDriver, Result, Trace, kernel, read, real, scatter::Scatter};
+use super::{Arg, Buffers, CudaDriver, Result, Trace, kernel, read, real};
 use rumoca_exec_cuda::{CUmodule, CudaGraphStage as Stage, CudaKernelStage};
 
 // A live scratch block holds both the initial Newton state and all subsequent
@@ -14,7 +14,6 @@ pub(super) struct Solver<'a> {
     worlds: usize,
     args: Vec<Arg>,
     repeat: [Arg; 1],
-    scatter: &'a Scatter<'a>,
 }
 
 impl<'a> Solver<'a> {
@@ -23,13 +22,12 @@ impl<'a> Solver<'a> {
         module: CUmodule,
         batch: &Buffers,
         trace: &Trace,
-        scatter: &'a Scatter<'a>,
     ) -> Result<Self> {
         use Arg::{Address, Unsigned};
         let n = batch.samples;
         let input = |name, count| real(driver, &trace.reals(name, count)?);
         let remaining = driver.alloc_bytes(size_of::<i32>())?;
-        let mut args = vec![
+        let args = vec![
             Address(batch.smooth),
             Address(batch.rows),
             Address(batch.warm),
@@ -47,16 +45,15 @@ impl<'a> Solver<'a> {
             Unsigned(u32::try_from(n)?),
             Address(driver.alloc::<f32>(batch.worlds * 1024)?),
             Address(remaining),
+            Address(driver.alloc::<f32>(batch.worlds)?),
         ];
 
-        args.extend(scatter.pointers().map(Address));
         Ok(Self {
             driver,
             module,
             worlds: batch.worlds,
             args,
             repeat: [Address(remaining)],
-            scatter,
         })
     }
 
@@ -88,7 +85,6 @@ impl<'a> Solver<'a> {
     }
 
     pub(super) fn iteration(&self) -> Result<Vec<Stage<'_>>> {
-        let [keys, count] = self.scatter.reset_stages();
         Ok(vec![
             self.lanes("MicroDuckRay", 21, &[])?,
             self.tile("MicroDuckLine", 32, 0, &[0])?,
@@ -96,17 +92,13 @@ impl<'a> Solver<'a> {
             self.lanes("MicroDuckChangeHessian", 231, &[2])?,
             self.lanes("MicroDuckTranspose", 21, &[2])?,
             self.lanes("MicroDuckScale", 1, &[4])?,
-            keys,
-            count,
-            self.lanes("MicroDuckGradient", 21, &[5, 6, 7])?,
-            self.scatter.stage(&[8]),
-            self.tile("MicroDuckSearch", 32, 2512, &[3, 9])?,
-            self.lanes("MicroDuckDone", 1, &[10])?,
+            self.tile("MicroDuckGradientNorm", 32, 0, &[5])?,
+            self.tile("MicroDuckSearch", 32, 2512, &[3, 6])?,
+            self.lanes("MicroDuckDone", 1, &[7])?,
         ])
     }
 
     pub(super) fn solve<'s>(&'s self, body: &'s [Stage<'s>]) -> Result<Vec<Stage<'s>>> {
-        let [keys, count] = self.scatter.reset_stages();
         let repeat = CudaKernelStage {
             function: self.driver.get_function(self.module, "MicroDuckContinue")?,
             grid: [1; 3],
@@ -123,18 +115,15 @@ impl<'a> Solver<'a> {
             self.lanes("MicroDuckMomentum", 21, &[2])?,
             self.lanes("MicroDuckConstraint", 64, &[3])?,
             self.lanes("MicroDuckTranspose", 21, &[5])?,
-            keys,
-            count,
-            self.lanes("MicroDuckGradient", 21, &[4, 6, 7, 8])?,
-            self.scatter.stage(&[9]),
+            self.tile("MicroDuckGradientNorm", 32, 0, &[4, 6])?,
             self.tile("MicroDuckHessian", 128, 7744, &[5])?,
-            self.tile("MicroDuckSearch", 32, 2512, &[10, 11])?,
+            self.tile("MicroDuckSearch", 32, 2512, &[7, 8])?,
             Stage::While {
                 body,
                 repeat,
-                predecessors: &[12],
+                predecessors: &[9],
             },
-            self.lanes("MicroDuckRecover", 21, &[13])?,
+            self.lanes("MicroDuckRecover", 21, &[10])?,
         ])
     }
 
@@ -145,14 +134,14 @@ impl<'a> Solver<'a> {
     ) -> Result<Vec<Stage<'s>>> {
         // A forward refresh ends at force recovery. Only real ticks advance
         // the state history and cursor.
-        solve.push(self.tile("MicroDuckDampedSolve", 32, 3744, &[14])?);
-        solve.push(self.lanes("MicroDuckIntegrate", 1, &[15])?);
+        solve.push(self.tile("MicroDuckDampedSolve", 32, 3744, &[11])?);
+        solve.push(self.lanes("MicroDuckIntegrate", 1, &[12])?);
         solve.push(kernel(
             self.driver.get_function(self.module, "MicroDuckNext")?,
             1,
             1,
             next,
-            &[16],
+            &[13],
         ));
         Ok(solve)
     }
