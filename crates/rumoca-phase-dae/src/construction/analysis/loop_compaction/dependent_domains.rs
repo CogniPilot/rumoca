@@ -574,7 +574,7 @@ fn require_entry_invariant_range(
 ) -> Result<(), ToDaeError> {
     // MLS §10.1: `size(x, i)` reads the declared shape of `x`, which a body
     // write cannot change, so only value reads pin the entry snapshot.
-    let mut reads = super::super::ValueReads::default();
+    let mut reads = super::super::ValueReads::new(crate::construction::FUNCTION_BODY_CALLS);
     rumoca_core::ExpressionVisitor::visit_expression(&mut reads, range);
     if reads
         .names
@@ -598,6 +598,16 @@ struct MaskedComprehensionRewriter<'a> {
 }
 
 impl ExpressionRewriter for MaskedComprehensionRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         let Expression::ArrayComprehension {
             expr,
@@ -753,6 +763,8 @@ fn comprehension_body_reads_binder(
         found: bool,
     }
     impl rumoca_core::ExpressionVisitor for Reads<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             self.found |= subscripts.is_empty()
                 && match self.index.binder {

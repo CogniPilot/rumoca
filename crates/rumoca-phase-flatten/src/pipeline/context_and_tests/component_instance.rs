@@ -20,6 +20,8 @@ pub(crate) struct ComponentInstanceProcess<'a, 'tree> {
     pub(crate) scope_index: &'a OverlayScopeIndex<'a>,
     pub(crate) component_members: &'a component_member_scope::ComponentMemberScopes,
     pub(crate) function_types: functions::FunctionTypeCatalog<'a>,
+    /// The shared record calls made so far, across every component.
+    pub(crate) shared_calls: &'a mut crate::shared_calls::SharedCalls,
 }
 
 /// Class-body occurrence that scopes the references in a modifier binding
@@ -125,28 +127,7 @@ pub(crate) fn process_component_instance(
     // Record fields are Flat variables; retain only their container's resolved
     // identity so downstream record equations can expand without name recovery.
     if !request.instance_data.is_primitive {
-        if let Some(record) = variables::create_record_instance(
-            request.instance_data,
-            request.tree,
-            request.class_index,
-            request.effective_type_id,
-            request.canonical_type_id,
-        )? {
-            if !request.flat.record_types.contains_key(&record.type_def_id) {
-                let record_type = variables::create_record_type(
-                    record.type_def_id,
-                    request.tree,
-                    request.class_index,
-                    request.function_types,
-                )?;
-                request
-                    .flat
-                    .record_types
-                    .insert(record.type_def_id, record_type);
-            }
-            request.flat.record_instances.insert(var_name, record);
-        }
-        return Ok(());
+        return record_field_container(&mut request, var_name);
     }
 
     let import_context = variable_import_context_for_instance(
@@ -157,13 +138,6 @@ pub(crate) fn process_component_instance(
         request.scope_index,
         request.component_override_map,
     )?;
-    let mut flat_var = variables::create_flat_variable(
-        request.instance_data,
-        request.effective_type_id,
-        request.tree,
-        request.class_index,
-        &import_context,
-    )?;
     let declaration_scope = request
         .instance_data
         .owner_class_id
@@ -171,9 +145,31 @@ pub(crate) fn process_component_instance(
     let binding_scope = modifier_binding_scope(
         request.instance_data,
         request.scope_index,
-        flat_var.source_span,
+        variables::instance_source_span(request.instance_data, request.tree, "flat variable")?,
     )?
     .unwrap_or(declaration_scope);
+    let instance_scope = request.instance_data.qualified_name.to_component_path();
+    let receiver_scope = instance_scope
+        .parent()
+        .unwrap_or_else(rumoca_core::ComponentPath::root);
+    let field_receiver = receiver_scope.to_flat_string();
+    let mut shared_calls = crate::shared_calls::SharedCallSink {
+        calls: request.shared_calls,
+        entries: &mut request.flat.call_results,
+        binding_scope,
+        receiver_scope: field_receiver.clone(),
+        field_path: instance_scope.clone(),
+        created: Vec::new(),
+    };
+    let mut flat_var = variables::create_flat_variable(
+        request.instance_data,
+        request.effective_type_id,
+        request.tree,
+        request.class_index,
+        &import_context,
+        &mut shared_calls,
+    )?;
+    let created = shared_calls.created;
     if let Some(expression) = flat_var.binding.as_mut() {
         attach_reference_scope(expression, binding_scope)?;
     }
@@ -183,12 +179,8 @@ pub(crate) fn process_component_instance(
         request.scope_index,
         declaration_scope,
     )?;
-    let instance_scope = request.instance_data.qualified_name.to_component_path();
     let (override_packages, override_functions) =
         override_context_for_component_path(&instance_scope, request.component_override_map);
-    let receiver_scope = instance_scope
-        .parent()
-        .unwrap_or_else(rumoca_core::ComponentPath::root);
     let rewrite_ctx = FunctionOverrideRewriteContext::new(
         request.tree,
         request.class_index,
@@ -199,6 +191,14 @@ pub(crate) fn process_component_instance(
     .with_component_member_scope(request.component_members)
     .with_component_overrides(request.component_override_map);
     rewrite_function_overrides_in_flat_variable(&mut flat_var, &rewrite_ctx)?;
+
+    rewrite_created_calls(
+        &mut request,
+        &created,
+        binding_scope,
+        &field_receiver,
+        &rewrite_ctx,
+    )?;
     record_type_names(&mut request, &var_name)?;
     if request.instance_data.is_final {
         request
@@ -232,5 +232,78 @@ fn record_type_names(
             request.tree,
         )?,
     );
+    Ok(())
+}
+
+/// Scope the shared calls this instance created like its binding, then apply
+/// function overrides to them. A call made for the instance's own record uses
+/// the instance's overrides; one a nested field created for its record uses
+/// that record component's overrides.
+fn rewrite_created_calls(
+    request: &mut ComponentInstanceProcess<'_, '_>,
+    created: &[rumoca_core::CallResultId],
+    binding_scope: rumoca_core::InstanceId,
+    field_receiver: &str,
+    rewrite_ctx: &FunctionOverrideRewriteContext<'_>,
+) -> Result<(), FlattenError> {
+    for id in created {
+        if let Some(entry) = request.flat.call_results.get_mut(*id) {
+            attach_reference_scope(&mut entry.call, binding_scope)?;
+        }
+    }
+    for id in created {
+        let Some(entry) = request.flat.call_results.get_mut(*id) else {
+            continue;
+        };
+        if entry.record.as_str() == field_receiver {
+            rewrite_function_overrides_in_expression_with_ctx(&mut entry.call, rewrite_ctx)?;
+            continue;
+        }
+        // A nested field created its record's call: rewrite it with the
+        // overrides of the record component the binding was written for.
+        let owner = rumoca_core::ComponentPath::from_flat_path(entry.record.as_str());
+        let (owner_packages, owner_functions) =
+            override_context_for_component_path(&owner, request.component_override_map);
+        let owner_ctx = FunctionOverrideRewriteContext::new(
+            request.tree,
+            request.class_index,
+            &owner_packages,
+            &owner_functions,
+        )
+        .with_active_scope(owner)
+        .with_component_member_scope(request.component_members)
+        .with_component_overrides(request.component_override_map);
+        rewrite_function_overrides_in_expression_with_ctx(&mut entry.call, &owner_ctx)?;
+    }
+    Ok(())
+}
+
+/// Record a record component's resolved container identity and its record
+/// type; its fields become Flat variables of their own.
+fn record_field_container(
+    request: &mut ComponentInstanceProcess<'_, '_>,
+    var_name: rumoca_core::VarName,
+) -> Result<(), FlattenError> {
+    if let Some(record) = variables::create_record_instance(
+        request.instance_data,
+        request.tree,
+        request.class_index,
+        request.effective_type_id,
+        request.canonical_type_id,
+    )? {
+        if !request.flat.record_types.contains_key(&record.type_def_id) {
+            let record_type = variables::create_record_type(
+                record.type_def_id,
+                request.tree,
+                request.class_index,
+                request.function_types,
+            )?;
+            request
+                .flat
+                .record_types
+                .insert(record.type_def_id, record_type);
+        }
+        request.flat.record_instances.insert(var_name, record);
+    }
     Ok(())
 }

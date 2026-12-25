@@ -291,7 +291,7 @@ fn collect_read_names(expression: &Expression, reads: &mut HashSet<VarName>) {
             reads.insert(VarName::new(&receiver.ident));
         }
     }
-    for child in expression_children(expression) {
+    for child in expression_children(crate::construction::FUNCTION_BODY_CALLS, expression) {
         collect_read_names(child, reads);
     }
 }
@@ -417,7 +417,7 @@ fn collect_statement_expression_roots<'function>(
 
 fn visit_expression_tree(expression: &Expression, visit: &mut impl FnMut(&Expression)) {
     visit(expression);
-    for child in expression_children(expression) {
+    for child in expression_children(crate::construction::FUNCTION_BODY_CALLS, expression) {
         visit_expression_tree(child, visit);
     }
 }

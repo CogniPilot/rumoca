@@ -27,6 +27,10 @@ mod wide_id;
 mod reference_serde;
 pub use reference_serde::ReferenceContractError;
 
+mod call_results;
+pub use call_results::{CallResultId, CallResultTable, CallResultWalk, WithoutCallResults};
+use call_results::{ContainsExpressionChecker, StateVariableCollector, VarRefCollector};
+
 /// Unique identity of one concrete component or class instance.
 ///
 /// Unlike [`DefId`], this identifies a runtime occurrence rather than its
@@ -1738,6 +1742,17 @@ pub enum Expression {
         )]
         span: Span,
     },
+    /// The whole result of one shared record-returning call, kept once by the
+    /// owning model (MLS §7.2.3). A field binding reads it as
+    /// `FieldAccess { base: CallResult { .. }, .. }`.
+    CallResult {
+        id: CallResultId,
+        #[serde(
+            default = "Span::source_free_serde_default",
+            skip_serializing_if = "Span::is_dummy"
+        )]
+        span: Span,
+    },
 }
 
 /// Return the concrete component path denoted by a Flat/DAE expression.
@@ -1818,6 +1833,7 @@ impl Expression {
             | Expression::ArrayComprehension { span, .. }
             | Expression::Index { span, .. }
             | Expression::FieldAccess { span, .. }
+            | Expression::CallResult { span, .. }
             | Expression::Empty { span } => *span,
         };
         (!span.is_dummy()).then_some(span)
@@ -1848,41 +1864,54 @@ impl Expression {
             | Expression::ArrayComprehension { span, .. }
             | Expression::Index { span, .. }
             | Expression::FieldAccess { span, .. }
+            | Expression::CallResult { span, .. }
             | Expression::Empty { span } => span,
         };
         *span_slot = f(*span_slot);
         self
     }
 
-    pub fn contains_subexpression(&self, mut predicate: impl FnMut(&Expression) -> bool) -> bool {
+    /// Whether `predicate` holds for this expression or any part of it,
+    /// following each [`Expression::CallResult`] into its entry in `calls`.
+    pub fn contains_subexpression(
+        &self,
+        calls: &dyn CallResultTable,
+        mut predicate: impl FnMut(&Expression) -> bool,
+    ) -> bool {
         let mut checker = ContainsExpressionChecker {
             found: false,
             predicate: &mut predicate,
+            calls: CallResultWalk::new(calls),
         };
         crate::ExpressionVisitor::visit_expression(&mut checker, self);
         checker.found
     }
 
-    pub fn collect_state_variables(&self, states: &mut impl Extend<VarName>) {
+    /// Collect `der(x)` states, following call results into `calls`.
+    pub fn collect_state_variables(
+        &self,
+        calls: &dyn CallResultTable,
+        states: &mut impl Extend<VarName>,
+    ) {
         let mut out = IndexSet::new();
-        self.collect_state_variables_into(&mut out);
+        let mut collector = StateVariableCollector {
+            states: &mut out,
+            calls: CallResultWalk::new(calls),
+        };
+        crate::ExpressionVisitor::visit_expression(&mut collector, self);
         states.extend(out);
     }
 
-    pub fn collect_var_refs(&self, vars: &mut impl Extend<VarName>) {
+    /// Collect every variable the expression reads, including those read by
+    /// the arguments of a shared call it reaches through `calls`.
+    pub fn collect_var_refs(&self, calls: &dyn CallResultTable, vars: &mut impl Extend<VarName>) {
         let mut out = IndexSet::new();
-        self.collect_var_refs_into(&mut out);
+        let mut collector = VarRefCollector {
+            vars: &mut out,
+            calls: CallResultWalk::new(calls),
+        };
+        crate::ExpressionVisitor::visit_expression(&mut collector, self);
         vars.extend(out);
-    }
-
-    fn collect_state_variables_into(&self, states: &mut IndexSet<VarName>) {
-        let mut collector = StateVariableCollector { states };
-        crate::ExpressionVisitor::visit_expression(&mut collector, self);
-    }
-
-    fn collect_var_refs_into(&self, vars: &mut IndexSet<VarName>) {
-        let mut collector = VarRefCollector { vars };
-        crate::ExpressionVisitor::visit_expression(&mut collector, self);
     }
 
     /// Structural expression equality for semantic IR consumers.
@@ -1923,53 +1952,6 @@ impl StringConversionFormat {
             Self::Format { value } => [Some(value.as_ref()), None, None],
         };
         operands.into_iter().flatten()
-    }
-}
-
-/// One shared visitor for every predicate type, so callers do not each compile
-/// a copy of the traversal methods.
-struct ContainsExpressionChecker<'a> {
-    found: bool,
-    predicate: &'a mut dyn FnMut(&Expression) -> bool,
-}
-
-impl crate::ExpressionVisitor for ContainsExpressionChecker<'_> {
-    fn visit_expression(&mut self, expr: &Expression) {
-        if self.found {
-            return;
-        }
-        if (self.predicate)(expr) {
-            self.found = true;
-            return;
-        }
-        self.walk_expression(expr);
-    }
-}
-
-struct StateVariableCollector<'a> {
-    states: &'a mut IndexSet<VarName>,
-}
-
-impl crate::ExpressionVisitor for StateVariableCollector<'_> {
-    fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
-        if *function == BuiltinFunction::Der {
-            if let Some(Expression::VarRef { name, .. }) = args.first() {
-                self.states.insert(derivative_state_name(name.var_name()));
-            }
-            return;
-        }
-        self.walk_builtin_call(function, args);
-    }
-}
-
-struct VarRefCollector<'a> {
-    vars: &'a mut IndexSet<VarName>,
-}
-
-impl crate::ExpressionVisitor for VarRefCollector<'_> {
-    fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
-        self.vars.insert(name.var_name().clone());
-        self.walk_var_ref(name, subscripts);
     }
 }
 

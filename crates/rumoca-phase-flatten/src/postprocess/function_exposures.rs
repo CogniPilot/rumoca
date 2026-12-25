@@ -34,6 +34,10 @@ pub(super) fn function_exposures(
     ctx: &Context,
 ) -> FxHashMap<FunctionInstanceId, Vec<String>> {
     let mut model_calls = CallCollector::new(ctx, Vec::new());
+    // Each shared call once; field reads of it are leaves for this union.
+    for (_, entry) in flat.call_results.iter() {
+        model_calls.visit_expression(&entry.call);
+    }
     for variable in flat.variables.values() {
         for expression in [
             &variable.binding,
@@ -206,6 +210,10 @@ impl<'ctx> CallCollector<'ctx> {
 }
 
 impl ExpressionVisitor for CallCollector<'_> {
+    /// A union over the model: `function_exposures` walks every shared call
+    /// once, and function bodies hold none.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+
     fn visit_function_call(
         &mut self,
         name: &Reference,

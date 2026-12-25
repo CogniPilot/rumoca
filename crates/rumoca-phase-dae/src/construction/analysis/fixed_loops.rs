@@ -65,7 +65,7 @@ fn reads_only_fixed(
 ) -> bool {
     let evaluable = shapes.evaluable();
     let mut reads = Vec::new();
-    expression.collect_var_refs(&mut reads);
+    expression.collect_var_refs(flat, &mut reads);
     reads.iter().all(|name| {
         evaluable.is_some_and(|evaluable| evaluable.contains(name))
             || flat
@@ -84,6 +84,16 @@ pub(super) struct IndexBinding<'name> {
 }
 
 impl ExpressionRewriter for IndexBinding<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_var_ref_expression(
         &mut self,
         name: &rumoca_core::Reference,

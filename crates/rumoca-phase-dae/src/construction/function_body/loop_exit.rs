@@ -155,7 +155,9 @@ impl OwnLoop<'_, '_> {
     }
 
     fn is_exit_test(&self, conjunct: &Expression) -> bool {
-        if conjunct.contains_subexpression(|node| matches!(node, Expression::FunctionCall { .. })) {
+        if conjunct.contains_subexpression(crate::construction::FUNCTION_BODY_CALLS, |node| {
+            matches!(node, Expression::FunctionCall { .. })
+        }) {
             return false;
         }
         !self.reads_own_binder(conjunct) || self.bounds_leading_binder(conjunct)
@@ -163,7 +165,7 @@ impl OwnLoop<'_, '_> {
 
     fn reads_own_binder(&self, expression: &Expression) -> bool {
         let mut references = Vec::new();
-        expression.collect_var_refs(&mut references);
+        expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
         references
             .iter()
             .any(|reference| self.is_own_binder(reference))
@@ -294,7 +296,7 @@ fn statement_selection<'s>(
 /// Whether `expression` reads any of `names`.
 fn reads_any_name(expression: &Expression, names: &[VarName]) -> bool {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
     references.iter().any(|reference| names.contains(reference))
 }
 
@@ -353,7 +355,7 @@ fn conjuncts<'s>(expression: &'s Expression, captures: Captures<'s>) -> Vec<&'s 
 /// Scalar logic, comparison and plain arithmetic over variables and literals:
 // no indexing, division or call that could fault; `min`, `max` and `abs` are total.
 fn cannot_fault(expression: &Expression) -> bool {
-    !expression.contains_subexpression(|node| {
+    !expression.contains_subexpression(crate::construction::FUNCTION_BODY_CALLS, |node| {
         !matches!(
             node,
             Expression::Literal { .. }

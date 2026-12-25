@@ -1,6 +1,10 @@
 use super::function_shapes::{FunctionCallShapeCertificate, FunctionValueShape};
 use super::*;
 
+/// A shared call lowered once: its entry, owner clock, and whether it is
+/// lowered in an attribute scope.
+pub(super) type CallResultKey<'dae> = (rumoca_core::CallResultId, Option<dae::ClockId<'dae>>, bool);
+
 pub(super) struct FunctionRegistry<'shape, 'dae> {
     pub(super) flat: &'shape flat::Model,
     pub(super) shapes: &'shape FunctionShapeAnalysis,
@@ -18,6 +22,10 @@ pub(super) struct FunctionRegistry<'shape, 'dae> {
     pub(super) sample_alias_schedules: &'shape HashMap<VarName, PeriodicClockSchedule>,
     pub(super) clocked_coordinate_owners: &'shape HashMap<InstanceId, ClockPlan>,
     pub(super) clocks: &'shape LoweredClocks<'dae>,
+    /// Each shared call of the model, lowered once per owner clock and
+    /// attribute scope (see
+    /// [`super::expression::lower_call_result`]).
+    pub(super) call_results: std::cell::RefCell<HashMap<CallResultKey<'dae>, dae::ExprId<'dae>>>,
 }
 
 impl<'dae> FunctionRegistry<'_, 'dae> {
@@ -191,6 +199,7 @@ impl<'shape, 'dae> FunctionRegistry<'shape, 'dae> {
             sample_alias_schedules: input.sample_alias_schedules,
             clocked_coordinate_owners: input.clocked_coordinate_owners,
             clocks: input.clocks,
+            call_results: std::cell::RefCell::default(),
         }
     }
 }

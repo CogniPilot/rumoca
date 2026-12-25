@@ -202,6 +202,9 @@ end ExactClockIdentity;
     }
 
     let mut synchronous = SynchronousBuiltinCollector::default();
+    for (_, entry) in flat.call_results.iter() {
+        synchronous.visit_expression(&entry.call);
+    }
     for equation in &flat.equations {
         synchronous.visit_expression(&equation.residual);
     }
@@ -987,6 +990,9 @@ struct SynchronousBuiltinCollector {
 }
 
 impl ExpressionVisitor for SynchronousBuiltinCollector {
+    /// A read of a shared call is a leaf; each entry is visited once, as the
+    /// owner of its call (`flat.call_results`).
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
     fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
         self.functions.push(*function);
         self.walk_builtin_call(function, args);

@@ -1,12 +1,18 @@
 use crate::{
-    BuiltinFunction, ComprehensionIndex, DefId, Expression, Literal, OpBinary, Reference, Span,
-    StringConversionFormat, Subscript,
+    BuiltinFunction, CallResultId, ComprehensionIndex, DefId, Expression, Literal, OpBinary,
+    Reference, Span, StringConversionFormat, Subscript,
 };
 
 pub trait ExpressionRewriter {
     fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
         self.walk_expression(expr)
     }
+
+    /// A shared call's result (MLS §7.2.3). Deliberately without a default:
+    /// the call lives once in the owning model, so a rewriter must say
+    /// whether its model-level pass rewrites the entry, or why the read
+    /// stays as it is.
+    fn rewrite_call_result(&mut self, id: CallResultId, span: Span) -> Expression;
 
     fn walk_expression(&mut self, expr: &Expression) -> Expression {
         match expr {
@@ -72,6 +78,7 @@ pub trait ExpressionRewriter {
                 span,
             } => self.walk_field_access_expression(base, field, *field_def_id, *span),
             Expression::Empty { span } => Expression::Empty { span: *span },
+            Expression::CallResult { id, span } => self.rewrite_call_result(*id, *span),
         }
     }
 
@@ -350,6 +357,13 @@ pub trait FallibleExpressionRewriter {
         self.walk_expression(expr)
     }
 
+    /// See [`ExpressionRewriter::rewrite_call_result`]: no default on purpose.
+    fn rewrite_call_result(
+        &mut self,
+        id: CallResultId,
+        span: Span,
+    ) -> Result<Expression, Self::Error>;
+
     fn walk_expression(&mut self, expr: &Expression) -> Result<Expression, Self::Error> {
         match expr {
             Expression::Binary { op, lhs, rhs, span } => {
@@ -414,6 +428,7 @@ pub trait FallibleExpressionRewriter {
                 span,
             } => self.walk_field_access_expression(base, field, *field_def_id, *span),
             Expression::Empty { span } => Ok(Expression::Empty { span: *span }),
+            Expression::CallResult { id, span } => self.rewrite_call_result(*id, *span),
         }
     }
 

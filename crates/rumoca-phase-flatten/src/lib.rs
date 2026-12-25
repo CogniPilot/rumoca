@@ -57,6 +57,7 @@ pub(crate) mod record_constant_arrays;
 #[cfg(test)]
 mod reference_contract_tests;
 mod resource_roots;
+mod shared_calls;
 mod simulation_terminals;
 mod source_spans;
 mod static_subscripts;

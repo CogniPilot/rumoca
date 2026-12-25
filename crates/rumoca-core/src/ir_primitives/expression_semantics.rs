@@ -45,6 +45,9 @@ pub fn expressions_semantically_equal(lhs: &Expression, rhs: &Expression) -> boo
             field_accesses_semantically_equal(lhs, rhs)
         }
         (Expression::Empty { .. }, Expression::Empty { .. }) => true,
+        (Expression::CallResult { id: lhs, .. }, Expression::CallResult { id: rhs, .. }) => {
+            lhs == rhs
+        }
         _ => false,
     }
 }
@@ -211,6 +214,7 @@ fn hash_expression_semantics(expr: &Expression, hasher: &mut impl Hasher) {
             hash_unowned_text_len(field, hasher);
         }
         Expression::Empty { .. } => {}
+        Expression::CallResult { id, .. } => id.hash(hasher),
     }
 }
 

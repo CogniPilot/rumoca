@@ -135,6 +135,7 @@ fn empty_param_context<'a>(
         declared_enums: None,
         functions,
         var_context: None,
+        call_results: &rumoca_core::WithoutCallResults,
     }
 }
 
@@ -195,6 +196,7 @@ fn eval_integer_div_operator_requires_exact_quotient() {
         declared_enums: None,
         functions: &functions,
         var_context: None,
+        call_results: &rumoca_core::WithoutCallResults,
     };
     assert_eq!(try_eval_integer_with_context(&expr, &ctx), None);
 }
@@ -457,6 +459,7 @@ fn eval_integer_div_builtin_remains_truncating() {
         declared_enums: None,
         functions: &functions,
         var_context: None,
+        call_results: &rumoca_core::WithoutCallResults,
     };
     assert_eq!(try_eval_integer_with_context(&expr, &ctx), Some(3));
 }
@@ -775,6 +778,7 @@ fn eval_integer_if_uses_canonicalized_enum_condition() {
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: Some("pipe.nFMDistributed"),
+        call_results: &rumoca_core::WithoutCallResults,
     };
 
     let value = try_eval_integer_with_context(&expr, &ctx);
@@ -834,6 +838,7 @@ fn eval_integer_if_resolves_unqualified_enum_condition_with_var_context() {
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: Some("Bessel.na"),
+        call_results: &rumoca_core::WithoutCallResults,
     };
 
     let value = try_eval_integer_with_context(&expr, &ctx);
@@ -857,6 +862,7 @@ fn eval_integer_prefers_scoped_unqualified_name_over_global_name() {
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: Some("machine.rotor.converter.orientation"),
+        call_results: &rumoca_core::WithoutCallResults,
     };
 
     assert_eq!(try_eval_integer_with_context(&var("m"), &ctx), Some(2));
@@ -927,6 +933,7 @@ fn eval_integer_if_handles_integer_builtin_with_scoped_enum_conditions() {
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: Some("Bessel.na"),
+        call_results: &rumoca_core::WithoutCallResults,
     };
 
     let value = try_eval_integer_with_context(&expr, &ctx);
@@ -999,6 +1006,7 @@ fn eval_integer_field_access_does_not_recover_an_overqualified_record_path() {
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: Some("stack.cell[1,1].cell.cellData.nRC"),
+        call_results: &rumoca_core::WithoutCallResults,
     };
 
     assert_eq!(try_eval_integer_with_context(&expr, &ctx), None);
@@ -1026,6 +1034,7 @@ fn eval_integer_if_returns_common_value_when_condition_unknown() {
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: None,
+        call_results: &rumoca_core::WithoutCallResults,
     };
 
     assert_eq!(try_eval_integer_with_context(&expr, &ctx), Some(2));
@@ -1073,6 +1082,7 @@ fn scoped_lookup_keeps_a_dot_inside_a_subscript_within_one_path_segment() {
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: Some("pkg.arr[data.medium].y"),
+        call_results: &rumoca_core::WithoutCallResults,
     };
 
     assert_eq!(

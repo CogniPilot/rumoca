@@ -1759,3 +1759,37 @@ fn automatic_function_vectorization_constructs_one_compact_domain() {
         assert_eq!(body.provenance().span(), call_span);
     });
 }
+
+/// Only a model records a call once (MLS §12.2); a function that holds a
+/// shared call result is refused at ToDae's entry, before any function-body
+/// analysis relies on there being none.
+#[test]
+fn a_function_holding_a_shared_call_result_is_refused_at_entry() {
+    let source = TestSource::new("function f input Real u = r; end f;");
+    let mut model = test_model();
+    let mut function = rumoca_core::Function::new("f", source.span("function f", 0));
+    let mut input = real_function_param("u", Vec::new(), source.span("Real u", 0));
+    input.default = Some(Expression::CallResult {
+        id: rumoca_core::CallResultId(0),
+        span: source.span("r", 0),
+    });
+    function.add_input(input);
+    model.add_function(function);
+
+    let error = crate::construction::refuse_function_body_calls(&model)
+        .expect_err("a shared call result in a function is refused");
+
+    assert!(
+        matches!(
+            &error,
+            ToDaeError::UnsupportedFlatSemantics { feature, detail, span }
+                if feature == "shared record call in a function"
+                    && detail == "function `f` holds a shared call result; only a model \
+                                  records one (MLS §12.2)"
+                    && *span == source.span("r", 0)
+        ),
+        "unexpected error: {error:?}"
+    );
+    crate::construction::refuse_function_body_calls(&test_model())
+        .expect("a model whose functions hold no shared call passes");
+}

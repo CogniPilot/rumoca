@@ -262,7 +262,7 @@ impl AbsentFieldStates {
         let mut record = |name: &VarName, args: &[Expression]| {
             self.visit_call(flat, owner, name, args, found);
         };
-        rumoca_core::ExpressionVisitor::visit_expression(&mut Calls(&mut record), expression);
+        rumoca_core::ExpressionVisitor::visit_expression(&mut Calls(&mut record, flat), expression);
     }
 
     /// Record each input of `callee` this call hands a possibly absent value.
@@ -415,10 +415,19 @@ fn writes_on_every_path(statements: &[Statement], local: &VarName) -> bool {
     })
 }
 
-/// Reports every call an expression makes, nested ones included.
-struct Calls<'a, F: FnMut(&VarName, &[Expression])>(&'a mut F);
+/// Reports every call an expression makes, nested ones and those a read of a
+/// shared call makes included.
+struct Calls<'a, 't, F: FnMut(&VarName, &[Expression])>(
+    &'a mut F,
+    &'t dyn rumoca_core::CallResultTable,
+);
 
-impl<F: FnMut(&VarName, &[Expression])> rumoca_core::ExpressionVisitor for Calls<'_, F> {
+impl<F: FnMut(&VarName, &[Expression])> rumoca_core::ExpressionVisitor for Calls<'_, '_, F> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.1.call_result(id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_expression(&mut self, expression: &Expression) {
         if let Expression::FunctionCall { name, args, .. } = expression {
             (self.0)(name.var_name(), args);

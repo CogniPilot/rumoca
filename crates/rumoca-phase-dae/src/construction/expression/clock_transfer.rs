@@ -215,7 +215,7 @@ fn collect_expression_clock_plan(
         debug_assert!(owner.is_none_or(|existing| existing.schedule == plan.schedule));
         owner.get_or_insert(*plan);
     }
-    for child in expression_children(expression) {
+    for child in expression_children(functions.flat, expression) {
         collect_expression_clock_plan(child, functions, owner);
     }
 }

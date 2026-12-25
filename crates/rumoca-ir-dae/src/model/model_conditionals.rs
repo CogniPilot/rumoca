@@ -110,6 +110,20 @@ impl<'dae> DaeConstruction<'dae> {
         result
     }
 
+    /// Whether a model arm is active: a value built now belongs to that arm.
+    pub fn in_model_arm(&self) -> bool {
+        self.storage.active_model_arm.is_some()
+    }
+
+    /// Build an unconditional model-level value: no arm owns it, so every arm
+    /// may read it. A value shared by several arms is built here once.
+    pub fn at_model_scope<T>(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> Result<T, DaeConstructionError>,
+    ) -> Result<T, DaeConstructionError> {
+        self.with_model_arm_cleared(build)
+    }
+
     /// Run `build` with no active arm, then restore the arm and its ancestors.
     fn with_model_arm_cleared<T>(
         &mut self,

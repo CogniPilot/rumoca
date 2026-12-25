@@ -266,7 +266,7 @@ fn has_only_initial_definition_reads(
         }
         _ => {}
     }
-    expression_children(expression)
+    expression_children(flat, expression)
         .into_iter()
         .all(|child| has_only_initial_definition_reads(flat, child, roles))
 }
@@ -514,10 +514,10 @@ pub(super) fn analyze_initial_algorithms(
         }
     }
     for assertion in &analysis.assertions {
-        validate_expression(&assertion.condition, roles, states)?;
-        validate_expression(&assertion.message, roles, states)?;
+        validate_expression(flat, &assertion.condition, roles, states)?;
+        validate_expression(flat, &assertion.message, roles, states)?;
         if let Some(level) = &assertion.level {
-            validate_expression(level, roles, states)?;
+            validate_expression(flat, level, roles, states)?;
         }
     }
     reject_competing_initial_equations(flat, roles, &analysis.parameters)?;
@@ -542,7 +542,7 @@ fn reject_competing_initial_equations(
     }
     for equation in &flat.initial_equations {
         let mut references = Vec::new();
-        equation.residual.collect_var_refs(&mut references);
+        equation.residual.collect_var_refs(flat, &mut references);
         if !references.iter().all(|name| {
             matches!(
                 roles.get(name),
@@ -627,7 +627,7 @@ fn plan_initial_state_value(
         ));
     }
     reject_unsettled_reads(flat, &value.expression, target, roles)?;
-    validate_expression(&value.expression, roles, states)?;
+    validate_expression(flat, &value.expression, roles, states)?;
     Ok(value)
 }
 
@@ -668,7 +668,7 @@ fn plan_initial_discrete_value(
         ));
     }
     reject_unsettled_reads(flat, &value.expression, target, roles)?;
-    validate_expression(&value.expression, roles, states)?;
+    validate_expression(flat, &value.expression, roles, states)?;
     Ok(InitialDiscreteValue {
         value: value.expression,
         span: value.span,
@@ -713,8 +713,8 @@ fn plan_initial_parameter(
             value.span,
         ));
     }
-    reject_runtime_reads(&value.expression, target, roles)?;
-    validate_expression(&value.expression, roles, states)?;
+    reject_runtime_reads(flat, &value.expression, target, roles)?;
+    validate_expression(flat, &value.expression, roles, states)?;
     Ok(value.expression)
 }
 
@@ -778,7 +778,7 @@ fn reject_unsettled_reads(
             ));
         }
     }
-    for child in expression_children(expression) {
+    for child in expression_children(flat, expression) {
         reject_unsettled_reads(flat, child, target, roles)?;
     }
     Ok(())
@@ -796,6 +796,7 @@ fn reject_unsettled_reads(
 /// boundary against a *coordinate* — a state, algebraic, output, input, or
 /// discrete read — which no ordering can settle at parameter time.
 fn reject_runtime_reads(
+    flat: &flat::Model,
     expression: &Expression,
     target: &VarName,
     roles: &HashMap<VarName, PlannedRole>,
@@ -816,8 +817,8 @@ fn reject_runtime_reads(
             ));
         }
     }
-    for child in expression_children(expression) {
-        reject_runtime_reads(child, target, roles)?;
+    for child in expression_children(flat, expression) {
+        reject_runtime_reads(flat, child, target, roles)?;
     }
     Ok(())
 }
@@ -1204,6 +1205,16 @@ struct Substitution<'values> {
 }
 
 impl ExpressionRewriter for Substitution<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_var_ref_expression(
         &mut self,
         name: &rumoca_core::Reference,

@@ -727,6 +727,12 @@ mod tests {
 
     fn contains_cardinality_call(expr: &rumoca_core::Expression) -> bool {
         match expr {
+            // Checked for absence: a shared call would have to be followed
+            // through the model, which these models do not need.
+            rumoca_core::Expression::CallResult { id, .. } => {
+                panic!("unexpected shared call {id:?}")
+            }
+
             rumoca_core::Expression::FunctionCall { name, args, .. } => {
                 name.as_str() == "cardinality" || args.iter().any(contains_cardinality_call)
             }

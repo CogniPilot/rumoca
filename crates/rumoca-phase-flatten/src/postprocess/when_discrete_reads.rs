@@ -79,6 +79,7 @@ impl SelectedReads<'_> {
             flat: self.flat,
             names: BTreeSet::new(),
             constants: rustc_hash::FxHashSet::default(),
+            calls: rumoca_core::CallResultWalk::new(self.flat),
         };
         let indices = subscripts
             .iter()
@@ -111,6 +112,16 @@ impl SelectedReads<'_> {
 }
 
 impl ExpressionRewriter for SelectedReads<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         match expression {
             Expression::BuiltinCall {
@@ -159,6 +170,8 @@ struct ParameterReads<'a> {
     flat: &'a flat::Model,
     names: BTreeSet<String>,
     constants: rustc_hash::FxHashSet<rumoca_core::InstanceId>,
+    /// A parameter read in a shared call's arguments is read by its field reads.
+    calls: rumoca_core::CallResultWalk<'a>,
 }
 
 impl ParameterReads<'_> {
@@ -172,6 +185,12 @@ impl ParameterReads<'_> {
 }
 
 impl ExpressionVisitor for ParameterReads<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
         if let Some(variable) = self.flat.variables.get(name.var_name()) {
             match variable.variability {

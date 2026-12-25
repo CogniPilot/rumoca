@@ -128,7 +128,7 @@ fn select(
             let scoped = scope.shapes();
             template.body.iter().all(|body| {
                 checked_calls(body, flat, shapes, scoped, &mut effects)
-                    && (!contains_call(body) || checked_residual_shapes(body, shapes, scoped))
+                    && (!contains_call(flat, body) || checked_residual_shapes(body, shapes, scoped))
             })
         })
         .collect()
@@ -157,16 +157,19 @@ fn checked_calls(
         }
         _ => {}
     }
-    expression_children(expression)
+    expression_children(flat, expression)
         .into_iter()
         .all(|child| checked_calls(child, flat, shapes, values, effects))
 }
 
-pub(super) fn contains_call(expression: &Expression) -> bool {
+pub(super) fn contains_call(
+    calls: &dyn rumoca_core::CallResultTable,
+    expression: &Expression,
+) -> bool {
     matches!(expression, Expression::FunctionCall { .. })
-        || expression_children(expression)
+        || expression_children(calls, expression)
             .into_iter()
-            .any(contains_call)
+            .any(|child| contains_call(calls, child))
 }
 
 fn checked_residual_shapes(

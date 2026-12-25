@@ -39,6 +39,9 @@ pub(crate) fn mark_record_constructor_calls(
         declared_constructor_records: &declared_constructor_records,
         refusal: &refusal,
     };
+    for entry in flat.call_results.iter_mut() {
+        marker.mark_expr(&mut entry.call);
+    }
     for var in flat.variables.values_mut() {
         marker.mark_opt_expr(&mut var.binding);
         marker.mark_opt_expr(&mut var.start);
@@ -233,6 +236,16 @@ impl ConstructorMarker<'_> {
 }
 
 impl ExpressionRewriter for ConstructorMarker<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         if let rumoca_core::Expression::FunctionCall {
             name,

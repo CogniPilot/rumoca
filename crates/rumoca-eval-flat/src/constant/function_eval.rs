@@ -186,6 +186,10 @@ impl rumoca_core::ExpressionVisitor for ReferenceCollector {
         self.names.push(name.as_str().to_string());
         self.walk_var_ref(name, subscripts);
     }
+
+    /// Walks function parameters and bodies, which never hold a model's
+    /// shared call result.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
 }
 
 /// The structured root of one variable read: its resolved declaration
@@ -212,6 +216,10 @@ fn default_read_roots(param: &rumoca_core::FunctionParam) -> Vec<ReadRoot> {
             });
             self.walk_var_ref(name, subscripts);
         }
+
+        /// A parameter's default and extents never hold a model's shared
+        /// call result.
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
     }
     let mut reads = ReadRootCollector::default();
     if let Some(default) = &param.default {
@@ -1254,6 +1262,12 @@ fn eval_expr_in_function(
     match expr {
         Expression::Empty { .. } => Err(EvalError::UnsupportedExpression {
             kind: "empty expression".to_string(),
+            span: eval.span,
+        }),
+        // Shared call results are entries of a model's bindings; a function
+        // body never holds one, so meeting one here is refused by name.
+        Expression::CallResult { id, .. } => Err(EvalError::UnresolvedCallResult {
+            id: *id,
             span: eval.span,
         }),
         Expression::Literal { value: literal, .. } => eval_literal(literal),

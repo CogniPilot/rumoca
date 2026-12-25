@@ -15,6 +15,8 @@ type LowerResult<T> = Result<T, FlattenError>;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct LoweringContext<'a> {
     pub(crate) instance_name: Option<&'a str>,
+    /// Record-call bases read through their entry instead of lowered here.
+    pub(crate) shared_bases: Option<&'a crate::qualify::SharedBaseIds>,
     pub(crate) predefined_string_declaration: Option<DefId>,
     pub(crate) predefined_intrinsics: PredefinedIntrinsicIds,
 }
@@ -32,6 +34,7 @@ pub(crate) fn expression_from_ast_with_intrinsics(
         expr,
         LoweringContext {
             instance_name: None,
+            shared_bases: None,
             predefined_string_declaration: None,
             predefined_intrinsics,
         },
@@ -139,7 +142,18 @@ pub(crate) fn expression_from_ast_with_context(
             field_def_id,
             ..
         } => Ok(rumoca_core::Expression::FieldAccess {
-            base: Box::new(expression_from_ast_with_context(base, context)?),
+            base: Box::new(
+                match context
+                    .shared_bases
+                    .and_then(|shared| shared.get(&crate::qualify::shared_base_key(base)).copied())
+                {
+                    Some(id) => rumoca_core::Expression::CallResult {
+                        id,
+                        span: base.span(),
+                    },
+                    None => expression_from_ast_with_context(base, context)?,
+                },
+            ),
             field: field.clone(),
             field_def_id: field_def_id
                 .ok_or_else(|| FlattenError::missing_flat_variable_identity(field, expr.span()))?,
@@ -181,6 +195,7 @@ pub(crate) fn statement_from_ast_with_source_map(
         stmt,
         LoweringContext {
             instance_name: None,
+            shared_bases: None,
             predefined_string_declaration: None,
             predefined_intrinsics: PredefinedIntrinsicIds::default(),
         },
@@ -832,6 +847,7 @@ fn convert_function_call(
         comp.span,
         LoweringContext {
             instance_name: None,
+            shared_bases: None,
             predefined_string_declaration: None,
             predefined_intrinsics: PredefinedIntrinsicIds::default(),
         },

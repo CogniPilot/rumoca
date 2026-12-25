@@ -226,6 +226,16 @@ struct StagedRecordReadRewriter<'scope> {
 }
 
 impl ExpressionRewriter for StagedRecordReadRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         let rewritten = self.walk_expression(expression);
         let Expression::FieldAccess {

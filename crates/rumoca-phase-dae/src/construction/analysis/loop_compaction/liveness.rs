@@ -627,6 +627,8 @@ pub(super) fn collect_expression_reads(expression: &Expression, reads: &mut Live
         reads: &'a mut LiveSet,
     }
     impl rumoca_core::ExpressionVisitor for Collector<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             insert_read(self.reads, reference.var_name());
             self.walk_var_ref(reference, subscripts);

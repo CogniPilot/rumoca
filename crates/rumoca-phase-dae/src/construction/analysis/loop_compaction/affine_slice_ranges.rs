@@ -54,8 +54,8 @@ impl AffineSliceRanges {
             return None;
         };
         let mut references = Vec::new();
-        start.collect_var_refs(&mut references);
-        end.collect_var_refs(&mut references);
+        start.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
+        end.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
         if references.is_empty() {
             return None;
         }
@@ -122,6 +122,16 @@ impl AffineSliceRanges {
 }
 
 impl ExpressionRewriter for AffineSliceRanges {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_subscript(&mut self, subscript: &Subscript) -> Subscript {
         let Subscript::Expr { expr, span } = subscript else {
             return subscript.clone();

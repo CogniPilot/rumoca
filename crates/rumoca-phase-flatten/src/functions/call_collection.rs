@@ -25,6 +25,11 @@ pub(super) fn collect_function_call_requests(flat: &flat::Model) -> Vec<Function
     let mut calls = FunctionRequests::default();
     let values = ValueNames::new(flat.variables.keys().map(|name| name.as_str()));
 
+    // Each shared call once; field reads of it are leaves for this union.
+    for (_, entry) in flat.call_results.iter() {
+        collect_from_expression(&entry.call, &mut calls, &values);
+    }
+
     // Collect from equations
     for eq in &flat.equations {
         collect_from_expression(&eq.residual, &mut calls, &values);
@@ -175,6 +180,10 @@ impl FunctionCallCollector<'_> {
 }
 
 impl rumoca_core::ExpressionVisitor for FunctionCallCollector<'_> {
+    /// A union over the model: `collect_function_call_requests` walks every
+    /// shared call once, and function bodies hold none.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+
     fn visit_function_call(
         &mut self,
         name: &rumoca_core::Reference,

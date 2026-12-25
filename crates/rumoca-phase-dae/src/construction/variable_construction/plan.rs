@@ -63,6 +63,7 @@ pub(in crate::construction) fn plan_variable_construction(
     for (name, variable) in &flat.variables {
         let role = analysis.roles[name];
         variables.push(plan_variable(
+            flat,
             variable,
             role,
             analysis.derived_parameters.get(name),
@@ -113,6 +114,7 @@ pub(in crate::construction) fn plan_variable_construction(
 }
 
 fn plan_variable(
+    calls: &dyn rumoca_core::CallResultTable,
     variable: &flat::Variable,
     role: PlannedRole,
     derived: Option<&DerivedParameterPlan>,
@@ -126,7 +128,7 @@ fn plan_variable(
             requires_function_ids: false,
         };
     }
-    let mut attributes = AttributeDependencyCollector::new(source_ordinals);
+    let mut attributes = AttributeDependencyCollector::new(calls, source_ordinals);
     for expression in [
         variable.start.as_ref(),
         variable.min.as_ref(),
@@ -138,7 +140,7 @@ fn plan_variable(
     {
         attributes.visit_expression(expression);
     }
-    let mut binding_collector = AttributeDependencyCollector::new(source_ordinals);
+    let mut binding_collector = AttributeDependencyCollector::new(calls, source_ordinals);
     if let Some(derived) = derived {
         binding_collector.with_shadowed(
             derived
@@ -249,6 +251,7 @@ fn first_internal_binding_dependency(
 }
 
 struct AttributeDependencyCollector<'flat> {
+    calls: &'flat dyn rumoca_core::CallResultTable,
     source_ordinals: &'flat HashMap<VarName, usize>,
     dependencies: Vec<DependencyUse>,
     seen_dependencies: HashSet<usize>,
@@ -257,8 +260,12 @@ struct AttributeDependencyCollector<'flat> {
 }
 
 impl<'flat> AttributeDependencyCollector<'flat> {
-    fn new(source_ordinals: &'flat HashMap<VarName, usize>) -> Self {
+    fn new(
+        calls: &'flat dyn rumoca_core::CallResultTable,
+        source_ordinals: &'flat HashMap<VarName, usize>,
+    ) -> Self {
         Self {
+            calls,
             source_ordinals,
             dependencies: Vec::new(),
             seen_dependencies: HashSet::new(),
@@ -299,6 +306,12 @@ impl<'flat> AttributeDependencyCollector<'flat> {
 }
 
 impl ExpressionVisitor for AttributeDependencyCollector<'_> {
+    /// An attribute that reads a shared call depends on what its call reads.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.call_result(id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_expression(&mut self, expression: &Expression) {
         if let Expression::VarRef { name, span, .. } = expression
             && !self.shadowed.contains_key(name.var_name())

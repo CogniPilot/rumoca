@@ -33,6 +33,7 @@ mod record_causality;
 mod record_member_identity;
 mod selected_component_member_identity;
 mod selected_package_constants;
+mod shared_record_calls;
 mod structural_assert_folding;
 mod structural_integer_dimensions;
 mod transitive_package_constants;

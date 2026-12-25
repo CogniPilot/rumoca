@@ -7,6 +7,9 @@ use super::super::PlannedRole;
 use super::super::expression_validation::validate_expression_with_record_array_fields;
 use super::*;
 
+/// These tests build models without shared record calls.
+const NO_CALLS: &rumoca_core::WithoutCallResults = &rumoca_core::WithoutCallResults;
+
 fn component_reference(parts: &[(&str, &[i64], DefId)], span: Span) -> ComponentReference {
     ComponentReference::construct(
         false,
@@ -292,9 +295,14 @@ fn dynamic_projection_subscript_fails_at_its_exact_occurrence() {
     let (expression, plans) = projection(field_span, base_span, subscript);
     let roles = HashMap::from([(VarName::new("pin[1].v"), PlannedRole::Algebraic)]);
 
-    let error =
-        validate_expression_with_record_array_fields(&expression, &roles, &HashSet::new(), &plans)
-            .expect_err("an undefined dynamic subscript must fail before DAE construction");
+    let error = validate_expression_with_record_array_fields(
+        NO_CALLS,
+        &expression,
+        &roles,
+        &HashSet::new(),
+        &plans,
+    )
+    .expect_err("an undefined dynamic subscript must fail before DAE construction");
 
     assert!(matches!(
         error,
@@ -777,16 +785,12 @@ fn function_specialization_reads_declared_shape_of_structural_record_field() {
     assert_eq!(plan.owners.as_ref(), [record, alias]);
     assert_eq!(plan.field, samples);
     assert_eq!(plan.ordinal, 0);
-    validate_expression_with_record_array_fields(
-        &field,
-        &HashMap::from([
-            (VarName::new("a"), PlannedRole::Algebraic),
-            (VarName::new("b"), PlannedRole::Algebraic),
-        ]),
-        &HashSet::new(),
-        &plans,
-    )
-    .expect("validation accepts only the occurrence-scoped structural certificate");
+    let roles = HashMap::from([
+        (VarName::new("a"), PlannedRole::Algebraic),
+        (VarName::new("b"), PlannedRole::Algebraic),
+    ]);
+    validate_expression_with_record_array_fields(NO_CALLS, &field, &roles, &HashSet::new(), &plans)
+        .expect("validation accepts only the occurrence-scoped structural certificate");
     let mut identity = rumoca_core::Function::new("identity", span);
     identity.add_input(
         FunctionParam::new(
@@ -866,8 +870,14 @@ fn a_function_result_label_is_not_misclassified_as_a_record_field() {
         .expect("the result-label occurrence has an exact function owner");
     assert_eq!(plan.function, function_id);
     assert_eq!(plan.result, result_id);
-    validate_expression_with_record_array_fields(&field, &HashMap::new(), &HashSet::new(), &plans)
-        .expect("the result label validates as an identity over its call");
+    validate_expression_with_record_array_fields(
+        NO_CALLS,
+        &field,
+        &HashMap::new(),
+        &HashSet::new(),
+        &plans,
+    )
+    .expect("the result label validates as an identity over its call");
 }
 
 #[test]
@@ -1356,6 +1366,7 @@ fn unproven_empty_slice_cannot_fabricate_scalar_elements() {
     let plans = analyze_record_array_fields(&model, [&expression])
         .expect("absence of elements cannot create a projection proof");
     let error = validate_expression_with_record_array_fields(
+        NO_CALLS,
         &expression,
         &HashMap::new(),
         &HashSet::new(),

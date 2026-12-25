@@ -487,7 +487,13 @@ fn owns_targets_separately(
         .collect::<HashSet<_>>();
     let mut condition_reads = Vec::new();
     let mut body_writes = HashSet::new();
-    collect_when_condition_reads(statements, &mut condition_reads, &mut body_writes, false);
+    collect_when_condition_reads(
+        flat,
+        statements,
+        &mut condition_reads,
+        &mut body_writes,
+        false,
+    );
     let read_targets = condition_reads
         .iter()
         .filter(|name| names.contains(*name))
@@ -499,6 +505,7 @@ fn owns_targets_separately(
 }
 
 fn collect_when_condition_reads(
+    flat: &flat::Model,
     statements: &[rumoca_core::Statement],
     reads: &mut Vec<VarName>,
     body_writes: &mut HashSet<VarName>,
@@ -518,8 +525,8 @@ fn collect_when_condition_reads(
             }
             rumoca_core::Statement::When { blocks, .. } => {
                 for block in blocks {
-                    block.cond.collect_var_refs(reads);
-                    collect_when_condition_reads(&block.stmts, reads, body_writes, true);
+                    block.cond.collect_var_refs(flat, reads);
+                    collect_when_condition_reads(flat, &block.stmts, reads, body_writes, true);
                 }
             }
             rumoca_core::Statement::If {
@@ -528,14 +535,14 @@ fn collect_when_condition_reads(
                 ..
             } => {
                 for block in cond_blocks {
-                    collect_when_condition_reads(&block.stmts, reads, body_writes, in_when);
+                    collect_when_condition_reads(flat, &block.stmts, reads, body_writes, in_when);
                 }
                 if let Some(block) = else_block {
-                    collect_when_condition_reads(block, reads, body_writes, in_when);
+                    collect_when_condition_reads(flat, block, reads, body_writes, in_when);
                 }
             }
             rumoca_core::Statement::For { equations, .. } => {
-                collect_when_condition_reads(equations, reads, body_writes, in_when);
+                collect_when_condition_reads(flat, equations, reads, body_writes, in_when);
             }
             _ => {}
         }
@@ -1381,12 +1388,12 @@ fn collect_current_discrete_dependencies(
             if matches!(roles.get(name.var_name()), Some(PlannedRole::DiscreteValue)) {
                 dependencies.insert(DiscreteTargetKey::from_reference(flat, name, expression));
             }
-            for child in expression_children(expression) {
+            for child in expression_children(flat, expression) {
                 collect_current_discrete_dependencies(flat, child, roles, dependencies);
             }
         }
         _ => {
-            for child in expression_children(expression) {
+            for child in expression_children(flat, expression) {
                 collect_current_discrete_dependencies(flat, child, roles, dependencies);
             }
         }

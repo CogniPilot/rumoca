@@ -94,6 +94,11 @@ pub fn eval_expr_with_span(
             eval_field_access(&base_val, field, span)
         }
         Expression::Empty { .. } => Ok(Value::Integer(0)),
+        // MLS §7.2.3: the shared call's result, evaluated from its one entry.
+        Expression::CallResult { id, .. } => match ctx.call_result(*id) {
+            Some(call) => eval_expr_with_span(call, ctx, span),
+            None => Err(EvalError::UnresolvedCallResult { id: *id, span }),
+        },
     }
 }
 

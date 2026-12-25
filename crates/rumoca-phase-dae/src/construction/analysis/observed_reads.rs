@@ -92,7 +92,7 @@ impl ModelReads {
             inputs,
         };
         for (row, equation) in flat.equations.iter().enumerate() {
-            reads.record(&equation.residual, Site::Equation(row));
+            reads.record(flat, &equation.residual, Site::Equation(row));
         }
         let mut other = Vec::new();
         for variable in flat.variables.values() {
@@ -126,14 +126,14 @@ impl ModelReads {
             }
         }
         for expression in other {
-            reads.record(expression, Site::Other);
+            reads.record(flat, expression, Site::Other);
         }
         reads
     }
 
-    fn record(&mut self, expression: &Expression, site: Site) {
+    fn record(&mut self, flat: &flat::Model, expression: &Expression, site: Site) {
         let mut names = Vec::new();
-        self.inputs.live_reads(expression, &mut names);
+        self.inputs.live_reads(flat, expression, &mut names);
         for name in names {
             for prefix in component_prefixes(&name) {
                 self.enclosing
@@ -150,6 +150,7 @@ impl ModelReads {
     /// defining value is `value`.
     pub(super) fn is_unread(
         &self,
+        flat: &flat::Model,
         target: &VarName,
         defining_row: Option<usize>,
         value: &Expression,
@@ -165,7 +166,7 @@ impl ModelReads {
             return false;
         }
         let mut names = Vec::new();
-        self.inputs.live_reads(value, &mut names);
+        self.inputs.live_reads(flat, value, &mut names);
         !names.iter().any(|name| related(name, target))
     }
 }
@@ -273,7 +274,11 @@ impl FunctionInputReads {
     fn mark_read_inputs(&mut self, name: &VarName, function: &rumoca_core::Function) -> bool {
         let mut names = Vec::new();
         for expression in function_shapes::function_expressions(function) {
-            self.live_reads(expression, &mut names);
+            self.live_reads(
+                crate::construction::FUNCTION_BODY_CALLS,
+                expression,
+                &mut names,
+            );
         }
         let mask = self
             .read
@@ -291,8 +296,14 @@ impl FunctionInputReads {
 
     /// Collect the names `expression` reads, skipping plain references passed
     /// to inputs their callee never reads.
-    fn live_reads(&self, expression: &Expression, names: &mut Vec<String>) {
+    fn live_reads(
+        &self,
+        calls: &dyn rumoca_core::CallResultTable,
+        expression: &Expression,
+        names: &mut Vec<String>,
+    ) {
         LiveReads {
+            calls,
             inputs: self,
             names,
         }
@@ -312,11 +323,18 @@ impl FunctionInputReads {
 }
 
 struct LiveReads<'a> {
+    calls: &'a dyn rumoca_core::CallResultTable,
     inputs: &'a FunctionInputReads,
     names: &'a mut Vec<String>,
 }
 
 impl ExpressionVisitor for LiveReads<'_> {
+    /// A read of a shared call reads what its call reads, at the read's site.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.call_result(id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
         self.names.push(name.as_str().to_string());
         self.walk_var_ref(name, subscripts);

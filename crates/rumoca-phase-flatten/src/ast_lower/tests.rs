@@ -140,8 +140,9 @@ fn derivative_lowering_is_structurally_discoverable() {
     };
 
     let lowered = expression_from_ast(&call).unwrap();
+    // A lowered AST expression holds no model-level shared call.
     assert_eq!(lowered.span(), Some(derivative_span));
-    assert!(lowered.contains_subexpression(|expression| matches!(
+    assert!(lowered.contains_subexpression(&rumoca_core::WithoutCallResults, |expression| matches!(
         expression,
         rumoca_core::Expression::BuiltinCall {
             function: rumoca_core::BuiltinFunction::Der,
@@ -150,7 +151,7 @@ fn derivative_lowering_is_structurally_discoverable() {
         } if matches!(args.first(), Some(rumoca_core::Expression::VarRef { name, .. }) if name.as_str() == "x")
     )));
     let mut states = Vec::new();
-    lowered.collect_state_variables(&mut states);
+    lowered.collect_state_variables(&rumoca_core::WithoutCallResults, &mut states);
     assert_eq!(states, vec![rumoca_core::VarName::new("x")]);
 }
 
@@ -500,6 +501,7 @@ fn get_instance_name_lowers_to_instance_string_literal() {
         test_span(),
         LoweringContext {
             instance_name: Some("Vehicle.engine.controller"),
+            shared_bases: None,
             predefined_string_declaration: None,
             predefined_intrinsics: PredefinedIntrinsicIds::default(),
         },
@@ -556,6 +558,7 @@ fn get_instance_name_rejects_arguments() {
         test_span(),
         LoweringContext {
             instance_name: Some("Vehicle.engine.controller"),
+            shared_bases: None,
             predefined_string_declaration: None,
             predefined_intrinsics: PredefinedIntrinsicIds::default(),
         },

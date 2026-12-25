@@ -49,6 +49,12 @@ struct BodyEffects<'a, 'cache> {
 }
 
 impl ExpressionVisitor for BodyEffects<'_, '_> {
+    /// A body that reads a shared call has the effects of its call.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = rumoca_core::CallResultTable::call_result(self.flat, id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
         self.permitted &= !temporal(*function);
         self.walk_builtin_call(function, args);

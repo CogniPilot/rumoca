@@ -229,6 +229,10 @@ pub(super) fn collect_referenced_class_scopes(
     def_map: &crate::ResolveDefMap,
     scopes: &mut HashSet<String>,
 ) {
+    // Each shared call once; the field reads of it below are leaves here.
+    for (_, entry) in flat.call_results.iter() {
+        collect_expression_class_scopes(&entry.call, live_vars, def_map, scopes);
+    }
     for eq in &flat.equations {
         collect_expression_class_scopes(&eq.residual, live_vars, def_map, scopes);
     }
@@ -293,7 +297,9 @@ pub(super) fn collect_expression_class_scopes(
     scopes: &mut HashSet<String>,
 ) {
     let mut refs = HashSet::new();
-    expr.collect_var_refs(&mut refs);
+    // A union over the model: `collect_referenced_class_scopes` walks every
+    // shared call once, so a field read of one is a leaf here.
+    expr.collect_var_refs(&rumoca_core::WithoutCallResults, &mut refs);
     for name in refs {
         maybe_add_referenced_class_scope(name.as_str(), live_vars, scopes);
     }
@@ -313,6 +319,10 @@ pub(super) struct TargetDefClassScopeCollector<'a> {
 }
 
 impl ExpressionVisitor for TargetDefClassScopeCollector<'_> {
+    /// A union over the model: `collect_referenced_class_scopes` walks every
+    /// shared call once, so a field read of one is a leaf here.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+
     fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
         if let Some(target_name) = name
             .target_def_id()

@@ -10,11 +10,13 @@ mod model_conditionals;
 mod operators;
 mod queries;
 use model_conditionals::lower_conditional_expression;
+mod call_result_reads;
 mod shared_record_calls;
 mod temporal;
 
 use super::*;
 
+pub(super) use call_result_reads::lower_call_result;
 use calls::*;
 pub(super) use calls::{FunctionCallLowering, classify_function_call};
 use clock_transfer::{lower_clock_transfer, lower_event_interval};
@@ -23,8 +25,8 @@ use conditional_guards::{
 };
 use operators::*;
 pub(super) use queries::{
-    all_model_expressions, expression_children, expression_span, planned_input_variability,
-    require_span, variable_attribute_expressions,
+    OWNED_CALLS, all_model_expressions, expression_children, expression_span,
+    planned_input_variability, require_span, variable_attribute_expressions,
 };
 use shared_record_calls::SharedRecordCalls;
 use temporal::*;
@@ -568,6 +570,7 @@ fn lower_expression_node<'dae>(
         Expression::Tuple { .. } | Expression::Empty { .. } => {
             Err(dae::DaeConstructionError::InvalidExpressionForm { span })
         }
+        Expression::CallResult { id, .. } => lower_call_result(construction, symbols, *id, span),
     }
 }
 
@@ -1789,14 +1792,19 @@ pub(super) fn retained_conditional(
     span: Span,
 ) -> bool {
     if symbols.shapes.is_attribute_scope() {
-        !attribute_conditional_folds(branches, else_branch, symbols.shapes)
-            && branches
-                .iter()
-                .any(|(condition, _)| guard_reads_tunable_parameter(symbols.coordinates, condition))
+        !attribute_conditional_folds(
+            symbols.functions.flat,
+            branches,
+            else_branch,
+            symbols.shapes,
+        ) && branches.iter().any(|(condition, _)| {
+            guard_reads_tunable_parameter(symbols.functions.flat, symbols.coordinates, condition)
+        })
     } else {
         !symbols.shapes.is_structural_selection(span)
             && symbols.shapes.evaluable().is_some_and(|evaluable| {
                 retains_equation_guard(
+                    symbols.functions.flat,
                     symbols.coordinates,
                     evaluable,
                     symbols.shapes.retains_every_parameter_guard(),

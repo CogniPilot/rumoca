@@ -88,6 +88,8 @@ impl ProvenAssignmentReads<'_> {
 }
 
 impl ExpressionVisitor for ProvenAssignmentReads<'_> {
+    /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
     fn visit_expression(&mut self, expression: &Expression) {
         if let Expression::VarRef {
             name: reference, ..

@@ -285,7 +285,7 @@ fn classify_function_loop(
 
 fn expression_without_function_calls(expression: &Expression) -> bool {
     !matches!(expression, Expression::FunctionCall { .. })
-        && expression_children(expression)
+        && expression_children(crate::construction::FUNCTION_BODY_CALLS, expression)
             .into_iter()
             .all(expression_without_function_calls)
 }
@@ -440,6 +440,8 @@ fn expression_reads_only_prior_loop_elements(
     }
 
     impl rumoca_core::ExpressionVisitor for LoopDependencyProof<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(
             &mut self,
             name: &rumoca_core::Reference,

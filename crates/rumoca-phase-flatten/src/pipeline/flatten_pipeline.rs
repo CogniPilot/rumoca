@@ -853,6 +853,7 @@ pub(crate) fn process_component_instances_for_flatten(
 ) -> Result<(), FlattenError> {
     let mut import_cache = ImportCaches::default();
     let overlay = scope_index.overlay();
+    let mut shared_calls = crate::shared_calls::SharedCalls::default();
     transfer_instance_relations(flat, overlay)?;
     for instance_data in overlay.components.values() {
         if is_in_disabled_component(&instance_data.qualified_name, &overlay.disabled_components) {
@@ -874,6 +875,7 @@ pub(crate) fn process_component_instances_for_flatten(
             scope_index,
             component_members,
             function_types: functions::FunctionTypeCatalog::new(overlay),
+            shared_calls: &mut shared_calls,
         })?;
         track_top_level_component_markers(flat, instance_data);
     }

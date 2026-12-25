@@ -51,7 +51,7 @@ impl AggregateDiscreteConnections {
             return None;
         }
         let binders = target_axis_binders(family, &variable.dims, subscripts)?;
-        if !scope_is_preserved(rhs, variable.instance_id, name.var_name(), &binders) {
+        if !scope_is_preserved(flat, rhs, variable.instance_id, name.var_name(), &binders) {
             return None;
         }
         Some(DiscreteValueAssignmentPlan {
@@ -124,18 +124,26 @@ fn same_binder(left: &rumoca_core::Reference, right: &rumoca_core::Reference) ->
 }
 
 fn scope_is_preserved(
+    calls: &dyn rumoca_core::CallResultTable,
     body: &Expression,
     target: rumoca_core::InstanceId,
     target_name: &VarName,
     binders: &[&rumoca_core::Reference],
 ) -> bool {
     struct Scope<'a> {
+        calls: &'a dyn rumoca_core::CallResultTable,
         target: rumoca_core::InstanceId,
         target_name: &'a VarName,
         binders: &'a [&'a rumoca_core::Reference],
         preserved: bool,
     }
     impl rumoca_core::ExpressionVisitor for Scope<'_> {
+        /// A read of a shared call reads what its call reads.
+        fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+            if let Some(call) = self.calls.call_result(id) {
+                self.visit_expression(call);
+            }
+        }
         fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
             // A scalar body cannot borrow the packed aggregate's backward-read proof.
             self.preserved &=
@@ -148,6 +156,7 @@ fn scope_is_preserved(
         }
     }
     let mut scope = Scope {
+        calls,
         target,
         target_name,
         binders,

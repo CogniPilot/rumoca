@@ -293,6 +293,16 @@ impl CallArgumentMaterializer {
 }
 
 impl FallibleExpressionRewriter for CallArgumentMaterializer {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> Result<rumoca_core::Expression, Self::Error> {
+        Ok(rumoca_core::Expression::CallResult { id, span })
+    }
     type Error = FlattenError;
 
     fn rewrite_expression(
@@ -509,6 +519,16 @@ struct DefaultInputSubstituter<'a> {
 }
 
 impl ExpressionRewriter for DefaultInputSubstituter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_var_ref_expression(
         &mut self,
         name: &rumoca_core::Reference,
@@ -598,161 +618,7 @@ fn extend_supplied_reference(
     Some(supplied.with_rewritten_component_reference(spelled, extended))
 }
 
-pub(super) fn rewrite_model_expressions<R: FallibleStatementRewriter<Error = FlattenError>>(
-    flat: &mut flat::Model,
-    rewriter: &mut R,
-) -> Result<(), FlattenError> {
-    for variable in flat.variables.values_mut() {
-        for expression in [
-            &mut variable.binding,
-            &mut variable.start,
-            &mut variable.min,
-            &mut variable.max,
-            &mut variable.nominal,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            *expression = rewriter.rewrite_expression(expression)?;
-        }
-    }
-    for equation in flat
-        .equations
-        .iter_mut()
-        .chain(flat.initial_equations.iter_mut())
-    {
-        equation.residual = rewriter.rewrite_expression(&equation.residual)?;
-    }
-    rewrite_structured_templates(flat, rewriter)?;
-    rewrite_assertions(&mut flat.assert_equations, rewriter)?;
-    rewrite_assertions(&mut flat.initial_assert_equations, rewriter)?;
-    for algorithm in flat
-        .algorithms
-        .iter_mut()
-        .chain(flat.initial_algorithms.iter_mut())
-    {
-        algorithm.statements = rewriter.rewrite_statements(&algorithm.statements)?;
-    }
-    for chain in &mut flat.when_chains {
-        for branch in chain.branches_mut() {
-            branch.condition = rewriter.rewrite_expression(&branch.condition)?;
-            rewrite_when_equations(&mut branch.equations, rewriter)?;
-        }
-    }
-    rewrite_function_expressions(flat, rewriter)
-}
-
-fn rewrite_structured_templates<R: FallibleStatementRewriter<Error = FlattenError>>(
-    flat: &mut flat::Model,
-    rewriter: &mut R,
-) -> Result<(), FlattenError> {
-    for family in flat
-        .structured_equations
-        .iter_mut()
-        .chain(flat.initial_structured_equations.iter_mut())
-    {
-        let Some(template) = family.template.as_mut() else {
-            continue;
-        };
-        template.body = rewriter.rewrite_expressions(&template.body)?;
-    }
-    Ok(())
-}
-
-fn rewrite_assertions<R: FallibleStatementRewriter<Error = FlattenError>>(
-    assertions: &mut [flat::AssertEquation],
-    rewriter: &mut R,
-) -> Result<(), FlattenError> {
-    for assertion in assertions {
-        assertion.condition = rewriter.rewrite_expression(&assertion.condition)?;
-        assertion.message = rewriter.rewrite_expression(&assertion.message)?;
-        if let Some(level) = assertion.level.as_mut() {
-            *level = rewriter.rewrite_expression(level)?;
-        }
-    }
-    Ok(())
-}
-
-fn rewrite_when_equations<R: FallibleStatementRewriter<Error = FlattenError>>(
-    equations: &mut [flat::WhenEquation],
-    rewriter: &mut R,
-) -> Result<(), FlattenError> {
-    for equation in equations {
-        match equation {
-            flat::WhenEquation::Assign { value, .. }
-            | flat::WhenEquation::AssignElement { value, .. }
-            | flat::WhenEquation::Reinit { value, .. } => {
-                *value = rewriter.rewrite_expression(value)?;
-            }
-            flat::WhenEquation::Assert {
-                condition,
-                message,
-                level,
-                ..
-            } => {
-                *condition = rewriter.rewrite_expression(condition)?;
-                *message = rewriter.rewrite_expression(message)?;
-                if let Some(level) = level.as_deref_mut() {
-                    *level = rewriter.rewrite_expression(level)?;
-                }
-            }
-            flat::WhenEquation::Terminate { message, .. } => {
-                *message = rewriter.rewrite_expression(message)?;
-            }
-            flat::WhenEquation::Conditional {
-                branches,
-                else_branch,
-                ..
-            } => {
-                for (condition, branch_equations) in branches {
-                    *condition = rewriter.rewrite_expression(condition)?;
-                    rewrite_when_equations(branch_equations, rewriter)?;
-                }
-                if let Some(else_branch) = else_branch {
-                    rewrite_when_equations(else_branch, rewriter)?;
-                }
-            }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
-                *function = rewriter.rewrite_expression(function)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn rewrite_function_expressions<R: FallibleStatementRewriter<Error = FlattenError>>(
-    flat: &mut flat::Model,
-    rewriter: &mut R,
-) -> Result<(), FlattenError> {
-    for function in flat.functions.values_mut() {
-        for parameter in function
-            .inputs
-            .iter_mut()
-            .chain(function.outputs.iter_mut())
-            .chain(function.locals.iter_mut())
-        {
-            for expression in [
-                &mut parameter.default,
-                &mut parameter.min,
-                &mut parameter.max,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                *expression = rewriter.rewrite_expression(expression)?;
-            }
-            for expression in parameter
-                .shape_expr
-                .iter_mut()
-                .filter_map(subscript_expression_mut)
-            {
-                **expression = rewriter.rewrite_expression(expression)?;
-            }
-        }
-        function.body = rewriter.rewrite_statements(&function.body)?;
-    }
-    Ok(())
-}
+pub(super) use flat::rewrite_model_expressions;
 
 fn missing_default_error(
     signature: &FunctionSignature,
@@ -764,15 +630,6 @@ fn missing_default_error(
         format!("input `{}` has no argument and no default", input.name),
         span,
     )
-}
-
-fn subscript_expression_mut(
-    subscript: &mut rumoca_core::Subscript,
-) -> Option<&mut Box<rumoca_core::Expression>> {
-    match subscript {
-        rumoca_core::Subscript::Expr { expr, .. } => Some(expr),
-        rumoca_core::Subscript::Index { .. } | rumoca_core::Subscript::Colon { .. } => None,
-    }
 }
 
 #[cfg(test)]

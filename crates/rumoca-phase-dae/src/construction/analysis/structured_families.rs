@@ -10,6 +10,8 @@ pub(super) struct PartitionFamilies<'flat> {
     pub(super) families: SelectedFamilies<'flat>,
     /// The rows of the owning Flat equation partition.
     pub(super) equations: &'flat [flat::Equation],
+    /// The model's shared calls, read through by the family templates.
+    pub(super) calls: &'flat dyn rumoca_core::CallResultTable,
     /// Whether the partition is the initialization system. MLS 3.7 §8.6 solves
     /// initialization as one system of equations in which `pre(v)` of a
     /// discrete-time `v` is an unknown, so the Appendix B solved form of
@@ -37,37 +39,15 @@ pub(super) fn validate_structured_families(
             continue;
         }
         require_span(family.span, "structured equation family")?;
-        let domain_count = family.domain.scalar_count().map_err(|error| {
-            ToDaeError::unsupported_flat(
-                "structured equation domain",
-                error.to_string(),
-                family.span,
-            )
-        })?;
-        if family.equations_per_point == 0 {
-            return Err(ToDaeError::unsupported_flat(
-                "structured equation family",
-                "a family must own at least one residual per domain point",
-                family.span,
-            ));
-        }
-        if !family.interiors_materialized() && family.template.is_none() {
-            return Err(ToDaeError::unsupported_flat(
-                "structured equation family",
-                "a non-materialized family requires its canonical comprehension template",
-                family.span,
-            ));
-        }
-        if domain_count == 0 && family.template.is_none() {
-            return Err(ToDaeError::unsupported_flat(
-                "empty structured equation family",
-                "an empty domain requires its canonical comprehension body because no materialized row can define the body",
-                family.span,
-            ));
-        }
+        let domain_count = checked_domain_count(&family)?;
         if materialized_discrete_real_family(&family, runtime_roles)
             || (!partition.initialization
-                && materialized_discrete_value_rows(&family, partition.equations, runtime_roles))
+                && materialized_discrete_value_rows(
+                    partition.calls,
+                    &family,
+                    partition.equations,
+                    runtime_roles,
+                ))
         {
             // Its materialized rows are discrete definitions; each row keeps
             // its own ordinary owner.
@@ -86,17 +66,25 @@ pub(super) fn validate_structured_families(
                 && (!family.interiors_materialized()
                     || !structured_discrete_element_assignments(&template.body, runtime_roles))
             {
-                structured_discrete_assignments(&template.body, runtime_roles, family.span)?;
+                structured_discrete_assignments(
+                    partition.calls,
+                    &template.body,
+                    runtime_roles,
+                    family.span,
+                )?;
             }
         }
         let represented_rows = match family.template {
             Some(template) => represented_template_rows(
+                TemplateReads {
+                    calls: partition.calls,
+                    roles: expression_roles,
+                    states,
+                    record_array_fields,
+                },
                 template,
                 &family,
                 domain_count,
-                expression_roles,
-                states,
-                record_array_fields,
                 &mut scopes,
             )?,
             None => family
@@ -178,6 +166,7 @@ pub(in crate::construction) fn materialized_discrete_real_family(
 /// its own ordinary owner, exactly as the same rows are when they stand
 /// outside a loop.
 pub(in crate::construction) fn materialized_discrete_value_rows(
+    calls: &dyn rumoca_core::CallResultTable,
     family: &flat::StructuredEquationFamily,
     equations: &[flat::Equation],
     roles: &HashMap<VarName, PlannedRole>,
@@ -209,7 +198,7 @@ pub(in crate::construction) fn materialized_discrete_value_rows(
         return rows.iter().any(|equation| {
             structured_discrete_element_assignments(std::slice::from_ref(&equation.residual), roles)
                 || matches!(
-                    discrete_value_assignment(&equation.residual, roles, equation.span),
+                    discrete_value_assignment(calls, &equation.residual, roles, equation.span),
                     Ok(Some(_))
                 )
         });
@@ -221,27 +210,70 @@ pub(in crate::construction) fn materialized_discrete_value_rows(
     // Those rows are the definitions; the template is only their grouping.
     !rows.is_empty()
         && matches!(
-            structured_discrete_assignments(&template.body, roles, family.span),
+            structured_discrete_assignments(calls, &template.body, roles, family.span),
             Ok(None)
         )
         && !structured_discrete_element_assignments(&template.body, roles)
         && rows.iter().all(|equation| {
             matches!(
-                discrete_value_assignment(&equation.residual, roles, equation.span),
+                discrete_value_assignment(calls, &equation.residual, roles, equation.span),
                 Ok(Some(_))
             )
         })
 }
 
+/// A family's domain point count, after the shape rules every family obeys:
+/// at least one residual per point, a template where rows are not materialized,
+/// and a template for an empty domain.
+fn checked_domain_count(family: &flat::StructuredEquationFamily) -> Result<usize, ToDaeError> {
+    let domain_count = family.domain.scalar_count().map_err(|error| {
+        ToDaeError::unsupported_flat("structured equation domain", error.to_string(), family.span)
+    })?;
+    if family.equations_per_point == 0 {
+        return Err(ToDaeError::unsupported_flat(
+            "structured equation family",
+            "a family must own at least one residual per domain point",
+            family.span,
+        ));
+    }
+    if !family.interiors_materialized() && family.template.is_none() {
+        return Err(ToDaeError::unsupported_flat(
+            "structured equation family",
+            "a non-materialized family requires its canonical comprehension template",
+            family.span,
+        ));
+    }
+    if domain_count == 0 && family.template.is_none() {
+        return Err(ToDaeError::unsupported_flat(
+            "empty structured equation family",
+            "an empty domain requires its canonical comprehension body because no materialized row can define the body",
+            family.span,
+        ));
+    }
+    Ok(domain_count)
+}
+
+/// What a family's template body is validated against.
+struct TemplateReads<'a> {
+    calls: &'a dyn rumoca_core::CallResultTable,
+    roles: &'a HashMap<VarName, PlannedRole>,
+    states: &'a HashSet<VarName>,
+    record_array_fields: &'a RecordArrayFieldPlans,
+}
+
 fn represented_template_rows(
+    reads: TemplateReads<'_>,
     template: &rumoca_core::ComprehensionTemplate,
     family: &flat::StructuredEquationFamily,
     domain_count: usize,
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    record_array_fields: &RecordArrayFieldPlans,
     scopes: &mut BinderScopes,
 ) -> Result<usize, ToDaeError> {
+    let TemplateReads {
+        calls,
+        roles,
+        states,
+        record_array_fields,
+    } = reads;
     if template.body.len() != family.equations_per_point {
         return Err(ToDaeError::unsupported_flat(
             "structured equation family",
@@ -260,6 +292,7 @@ fn represented_template_rows(
     let scoped_values = scope.shapes();
     for body in &template.body {
         validate_expression_scoped_with_record_array_fields(
+            calls,
             body,
             roles,
             states,
@@ -382,7 +415,7 @@ pub(super) fn binder_selected_families(
 /// Whether `expression` reads only parameters and constants.
 fn fixed_at_translation(expression: &Expression, flat: &flat::Model) -> bool {
     let mut reads = Vec::new();
-    expression.collect_var_refs(&mut reads);
+    expression.collect_var_refs(flat, &mut reads);
     reads.iter().all(|name| {
         flat.variables.get(name).is_some_and(|variable| {
             matches!(
@@ -476,7 +509,9 @@ fn is_binder(expression: &Expression, domain: &rumoca_core::StructuredIndexDomai
 }
 
 fn reads_binder(expression: &Expression, domain: &rumoca_core::StructuredIndexDomain) -> bool {
-    expression.contains_subexpression(|expression| is_binder(expression, domain))
+    // A shared call is a model-level binding, outside every family domain, so
+    // it names no binder: a read of one is a leaf here.
+    expression.contains_subexpression(OWNED_CALLS, |expression| is_binder(expression, domain))
 }
 
 fn materialized_family_rows(

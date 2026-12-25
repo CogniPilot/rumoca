@@ -81,12 +81,12 @@ fn reads_of(flat: &flat::Model, target: &str) -> Vec<String> {
         .iter()
         .find(|equation| {
             let mut refs = Vec::new();
-            equation.residual.collect_var_refs(&mut refs);
+            equation.residual.collect_var_refs(flat, &mut refs);
             refs.iter().any(|name| name.as_str() == target)
         })
         .unwrap_or_else(|| panic!("no equation reads {target}"));
     let mut refs = Vec::new();
-    equation.residual.collect_var_refs(&mut refs);
+    equation.residual.collect_var_refs(flat, &mut refs);
     let mut names: Vec<String> = refs
         .iter()
         .map(|name| name.as_str().to_string())

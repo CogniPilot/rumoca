@@ -7,6 +7,16 @@ struct ScopedReplacement {
 }
 
 impl ExpressionRewriter for ScopedReplacement {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         if let Expression::VarRef { name, .. } = expression
             && name
@@ -100,7 +110,18 @@ struct LeafReplacement {
     replacement: Statement,
     visited: usize,
 }
-impl ExpressionRewriter for LeafReplacement {}
+impl ExpressionRewriter for LeafReplacement {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
+}
 impl StatementRewriter for LeafReplacement {
     fn rewrite_statement(&mut self, _statement: &Statement) -> Statement {
         self.visited += 1;

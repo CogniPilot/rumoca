@@ -107,13 +107,13 @@ fn has_decidable_conditional(flat: &flat::Model, expression: &Expression) -> boo
     {
         return true;
     }
-    expression_children(expression)
+    expression_children(flat, expression)
         .into_iter()
         .any(|child| has_decidable_conditional(flat, child))
 }
 
 fn reads_only_translation_values(flat: &flat::Model, condition: &Expression) -> bool {
-    let mut reads = ValueReads::default();
+    let mut reads = ValueReads::new(flat);
     rumoca_core::ExpressionVisitor::visit_expression(&mut reads, condition);
     reads.names.iter().all(|name| {
         flat.enum_literal_ordinals.contains_key(name.as_str())
@@ -126,11 +126,11 @@ fn reads_only_translation_values(flat: &flat::Model, condition: &Expression) -> 
     })
 }
 
-fn contains_conditional(expression: &Expression) -> bool {
+fn contains_conditional(calls: &dyn rumoca_core::CallResultTable, expression: &Expression) -> bool {
     matches!(expression, Expression::If { .. })
-        || expression_children(expression)
+        || expression_children(calls, expression)
             .into_iter()
-            .any(contains_conditional)
+            .any(|child| contains_conditional(calls, child))
 }
 
 /// The selected rows, or `None` when no row changes.
@@ -224,7 +224,7 @@ impl Selection<'_> {
     /// `expression` with its structural selections applied, or `None` when it
     /// holds none. `owner` is the equation each decision is recorded against.
     fn owned_by(&mut self, owner: Span, expression: &Expression) -> Option<Expression> {
-        if !contains_conditional(expression) {
+        if !contains_conditional(self.flat, expression) {
             return None;
         }
         let mut rewriter = SelectionRewriter {
@@ -289,6 +289,16 @@ struct SelectionRewriter<'s, 'a> {
 }
 
 impl ExpressionRewriter for SelectionRewriter<'_, '_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         let Expression::If {
             branches,

@@ -346,12 +346,24 @@ mod tests {
     use crate::{Expression, Span};
 
     struct Identity;
-    impl ExpressionRewriter for Identity {}
+    impl ExpressionRewriter for Identity {
+        // Statements hold no shared call results; the identity keeps the read.
+        fn rewrite_call_result(&mut self, id: crate::CallResultId, span: Span) -> Expression {
+            Expression::CallResult { id, span }
+        }
+    }
     impl StatementRewriter for Identity {}
 
     struct Fallible;
     impl FallibleExpressionRewriter for Fallible {
         type Error = ();
+        fn rewrite_call_result(
+            &mut self,
+            id: crate::CallResultId,
+            span: Span,
+        ) -> Result<Expression, ()> {
+            Ok(Expression::CallResult { id, span })
+        }
     }
     impl FallibleStatementRewriter for Fallible {}
 

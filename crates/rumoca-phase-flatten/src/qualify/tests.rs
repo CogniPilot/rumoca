@@ -699,7 +699,10 @@ fn test_qualify_local_ref_skipped() {
     let mut prefix = QualifiedName::new();
     prefix.push("comp".to_string(), vec![]);
 
-    let opts = QualifyOptions { skip_local: true };
+    let opts = QualifyOptions {
+        skip_local: true,
+        shared_bases: None,
+    };
     let result = qualify_component_ref(&cr, &prefix, opts);
 
     // Local ref should not be qualified

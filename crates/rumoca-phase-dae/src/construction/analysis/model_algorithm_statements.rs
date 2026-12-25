@@ -21,6 +21,7 @@ pub(super) fn validate_model_algorithm(
         sample_lattices,
     )?;
     reject_unrepresented_sequential_reads(
+        flat,
         &algorithm.statements,
         &mut HashSet::new(),
         &mut HashSet::new(),
@@ -42,6 +43,7 @@ struct SequentialScope<'scope> {
 }
 
 fn reject_unrepresented_sequential_reads(
+    flat: &flat::Model,
     statements: &[rumoca_core::Statement],
     written: &mut HashSet<VarName>,
     unrepresented: &mut HashSet<VarName>,
@@ -55,7 +57,7 @@ fn reject_unrepresented_sequential_reads(
         };
         match statement {
             rumoca_core::Statement::Assignment { comp, value, span } => {
-                reject_sequential_assignment(comp, value, *span, written, unrepresented)?;
+                reject_sequential_assignment(flat, comp, value, *span, written, unrepresented)?;
             }
             rumoca_core::Statement::FunctionCall {
                 args,
@@ -63,7 +65,7 @@ fn reject_unrepresented_sequential_reads(
                 span,
                 ..
             } => {
-                reject_sequential_call(args, outputs, *span, written, unrepresented)?;
+                reject_sequential_call(flat, args, outputs, *span, written, unrepresented)?;
             }
             rumoca_core::Statement::If {
                 cond_blocks,
@@ -71,6 +73,7 @@ fn reject_unrepresented_sequential_reads(
                 ..
             } => {
                 reject_sequential_if(
+                    flat,
                     cond_blocks,
                     else_block.as_deref(),
                     written,
@@ -82,12 +85,12 @@ fn reject_unrepresented_sequential_reads(
                 )?;
             }
             rumoca_core::Statement::When { blocks, .. } => {
-                reject_sequential_when(blocks, written, unrepresented, &later_writes())?;
+                reject_sequential_when(flat, blocks, written, unrepresented, &later_writes())?;
             }
             rumoca_core::Statement::For {
                 indices, equations, ..
             } => {
-                reject_sequential_tensor_loop(indices, equations, written, unrepresented)?;
+                reject_sequential_tensor_loop(flat, indices, equations, written, unrepresented)?;
             }
             rumoca_core::Statement::Assert {
                 condition,
@@ -95,10 +98,10 @@ fn reject_unrepresented_sequential_reads(
                 level,
                 ..
             } => {
-                reject_reads_of_written(condition, written)?;
-                reject_reads_of_written(message, written)?;
+                reject_reads_of_written(flat, condition, written)?;
+                reject_reads_of_written(flat, message, written)?;
                 if let Some(level) = level {
-                    reject_reads_of_written(level, written)?;
+                    reject_reads_of_written(flat, level, written)?;
                 }
             }
             _ => {}
@@ -108,13 +111,14 @@ fn reject_unrepresented_sequential_reads(
 }
 
 fn reject_sequential_assignment(
+    flat: &flat::Model,
     component: &rumoca_core::ComponentReference,
     value: &Expression,
     span: Span,
     written: &mut HashSet<VarName>,
     unrepresented: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
-    reject_reads_of_written(value, unrepresented)?;
+    reject_reads_of_written(flat, value, unrepresented)?;
     for expression in component
         .parts()
         .iter()
@@ -124,7 +128,7 @@ fn reject_sequential_assignment(
             _ => None,
         })
     {
-        reject_reads_of_written(expression, written)?;
+        reject_reads_of_written(flat, expression, written)?;
     }
     written.insert(
         rumoca_core::component_ref_to_base_reference(component)
@@ -135,6 +139,7 @@ fn reject_sequential_assignment(
 }
 
 fn reject_sequential_call(
+    flat: &flat::Model,
     arguments: &[Expression],
     outputs: &[Option<rumoca_core::ComponentReference>],
     span: Span,
@@ -142,13 +147,14 @@ fn reject_sequential_call(
     unrepresented: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
     for argument in arguments {
-        reject_reads_of_written(argument, unrepresented)?;
+        reject_reads_of_written(flat, argument, unrepresented)?;
     }
     written.extend(outputs.iter().flatten().map(|output| output.to_var_name()));
     require_span(span, "sequential algorithm function call")
 }
 
 fn reject_sequential_if(
+    flat: &flat::Model,
     blocks: &[rumoca_core::StatementBlock],
     fallback: Option<&[rumoca_core::Statement]>,
     written: &mut HashSet<VarName>,
@@ -165,17 +171,29 @@ fn reject_sequential_if(
         } else {
             &incoming
         };
-        reject_reads_of_written(&block.cond, unavailable)?;
+        reject_reads_of_written(flat, &block.cond, unavailable)?;
         let mut branch = incoming.clone();
         let mut unsupported = incoming_unrepresented.clone();
-        reject_unrepresented_sequential_reads(&block.stmts, &mut branch, &mut unsupported, scope)?;
+        reject_unrepresented_sequential_reads(
+            flat,
+            &block.stmts,
+            &mut branch,
+            &mut unsupported,
+            scope,
+        )?;
         exits.push(branch);
         unsupported_exits.push(unsupported);
     }
     if let Some(fallback) = fallback {
         let mut branch = incoming;
         let mut unsupported = incoming_unrepresented;
-        reject_unrepresented_sequential_reads(fallback, &mut branch, &mut unsupported, scope)?;
+        reject_unrepresented_sequential_reads(
+            flat,
+            fallback,
+            &mut branch,
+            &mut unsupported,
+            scope,
+        )?;
         exits.push(branch);
         unsupported_exits.push(unsupported);
     }
@@ -197,6 +215,7 @@ fn reject_sequential_if(
 /// value after the algorithm, which is the variable's current value. A value
 /// a later statement writes again has no such owner where it is read.
 fn reject_sequential_when(
+    flat: &flat::Model,
     blocks: &[rumoca_core::StatementBlock],
     written: &mut HashSet<VarName>,
     unrepresented: &mut HashSet<VarName>,
@@ -217,10 +236,11 @@ fn reject_sequential_when(
     let mut exits = Vec::with_capacity(blocks.len());
     let mut unsupported_exits = Vec::with_capacity(blocks.len());
     for block in blocks {
-        reject_reads_of_written(&block.cond, &unavailable)?;
+        reject_reads_of_written(flat, &block.cond, &unavailable)?;
         let mut branch = incoming.clone();
         let mut unsupported = incoming_unrepresented.clone();
         reject_unrepresented_sequential_reads(
+            flat,
             &block.stmts,
             &mut branch,
             &mut unsupported,
@@ -325,19 +345,20 @@ fn merge_sequential_exits(
 }
 
 fn reject_sequential_tensor_loop(
+    flat: &flat::Model,
     indices: &[rumoca_core::ForIndex],
     statements: &[rumoca_core::Statement],
     written: &mut HashSet<VarName>,
     unrepresented: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
     for index in indices {
-        reject_reads_of_written(&index.range, written)?;
+        reject_reads_of_written(flat, &index.range, written)?;
     }
     for statement in statements {
         let rumoca_core::Statement::Assignment { comp, value, .. } = statement else {
             continue;
         };
-        reject_reads_of_written(value, unrepresented)?;
+        reject_reads_of_written(flat, value, unrepresented)?;
         written.insert(
             rumoca_core::component_ref_to_base_reference(comp)
                 .var_name()
@@ -348,11 +369,12 @@ fn reject_sequential_tensor_loop(
 }
 
 fn reject_reads_of_written(
+    flat: &flat::Model,
     expression: &Expression,
     written: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(flat, &mut references);
     let Some(target) = references
         .into_iter()
         .find(|target| written.iter().any(|name| names_overlap(name, target)))
@@ -397,7 +419,7 @@ fn validate_algorithm_statements(
                     .clone();
                 let target_role = roles.get(&target);
                 for part in comp.parts() {
-                    validate_subscripts_scoped(&part.subs, roles, states, &HashSet::new())?;
+                    validate_subscripts_scoped(flat, &part.subs, roles, states, &HashSet::new())?;
                 }
                 if matches!(
                     target_role,
@@ -410,7 +432,7 @@ fn validate_algorithm_statements(
                 ) || (matches!(target_role, Some(PlannedRole::Aggregate))
                     && is_direct_record_call_assignment(comp, value))
                 {
-                    validate_model_algorithm_expression(value, roles, states, model_values)?;
+                    validate_model_algorithm_expression(flat, value, roles, states, model_values)?;
                 } else if structured_assignment_pairs(&target, value, roles).is_none() {
                     return Err(ToDaeError::unsupported_algorithm(
                         "model",
@@ -430,6 +452,7 @@ fn validate_algorithm_statements(
                 require_span(*span, "algorithm if statement")?;
                 for block in cond_blocks {
                     validate_algorithm_condition(
+                        flat,
                         &block.cond,
                         roles,
                         states,
@@ -474,6 +497,7 @@ fn validate_algorithm_statements(
                 let mut loop_roles = roles.clone();
                 for index in indices {
                     validate_model_algorithm_range(
+                        flat,
                         &index.range,
                         &loop_roles,
                         states,
@@ -502,6 +526,7 @@ fn validate_algorithm_statements(
                 }
                 for block in blocks {
                     validate_algorithm_condition(
+                        flat,
                         &block.cond,
                         roles,
                         states,
@@ -536,7 +561,13 @@ fn validate_algorithm_statements(
                     ));
                 }
                 for argument in args {
-                    validate_model_algorithm_expression(argument, roles, states, model_values)?;
+                    validate_model_algorithm_expression(
+                        flat,
+                        argument,
+                        roles,
+                        states,
+                        model_values,
+                    )?;
                 }
                 for output in outputs.iter().flatten() {
                     validate_function_call_output(output, roles)?;
@@ -549,10 +580,10 @@ fn validate_algorithm_statements(
                 span,
             } => {
                 require_span(*span, "algorithm assertion")?;
-                validate_model_algorithm_expression(condition, roles, states, model_values)?;
-                validate_model_algorithm_expression(message, roles, states, model_values)?;
+                validate_model_algorithm_expression(flat, condition, roles, states, model_values)?;
+                validate_model_algorithm_expression(flat, message, roles, states, model_values)?;
                 if let Some(level) = level {
-                    validate_model_algorithm_expression(level, roles, states, model_values)?;
+                    validate_model_algorithm_expression(flat, level, roles, states, model_values)?;
                 }
             }
             _ => {

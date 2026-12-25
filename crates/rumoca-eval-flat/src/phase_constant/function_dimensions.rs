@@ -127,6 +127,9 @@ impl DimensionArgs {
             declared_enums: None,
             functions: ctx.functions,
             var_context: None,
+            // A callee's dimension expressions are function scope, which never
+            // holds a model's shared call result.
+            call_results: &rumoca_core::WithoutCallResults,
         }
     }
 

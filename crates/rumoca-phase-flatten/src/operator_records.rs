@@ -79,6 +79,9 @@ pub(crate) fn resolve_operator_overloads(
 }
 
 fn rewrite_model(flat: &mut flat::Model, model: &ModelScope, resolver: &mut Resolver<'_, '_, '_>) {
+    for entry in flat.call_results.iter_mut() {
+        entry.call = resolver.rewrite_expression(&entry.call);
+    }
     for variable in flat.variables.values_mut() {
         if let Some(binding) = variable.binding.as_mut() {
             *binding = resolver.rewrite_expression(binding);
@@ -763,6 +766,16 @@ impl Resolver<'_, '_, '_> {
 }
 
 impl ExpressionRewriter for Resolver<'_, '_, '_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         match self.walk_expression(expression) {
             Expression::Binary { op, lhs, rhs, span } => self.resolve_binary(&op, *lhs, *rhs, span),

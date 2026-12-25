@@ -87,7 +87,7 @@ pub(super) fn check_unexecuted_branches(
 fn input_dependent_extents(function: &rumoca_core::Function) -> HashMap<VarName, Vec<bool>> {
     let reads_any = |expression: &Expression, names: &HashSet<VarName>| {
         let mut read = Vec::new();
-        expression.collect_var_refs(&mut read);
+        expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut read);
         read.iter().any(|name| names.contains(name))
     };
     let mut dependent: HashSet<VarName> = function

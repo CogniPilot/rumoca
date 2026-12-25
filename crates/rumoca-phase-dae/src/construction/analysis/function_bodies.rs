@@ -428,7 +428,12 @@ pub(super) fn validate_function_expression_with_roles(
     flat: &flat::Model,
     values: &ShapeEnvironment,
 ) -> Result<(), ToDaeError> {
-    validate_specialized_expression(expression, roles, values)?;
+    validate_specialized_expression(
+        crate::construction::FUNCTION_BODY_CALLS,
+        expression,
+        roles,
+        values,
+    )?;
     validate_known_function_calls(expression, flat)
 }
 
@@ -1772,7 +1777,12 @@ pub(super) fn validate_function_subscripts(
     subscripts: &[Subscript],
     context: FunctionValidationContext<'_>,
 ) -> Result<(), ToDaeError> {
-    validate_specialized_subscripts(subscripts, context.roles, context.shapes)?;
+    validate_specialized_subscripts(
+        crate::construction::FUNCTION_BODY_CALLS,
+        subscripts,
+        context.roles,
+        context.shapes,
+    )?;
     for subscript in subscripts {
         if let rumoca_core::Subscript::Expr { expr, .. } = subscript {
             validate_known_function_calls(expr, context.flat)?;

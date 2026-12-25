@@ -105,7 +105,13 @@ pub(super) fn analyze_model_algorithm(
     };
     let variable = &flat.variables[target];
     if !variable.dims.is_empty() {
-        return analyze_total_array_definition(algorithm, target, &variable.dims, model_values);
+        return analyze_total_array_definition(
+            flat,
+            algorithm,
+            target,
+            &variable.dims,
+            model_values,
+        );
     }
     if !is_declarative_role(roles[target]) {
         return Err(ToDaeError::unsupported_algorithm(
@@ -117,7 +123,7 @@ pub(super) fn analyze_model_algorithm(
             algorithm.span,
         ));
     }
-    let assigned = validate_declarative_sequence(&algorithm.statements, target, false)?;
+    let assigned = validate_declarative_sequence(flat, &algorithm.statements, target, false)?;
     if !assigned {
         return Err(ToDaeError::unsupported_algorithm(
             "model",
@@ -248,7 +254,7 @@ fn split_algorithm_checks(
         let split = split_statement_checks(flat, statement);
         if let Some(check) = split.checks {
             let mut reads = Vec::new();
-            collect_statement_reads(&check, &mut reads);
+            collect_statement_reads(flat, &check, &mut reads);
             if reads.iter().any(|read| targets.contains(read)) {
                 return None;
             }
@@ -449,7 +455,7 @@ fn analyze_event_tensor_loop(
             .expect("event tensor-loop target is nonempty")
             .subs
             .as_slice();
-        validate_tensor_target_reads(value, &target_set, &available, subscripts)?;
+        validate_tensor_target_reads(flat, value, &target_set, &available, subscripts)?;
         available.insert(target.clone());
     }
     Ok(ModelEventTensorLoopPlan {
@@ -519,12 +525,14 @@ fn event_tensor_domain(
 }
 
 fn validate_tensor_target_reads(
+    flat: &flat::Model,
     value: &Expression,
     targets: &HashSet<VarName>,
     available: &HashSet<VarName>,
     expected_subscripts: &[Subscript],
 ) -> Result<(), ToDaeError> {
     struct CurrentTargetRead<'target> {
+        calls: &'target flat::Model,
         targets: &'target HashSet<VarName>,
         available: &'target HashSet<VarName>,
         expected_subscripts: &'target [Subscript],
@@ -532,6 +540,11 @@ fn validate_tensor_target_reads(
     }
 
     impl rumoca_core::ExpressionVisitor for CurrentTargetRead<'_> {
+        fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+            if let Some(call) = rumoca_core::CallResultTable::call_result(self.calls, id) {
+                self.visit_expression(call);
+            }
+        }
         fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
             if !self.targets.contains(name.var_name()) {
                 self.walk_var_ref(name, subscripts);
@@ -554,6 +567,8 @@ fn validate_tensor_target_reads(
     }
 
     let mut proof = CurrentTargetRead {
+        calls: flat,
+
         targets,
         available,
         expected_subscripts,
@@ -665,8 +680,8 @@ fn analyze_separated_array_sum(
         });
         binder_spans.push(range_span);
     }
-    reject_read_before_definition(element, array_target, false)?;
-    reject_read_before_definition(element, scalar_target, false)?;
+    reject_read_before_definition(flat, element, array_target, false)?;
+    reject_read_before_definition(flat, element, scalar_target, false)?;
     if !is_additive_element_update(update, scalar_target, array_target, subscripts) {
         return Ok(None);
     }
@@ -786,6 +801,7 @@ fn is_exact_element_reference(
 }
 
 fn analyze_total_array_definition(
+    flat: &flat::Model,
     algorithm: &flat::Algorithm,
     target: &VarName,
     dimensions: &[i64],
@@ -849,7 +865,7 @@ fn analyze_total_array_definition(
         });
         binder_spans.push(range_span);
     }
-    reject_read_before_definition(value, target, false)?;
+    reject_read_before_definition(flat, value, target, false)?;
     let domain = StructuredIndexDomain { binders };
     domain.scalar_count().map_err(|error| {
         ToDaeError::unsupported_algorithm(
@@ -932,6 +948,7 @@ fn settled_integer_value(expression: &Expression, model_values: &ShapeEnvironmen
 }
 
 fn validate_declarative_sequence(
+    flat: &flat::Model,
     statements: &[rumoca_core::Statement],
     target: &VarName,
     mut assigned: bool,
@@ -947,7 +964,7 @@ fn validate_declarative_sequence(
                         *span,
                     ));
                 }
-                reject_read_before_definition(value, target, assigned)?;
+                reject_read_before_definition(flat, value, target, assigned)?;
                 assigned = true;
             }
             rumoca_core::Statement::If {
@@ -957,15 +974,18 @@ fn validate_declarative_sequence(
             } => {
                 let mut exits = Vec::with_capacity(cond_blocks.len() + 1);
                 for block in cond_blocks {
-                    reject_read_before_definition(&block.cond, target, assigned)?;
+                    reject_read_before_definition(flat, &block.cond, target, assigned)?;
                     exits.push(validate_declarative_sequence(
+                        flat,
                         &block.stmts,
                         target,
                         assigned,
                     )?);
                 }
                 exits.push(match else_block {
-                    Some(fallback) => validate_declarative_sequence(fallback, target, assigned)?,
+                    Some(fallback) => {
+                        validate_declarative_sequence(flat, fallback, target, assigned)?
+                    }
                     None => assigned,
                 });
                 assigned = exits.into_iter().all(std::convert::identity);
@@ -987,6 +1007,7 @@ fn validate_declarative_sequence(
 }
 
 pub(super) fn reject_read_before_definition(
+    flat: &flat::Model,
     expression: &Expression,
     target: &VarName,
     assigned: bool,
@@ -995,7 +1016,7 @@ pub(super) fn reject_read_before_definition(
         return Ok(());
     }
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(flat, &mut references);
     if references.iter().any(|reference| reference == target) {
         return Err(ToDaeError::unsupported_algorithm(
             "model",
@@ -1298,7 +1319,7 @@ fn split_mixed_event_algorithm(
         collect_statement_targets(std::slice::from_ref(statement), &mut written);
         let written = resolve_written_targets(flat, written);
         let mut reads = Vec::new();
-        collect_statement_reads(statement, &mut reads);
+        collect_statement_reads(flat, statement, &mut reads);
         if written.iter().any(|target| continuous.contains(target)) {
             let rumoca_core::Statement::Assignment { comp, .. } = statement else {
                 return None;
@@ -1343,20 +1364,24 @@ fn split_mixed_event_algorithm(
 }
 
 /// Every variable a statement reads, at any nesting depth.
-fn collect_statement_reads(statement: &rumoca_core::Statement, reads: &mut Vec<VarName>) {
+fn collect_statement_reads(
+    flat: &flat::Model,
+    statement: &rumoca_core::Statement,
+    reads: &mut Vec<VarName>,
+) {
     match statement {
         rumoca_core::Statement::Assignment { comp, value, .. } => {
-            value.collect_var_refs(reads);
+            value.collect_var_refs(flat, reads);
             let subscripts = comp.parts().iter().flat_map(|part| &part.subs);
             for subscript in subscripts {
                 if let Subscript::Expr { expr, .. } = subscript {
-                    expr.collect_var_refs(reads);
+                    expr.collect_var_refs(flat, reads);
                 }
             }
         }
         rumoca_core::Statement::FunctionCall { args, .. } => {
             for argument in args {
-                argument.collect_var_refs(reads);
+                argument.collect_var_refs(flat, reads);
             }
         }
         rumoca_core::Statement::If {
@@ -1365,20 +1390,20 @@ fn collect_statement_reads(statement: &rumoca_core::Statement, reads: &mut Vec<V
             ..
         } => {
             for block in cond_blocks {
-                block.cond.collect_var_refs(reads);
+                block.cond.collect_var_refs(flat, reads);
                 for statement in &block.stmts {
-                    collect_statement_reads(statement, reads);
+                    collect_statement_reads(flat, statement, reads);
                 }
             }
             for statement in else_block.iter().flatten() {
-                collect_statement_reads(statement, reads);
+                collect_statement_reads(flat, statement, reads);
             }
         }
         rumoca_core::Statement::When { blocks, .. } => {
             for block in blocks {
-                block.cond.collect_var_refs(reads);
+                block.cond.collect_var_refs(flat, reads);
                 for statement in &block.stmts {
-                    collect_statement_reads(statement, reads);
+                    collect_statement_reads(flat, statement, reads);
                 }
             }
         }
@@ -1386,23 +1411,23 @@ fn collect_statement_reads(statement: &rumoca_core::Statement, reads: &mut Vec<V
             indices, equations, ..
         } => {
             for index in indices {
-                index.range.collect_var_refs(reads);
+                index.range.collect_var_refs(flat, reads);
             }
             for statement in equations {
-                collect_statement_reads(statement, reads);
+                collect_statement_reads(flat, statement, reads);
             }
         }
         rumoca_core::Statement::While { block, .. } => {
-            block.cond.collect_var_refs(reads);
+            block.cond.collect_var_refs(flat, reads);
             for statement in &block.stmts {
-                collect_statement_reads(statement, reads);
+                collect_statement_reads(flat, statement, reads);
             }
         }
         rumoca_core::Statement::Assert {
             condition, message, ..
         } => {
-            condition.collect_var_refs(reads);
-            message.collect_var_refs(reads);
+            condition.collect_var_refs(flat, reads);
+            message.collect_var_refs(flat, reads);
         }
         _ => {}
     }

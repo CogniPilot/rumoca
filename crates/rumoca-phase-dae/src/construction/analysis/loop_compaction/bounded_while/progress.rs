@@ -449,7 +449,7 @@ impl PassProof<'_> {
     /// current value its interval alone would not relate to `k0`.
     fn reads_tracked(&self, expression: &Expression, paths: &Paths) -> bool {
         let mut reads = Vec::new();
-        expression.collect_var_refs(&mut reads);
+        expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
         reads
             .iter()
             .any(|name| name == self.counter || paths.values.contains_key(name))

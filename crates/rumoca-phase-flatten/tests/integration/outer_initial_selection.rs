@@ -84,7 +84,7 @@ fn initialized(flat: &flat::Model) -> Vec<String> {
     let mut names = Vec::new();
     for equation in &flat.initial_equations {
         let mut refs = Vec::new();
-        equation.residual.collect_var_refs(&mut refs);
+        equation.residual.collect_var_refs(flat, &mut refs);
         names.extend(refs.iter().map(|name| name.as_str().to_string()));
     }
     names.sort();

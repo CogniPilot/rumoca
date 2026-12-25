@@ -10,7 +10,7 @@ pub(super) fn clock_operator_hosts(
     let mut hosts = Vec::new();
     for (row, equation) in flat.equations.iter().enumerate() {
         if let (Some(span), Some(plan)) = (
-            operator_span(&equation.residual, operator),
+            operator_span(flat, &equation.residual, operator),
             analysis.clocked_equation_owners.get(&row),
         ) {
             hosts.push((*plan, span));
@@ -21,7 +21,7 @@ pub(super) fn clock_operator_hosts(
             let Some(span) = branch
                 .equations
                 .iter()
-                .find_map(|equation| when_equation_operator(equation, operator))
+                .find_map(|equation| when_equation_operator(flat, equation, operator))
             else {
                 continue;
             };
@@ -44,24 +44,29 @@ pub(super) fn clock_operator_hosts(
     hosts
 }
 
-fn operator_span(expression: &Expression, operator: BuiltinFunction) -> Option<Span> {
+fn operator_span(
+    calls: &dyn rumoca_core::CallResultTable,
+    expression: &Expression,
+    operator: BuiltinFunction,
+) -> Option<Span> {
     if let Expression::BuiltinCall { function, span, .. } = expression
         && *function == operator
     {
         return Some(*span);
     }
-    expression_children(expression)
+    expression_children(calls, expression)
         .into_iter()
-        .find_map(|child| operator_span(child, operator))
+        .find_map(|child| operator_span(calls, child, operator))
 }
 
 fn when_equation_operator(
+    calls: &dyn rumoca_core::CallResultTable,
     equation: &flat::WhenEquation,
     operator: BuiltinFunction,
 ) -> Option<Span> {
     match equation {
         flat::WhenEquation::Assign { value, .. }
-        | flat::WhenEquation::AssignElement { value, .. } => operator_span(value, operator),
+        | flat::WhenEquation::AssignElement { value, .. } => operator_span(calls, value, operator),
         flat::WhenEquation::Conditional {
             branches,
             else_branch,
@@ -69,17 +74,17 @@ fn when_equation_operator(
         } => branches
             .iter()
             .find_map(|(condition, equations)| {
-                operator_span(condition, operator).or_else(|| {
+                operator_span(calls, condition, operator).or_else(|| {
                     equations
                         .iter()
-                        .find_map(|equation| when_equation_operator(equation, operator))
+                        .find_map(|equation| when_equation_operator(calls, equation, operator))
                 })
             })
             .or_else(|| {
                 else_branch
                     .iter()
                     .flatten()
-                    .find_map(|equation| when_equation_operator(equation, operator))
+                    .find_map(|equation| when_equation_operator(calls, equation, operator))
             }),
         _ => None,
     }

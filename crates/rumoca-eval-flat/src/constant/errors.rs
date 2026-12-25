@@ -136,6 +136,14 @@ pub enum EvalError {
     /// Internal evaluation error
     #[error("internal evaluation error: {message}")]
     Internal { message: String },
+
+    /// A shared call result whose call this evaluation was not given
+    /// (MLS §7.2.3). Refused by name rather than read as unknown.
+    #[error("shared call result {id} is not held by this evaluation's model")]
+    UnresolvedCallResult {
+        id: rumoca_core::CallResultId,
+        span: Span,
+    },
 }
 
 impl EvalError {
@@ -171,6 +179,9 @@ impl EvalError {
             | Self::FieldNotFound { .. }
             | Self::RangeError { .. }
             | Self::MissingSourceContext { .. }
+            // A context built without its model's shared calls is a compiler
+            // defect, never a value initialization supplies.
+            | Self::UnresolvedCallResult { .. }
             | Self::Internal { .. } => None,
         }
     }
@@ -190,6 +201,7 @@ impl EvalError {
             | Self::FunctionError { span, .. }
             | Self::FieldNotFound { span, .. }
             | Self::NotConstant { span, .. }
+            | Self::UnresolvedCallResult { span, .. }
             | Self::RangeError { span, .. } => Some(*span),
             Self::MissingSourceContext { .. } | Self::Internal { .. } => None,
         }

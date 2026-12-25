@@ -3,6 +3,9 @@ use super::*;
 
 #[derive(Clone, Copy)]
 struct ExpressionValidator<'a> {
+    /// Model-level shared calls: a read is validated as its call, in the
+    /// read's own context.
+    calls: &'a dyn rumoca_core::CallResultTable,
     roles: &'a HashMap<VarName, PlannedRole>,
     states: &'a HashSet<VarName>,
     binders: &'a HashSet<VarName>,
@@ -55,11 +58,12 @@ impl PreContext {
 }
 
 pub(super) fn validate_expression(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
-    validate_expression_in_context(expression, roles, states, PreContext::Continuous)
+    validate_expression_in_context(calls, expression, roles, states, PreContext::Continuous)
 }
 
 /// Validate an expression a when-clause body evaluates.
@@ -76,6 +80,7 @@ pub(super) fn validate_expression(
 /// `when` fail with `ED008` while the same literal in a plain equation
 /// resolved.
 pub(super) fn validate_when_expression(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -86,6 +91,7 @@ pub(super) fn validate_when_expression(
     // bound such as `1:n` over a settled parameter is proven the same way.
     let binders = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -109,15 +115,24 @@ pub(super) const fn when_body_context(clocked: bool) -> PreContext {
 }
 
 fn validate_expression_in_context(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
     when_clause: PreContext,
 ) -> Result<(), ToDaeError> {
-    validate_expression_in_context_with_literals(expression, roles, states, when_clause, None)
+    validate_expression_in_context_with_literals(
+        calls,
+        expression,
+        roles,
+        states,
+        when_clause,
+        None,
+    )
 }
 
 pub(super) fn validate_expression_in_context_with_literals(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -126,6 +141,7 @@ pub(super) fn validate_expression_in_context_with_literals(
 ) -> Result<(), ToDaeError> {
     let binders = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -145,6 +161,7 @@ pub(super) fn validate_expression_in_context_with_literals(
 /// rule accept `1:integer(m/2)`: the bound is not a literal token, but this
 /// scope settles it at translation time.
 pub(super) fn validate_specialized_expression(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     values: &ShapeEnvironment,
@@ -152,6 +169,7 @@ pub(super) fn validate_specialized_expression(
     let binders = HashSet::new();
     let states = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -169,6 +187,7 @@ pub(super) fn validate_specialized_expression(
 /// array-of-records element reads the coordinate or member projection its
 /// record-array field plan proves, exactly as in a model equation.
 pub(super) fn validate_model_algorithm_expression(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -176,6 +195,7 @@ pub(super) fn validate_model_algorithm_expression(
 ) -> Result<(), ToDaeError> {
     let binders = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -197,6 +217,7 @@ pub(super) fn validate_model_algorithm_expression(
 /// only parameter values settled during DAE construction; an initialization-owned
 /// parameter therefore remains unproved and reaches the ordinary range rejection.
 pub(super) fn validate_model_algorithm_range(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -204,6 +225,7 @@ pub(super) fn validate_model_algorithm_range(
 ) -> Result<(), ToDaeError> {
     let binders = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -219,6 +241,7 @@ pub(super) fn validate_model_algorithm_range(
 
 /// Validate subscripts inside a value-proven function specialization.
 pub(super) fn validate_specialized_subscripts(
+    calls: &dyn rumoca_core::CallResultTable,
     subscripts: &[Subscript],
     roles: &HashMap<VarName, PlannedRole>,
     values: &ShapeEnvironment,
@@ -226,6 +249,7 @@ pub(super) fn validate_specialized_subscripts(
     let binders = HashSet::new();
     let states = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -241,6 +265,7 @@ pub(super) fn validate_specialized_subscripts(
 
 #[cfg(test)]
 pub(super) fn validate_expression_with_record_array_fields(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -248,6 +273,7 @@ pub(super) fn validate_expression_with_record_array_fields(
 ) -> Result<(), ToDaeError> {
     let binders = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -262,6 +288,7 @@ pub(super) fn validate_expression_with_record_array_fields(
 }
 
 pub(super) fn validate_model_expression_with_record_array_fields(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -270,6 +297,7 @@ pub(super) fn validate_model_expression_with_record_array_fields(
 ) -> Result<(), ToDaeError> {
     let binders = HashSet::new();
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -284,6 +312,7 @@ pub(super) fn validate_model_expression_with_record_array_fields(
 }
 
 pub(super) fn validate_expression_scoped_with_record_array_fields(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -292,6 +321,7 @@ pub(super) fn validate_expression_scoped_with_record_array_fields(
     model_values: &ShapeEnvironment,
 ) -> Result<(), ToDaeError> {
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -379,6 +409,12 @@ impl<'a> ExpressionValidator<'a> {
                 "an absent semantic value cannot enter canonical DAE",
                 span,
             )),
+            Expression::CallResult { id, span } => match self.calls.call_result(*id) {
+                Some(call) => self.validate(call),
+                None => Err(ToDaeError::internal(format!(
+                    "a shared-call read names no entry ({id:?} at {span:?})"
+                ))),
+            },
         }
     }
 
@@ -490,7 +526,7 @@ impl<'a> ExpressionValidator<'a> {
         {
             return Ok(());
         }
-        require_integer_literal(bound, owner).map(|_| ())
+        require_integer_literal(self.calls, bound, owner).map(|_| ())
     }
 
     fn validate_field_access(self, expression: &Expression, span: Span) -> Result<(), ToDaeError> {
@@ -964,12 +1000,14 @@ fn is_supported_builtin(function: BuiltinFunction) -> bool {
 }
 
 pub(super) fn validate_subscripts_scoped(
+    calls: &dyn rumoca_core::CallResultTable,
     subscripts: &[Subscript],
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
     binders: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
     ExpressionValidator {
+        calls,
         source_comprehension_binders: None,
         generated_comprehension_binders: None,
         roles,
@@ -1012,7 +1050,7 @@ impl ExpressionValidator<'_> {
         // The shared proof validates complete original Integer prefixes;
         // normal validation still checks every operand's provenance and
         // lexical/reference ownership in the original source order.
-        for operand in expression_children(expression) {
+        for operand in expression_children(self.calls, expression) {
             self.validate(operand)?;
         }
         Ok(())
@@ -1074,6 +1112,7 @@ impl ExpressionValidator<'_> {
             .unwrap_or_default();
         for index in indices.iter().rev() {
             ExpressionValidator {
+                calls: self.calls,
                 source_comprehension_binders: Some(&source_binders),
                 generated_comprehension_binders: Some(&generated_binders),
                 binders: &binders,
@@ -1094,6 +1133,7 @@ impl ExpressionValidator<'_> {
             }
         }
         ExpressionValidator {
+            calls: self.calls,
             source_comprehension_binders: Some(&source_binders),
             generated_comprehension_binders: Some(&generated_binders),
             binders: &binders,
@@ -1105,6 +1145,7 @@ impl ExpressionValidator<'_> {
 }
 
 pub(super) fn require_integer_literal(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     owner: &str,
 ) -> Result<i64, ToDaeError> {
@@ -1116,7 +1157,7 @@ pub(super) fn require_integer_literal(
         return Ok(*value);
     }
     let mut reads = Vec::new();
-    expression.collect_var_refs(&mut reads);
+    expression.collect_var_refs(calls, &mut reads);
     let reads = if reads.is_empty() {
         "no named value".to_string()
     } else {
@@ -1175,7 +1216,7 @@ mod tests {
             subscripts: Vec::new(),
             span,
         };
-        let error = require_integer_literal(&bound, "range end")
+        let error = require_integer_literal(&rumoca_core::WithoutCallResults, &bound, "range end")
             .expect_err("a run-time value is no literal bound")
             .within_function("Pkg.Correct");
         let ToDaeError::UnsupportedFlatSemantics {
@@ -1221,6 +1262,7 @@ mod tests {
         let fields = RecordArrayFieldPlans::default();
 
         validate_expression_scoped_with_record_array_fields(
+            &rumoca_core::WithoutCallResults,
             &enumeration_reference(literal_name, enum_declaration, span),
             &roles,
             &states,
@@ -1231,6 +1273,7 @@ mod tests {
         .expect("cataloged literal with its enumeration declaration is resolved");
 
         let error = validate_expression_scoped_with_record_array_fields(
+            &rumoca_core::WithoutCallResults,
             &enumeration_reference(literal_name, other_declaration, span),
             &roles,
             &states,
@@ -1284,6 +1327,7 @@ mod tests {
         };
 
         validate_model_expression_with_record_array_fields(
+            &rumoca_core::WithoutCallResults,
             &range,
             &HashMap::from([(parameter, PlannedRole::Parameter)]),
             &HashSet::new(),
@@ -1335,6 +1379,7 @@ mod tests {
         };
 
         let error = validate_model_expression_with_record_array_fields(
+            &rumoca_core::WithoutCallResults,
             &range,
             &HashMap::from([(parameter, PlannedRole::Parameter)]),
             &HashSet::new(),
@@ -1394,6 +1439,7 @@ mod tests {
         };
 
         validate_model_expression_with_record_array_fields(
+            &rumoca_core::WithoutCallResults,
             &range,
             &HashMap::from([(parameter, PlannedRole::Parameter)]),
             &HashSet::new(),
@@ -1443,6 +1489,7 @@ mod tests {
         };
 
         let error = validate_model_expression_with_record_array_fields(
+            &rumoca_core::WithoutCallResults,
             &range,
             &HashMap::from([(coordinate, PlannedRole::State)]),
             &HashSet::new(),

@@ -97,7 +97,7 @@ use enumeration_conversion::{
 };
 use equation_systems::{lower_equation_expression, lower_equation_systems};
 use expression::{
-    FunctionArrayUpdate, FunctionCallLowering, LoweringSymbols, all_model_expressions,
+    FunctionArrayUpdate, FunctionCallLowering, LoweringSymbols, OWNED_CALLS, all_model_expressions,
     classify_function_call, derivative_reference, expression_children, expression_span,
     lower_array_update, lower_call_operands, lower_clocked_expression,
     lower_clocked_model_algorithm_expression, lower_expression, lower_expression_scoped,
@@ -309,6 +309,55 @@ pub(crate) fn construction_evidence(
     Ok((analysis.balance, analysis.structural_selections))
 }
 
+/// The call table of a function body. Flatten makes shared calls only from
+/// model-level record bindings and leaves every call in a function body as
+/// written; ToDae checks that at entry ([`refuse_function_body_calls`]), so an
+/// analysis of function statements meets no `CallResult` and treats a read as
+/// a leaf.
+pub(crate) struct FunctionBodyCalls;
+
+impl rumoca_core::CallResultTable for FunctionBodyCalls {
+    fn call_result(&self, _id: rumoca_core::CallResultId) -> Option<&Expression> {
+        None
+    }
+}
+
+pub(crate) const FUNCTION_BODY_CALLS: &FunctionBodyCalls = &FunctionBodyCalls;
+
+/// The span of the first shared call result in `root`.
+fn first_call_result_span(root: &Expression) -> Option<rumoca_core::Span> {
+    let mut found = None;
+    root.contains_subexpression(FUNCTION_BODY_CALLS, |expression| {
+        if let Expression::CallResult { span, .. } = expression {
+            found = Some(*span);
+        }
+        found.is_some()
+    });
+    found
+}
+
+/// Refuse a function whose declaration or body holds a shared call result:
+/// only a model records a call once (MLS §12.2), and every function-body
+/// analysis relies on there being none ([`FUNCTION_BODY_CALLS`]).
+pub(crate) fn refuse_function_body_calls(flat: &flat::Model) -> Result<(), ToDaeError> {
+    for function in flat.functions.values() {
+        let found = function_shapes::function_expressions(function)
+            .into_iter()
+            .find_map(first_call_result_span);
+        if let Some(span) = found {
+            return Err(ToDaeError::unsupported_flat(
+                "shared record call in a function",
+                format!(
+                    "function `{}` holds a shared call result; only a model records one (MLS §12.2)",
+                    function.name
+                ),
+                span,
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn build_checked<'dae>(
     flat: &flat::Model,
     analysis: &Analysis,
@@ -437,6 +486,7 @@ fn model_function_registry<'scope, 'dae>(
         sample_alias_schedules: &analysis.sample_alias_schedules,
         clocked_coordinate_owners: &analysis.clocked_coordinate_owners,
         clocks,
+        call_results: std::cell::RefCell::default(),
     }
 }
 
@@ -886,7 +936,7 @@ fn refuse_unowned_time_events(
     let events = &functions.expression_events;
     let unowned = bodies.iter().find_map(|body| {
         let mut found = None;
-        body.contains_subexpression(|expression| {
+        body.contains_subexpression(functions.flat, |expression| {
             if let Expression::Binary { op, span, .. } = expression
                 && op.is_relational()
                 && events.is_structured_time_event(*span)
@@ -914,7 +964,12 @@ fn lower_structured_equations<'dae>(
         if rows.excluded_families.contains(&family_index)
             || rows.environment.is_some_and(|environment| {
                 materialized_discrete_real_family(&family, environment.roles)
-                    || materialized_discrete_value_rows(&family, rows.equations, environment.roles)
+                    || materialized_discrete_value_rows(
+                        functions.flat,
+                        &family,
+                        rows.equations,
+                        environment.roles,
+                    )
             })
         {
             continue;
@@ -1103,7 +1158,7 @@ fn structured_family_partition<'flat>(
                     | EquationPartition::DiscreteElements(_) => None,
                 };
             }
-            discrete_value_assignment(body, environment.roles, family.span)
+            discrete_value_assignment(environment.flat, body, environment.roles, family.span)
                 .expect("analysis validates structured equation partition ownership")
                 .map(Ok)
         })

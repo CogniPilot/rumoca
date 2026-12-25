@@ -30,7 +30,7 @@ impl Trace {
 
     fn observe(&mut self, expression: &Expression) {
         let mut reads = Vec::new();
-        expression.collect_var_refs(&mut reads);
+        expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
         for name in reads {
             if let Some(c) = self.candidates.get_mut(&name) {
                 c.read_early |= c.written.len() != c.extent;
@@ -149,7 +149,7 @@ fn has_indirect_write(
                         return false;
                     };
                     let mut reads = Vec::new();
-                    expr.collect_var_refs(&mut reads);
+                    expr.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
                     reads.iter().any(|name| integers.contains(name.as_str()))
                 })
         }),

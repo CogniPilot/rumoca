@@ -837,7 +837,7 @@ fn collect_expression_clock_incidence(
             }
         }
         _ => {
-            for child in expression_children(expression) {
+            for child in expression_children(flat, expression) {
                 collect_expression_clock_incidence(child, flat, roles, incidence);
             }
         }
@@ -1252,7 +1252,7 @@ fn validate_value_sample_operands(
         }
         return validate_value_sample_operands(value, flat, plans, owner);
     }
-    for child in expression_children(expression) {
+    for child in expression_children(flat, expression) {
         validate_value_sample_operands(child, flat, plans, owner)?;
     }
     Ok(())
@@ -1335,7 +1335,7 @@ fn assign_equation_owners(
             .map(|(clock, _)| *clock);
         let equation = &flat.equations[row];
         if let Some(owner) = owner {
-            reject_discretized_partition(&equation.residual)?;
+            reject_discretized_partition(flat, &equation.residual)?;
             equation_owners.insert(row, owner);
             continue;
         }
@@ -1355,8 +1355,11 @@ fn assign_equation_owners(
 /// clock's `solverMethod`. Reading its derivative as an ordinary continuous
 /// equation would integrate the state continuously and silently replace the
 /// discretization, so such a partition is refused until it is discretized.
-fn reject_discretized_partition(residual: &Expression) -> Result<(), ToDaeError> {
-    let Some(span) = derivative_span(residual) else {
+fn reject_discretized_partition(
+    flat: &flat::Model,
+    residual: &Expression,
+) -> Result<(), ToDaeError> {
+    let Some(span) = derivative_span(flat, residual) else {
         return Ok(());
     };
     Err(ToDaeError::unsupported_flat(
@@ -1367,7 +1370,7 @@ fn reject_discretized_partition(residual: &Expression) -> Result<(), ToDaeError>
     ))
 }
 
-fn derivative_span(expression: &Expression) -> Option<Span> {
+fn derivative_span(flat: &flat::Model, expression: &Expression) -> Option<Span> {
     if let Expression::BuiltinCall {
         function: BuiltinFunction::Der,
         span,
@@ -1376,9 +1379,9 @@ fn derivative_span(expression: &Expression) -> Option<Span> {
     {
         return Some(*span);
     }
-    expression_children(expression)
+    expression_children(flat, expression)
         .into_iter()
-        .find_map(derivative_span)
+        .find_map(|child| derivative_span(flat, child))
 }
 
 fn required_clock_owner_span(
@@ -1403,11 +1406,11 @@ fn required_clock_owner_span(
             {
                 return Some(target.span);
             }
-            expression_children(expression)
+            expression_children(flat, expression)
                 .into_iter()
                 .find_map(|child| required_clock_owner_span(child, flat, sampled_targets))
         }
-        _ => expression_children(expression)
+        _ => expression_children(flat, expression)
             .into_iter()
             .find_map(|child| required_clock_owner_span(child, flat, sampled_targets)),
     }
@@ -1540,7 +1543,7 @@ fn expression_mentions_value_sample(
     clocks: &ClockCoordinates<'_>,
 ) -> bool {
     value_sample_operands(expression, clocks).is_some()
-        || expression_children(expression)
+        || expression_children(clocks.flat, expression)
             .into_iter()
             .any(|child| expression_mentions_value_sample(child, clocks))
 }
@@ -1858,7 +1861,7 @@ fn expression_mentions_clock(expression: &Expression, clocks: &ClockCoordinates<
             function: BuiltinFunction::Clock,
             ..
         }
-    ) || expression_children(expression)
+    ) || expression_children(clocks.flat, expression)
         .into_iter()
         .any(|child| expression_mentions_clock(child, clocks))
 }

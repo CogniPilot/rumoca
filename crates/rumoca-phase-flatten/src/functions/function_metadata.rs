@@ -818,7 +818,10 @@ pub(super) fn lower_function_shape_subscript(
     }
 }
 
-const FUNCTION_QUALIFY_OPTS: qualify::QualifyOptions = qualify::QualifyOptions { skip_local: true };
+const FUNCTION_QUALIFY_OPTS: qualify::QualifyOptions<'static> = qualify::QualifyOptions {
+    skip_local: true,
+    shared_bases: None,
+};
 
 pub(super) fn qualify_function_expr(
     expr: &ast::Expression,

@@ -115,6 +115,16 @@ struct WholeRecordParamRewriter<'a> {
 }
 
 impl ExpressionRewriter for WholeRecordParamRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         if let rumoca_core::Expression::VarRef {
             name,
@@ -148,6 +158,16 @@ struct RecordFieldAccessRewriter<'a> {
 }
 
 impl ExpressionRewriter for RecordFieldAccessRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         if let Some(rewritten) = indexed_record_param_field(expr, self.params) {
             return rewritten;
@@ -351,6 +371,16 @@ struct RecordParamSizeRewriter<'a> {
 }
 
 impl ExpressionRewriter for RecordParamSizeRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         let rumoca_core::Expression::BuiltinCall {
             function: rumoca_core::BuiltinFunction::Size,
@@ -526,6 +556,16 @@ struct PriorRecordFieldRewriter<'a> {
 }
 
 impl ExpressionRewriter for PriorRecordFieldRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(
         &mut self,
         expression: &rumoca_core::Expression,
@@ -590,7 +630,8 @@ fn record_write_may_move(
         _ => None,
     };
     let mut references = Vec::new();
-    value.collect_var_refs(&mut references);
+    // A function body never holds a model's shared call.
+    value.collect_var_refs(&rumoca_core::WithoutCallResults, &mut references);
     let dependencies = references
         .iter()
         .filter_map(|reference| {
@@ -617,7 +658,7 @@ fn record_write_may_move(
             return false;
         }
         let mut reads = Vec::new();
-        value.collect_var_refs(&mut reads);
+        value.collect_var_refs(&rumoca_core::WithoutCallResults, &mut reads);
         !reads.iter().any(|reference| {
             crate::path_utils::first_path_segment_without_index(reference.as_str()) == Some(output)
         })
@@ -636,6 +677,16 @@ struct RecordFieldAccessNormalizer<'a> {
 }
 
 impl ExpressionRewriter for RecordFieldAccessNormalizer<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         if let Some(rewritten) = component_ref_record_field_access(expr, self.params) {
             return rewritten;
@@ -853,6 +904,10 @@ fn rewrite_decomposed_record_call_sites(
     // lockstep with final call-argument materialization is part of the stage
     // contract: a decomposed signature may never coexist with a source-shaped
     // record argument in a compact template or auxiliary attribute.
+    // A shared call is decomposed once, in its entry (MLS §7.2.3).
+    for entry in flat.call_results.iter_mut() {
+        decompose_record_call_args_in_expr(&mut entry.call, decomposition_map, None)?;
+    }
     for eq in &mut flat.equations {
         decompose_record_call_args_in_expr(&mut eq.residual, decomposition_map, None)?;
     }
@@ -1169,6 +1224,16 @@ struct RecordFieldExtentRewriter<'a> {
 }
 
 impl ExpressionRewriter for RecordFieldExtentRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         if let rumoca_core::Expression::VarRef {
             name,
@@ -1357,6 +1422,16 @@ impl RecordCallArgDecomposer<'_> {
 }
 
 impl ExpressionRewriter for RecordCallArgDecomposer<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         if let rumoca_core::Expression::FunctionCall {
             name,

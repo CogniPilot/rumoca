@@ -83,7 +83,7 @@ pub(super) fn analyze_derived_parameters(
         families.insert(family_index);
         rows.extend(family_rows(&family, flat.equations.len())?);
     }
-    validate_dependencies(&plans, roles)?;
+    validate_dependencies(flat, &plans, roles)?;
     Ok(DerivedParameterAnalysis {
         plans,
         families,
@@ -261,6 +261,7 @@ fn family_rows(
 }
 
 fn validate_dependencies(
+    calls: &dyn rumoca_core::CallResultTable,
     plans: &HashMap<VarName, DerivedParameterPlan>,
     roles: &HashMap<VarName, PlannedRole>,
 ) -> Result<(), ToDaeError> {
@@ -271,12 +272,15 @@ fn validate_dependencies(
             .iter()
             .map(|binder| VarName::new(&binder.display_name))
             .collect::<HashSet<_>>();
-        validate_expression_dependencies(&plan.body, target, &binders, plans, roles, plan.owner)?;
+        validate_expression_dependencies(
+            calls, &plan.body, target, &binders, plans, roles, plan.owner,
+        )?;
     }
     Ok(())
 }
 
 fn validate_expression_dependencies(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     target: &VarName,
     binders: &HashSet<VarName>,
@@ -304,8 +308,8 @@ fn validate_expression_dependencies(
             ));
         }
     }
-    for child in expression_children(expression) {
-        validate_expression_dependencies(child, target, binders, plans, roles, owner)?;
+    for child in expression_children(calls, expression) {
+        validate_expression_dependencies(calls, child, target, binders, plans, roles, owner)?;
     }
     Ok(())
 }

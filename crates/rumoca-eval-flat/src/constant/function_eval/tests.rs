@@ -1678,6 +1678,10 @@ struct TranslationEnvironment {
 }
 
 impl EvalEnvironment for TranslationEnvironment {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        self.values.call_result(id)
+    }
+
     fn get_value(&self, name: &str) -> Option<std::borrow::Cow<'_, Value>> {
         self.values.get_value(name)
     }

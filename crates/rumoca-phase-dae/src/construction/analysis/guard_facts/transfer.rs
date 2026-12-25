@@ -540,7 +540,7 @@ fn index_facts(
             continue;
         }
         let mut reads = Vec::new();
-        expr.collect_var_refs(&mut reads);
+        expr.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
         // Each distinct name is proven once; a repeated read adds nothing.
         reads.sort();
         reads.dedup();
@@ -659,6 +659,8 @@ fn widening_thresholds(body: &[rumoca_core::Statement], scope: FactScope<'_>) ->
         }
     }
     impl rumoca_core::ExpressionVisitor for Collect<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_literal(&mut self, literal: &Literal) {
             if let Literal::Integer(value) = literal {
                 self.values.insert(*value);
@@ -701,7 +703,7 @@ fn reads_through_captures(
     depth: usize,
 ) {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
     for reference in references {
         reads.insert(reference.as_str().to_string());
         if depth < MAX_CAPTURE_DEPTH

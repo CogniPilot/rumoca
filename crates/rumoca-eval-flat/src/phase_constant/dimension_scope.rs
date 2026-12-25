@@ -112,4 +112,8 @@ impl ExpressionVisitor for IndexReads {
         }
         self.indices = outer;
     }
+
+    /// A shared call is a model-level binding built outside every
+    /// comprehension, so it cannot read a lexical comprehension index.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
 }

@@ -190,6 +190,16 @@ struct BoundedReductionComprehensions<'shape> {
 }
 
 impl ExpressionRewriter for BoundedReductionComprehensions<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         let rewritten = self.walk_expression(expression);
         let Expression::BuiltinCall {
@@ -567,6 +577,16 @@ struct SliceElementReplacement<'range> {
 }
 
 impl ExpressionRewriter for SliceElementReplacement<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_subscript(&mut self, subscript: &Subscript) -> Subscript {
         if let Subscript::Expr { expr, span } = subscript
             && same_range_expression(expr, self.source_range)
@@ -1207,6 +1227,8 @@ fn expression_reads_any_name(expression: &Expression, names: &HashSet<VarName>) 
         found: bool,
     }
     impl rumoca_core::ExpressionVisitor for Finder<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             self.found |= self.names.contains(reference.var_name());
             self.walk_var_ref(reference, subscripts);
@@ -1311,6 +1333,8 @@ fn loop_values_partitioned_by(statements: &[rumoca_core::Statement], binder: &st
         valid: bool,
     }
     impl rumoca_core::ExpressionVisitor for PartitionCheck<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             if self.mutated.contains(reference.var_name())
                 && !subscripts_read_binder(subscripts, self.binder)

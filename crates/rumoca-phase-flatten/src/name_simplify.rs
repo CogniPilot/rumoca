@@ -32,6 +32,10 @@ pub(crate) fn simplify_flat_names(
         return Ok(());
     }
 
+    for entry in flat.call_results.iter_mut() {
+        remap_expression(&mut entry.call, &ctx)?;
+        entry.record = remap_var_name(&entry.record, &rename_map);
+    }
     remap_variables(flat, &ctx)?;
     remap_equations(&mut flat.equations, &ctx)?;
     remap_equations(&mut flat.initial_equations, &ctx)?;
@@ -437,6 +441,8 @@ fn remap_expression_with_locals(
     locals: &HashSet<String>,
 ) -> Result<(), crate::errors::FlattenError> {
     match expr {
+        // Its entry is renamed once with the model.
+        rumoca_core::Expression::CallResult { .. } => {}
         rumoca_core::Expression::Binary { lhs, rhs, .. } => {
             remap_expression_with_locals(lhs, ctx, locals)?;
             remap_expression_with_locals(rhs, ctx, locals)?;

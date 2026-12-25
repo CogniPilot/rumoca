@@ -185,6 +185,10 @@ impl<'a> StructuralBindings<'a> {
 }
 
 impl crate::constant::EvalEnvironment for StructuralBindings<'_> {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        rumoca_core::CallResultTable::call_result(&self.flat.call_results, id)
+    }
+
     fn get_value(&self, name: &str) -> Option<std::borrow::Cow<'_, crate::constant::Value>> {
         self.lookup(&rumoca_core::VarName::new(name))
     }

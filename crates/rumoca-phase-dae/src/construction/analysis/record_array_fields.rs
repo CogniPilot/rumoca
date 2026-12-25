@@ -341,7 +341,7 @@ fn collect_plans(
             ));
         }
     }
-    for child in expression_children(expression) {
+    for child in expression_children(OWNED_CALLS, expression) {
         collect_plans(
             flat,
             candidates,
@@ -368,11 +368,21 @@ fn plan_function_result_field(
     else {
         return Ok(None);
     };
+    // A field of a shared call reads the entry's call.
+    let base = match base.as_ref() {
+        Expression::CallResult { id, .. } => {
+            match rumoca_core::CallResultTable::call_result(flat, *id) {
+                Some(call) => call,
+                None => return Ok(None),
+            }
+        }
+        base => base,
+    };
     let Expression::FunctionCall {
         name,
         is_constructor: false,
         ..
-    } = base.as_ref()
+    } = base
     else {
         return Ok(None);
     };
@@ -1190,4 +1200,32 @@ fn validate_rectangular_elements(
         ));
     }
     Ok(())
+}
+
+/// The record-array field plans of every model expression, both structured
+/// partitions and the algorithms.
+pub(in crate::construction) fn analyze_record_array_field_plans(
+    flat: &flat::Model,
+    continuous: SelectedFamilies<'_>,
+    initialization: SelectedFamilies<'_>,
+) -> Result<RecordArrayFieldPlans, ToDaeError> {
+    analyze_record_array_fields(
+        flat,
+        all_model_expressions(flat)
+            .chain(continuous.expressions())
+            .chain(initialization.expressions())
+            .chain(
+                flat.algorithms
+                    .iter()
+                    .chain(&flat.initial_algorithms)
+                    .flat_map(|algorithm| {
+                        function_shapes::statement_expression_roots(&algorithm.statements)
+                    }),
+            )
+            .chain(
+                flat.functions
+                    .values()
+                    .flat_map(function_shapes::function_expressions),
+            ),
+    )
 }

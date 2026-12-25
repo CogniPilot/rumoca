@@ -12,6 +12,10 @@ use rumoca_core::resource_roots::ResourceRoots;
 pub trait EvalEnvironment {
     /// Look up a value using the inventory's current lexical scope.
     fn get_value(&self, name: &str) -> Option<Cow<'_, Value>>;
+    /// The model's shared call stored under `id` (MLS §7.2.3). Deliberately
+    /// without a default: every inventory says where its model's calls come
+    /// from, or that it holds none.
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression>;
     /// Whether a declaration has a lexical binding, even without a settled value.
     fn declaration_is_lexical(&self, _id: rumoca_core::DefId) -> bool {
         false
@@ -79,6 +83,10 @@ pub trait EvalEnvironment {
 impl EvalEnvironment for EvalContext {
     fn get_value(&self, name: &str) -> Option<Cow<'_, Value>> {
         self.get(name).map(Cow::Borrowed)
+    }
+
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        EvalContext::call_result(self, id)
     }
 
     fn get_enum(&self, name: &str) -> Option<&(String, String)> {

@@ -43,12 +43,19 @@ fn flatten_source(source: &str, model: &str) -> flat::Model {
 /// Collects every variable reference an expression tree mentions, rendering a
 /// still-subscripted reference as `name[..]` so an unfolded subscript is
 /// distinguishable from a folded one.
-#[derive(Default)]
-struct ReferenceCollector {
+struct ReferenceCollector<'t> {
     names: Vec<String>,
+    calls: rumoca_core::CallResultWalk<'t>,
 }
 
-impl rumoca_core::ExpressionVisitor for ReferenceCollector {
+impl rumoca_core::ExpressionVisitor for ReferenceCollector<'_> {
+    // A shared call is part of every equation that reads it: walk it once.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_var_ref(
         &mut self,
         name: &rumoca_core::Reference,
@@ -67,7 +74,11 @@ impl rumoca_core::ExpressionVisitor for ReferenceCollector {
 /// its flat name.
 fn equation_reference_names(model: &flat::Model) -> Vec<String> {
     use rumoca_core::ExpressionVisitor;
-    let mut collector = ReferenceCollector::default();
+    let mut collector = ReferenceCollector {
+        names: Vec::new(),
+        calls: rumoca_core::CallResultWalk::new(model),
+    };
+
     for equation in &model.equations {
         collector.visit_expression(&equation.residual);
     }

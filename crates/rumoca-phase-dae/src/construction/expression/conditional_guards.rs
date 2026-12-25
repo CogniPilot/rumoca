@@ -21,12 +21,13 @@ use super::*;
 /// folds. The array operand of `size`/`ndims` is therefore not scanned; a
 /// dimension index or any other position that reads the value still is.
 pub(super) fn guard_reads_tunable_parameter<'dae>(
+    calls: &dyn rumoca_core::CallResultTable,
     coordinates: &HashMap<VarName, Coordinate<'dae>>,
     condition: &Expression,
 ) -> bool {
     let parameter =
         |name: &VarName| matches!(coordinates.get(name), Some(Coordinate::Parameter(_)));
-    reads_value_where(condition, &parameter)
+    reads_value_where(calls, condition, &parameter)
 }
 
 /// Whether any guard or value of a conditional calls a user function.
@@ -36,12 +37,13 @@ pub(super) fn guard_reads_tunable_parameter<'dae>(
 /// would try to build that uncertified call, so a conditional with a user-
 /// function call in any arm keeps folding rather than being preserved.
 pub(in crate::construction) fn conditional_calls_a_user_function(
+    calls: &dyn rumoca_core::CallResultTable,
     branches: &[(Expression, Expression)],
     else_branch: &Expression,
 ) -> bool {
     // Incidence mode walks every builtin argument, so a call inside the array
     // operand of `size` is found too.
-    let mut scan = ArmScan::incidence(&|_| false);
+    let mut scan = ArmScan::incidence(calls, &|_| false);
     for (condition, value) in branches {
         rumoca_core::ExpressionVisitor::visit_expression(&mut scan, condition);
         rumoca_core::ExpressionVisitor::visit_expression(&mut scan, value);
@@ -60,11 +62,12 @@ pub(in crate::construction) fn conditional_calls_a_user_function(
 /// parameters its guard reads are structural parameters (MLS §4.5), fixed at
 /// translation, and cannot be preserved as a run-time branch.
 pub(in crate::construction) fn attribute_conditional_folds(
+    calls: &dyn rumoca_core::CallResultTable,
     branches: &[(Expression, Expression)],
     else_branch: &Expression,
     values: &ShapeEnvironment,
 ) -> bool {
-    if conditional_calls_a_user_function(branches, else_branch) {
+    if conditional_calls_a_user_function(calls, branches, else_branch) {
         return true;
     }
     let Some(expected) = call_free_expression_shape(else_branch, values) else {
@@ -79,6 +82,7 @@ pub(in crate::construction) fn attribute_conditional_folds(
 /// parameter coordinate outside `evaluable` is tunable, and a state,
 /// algebraic, or discrete coordinate is an unknown.
 pub(super) fn retains_equation_guard<'dae>(
+    calls: &dyn rumoca_core::CallResultTable,
     coordinates: &HashMap<VarName, Coordinate<'dae>>,
     evaluable: &std::collections::HashSet<VarName>,
     every_guard: bool,
@@ -100,6 +104,7 @@ pub(super) fn retains_equation_guard<'dae>(
         )
     };
     retains_parameter_guard(
+        calls,
         branches,
         else_branch,
         &GuardClasses {
@@ -128,18 +133,19 @@ pub(in crate::construction) struct GuardClasses<'a> {
 /// included), so the branch changes no equation structure. Shape discovery
 /// certifies the calls of every arm of such a conditional.
 pub(in crate::construction) fn retains_parameter_guard(
+    calls: &dyn rumoca_core::CallResultTable,
     branches: &[(Expression, Expression)],
     else_branch: &Expression,
     classes: &GuardClasses<'_>,
 ) -> bool {
     if !branches
         .iter()
-        .any(|(condition, _)| reads_value_where(condition, classes.tunable_parameter))
+        .any(|(condition, _)| reads_value_where(calls, condition, classes.tunable_parameter))
     {
         return false;
     }
     let incidence = |arm: &Expression| {
-        let mut scan = ArmScan::incidence(classes.unknown);
+        let mut scan = ArmScan::incidence(calls, classes.unknown);
         rumoca_core::ExpressionVisitor::visit_expression(&mut scan, arm);
         let mut reads = scan.reads;
         if classes.every_guard {
@@ -190,8 +196,12 @@ fn same_incidence(lhs: &[IncidenceRead], rhs: &[IncidenceRead]) -> bool {
 
 /// Whether `expression` reads, by value, a name `select` accepts; the array
 /// operand of `size`/`ndims` contributes its shape and is not a value read.
-fn reads_value_where(expression: &Expression, select: &dyn Fn(&VarName) -> bool) -> bool {
-    let mut scan = ArmScan::values(select);
+fn reads_value_where(
+    calls: &dyn rumoca_core::CallResultTable,
+    expression: &Expression,
+    select: &dyn Fn(&VarName) -> bool,
+) -> bool {
+    let mut scan = ArmScan::values(calls, select);
     rumoca_core::ExpressionVisitor::visit_expression(&mut scan, expression);
     scan.found
 }
@@ -203,6 +213,8 @@ fn reads_value_where(expression: &Expression, select: &dyn Fn(&VarName) -> bool)
 /// subscripts and the chain of builtin operators (`der`, `pre`, ...)
 /// enclosing it. Either mode notes a function call.
 struct ArmScan<'a> {
+    /// Model-level shared calls: an arm that reads one reads its call.
+    calls: &'a dyn rumoca_core::CallResultTable,
     select: &'a dyn Fn(&VarName) -> bool,
     /// The enclosing builtin operators; `None` in value mode.
     operators: Option<Vec<rumoca_core::BuiltinFunction>>,
@@ -212,8 +224,12 @@ struct ArmScan<'a> {
 }
 
 impl<'a> ArmScan<'a> {
-    fn values(select: &'a dyn Fn(&VarName) -> bool) -> Self {
+    fn values(
+        calls: &'a dyn rumoca_core::CallResultTable,
+        select: &'a dyn Fn(&VarName) -> bool,
+    ) -> Self {
         Self {
+            calls,
             select,
             operators: None,
             found: false,
@@ -222,10 +238,13 @@ impl<'a> ArmScan<'a> {
         }
     }
 
-    fn incidence(select: &'a dyn Fn(&VarName) -> bool) -> Self {
+    fn incidence(
+        calls: &'a dyn rumoca_core::CallResultTable,
+        select: &'a dyn Fn(&VarName) -> bool,
+    ) -> Self {
         Self {
             operators: Some(Vec::new()),
-            ..Self::values(select)
+            ..Self::values(calls, select)
         }
     }
 
@@ -245,6 +264,11 @@ impl<'a> ArmScan<'a> {
 }
 
 impl rumoca_core::ExpressionVisitor for ArmScan<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.call_result(id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_expression(&mut self, expr: &Expression) {
         if let Expression::VarRef { name, .. } = expr
             && (self.select)(name.var_name())
@@ -306,6 +330,7 @@ pub(in crate::construction) fn retains_flat_guard(
     };
     let unknown = |name: &VarName| flat_unknown(flat, name);
     retains_parameter_guard(
+        flat,
         branches,
         else_branch,
         &GuardClasses {

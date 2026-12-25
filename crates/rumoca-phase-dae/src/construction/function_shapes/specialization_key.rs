@@ -50,7 +50,7 @@ pub(super) fn non_evaluable_closure(flat: &flat::Model) -> HashSet<VarName> {
         }
         let mut reads = HashSet::new();
         if let Some(binding) = &variable.binding {
-            value_reads(binding, &mut reads);
+            value_reads(flat, binding, &mut reads);
         }
         for read in reads {
             readers.entry(read).or_default().push(name);
@@ -100,7 +100,11 @@ pub(super) fn tunable_parameters(
 
 /// The names `expression` reads by value: a `size(a, k)` reads only the
 /// translation-time shape of `a`.
-fn value_reads(expression: &Expression, reads: &mut HashSet<VarName>) {
+fn value_reads(
+    calls: &dyn rumoca_core::CallResultTable,
+    expression: &Expression,
+    reads: &mut HashSet<VarName>,
+) {
     match expression {
         Expression::VarRef { name, .. } => {
             reads.insert(name.var_name().clone());
@@ -111,14 +115,14 @@ fn value_reads(expression: &Expression, reads: &mut HashSet<VarName>) {
             ..
         } => {
             for arg in args.iter().skip(1) {
-                value_reads(arg, reads);
+                value_reads(calls, arg, reads);
             }
             return;
         }
         _ => {}
     }
-    for child in expression_children(expression) {
-        value_reads(child, reads);
+    for child in expression_children(calls, expression) {
+        value_reads(calls, child, reads);
     }
 }
 
@@ -134,7 +138,7 @@ fn model_scope_reads(
         return false;
     }
     let mut reads = HashSet::new();
-    value_reads(argument, &mut reads);
+    value_reads(values, argument, &mut reads);
     reads.iter().any(|name| names.contains(name))
 }
 
@@ -212,7 +216,7 @@ impl ShapeAnalyzer<'_> {
                     value.is_some() && value_read_inputs.is_structural(function, *ordinal)
                 })
         {
-            value_reads(argument, &mut reads);
+            value_reads(self.flat, argument, &mut reads);
         }
         if !reads.is_empty() {
             let mut names = reads.into_iter().collect::<Vec<_>>();

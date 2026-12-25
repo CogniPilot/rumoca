@@ -21,7 +21,9 @@ pub(super) fn invalidated_integer_targets(
     for (target, definitions) in &finder.definitions {
         if definitions.iter().any(|definition| {
             let mut references = Vec::new();
-            definition.value.collect_var_refs(&mut references);
+            definition
+                .value
+                .collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
             references
                 .into_iter()
                 .any(|reference| &reference == target || definition.carried.contains(&reference))
@@ -77,7 +79,10 @@ pub(super) fn written_integer_targets(statements: &[rumoca_core::Statement]) -> 
         .collect()
 }
 
-impl rumoca_core::ExpressionVisitor for Writes {}
+impl rumoca_core::ExpressionVisitor for Writes {
+    /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+}
 
 impl rumoca_ir_flat::visitor::StatementVisitor for Writes {
     fn visit_assignment(

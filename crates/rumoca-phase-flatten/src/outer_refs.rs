@@ -19,6 +19,9 @@ pub(crate) fn redirect_outer_variable_refs(
     if outer_to_inner.is_empty() {
         return;
     }
+    for entry in flat.call_results.iter_mut() {
+        redirect_flat_expr(&mut entry.call, outer_to_inner);
+    }
     for var in flat.variables.values_mut() {
         redirect_variable_attributes(var, outer_to_inner);
     }
@@ -160,6 +163,16 @@ struct OuterRefRedirectRewriter<'a> {
 }
 
 impl ExpressionRewriter for OuterRefRedirectRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         if let rumoca_core::Expression::VarRef {
             name,

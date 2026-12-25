@@ -99,6 +99,11 @@ fn assert_overlay_selection(instanced: &ast::InstancedTree, receiver: &str) -> D
 struct Calls(Vec<Reference>);
 
 impl ExpressionVisitor for Calls {
+    // This model has no record-valued call, so Flatten makes no shared call.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        unreachable!("no shared call expected, found {id:?}");
+    }
+
     fn visit_function_call(&mut self, name: &Reference, args: &[Expression], constructor: bool) {
         self.0.push(name.clone());
         self.walk_function_call(name, args, constructor);

@@ -197,7 +197,7 @@ fn captured_entry(
     span: Span,
 ) -> Option<SelectedLoopEntry> {
     let mut reads = Vec::new();
-    condition.collect_var_refs(&mut reads);
+    condition.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
     let captured = !reads.is_empty()
         && reads.iter().all(|read| {
             context
@@ -205,9 +205,10 @@ fn captured_entry(
                 .iter()
                 .any(|capture| !capture.mutable && &capture.target == read)
         })
-        && !condition.contains_subexpression(|expression| {
-            matches!(expression, Expression::FunctionCall { .. })
-        });
+        && !condition
+            .contains_subexpression(crate::construction::FUNCTION_BODY_CALLS, |expression| {
+                matches!(expression, Expression::FunctionCall { .. })
+            });
     captured.then(|| SelectedLoopEntry {
         span,
         condition: condition.clone(),
@@ -681,7 +682,7 @@ fn invariant_selection<'a>(
     let condition = sequence_selection(body, &mut bound)?;
     let written = function_ranges::assigned_function_targets_with_generated(body, generated);
     let mut reads = Vec::new();
-    condition.collect_var_refs(&mut reads);
+    condition.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
     reads
         .iter()
         .all(|name| {
