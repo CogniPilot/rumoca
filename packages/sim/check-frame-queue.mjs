@@ -12,7 +12,13 @@ import {requireWebGL2} from './webgl-probe.mjs';
 const [trial, chosen] = process.argv.slice(2);
 if (!trial) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-frame-queue.mjs SIM_URL [PAGE,...]');
 const pages = {
-  sailing: {path: './ocean.html?mode=sailing', started: () => document.getElementById('startupScreen').hidden},
+  // The address names a boat: without one the page asks for a system, and waits.
+  sailing: {path: './ocean.html?boat=Hobie16', started: () => {
+    const shown = id => !document.getElementById(id).hidden, status = document.getElementById('startupStatus').textContent;
+    if (document.getElementById('vehiclePicker').open) throw new Error('the page asks for a system instead of starting');
+    if (shown('startupRetry')) throw new Error('the page did not start: ' + status);
+    return !shown('startupScreen');
+  }},
   // Only a server given the Bevy module offers this page: ask for it by name.
   'bevy-ocean': {path: './bevy-ocean.html?control=whaler', started: () => document.body.dataset.ready === 'true', optional: true},
   onrt: {path: './onrt.html', started: () => window.frameCheck.drawn > 0},
@@ -73,7 +79,8 @@ try {
     try {
       await page.addInitScript(observe);
       await page.goto(new URL(pages[name].path, trial).href);
-      await page.waitForFunction(pages[name].started, null, {timeout: 180000, polling: 250});
+      // As long as check-static gives an ocean start: a software renderer compiles its shaders on the CPU.
+      await page.waitForFunction(pages[name].started, null, {timeout: 400000, polling: 250});
       const state = () => page.evaluate(() => ({callbacks: window.frameCheck.callbacks, drawn: window.frameCheck.drawn, at: performance.now()}));
       await page.evaluate(() => { window.frameCheck.stalled = true; });
       const before = await state();
