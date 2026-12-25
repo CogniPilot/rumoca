@@ -56,7 +56,25 @@ test('a fence that fails or never completes does not freeze the view', () => {
   assert.ok(!queue.ready());
   advance(1);
   assert.ok(queue.ready());
-  assert.equal(live.size, 0);
+  queue.submitted();
+  assert.ok(!queue.ready(), 'one frame joins the two that still wait');
+  assert.equal(live.size, 3);
+  finish();
+  assert.ok(!queue.ready(), 'two wait again once one has finished');
+  assert.equal(live.size, 2);
+});
+
+test('a GPU slower than the patience is not handed ever more frames', () => {
+  const {queue, live, finish, advance} = fixture();
+  let most = 0, submitted = 0;
+  for (let ms = 0; ms < 100000; ms += 100) {
+    if (ms && ms % 1500 === 0) finish();
+    if (queue.ready()) { queue.submitted(); submitted++; }
+    most = Math.max(most, live.size);
+    advance(100);
+  }
+  assert.ok(most <= 3, most + ' frames waited');
+  assert.ok(submitted >= 60, 'every finished frame makes room for another');
 });
 
 test('a lost context drops its fences, and drawing resumes when it is restored', () => {

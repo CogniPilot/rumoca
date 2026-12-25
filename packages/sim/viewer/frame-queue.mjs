@@ -3,22 +3,34 @@
 // that shares the GPU. `ready()` says whether to submit another frame, without
 // waiting; call `submitted()` after each one.
 function counted({limit = 2, patience = 10000, clock = () => performance.now()}, {unfinished, drop}) {
-  let waiting = [];
+  let waiting = [], extra = 0, progress = 0;
   return {
     ready() {
-      // `patience`: a frame that never reports its end must not freeze the view.
-      const now = clock();
-      waiting = waiting.filter(({frame, since}) => {
-        if (now - since < patience && unfinished(frame)) return true;
-        drop?.(frame);
-        return false;
-      });
-      return waiting.length < limit;
+      // Frames finish in the order they were handed over.
+      const now = clock(), first = waiting.findIndex(unfinished);
+      const finished = waiting.splice(0, first < 0 ? waiting.length : first);
+      if (finished.length) {
+        for (const frame of finished) drop?.(frame);
+        extra = 0;
+        progress = now;
+      }
+      // `patience`: a frame that never reports its end must not freeze the view, so
+      // one more may join after each such wait. The others stay counted: a GPU that
+      // is only slow still has them all to draw.
+      if (waiting.length >= limit + extra && now - progress >= patience) {
+        extra++;
+        progress = now;
+      }
+      return waiting.length < limit + extra;
     },
-    add(frame) { waiting.push({frame, since: clock()}); },
+    add(frame) {
+      if (!waiting.length) progress = clock();
+      waiting.push(frame);
+    },
     clear() {
-      for (const {frame} of waiting) drop?.(frame);
+      for (const frame of waiting) drop?.(frame);
       waiting = [];
+      extra = 0;
     },
   };
 }

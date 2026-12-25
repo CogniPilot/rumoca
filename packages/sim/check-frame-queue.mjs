@@ -5,8 +5,10 @@ import {requireWebGL2} from './webgl-probe.mjs';
 // A page must not queue frames the GPU has not drawn. Each page is opened, then
 // told that no frame it submits is finished: it may submit only the frames its
 // queue allows, while its animation callbacks go on. Told that they are finished,
-// it must draw again. (The empty world's Modelica viewport has
-// test/modelica-viewport.test.mjs, because only the preview server has its shader.)
+// it must draw again. The first frames may take a software renderer half a minute
+// each, so a page has to finish some before the check begins. (The empty world's
+// Modelica viewport has test/modelica-viewport.test.mjs, because only the preview
+// server has its shader.)
 //
 //   node packages/sim/check-frame-queue.mjs SIM_URL [PAGE,...]
 const [trial, chosen] = process.argv.slice(2);
@@ -28,7 +30,7 @@ for (const name of names) assert.ok(pages[name], 'unknown page ' + name);
 
 // Runs before the page's own scripts.
 function observe() {
-  const check = window.frameCheck = {stalled: false, callbacks: 0, drawn: 0};
+  const check = window.frameCheck = {stalled: false, callbacks: 0, drawn: 0, finished: 0};
   // Whether the current animation callback has drawn to the page.
   let counted = false;
   const draws = () => {
@@ -51,7 +53,12 @@ function observe() {
     };
   }
   const wait = gl.clientWaitSync;
-  gl.clientWaitSync = function(...args) { return check.stalled ? this.TIMEOUT_EXPIRED : wait.apply(this, args); };
+  gl.clientWaitSync = function(...args) {
+    if (check.stalled) return this.TIMEOUT_EXPIRED;
+    const status = wait.apply(this, args);
+    if (this.canvas.isConnected && status !== this.TIMEOUT_EXPIRED) check.finished++;
+    return status;
+  };
 
   if (!window.GPUQueue) return;
   const {submit, onSubmittedWorkDone} = GPUQueue.prototype;
@@ -59,6 +66,7 @@ function observe() {
   const held = [];
   GPUQueue.prototype.onSubmittedWorkDone = function() {
     const done = onSubmittedWorkDone.call(this);
+    done.then(() => { check.finished++; }, () => {});
     return check.stalled ? new Promise(resolve => held.push(resolve)).then(() => done) : done;
   };
   check.resume = () => { for (const resolve of held.splice(0)) resolve(); };
@@ -82,16 +90,20 @@ try {
       // As long as check-static gives an ocean start: a software renderer compiles its shaders on the CPU.
       await page.waitForFunction(pages[name].started, null, {timeout: 400000, polling: 250});
       const state = () => page.evaluate(() => ({callbacks: window.frameCheck.callbacks, drawn: window.frameCheck.drawn, at: performance.now()}));
+      const started = await state();
+      await page.waitForFunction(() => window.frameCheck.finished >= 4, null, {timeout: 300000, polling: 50});
+      console.log(name + ': four frames finished ' + ((await state()).at - started.at).toFixed(0) + ' ms after the start');
       await page.evaluate(() => { window.frameCheck.stalled = true; });
       const before = await state();
       await page.waitForFunction(from => window.frameCheck.callbacks >= from + 20, before.callbacks, {timeout: 180000, polling: 50});
       const after = await state(), drawn = after.drawn - before.drawn, seconds = (after.at - before.at) / 1000;
-      // Two frames may wait. After ten seconds the queue gives them up, and two more may.
-      const allowed = 2 * (1 + Math.floor(seconds / 10));
+      // Two frames may wait, and one more after every ten seconds in which none finished.
+      const allowed = 2 + Math.floor(seconds / 10);
       console.log(name + ': ' + drawn + ' frames drawn in 20 callbacks (' + seconds.toFixed(1) + ' s) with none finished; ' + allowed + ' allowed');
       assert.ok(drawn <= allowed, name + ' queued ' + drawn + ' frames the GPU had not drawn; ' + allowed + ' allowed');
       await page.evaluate(() => { window.frameCheck.stalled = false; window.frameCheck.resume?.(); });
       await page.waitForFunction(from => window.frameCheck.drawn >= from + 3, after.drawn, {timeout: 60000, polling: 50});
+      console.log(name + ': three more frames ' + ((await state()).at - after.at).toFixed(0) + ' ms after frames could finish again');
       assert.deepEqual(errors, []);
     } catch (error) {
       failures.push(name + ': ' + error.message + (errors.length ? '\n  page errors: ' + errors.join('; ') : ''));
