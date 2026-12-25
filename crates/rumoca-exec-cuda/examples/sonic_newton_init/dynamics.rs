@@ -105,14 +105,10 @@ fn bind_buffers(source: &Source<'_>, state: &State) -> Result<resident::Buffers>
     ] {
         buffers.bind(name, address)?;
     }
-    resident::load_constants(
-        source.device,
-        source.root,
-        &[
-            ("ctrl", worlds * resident::MOTORS),
-            ("qfrc_applied", worlds * resident::DOFS),
-        ],
-        &mut buffers,
+    buffers.bind("ctrl", source.input("ctrl", resident::MOTORS)?)?;
+    buffers.bind(
+        "qfrc_applied",
+        source.fixed_input("qfrc_applied", resident::DOFS)?,
     )?;
     let output = resident::STATE[1..]
         .iter()

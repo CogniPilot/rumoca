@@ -81,8 +81,8 @@ mod tests {
     #[test]
     fn budgets_pool_across_worlds_and_never_expand_storage() {
         let limits = Capacities(Some([1, 2, u32::MAX]));
-        assert_eq!(limits.hessian(500), WORLDS as usize);
-        assert_eq!(limits.delta(500), 2 * WORLDS as usize);
+        assert_eq!(limits.hessian(500), (WORLDS as usize).min(500));
+        assert_eq!(limits.delta(500), (2 * WORLDS as usize).min(500));
         assert_eq!(limits.transpose(500), 500);
         assert_eq!(Capacities::default().delta(500), 500);
     }

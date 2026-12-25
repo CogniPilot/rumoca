@@ -21,8 +21,11 @@ class WarpPolicy:
     def __init__(self, build, fixture, model, data):
         self.data = data
         self.fixture = fixture
+        self.worlds = worlds = data.nworld
         self.weights = np.fromfile(fixture / "policy_weights.bin", "<f8").reshape(29, 32)
-        self.noise = np.fromfile(fixture / "policy_noise.bin", "<f8").reshape(STEPS // 4, STEPS, 29)
+        self.noise = np.fromfile(fixture / "policy_noise.bin", "<f8").reshape(STEPS // 4, worlds, 29)
+        if not np.isfinite(self.weights).all() or not np.isfinite(self.noise).all():
+            raise ValueError("Invalid initial policy weights or noise")
         self.w, self.eps = wp.array(np.pad(self.weights, ((0, 1), (0, 0)))), wp.array(self.noise)
         signals = build / "signals"
         self.layout = layout = tomllib.loads((signals / "generated/policy_signals_layout.toml").read_text())
@@ -30,47 +33,48 @@ class WarpPolicy:
         self.model = Kernel(signals / "policy_signals.cubin", "Agibot089PolicySignals_refresh_batch")
         self.bridge = Kernel(signals / "policy_signals_bridge.cubin", "sonic_policy_gather_state")
         self.scatter = self.bridge.entry("sonic_policy_scatter_motor")
-        self.one, self.all = dimensions(1, 128), dimensions(ceil(STEPS * 29 / 128), 128)
-        self.y = wp.empty((STEPS, layout["y_stride"]), dtype=wp.float64)
-        self.p = wp.empty((STEPS, layout["p_stride"]), dtype=wp.float64)
-        self.workspace = wp.empty(STEPS * max(1, layout["workspace"]), dtype=wp.uint8)
-        self.status = wp.empty(STEPS, dtype=wp.int32)
-        self.lanes = tuple(map(ct.c_uint32, (layout["y_stride"], layout["p_stride"], STEPS)))
+        self.by_world = dimensions(ceil(worlds / 128), 128)
+        self.by_motor = dimensions(ceil(worlds * 29 / 128), 128)
+        self.y = wp.empty((worlds, layout["y_stride"]), dtype=wp.float64)
+        self.p = wp.empty((worlds, layout["p_stride"]), dtype=wp.float64)
+        self.workspace = wp.empty(worlds * max(1, layout["workspace"]), dtype=wp.uint8)
+        self.status = wp.empty(worlds, dtype=wp.int32)
+        self.lanes = tuple(map(ct.c_uint32, (layout["y_stride"], layout["p_stride"], worlds)))
         self.model.launch(dimensions(1, 1), (pointer(self.workspace),),
                           self.model.entry("Agibot089PolicySignals_typed_workspace_attach"))
-        self.model.launch(self.one, (pointer(self.y), pointer(self.p), *self.lanes),
+        self.model.launch(self.by_world, (pointer(self.y), pointer(self.p), *self.lanes),
                           self.model.entry("Agibot089PolicySignals_load_starts_batch"))
         motors = np.r_[12:29, 0:12]
         joints = model.actuator_trnid[motors, 0]
         self.q, self.v, self.ctrl = (wp.array(ids.astype("<i4")) for ids in (
             model.jnt_qposadr[joints], model.jnt_dofadr[joints], model.actuator_ctrladr[motors]))
         params = self.p.numpy()
-        params[:, layout["standingPosition"]:][:, :29] = data.qpos.numpy()[0, model.jnt_qposadr[joints]]
+        params[:, layout["standingPosition"]:][:, :29] = data.qpos.numpy()[:, model.jnt_qposadr[joints]]
         params[:, layout["command"]:][:, :3] = [0.25, 0, 0]
         self.p.assign(params)
         data.ctrl.zero_()
 
     def refresh(self):
-        self.model.launch(self.one, (ct.c_double(0), pointer(self.y), pointer(self.p),
-                                     pointer(self.status), *self.lanes))
+        self.model.launch(self.by_world, (ct.c_double(0), pointer(self.y), pointer(self.p),
+                                          pointer(self.status), *self.lanes))
 
     def gather(self):
         d = self.data
-        self.bridge.launch(self.one, (pointer(self.p), pointer(d.qpos), pointer(d.qvel), pointer(d.time),
-                                      pointer(self.q), pointer(self.v), ct.c_uint32(STEPS),
-                                      ct.c_uint32(68), ct.c_uint32(61)))
+        self.bridge.launch(self.by_world, (pointer(self.p), pointer(d.qpos), pointer(d.qvel), pointer(d.time),
+                                           pointer(self.q), pointer(self.v), ct.c_uint32(self.worlds),
+                                           ct.c_uint32(68), ct.c_uint32(61)))
         self.refresh()
 
     def drive(self, step):
         self.gather()
         if step % 4 == 0:
-            self.actor.launch(self.all, (
+            self.actor.launch(self.by_motor, (
                 pointer(self.w), pointer(self.y, self.layout["observation"]),
-                pointer(self.eps, step // 4 * STEPS * 29), pointer(self.p, self.layout["action"]),
-                ct.c_uint32(STEPS), ct.c_uint32(29), ct.c_uint32(1), *self.lanes[:2]))
+                pointer(self.eps, step // 4 * self.worlds * 29), pointer(self.p, self.layout["action"]),
+                ct.c_uint32(self.worlds), ct.c_uint32(29), ct.c_uint32(1), *self.lanes[:2]))
             self.refresh()
-        self.bridge.launch(self.all, (pointer(self.y), pointer(self.data.ctrl), pointer(self.ctrl),
-                                      ct.c_uint32(STEPS), ct.c_uint32(31)), self.scatter)
+        self.bridge.launch(self.by_motor, (pointer(self.y), pointer(self.data.ctrl), pointer(self.ctrl),
+                                           ct.c_uint32(self.worlds), ct.c_uint32(31)), self.scatter)
 
     def read(self, output, step):
         if self.status.numpy().any():
@@ -95,8 +99,11 @@ class WarpUpdate:
 
     def __init__(self, policy, build, epochs):
         self.policy, self.epochs = policy, epochs
-        self.kernel = Kernel(build / "update/policy_update.cubin", "hosted_policy_predict")
-        n = STEPS * (STEPS // 4)
+        self.worlds = policy.noise.shape[1]
+        if self.worlds < 1 or policy.noise.shape != (STEPS // 4, self.worlds, 29):
+            raise ValueError("Expected one 29-action draw per decision and world")
+        self.kernel = Kernel(build / "update/policy_update.cubin", "hosted_policy_predict_worlds")
+        n = self.worlds * (STEPS // 4)
         self.old = wp.clone(policy.w)
         self.first, self.second = wp.empty_like(self.old), wp.empty_like(self.old)
         self.noise = wp.array(policy.noise / 0.05)
@@ -108,13 +115,13 @@ class WarpUpdate:
 
     def capture_update(self, update, normalized_noise):
         # Adam's bias correction uses the cumulative epoch, passed by value.
-        policy, n = self.policy, STEPS * (STEPS // 4)
+        policy, n = self.policy, self.worlds * (STEPS // 4)
         with wp.ScopedCapture() as capture:
             if update:
                 wp.copy(self.old, policy.w)
             for i in range(1, self.epochs + 1):
-                self.launch("predict", n*30, policy.w, self.old, self.obs, self.pred)
-                self.launch("advantage", STEPS, self.pred, self.reward, self.adv)
+                self.launch("predict_worlds", n*30, policy.w, self.old, self.obs, self.pred)
+                self.launch("advantage", self.worlds, self.pred, self.reward, self.adv)
                 self.launch("slopes", n, self.pred, self.adv, normalized_noise, self.slopes)
                 self.launch("gradient", 960, self.slopes, self.obs, self.grad)
                 self.launch("divisor", 1, self.grad, self.divisor)
@@ -146,8 +153,7 @@ class WarpUpdate:
 
     def launch(self, name, count, *arrays, step=None):
         args = [pointer(array) for array in arrays]
-        if step is not None:
-            args.append(ct.c_uint32(step))
+        args.append(ct.c_uint32(self.worlds if step is None else step))
         self.kernel.launch(dimensions(ceil(count / 128), 1 if count == 1 else 128),
                            args, self.kernel.entry("hosted_policy_" + name))
 
@@ -163,8 +169,8 @@ class WarpUpdate:
         ports = (("trainingReward", p.y, self.reward, 1), ("terminal", p.y, self.done, 1)) if after else (
             ("observation", p.y, self.obs, 32), ("action", p.p, self.act, 29))
         for name, src, dst, width in ports:
-            for lane in range(STEPS):
-                wp.copy(dst, src.flatten(), dest_offset=(decision * STEPS + lane) * width,
+            for lane in range(self.worlds):
+                wp.copy(dst, src.flatten(), dest_offset=(decision * self.worlds + lane) * width,
                         src_offset=lane * src.shape[1] + p.layout[name], count=width)
 
     def check(self, trace):
@@ -179,7 +185,7 @@ class WarpUpdate:
 
     def check_history(self, trace):
         """Read the actual device buffers used by the captured rollout and PPO update."""
-        shape = (STEPS // 4, STEPS)
+        shape = (STEPS // 4, self.worlds)
         for name, source, tail in (
             ("noise", self.policy.eps, (29,)), ("observation", self.obs, (32,)),
             ("action", self.act, (29,)), ("reward", self.reward, ()), ("terminal", self.done, ()),

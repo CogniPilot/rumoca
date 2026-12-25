@@ -2,7 +2,7 @@
 
 use super::{
     Args, CallPrecision, checked, compile_resident_model as compile_model, create_build,
-    machine_code, nvcc, prepare_resident_target, prepare_target,
+    machine_code, nvcc, policy_fixture::DEFAULT_WORLDS, prepare_resident_target, prepare_target,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -139,6 +139,9 @@ pub(crate) struct NewtonInitArgs {
     /// Time warmed rollouts, including any requested policy and PPO updates.
     #[arg(long, requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
     rollout_samples: Option<u32>,
+    /// Independent worlds per timed batch. Every rollout advances 24 physics ticks.
+    #[arg(long, default_value_t = DEFAULT_WORLDS as u32, requires = "rollout_samples", value_parser = clap::value_parser!(u32).range(1..=8192))]
+    rollout_worlds: u32,
     /// Drive the resident plant with the generated velocity task and hosted actor.
     #[arg(long, requires = "standalone_rollout")]
     policy_build: Option<PathBuf>,
@@ -240,6 +243,10 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
         println!("Verifying {}", trace.display());
         let mut run = Command::new("cargo");
         run.current_dir(root)
+            .env(
+                "RUMOCA_SONIC_ROLLOUT_WORLDS",
+                args.rollout_worlds.to_string(),
+            )
             .args([
                 "run",
                 "--locked",

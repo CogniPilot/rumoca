@@ -85,7 +85,11 @@ impl<'d> Graph<'d> {
     ) -> Result<Self> {
         let mut graph = Self::plain(source, &kernels)?;
         // Warp captures wp.copy in port order, then lane order, on the kernel stream.
-        let parents: [usize; 2 * COUNT] = std::array::from_fn(|i| kernels.len() - 1 + i);
+        let first = kernels
+            .len()
+            .checked_sub(1)
+            .ok_or("policy history requires a producer")?;
+        let parents: Vec<_> = (first..first + ports.len() * COUNT).collect();
         let copies = ports
             .iter()
             .zip(parents.chunks_exact(COUNT))
@@ -166,5 +170,43 @@ impl History {
             "Native Modelica controller: {words} bitwise values over {DECISIONS} decisions in {COUNT} worlds"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_decision_packs_every_world_from_strided_inputs() {
+        let port = Port {
+            name: "policy_observation",
+            input: 1000,
+            stride: 80,
+            width: 32,
+            output: 2000,
+        };
+        let parents: Vec<_> = (4..4 + COUNT).collect();
+        let mut copies = port.stages(DECISIONS - 1, &parents);
+        for world in 0..COUNT {
+            let Some(CudaGraphStage::Copy {
+                source,
+                destination,
+                bytes,
+                predecessors,
+            }) = copies.next()
+            else {
+                panic!("missing policy copy for world {world}");
+            };
+            assert_eq!(source, port.input + (world * port.stride * DOUBLE) as u64);
+            let sample = (DECISIONS - 1) * COUNT + world;
+            assert_eq!(
+                destination,
+                port.output + (sample * port.width * DOUBLE) as u64
+            );
+            assert_eq!(bytes, port.width * DOUBLE);
+            assert_eq!(predecessors, &[4 + world]);
+        }
+        assert!(copies.next().is_none());
     }
 }

@@ -18,8 +18,9 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[path = "ppo_check.rs"]
 mod ppo_check;
 
-const COUNT: usize = 24;
+const COUNT: usize = crate::WORLDS as usize;
 const STEPS: usize = 24;
+const _: () = assert!(COUNT > 0 && COUNT <= 8192);
 
 struct Source<'d> {
     root: PathBuf,
@@ -167,19 +168,25 @@ impl Buffers {
         use Arg::{Address as Ptr, Unsigned};
         [
             (
-                "predict",
+                "predict_worlds",
                 TRANSITIONS * (ACTIONS + 1),
                 vec![
                     Ptr(self.weights),
                     Ptr(self.old),
                     Ptr(self.observations),
                     Ptr(self.prediction),
+                    Unsigned(crate::WORLDS),
                 ],
             ),
             (
                 "advantage",
                 COUNT,
-                vec![Ptr(self.prediction), Ptr(self.rewards), Ptr(self.advantage)],
+                vec![
+                    Ptr(self.prediction),
+                    Ptr(self.rewards),
+                    Ptr(self.advantage),
+                    Unsigned(crate::WORLDS),
+                ],
             ),
             (
                 "slopes",
@@ -189,14 +196,28 @@ impl Buffers {
                     Ptr(self.advantage),
                     Ptr(noise),
                     Ptr(self.slopes),
+                    Unsigned(crate::WORLDS),
                 ],
             ),
             (
                 "gradient",
                 PARAMETERS,
-                vec![Ptr(self.slopes), Ptr(self.observations), Ptr(self.gradient)],
+                vec![
+                    Ptr(self.slopes),
+                    Ptr(self.observations),
+                    Ptr(self.gradient),
+                    Unsigned(crate::WORLDS),
+                ],
             ),
-            ("divisor", 1, vec![Ptr(self.gradient), Ptr(self.divisor)]),
+            (
+                "divisor",
+                1,
+                vec![
+                    Ptr(self.gradient),
+                    Ptr(self.divisor),
+                    Unsigned(crate::WORLDS),
+                ],
+            ),
             (
                 "adam",
                 PARAMETERS,
@@ -414,6 +435,41 @@ impl<'d> Learner<'d> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episode_batch_is_independent_of_the_adam_step_and_horizon() {
+        let buffers = Buffers {
+            observations: 1,
+            rewards: 2,
+            initial: 3,
+            old: 4,
+            weights: 5,
+            first: 6,
+            second: 7,
+            prediction: 8,
+            advantage: 9,
+            slopes: 10,
+            gradient: 11,
+            divisor: 12,
+        };
+        let worlds = crate::WORLDS;
+        let step = worlds + 1;
+        let episodes = worlds as usize;
+        let expected = [
+            ("predict_worlds", episodes * 6 * 30, 5, worlds),
+            ("advantage", episodes, 4, worlds),
+            ("slopes", episodes * 6, 5, worlds),
+            ("gradient", 960, 4, worlds),
+            ("divisor", 1, 3, worlds),
+            ("adam", 960, 6, step),
+        ];
+        for ((name, cells, args), (entry, size, arity, scalar)) in
+            buffers.epoch(step, 13).into_iter().zip(expected)
+        {
+            assert_eq!((name, cells, args.len()), (entry, size, arity));
+            assert!(matches!(args.last(), Some(Arg::Unsigned(value)) if *value == scalar));
+        }
+    }
 
     #[test]
     fn schedule_keeps_original_paths_and_continues_adam_steps() -> Result<()> {

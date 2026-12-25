@@ -6,8 +6,6 @@ namespace {
 constexpr unsigned features = {{ solve.layout.shapes["observation"][0] }};
 constexpr unsigned actions = {{ solve.layout.shapes["noise"][0] }};
 constexpr unsigned steps = {{ solve.layout.shapes["rewards"][0] }};
-constexpr unsigned batch = {{ solve.layout.shapes["slopes"][0] }};
-constexpr unsigned worlds = batch / steps;
 constexpr unsigned heads = actions + 1;
 constexpr unsigned columns = heads + 1;
 constexpr unsigned coefficients = heads * features;
@@ -15,11 +13,12 @@ constexpr unsigned coefficients = heads * features;
 __device__ unsigned lane() { return blockIdx.x * blockDim.x + threadIdx.x; }
 }
 
-extern "C" __global__ void hosted_policy_predict(
-    const double *weights, const double *frozen, const double *observations, double *prediction)
+extern "C" __global__ void hosted_policy_predict_worlds(
+    const double *weights, const double *frozen, const double *observations, double *prediction,
+    unsigned worlds)
 {
     const unsigned i = lane();
-    if (i >= batch * heads) return;
+    if (i >= worlds * steps * heads) return;
     const unsigned row = i % heads, sample = i / heads;
     const bool critic = row == actions;
     const void *in[] = {weights + row * features, frozen + row * features,
@@ -32,7 +31,7 @@ extern "C" __global__ void hosted_policy_predict(
 }
 
 extern "C" __global__ void hosted_policy_advantage(
-    const double *prediction, const double *reward, double *advantages)
+    const double *prediction, const double *reward, double *advantages, unsigned worlds)
 {
     const unsigned world = lane();
     if (world >= worlds) return;
@@ -53,10 +52,11 @@ extern "C" __global__ void hosted_policy_advantage(
 }
 
 extern "C" __global__ void hosted_policy_slopes(
-    const double *prediction, const double *advantages, const double *noise, double *slopes)
+    const double *prediction, const double *advantages, const double *noise, double *slopes,
+    unsigned worlds)
 {
     const unsigned i = lane();
-    if (i >= batch) return;
+    if (i >= worlds * steps) return;
     const double *row = prediction + i * columns;
     const void *in[] = {row, noise + i * actions, advantages + 2 * i, row + actions,
                         row + heads, advantages + 2 * i + 1};
@@ -65,25 +65,35 @@ extern "C" __global__ void hosted_policy_slopes(
 }
 
 extern "C" __global__ void hosted_policy_gradient(
-    const double *slopes, const double *observations, double *gradient)
+    const double *slopes, const double *observations, double *gradient, unsigned worlds)
 {
     const unsigned i = lane();
     if (i >= coefficients) return;
-    double slope[batch], observation[batch];
-    for (unsigned j = 0; j < batch; ++j) {
-        const unsigned sample = (j % steps) * worlds + j / steps;
-        slope[j] = slopes[sample * heads + i / features];
-        observation[j] = observations[sample * features + i % features];
+    double accumulated = 0.0;
+    for (unsigned world = 0; world < worlds; ++world) {
+        double slope[steps], observation[steps], next;
+        for (unsigned t = 0; t < steps; ++t) {
+            const unsigned sample = t * worlds + world;
+            slope[t] = slopes[sample * heads + i / features];
+            observation[t] = observations[sample * features + i % features];
+        }
+        const void *in[] = {&accumulated, slope, observation};
+        void *out[] = {&next};
+        if (RMC_PPO_GRADIENT(in, out, nullptr)) {
+            gradient[i] = NAN;
+            return;
+        }
+        accumulated = next;
     }
-    const void *in[] = {slope, observation};
-    void *out[] = {gradient + i};
-    if (RMC_PPO_GRADIENT(in, out, nullptr)) gradient[i] = NAN;
+    gradient[i] = accumulated;
 }
 
-extern "C" __global__ void hosted_policy_divisor(const double *gradient, double *divisor)
+extern "C" __global__ void hosted_policy_divisor(
+    const double *gradient, double *divisor, unsigned worlds)
 {
     if (lane() != 0) return;
-    const void *in[] = {gradient};
+    const double transitions = worlds * steps;
+    const void *in[] = {gradient, &transitions};
     void *out[] = {divisor};
     if (RMC_PPO_DIVISOR(in, out, nullptr)) divisor[0] = NAN;
 }

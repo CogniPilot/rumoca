@@ -7,15 +7,13 @@ from mujoco_warp._src import constraint
 from mujoco_warp._src.types import ConeType, ConstraintType, DisableBit, ObjType
 import numpy as np
 
-from reference import STEPS
-
 
 class ContactRows:
-    def __init__(self, model, data):
+    def __init__(self, model, data, replay_worlds):
         if model.opt.cone != ConeType.PYRAMIDAL or model.flg_adhesion or model.nflex or model.flg_surfacevel:
             raise RuntimeError("Expected rigid pyramidal contact rows")
         kernel = constraint._efc_contact_update(ConeType.PYRAMIDAL, False, False)
-        stride = constraint.efc_threads_per_world(STEPS, data.njmax, data.qvel.device, kernel, num_waves=1)
+        stride = constraint.efc_threads_per_world(replay_worlds, data.njmax, data.qvel.device, kernel, num_waves=1)
         self.constants = {
             "contact_stride": np.int32(stride),
             "contact_reference_safe": not (int(model.opt.disableflags) & DisableBit.REFSAFE),

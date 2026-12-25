@@ -51,7 +51,7 @@ WITH sequence AS (
   SELECT *, ordinal % 56 AS position FROM hosted_submissions
 )
 SELECT pid, launch, ordinal,
-  CASE WHEN max(entry = 'hosted_policy_predict') THEN 'update'
+  CASE WHEN max(entry IN ('hosted_policy_predict', 'hosted_policy_predict_worlds')) THEN 'update'
        WHEN max(entry = 'hosted_policy_actor') THEN 'decision'
        WHEN max(entry = 'sonic_policy_scatter_motor') THEN 'held'
        WHEN max(entry = 'sonic_policy_gather_state') THEN 'transition'

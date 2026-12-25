@@ -263,7 +263,7 @@ impl Bindings<'_, '_> {
             field("eq_solimp", CONNECTIONS * 5)?,
             field("eq_data", CONNECTIONS * 12)?,
             field("eq_connect_adr", CONNECTIONS)?,
-            field("eq_active", WORLDS_USIZE * CONNECTIONS)?,
+            Address(self.source.fixed_input("eq_active", CONNECTIONS)?),
             Address(self.pose.velocity),
             Address(f.positions),
             Address(f.orientations),
@@ -338,7 +338,7 @@ fn validate(source: &Source<'_>) -> Result<()> {
     for (name, cells, end) in [
         ("eq_obj1id", CONNECTIONS, BODIES),
         ("eq_obj2id", CONNECTIONS, BODIES),
-        ("eq_active", WORLDS_USIZE * CONNECTIONS, 2),
+        ("eq_active", crate::rollout::STEPS * CONNECTIONS, 2),
         ("dof_bodyid", DOFS, BODIES),
         ("dof_jntid", DOFS, JOINTS),
         ("jnt_qposadr", JOINTS, QPOS),

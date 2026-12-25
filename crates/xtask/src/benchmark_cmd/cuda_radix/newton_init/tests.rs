@@ -160,6 +160,24 @@ fn paired_timing_generates_its_own_reference_and_requires_samples() {
 }
 
 #[test]
+fn world_count_is_bounded_and_requires_timed_standalone_rollouts() {
+    let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
+    assert_eq!(parse(&[]).unwrap().options.rollout_worlds, 24);
+    assert_eq!(
+        parse(&["--rollout-worlds", "64"]).unwrap_err().kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    let timed = |worlds: &str| parse(&["--rollout-samples", "2", "--rollout-worlds", worlds]);
+    for worlds in [1, 4, 24, 4096, 8192] {
+        let args = timed(&worlds.to_string()).unwrap().options;
+        assert_eq!(args.rollout_worlds, worlds);
+        assert_eq!(args.rollout_samples, Some(2));
+    }
+    assert!(timed("0").is_err());
+    assert!(timed("8193").is_err());
+}
+
+#[test]
 fn consecutive_updates_require_timed_deterministic_ppo() {
     let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
     assert_eq!(parse(&[]).unwrap().options.training_updates, 1);
@@ -180,6 +198,10 @@ fn consecutive_updates_require_timed_deterministic_ppo() {
     options.compare_warp_default = true;
     assert!(super::rollout_batch::validate(&options).is_err());
     options.compare_warp_default = false;
+    options.ppo_epochs = Some(i32::MAX as u32 / 2);
+    assert!(super::rollout_batch::validate(&options).is_ok());
+    options.ppo_epochs = Some(i32::MAX as u32 / 2 + 1);
+    assert!(super::rollout_batch::validate(&options).is_err());
     options.ppo_epochs = Some(u32::MAX);
     assert!(super::rollout_batch::validate(&options).is_err());
 }

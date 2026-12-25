@@ -636,8 +636,9 @@ no bitwise comparison. Use that column for the speed target.
 
 These are five-sample medians for a single repeated, short update with
 a linear policy. The test resets weights and optimizer state outside
-each sample. The published networks, multi-update learning, large
-batches and end-to-end MJLab throughput remain separate gates.
+each sample. Later tests below carry optimizer state across updates
+and vary the batch size. The published networks and end-to-end MJLab
+throughput remain separate gates.
 
 Against deterministic ALL these rates are 1.0612× for AgiBot and
 1.5539× for MicroDuck. The staged MicroDuck solver raised throughput
@@ -737,7 +738,37 @@ Rumoca and 76.327 ms for deterministic Warp ALL, or 7,708.26 and 1,886.63
 policy transitions/s (**4.0857×**). All 23,848 contact and constraint
 rows and 2,880 actor, critic and Adam values matched bitwise.
 
-The current records cover two different AgiBot tasks on the RTX 3090 at
+#### Scaling the deterministic hosted policy
+
+The RTX 3090 paired test at 320 worlds used two consecutive updates,
+six decisions per world per update, four substeps per decision and five
+full-batch PPO epochs per update. The 3,840 transitions include both
+rollouts and PPO, with actor, critic and Adam state carried across the
+episode reset. These are medians of three unprofiled samples using
+`--scatter-capacity 4096 8192 1024 --warp-gradient`.
+
+| Engine | Time per sample (ms) | Policy transitions/s |
+| --- | ---: | ---: |
+| Rumoca | 1,105.054 | 3,474.94 |
+| MuJoCo Warp 4.1.0 deterministic ALL | 16,872.485 | 227.59 |
+
+The **15.2685×** throughput ratio is specific to this linear policy and
+deterministic reference. Warmup matched 8,893,440 physics and status
+values, 241,920 controller values and 5,760 PPO words bitwise. A separate
+129-world check covered a partial block. A 24-world MicroDuck rerun with
+the same learner and one update per sample measured 6,995.68 versus
+1,691.41 policy transitions/s across three samples (**4.1360×**).
+
+An independent Nsight Systems trace found 111 submissions on each side,
+no transfers off device during timing and ten Adam launches per engine.
+Both launched 48 initial Hessian grids of 4,400 blocks of 128 threads and
+344 incremental grids of 2,920 blocks of 256 threads. Register counts
+differed. CUB reduce-by-key and radix one-sweep kernels accounted for
+80.09% of native kernel time and 94.31% of reference kernel time.
+
+#### Earlier SONIC and browser baselines
+
+Two earlier records cover different AgiBot tasks on the RTX 3090 at
 320 environments. The SONIC 089 control measured 203.3 transitions/s with
 stock Warp and 206.3 transitions/s with the staged substitutions inside its
 Warp graph. It used 8 decisions per environment per PPO update. One native

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 within;
-model HostedPolicyUpdate "Resident HostedPPO full-batch update for 24 six-decision episodes"
+model HostedPolicyUpdate "Resident HostedPPO full-batch update for six-decision episodes"
   import Rumoca.ReinforcementLearning.PPO;
 
   function predict "Standardized actor mean shift or current and behavior values"
@@ -43,21 +43,21 @@ model HostedPolicyUpdate "Resident HostedPPO full-batch update for 24 six-decisi
     slopes[30] := if valueUnclipped then 2*(value-target) else 0;
   end partials;
 
-  function coefficientGradient "One coefficient accumulated in episode, then decision order"
-    input Real slopes[144], features[144];
+  function coefficientGradient "Continue one coefficient in decision order for the next episode"
+    input Real previousGradient, slopes[6], features[6];
     output Real gradient;
   algorithm
-    gradient := 0;
-    for i in 1:144 loop
+    gradient := previousGradient;
+    for i in 1:6 loop
       gradient := gradient + slopes[i]*features[i];
     end for;
   end coefficientGradient;
 
   function batchDivisor "Clip the norm of the mean gradient to one as in HostedPPO.Update"
-    input Real gradient[960];
+    input Real gradient[960], transitions;
     output Real divisor;
   algorithm
-    divisor := max(144.0,sqrt(gradient*gradient));
+    divisor := max(transitions,sqrt(gradient*gradient));
   end batchDivisor;
 
   function update "Adam on a single parameter with persistent first and second moments"
@@ -76,7 +76,8 @@ model HostedPolicyUpdate "Resident HostedPPO full-batch update for 24 six-decisi
   input Real rewards[6] = zeros(6), baseline[6] = zeros(6);
   input Real shift[29] = zeros(29), noise[29] = zeros(29);
   input Real advantage = 0, value = 0, oldValue = 0, target = 0;
-  input Real slopes[144] = zeros(144), features[144] = zeros(144);
+  input Real previousGradient = 0, slopes[6] = zeros(6), features[6] = zeros(6);
+  input Real transitions = 144;
   input Real gradient[960] = zeros(960);
   input Real weight = 0, first = 0, second = 0, currentGradient = 0, divisor = 144;
   input Integer step = 1;
@@ -88,8 +89,8 @@ equation
     prediction = predict(sample(weights),sample(frozen),sample(observation),sample(critic));
     estimates = episode(sample(rewards),sample(baseline));
     derivatives = partials(sample(shift),sample(noise),sample(advantage),sample(value),sample(oldValue),sample(target));
-    coefficient = coefficientGradient(sample(slopes),sample(features));
-    normalization = batchDivisor(sample(gradient));
+    coefficient = coefficientGradient(sample(previousGradient),sample(slopes),sample(features));
+    normalization = batchDivisor(sample(gradient),sample(transitions));
     updated = update(sample(weight),sample(first),sample(second),sample(currentGradient),sample(divisor),sample(step));
   end when;
 end HostedPolicyUpdate;

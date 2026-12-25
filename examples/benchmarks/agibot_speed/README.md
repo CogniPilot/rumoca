@@ -3323,8 +3323,8 @@ feeds every subsequent motor command from the live GPU state. Warmup
 compares the trajectory, controller outputs and final weights and moments
 bitwise. A separate Rust calculation checks the update numerically.
 Timed trials check final state and optimizer values after synchronization.
-Use 144 transitions per update to compare policy throughput. Counting all
-576 physics substeps would inflate both training rates fourfold.
+Count six transitions per world per update (144 at the default 24 worlds).
+Counting all physics substeps would inflate both training rates fourfold.
 
 Use `--training-updates N` to train over multiple fixed-length episodes
 per timed sample. For example, this runs five updates per sample.
@@ -3394,6 +3394,28 @@ same counts and scatter budgets. A fresh batch capture includes the initial
 and final Newton gradients and squared norms from every world and substep.
 Both paths compare those fields bitwise. The local reduction rejects old
 archives missing these fields.
+
+#### Changing the AgiBot training batch
+
+Rebuild `cuda-policy-actor` as shown above for the world-count-aware PPO
+entry points. Use the same batch size on both sides by passing
+`--rollout-worlds` to the paired command.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/scale320" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 \
+  --warp-gradient --training-updates 2 --rollout-worlds 320 --rollout-samples 3
+```
+
+The runner specializes the physics launch sizes at build time. The same
+policy module handles all sizes. Modelica folds six decisions per world
+into the accumulated gradient in world order, then normalizes over the
+whole batch. Each sample here contains 3,840 policy transitions, including
+the intermediate reset and ten Adam steps. Initialization and checks run
+outside the timing interval. The CLI accepts 1 to 8,192 worlds. Available
+device memory limits both the capture and the full-size scatter fallback.
+Use a smaller batch if either engine cannot fit the run.
 
 This is a short hosted-policy benchmark. It does not exercise the Sim
 GUI, run the published SONIC network or train MJLab's default RSL-RL MLP.

@@ -41,7 +41,7 @@ impl Layout {
         let per_thread = (ROWS as u32).div_ceil(slots) * entries;
         Ok(Self {
             slots,
-            records: (WORLDS * slots * WARP * per_thread) as usize,
+            records: WORLD_COUNT * (slots * WARP * per_thread) as usize,
         })
     }
 }

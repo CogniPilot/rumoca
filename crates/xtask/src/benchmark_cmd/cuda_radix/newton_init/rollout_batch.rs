@@ -20,17 +20,20 @@ const FEATURES: usize = 32;
 const DECISIONS: usize = SAMPLES / 4;
 
 pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
+    if let Some(epochs) = args.ppo_epochs {
+        ensure!(
+            u64::from(epochs) * u64::from(args.training_updates) <= i32::MAX as u64,
+            "the final PPO epoch exceeds the Adam iteration range"
+        );
+    }
     if args.training_updates > 1 {
-        let epochs = args
-            .ppo_epochs
-            .context("multiple --training-updates require --ppo-epochs")?;
+        ensure!(
+            args.ppo_epochs.is_some(),
+            "multiple --training-updates require --ppo-epochs"
+        );
         ensure!(
             args.rollout_samples.is_some(),
             "multiple --training-updates require --rollout-samples"
-        );
-        ensure!(
-            epochs.checked_mul(args.training_updates).is_some(),
-            "the final PPO epoch exceeds the Adam iteration range"
         );
         ensure!(
             !args.compare_warp_default,
@@ -87,7 +90,7 @@ pub(super) fn reference(
         .arg("collision")
         .arg(&trace)
         .arg("--worlds")
-        .arg(SAMPLES.to_string())
+        .arg(args.rollout_worlds.to_string())
         .args([
             "--rollout-batch",
             "--deterministic",
@@ -107,7 +110,12 @@ pub(super) fn reference(
         command.arg("--time-default");
     }
     if let Some(build) = &args.policy_build {
-        stage_policy_updates(output, ACTIONS, args.training_updates)?;
+        stage_policy_updates(
+            output,
+            ACTIONS,
+            args.rollout_worlds as usize,
+            args.training_updates,
+        )?;
         command.arg("--policy-build").arg(build);
         if let Some(epochs) = args.ppo_epochs {
             command.arg("--ppo-epochs").arg(epochs.to_string());
@@ -125,6 +133,7 @@ pub(super) fn stage(
     target: &Path,
     args: &NewtonInitArgs,
 ) -> Result<()> {
+    stage_initial_slots(zip, target, args.rollout_worlds as usize)?;
     if !zip.file_names().any(|name| name == "batch_ctrl.npy") {
         ensure!(
             !args.warp_gradient,
@@ -180,7 +189,7 @@ pub(super) fn stage(
         "recapture with --compare-warp to verify --warp-gradient on a trace with solver gradients"
     );
     for index in 0..args.training_updates {
-        let mut episode = Episode::new(zip, target, index)?;
+        let mut episode = Episode::new(zip, target, index, args.rollout_worlds as usize)?;
         episode.stage_batch(attachments)?;
         if captured_gradients {
             episode.stage_gradients()?;
@@ -188,6 +197,15 @@ pub(super) fn stage(
         if args.policy_build.is_some() {
             episode.stage_policy(args.ppo_epochs.is_some())?;
         }
+    }
+    Ok(())
+}
+
+fn stage_initial_slots(zip: &mut ZipArchive<File>, target: &Path, worlds: usize) -> Result<()> {
+    // Older 24-world archives predate this occupancy-dependent launch parameter.
+    if worlds != super::DEFAULT_WORLDS || zip.index_for_name("initial_hessian_slots.npy").is_some()
+    {
+        write_field(zip, target, "initial_hessian_slots", Format::I64, &[])?;
     }
     Ok(())
 }
@@ -205,10 +223,16 @@ struct Episode<'a> {
     zip: &'a mut ZipArchive<File>,
     target: PathBuf,
     prefix: String,
+    worlds: usize,
 }
 
 impl<'a> Episode<'a> {
-    fn new(zip: &'a mut ZipArchive<File>, target: &Path, index: u32) -> Result<Self> {
+    fn new(
+        zip: &'a mut ZipArchive<File>,
+        target: &Path,
+        index: u32,
+        worlds: usize,
+    ) -> Result<Self> {
         let (target, prefix) = if index == 0 {
             (target.to_path_buf(), String::new())
         } else {
@@ -220,6 +244,7 @@ impl<'a> Episode<'a> {
             zip,
             target,
             prefix,
+            worlds,
         })
     }
 
@@ -234,7 +259,11 @@ impl<'a> Episode<'a> {
         use Format::{F32, I32};
         if attachments {
             for (name, width) in collision_trace::ATTACHMENT_OUTPUTS {
-                self.field(&format!("batch_{name}"), F32, &[SAMPLES, SAMPLES, width])?;
+                self.field(
+                    &format!("batch_{name}"),
+                    F32,
+                    &[SAMPLES, self.worlds, width],
+                )?;
             }
         }
         for (name, storage, width) in [
@@ -254,7 +283,7 @@ impl<'a> Episode<'a> {
             ("euler_output_overflow", I32, 1),
             ("euler_output_qacc_warmstart", F32, DOFS),
         ] {
-            let shape = [SAMPLES, SAMPLES, width];
+            let shape = [SAMPLES, self.worlds, width];
             let rank = if width == 1 { 2 } else { 3 };
             self.field(&format!("batch_{name}"), storage, &shape[..rank])?;
         }
@@ -266,24 +295,25 @@ impl<'a> Episode<'a> {
             self.field(
                 &format!("batch_{phase}_grad"),
                 Format::F32,
-                &[SAMPLES, SAMPLES, DOFS],
+                &[SAMPLES, self.worlds, DOFS],
             )?;
             self.field(
                 &format!("batch_{phase}_grad_dot"),
                 Format::F32,
-                &[SAMPLES, SAMPLES],
+                &[SAMPLES, self.worlds],
             )?;
         }
         Ok(())
     }
 
     fn stage_policy(&mut self, ppo: bool) -> Result<()> {
+        let worlds = self.worlds;
         for (name, shape) in [
-            ("policy_noise", &[DECISIONS, SAMPLES, ACTIONS][..]),
-            ("policy_observation", &[DECISIONS, SAMPLES, FEATURES]),
-            ("policy_action", &[DECISIONS, SAMPLES, ACTIONS]),
-            ("policy_reward", &[DECISIONS, SAMPLES]),
-            ("policy_terminal", &[DECISIONS, SAMPLES]),
+            ("policy_noise", &[DECISIONS, worlds, ACTIONS][..]),
+            ("policy_observation", &[DECISIONS, worlds, FEATURES]),
+            ("policy_action", &[DECISIONS, worlds, ACTIONS]),
+            ("policy_reward", &[DECISIONS, worlds]),
+            ("policy_terminal", &[DECISIONS, worlds]),
         ] {
             self.field(name, Format::F64, shape)?;
         }
@@ -354,8 +384,8 @@ fn stage_policy(zip: &mut ZipArchive<File>, target: &Path, build: &Path) -> Resu
     )
 }
 
-fn rates(updates: u32, duration_ns: f64) -> (f64, f64) {
-    let world_rollouts_per_second = f64::from(updates) * SAMPLES as f64 * 1e9 / duration_ns;
+fn rates(worlds: u32, updates: u32, duration_ns: f64) -> (f64, f64) {
+    let world_rollouts_per_second = f64::from(updates) * f64::from(worlds) * 1e9 / duration_ns;
     (
         world_rollouts_per_second * SAMPLES as f64,
         world_rollouts_per_second * DECISIONS as f64,
@@ -364,8 +394,9 @@ fn rates(updates: u32, duration_ns: f64) -> (f64, f64) {
 
 pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Result<()> {
     let native = median_ns(&fs::read(target.join("native_ns.bin"))?, samples)?;
+    let worlds = args.rollout_worlds;
     let updates = args.training_updates;
-    let (steps, transitions) = rates(updates, native);
+    let (steps, transitions) = rates(worlds, updates, native);
     let workload = match (args.ppo_epochs, args.policy_build.is_some()) {
         (Some(epochs), _) if updates > 1 => {
             format!("Hosted linear training, {updates} updates × {epochs} full-batch PPO epochs")
@@ -375,7 +406,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
         (None, false) => String::from("Physics only (no PPO)"),
     };
     println!(
-        "{workload}, {SAMPLES} worlds × {SAMPLES} substeps per rollout, {samples} samples, median submit + sync: Rumoca {:.3} ms, {steps:.2} world-steps/s",
+        "{workload}, {worlds} worlds × {SAMPLES} substeps per rollout, {samples} samples, median submit + sync: Rumoca {:.3} ms, {steps:.2} world-steps/s",
         native / 1e6,
     );
     if args.policy_build.is_some() && args.compare_warp.is_empty() {
@@ -383,7 +414,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
     }
     if !args.compare_warp.is_empty() {
         let reference = median_ns(&fs::read(target.join("warp_ns.bin"))?, samples)?;
-        let (ref_steps, ref_transitions) = rates(updates, reference);
+        let (ref_steps, ref_transitions) = rates(worlds, updates, reference);
         println!(
             "MuJoCo Warp 4.1.0 deterministic ALL {:.3} ms, {ref_steps:.2} world-steps/s, Rumoca/Warp throughput {:.4}×",
             reference / 1e6,
@@ -399,7 +430,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
             println!(
                 "Warp default (unordered reductions, throughput only): {:.3} ms, {:.2} policy transitions/s, Rumoca/Warp default {:.4}×",
                 default / 1e6,
-                rates(updates, default).1,
+                rates(worlds, updates, default).1,
                 default / native
             );
         }
@@ -413,25 +444,61 @@ mod tests {
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
 
+    fn put(
+        writer: &mut ZipWriter<File>,
+        key: &str,
+        storage: &str,
+        shape: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        writer.start_file(format!("{key}.npy"), SimpleFileOptions::default())?;
+        let header =
+            format!("{{'descr': '{storage}', 'fortran_order': False, 'shape': ({shape}), }}\n");
+        writer.write_all(b"\x93NUMPY\x01\x00")?;
+        writer.write_all(&u16::try_from(header.len())?.to_le_bytes())?;
+        writer.write_all(header.as_bytes())?;
+        writer.write_all(bytes)?;
+        Ok(())
+    }
+
     fn archive(updates: Option<i64>, fields: &[&str]) -> Result<ZipArchive<File>> {
         let mut writer = ZipWriter::new(tempfile::tempfile()?);
-        let mut put = |key: &str, storage: &str, shape: &str, bytes: &[u8]| -> Result<()> {
-            writer.start_file(format!("{key}.npy"), SimpleFileOptions::default())?;
-            let header =
-                format!("{{'descr': '{storage}', 'fortran_order': False, 'shape': ({shape}), }}\n");
-            writer.write_all(b"\x93NUMPY\x01\x00")?;
-            writer.write_all(&u16::try_from(header.len())?.to_le_bytes())?;
-            writer.write_all(header.as_bytes())?;
-            writer.write_all(bytes)?;
-            Ok(())
-        };
         if let Some(count) = updates {
-            put("training_updates", "<i8", "", &count.to_le_bytes())?;
+            put(
+                &mut writer,
+                "training_updates",
+                "<i8",
+                "",
+                &count.to_le_bytes(),
+            )?;
         }
         for field in fields {
-            put(field, "<f4", "24, 24, 12", &vec![7; 24 * 24 * 12 * 4])?;
+            put(
+                &mut writer,
+                field,
+                "<f4",
+                "24, 24, 12",
+                &vec![7; 24 * 24 * 12 * 4],
+            )?;
         }
         Ok(ZipArchive::new(writer.finish()?)?)
+    }
+
+    #[test]
+    fn initial_slots_are_required_for_nonlegacy_batch_sizes() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("initial_hessian_slots.bin");
+        let mut legacy = archive(None, &[])?;
+        stage_initial_slots(&mut legacy, directory.path(), 24)?;
+        assert!(!path.exists());
+        assert!(stage_initial_slots(&mut legacy, directory.path(), 4).is_err());
+        let mut writer = ZipWriter::new(tempfile::tempfile()?);
+        let slots = 48_i64.to_le_bytes();
+        put(&mut writer, "initial_hessian_slots", "<i8", "", &slots)?;
+        let mut captured = ZipArchive::new(writer.finish()?)?;
+        stage_initial_slots(&mut captured, directory.path(), 4)?;
+        assert_eq!(fs::read(path)?, slots);
+        Ok(())
     }
 
     #[test]
@@ -457,7 +524,7 @@ mod tests {
     {
         let mut input = archive(Some(2), &["batch_site_xquat", "update_1_batch_site_xpos"])?;
         let target = tempfile::tempdir()?;
-        let mut episode = Episode::new(&mut input, target.path(), 1)?;
+        let mut episode = Episode::new(&mut input, target.path(), 1, 24)?;
         let missing = episode.stage_batch(true).unwrap_err();
         assert!(missing.to_string().contains("update_1_batch_site_xquat"));
         let file = target.path().join("update_1/batch_site_xpos.bin");
@@ -483,15 +550,70 @@ mod tests {
         let mut partial = archive(Some(2), &["update_1_batch_final_grad_dot"])?;
         assert!(has_gradient_trace(&partial));
         let target = tempfile::tempdir()?;
-        let mut episode = Episode::new(&mut partial, target.path(), 1)?;
+        let mut episode = Episode::new(&mut partial, target.path(), 1, 24)?;
         let error = episode.stage_gradients().unwrap_err();
         assert!(error.to_string().contains("update_1_batch_initial_grad"));
         Ok(())
     }
 
     #[test]
+    fn batch_shapes_separate_worlds_from_ticks_and_decisions() -> Result<()> {
+        let mut writer = ZipWriter::new(tempfile::tempfile()?);
+        for (name, width) in [
+            ("batch_ctrl", 31),
+            ("batch_site_xpos", 12),
+            ("batch_initial_grad", 61),
+            ("batch_final_grad", 61),
+        ] {
+            put(
+                &mut writer,
+                name,
+                "<f4",
+                &format!("24, 5, {width}"),
+                &vec![0; 24 * 5 * width * 4],
+            )?;
+        }
+        for name in ["batch_initial_grad_dot", "batch_final_grad_dot"] {
+            put(&mut writer, name, "<f4", "24, 5", &[0; 24 * 5 * 4])?;
+        }
+        for (name, width) in [
+            ("policy_noise", 29),
+            ("policy_observation", 32),
+            ("policy_action", 29),
+        ] {
+            put(
+                &mut writer,
+                name,
+                "<f8",
+                &format!("6, 5, {width}"),
+                &vec![0; 6 * 5 * width * 8],
+            )?;
+        }
+        for name in ["policy_reward", "policy_terminal"] {
+            put(&mut writer, name, "<f8", "6, 5", &[0; 6 * 5 * 8])?;
+        }
+        let mut input = ZipArchive::new(writer.finish()?)?;
+        let target = tempfile::tempdir()?;
+        let mut episode = Episode::new(&mut input, target.path(), 0, 5)?;
+        episode.stage_gradients()?;
+        episode.stage_policy(false)?;
+        // Only the first field of each batch group is included above.
+        let missing = episode.stage_batch(false).unwrap_err();
+        assert!(missing.to_string().contains("batch_contact_count"));
+        let missing = episode.stage_batch(true).unwrap_err();
+        assert!(missing.to_string().contains("batch_site_xquat"));
+        let mut wrong = Episode::new(&mut input, target.path(), 0, 24)?;
+        assert!(wrong.stage_policy(false).is_err());
+        assert!(wrong.stage_gradients().is_err());
+        assert!(wrong.stage_batch(false).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn throughput_counts_each_rollout_once_per_update() {
-        assert_eq!(rates(1, 1e9), (576.0, 144.0));
-        assert_eq!(rates(3, 1e9), (1728.0, 432.0));
+        assert_eq!(rates(24, 1, 1e9), (576.0, 144.0));
+        assert_eq!(rates(24, 3, 1e9), (1728.0, 432.0));
+        assert_eq!(rates(4, 3, 1e9), (288.0, 72.0));
+        assert_eq!(rates(8192, 1, 1e9), (196608.0, 49152.0));
     }
 }

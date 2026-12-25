@@ -12,14 +12,16 @@ use crate::{
     CUdeviceptr, CUmodule, CUstream, CudaGraphStage, Result, Source, WORD, WORLDS,
     iteration::Kernel,
     resident::{DOFS, MOTORS, QPOS},
-    rollout::transitions::{Graph, History},
+    rollout::{
+        STEPS,
+        transitions::{Graph, History},
+    },
 };
 use mapping::{ACTIONS, Mapping, upload_indices};
 use std::cell::Cell;
 
 const COUNT: usize = WORLDS as usize;
 const FEATURES: usize = 32;
-const STEPS: usize = 24;
 const DECIMATION: usize = 4;
 const DECISIONS: usize = STEPS / DECIMATION;
 const NOISE: usize = DECISIONS * COUNT * ACTIONS;
@@ -280,7 +282,8 @@ impl<'device> Controller<'device> {
             &[],
         )?;
         // The remaining two motors have no policy output. Nothing else writes these controls.
-        device.copy_h2d(controls, &[0.0f32; COUNT * MOTORS])?;
+        let idle = vec![0.0f32; COUNT * MOTORS];
+        device.copy_h2d(controls, &idle)?;
         let motors = upload_indices(device, &mapping.motors)?;
         let scatter = |parent| {
             Kernel::linear(
@@ -375,7 +378,7 @@ impl<'device> Controller<'device> {
     }
 
     pub(crate) fn check(&self, source: &Source<'_>) -> Result<()> {
-        let mut status = [[0; WORD]; COUNT * REFRESHES];
+        let mut status = vec![[0; WORD]; COUNT * REFRESHES];
         source
             .device
             .copy_bytes_d2h(status.as_flattened_mut(), self.signals.status)?;

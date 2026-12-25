@@ -13,7 +13,7 @@ use super::{
 use rumoca_exec_cuda::{CUmodule, CudaGraph};
 use std::{fs, path::Path, time::Instant};
 
-const WORLDS: usize = 24;
+const WORLDS: usize = super::WORLDS as usize;
 const DECISIONS: usize = 6;
 const TICKS: usize = 4;
 const SAMPLES: usize = WORLDS * TICKS * DECISIONS;

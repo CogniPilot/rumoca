@@ -17,7 +17,7 @@ use crate::learner::{self, clear, copy, enqueue};
 pub(crate) mod transitions;
 
 const COUNT: usize = WORLDS as usize;
-const STEPS: usize = 24;
+pub(crate) const STEPS: usize = 24;
 
 pub(crate) struct Step<'a> {
     state: &'a State,

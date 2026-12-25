@@ -18,14 +18,28 @@ pub(super) const PADDED: usize = 64;
 pub(super) const MATRIX: usize = PADDED * PADDED;
 const SECTOR: u32 = 8;
 const WARP: u32 = 32;
-const SLOTS: u32 = ROWS as u32;
-// The pinned model has 23 nonzeros at most in a row. The 24-snapshot
-// reference uses all 448 group slots, so one group visits each warp.
+// The pinned model has at most 23 nonzeros in a row.
 const MAX_SUPPORT: u32 = 23;
 const RECORDS_PER_THREAD: u32 = (MAX_SUPPORT * (MAX_SUPPORT + 1) / 2).div_ceil(WARP);
 
+fn initial_slots(source: &Source<'_>) -> Result<u32> {
+    if !source.root.join("initial_hessian_slots.bin").try_exists()? {
+        if WORLDS as usize == crate::rollout::STEPS {
+            // The original 24-system reference used every group slot.
+            return Ok(ROWS as u32);
+        }
+        return Err("missing initial Hessian launch capacity".into());
+    }
+    let slots = i64::from_le_bytes(source.words("initial_hessian_slots", 1)?[0]);
+    if !(1..=ROWS as i64).contains(&slots) {
+        return Err("invalid initial Hessian launch capacity".into());
+    }
+    Ok(slots as u32)
+}
+
 pub(super) struct Replay {
     module: CUmodule,
+    slots: u32,
     pub(super) matrix: CUdeviceptr,
     fault: CUdeviceptr,
     arguments: [Vec<Arg>; 2],
@@ -70,7 +84,9 @@ impl Replay {
         let worlds = WORLDS as usize;
         let matrix = source.output(worlds * MATRIX)?;
         let fault = source.upload(&[0_u32.to_le_bytes()], 0)?;
-        let records = (WORLDS * SLOTS * WARP * RECORDS_PER_THREAD) as usize;
+        let slots = initial_slots(source)?;
+        let groups_per_lane = ROWS.div_ceil(slots as usize);
+        let records = worlds * (slots * WARP * RECORDS_PER_THREAD) as usize * groups_per_lane;
         let scatter = Scatter::prepare(
             source,
             Path::new(&artifacts.radix),
@@ -90,7 +106,7 @@ impl Replay {
             done,
         };
         let seed = seed_arguments(source, routing, &buffers)?;
-        let mut contributions = group_arguments(routing, groups, &buffers)?;
+        let mut contributions = group_arguments(routing, groups, &buffers, slots)?;
         contributions.extend([
             Arg::Unsigned(1),
             Arg::Unsigned(0),
@@ -101,6 +117,7 @@ impl Replay {
         ]);
         Ok(Self {
             module: source.device.load_cubin(Path::new(&artifacts.cubin))?,
+            slots,
             matrix,
             fault,
             arguments: [seed, contributions],
@@ -112,7 +129,7 @@ impl Replay {
     pub(super) fn stages(&self, source: &Source<'_>) -> Result<Vec<CudaKernelStage<'_>>> {
         let nodes = [
             ("sonic_newton_hessian_seed", PADDED as u32 * SECTOR, BLOCK),
-            ("sonic_newton_hessian_groups", SLOTS * WARP, 128),
+            ("sonic_newton_hessian_groups", self.slots * WARP, 128),
         ];
         self.arguments
             .iter()
@@ -205,7 +222,12 @@ fn seed_arguments(
     ])
 }
 
-fn group_arguments(routing: &Routing, groups: &Groups, buffers: &Inputs<'_>) -> Result<Vec<Arg>> {
+fn group_arguments(
+    routing: &Routing,
+    groups: &Groups,
+    buffers: &Inputs<'_>,
+    slots: u32,
+) -> Result<Vec<Arg>> {
     let worlds = WORLDS as usize;
     for (world, &count) in groups.counts.iter().enumerate() {
         for &head in &groups.heads[world * ROWS..world * ROWS + i64::from_le_bytes(count) as usize]
@@ -218,7 +240,7 @@ fn group_arguments(routing: &Routing, groups: &Groups, buffers: &Inputs<'_>) -> 
     }
     let tables = buffers.sparse.groups()?;
     Ok(vec![
-        domain(&[worlds, SLOTS as usize, WARP as usize], 1),
+        domain(&[worlds, slots as usize, WARP as usize], 1),
         empty_tensor(),
         empty_tensor(),
         empty_tensor(),
@@ -235,7 +257,7 @@ fn group_arguments(routing: &Routing, groups: &Groups, buffers: &Inputs<'_>) -> 
         empty_tensor(),
         empty_tensor(),
         contiguous(buffers.done, 1, &[worlds]),
-        Arg::Unsigned(SLOTS),
+        Arg::Unsigned(slots),
         contiguous(buffers.matrix, 4, &[worlds, PADDED, PADDED]),
     ])
 }

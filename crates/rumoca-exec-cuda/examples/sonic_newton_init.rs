@@ -55,7 +55,15 @@ mod warp_abi;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Layout = &'static [(&'static str, usize)];
 
-const WORLDS: u32 = 24;
+// The replay example specializes its fixed-size launch descriptors and buffers
+// together. Stage-only captures have one system per snapshot.
+const WORLDS: u32 = match option_env!("RUMOCA_SONIC_ROLLOUT_WORLDS") {
+    None => rollout::STEPS as u32,
+    Some(value) => match u32::from_str_radix(value, 10) {
+        Ok(worlds @ 1..=8192) => worlds,
+        _ => panic!("invalid SONIC rollout world count"),
+    },
+};
 use resident::{DOFS, MASS_ENTRIES as MASS};
 const ROWS: usize = 448;
 const SPARSE: usize = 10640;
@@ -90,6 +98,17 @@ impl Source<'_> {
             self.output(cells)
         } else {
             self.upload(&self.words::<WORD>(name, cells)?, 0)
+        }
+    }
+
+    fn fixed_input(&self, name: &str, width: usize) -> Result<CUdeviceptr> {
+        let data = self.words::<WORD>(name, rollout::STEPS * width)?;
+        if self.standalone {
+            // The rollout validates the constant connection mask and zero
+            // applied force before any graph runs.
+            self.upload(&data[..width].repeat(WORLDS as usize), 0)
+        } else {
+            self.upload(&data, 0)
         }
     }
 
@@ -1035,7 +1054,13 @@ fn main() -> Result<()> {
     let trace = std::env::args_os()
         .nth(2)
         .ok_or("missing Newton initialization trace")?;
-    let capacities = scatter_capacity::Capacities::read(Path::new(&trace))?;
+    let trace = Path::new(&trace);
+    if WORLDS as usize != rollout::STEPS
+        && !(trace.join("standalone_rollout").is_file() && trace.join("batch_ctrl.bin").is_file())
+    {
+        return Err("custom world counts require a standalone batch trace".into());
+    }
+    let capacities = scatter_capacity::Capacities::read(trace)?;
     capacities.run(replay)
 }
 

@@ -68,8 +68,8 @@ impl Rollout<'_> {
 
     // PPO.advantages with the last transition terminal. Behavior values remain
     // fixed across all optimization epochs even as the current critic changes.
-    fn targets(&self) -> [Target; SAMPLES] {
-        let mut targets = [Target::default(); SAMPLES];
+    fn targets(&self) -> Vec<Target> {
+        let mut targets = vec![Target::default(); SAMPLES];
         for world in 0..COUNT {
             let (mut next_value, mut next_advantage) = (0.0, 0.0);
             for decision in (0..DECISIONS).rev() {
@@ -120,7 +120,7 @@ impl Rollout<'_> {
         slopes
     }
 
-    fn gradient(&self, weights: &[f64], targets: &[Target; SAMPLES]) -> [f64; PARAMETERS] {
+    fn gradient(&self, weights: &[f64], targets: &[Target]) -> [f64; PARAMETERS] {
         let mut gradient = [0.0; PARAMETERS];
         // Inputs are decision-major. HostedPPO accumulates one world at a time.
         let order = (0..COUNT).flat_map(|world| (world..SAMPLES).step_by(COUNT));
@@ -269,9 +269,9 @@ mod tests {
         // An isolated terminal sample contributes to just two coefficients.
         // Earlier decisions have nonzero advantages but zero observations.
         let mut observations = vec![0.0; SAMPLES * FEATURES];
-        let mut rewards = [0.0; SAMPLES];
+        let mut rewards = vec![0.0; SAMPLES];
         let mut noise = vec![0.0; SAMPLES * ACTIONS];
-        let sample = SAMPLES - 3;
+        let sample = SAMPLES - 1;
         observations[sample * FEATURES + 7] = 1.0;
         rewards[sample] = 1.0;
         noise[sample * ACTIONS + 2] = 0.5;
@@ -286,8 +286,9 @@ mod tests {
         let mut weights = [0.0; PARAMETERS];
         let mut first = [0.0; PARAMETERS];
         let mut second = [0.0; PARAMETERS];
+        let divisor = (SAMPLES as f64).max(104.0_f64.sqrt());
         for (index, gradient) in [(actor, -10.0), (critic, -2.0)] {
-            let direction = gradient / SAMPLES as f64;
+            let direction = gradient / divisor;
             first[index] = 0.1 * direction;
             second[index] = 0.001 * direction.powi(2);
             weights[index] = -0.001 * direction / (direction.abs() + 1e-8);
@@ -341,10 +342,13 @@ mod tests {
             first: &first,
             second: &second,
         };
+        let observations = vec![0.0; SAMPLES * FEATURES];
+        let rewards = vec![0.0; SAMPLES];
+        let noise = vec![0.0; SAMPLES * ACTIONS];
         let rollout = || Rollout {
-            observations: &[0.0; SAMPLES * FEATURES],
-            rewards: &[0.0; SAMPLES],
-            noise: &[0.0; SAMPLES * ACTIONS],
+            observations: &observations,
+            rewards: &rewards,
+            noise: &noise,
             behavior: &behavior,
         };
         let mut weights = behavior;
@@ -400,7 +404,7 @@ mod tests {
     #[test]
     fn finite_world_returns_and_clipping_use_frozen_behavior() {
         let mut observations = vec![0.0; SAMPLES * FEATURES];
-        let mut rewards = [0.0; SAMPLES];
+        let mut rewards = vec![0.0; SAMPLES];
         let mut noise = vec![0.0; SAMPLES * ACTIONS];
         let mut behavior = [0.0; PARAMETERS];
         let sample = SAMPLES - COUNT - 1;
@@ -408,7 +412,9 @@ mod tests {
         observations[(sample + COUNT) * FEATURES] = 2.0;
         noise[sample * ACTIONS] = 1.0;
         rewards[sample + COUNT] = 3.0;
-        rewards[sample + 1] = -10.0;
+        if COUNT > 1 {
+            rewards[sample + 1] = -10.0;
+        }
         behavior[CRITIC] = 0.5;
         let rollout = Rollout {
             observations: &observations,

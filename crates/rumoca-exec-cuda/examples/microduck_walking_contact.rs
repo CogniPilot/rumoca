@@ -30,6 +30,7 @@ use rumoca_exec_cuda::{
 use std::{error::Error, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const WORLDS: u32 = 24;
 const GEOMS: usize = 73;
 const BODIES: usize = 18;
 const JOINTS: usize = 16;

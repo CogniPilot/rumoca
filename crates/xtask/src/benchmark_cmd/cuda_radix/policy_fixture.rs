@@ -6,12 +6,12 @@
 use anyhow::{Result, ensure};
 use std::{fs, path::Path};
 
-const SAMPLES: usize = 24;
+pub(super) const DEFAULT_WORLDS: usize = 24;
 const ACTIONS: usize = 29;
 const FEATURES: usize = 32;
-const DECISIONS: usize = SAMPLES / 4;
+const DECISIONS: usize = 6;
 
-fn policy_draws(live: usize) -> (Vec<[u8; 8]>, impl FnMut() -> Vec<[u8; 8]>) {
+fn policy_draws(live: usize, worlds: usize) -> (Vec<[u8; 8]>, impl FnMut() -> Vec<[u8; 8]>) {
     let mut state = 1234567_u32;
     let mut uniform = move || {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -26,7 +26,7 @@ fn policy_draws(live: usize) -> (Vec<[u8; 8]>, impl FnMut() -> Vec<[u8; 8]>) {
     // Draw successive Gaussian perturbations from the same stream after the
     // initial weights, independently of the total number of updates.
     let noise = move || {
-        let mut values: Vec<_> = (0..DECISIONS * SAMPLES * ACTIONS)
+        let mut values: Vec<_> = (0..DECISIONS * worlds * ACTIONS)
             .map(|_| {
                 let radius = (-2.0 * uniform().ln()).sqrt();
                 (0.05 * radius * (std::f64::consts::TAU * uniform()).cos()).to_le_bytes()
@@ -41,13 +41,19 @@ fn policy_draws(live: usize) -> (Vec<[u8; 8]>, impl FnMut() -> Vec<[u8; 8]>) {
 }
 
 pub(crate) fn stage_policy_draws(output: &Path, live: usize) -> Result<()> {
-    stage_policy_updates(output, live, 1)
+    stage_policy_updates(output, live, DEFAULT_WORLDS, 1)
 }
 
-pub(super) fn stage_policy_updates(output: &Path, live: usize, updates: u32) -> Result<()> {
+pub(super) fn stage_policy_updates(
+    output: &Path,
+    live: usize,
+    worlds: usize,
+    updates: u32,
+) -> Result<()> {
     ensure!((1..=ACTIONS).contains(&live), "invalid policy action width");
+    ensure!(worlds > 0, "expected at least one policy world");
     ensure!(updates > 0, "expected at least one policy update");
-    let (weights, mut draw_noise) = policy_draws(live);
+    let (weights, mut draw_noise) = policy_draws(live, worlds);
     fs::write(output.join("policy_weights.bin"), weights.as_flattened())?;
     fs::write(output.join("policy_noise.bin"), draw_noise().as_flattened())?;
     for index in 1..updates {
@@ -79,8 +85,8 @@ mod tests {
 
     #[test]
     fn inactive_policy_rows_are_inert() {
-        let (weights, mut draw_noise) = policy_draws(15);
-        let (all_weights, mut draw_all_noise) = policy_draws(29);
+        let (weights, mut draw_noise) = policy_draws(15, DEFAULT_WORLDS);
+        let (all_weights, mut draw_all_noise) = policy_draws(29, DEFAULT_WORLDS);
         let noise = draw_noise();
         let all_noise = draw_all_noise();
         assert_eq!(&weights[..15 * FEATURES], &all_weights[..15 * FEATURES]);
@@ -100,8 +106,8 @@ mod tests {
         let multi = tempfile::tempdir()?;
         let replay = tempfile::tempdir()?;
         stage_policy_draws(single.path(), ACTIONS)?;
-        stage_policy_updates(multi.path(), ACTIONS, 3)?;
-        stage_policy_updates(replay.path(), ACTIONS, 2)?;
+        stage_policy_updates(multi.path(), ACTIONS, DEFAULT_WORLDS, 3)?;
+        stage_policy_updates(replay.path(), ACTIONS, DEFAULT_WORLDS, 2)?;
         for name in ["policy_weights.bin", "policy_noise.bin"] {
             assert_eq!(
                 fs::read(single.path().join(name))?,
@@ -111,7 +117,7 @@ mod tests {
         let initial = fs::read(multi.path().join("policy_noise.bin"))?;
         let second = fs::read(multi.path().join("update_1/policy_noise.bin"))?;
         let third = fs::read(multi.path().join("update_2/policy_noise.bin"))?;
-        assert_eq!(initial.len(), DECISIONS * SAMPLES * ACTIONS * 8);
+        assert_eq!(initial.len(), DECISIONS * DEFAULT_WORLDS * ACTIONS * 8);
         assert_ne!(initial, second);
         assert_ne!(second, third);
         assert_eq!(
@@ -120,6 +126,25 @@ mod tests {
         );
         assert!(!multi.path().join("update_1/policy_weights.bin").exists());
         assert!(!replay.path().join("update_2").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn noise_uses_the_requested_worlds_across_six_decisions() -> Result<()> {
+        let reduced = tempfile::tempdir()?;
+        let baseline = tempfile::tempdir()?;
+        stage_policy_updates(reduced.path(), ACTIONS, 5, 2)?;
+        stage_policy_draws(baseline.path(), ACTIONS)?;
+        let noise = fs::read(reduced.path().join("policy_noise.bin"))?;
+        let next = fs::read(reduced.path().join("update_1/policy_noise.bin"))?;
+        let original = fs::read(baseline.path().join("policy_noise.bin"))?;
+        assert_eq!(noise.len(), 6 * 5 * ACTIONS * 8);
+        assert_eq!(noise, &original[..noise.len()]);
+        assert_eq!(next, &original[noise.len()..2 * noise.len()]);
+        assert_eq!(
+            fs::read(reduced.path().join("policy_weights.bin"))?,
+            fs::read(baseline.path().join("policy_weights.bin"))?
+        );
         Ok(())
     }
 
