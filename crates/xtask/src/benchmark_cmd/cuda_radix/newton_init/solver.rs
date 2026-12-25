@@ -121,6 +121,11 @@ impl<'a> Deployment<'a> {
             flags.push("-DRMC_PACKED_MASS_GATHER=1");
             replay = None;
         }
+        if program.stage == ROW_UPDATE.stage && args.row_counter.is_some() {
+            // Both Warp variants share the symbol, but the counter ABI adds nine arguments.
+            flags.push("-DRMC_NEWTON_ORDERED_ROWS=1");
+            replay = None;
+        }
         let cubin = build_resident(
             root,
             (&device, replay),
@@ -348,6 +353,9 @@ impl<'a> Kernels<'a> {
     pub(super) fn append(&self, run: &mut Command, args: &NewtonInitArgs) {
         self.ray.append(run);
         self.line_search.append(run);
+        if let Some(counter) = &args.row_counter {
+            run.arg("--ordered-rows").arg(counter);
+        }
         self.row_update.append(run);
         // Gradient reset compares the reference ABI at build time only.
         if let Some(cubin) = &self.gradient_update.cubin {

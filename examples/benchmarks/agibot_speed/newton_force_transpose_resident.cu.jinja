@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Sparse column ownership and contribution order follow MuJoCo Warp 4.1.0, solver.py.
 // Copyright 2025 The Newton Developers.
+// Seed launch coordinates and tensor addressing follow NVIDIA Warp 1.20.1, builtin.h and array.h.
+// SPDX-FileCopyrightText: Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES.
 // Copyright 2026 CogniPilot Foundation.
 #include "newton_force_transpose_owners.cuh"
 #include "warp_launch_abi.cuh"
@@ -18,6 +20,30 @@ using sonic_warp::ScatterFloat;
 using sonic_warp::Tensor;
 
 constexpr int warp_size = 32;
+
+// The seed launch uses Warp's rank-specific, pointer-width byte offsets.
+template<typename T>
+__device__ T& seed_at(Tensor<T> const& tensor, int i) {
+    if (i < 0) i += tensor.shape[0];
+    const size_t offset = i * size_t(tensor.strides[0]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+template<typename T>
+__device__ T& seed_at(Tensor<T> const& tensor, int i, int j) {
+    if (i < 0) i += tensor.shape[0];
+    if (j < 0) j += tensor.shape[1];
+    const size_t offset = i * size_t(tensor.strides[0]) + j * size_t(tensor.strides[1]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+// Bind by reference so Modelica frictionSeed reads the value only when present.
+__device__ float select_force(const float& force, bool present) {
+    float seed;
+    const void* in[] = {&force, &present};
+    void* out[] = {&seed};
+    return RMC_NEWTON_FORCE_TRANSPOSE_SEED(in, out, nullptr) ? NAN : seed;
+}
 
 template<typename T, typename... Index>
 __device__ T& at(Tensor<T> const& tensor, Index... index) {
@@ -87,18 +113,23 @@ extern "C" __global__ void sonic_newton_force_seed(
     Tensor<int> friction_address, Tensor<int>, Tensor<int> changed, Tensor<bool> done,
     Tensor<float> generalized)
 {
-    const auto index = size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
-        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
-    if (index >= dim.size) return;
-    const int world = index / dim.shape[1], axis = index % dim.shape[1];
-    if (at(done, world) || at(changed, world) == 0) return;
-    const int address = at(friction_count, world) > 0 ? at(friction_address, world, axis) : -1;
-    const bool present = address >= 0;
-    const float force = present ? at(row_force, world, address) : 0.0f;
-    auto& seed = at(generalized, world, axis);
-    const void* in[] = {&force, &present};
-    void* out[] = {&seed};
-    if (RMC_NEWTON_FORCE_TRANSPOSE_SEED(in, out, nullptr)) seed = NAN;
+    for (size_t thread = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+         thread < dim.size; thread += size_t(blockDim.x) * size_t(gridDim.x)) {
+        const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+        const int axis = logical % dim.shape[1], world = logical / dim.shape[1];
+        if (seed_at(done, world)) continue;
+        if (seed_at(changed, world) == 0) continue;
+        const bool has_friction = seed_at(friction_count, world) > 0;
+        float row;
+        if (has_friction) {
+            const int address = seed_at(friction_address, world, axis);
+            const bool present = address >= 0;
+            float force;
+            if (present) force = seed_at(row_force, world, address);
+            row = select_force(force, present);
+        }
+        seed_at(generalized, world, axis) = select_force(row, has_friction);
+    }
 }
 
 extern "C" __global__ void sonic_newton_force_transpose(

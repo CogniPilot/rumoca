@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
+// Launch ordering follows MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
 
 //! Replay the remaining Newton iterations on the resident solver buffers.
 
+use crate::hessian::scatter::Scatter;
 use crate::{
     Arg, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, DOFS, ROWS, Result,
     Routing, Source, State, compare, convergence, euler, gradient_update, hessian, line, ray,
     row_update, search, worlds,
 };
-use rumoca_exec_cuda::{CUfunction, CudaWhileGraph, CudaWhileSection};
+use rumoca_exec_cuda::{
+    CUfunction, CudaGraphSection,
+    CudaGraphSection::{Capture, Parallel, Stages},
+    CudaWhileGraph, CudaWhileSection,
+};
 
 pub(crate) struct Buffers {
     pub(crate) done: CUdeviceptr,
@@ -100,6 +107,19 @@ impl Kernel {
     }
 }
 
+// Visit the matrix branch before the gradient branch in the same order as
+// graph capture. Atomic producers already publish to the final destination.
+fn append_publication<'a>(
+    branch: &mut Vec<CudaGraphSection<'_>>,
+    publishers: &mut Vec<&'a Scatter>,
+    scatter: Option<&'a Scatter>,
+) {
+    if let Some(records) = scatter.filter(|s| !s.is_atomic()) {
+        publishers.push(records);
+        branch.push(Capture);
+    }
+}
+
 impl Inputs<'_> {
     fn buffers(&self) -> Buffers {
         let [done, overflow, _] = self.convergence.live_status();
@@ -130,42 +150,34 @@ impl Inputs<'_> {
             .iteration(source, buffers.direction, buffers.unchanged)?;
         update.push(self.line.iteration(source, &buffers)?);
         update.extend(self.rows.iteration(source, buffers.done)?);
-        update.extend(self.gradient.iteration(source, self.init, &buffers)?);
         let scatter = self.gradient.scatter();
         let transpose = self.gradient.transpose();
-        let transpose_stages =
-            transpose.map(|transpose| transpose.iteration(buffers.done, [&[4], &[7, 8, 9]]));
-        let gradient_scatter = scatter.map(|scatter| {
-            // After transpose publication the next section already waits for
-            // every gradient input. Only the keyed path needs the reset nodes.
+        let transpose_kernels = transpose.map(|t| t.iteration(buffers.done, [&[], &[0, 1, 2]]));
+        let mut force = Vec::new();
+        if let (Some(t), Some(kernels)) = (transpose, &transpose_kernels) {
+            force.extend(t.reset_stages());
+            force.extend(kernels.iter().map(Kernel::stage));
+        }
+        let reset = self.gradient.iteration(source, self.init, &buffers)?;
+        let mut gradient: Vec<_> = reset.iter().map(Kernel::stage).collect();
+        let producer = scatter.map(|scatter| {
             let parents: &[usize] = match (transpose.is_some(), scatter.uses_records()) {
-                (true, true) => &[0, 1],
-                (true, false) => &[],
-                (false, true) => &[6, 7, 8, 9],
-                (false, false) => &[6, 7],
+                (true, true) => &[0, 1, 2],
+                (true, false) => &[0],
+                (false, true) => &[1, 2, 3, 4],
+                (false, false) => &[1, 2],
             };
             scatter.iteration(buffers.done, parents)
         });
-        let mut finish = self.search.iteration(source, buffers.done)?;
-        let final_search = finish.len() - 1;
-        finish.push(self.convergence.iteration(source, &[final_search])?);
-        let mut before: Vec<_> = update.iter().map(Kernel::stage).collect();
-        let mut middle = Vec::new();
-        if let (Some(transpose), Some(stages)) = (transpose, &transpose_stages) {
-            before.extend(transpose.reset_stages());
-            before.extend(stages.iter().map(Kernel::stage));
-        }
-        if let (Some(scatter), Some(producer)) = (scatter, &gradient_scatter) {
-            let stages = if transpose.is_some() {
-                &mut middle
-            } else {
-                &mut before
-            };
-            for reset in scatter.reset_stages() {
-                stages.push(reset);
+        if let (Some(scatter), Some(producer)) = (scatter, &producer) {
+            for stage in scatter.reset_stages() {
+                gradient.push(stage);
             }
-            stages.push(producer.stage());
+            gradient.push(producer.stage());
         }
+        let delta = hessian.iteration(source)?;
+        let mut matrix = Vec::from(hessian.reset_stages());
+        matrix.push(delta.stage());
         let probe = match transpose {
             Some(t) => source.peak_probe(&hessian.scatter, &t.scatter, 1)?,
             None if source.peaks.is_some() => {
@@ -173,11 +185,11 @@ impl Inputs<'_> {
             }
             None => None,
         };
-        middle.extend(probe.iter().map(Kernel::stage));
-        let first_reset = before.len();
-        let delta = hessian.iteration(source, [first_reset, first_reset + 1])?;
-        before.extend(hessian.reset_stages());
-        before.push(delta.stage());
+        let peaks: Vec<_> = probe.iter().map(Kernel::stage).collect();
+        let mut finish = self.search.iteration(source, buffers.done)?;
+        let final_search = finish.len() - 1;
+        finish.push(self.convergence.iteration(source, &[final_search])?);
+        let before: Vec<_> = update.iter().map(Kernel::stage).collect();
         let after: Vec<_> = finish.iter().map(Kernel::stage).collect();
         let iterations = source.output(1)?;
         let include_first = !setup.is_empty();
@@ -187,37 +199,45 @@ impl Inputs<'_> {
         let repeat = self
             .convergence
             .loop_arguments(iterations, true, include_first);
-        let (exit, force) = self.convergence.final_force(source)?;
-        let mut body = vec![CudaWhileSection::Stages(&before), CudaWhileSection::Capture];
-        if transpose.is_some() {
-            body.extend([CudaWhileSection::Stages(&middle), CudaWhileSection::Capture]);
-        }
-        body.push(CudaWhileSection::Stages(&after));
-        let stages = CudaWhileGraph {
-            enter: self.convergence.loop_control(source, &enter)?,
-            body: &body,
-            repeat: self.convergence.loop_control(source, &repeat)?,
-            exit,
-        };
-        let tail = euler.map_or_else(Vec::new, euler::Replay::stages);
-        let graph = unsafe {
-            source.device.build_while_graph_with_sections(
-                setup,
-                &stages,
-                &tail,
-                capture_setup,
-                |ordinal, stream| {
-                    if let Some(transpose) = transpose
-                        && ordinal == 0
-                    {
-                        return transpose.publish(source, stream);
-                    }
-                    self.gradient.publish(source, stream)?;
-                    hessian.capture_publish(source, stream)
-                },
-            )
-        }?;
-        Ok((graph, iterations, force))
+        let (exit, final_force) = self.convergence.final_force(source)?;
+        // Each branch owns its record buffers and publishes before Cholesky.
+        let mut publishers = Vec::new();
+        let mut side = vec![Stages(&matrix)];
+        append_publication(&mut side, &mut publishers, Some(&hessian.scatter));
+        let mut main = vec![Stages(&force)];
+        append_publication(&mut main, &mut publishers, transpose.map(|t| &t.scatter));
+        main.push(Stages(&gradient));
+        append_publication(
+            &mut main,
+            &mut publishers,
+            scatter.and_then(|s| s.publication()),
+        );
+        self.rows
+            .with_passes(source, &before, before.len() - 1, |before| {
+                let body = [
+                    Stages(before),
+                    Parallel(&side, &main),
+                    Stages(&peaks),
+                    Stages(&after),
+                ];
+                let stages = CudaWhileGraph {
+                    enter: self.convergence.loop_control(source, &enter)?,
+                    body: &body,
+                    repeat: self.convergence.loop_control(source, &repeat)?,
+                    exit,
+                };
+                let tail = euler.map_or_else(Vec::new, euler::Replay::stages);
+                let graph = unsafe {
+                    source.device.build_while_graph_with_sections(
+                        setup,
+                        &stages,
+                        &tail,
+                        capture_setup,
+                        |ordinal, stream| publishers[ordinal].enqueue(source.device, stream),
+                    )
+                }?;
+                Ok((graph, iterations, final_force))
+            })
     }
 
     fn run(
@@ -246,6 +266,7 @@ impl Inputs<'_> {
         if remaining != 0 {
             return Err(format!("{remaining} Newton worlds remain at the iteration limit").into());
         }
+        self.rows.check_fault(source)?;
         hessian.check_fault(source)?;
         if let Some(scatter) = self.gradient.scatter() {
             scatter.check_fault(source)?;

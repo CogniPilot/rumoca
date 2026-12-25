@@ -173,16 +173,30 @@ impl ConditionalApi {
     }
 }
 
-// A nested default-on-launch handle would remain false after the first inner exit.
-fn check_body(stages: &[CudaGraphStage<'_>]) -> Result<(), CudaError> {
-    if stages
-        .iter()
-        .any(|stage| matches!(stage, CudaGraphStage::While { .. }))
-    {
+pub(super) fn check_group(stages: &[CudaGraphStage<'_>]) -> Result<(), CudaError> {
+    if stages.is_empty() {
         return Err(CudaError::InvalidInput {
             operation: "build_graph",
-            message: "a while stage cannot appear inside a conditional loop body".into(),
+            message: "a graph group must contain at least one stage".into(),
         });
+    }
+    check_body(stages)
+}
+
+// A nested default-on-launch handle would remain false after the first inner exit.
+fn check_body(stages: &[CudaGraphStage<'_>]) -> Result<(), CudaError> {
+    for stage in stages {
+        match stage {
+            CudaGraphStage::Group { stages, .. } => check_group(stages)?,
+            CudaGraphStage::While { .. } => {
+                return Err(CudaError::InvalidInput {
+                    operation: "build_graph",
+                    message: "a while stage cannot appear inside a group or conditional loop body"
+                        .into(),
+                });
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -223,6 +237,24 @@ pub(super) fn append_loop(
 pub enum CudaGraphSection<'stage> {
     Stages(&'stage [CudaGraphStage<'stage>]),
     Capture,
+    /// Start both branches at the incoming dependencies and join them at
+    /// the next section. Capture ordinals visit the left branch first.
+    /// Branches may share inputs but must own disjoint writes.
+    Parallel(&'stage [Self], &'stage [Self]),
+}
+
+fn check_body_sections(sections: &[CudaGraphSection<'_>]) -> Result<(), CudaError> {
+    for section in sections {
+        match section {
+            CudaGraphSection::Stages(nodes) => check_body(nodes)?,
+            CudaGraphSection::Capture => {}
+            CudaGraphSection::Parallel(left, right) => {
+                check_body_sections(left)?;
+                check_body_sections(right)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A section of the conditional body.
@@ -289,11 +321,7 @@ impl CudaDriver {
         capture_setup: impl FnMut(usize, CUstream) -> Result<(), E>,
         capture: impl FnMut(usize, CUstream) -> Result<(), E>,
     ) -> Result<CudaGraph<'_>, E> {
-        for section in stages.body {
-            if let CudaGraphSection::Stages(nodes) = section {
-                check_body(nodes)?;
-            }
-        }
+        check_body_sections(stages.body)?;
         let api = GraphApi::load(self)?;
         let conditional = ConditionalApi::load(self)?;
         self.in_context(|| {
@@ -331,19 +359,43 @@ fn append_sections<E: From<CudaError>>(
     sections: &[CudaGraphSection<'_>],
     mut capture: impl FnMut(usize, CUstream) -> Result<(), E>,
 ) -> Result<Vec<RawNode>, E> {
-    let mut frontier = Vec::new();
     let mut ordinal = 0;
+    walk_sections(sections, Vec::new(), &mut |nodes, parents| {
+        if let Some(nodes) = nodes {
+            return Ok(append_stages(driver, api, graph, nodes, parents)?);
+        }
+        let captured = capture_section(driver, conditional, graph, parents, |stream| {
+            capture(ordinal, stream)
+        })?;
+        ordinal += 1;
+        Ok(captured)
+    })
+}
+
+// CUDA owns the nodes. A frontier describes dependencies, never host-side waits.
+fn walk_sections<E>(
+    sections: &[CudaGraphSection<'_>],
+    mut frontier: Vec<RawNode>,
+    append: &mut impl FnMut(Option<&[CudaGraphStage<'_>]>, &[RawNode]) -> Result<Vec<RawNode>, E>,
+) -> Result<Vec<RawNode>, E> {
     for section in sections {
         match section {
             CudaGraphSection::Stages(stages) if !stages.is_empty() => {
-                frontier = append_stages(driver, api, graph, stages, &frontier)?;
+                frontier = append(Some(stages), &frontier)?;
             }
             CudaGraphSection::Stages(_) => {}
-            CudaGraphSection::Capture => {
-                frontier = capture_section(driver, conditional, graph, &frontier, |stream| {
-                    capture(ordinal, stream)
-                })?;
-                ordinal += 1;
+            CudaGraphSection::Capture => frontier = append(None, &frontier)?,
+            CudaGraphSection::Parallel(left, right) => {
+                let mut a = walk_sections(left, frontier.clone(), append)?;
+                let b = walk_sections(right, frontier.clone(), append)?;
+                if a == frontier {
+                    frontier = b;
+                } else if b != frontier {
+                    a.extend(b);
+                    frontier = a;
+                } else {
+                    frontier = a;
+                }
             }
         }
     }
@@ -457,6 +509,38 @@ mod tests {
     }
 
     #[test]
+    fn captures_join_after_both_paths_and_skip_empty_branches() {
+        use CudaGraphSection::{Capture, Parallel, Stages};
+        let nodes = [CudaGraphStage::Kernel(repeat())];
+        let sections = [
+            Stages(&nodes),
+            Parallel(&[Stages(&nodes), Capture], &[Capture, Stages(&nodes)]),
+            Parallel(&[Stages(&[])], &[Capture]),
+            Stages(&nodes),
+        ];
+        let mut steps = Vec::new();
+        let result = walk_sections(&sections, Vec::new(), &mut |stages, parents| {
+            let parents = parents.iter().map(|p| p.addr()).collect::<Vec<_>>();
+            steps.push((stages.is_none(), parents));
+            Ok::<_, ()>(vec![ptr::without_provenance_mut(steps.len())])
+        })
+        .unwrap();
+        assert_eq!(result[0].addr(), 7);
+        assert_eq!(
+            steps,
+            [
+                (false, vec![]),
+                (false, vec![1]),
+                (true, vec![2]),
+                (true, vec![1]),
+                (false, vec![4]),
+                (true, vec![3, 5]),
+                (false, vec![6]),
+            ]
+        );
+    }
+
+    #[test]
     fn capture_waits_for_all_recorded_operations() {
         let [parent, a, b, joined] = [1, 2, 3, 4].map(ptr::without_provenance_mut);
         let single = capture_completion(&[parent], &[a], |_| unreachable!()).unwrap();
@@ -469,6 +553,64 @@ mod tests {
         assert_eq!(last, joined);
         assert!(capture_completion(&[parent], &[parent], |_| unreachable!()).is_err());
         assert!(capture_completion(&[], &[], |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn nested_groups_keep_their_local_edges_when_rebound() {
+        let root = CudaGraphStage::Kernel(repeat());
+        let inner = [root, root.with_predecessors(&[0])];
+        let outer = [
+            root,
+            CudaGraphStage::Group {
+                stages: &inner,
+                predecessors: &[0],
+            },
+            root.with_predecessors(&[1]),
+        ];
+        let group = CudaGraphStage::Group {
+            stages: &outer,
+            predecessors: &[],
+        };
+        let moved = group.with_predecessors(&[3, 5]);
+        assert!(group.predecessors().is_empty());
+        assert_eq!(moved.predecessors(), &[3, 5]);
+        assert!(check_loop(&[group], repeat()).is_ok());
+        let CudaGraphStage::Group { stages, .. } = moved else {
+            unreachable!()
+        };
+        assert!(stages[0].predecessors().is_empty());
+        assert_eq!(stages[1].predecessors(), &[0]);
+        assert_eq!(stages[2].predecessors(), &[1]);
+        let CudaGraphStage::Group { stages: nested, .. } = stages[1] else {
+            unreachable!()
+        };
+        assert!(nested[0].predecessors().is_empty());
+        assert_eq!(nested[1].predecessors(), &[0]);
+    }
+
+    #[test]
+    fn groups_reject_empty_children_and_hidden_loops() {
+        let body = [CudaGraphStage::Kernel(repeat())];
+        let invalid = [
+            CudaGraphStage::Group {
+                stages: &[],
+                predecessors: &[],
+            },
+            CudaGraphStage::While {
+                body: &body,
+                repeat: repeat(),
+                predecessors: &[],
+            },
+        ];
+        for stage in invalid {
+            let group = [CudaGraphStage::Group {
+                stages: std::slice::from_ref(&stage),
+                predecessors: &[],
+            }];
+            assert!(check_group(&group).is_err());
+            assert!(check_loop(&group, repeat()).is_err());
+            assert!(check_body_sections(&[CudaGraphSection::Stages(&group)]).is_err());
+        }
     }
 
     #[test]
@@ -509,6 +651,13 @@ mod tests {
             assert_eq!(body[2].predecessors(), &[1]);
         }
         assert!(check_loop(&[first], repeat()).is_err());
+        assert!(
+            check_body_sections(&[CudaGraphSection::Parallel(
+                &[],
+                &[CudaGraphSection::Stages(&[first])],
+            )])
+            .is_err()
+        );
     }
 
     #[test]

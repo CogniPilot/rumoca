@@ -1935,6 +1935,23 @@ and changed row IDs. Reservation order can vary across CUDA lanes, so the
 comparison sorts the active changed row IDs for each world. Each graph
 resets its own counters and retains sentinels beyond the active rows.
 
+To check the actual publication order, build `librumoca_counter.so` with
+`cargo xtask verify cuda-counter` as described below. Pass
+`--row-counter "$BUILD/counter"` with the 34-argument deterministic
+`--reference-row-update` cubin. The ordinary and deterministic Warp
+kernels share a symbol. The ordinary kernel only takes 25 arguments.
+The verifier checks the parameter layout before launching either version.
+Both deterministic kernels record per-thread reservations, sort and scan
+them on the GPU, then replay to publish the row IDs. The verifier checks
+the resulting order directly, including uniqueness and untouched padding.
+
+The same flag works with `--standalone-rollout` and forces a fresh row
+kernel build even when other stages come from `--replay-stages`. Each
+Newton iteration completes both passes before the Hessian and gradient
+branches start. Both branches finish before the search direction solve.
+Check counter faults after synchronization. Run the atomic comparison
+separately so its timing keeps the original single-pass row kernel.
+
 Add `--post-line-gradient` when capturing the deterministic traces and
 `--reference-gradient-update "$WARP_GRADIENT_RESET_CUBIN"` when running the
 standalone replay. The capture records the first post-line update before

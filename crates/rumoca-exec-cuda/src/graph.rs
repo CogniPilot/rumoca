@@ -194,6 +194,13 @@ pub enum CudaGraphStage<'stage> {
         enqueue: &'stage dyn Fn(CUstream) -> Result<(), CudaError>,
         predecessors: &'stage [usize],
     },
+    /// Inline a nonempty sequence of stages with local predecessor indices.
+    /// Roots inherit the group's incoming edges. Successors wait for all
+    /// leaves. Groups may nest and may appear in a loop, but cannot contain loops.
+    Group {
+        stages: &'stage [CudaGraphStage<'stage>],
+        predecessors: &'stage [usize],
+    },
     /// Run the body at least once on each graph launch. Its predecessor
     /// indices are local to the body. Multiple loops may appear in sequence.
     /// A loop cannot be nested because CUDA resets its handle only on launch.
@@ -217,11 +224,12 @@ impl<'stage> CudaGraphStage<'stage> {
             Self::Copy { predecessors, .. }
             | Self::Fill { predecessors, .. }
             | Self::Capture { predecessors, .. }
+            | Self::Group { predecessors, .. }
             | Self::While { predecessors, .. } => predecessors,
         }
     }
 
-    /// Rebind the outer dependencies without changing any loop-local edges.
+    /// Rebind outer dependencies without changing edges inside groups or loops.
     #[must_use]
     pub fn with_predecessors(&self, predecessors: &'stage [usize]) -> Self {
         let mut stage = *self;
@@ -230,6 +238,7 @@ impl<'stage> CudaGraphStage<'stage> {
             Self::Copy { predecessors, .. }
             | Self::Fill { predecessors, .. }
             | Self::Capture { predecessors, .. }
+            | Self::Group { predecessors, .. }
             | Self::While { predecessors, .. } => predecessors,
         };
         *edges = predecessors;
@@ -323,12 +332,22 @@ fn append_stages(
     roots: &[RawNode],
 ) -> Result<Vec<RawNode>, CudaError> {
     let mut nodes = Vec::with_capacity(stages.len());
+    let mut leaves = vec![true; stages.len()];
     for stage in stages {
         nodes.push(add_stage_with_roots(
             driver, api, graph, stage, &nodes, roots,
         )?);
+        // The stage was just validated against the earlier nodes. Waiting
+        // for each leaf also waits for every one of its predecessors.
+        for &parent in stage.predecessors() {
+            leaves[parent] = false;
+        }
     }
-    Ok(nodes)
+    Ok(nodes
+        .into_iter()
+        .zip(leaves)
+        .filter_map(|(node, leaf)| leaf.then_some(node))
+        .collect())
 }
 
 fn add_stage_with_roots(
@@ -376,6 +395,14 @@ fn add_stage_with_roots(
         } => add_fill(driver.ctx, api, graph, parents, destination, byte, bytes),
         &CudaGraphStage::Capture { enqueue, .. } => {
             conditional::append_capture(driver, api, graph, parents, enqueue)
+        }
+        &CudaGraphStage::Group { stages, .. } => {
+            conditional::check_group(stages)?;
+            let leaves = append_stages(driver, api, graph, stages, parents)?;
+            match leaves.as_slice() {
+                [node] => Ok(*node),
+                _ => add_empty(api, graph, &leaves),
+            }
         }
         &CudaGraphStage::While { body, repeat, .. } => {
             conditional::append_loop(driver, api, graph, parents, body, repeat)

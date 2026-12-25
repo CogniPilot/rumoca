@@ -3,12 +3,20 @@
 
 //! Publish tracked scalar constraints from the live Newton line search.
 
+mod prefix;
+
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, ROWS, Result,
     Routing, Source, State, UNWRITTEN, contact_rows, line, row_cells, warp_abi::contiguous,
     warp_abi::domain, world_count, worlds,
 };
+use prefix::Prefix;
 use std::{ffi::OsString, path::Path};
+
+pub(crate) struct Deployment<'a> {
+    pub(crate) artifact: &'a Path,
+    pub(crate) ordered: Option<(&'a Path, &'a Path)>,
+}
 
 pub(crate) struct Replay {
     candidate: Update,
@@ -17,6 +25,7 @@ pub(crate) struct Replay {
 }
 
 struct Update {
+    prefix: Option<Prefix>,
     module: CUmodule,
     entry: String,
     state: CUdeviceptr,
@@ -80,10 +89,16 @@ impl Replay {
         state: &State,
         active: CUdeviceptr,
         line: &line::Replay,
-        artifact: &Path,
+        deployment: Deployment<'_>,
         args: &mut impl Iterator<Item = OsString>,
     ) -> Result<Self> {
-        let reset_module = source.device.load_cubin(artifact)?;
+        let reset_module = source.device.load_cubin(deployment.artifact)?;
+        let marker = source
+            .device
+            .optional_global_u32(reset_module, "SonicOrderedRowsV1")?;
+        if marker != deployment.ordered.map(|_| 128) {
+            return Err("row kernel and counter deployment disagree".into());
+        }
         let inputs = common_inputs(source, routing, &state.rows, active)?;
         let reference = source.reference(|| {
             let reference = args.next().ok_or("missing pinned row update cubin")?;
@@ -100,6 +115,7 @@ impl Replay {
                 state.row_state,
                 &inputs,
                 line.reference_row_inputs()?,
+                deployment.ordered,
             )
         })?;
         Ok(Self {
@@ -110,6 +126,7 @@ impl Replay {
                 state.row_state,
                 &inputs,
                 line.row_inputs(),
+                deployment.ordered,
             )?,
             reference,
             reset_module,
@@ -132,15 +149,38 @@ impl Replay {
         Ok(())
     }
 
+    pub(crate) fn with_passes<T>(
+        &self,
+        source: &Source<'_>,
+        stages: &[CudaGraphStage<'_>],
+        index: usize,
+        build: impl FnOnce(&[CudaGraphStage<'_>]) -> Result<T>,
+    ) -> Result<T> {
+        self.candidate.with_passes(source, stages, index, build)
+    }
+
+    pub(crate) fn check_fault(&self, source: &Source<'_>) -> Result<()> {
+        if let Some(prefix) = &self.candidate.prefix {
+            prefix.check_fault(source.device)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
         let reference = self
             .reference
             .as_ref()
             .ok_or("missing diagnostic row update")?;
         let stages = reference.stages(source, self.reset_module, &[], &[0, 1])?;
-        let graph = unsafe { source.device.build_graph(&stages) }?;
+        let graph = reference.with_passes(source, &stages, 2, |nodes| {
+            Ok(unsafe { source.device.build_graph(nodes) }?)
+        })?;
         unsafe { graph.enqueue(CUstream::null()) }?;
         source.device.synchronize()?;
+        self.check_fault(source)?;
+        if let Some(prefix) = &reference.prefix {
+            prefix.check_fault(source.device)?;
+        }
         let mut total = 0;
         for (name, actual, expected) in [
             ("force", self.candidate.force, reference.force),
@@ -150,9 +190,14 @@ impl Replay {
             total += check_row_padding(routing, name, &values)?;
         }
         let (quadratic, stable) = self.compare_changes(source, routing, reference)?;
+        let mode = if reference.prefix.is_some() {
+            "ordered"
+        } else {
+            "sorted"
+        };
         total += 2 * world_count() + quadratic;
         println!(
-            "Newton row update: {total} matching values, {quadratic} quadratic transitions, \
+            "Newton row update: {total} matching values, {quadratic} {mode} quadratic transitions, \
              {stable} active worlds with unchanged state"
         );
         Ok(total)
@@ -193,8 +238,11 @@ impl Replay {
                 );
             }
             let start = world * ROWS;
-            let actual = canonical_ids(&mut candidate[start..start + ROWS], count, active)?;
-            let expected = canonical_ids(&mut reference[start..start + ROWS], count, active)?;
+            let ordered = self.candidate.prefix.is_some();
+            let actual =
+                canonical_ids(&mut candidate[start..start + ROWS], count, active, ordered)?;
+            let expected =
+                canonical_ids(&mut reference[start..start + ROWS], count, active, ordered)?;
             if actual != expected {
                 return Err(format!("quadratic transitions differ in world {world}").into());
             }
@@ -206,6 +254,19 @@ impl Replay {
 }
 
 impl Update {
+    fn with_passes<T>(
+        &self,
+        source: &Source<'_>,
+        stages: &[CudaGraphStage<'_>],
+        index: usize,
+        build: impl FnOnce(&[CudaGraphStage<'_>]) -> Result<T>,
+    ) -> Result<T> {
+        match &self.prefix {
+            Some(prefix) => prefix.expand(source.device, stages, index, build),
+            None => build(stages),
+        }
+    }
+
     fn new(
         source: &Source<'_>,
         module: CUmodule,
@@ -213,6 +274,7 @@ impl Update {
         init_state: CUdeviceptr,
         inputs: &Inputs,
         (residual, exhausted): (CUdeviceptr, CUdeviceptr),
+        ordered: Option<(&Path, &Path)>,
     ) -> Result<Self> {
         let [force, state, ids] = [
             source.output(row_cells())?,
@@ -220,6 +282,18 @@ impl Update {
             source.output(row_cells())?,
         ];
         let quadratic = source.output(world_count())?;
+        let prefix = ordered
+            .map(|(radix, counter)| {
+                Prefix::prepare(
+                    source.device,
+                    radix,
+                    counter,
+                    world_count(),
+                    ROWS,
+                    quadratic,
+                )
+            })
+            .transpose()?;
         let changes = source.output(world_count())?;
         let mut arguments = inputs.parameters.clone();
         arguments.extend([
@@ -236,6 +310,7 @@ impl Update {
             empty(),
         ]);
         Ok(Self {
+            prefix,
             module,
             entry,
             state,
@@ -385,16 +460,44 @@ fn check_row_padding(routing: &Routing, name: &str, values: &[u32]) -> Result<us
     Ok(total)
 }
 
-fn canonical_ids(row: &mut [u32], count: usize, active: usize) -> Result<&[u32]> {
-    let (ids, padding) = row.split_at_mut(count);
+fn canonical_ids(row: &mut [u32], count: usize, active: usize, ordered: bool) -> Result<&[u32]> {
+    let (ids, padding) = row
+        .split_at_mut_checked(count)
+        .ok_or("changed row count exceeds capacity")?;
     if padding.iter().any(|&word| word != UNWRITTEN) {
         return Err("row update wrote past the changed row count".into());
     }
-    ids.sort_unstable();
+    if !ordered {
+        ids.sort_unstable();
+    }
     if ids.last().is_some_and(|&id| id as usize >= active)
-        || ids.windows(2).any(|pair| pair[0] == pair[1])
+        || ids.windows(2).any(|pair| pair[0] >= pair[1])
     {
-        return Err("row update published invalid or duplicate IDs".into());
+        return Err("row update published invalid, duplicate or misordered IDs".into());
     }
     Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UNWRITTEN, canonical_ids};
+
+    #[test]
+    fn ordered_updates_cannot_hide_permutations() {
+        let mut row = [2, 0, UNWRITTEN];
+        assert!(canonical_ids(&mut row, 2, 3, true).is_err());
+        assert_eq!(canonical_ids(&mut row, 2, 3, false).unwrap(), &[0, 2]);
+        assert_eq!(canonical_ids(&mut row, 2, 3, true).unwrap(), &[0, 2]);
+    }
+
+    #[test]
+    fn changed_ids_check_padding_counts_and_bounds() {
+        for ordered in [false, true] {
+            assert!(canonical_ids(&mut [0, 0], 2, 2, ordered).is_err());
+            assert!(canonical_ids(&mut [0, 1], 1, 2, ordered).is_err());
+            assert!(canonical_ids(&mut [1], 1, 1, ordered).is_err());
+            assert!(canonical_ids(&mut [0], 2, 1, ordered).is_err());
+            assert!(canonical_ids(&mut [UNWRITTEN], 0, 0, ordered).is_ok());
+        }
+    }
 }

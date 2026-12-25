@@ -431,6 +431,62 @@ fn standalone_rollout_excludes_reference_kernels() {
 }
 
 #[test]
+fn row_counter_requires_a_row_kernel_and_a_counter_library() -> anyhow::Result<()> {
+    let mut audit = ROLLOUT
+        .iter()
+        .copied()
+        .take_while(|&arg| arg != "--euler-build")
+        .collect::<Vec<_>>();
+    let directory = tempfile::tempdir()?;
+    audit.extend(["--row-counter", directory.path().to_str().unwrap()]);
+    assert_eq!(
+        Cli::try_parse_from(&audit).unwrap_err().kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    audit.extend([
+        "--reference-ray",
+        "mass.cubin",
+        "jacobian.cubin",
+        "--reference-line-search",
+        "line.cubin",
+        "--reference-row-update",
+        "ordered.cubin",
+    ]);
+    let options = Cli::try_parse_from(&audit)?.options;
+    assert_eq!(options.row_counter.as_deref(), Some(directory.path()));
+    let error = super::run(directory.path(), &options).unwrap_err();
+    assert!(error.to_string().contains("librumoca_counter.so"));
+    Ok(())
+}
+
+#[test]
+fn ordered_rows_allow_stage_replay_but_exclude_atomic_comparisons() -> anyhow::Result<()> {
+    let mut cli = ROLLOUT.to_vec();
+    assert!(Cli::try_parse_from(&cli)?.options.row_counter.is_none());
+    cli.extend(["--row-counter", "counter", "--replay-stages", "previous"]);
+    let args = Cli::try_parse_from(&cli)?.options;
+    assert_eq!(args.row_counter, Some("counter".into()));
+    assert_eq!(args.replay_stages, Some("previous".into()));
+    cli.extend([
+        "--compare-atomic-scatter",
+        "--warp-gradient",
+        "--direct-scatter",
+        "--fused-scatter",
+        "--policy-build",
+        "policy",
+        "--ppo-epochs",
+        "5",
+        "--rollout-samples",
+        "9",
+    ]);
+    assert_eq!(
+        Cli::try_parse_from(cli).unwrap_err().kind(),
+        ErrorKind::ArgumentConflict
+    );
+    Ok(())
+}
+
+#[test]
 fn atomic_scatter_needs_a_separate_checked_ppo_timing() -> anyhow::Result<()> {
     let mut cli = ROLLOUT.to_vec();
     cli.push("--compare-atomic-scatter");

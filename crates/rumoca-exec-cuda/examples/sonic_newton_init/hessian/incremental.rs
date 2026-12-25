@@ -57,11 +57,7 @@ pub(crate) struct Replay {
 }
 
 impl Replay {
-    pub(crate) fn iteration(
-        &self,
-        source: &Source<'_>,
-        resets: [usize; 2],
-    ) -> Result<crate::iteration::Kernel> {
+    pub(crate) fn iteration(&self, source: &Source<'_>) -> Result<crate::iteration::Kernel> {
         crate::iteration::Kernel::linear(
             source,
             self.module,
@@ -69,12 +65,8 @@ impl Replay {
             self.slots * WARP,
             BLOCK,
             self.arguments.clone(),
-            &[4, resets[0], resets[1]],
+            &[0, 1],
         )
-    }
-
-    pub(crate) fn capture_publish(&self, source: &Source<'_>, stream: CUstream) -> Result<()> {
-        self.scatter.enqueue(source.device, stream)
     }
 
     pub(crate) fn reset_stages(&self) -> [CudaGraphStage<'static>; 2] {

@@ -797,15 +797,22 @@ fn launch(
         if let Some(incremental) = incremental.as_deref() {
             incremental.extend_graph(source, &mut stages)?;
         }
-        Some(if let Some(entry) = cooperative {
-            cooperative_search::replace_initial(
-                source,
-                entry,
-                &stages[search::CLOCK_NODES..],
-                search::CLOCK_NODES,
-            )?
+        let build = |stages: &[CudaGraphStage<'_>]| -> Result<_> {
+            if let Some(entry) = cooperative {
+                cooperative_search::replace_initial(
+                    source,
+                    entry,
+                    &stages[search::CLOCK_NODES..],
+                    search::CLOCK_NODES,
+                )
+            } else {
+                Ok(unsafe { source.device.build_graph(stages) }?)
+            }
+        };
+        Some(if let Some(rows) = live.rows {
+            rows.with_passes(source, &stages, 13, build)?
         } else {
-            unsafe { source.device.build_graph(&stages) }?
+            build(&stages)?
         })
     } else {
         None
@@ -1030,6 +1037,45 @@ struct PostLine {
     convergence: Option<convergence::Replay>,
 }
 
+fn prepare_rows(
+    source: &Source<'_>,
+    inputs: &PostLineInputs<'_>,
+    line: &line::Replay,
+    artifact: OsString,
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<row_update::Replay> {
+    let (artifact, counter) = if artifact == "--ordered-rows" {
+        let counter = args.next().ok_or("missing row counter directory")?;
+        (
+            args.next().ok_or("missing ordered row kernel")?,
+            Some(counter),
+        )
+    } else {
+        (artifact, None)
+    };
+    let ordered = match &counter {
+        Some(path) => {
+            let hessian = inputs
+                .hessian
+                .ok_or("ordered rows require a resident Hessian")?;
+            Some((hessian.scatter_artifacts()[0], Path::new(path)))
+        }
+        None => None,
+    };
+    row_update::Replay::prepare(
+        source,
+        inputs.routing,
+        inputs.state,
+        inputs.active,
+        line,
+        row_update::Deployment {
+            artifact: Path::new(&artifact),
+            ordered,
+        },
+        args,
+    )
+}
+
 fn prepare_post_line(
     source: &Source<'_>,
     inputs: PostLineInputs<'_>,
@@ -1041,15 +1087,7 @@ fn prepare_post_line(
     let line = inputs
         .line
         .ok_or("tracked rows need the resident line search")?;
-    let rows = row_update::Replay::prepare(
-        source,
-        inputs.routing,
-        inputs.state,
-        inputs.active,
-        line,
-        Path::new(&artifact),
-        args,
-    )?;
+    let rows = prepare_rows(source, &inputs, line, artifact, args)?;
     let gradient = args
         .next()
         .map(|artifact| {

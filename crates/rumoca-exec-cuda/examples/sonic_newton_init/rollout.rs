@@ -328,6 +328,7 @@ impl<'a> Step<'a> {
     }
 
     fn check_faults(&self, source: &Source<'_>) -> Result<()> {
+        self.iteration.rows.check_fault(source)?;
         self.matrix.check_fault(source)?;
         self.delta.check_fault(source)?;
         self.scatter.check_fault(source)?;

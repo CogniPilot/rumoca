@@ -151,6 +151,10 @@ impl Replay {
         self.scatter.is_some()
     }
 
+    pub(crate) fn publication(&self) -> Option<&Scatter> {
+        self.scatter.as_ref()
+    }
+
     pub(crate) fn publish(&self, source: &Source<'_>, stream: CUstream) -> Result<()> {
         if let Some(scatter) = &self.scatter {
             scatter.enqueue(source.device, stream)?;

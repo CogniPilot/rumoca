@@ -67,9 +67,18 @@ pub(crate) struct NewtonInitArgs {
     /// Extend the resident graph through the first line search and check it against pinned Warp.
     #[arg(long, requires = "reference_ray")]
     reference_line_search: Option<PathBuf>,
-    /// Compare the line-search row updates to the pinned ordinary Warp constraint kernel.
-    #[arg(long, requires = "reference_line_search")]
+    /// Compare the row updates with the matching Warp kernel. Use the deterministic
+    /// counter ABI with --row-counter and the ordinary atomic ABI otherwise.
+    #[arg(long, group = "row_mode", requires = "reference_line_search")]
     reference_row_update: Option<PathBuf>,
+    /// Rebuild the two-pass Newton row updates using this cuda-counter build.
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires_all = ["resident_hessian", "row_mode"],
+        conflicts_with = "compare_atomic_scatter"
+    )]
+    row_counter: Option<PathBuf>,
     /// Replay the retained and rebuilt gradients and audit the pinned Warp reset kernel.
     #[arg(long, requires = "reference_row_update")]
     reference_gradient_update: Option<PathBuf>,
@@ -127,7 +136,7 @@ pub(crate) struct NewtonInitArgs {
     /// Run the complete resident graph without supplying or loading Warp kernels.
     #[arg(
         long,
-        group = "solve_mode",
+        groups = ["solve_mode", "row_mode"],
         requires_all = ["live_constraint_prefix", "live_contact_publication"],
         conflicts_with_all = ["reference_hessian_seed", "reference_ray", "native_rollout", "live_convex_gjk"],
     )]
@@ -230,6 +239,14 @@ pub(crate) struct NewtonInitArgs {
 
 pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     rollout_batch::validate(args)?;
+    if let Some(directory) = &args.row_counter {
+        let library = directory.join("librumoca_counter.so");
+        ensure!(
+            library.is_file(),
+            "missing --row-counter library {}",
+            library.display()
+        );
+    }
     ensure!(
         !args.device.check
             || !args.trace.is_empty()

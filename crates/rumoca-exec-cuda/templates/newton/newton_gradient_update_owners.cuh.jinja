@@ -5,3 +5,11 @@
     ("UPDATE", ["real", "real", "real", "real", "boolean"], [[], [], [], [], []], "real", [], false),
 ] %}
 {%- set result_tuples = {"UPDATE": ["real", "real"]} %}
+{%- if not dense_factor|default(false) %}
+{%- set signatures = signatures + [
+    ("PREPARE", ["real", "real", "boolean"], [[], [], []], "real", [], false),
+    ("QUOTIENT", ["real", "real"], [[], []], "real", [], false),
+    ("SCALE", ["real"], [[2]], "real", [], false),
+] %}
+{%- set result_tuples = {"UPDATE": ["real", "real"], "PREPARE": ["real", "boolean"]} %}
+{%- endif %}

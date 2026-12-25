@@ -283,7 +283,20 @@ SM86 with CUDA 13.4.92. Applying the minus sign to the gradient inside
 Modelica's explicit fused multiply-add reduced that to six bytes in
 three instructions. The load, fused operation and store still differ
 in register assignment or sign encoding. The audit matched the CUDA
-parameter layouts for 16 Newton entries. All 16 had instruction differences.
+parameter layouts for 16 Newton entries. The initial audit found instruction
+differences in all 16. Reproducing Warp's tensor addressing in the force
+seed and the guarded scale quotient in the Modelica gradient update now
+matches those two SM86 instruction sections exactly (6,784 and 5,120 bytes).
+The other 14 entries still have differences.
+
+The deterministic row diagnostic uses Warp's 34-argument layout. The
+two-pass kernel reserves changed rows by world and thread ordinal with
+an intervening device sort and prefix scan. It matched all 255 changed
+row IDs in publication order on the collision capture and produced no
+changes on the free capture. The ordinary 25-argument diagnostic sorts
+the IDs on the host for a set comparison. The conditional Newton graph
+now forks after the row update and joins the Hessian and gradient branches
+before Cholesky, following MuJoCo Warp 4.1.0's solver schedule.
 
 The 24-world collision and free snapshots matched 11,186 and 6,768
 complete-solve values bitwise. A separate probe of `NewtonStages.recover`
@@ -992,8 +1005,23 @@ in the same invocation.
 | Paired | 9 | 66.548 | 50.824 | 58.727 | 1.1555× |
 | Paired repeat with persistent fault checks | 9 | 59.888 | 54.094 | 57.720 | 1.0670× |
 | Paired with revised force recovery | 9 | 59.905 | 49.479 | 58.993 | 1.1923× |
+| Paired with parallel Newton branches | 9 | 59.404 | 49.598 | 58.095 | 1.1713× |
 
-The repeat retained collision and Newton errors across all ticks of
+The parallel run measured 44,639 policy transitions/s for atomic Rumoca
+and 38,110 for default Warp. Relative to the deterministic capture, the
+atomic warmup changed the contact count on one of 8,856 world steps and
+the solver iteration count on 63. The maximum absolute difference across
+actor, critic and Adam values was 1.84 × 10⁻⁵. This comparison measures
+throughput on the hosted linear policy workload. It cannot establish
+learning equivalence or end-to-end performance in mjlab.
+
+The table uses single-pass row reservations in both Rumoca columns.
+In a separate nine-sample replay, `--row-counter` also ordered the changed
+row IDs before incremental Hessian assembly. That replay took 84.422 ms
+per update (26,226 transitions/s) and matched 5,136,480 Newton and status
+values, 139,482 controller values and 2,880 PPO words bitwise.
+
+The repeat with persistent fault checks retained collision and Newton errors across all ticks of
 each sample. The deterministic warmup checked 5,136,480 Newton and
 status words, 139,482 controller values and 2,880 learner words.
 Atomic Rumoca measured 40,929 transitions/s, deterministic Rumoca

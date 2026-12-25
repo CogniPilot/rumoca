@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tracked constraint launch follows MuJoCo Warp 4.1.0, solver.py.
 // Copyright 2025 The Newton Developers.
+// Ordered counter layout and replay follow NVIDIA Warp 1.20.1, deterministic.h.
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
 // Copyright 2026 CogniPilot Foundation.
 #include "newton_row_update_owners.cuh"
 #include "warp_launch_abi.cuh"
@@ -26,7 +28,62 @@ __device__ size_t physical_thread() {
     return size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
         + size_t(blockIdx.x * blockDim.x + threadIdx.x);
 }
+
+#ifdef RMC_NEWTON_ORDERED_ROWS
+using sonic_warp::ScatterFloat;
+
+struct OrderedCounter {
+    int64_t* keys;
+    int* values;
+    int* destinations;
+    int* prefixes;
+    int* record_slots;
+    int* cursors;
+    int* count;
+    int capacity;
+    int records_per_thread;
+    Tensor<int> target;
+    int target_size;
+};
+static_assert(sizeof(OrderedCounter) == 128);
+
+__device__ int counter_fault(int* fault, int code) {
+    if (fault != nullptr) atomicCAS(fault, 0, code);
+    return -1;
 }
+
+// Record each reservation in physical thread and call order. The intervening
+// scan maps its original slot to a stable, world-local changed-row index.
+__device__ int change_slot(const OrderedCounter& buffer, int phase, int* fault,
+                           size_t thread, int world, int width) {
+    const int cursor = atomicAdd(&buffer.cursors[thread], 1);
+    if (cursor < 0 || cursor >= buffer.records_per_thread) return counter_fault(fault, 1);
+    const int64_t ordinal = int64_t(thread) * buffer.records_per_thread + cursor;
+    if (ordinal < 0 || ordinal >= buffer.capacity) return counter_fault(fault, 1);
+    if (phase == 0) {
+        const int slot = atomicAdd(buffer.count, 1);
+        if (slot < 0 || slot >= buffer.capacity) return counter_fault(fault, 1);
+        buffer.record_slots[ordinal] = slot;
+        buffer.destinations[ordinal] = world;
+        buffer.keys[slot] = (int64_t(world) << 32) | ordinal;
+        buffer.values[slot] = 1;
+        return -1;
+    }
+    const int slot = buffer.record_slots[ordinal];
+    if (slot < 0 || slot >= buffer.capacity || buffer.destinations[ordinal] != world
+        || buffer.values[slot] != 1) return counter_fault(fault, 2);
+    const int index = buffer.prefixes[slot];
+    if (index < 0 || index >= width) return counter_fault(fault, 2);
+    return index;
+}
+#endif
+}
+
+#ifdef RMC_NEWTON_ORDERED_ROWS
+extern "C" {
+__device__ __constant__ unsigned SonicOrderedRowsV1 = sizeof(OrderedCounter);
+}
+#endif
 
 extern "C" __global__ void sonic_newton_reset_row_changes(
     Launch1 dim, Tensor<int> quadratic, Tensor<int> states)
@@ -47,12 +104,32 @@ extern "C" __global__ void sonic_newton_update_rows(
     Tensor<float> residual, Tensor<bool> exhausted, Tensor<bool> done,
     Tensor<float> force, Tensor<int> state, Tensor<int> changed_ids, Tensor<int> quadratic_changes,
     Tensor<int> state_changes, Tensor<float> /* cone coefficient */, Tensor<float> /* cone weight */,
-    Tensor<int> /* cone base */)
+    Tensor<int> /* cone base */
+#ifdef RMC_NEWTON_ORDERED_ROWS
+    , int phase, int /* debug */, int* fault, OrderedCounter counter,
+    ScatterFloat, ScatterFloat, ScatterFloat, ScatterFloat, ScatterFloat
+#endif
+)
 {
     const size_t thread = physical_thread();
     if (thread >= dim.size) return;
+#ifdef RMC_NEWTON_ORDERED_ROWS
+    if ((phase != 0 && phase != 1) || stride <= 0 || dim.shape[1] == 0
+        || counter.records_per_thread <= 0 || counter.capacity <= 0
+        || dim.size > size_t(counter.capacity)
+        || dim.size * counter.records_per_thread > size_t(counter.capacity)) {
+        counter_fault(fault, 1);
+        return;
+    }
+#endif
     const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
     const int world = logical / dim.shape[1], lane = logical % dim.shape[1];
+#ifdef RMC_NEWTON_ORDERED_ROWS
+    if (world < 0 || world >= counter.target_size || world >= changed_ids.shape[0]) {
+        counter_fault(fault, 1);
+        return;
+    }
+#endif
     if (at(done, world)) return;
 
     const int equalities = at(ne, world), friction_end = equalities + at(nf, world);
@@ -66,17 +143,35 @@ extern "C" __global__ void sonic_newton_update_rows(
         const int64_t previous = published_state;
         int64_t next = -1;
         bool quadratic_changed = false, state_changed = false;
+#ifdef RMC_NEWTON_ORDERED_ROWS
+        float published_force;
+#else
         float &published_force = at(force, world, row);
+#endif
         const void* in[] = {&at(residual, world, row), &at(diagonal, world, row),
                             &loss, &equality, &friction, &previous};
         void* out[] = {&published_force, &next, &quadratic_changed, &state_changed};
         if (RMC_NEWTON_ROW_UPDATE(in, out, nullptr)) published_force = NAN;
+#ifdef RMC_NEWTON_ORDERED_ROWS
+        if (phase == 1) {
+            at(force, world, row) = published_force;
+            published_state = int(next);
+        }
+        if (quadratic_changed) {
+            const int slot = change_slot(counter, phase, fault, thread, world, changed_ids.shape[1]);
+            if (slot >= 0) at(changed_ids, world, slot) = row;
+        }
+#else
         published_state = int(next);
         if (quadratic_changed) {
             const int slot = atomicAdd(&at(quadratic_changes, world), 1);
             at(changed_ids, world, slot) = row;
         }
+#endif
         changes += int(state_changed);
     }
+#ifdef RMC_NEWTON_ORDERED_ROWS
+    if (phase == 0) return;
+#endif
     if (changes) atomicAdd(&at(state_changes, world), changes);
 }

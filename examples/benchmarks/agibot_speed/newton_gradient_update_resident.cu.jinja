@@ -15,6 +15,34 @@ __device__ T& world_item(Tensor<T> const& tensor, int world) {
     const auto offset = size_t(coordinate) * size_t(tensor.strides[0]);
     return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
 }
+
+struct Step {
+    float scale, initial_ratio;
+    bool divide;
+};
+
+__device__ Step prepare(float scale, float alpha, bool changed) {
+    const void* in[] = {&scale, &alpha, &changed};
+    Step step;
+    void* out[] = {&step.scale, &step.initial_ratio, &step.divide};
+    if (RMC_NEWTON_GRADIENT_PREPARE(in, out, nullptr)) return {NAN, NAN, false};
+    return step;
+}
+
+__device__ float quotient(float next_scale, float scale) {
+    const void* in[] = {&next_scale, &scale};
+    float ratio;
+    void* out[] = {&ratio};
+    return RMC_NEWTON_GRADIENT_QUOTIENT(in, out, nullptr) ? NAN : ratio;
+}
+
+__device__ float scale_entry(float entry, float factor) {
+    const float operands[] = {entry, factor};
+    const void* in[] = {operands};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_GRADIENT_SCALE(in, out, nullptr) ? NAN : result;
+}
 }
 
 extern "C" __global__ void sonic_newton_gradient_update(
@@ -25,16 +53,31 @@ extern "C" __global__ void sonic_newton_gradient_update(
         * size_t(gridDim.x * blockDim.x) + size_t(blockIdx.x * blockDim.x + threadIdx.x);
     if (thread >= dim.size) return;
     const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
-    const bool finished = world_item(done, world);
-    const bool changed = world_item(changed_count, world) != 0;
-    world_item(unchanged, world) = finished || !changed;
-    if (finished) return;
+    bool retain = world_item(done, world);
+    if (!retain) retain = world_item(changed_count, world) == 0;
+    world_item(unchanged, world) = retain;
+    if (world_item(done, world)) return;
 
-    float &old_scale = world_item(scale, world), &old_norm = world_item(norm, world);
-    float &old_decrement = world_item(decrement, world);
-    const void* in[] = {&old_scale, &old_norm, &old_decrement, &world_item(alpha, world), &changed};
-    void* out[] = {&old_scale, &old_norm, &old_decrement};
-    if (RMC_NEWTON_GRADIENT_UPDATE(in, out, nullptr)) old_scale = NAN;
+    if (world_item(changed_count, world) == 0) {
+        const float current = world_item(scale, world);
+        const float alpha_value = world_item(alpha, world);
+        const Step step = prepare(current, alpha_value, false);
+        // Warp recomputes the same nonzero predicate after the divide rather
+        // than holding it across the slow path. Both tests use the same inputs.
+        float divided;
+        if (step.divide) divided = quotient(step.scale, current);
+        const float ratio = prepare(current, alpha_value, false).divide
+            ? divided : step.initial_ratio;
+        const float factor = scale_entry(ratio, ratio);
+        world_item(norm, world) = scale_entry(world_item(norm, world), factor);
+        world_item(decrement, world) = scale_entry(world_item(decrement, world), factor);
+        world_item(scale, world) = step.scale;
+        return;
+    }
+    const Step reset = prepare(0, 0, true);
+    world_item(norm, world) = reset.initial_ratio;
+    world_item(decrement, world) = reset.initial_ratio;
+    world_item(scale, world) = reset.scale;
 }
 
 extern "C" __global__ void sonic_newton_widen_changed_rows(

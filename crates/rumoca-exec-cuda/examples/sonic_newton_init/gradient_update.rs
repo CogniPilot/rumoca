@@ -80,41 +80,54 @@ impl Replay {
             scale,
             unchanged,
         ];
+        // With a transpose the rows are already addressed by the narrow
+        // change counts. Only the legacy gather needs a widened mask.
+        if self.transpose.is_some() {
+            return Ok(vec![crate::iteration::Kernel::linear(
+                source,
+                self.module,
+                "sonic_newton_gradient_update",
+                1,
+                BLOCK,
+                args,
+                &[],
+            )?]);
+        }
         [
             (
                 self.module,
                 "sonic_newton_widen_changed_rows",
                 1,
                 self.gate_args.to_vec(),
-                &[4][..],
+                &[][..],
             ),
             (
                 self.module,
                 "sonic_newton_gradient_update",
                 1,
                 args,
-                &[4][..],
+                &[][..],
             ),
             (
                 init,
                 "sonic_newton_constraint_force",
                 DOFS,
                 self.rebuild_args[0].clone(),
-                &[5][..],
+                &[0][..],
             ),
             (
                 init,
                 "sonic_newton_gradient",
                 DOFS,
                 self.rebuild_args[1].clone(),
-                &[7][..],
+                &[2][..],
             ),
             (
                 init,
                 "sonic_newton_gradient_norm",
                 1,
                 self.rebuild_args[2].clone(),
-                &[6, 8][..],
+                &[1, 3][..],
             ),
         ]
         .into_iter()
