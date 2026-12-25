@@ -109,6 +109,27 @@ fn row(text: &mut String, name: &str, base: f64, head: f64, change: Option<f64>)
     let _ = writeln!(text, "  {name:<16}{base:>12.3}{head:>12.3}{change:>10}");
 }
 
+/// The first and last phase of the front end: the model's own compile, after
+/// the library is loaded and before Solve.
+const FRONT_END: [&str; 2] = ["Instantiate", "ToDae"];
+
+/// The front end as one cost: where a change that stops before Solve shows
+/// whole, and what a hand count of one model's compile measures.
+fn front_end(phases: &[PhaseCost]) -> PhaseCost {
+    let at = |name: &str| COMPARED_PHASES.iter().position(|phase| *phase == name);
+    let (Some(first), Some(last)) = (at(FRONT_END[0]), at(FRONT_END[1])) else {
+        return PhaseCost::default();
+    };
+    phases
+        .iter()
+        .take(last + 1)
+        .skip(first)
+        .fold(PhaseCost::default(), |sum, phase| PhaseCost {
+            instructions: sum.instructions + phase.instructions,
+            seconds: sum.seconds + phase.seconds,
+        })
+}
+
 /// The table of a comparison.
 pub(crate) fn render(report: &Report) -> String {
     let mut text = String::new();
@@ -121,6 +142,14 @@ pub(crate) fn render(report: &Report) -> String {
     let _ = writeln!(text, "head {}", report.head_commit);
     let _ = writeln!(text, "built with `{}`", report.build.command);
     let _ = writeln!(text, "{}; {}", report.build.rustc, report.build.perf);
+    let _ = writeln!(
+        text,
+        "phases: {}; `front end` is {} through {}; `whole run` is every instruction of the run, \
+         what follows the last phase included",
+        report.phases.join(", "),
+        FRONT_END[0],
+        FRONT_END[1]
+    );
     for model in &report.models {
         let _ = writeln!(text, "\n{}", model.model);
         let (base, head, stages) = match &model.outcome {
@@ -157,6 +186,14 @@ pub(crate) fn render(report: &Report) -> String {
                 phase_change(base, head),
             );
         }
+        let (front_base, front_head) = (front_end(&base.phases), front_end(&head.phases));
+        row(
+            &mut text,
+            "front end",
+            front_base.instructions,
+            front_head.instructions,
+            phase_change(front_base, front_head),
+        );
         let (base, head) = (base.total as f64, head.total as f64);
         row(
             &mut text,
@@ -249,21 +286,33 @@ mod tests {
         assert_eq!(lines[1], format!("base {}", "b".repeat(40)));
         assert_eq!(lines[2], format!("head {}", "a".repeat(40)));
         assert_eq!(lines[3], "built with `cargo build --locked`");
-        assert_eq!(lines[6], "Lib.Model");
-        assert_eq!(lines[7], "  stage files: DAE same, Solve model differs");
+        assert_eq!(lines[7], "Lib.Model");
+        assert_eq!(lines[8], "  stage files: DAE same, Solve model differs");
         assert_eq!(
-            lines[9],
+            lines[10],
             "  SourceRootLoad         4.000       5.000    +25.0%"
         );
         assert_eq!(
-            lines[10],
+            lines[11],
             "  Instantiate            2.000       2.000     +0.0%"
         );
         assert_eq!(
-            lines[16],
+            lines[17],
+            "  front end              8.000       8.000     +0.0%"
+        );
+        assert_eq!(
+            lines[18],
             "  whole run             20.000      21.000     +5.0%"
         );
-        assert_eq!(lines.len(), 17);
+        assert_eq!(lines.len(), 19);
+    }
+
+    #[test]
+    fn the_front_end_is_instantiate_through_to_dae_without_load_or_solve() {
+        let mut phases = vec![phase(1.0, 1.0); COMPARED_PHASES.len()];
+        phases[0] = phase(100.0, 9.0);
+        phases[5] = phase(50.0, 9.0);
+        assert_eq!(front_end(&phases), phase(4.0, 4.0));
     }
 
     #[test]
@@ -275,11 +324,21 @@ mod tests {
         let text = render(&report(vec![model]));
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
-            lines[9],
+            lines[5],
+            "phases: SourceRootLoad, Instantiate, Typecheck, Flatten, ToDae, Solve, SimBuild; \
+             `front end` is Instantiate through ToDae; `whole run` is every instruction of the \
+             run, what follows the last phase included"
+        );
+        assert_eq!(
+            lines[10],
             "  SourceRootLoad         0.040       0.050     short"
         );
         assert_eq!(
-            lines[16],
+            lines[17],
+            "  front end              0.080       0.080     short"
+        );
+        assert_eq!(
+            lines[18],
             "  whole run              0.300       0.330    +10.0%"
         );
     }

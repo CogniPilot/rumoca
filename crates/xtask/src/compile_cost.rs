@@ -37,13 +37,15 @@ use phases::{COMPARED_PHASES, PERF_EVENT, RunCost, agreed_run, run_cost};
 use report::{Build, ModelReport, Outcome, Report, SideCost, Stage, render};
 
 /// The models compared: the ones the MSL gate lists as its slowest compiles.
-const MODELS: [&str; 5] = [
+const MODELS: [&str; 6] = [
     "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines\
      .ComparisonPolyphase.IMC_DOL_CommonLeakage",
     "Modelica.Mechanics.MultiBody.Examples.Loops.EngineV6_analytic",
     "Modelica.Mechanics.MultiBody.Examples.Systems.RobotR3.FullRobot",
     "Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation",
     "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkFourBitBinaryAdder",
+    "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines\
+     .SynchronousMachines.SMPM_CurrentSource",
 ];
 /// Counted runs of each model per binary.
 const RUNS: usize = 3;
