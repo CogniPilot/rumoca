@@ -115,9 +115,20 @@ test('the Cloudflare mirror preserves the site layout and checks asset limits', 
     const oversizedFile = join(root, 'oversized.wasm');
     writeFileSync(oversizedFile, '');
     truncateSync(oversizedFile, 25 * 1024 * 1024 + 1);
-    const oversized = await run('prepare-mirror.mjs', root);
-    assert.notEqual(oversized.code, 0);
-    assert.match(oversized.text, /larger than 25 MiB: oversized\.wasm/);
+    const second = join(root, 'sim', 'second.bin');
+    writeFileSync(second, '');
+    truncateSync(second, 25 * 1024 * 1024 + 2);
+    // A pull request's site build and the deployment refuse the same files, all of them.
+    for (const script of ['prepare-mirror.mjs', 'check-file-sizes.mjs']) {
+      const oversized = await run(script, root);
+      assert.notEqual(oversized.code, 0);
+      assert.match(oversized.text, /larger than 25 MiB: oversized\.wasm \(26214401 bytes\), sim\/second\.bin \(26214402 bytes\)/);
+    }
+    const siteStep = ci.split('Stage optional packs and measure the GitHub Pages site')[1].split('- name:')[0];
+    assert.match(siteStep, /check-file-sizes\.mjs gh-pages "\$RUNNER_TEMP\/cloudflare-packs"/);
+    truncateSync(oversizedFile, 25 * 1024 * 1024);
+    rmSync(second);
+    assert.equal((await run('check-file-sizes.mjs', root)).code, 0, 'a file of exactly the limit is served');
     rmSync(oversizedFile);
 
     const prepared = await run('prepare-mirror.mjs', root);

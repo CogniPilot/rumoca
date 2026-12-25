@@ -75,14 +75,7 @@ pub(crate) fn apply_extends_constants_for_scope(
         resolve_context,
         ctx,
     );
-    extract_extends_chain_constants(
-        tree,
-        class_index,
-        scope,
-        (owner, &ext.base_name.to_string()),
-        resolve_context,
-        ctx,
-    );
+    extract_extends_chain_constants(tree, class_index, scope, (owner, ext), resolve_context, ctx);
 }
 
 pub(crate) fn inject_nested_class_constants(

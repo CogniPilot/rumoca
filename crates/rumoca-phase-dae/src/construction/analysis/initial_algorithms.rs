@@ -1108,7 +1108,15 @@ pub(super) fn assertion_call<'statement>(
     }
 }
 
-/// `guard implies condition`, which is what a guarded check asserts.
+/// What a guarded check asserts: `if guard then condition else true`.
+///
+/// This is the form flattening gives an `assert` in an `if`-equation branch,
+/// so a check in an algorithm branch is checked the same way. The condition
+/// is evaluated only while its guard holds: a condition defined only inside
+/// its branch (`log(x)` under `x > 0`, `a[i]` under `i <= 2`) is never
+/// evaluated outside it, and no relation in it becomes a crossing function.
+/// `not guard or condition` states the same truth value but lowers both
+/// operands as condition leaves, each evaluated at every step.
 pub(super) fn guard_condition(
     guard: Option<&Expression>,
     condition: Expression,
@@ -1116,10 +1124,12 @@ pub(super) fn guard_condition(
 ) -> Expression {
     match guard {
         None => condition,
-        Some(guard) => Expression::Binary {
-            op: OpBinary::Or,
-            lhs: Box::new(negate(guard, span)),
-            rhs: Box::new(condition),
+        Some(guard) => Expression::If {
+            branches: vec![(guard.clone(), condition)],
+            else_branch: Box::new(Expression::Literal {
+                value: Literal::Boolean(true),
+                span,
+            }),
             span,
         },
     }

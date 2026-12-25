@@ -117,7 +117,7 @@ impl DenseStageMatrix {
         if choices.len() != self.0.ncols() || self.0.nrows() > choices.len() {
             return Err(DenseBasisError::Shape);
         }
-        let mut basis = Vec::new();
+        let mut basis = Basis::default();
         let mut selected = vec![false; choices.len()];
         let scale = (0..self.0.ncols())
             .map(|c| self.0.column(c).norm())
@@ -125,8 +125,8 @@ impl DenseStageMatrix {
         let threshold = self.threshold(scale);
         for (column, choice) in choices.iter().enumerate() {
             if *choice == ColumnChoice::Dependent {
-                let vector = remainder(self.0.column(column).into_owned(), &basis);
-                append_basis(&mut basis, vector, threshold)?;
+                let vector = Remainder::of(self.0.column(column).into_owned()).against(&basis);
+                basis.append(vector, threshold)?;
                 selected[column] = true;
             }
         }
@@ -140,7 +140,7 @@ impl DenseStageMatrix {
         for priority in priorities {
             self.select_group(choices, priority, threshold, &mut basis, &mut selected)?;
         }
-        if basis.len() != self.0.nrows() {
+        if basis.directions.len() != self.0.nrows() {
             return Err(DenseBasisError::Rank);
         }
         let dependent = (0..choices.len())
@@ -162,7 +162,7 @@ impl DenseStageMatrix {
         choices: &[ColumnChoice],
         priority: u8,
         threshold: f64,
-        basis: &mut Vec<DVector<f64>>,
+        basis: &mut Basis,
         selected: &mut [bool],
     ) -> Result<(), DenseBasisError> {
         let mut remaining = choices
@@ -171,21 +171,24 @@ impl DenseStageMatrix {
             .filter(|&(column, choice)| {
                 !selected[column] && *choice == ColumnChoice::Eligible(priority)
             })
-            .map(|(column, _)| (column, remainder(self.0.column(column).into_owned(), basis)))
+            .map(|(column, _)| {
+                let vector = Remainder::of(self.0.column(column).into_owned()).against(basis);
+                (column, vector.vector.norm(), vector)
+            })
             .collect::<Vec<_>>();
-        while basis.len() < self.0.nrows() {
+        while basis.directions.len() < self.0.nrows() {
             let Some((index, norm)) = largest_remainder(&remaining) else {
                 break;
             };
             if norm <= threshold {
                 break;
             }
-            let (column, vector) = remaining.swap_remove(index);
-            append_basis(basis, remainder(vector, basis), threshold)?;
+            let (column, _, vector) = remaining.swap_remove(index);
+            basis.append(vector.against(basis), threshold)?;
             selected[column] = true;
-            let direction = basis.last().expect("appended basis direction");
-            for (_, vector) in &mut remaining {
-                subtract_direction(vector, direction);
+            let (direction, support) = basis.last();
+            for (_, norm, vector) in &mut remaining {
+                vector.subtract_direction(direction, support, norm);
             }
         }
         Ok(())
@@ -259,10 +262,9 @@ impl DenseStageMatrix {
     }
 }
 
-fn largest_remainder(remaining: &[(usize, DVector<f64>)]) -> Option<(usize, f64)> {
+fn largest_remainder(remaining: &[(usize, f64, Remainder)]) -> Option<(usize, f64)> {
     let mut best = None;
-    for (index, (_, vector)) in remaining.iter().enumerate() {
-        let norm = vector.norm();
+    for (index, &(_, norm, _)) in remaining.iter().enumerate() {
         if best.is_none_or(|(_, previous)| norm > previous) {
             best = Some((index, norm));
         }
@@ -270,33 +272,102 @@ fn largest_remainder(remaining: &[(usize, DVector<f64>)]) -> Option<(usize, f64)
     best
 }
 
-fn subtract_direction(vector: &mut DVector<f64>, direction: &DVector<f64>) {
-    for _ in 0..2 {
-        vector.axpy(-direction.dot(vector), direction, 1.);
-    }
-}
+/// The rows a vector may be nonzero in: a superset of its nonzero entries.
+/// Two vectors with disjoint supports have an exactly zero dot product, so
+/// orthogonalizing one against the other changes nothing and is skipped.
+#[derive(Clone, Default)]
+struct Support(Vec<u64>);
 
-fn remainder(mut vector: DVector<f64>, basis: &[DVector<f64>]) -> DVector<f64> {
-    for _ in 0..2 {
-        for direction in basis {
-            vector.axpy(-direction.dot(&vector), direction, 1.);
+impl Support {
+    fn of(vector: &DVector<f64>) -> Self {
+        let mut words = vec![0; vector.len().div_ceil(64)];
+        for (row, value) in vector.iter().enumerate() {
+            if *value != 0. {
+                words[row / 64] |= 1 << (row % 64);
+            }
+        }
+        Self(words)
+    }
+
+    fn meets(&self, other: &Self) -> bool {
+        self.0.iter().zip(&other.0).any(|(a, b)| a & b != 0)
+    }
+
+    fn absorb(&mut self, other: &Self) {
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a |= b;
         }
     }
-    vector
 }
 
-fn append_basis(
-    basis: &mut Vec<DVector<f64>>,
+/// An orthonormal basis with each direction's support.
+#[derive(Default)]
+struct Basis {
+    directions: Vec<DVector<f64>>,
+    supports: Vec<Support>,
+}
+
+impl Basis {
+    fn last(&self) -> (&DVector<f64>, &Support) {
+        (
+            self.directions.last().expect("appended basis direction"),
+            self.supports.last().expect("appended basis support"),
+        )
+    }
+
+    fn append(&mut self, vector: Remainder, threshold: f64) -> Result<(), DenseBasisError> {
+        let norm = vector.vector.norm();
+        if !norm.is_finite() {
+            return Err(DenseBasisError::NonFinite);
+        }
+        if norm <= threshold {
+            return Err(DenseBasisError::Rank);
+        }
+        self.directions.push(vector.vector / norm);
+        self.supports.push(vector.support);
+        Ok(())
+    }
+}
+
+/// A vector being orthogonalized, with its support.
+struct Remainder {
     vector: DVector<f64>,
-    threshold: f64,
-) -> Result<(), DenseBasisError> {
-    let norm = vector.norm();
-    if !norm.is_finite() {
-        return Err(DenseBasisError::NonFinite);
+    support: Support,
+}
+
+impl Remainder {
+    fn of(vector: DVector<f64>) -> Self {
+        let support = Support::of(&vector);
+        Self { vector, support }
     }
-    if norm <= threshold {
-        return Err(DenseBasisError::Rank);
+
+    /// Twice-iterated Gram-Schmidt against every direction of `basis`.
+    fn against(mut self, basis: &Basis) -> Self {
+        for _ in 0..2 {
+            for (direction, support) in basis.directions.iter().zip(&basis.supports) {
+                self.project_out(direction, support);
+            }
+        }
+        self
     }
-    basis.push(vector / norm);
-    Ok(())
+
+    /// Remove `direction` twice, refreshing `norm` when the vector can change.
+    fn subtract_direction(&mut self, direction: &DVector<f64>, support: &Support, norm: &mut f64) {
+        if self.project_out(direction, support) {
+            self.project_out(direction, support);
+            *norm = self.vector.norm();
+        }
+    }
+
+    /// One Gram-Schmidt step against `direction`, skipped when the supports
+    /// are disjoint, where the dot product is exactly zero.
+    fn project_out(&mut self, direction: &DVector<f64>, support: &Support) -> bool {
+        if !self.support.meets(support) {
+            return false;
+        }
+        self.vector
+            .axpy(-direction.dot(&self.vector), direction, 1.);
+        self.support.absorb(support);
+        true
+    }
 }

@@ -524,13 +524,21 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
           printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
 
+      # Only when less than 40 GB is free or the free space cannot be read:
+      # deleting takes about two minutes, and the job itself uses up to 13 GB.
       - name: Reclaim unused SDKs before Linux tests
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           echo "== disk before Linux test SDK reclaim =="
-          df -h . / /tmp
+          disk=$(df -BG . / /tmp)
+          printf '%s\n' "$disk"
+          free_gb=$(awk 'NR > 1 { if ($4 !~ /^[0-9]+G$/) { bad = 1; exit } if (least == "" || $4 + 0 < least) least = $4 + 0 } END { if (!bad) print least }' <<< "$disk")
+          if [[ "$free_gb" =~ ^[0-9]+$ ]] && (( free_gb >= 40 )); then
+            echo "$free_gb GB free: nothing to reclaim"
+            exit 0
+          fi
           # Same fixed SDK paths as the template-runtime job; keep Rust, Cargo,
           # Nix, target outputs and qualification evidence untouched.
           for path in /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; do
@@ -710,7 +718,7 @@ jobs:
 
       # The workspace tests include the example smoke tests on every OS and, on
       # Linux, the heavy Solve regressions and the MSL harness unit tests: one
-      # feature-combined nextest build (xtask test_cmd run_workspace_tests), so
+      # feature-combined nextest build (xtask test_cmd WorkspaceArgs::run), so
       # the test profile compiles once per OS.
       - name: Run workspace tests (Linux monitored)
         if: runner.os == 'Linux' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
@@ -776,10 +784,24 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The macOS and Windows test builds report how long each crate took, so
+      # their time can be read from the run. The report changes neither what is
+      # built nor what is tested, and the steps that record it cannot fail the
+      # job. The v0.10.3 recovery checkout predates the option.
       - name: Run workspace tests
         if: runner.os == 'macOS' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
-        run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
+        run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+
+      # Cargo's report joins compiling and linking; this tells them apart.
+      - name: Sample compiler and linker processes (Windows)
+        if: runner.os == 'Windows' && matrix.part == 'test'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        run: >-
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-File',
+          '.github/scripts/sample-build-processes.ps1', 'target/build-processes.csv'
 
       - name: Run workspace tests (Windows unlocked launcher)
         if: runner.os == 'Windows' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
@@ -796,7 +818,20 @@ jobs:
           launcher_dir=$(mktemp -d "$runner_temp/rumoca-xtask.XXXXXX")
           trap 'rm -rf -- "$launcher_dir"' EXIT
           cp -- "$target_dir/debug/xtask.exe" "$launcher_dir/xtask.exe"
-          bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace
+          bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+
+      - name: Upload build timings (macOS and Windows)
+        if: runner.os != 'Linux' && matrix.part == 'test' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-timings-${{ matrix.os }}
+          path: |
+            target/cargo-timings/cargo-timing.html
+            target/build-processes.csv
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build all binaries
         if: matrix.part == 'lint' || matrix.part == 'binaries'
@@ -1112,7 +1147,7 @@ jobs:
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
           node packages/sim/check-fmu-compliance.mjs "$SIM_TEST_FIXTURES/StandIn.fmu"
-          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/frame-queue.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
+          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/frame-queue.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs packages/sim/test/split-files.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
@@ -1449,15 +1484,24 @@ jobs:
       - name: Build coverage helper
         run: cargo build --package xtask --bin xtask
 
+      # The SDKs only when less than 40 GB is free or the free space cannot be
+      # read: deleting them takes about two minutes, and the job itself uses up
+      # to 11 GB.
       - name: Reclaim runner disk before coverage
         shell: bash
         run: |
           set -euo pipefail
           echo "== disk before cleanup =="
-          df -h . / /tmp || true
-          du -sh target target/debug target/debug/deps target/debug/build target/debug/incremental ~/.cargo ~/.rustup /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL 2>/dev/null || true
-
+          disk=$(df -BG . / /tmp) || disk=
+          printf '%s\n' "$disk"
           rm -rf target/debug/deps target/debug/build target/debug/incremental target/debug/.fingerprint
+          free_gb=$(awk 'NR > 1 { if ($4 !~ /^[0-9]+G$/) { bad = 1; exit } if (least == "" || $4 + 0 < least) least = $4 + 0 } END { if (!bad) print least }' <<< "$disk")
+          if [[ "$free_gb" =~ ^[0-9]+$ ]] && (( free_gb >= 40 )); then
+            echo "$free_gb GB free: nothing to reclaim"
+            exit 0
+          fi
+          du -sh target target/debug ~/.cargo ~/.rustup /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+
           sudo rm -rf \
             /usr/share/dotnet \
             /usr/local/lib/android \
@@ -1487,7 +1531,18 @@ jobs:
           monitor &
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
-          ./target/debug/xtask coverage run
+          ./target/debug/xtask coverage run ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+
+      - name: Upload build timings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-timings-coverage
+          path: target/llvm-cov-target/cargo-timings/cargo-timing.html
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Generate trim candidate inventory
         run: |
@@ -3587,6 +3642,7 @@ jobs:
           set -euo pipefail
           node packages/asset-site/split-site-packs.mjs gh-pages "$RUNNER_TEMP/cloudflare-packs"
           node packages/sim/site-size.mjs gh-pages
+          node packages/asset-site/check-file-sizes.mjs gh-pages "$RUNNER_TEMP/cloudflare-packs"
           tar -cf "$RUNNER_TEMP/cloudflare-packs.tar" -C "$RUNNER_TEMP/cloudflare-packs" .
           EOF
 

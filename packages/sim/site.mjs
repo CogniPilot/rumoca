@@ -5,6 +5,7 @@ import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
 import {citiesSourcePack, withBuiltinLibrary} from '../../modelica/packs/assemble-library.mjs';
+import {splitLocators} from './split-files.mjs';
 import {worlds} from './viewer/worlds.mjs';
 import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
 
@@ -221,6 +222,8 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
     add(path, {source: 'ocean-web', file: join(viewer, path)});
   }
 
+  await splitLocators(entries);
+
   // This package's viewer, its own files and those it took from Ocean Web
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
@@ -318,5 +321,6 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
 
 // An entry's bytes.
 export async function contentOf(entry) {
+  if (entry.bytes) return entry.bytes();
   return entry.file ? readFile(entry.file) : Buffer.from(await entry.text(), 'utf8');
 }

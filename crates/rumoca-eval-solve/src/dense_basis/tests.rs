@@ -121,3 +121,69 @@ fn thin_svd_correction_matches_the_nalgebra_pseudo_inverse_and_repeats_exactly()
         );
     }
 }
+
+/// Rows {0, 1} and row 2 couple only through the second group. Picking
+/// column 5 makes column 2 exactly dependent and leaves column 1 (disjoint
+/// rows) untouched; the next pick, column 1, leaves both block-{0, 1} columns
+/// untouched. Column 2's norm must be refreshed after the first pick and kept
+/// after the second, or it would outrank column 0 and fail the basis.
+#[test]
+fn pivoting_refreshes_only_the_columns_a_direction_meets() {
+    let matrix = DenseStageMatrix::new(
+        3,
+        6,
+        &[
+            1., 0., 2., 1., 0., 3., //
+            0., 0., 2., 1., 5., 3., //
+            0., 3., 0., 1., 0., 0.,
+        ],
+    )
+    .unwrap();
+    let choices = [
+        ColumnChoice::Eligible(0),
+        ColumnChoice::Eligible(0),
+        ColumnChoice::Eligible(0),
+        ColumnChoice::Eligible(1),
+        ColumnChoice::Eligible(1),
+        ColumnChoice::Eligible(0),
+    ];
+    assert_eq!(matrix.independent_columns(&choices).unwrap(), [2, 3, 4]);
+}
+
+/// A vector's support grows with each direction projected out of it. Here
+/// `(1, 0, 0)` first meets `d1` on row 0, which makes row 1 nonzero, and only
+/// then meets `d2`, whose support is rows {1, 2}. A support that did not grow
+/// would skip `d2` though their dot product is no longer zero. The skipping
+/// remainder must equal plain Gram-Schmidt bit for bit, and its support must
+/// cover every nonzero entry.
+#[test]
+fn a_remainder_support_grows_with_each_direction_it_meets() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let directions = [
+        DVector::from_vec(vec![half, half, 0.]),
+        DVector::from_vec(vec![0., half, half]),
+    ];
+    let basis = Basis {
+        supports: directions.iter().map(Support::of).collect(),
+        directions: directions.to_vec(),
+    };
+    let start = DVector::from_vec(vec![1., 0., 0.]);
+    let mut plain = start.clone();
+    for _ in 0..2 {
+        for direction in &directions {
+            plain.axpy(-direction.dot(&plain), direction, 1.);
+        }
+    }
+    let skipping = Remainder::of(start).against(&basis);
+    let bits = |vector: &DVector<f64>| vector.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&skipping.vector), bits(&plain));
+    assert!(plain[2] != 0., "d2 changed the remainder");
+    for (row, value) in plain.iter().enumerate() {
+        if *value != 0. {
+            assert!(
+                skipping.support.0[row / 64] & (1 << (row % 64)) != 0,
+                "row {row} is nonzero but outside the support"
+            );
+        }
+    }
+}

@@ -20,6 +20,12 @@ pub(crate) struct CoverageCargoArgs {
 pub(crate) fn cargo_args(args: &CoverageRunArgs) -> CoverageCargoArgs {
     let package_args = package_args(&args.packages);
     let mut full_args = vec!["llvm-cov".to_string()];
+    // With `timings`, the test run also writes Cargo's build report. `cargo
+    // llvm-cov` hands Cargo a flag it does not know only when the `test` it
+    // runs by default is named.
+    if args.timings {
+        full_args.push("test".to_string());
+    }
     if args.packages.is_empty() {
         full_args.push("--workspace".to_string());
     }
@@ -32,6 +38,9 @@ pub(crate) fn cargo_args(args: &CoverageRunArgs) -> CoverageCargoArgs {
         );
     }
     full_args.extend(package_args.clone());
+    if args.timings {
+        full_args.push("--timings".to_string());
+    }
     let clean = (!args.no_clean).then(|| {
         ["llvm-cov", "clean", "--workspace"]
             .map(ToString::to_string)
@@ -89,6 +98,7 @@ mod tests {
         let args = cargo_args(&CoverageRunArgs {
             no_clean: false,
             packages: Vec::new(),
+            timings: false,
         });
         assert_eq!(
             args.clean.as_deref(),
@@ -126,10 +136,25 @@ mod tests {
     }
 
     #[test]
+    fn timings_only_name_the_default_test_command_and_add_the_report() {
+        let run = |timings| CoverageRunArgs {
+            no_clean: false,
+            packages: Vec::new(),
+            timings,
+        };
+        let plain = cargo_args(&run(false)).test;
+        let timed = cargo_args(&run(true)).test;
+        assert_eq!(timed[..2], ["llvm-cov", "test"]);
+        assert_eq!(timed[2..timed.len() - 1], plain[1..]);
+        assert_eq!(timed.last().map(String::as_str), Some("--timings"));
+    }
+
+    #[test]
     fn a_package_run_selects_each_package_in_every_command_and_keeps_artifacts() {
         let args = cargo_args(&CoverageRunArgs {
             no_clean: true,
             packages: vec!["rumoca-core".to_string(), "xtask".to_string()],
+            timings: false,
         });
         assert!(!args.test.contains(&"--workspace".to_string()));
         // `--no-clean` skips the clean step; cargo llvm-cov refuses it beside
@@ -154,6 +179,7 @@ mod tests {
         let args = cargo_args(&CoverageRunArgs {
             no_clean: true,
             packages: vec!["rumoca-bind-wasm".to_string()],
+            timings: false,
         });
         assert_eq!(
             args.test,

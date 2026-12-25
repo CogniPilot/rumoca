@@ -1,20 +1,32 @@
-//! An assertion in a branch of an if-equation whose condition is not known at
-//! translation is checked while its branch is taken (MLS 3.7 §8.3.4, §8.3.7):
-//! it used to be dropped without a word, and the run went on past a failed
-//! check.
+//! An assertion in a branch of an `if` whose condition is not known at
+//! translation is checked while its branch is taken (MLS 3.7 §8.3.4, §8.3.7,
+//! §11.2.6), in an if-equation and in an algorithm `if` statement alike: it
+//! used to be dropped without a word, and the run went on past a failed
+//! check. Its condition is evaluated only while its branch is taken, so a
+//! condition defined only inside its branch never stops the run outside it.
 
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
 
-/// Simulate `model`, whose `equation` section is `equations` with
-/// `der(x) = 1` and `x(start = 0)`, to t = 1.
-fn simulate(model: &str, equations: &str) -> Result<(), String> {
-    let source = format!(
-        "model {model}\n  Real x(start = 0, fixed = true);\nequation\n  der(x) = 1;\n{equations}\nend {model};\n"
-    );
+/// The two sections an `if` holding an assertion can stand in.
+const SECTIONS: [&str; 2] = ["equation", "algorithm"];
+
+/// Simulate `model` to t = 1: `x(start = 0)` with `der(x) = 1`, a parameter
+/// `a = {1, 2}`, and `body` as its own `section` (`equation` or `algorithm`).
+fn simulate(model: &str, section: &str, body: &str) -> Result<(), String> {
+    simulate_source(
+        model,
+        &format!(
+            "model {model}\n  parameter Real a[2] = {{1, 2}};\n  Real x(start = 0, fixed = true);\nequation\n  der(x) = 1;\n{section}\n{body}\nend {model};\n"
+        ),
+    )
+}
+
+/// Simulate `model`, whose whole text is `source`, to t = 1.
+fn simulate_source(model: &str, source: &str) -> Result<(), String> {
     let compiled = Compiler::new()
         .model(model)
-        .compile_str(&source, "Checks.mo")
+        .compile_str(source, "Checks.mo")
         .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
     simulate_dae_with_diagnostics(
         &compiled.dae,
@@ -29,47 +41,144 @@ fn simulate(model: &str, equations: &str) -> Result<(), String> {
 
 #[test]
 fn an_assert_in_a_taken_branch_stops_the_run() {
-    let error = simulate(
-        "Taken",
-        "  if time > 0.25 then\n    assert(x < 0.5, \"x reached 0.5\");\n  end if;",
-    )
-    .expect_err("x passes 0.5 while the branch is taken");
-    assert!(error.contains("x reached 0.5"), "{error}");
+    for section in SECTIONS {
+        let error = simulate(
+            "Taken",
+            section,
+            "  if time > 0.25 then\n    assert(x < 0.5, \"x reached 0.5\");\n  end if;",
+        )
+        .expect_err("x passes 0.5 while the branch is taken");
+        assert!(error.contains("x reached 0.5"), "{section}: {error}");
+    }
 }
 
 #[test]
 fn an_assert_in_a_branch_never_taken_does_not() {
-    simulate(
-        "NeverTaken",
-        "  if time > 2 then\n    assert(x < 0.5, \"x reached 0.5\");\n  end if;",
-    )
-    .expect("the branch is never taken, so its assertion never checks");
+    for section in SECTIONS {
+        simulate(
+            "NeverTaken",
+            section,
+            "  if time > 2 then\n    assert(x < 0.5, \"x reached 0.5\");\n  end if;",
+        )
+        .unwrap_or_else(|error| panic!("{section}: the branch is never taken: {error}"));
+    }
 }
 
 #[test]
 fn an_assert_in_the_else_branch_checks_only_where_no_branch_before_holds() {
-    // The else branch is taken until t = 0.75; x passes 0.5 at t = 0.5.
-    let error = simulate(
-        "ElseTaken",
-        "  if time > 0.75 then\n  else\n    assert(x < 0.5, \"x reached 0.5 in else\");\n  end if;",
-    )
-    .expect_err("x passes 0.5 while the else branch is taken");
-    assert!(error.contains("x reached 0.5 in else"), "{error}");
-    // Taken only before x reaches 0.5, so it never fails.
-    simulate(
-        "ElseUntaken",
-        "  if time > 0.25 then\n  else\n    assert(x < 0.5, \"x reached 0.5 in else\");\n  end if;",
-    )
-    .expect("the else branch is left before x reaches 0.5");
+    for section in SECTIONS {
+        // The else branch is taken until t = 0.75; x passes 0.5 at t = 0.5.
+        let error = simulate(
+            "ElseTaken",
+            section,
+            "  if time > 0.75 then\n  else\n    assert(x < 0.5, \"x reached 0.5 in else\");\n  end if;",
+        )
+        .expect_err("x passes 0.5 while the else branch is taken");
+        assert!(
+            error.contains("x reached 0.5 in else"),
+            "{section}: {error}"
+        );
+        // Taken only before x reaches 0.5, so it never fails.
+        simulate(
+            "ElseUntaken",
+            section,
+            "  if time > 0.25 then\n  else\n    assert(x < 0.5, \"x reached 0.5 in else\");\n  end if;",
+        )
+        .unwrap_or_else(|error| panic!("{section}: the else branch is left in time: {error}"));
+    }
 }
 
 #[test]
 fn an_earlier_branch_masks_a_later_one() {
-    // The second branch's condition holds from t = 0.1, but the first holds
-    // from t = 0 and is taken instead, so the second's assertion never checks.
-    simulate(
-        "Masked",
-        "  if time >= 0 then\n  elseif time > 0.1 then\n    assert(x < 0.05, \"masked\");\n  end if;",
-    )
-    .expect("the second branch is never taken");
+    for section in SECTIONS {
+        // The second branch's condition holds from t = 0.1, but the first
+        // holds from t = 0 and is taken instead, so the second's assertion
+        // never checks.
+        simulate(
+            "Masked",
+            section,
+            "  if time >= 0 then\n  elseif time > 0.1 then\n    assert(x < 0.05, \"masked\");\n  end if;",
+        )
+        .unwrap_or_else(|error| panic!("{section}: the second branch is never taken: {error}"));
+    }
+}
+
+#[test]
+fn a_condition_defined_only_in_its_branch_is_not_evaluated_outside_it() {
+    // Past x = 0.5 the branch is left, where `log(0.5 - x)` has no real value
+    // and `integer(4 * x) + 1` indexes past `a`. Neither condition is
+    // evaluated there, or used as a crossing function.
+    for (model, condition) in [
+        ("Logarithm", "log(0.5 - x) > -50"),
+        ("Index", "a[integer(4 * x) + 1] < 3"),
+    ] {
+        for section in SECTIONS {
+            simulate(
+                model,
+                section,
+                &format!("  if x < 0.5 then\n    assert({condition}, \"{model}\");\n  end if;"),
+            )
+            .unwrap_or_else(|error| panic!("{model} ({section}): {error}"));
+        }
+    }
+    // Within the branch the same conditions are checked: log(0.5 - x) > -0.5
+    // fails at x = 0.5 - exp(-0.5), and the index reaches 2 at x = 0.25.
+    for (model, condition) in [
+        ("LogarithmFails", "log(0.5 - x) > -0.5"),
+        ("IndexFails", "a[integer(4 * x) + 1] < 2"),
+    ] {
+        for section in SECTIONS {
+            let error = simulate(
+                model,
+                section,
+                &format!("  if x < 0.5 then\n    assert({condition}, \"{model}\");\n  end if;"),
+            )
+            .expect_err("the condition fails while its branch is taken");
+            assert!(error.contains(model), "{model} ({section}): {error}");
+        }
+    }
+}
+
+#[test]
+fn an_assert_beside_an_assignment_in_an_algorithm_branch_is_checked_in_its_branch() {
+    // `y` is defined by the algorithm, and the check beside its assignment
+    // reads only `x`: it is checked while its branch is taken, x < 0.5.
+    let model = |name: &str, bound: &str| {
+        format!(
+            "model {name}\n  Real x(start = 0, fixed = true);\n  Real y;\nequation\n  der(x) = 1;\nalgorithm\n  if x < 0.5 then\n    y := x;\n    assert(x < {bound}, \"{name}\");\n  else\n    y := 0;\n  end if;\nend {name};\n"
+        )
+    };
+    // x leaves the branch at 0.5, before it reaches 0.6.
+    simulate_source("Beside", &model("Beside", "0.6"))
+        .unwrap_or_else(|error| panic!("the check holds while its branch is taken: {error}"));
+    // x reaches 0.3 inside the branch.
+    let error = simulate_source("BesideFails", &model("BesideFails", "0.3"))
+        .expect_err("x passes 0.3 while the branch is taken");
+    assert!(error.contains("BesideFails"), "{error}");
+}
+
+#[test]
+fn a_check_whose_guard_reads_an_algorithm_target_stays_refused() {
+    // Splitting a branch's checks from its assignments keeps both copies of
+    // the `if` choosing the same branch only while no condition reads a
+    // target of the algorithm. A guard that reads `y` is refused as a
+    // sequential read, whether the check stands beside the assignment or
+    // alone in its branch.
+    let beside = "  y := x;\n  if y < 0.5 then\n    y := 2 * x;\n    assert(x < 0.6, \"Beside\");\n  end if;\n";
+    let alone = "  y := x;\n  if y < 0.5 then\n    assert(x < 0.6, \"Alone\");\n  end if;\n";
+    for (name, body) in [("GuardReadsBeside", beside), ("GuardReadsAlone", alone)] {
+        let source = format!(
+            "model {name}\n  Real x(start = 0, fixed = true);\n  Real y;\nequation\n  der(x) = 1;\nalgorithm\n{body}end {name};\n"
+        );
+        let error = Compiler::new()
+            .model(name)
+            .compile_str(&source, "Checks.mo")
+            .map(|_| ())
+            .expect_err("a guard reading an algorithm target is refused");
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("ED013") && message.contains("sequential read of `y`"),
+            "{name}: {message}"
+        );
+    }
 }

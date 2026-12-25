@@ -1,6 +1,6 @@
 import {readFile, readdir, stat, writeFile} from 'node:fs/promises';
 import {join, relative, resolve, sep} from 'node:path';
-import {largestFile} from './site.mjs';
+import {refuseOversized} from './site.mjs';
 
 const [folder] = process.argv.slice(2);
 if (!folder) throw Error('Usage: node packages/asset-site/prepare-mirror.mjs EXTRACTED_PAGES_FOLDER');
@@ -12,6 +12,7 @@ for (const page of ['index.html', 'sim/index.html', 'library/index.html', 'user-
   }
 }
 
+await refuseOversized(root);
 const files = (await readdir(root, {recursive: true, withFileTypes: true})).filter(entry => entry.isFile());
 const hasNotFound = files.some(entry => entry.parentPath === root && entry.name === '404.html');
 const fileCount = files.length + Number(!hasNotFound);
@@ -37,9 +38,6 @@ async function addSimulatorBackup(path) {
 const redirects = [];
 for (const entry of files) {
   const path = join(entry.parentPath, entry.name);
-  if ((await stat(path)).size > largestFile) {
-    throw Error('Cloudflare cannot serve a static file larger than 25 MiB: ' + relative(root, path));
-  }
   await addSimulatorBackup(path);
   if (entry.name !== 'index.html') continue;
   const directory = relative(root, entry.parentPath);

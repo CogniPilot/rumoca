@@ -285,6 +285,10 @@ struct CoverageRunArgs {
     /// Restrict coverage run to selected workspace package(s).
     #[arg(long = "package", short = 'p')]
     packages: Vec<String>,
+    /// Have Cargo report how long each crate of the instrumented build
+    /// took, in `target/llvm-cov-target/cargo-timings`.
+    #[arg(long)]
+    timings: bool,
 }
 
 #[derive(Debug, Args, Clone)]

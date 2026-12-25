@@ -454,11 +454,7 @@ struct StaticInjectResult {
 fn inject_cached_component_static_constants(
     mut request: ComponentStaticInjectCtx<'_, '_>,
 ) -> StaticInjectResult {
-    let constant_package = request
-        .ctx
-        .component_type_alias_packages
-        .get(&request.comp.instance_id)
-        .copied();
+    let constant_package = component_constant_package(request.comp, request.ctx);
     let Some(cache_key) =
         component_static_cache_key(request.comp, request.class_def, constant_package)
     else {
@@ -620,6 +616,24 @@ fn inject_component_static_constants(
     );
 }
 
+/// The package a component's class reads its package constants from (MLS 3.7
+/// section 7.3): the package its type name is spelled through outright
+/// (`PureMedium.BaseProperties medium`), else the package its owner selects for
+/// the replaceable slot the type is spelled through (`Medium.BaseProperties
+/// medium` in a pipe instantiated with `redeclare package Medium = Smooth`).
+/// Every instance of one declaration answers alike, whichever is visited first.
+fn component_constant_package(
+    comp: &rumoca_ir_ast::InstanceData,
+    ctx: &Context,
+) -> Option<rumoca_core::DefId> {
+    if let Some(package) = ctx.component_type_alias_packages.get(&comp.instance_id) {
+        return Some(*package);
+    }
+    let (slot, owner) = ctx.component_type_slots.get(&comp.instance_id)?;
+    ctx.selected_package(*slot, *owner)
+        .map(|(package, _)| package)
+}
+
 /// The class context whose enclosing package gives a component's class its
 /// package constants, when the component's type is spelled through a package
 /// that inherits the class rather than the one declaring it
@@ -631,8 +645,8 @@ fn spelled_package_class_context(
     class_context: &str,
     ctx: &Context,
 ) -> Option<String> {
-    let package = ctx.component_type_alias_packages.get(&comp.instance_id)?;
-    let package_name = ctx.target_def_names.get(package)?;
+    let package = component_constant_package(comp, ctx)?;
+    let package_name = ctx.target_def_names.get(&package)?;
     let declaring_package = crate::path_utils::enclosing_scope(class_context)?;
     (package_name != declaring_package).then(|| {
         format!(
@@ -925,6 +939,14 @@ fn class_override_by_alias<'a>(
         .find(|class_override| class_override.alias == alias)
 }
 
+/// The context names in class `class_def` resolve in: its qualified name.
+fn ancestor_resolve_context(tree: &ClassTree, class_def: &ClassDef, fallback: &str) -> String {
+    class_def
+        .def_id
+        .and_then(|id| tree.def_map.get(&id).cloned())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 pub(crate) fn inject_component_enclosing_class_constants(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
@@ -949,21 +971,28 @@ pub(crate) fn inject_component_enclosing_class_constants(
             + ctx.enum_parameter_values.len()
             + ctx.constant_values.len();
 
+        // MLS 3.7 section 7.2.4: the outer modification wins. Only the
+        // package's own extends clauses are outer; each one's chain walk gives
+        // its bases' clauses only the constants no outer clause modified
+        // (`final smoothModel = true` over a base's `smoothModel = false`, a
+        // whole `data = Air` over a base's `data(MM = 3)`). A base clause
+        // applied as an outer one would replace the package's own.
+        let package = ancestors[0];
+        let package_context = ancestor_resolve_context(tree, package, enclosing_name);
+        for ext in &package.extends {
+            apply_extends_constants_for_scope(
+                tree,
+                class_index,
+                comp_scope,
+                (package, ext),
+                &package_context,
+                ctx,
+            );
+        }
+        // A declaration gives only a constant no modification gave a value,
+        // so the order of the classes does not matter here.
         for ancestor in &ancestors {
-            let resolve_context = ancestor
-                .def_id
-                .and_then(|id| tree.def_map.get(&id).cloned())
-                .unwrap_or_else(|| enclosing_name.to_string());
-            for ext in &ancestor.extends {
-                apply_extends_constants_for_scope(
-                    tree,
-                    class_index,
-                    comp_scope,
-                    (ancestor, ext),
-                    &resolve_context,
-                    ctx,
-                );
-            }
+            let resolve_context = ancestor_resolve_context(tree, ancestor, enclosing_name);
             extract_constants_from_class_with_prefix_and_imports(
                 tree,
                 class_index,
@@ -1371,5 +1400,52 @@ end ComponentModifierUse;
         assert_eq!(real_binding(&model, "a.y"), 25.0);
         assert_eq!(real_binding(&model, "b.y"), 30.0);
         assert_eq!(real_binding(&model, "unmodified.y"), 20.0);
+    }
+
+    /// A package's `final smoothModel = true` replaces what its bases set
+    /// (`WaterIF97_base extends PartialTwoPhaseMedium(smoothModel = false)`):
+    /// only the package's own extends clauses are outer modifications, and
+    /// a base's clause gives only what they left unmodified (MLS 3.7 section
+    /// 7.2.4).
+    #[test]
+    fn enclosing_package_modifiers_replace_their_bases_defaults() {
+        const CHAIN: &str = r"
+package P
+  partial package PartialTwoPhase
+    constant Boolean smoothModel = false;
+    model State
+    end State;
+  end PartialTwoPhase;
+  package TwoPhaseBase
+    extends PartialTwoPhase(smoothModel = false);
+  end TwoPhaseBase;
+  package OnePhase
+    extends TwoPhaseBase(final smoothModel = true);
+  end OnePhase;
+end P;
+";
+        let file_name = "<enclosing_package_order_test>";
+        let stored = rumoca_phase_parse::parse_to_ast(CHAIN, file_name).expect("chain parses");
+        let mut tree = ast::ClassTree::from_parsed(stored);
+        tree.source_map.add(file_name, CHAIN);
+        let tree = rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
+            .expect("chain resolves")
+            .into_inner();
+        let class_index = ast::ClassDefIndex::from_tree(&tree);
+        let mut ctx = crate::Context::new();
+        ctx.seed_declared_types(&tree, &class_index);
+
+        super::inject_component_enclosing_class_constants(
+            &tree,
+            &class_index,
+            "medium",
+            "P.OnePhase.State",
+            &mut ctx,
+        );
+        assert_eq!(
+            ctx.boolean_parameter_values.get("medium.smoothModel"),
+            Some(&true),
+            "PartialTwoPhase's default replaced OnePhase's final modifier"
+        );
     }
 }
