@@ -166,6 +166,14 @@ impl Inputs<'_> {
             }
             stages.push(producer.stage());
         }
+        let probe = match transpose {
+            Some(t) => source.peak_probe(&hessian.scatter, &t.scatter, 1)?,
+            None if source.peaks.is_some() => {
+                return Err("missing transpose for calibration".into());
+            }
+            None => None,
+        };
+        middle.extend(probe.iter().map(Kernel::stage));
         let first_reset = before.len();
         let delta = hessian.iteration(source, [first_reset, first_reset + 1])?;
         before.extend(hessian.reset_stages());

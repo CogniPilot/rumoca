@@ -54,7 +54,7 @@ pub(crate) struct Replay {
     module: CUmodule,
     slots: u32,
     arguments: Vec<Arg>,
-    scatter: Scatter,
+    pub(crate) scatter: Scatter,
 }
 
 impl Replay {

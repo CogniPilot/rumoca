@@ -3364,7 +3364,7 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
   --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 --rollout-samples 5
 ```
 
-The budgets are pooled across all 24 worlds. They size temporary records
+The budgets are pooled across the entire batch. They size temporary records
 for keyed sorting and binned summation. The same contact, Jacobian and
 solver limits apply. An overflow flag persists across the whole rollout.
 The runner discards that attempt and starts again with full buffers and a
@@ -3417,6 +3417,36 @@ outside the timing interval. The CLI accepts 1 to 8,192 worlds. Available
 device memory limits both the capture and the full-size scatter fallback.
 Use a smaller batch if either engine cannot fit the run.
 
+For the stock default throughput control, use a single training update
+and add `--compare-warp-default`. This keeps the same linear policy,
+controls, number of physics ticks and PPO epochs. It checks for invalid
+states and episode termination but permits differences in trajectories.
+The paired command still requires a deterministic reference. In Warp
+1.20.1 a sort workspace is a one-dimensional byte array with a signed
+32-bit shape. The reference checks both sparse Hessian launches using
+Warp's workspace query across the allowed batch sizes. Occupancy changes
+can make a larger batch need fewer slots. The reported shape limit is
+specific to the deterministic comparison and does not predict how many
+worlds fit in default mode.
+
+To learn smaller scatter budgets, add `--fit-scatter` to the 320-world
+command above. This requires `--warp-gradient`, `--scatter-capacity` and
+`--rollout-samples`. The runner checks one extra untimed training sequence
+at the supplied capacities. It records the highest number of entries
+across all worlds at each initial Hessian, incremental Hessian and
+force transpose. The two transpose paths share one peak. The runner
+divides each peak by the world count and rounds up, keeping at least
+one entry per world.
+
+The measured run starts in a fresh context with the smaller allocations.
+It verifies every update again before timing. The producer limits, sort
+lengths and reduction lengths all change together. If calibration exceeds
+the supplied budgets, increase them and rerun. If the smaller buffers
+overflow, the runner discards that attempt and retries at the original
+verified budgets. These sizes describe this trajectory only. They do
+not guarantee space for future episodes. The extra graph build, checks
+and calibration pass contribute to startup time.
+
 This is a short hosted-policy benchmark. It does not exercise the Sim
 GUI, run the published SONIC network or train MJLab's default RSL-RL MLP.
 
@@ -3440,6 +3470,11 @@ have a zero host correlation ID. Count them by time when comparing total
 work. Use host correlation for the ordered prefix and learner slots.
 
 Check 55 submissions per arm, zero phase errors and five Adam calls.
+`calibration_probes` must be zero in the measured process. With
+`--fit-scatter` a separate calibration process records extra snapshots
+for verification. Its last interval has probes and a different sequence.
+For a two-process trace, rerun with the fitted budgets and omit
+`--fit-scatter`.
 Each decision submits one actor graph, four physics graphs, three held
 action graphs interleaved between ticks and one transition graph. The
 last submission runs the complete PPO update. A physics slot needs 48

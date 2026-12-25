@@ -51,9 +51,14 @@ def host_fields(owner, names):
     return {name: getattr(owner, name)[0:1].numpy()[0] for name in names}
 
 
-def batch_values(data, worlds):
+def batch_values(data, worlds, step):
     result = {f"batch_euler_output_{name}": getattr(data, name)[:worlds].numpy()
               for name in ROLLOUT_STATE}
+    overflow = result["batch_euler_output_overflow"]
+    flagged = np.flatnonzero(overflow)
+    if flagged.size:
+        lane = flagged[0]
+        raise RuntimeError(f"Warp overflow {overflow[lane]} at substep {step}, world {lane}")
     for name in ("ctrl", "ne", "nf", "nl", "nefc", *STATE_OUTPUTS):
         result[f"batch_{name}"] = getattr(data, name)[:worlds].numpy()
     count = int(data.nacon.numpy()[0])
@@ -72,15 +77,41 @@ def gradient_values(phase, gradient, squared, width, worlds):
             f"batch_{phase}_grad_dot": squared[:worlds].numpy()}
 
 
-def initial_hessian_slots(model, data):
+def initial_hessian_kernel(model):
     # MuJoCo Warp 4.1.0 solver._update_gradient sizes the noncompact sparse
     # launch before selecting the deterministic variant with record storage.
     elliptic = model.opt.cone == ConeType.ELLIPTIC
     condim = max(3, int(model.nmaxcondim)) if elliptic else 3
     block = solver._JTDAJ_THREADS_PER_GROUP if elliptic else model.block_dim.update_gradient_JTDAJ_sparse
     discrete = model.opt.integrator == IntegratorType.DISCRETE
-    kernel = solver._JTDACJ_sparse(False, model.opt.cone, condim, block, 0, discrete, False)
-    return int(solver._jtdaj_groups_per_world(data.nworld, data.njmax, kernel))
+    return solver._JTDACJ_sparse(False, model.opt.cone, condim, block, 0, discrete, False)
+
+
+def check_hessian_workspace(model, data):
+    """Check the pinned stock reference's byte-array shape limit before timing."""
+    from warp._src import context, deterministic
+
+    kernels = (initial_hessian_kernel(model), solver._update_gradient_h_incremental_sparse(False))
+    groups = [solver._jtdaj_groups_per_world(1, 2**31 - 1, k) for k in kernels]
+    lanes = solver._JTDAJ_THREADS_PER_GROUP
+    support = int(model.max_efc_J_rownnz)
+    records = ((support * (support + 1) // 2 + lanes - 1) // lanes) * lanes
+    size = context.runtime.core.wp_deterministic_sort_reduce_workspace_size
+    dtype = deterministic.warp_scalar_type_to_id(wp.float32)
+
+    def required(worlds):
+        slots = [min(data.njmax, max(1, total // worlds)) for total in groups]
+        rows = max(s * ((data.njmax + s - 1) // s) for s in slots)
+        return size(worlds * rows * records, deterministic.REDUCE_OP_ADD, dtype, 1,
+                    int(wp.DeterministicMode.RUN_TO_RUN))
+
+    # Occupancy changes introduce jumps in both directions. Check all batch sizes.
+    limit = np.iinfo(np.int32).max
+    maximum = max(n for n in range(1, 8193) if required(n) <= limit)
+    needed = required(data.nworld)
+    print(f"Warp Hessian workspace: {needed} bytes, at most {maximum} worlds by array shape")
+    if needed > limit:
+        raise ValueError(f"{data.nworld} worlds exceed Warp's signed 32-bit workspace dimension")
 
 
 def capture_euler_step(gpu_model, data, trace, batch_worlds):
@@ -108,7 +139,7 @@ def capture_euler_step(gpu_model, data, trace, batch_worlds):
     trace[-1].update({f"euler_output_{name}": value for name, value in
                      host_fields(data, ("qpos", "qvel", "time", "overflow", "qacc_warmstart")).items()})
     if batch_worlds:
-        trace[-1].update(batch_values(data, batch_worlds))
+        trace[-1].update(batch_values(data, batch_worlds, previous_steps))
 
 
 def capture(model, initial, worlds, deterministic=False, post_line_gradient=False, euler=False,
@@ -119,6 +150,8 @@ def capture(model, initial, worlds, deterministic=False, post_line_gradient=Fals
         gpu_model, data = gpu_data(model, initial, worlds)
         if not gpu_model.is_sparse or gpu_model.opt.solver != SolverType.NEWTON:
             raise RuntimeError("Expected the sparse Newton fixture")
+        if deterministic and policy_factory and post_line_gradient:
+            check_hessian_workspace(gpu_model, data)
         implicit = gpu_model.opt.integrator == IntegratorType.IMPLICITFAST
         if euler and implicit:
             # With fixed-gain, unbiased torque motors the only velocity derivative
@@ -285,7 +318,8 @@ def capture(model, initial, worlds, deterministic=False, post_line_gradient=Fals
             "iteration_limit": int(gpu_model.opt.iterations),
             "line_iteration_limit": int(gpu_model.opt.ls_iterations),
             "row_capacity": data.njmax,
-            "initial_hessian_slots": initial_hessian_slots(gpu_model, data),
+            "initial_hessian_slots": solver._jtdaj_groups_per_world(
+                data.nworld, data.njmax, initial_hessian_kernel(gpu_model)),
             "deterministic": bool(deterministic),
         }
         if euler:
@@ -408,7 +442,7 @@ def audit_step(data, policy, expected, step, *, stock_default=False, temporaries
                 or not np.array_equal(data.time.numpy(), expected["batch_euler_output_time"][step])):
             raise RuntimeError(f"Invalid default Warp training state at substep {step}")
         return
-    values = batch_values(data, data.nworld)
+    values = batch_values(data, data.nworld, step)
     values.update({f"batch_{name}": value for name, value in frames.items()})
     if temporaries is not None:
         acceleration, gradients = temporaries

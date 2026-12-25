@@ -6,6 +6,14 @@
 #include "warp_launch_abi.cuh"
 #ifdef RMC_WARP_GRADIENT
 #include "newton_binned_warp.cuh"
+
+// Calibration only. The graph runs one thread after both producers finish
+// and before the next substep or Newton iteration clears their counters.
+extern "C" __global__ void sonic_newton_scatter_peaks(
+    unsigned* peaks, const unsigned* hessian, const unsigned* transpose, unsigned phase) {
+    peaks[phase] = max(peaks[phase], *hessian);
+    peaks[2] = max(peaks[2], *transpose);
+}
 #endif
 
 namespace {

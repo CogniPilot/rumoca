@@ -134,7 +134,9 @@ impl<'a> Step<'a> {
     ) -> Result<(CudaGraph<'d>, CUdeviceptr)> {
         use CudaGraphSection::{Capture, Stages};
         use CudaGraphStage::Kernel;
-        let gradient = [Kernel(self.scatter.stage(&[]))];
+        let probe = source.peak_probe(&self.matrix.scatter, &self.transpose.scatter, 0)?;
+        let mut gradient = vec![Kernel(self.scatter.stage(&[]))];
+        gradient.extend(probe.iter().map(iteration::Kernel::stage));
         let search = [
             Kernel(
                 self.factor
@@ -279,7 +281,7 @@ impl<'a> Step<'a> {
             learner,
         };
         self.verify_schedule(source, &replay, &history, batch)?;
-        if source.root.join("rollout_samples.bin").is_file() {
+        if source.peaks.is_none() && source.root.join("rollout_samples.bin").is_file() {
             self.measure(source, &replay, &history)?;
         }
         Ok(())

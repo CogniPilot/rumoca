@@ -77,6 +77,7 @@ struct Source<'a> {
     device: &'a CudaDriver,
     standalone: bool,
     capacities: scatter_capacity::Capacities,
+    peaks: Option<CUdeviceptr>,
 }
 
 impl Source<'_> {
@@ -1061,20 +1062,30 @@ fn main() -> Result<()> {
         return Err("custom world counts require a standalone batch trace".into());
     }
     let capacities = scatter_capacity::Capacities::read(trace)?;
-    capacities.run(replay)
+    if !trace.join("fit_scatter").is_file() {
+        return capacities.run(|limits| replay(limits, false));
+    }
+    if std::env::var_os("RUMOCA_SONIC_CALIBRATE").is_some() {
+        return replay(capacities, true);
+    }
+    capacities.run_fitted(trace, |limits| replay(limits, false))
 }
 
-fn replay(capacities: scatter_capacity::Capacities) -> Result<()> {
+fn replay(capacities: scatter_capacity::Capacities, calibrate: bool) -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let cubin = args.next().ok_or("missing Newton initialization cubin")?;
     let trace = args.next().ok_or("missing Newton initialization trace")?;
     let device = CudaDriver::new()?;
-    let source = Source {
+    let mut source = Source {
         root: Path::new(&trace),
         device: &device,
         standalone: Path::new(&trace).join("standalone_rollout").is_file(),
         capacities,
+        peaks: None,
     };
+    if calibrate {
+        source.peaks = Some(source.upload(&[[0; 4]; 3], 0)?);
+    }
     let module = device.load_cubin(Path::new(&cubin))?;
     let routing = Routing::read(&source)?;
     let contacts = contact_rows::Layout::read(&source, &routing)?;
@@ -1158,7 +1169,7 @@ fn replay(capacities: scatter_capacity::Capacities) -> Result<()> {
         )?;
         step.verify(&source, &routing, &sparse)?;
     }
-    Ok(())
+    source.save_peaks()
 }
 
 struct Solver {

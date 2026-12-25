@@ -228,6 +228,39 @@ fn compact_scatter_requires_three_positive_record_counts() {
 }
 
 #[test]
+fn fit_scatter_requires_timed_warp_gradient_with_initial_budgets() -> anyhow::Result<()> {
+    let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
+    let gradient = ["--warp-gradient"];
+    let budgets = ["--scatter-capacity", "4096", "8192", "1024"];
+    let samples = ["--rollout-samples", "3"];
+    let required = [&gradient[..], &budgets, &samples];
+    for missing in 0..required.len() {
+        let mut flags = required.to_vec();
+        flags.remove(missing);
+        flags.push(&["--fit-scatter"]);
+        assert_eq!(
+            parse(&flags.concat()).unwrap_err().kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    let target = tempfile::tempdir()?;
+    let marker = target.path().join("fit_scatter");
+    let mut flags = required.concat();
+    let baseline = parse(&flags)?.options;
+    assert!(!baseline.fit_scatter);
+    flags.extend(["--fit-scatter", "--replay-stages", "previous"]);
+    let fitted = parse(&flags)?.options;
+    assert!(fitted.fit_scatter);
+    super::stage_scatter_flags(target.path(), &fitted)?;
+    assert!(std::fs::read(&marker)?.is_empty());
+    super::stage_scatter_flags(target.path(), &baseline)?;
+    assert!(!marker.try_exists()?);
+    assert!(target.path().join("warp_gradient").is_file());
+    Ok(())
+}
+
+#[test]
 fn standalone_rollout_requires_all_live_producers() {
     let args = Cli::try_parse_from(ROLLOUT).unwrap().options;
     assert!(args.standalone_rollout);

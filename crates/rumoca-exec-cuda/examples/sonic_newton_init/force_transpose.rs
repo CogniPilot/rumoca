@@ -70,7 +70,7 @@ pub(crate) struct Replay {
     topology: Topology,
     fields: Fields,
     fault: CUdeviceptr,
-    scatter: Scatter,
+    pub(crate) scatter: Scatter,
     reference: Option<[CUfunction; 2]>,
     libraries: [PathBuf; 2],
 }

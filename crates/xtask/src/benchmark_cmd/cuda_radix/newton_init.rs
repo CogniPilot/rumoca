@@ -136,6 +136,9 @@ pub(crate) struct NewtonInitArgs {
         value_names = ["HESSIAN", "DELTA", "TRANSPOSE"],
         value_parser = clap::value_parser!(u32).range(1..))]
     scatter_capacity: Vec<u32>,
+    /// Fit scatter budgets in an extra untimed rollout, then verify and time with overflow checks.
+    #[arg(long, requires_all = ["warp_gradient", "scatter_capacity", "rollout_samples"])]
+    fit_scatter: bool,
     /// Time warmed rollouts, including any requested policy and PPO updates.
     #[arg(long, requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
     rollout_samples: Option<u32>,
@@ -277,7 +280,12 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
             run.env("LD_LIBRARY_PATH", env::join_paths(paths)?);
         }
         resident.append(&mut run, args);
-        checked(&mut run)?;
+        // Separate processes keep conditional graph node IDs unambiguous in Nsight.
+        const CALIBRATE: &str = "RUMOCA_SONIC_CALIBRATE";
+        if args.fit_scatter {
+            checked(run.env(CALIBRATE, "1"))?;
+        }
+        checked(run.env_remove(CALIBRATE))?;
         if let Some(samples) = args.rollout_samples {
             rollout_batch::report(&path, samples, args)?;
         }
@@ -522,11 +530,23 @@ impl solver::Kernels<'_> {
             )?;
         }
         self.stage(target)?;
-        if args.warp_gradient {
-            fs::write(target.join("warp_gradient"), [])?;
-        }
-        Ok(())
+        stage_scatter_flags(target, args)
     }
+}
+
+fn stage_scatter_flags(target: &Path, args: &NewtonInitArgs) -> Result<()> {
+    for (name, enabled) in [
+        ("warp_gradient", args.warp_gradient),
+        ("fit_scatter", args.fit_scatter),
+    ] {
+        let marker = target.join(name);
+        if enabled {
+            fs::write(marker, [])?;
+        } else if marker.try_exists()? {
+            fs::remove_file(marker)?;
+        }
+    }
+    Ok(())
 }
 
 fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()> {

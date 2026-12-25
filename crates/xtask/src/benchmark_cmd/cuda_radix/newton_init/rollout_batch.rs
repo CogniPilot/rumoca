@@ -251,6 +251,16 @@ impl<'a> Episode<'a> {
     fn field(&mut self, name: &str, storage: Format, shape: &[usize]) -> Result<()> {
         let key = format!("{}{name}", self.prefix);
         let bytes = read_field(self.zip, &key, storage, shape)?;
+        if name == "batch_euler_output_overflow" {
+            let (flags, _) = bytes.as_chunks::<4>();
+            if let Some(index) = flags.iter().position(|&word| word != [0; 4]) {
+                anyhow::bail!(
+                    "{key} contains overflow at substep {}, world {}",
+                    index / self.worlds,
+                    index % self.worlds
+                );
+            }
+        }
         fs::write(self.target.join(format!("{name}.bin")), bytes)?;
         Ok(())
     }
@@ -540,6 +550,26 @@ mod tests {
                 .field("batch_site_xpos", Format::F64, &[24, 24, 12])
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn reject_overflow_in_any_world_of_later_updates() -> Result<()> {
+        let mut writer = ZipWriter::new(tempfile::tempfile()?);
+        let name = "batch_euler_output_overflow";
+        let mut flags = [0; 24 * 5 * 4];
+        put(&mut writer, name, "<i4", "24, 5", &flags)?;
+        flags[(23 * 5 + 4) * 4 + 2] = 1;
+        let key = format!("update_1_{name}");
+        put(&mut writer, &key, "<i4", "24, 5", &flags)?;
+        let mut input = ZipArchive::new(writer.finish()?)?;
+        let target = tempfile::tempdir()?;
+        Episode::new(&mut input, target.path(), 0, 5)?.field(name, Format::I32, &[24, 5])?;
+        let mut later = Episode::new(&mut input, target.path(), 1, 5)?;
+        let error = later.field(name, Format::I32, &[24, 5]).unwrap_err();
+        assert!(error.to_string().contains(&key));
+        assert!(error.to_string().contains("substep 23, world 4"));
+        assert!(!later.target.join(format!("{name}.bin")).exists());
         Ok(())
     }
 
