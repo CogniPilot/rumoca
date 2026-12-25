@@ -39,7 +39,7 @@ capacity calibration precedes timing, use
 `grep '^Gradient profile ' run.log | tail -n 27 > profile.txt`.
 Each row gives probe worlds, threads per block and median nanoseconds per
 launch. File names describe the enclosing training process. Both robots
-load the same gradient kernel. All five profiles used policy update cubin
+load the same gradient kernel. All seven profiles used policy update cubin
 SHA-256 `4d56029b6977e1656a7bab26261135591179886c287c25df0f7105aa325e325a`.
 
 Each probe uses isolated deterministic inputs. Eight ordered launches per
@@ -68,6 +68,42 @@ The model chose the fastest width on 20 of 30 comparisons. It preferred
 penalty was 6.64%. Time close finalists on the device before changing
 defaults. These data cover a single kernel and do not establish accuracy
 for contacts, reductions or an unseen device.
+
+### Predict the next run
+
+The verifier also fits a second set of coefficients before each later
+profile. It takes the median of the previously seen 64, 512 and 4,096
+world probes at each width, fits the equations to those nine measurements,
+then scores the next file. No held-out size enters either fit. The first
+file supplies calibration only for this comparison.
+
+The following extended check **currently fails the 30% worst-error
+criterion**. Both later AgiBot captures are included so that the large
+miss remains reproducible. The earlier five-profile check above is still
+useful as a regression test.
+
+```sh
+cargo xtask verify gpu-execution-time target/debug/rumoca "$out/later" \
+    --profile "$profiles/microduck-24-1.txt" \
+    --profile "$profiles/microduck-24-2.txt" \
+    --profile "$profiles/microduck-24-3.txt" \
+    --profile "$profiles/agibot-369.txt" \
+    --profile "$profiles/microduck-8192.txt" \
+    --profile "$profiles/agibot-369-packed.txt" \
+    --profile "$profiles/agibot-369-repeat.txt" \
+    --profile "$profiles/agibot-369-replays.txt"
+```
+
+| Fit on earlier probes | Mean absolute percentage error | Worst error | Mean width penalty | Worst width penalty |
+| --- | ---: | ---: | ---: | ---: |
+| First profile, frozen | 7.36% | 31.84% | 1.50% | 6.64% |
+| Rolling median | 7.06% | 40.43% | 0.48% | 5.22% |
+
+Both fits faced the same 108 later timings and 36 width decisions.
+At 2,048 worlds and 64 threads one capture took 1,138.56 µs. The same
+probe in the repeat took 786.43 µs. Keep evaluating the ranking separately
+from absolute time. These results do not justify selecting a deployment
+automatically.
 
 ## Whole replay
 
@@ -108,6 +144,18 @@ All three builds submitted 55 graphs. Each build supplied its own measured
 durations, so the error measures replay prediction after calibration.
 It does not test whether hardware ceilings can predict the change in
 reduction time before compiling the second build.
+
+The [replay series](profiles/agibot-369-replays.txt) stores a build
+label, warm schedule prediction and five measured durations in nanoseconds
+per row. The first three rows correspond to the table above. The next
+four cover the [contact and Newton variants](../../../docs/dev-guide/src/architecture/robot-cuda-deployment-roadmap.md#contact-and-newton-variants).
+The verifier divides each previous median by its warm prediction, takes
+the median ratio and applies it to the next warm prediction. It adds that
+observation only after scoring. Across six later runs this changed mean
+absolute percentage error from 4.23% to 4.90%, and worst error from 9.94%
+to 11.23%. Leave the original estimate in place. Each prediction still
+needs its own warm calibration. A single correction across different
+kernel deployments did not generalize here.
 
 With the runtime batch selector and 32 gradient threads, a repeat run
 gave the following results. Both MicroDuck batches used the same Rust

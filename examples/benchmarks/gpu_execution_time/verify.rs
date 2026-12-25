@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Exercise the compiled hardware equations, then score unseen gradient batches.
-//! The first profile alone supplies calibration points for every evaluation.
+//! Compare a fixed first fit with a rolling fit that sees only earlier probes.
 
 #[allow(non_snake_case, dead_code)]
 mod Rumoca_Hardware_Rtx3090_ode;
@@ -80,10 +80,45 @@ fn check_equations() {
     );
 }
 
-fn parse(profile: impl BufRead) -> Result<Profile> {
+enum Measurements {
+    Gradient(Profile),
+    Replays(Vec<Replay>),
+}
+
+struct Replay {
+    build: String,
+    warm_ns: f64,
+    median_ns: f64,
+}
+
+fn parse(profile: impl BufRead) -> Result<Measurements> {
     let mut rows = Profile::new();
+    let mut replays = Vec::new();
     for line in profile.lines() {
         let line = line?;
+        if let Some(record) = line.strip_prefix("Replay profile ") {
+            let fields: Vec<_> = record.split_whitespace().collect();
+            let [build, estimate, times @ ..] = fields.as_slice() else {
+                return Err(format!("invalid replay row {record}").into());
+            };
+            let estimate: u64 = estimate.parse()?;
+            let mut samples = times
+                .iter()
+                .map(|s| s.parse::<u64>())
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            if estimate == 0 || samples.len() != 5 || samples.contains(&0) {
+                return Err(
+                    format!("expected estimate and five positive durations: {record}").into(),
+                );
+            }
+            samples.sort_unstable();
+            replays.push(Replay {
+                build: build.to_string(),
+                warm_ns: estimate as f64,
+                median_ns: samples[2] as f64,
+            });
+            continue;
+        }
         let Some(record) = line.strip_prefix("Gradient profile ") else {
             continue;
         };
@@ -97,6 +132,12 @@ fn parse(profile: impl BufRead) -> Result<Profile> {
             return Err(format!("zero or duplicate measurement {record}").into());
         }
     }
+    if !replays.is_empty() {
+        if !rows.is_empty() || replays.len() < 2 {
+            return Err("provide at least two replay rows in a separate profile".into());
+        }
+        return Ok(Measurements::Replays(replays));
+    }
     for n in FIT.into_iter().chain(TEST) {
         for w in WIDTHS {
             if !rows.contains_key(&(n, w)) {
@@ -104,7 +145,7 @@ fn parse(profile: impl BufRead) -> Result<Profile> {
             }
         }
     }
-    Ok(rows)
+    Ok(Measurements::Gradient(rows))
 }
 
 #[derive(Default, Clone, Copy)]
@@ -178,7 +219,44 @@ impl Errors {
     }
 }
 
-fn compare(fit: &[Calibration; 3], test: &Profile) -> bool {
+fn median(mut data: Vec<f64>) -> f64 {
+    data.sort_by(f64::total_cmp);
+    (data[(data.len() - 1) / 2] + data[data.len() / 2]) / 2.
+}
+
+// Never include held-out sizes, even after their profile has been scored.
+fn fit_history(history: &[Profile]) -> Result<[Calibration; 3]> {
+    let mut centers = Profile::new();
+    for n in FIT {
+        for width in WIDTHS {
+            let key = (n, width);
+            centers.insert(key, median(history.iter().map(|p| p[&key]).collect()));
+        }
+    }
+    let [a, b, c] = WIDTHS.map(|w| Calibration::fit(&centers, w));
+    Ok([a?, b?, c?])
+}
+
+#[derive(Default)]
+struct Score {
+    times: Errors,
+    widths: Errors,
+}
+
+impl Score {
+    fn report(&self, label: &str) {
+        println!(
+            "{label}, {} timings, mean error {:.2}%, worst {:.2}%, width penalty mean {:.2}%, worst {:.2}%",
+            self.times.count,
+            self.times.mean() * 100.,
+            self.times.worst * 100.,
+            self.widths.mean() * 100.,
+            self.widths.worst * 100.
+        );
+    }
+}
+
+fn compare(fit: &[Calibration; 3], test: &Profile, score: &mut Score, verbose: bool) -> bool {
     let mut errors = Errors::default();
     let mut peak = Errors::default();
     let mut linear = Errors::default();
@@ -191,6 +269,10 @@ fn compare(fit: &[Calibration; 3], test: &Profile) -> bool {
             let predicted = cost(fit[i]);
             let actual = measurements[i];
             errors.add(predicted, actual);
+            score.times.add(predicted, actual);
+            if !verbose {
+                return predicted;
+            }
             peak.add(cost(Calibration::default()), actual);
             linear.add(
                 cost(Calibration {
@@ -215,6 +297,12 @@ fn compare(fit: &[Calibration; 3], test: &Profile) -> bool {
         let chosen = best(predictions);
         let fastest = best(measurements);
         regret.add(measurements[chosen], measurements[fastest]);
+        score
+            .widths
+            .add(measurements[chosen], measurements[fastest]);
+        if !verbose {
+            continue;
+        }
         println!(
             "  predicted width {}, observed best {}, time penalty {:.2}%",
             WIDTHS[chosen],
@@ -222,32 +310,78 @@ fn compare(fit: &[Calibration; 3], test: &Profile) -> bool {
             100. * (measurements[chosen] / measurements[fastest] - 1.)
         );
     }
-    println!(
-        "{} held-out timings. Mean absolute percentage error {:.2}%, worst {:.2}%, peak-only {:.2}%, single-slope {:.2}%. Width penalty mean {:.2}%, worst {:.2}%.",
-        errors.count,
-        100. * errors.mean(),
-        100. * errors.worst,
-        100. * peak.mean(),
-        100. * linear.mean(),
-        100. * regret.mean(),
-        100. * regret.worst
-    );
+    if verbose {
+        println!(
+            "{} held-out timings. Mean absolute percentage error {:.2}%, worst {:.2}%, peak-only {:.2}%, single-slope {:.2}%. Width penalty mean {:.2}%, worst {:.2}%.",
+            errors.count,
+            100. * errors.mean(),
+            100. * errors.worst,
+            100. * peak.mean(),
+            100. * linear.mean(),
+            100. * regret.mean(),
+            100. * regret.worst
+        );
+    }
     errors.mean() <= 0.15 && errors.worst <= 0.30 && regret.worst <= 0.10
+}
+
+fn compare_replays(replays: &[Replay]) {
+    let mut ratios = Vec::new();
+    let mut original = Errors::default();
+    let mut adjusted = Errors::default();
+    for replay in replays {
+        if !ratios.is_empty() {
+            let forecast = replay.warm_ns * median(ratios.clone());
+            original.add(replay.warm_ns, replay.median_ns);
+            adjusted.add(forecast, replay.median_ns);
+            println!(
+                "{} warm {:.3} ms, prior correction {:.3} ms, measured {:.3} ms",
+                replay.build,
+                replay.warm_ns / 1e6,
+                forecast / 1e6,
+                replay.median_ns / 1e6
+            );
+        }
+        ratios.push(replay.median_ns / replay.warm_ns);
+    }
+    println!(
+        "{} later replays, warm mean error {:.2}%, worst {:.2}%, corrected mean error {:.2}%, worst {:.2}%",
+        original.count,
+        original.mean() * 100.,
+        original.worst * 100.,
+        adjusted.mean() * 100.,
+        adjusted.worst * 100.
+    );
 }
 
 fn main() -> Result<()> {
     check_equations();
-    let mut fit = None;
+    let mut history = Vec::new();
+    let mut fixed = Score::default();
+    let mut rolling = Score::default();
     let mut passed = true;
     for path in env::args_os().skip(1) {
         println!("Testing {}", Path::new(&path).display());
-        let profile = parse(BufReader::new(File::open(path)?))?;
-        if fit.is_none() {
-            let [a, b, c] = WIDTHS.map(|w| Calibration::fit(&profile, w));
-            fit = Some([a?, b?, c?]);
+        let profile = match parse(BufReader::new(File::open(path)?))? {
+            Measurements::Gradient(profile) => profile,
+            Measurements::Replays(rows) => {
+                compare_replays(&rows);
+                continue;
+            }
+        };
+        if history.is_empty() {
+            let fit = fit_history(std::slice::from_ref(&profile))?;
             println!("Fitted once on {FIT:?} worlds");
+            passed &= compare(&fit, &profile, &mut Score::default(), true);
+        } else {
+            passed &= compare(&fit_history(&history[..1])?, &profile, &mut fixed, true);
+            passed &= compare(&fit_history(&history)?, &profile, &mut rolling, false);
         }
-        passed &= compare(fit.as_ref().unwrap(), &profile);
+        history.push(profile);
+    }
+    if history.len() > 1 {
+        fixed.report("First fit on later profiles");
+        rolling.report("Rolling fit on later profiles");
     }
     if !passed {
         return Err(
