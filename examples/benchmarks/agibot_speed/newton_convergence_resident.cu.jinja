@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Launch and publication follow MuJoCo Warp 4.1.0, solver.py.
 // Copyright 2025 The Newton Developers.
+// Tensor indexing follows NVIDIA Warp 1.20.1, array.h.
+// SPDX-FileCopyrightText: Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES.
 // Copyright 2026 CogniPilot Foundation.
 #include "newton_convergence_owners.cuh"
 #include "warp_launch_abi.cuh"
@@ -12,17 +14,26 @@ using sonic_warp::Launch;
 using sonic_warp::Launch1;
 using sonic_warp::Tensor;
 
-template<typename T, typename... Index>
-__device__ T& at(Tensor<T> const& tensor, Index... index) {
-    const int coordinates[] = {index...};
-    size_t offset = 0;
-    #pragma unroll
-    for (int axis = 0; axis < sizeof...(Index); ++axis) {
-        const int coordinate = coordinates[axis];
-        offset += size_t(coordinate < 0 ? coordinate + tensor.shape[axis] : coordinate)
-            * size_t(tensor.strides[axis]);
-    }
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int i) {
+    if (i < 0) i += tensor.shape[0];
+    const size_t offset = i * size_t(tensor.strides[0]);
     return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int i, int j) {
+    if (i < 0) i += tensor.shape[0];
+    if (j < 0) j += tensor.shape[1];
+    const size_t offset = i * size_t(tensor.strides[0]) + j * size_t(tensor.strides[1]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ float recover(float mass, float smooth, float gradient, float scale, bool active) {
+    float value;
+    const void* in[] = {&mass, &smooth, &gradient, &scale, &active};
+    void* out[] = {&value};
+    return RMC_NEWTON_CONVERGENCE_RECOVER(in, out, nullptr) ? NAN : value;
 }
 
 __device__ size_t physical_thread() {
@@ -84,11 +95,15 @@ extern "C" __global__ void sonic_newton_recover_force(
     const size_t thread = physical_thread();
     if (thread >= dim.size) return;
     const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
-    const int world = logical / dim.shape[1], axis = logical % dim.shape[1];
-    const bool has_rows = at(active, world) != 0;
-    auto &value = at(force, world, axis);
-    const void* in[] = {&at(mass_acceleration, world, axis), &at(smooth_force, world, axis),
-                        &at(gradient, world, axis), &at(scale, world), &has_rows};
-    void* out[] = {&value};
-    if (RMC_NEWTON_CONVERGENCE_RECOVER(in, out, nullptr)) value = NAN;
+    const int axis = logical % dim.shape[1], world = logical / dim.shape[1];
+    // Retired worlds need no reads from Newton scratch.
+    if (at(active, world) == 0) {
+        at(force, world, axis) = recover(0, 0, 0, 0, false);
+        return;
+    }
+    const float factor = at(scale, world);
+    const float grad = at(gradient, world, axis);
+    const float mass = at(mass_acceleration, world, axis);
+    const float smooth = at(smooth_force, world, axis);
+    at(force, world, axis) = recover(mass, smooth, grad, factor, true);
 }

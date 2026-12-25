@@ -275,9 +275,22 @@ matched the retirement and overflow behavior.
 
 The convergence and force-recovery argument layouts match at 648 and 360
 bytes. Their instruction sections have the same sizes as the reference,
-8,960 and 3,712 bytes, and differ at bytes `0xa2` and `0x1d4`. Compiling
-with NVRTC produced the same instruction bytes as NVCC. A 32-bit offset
-control also left instruction differences on both kernels.
+8,960 and 3,712 bytes, and differ at bytes `0xa2` and `0x742`. Force
+recovery now avoids scratch reads in worlds with no active rows and
+loads scale and gradient before mass and smooth force. This reduced
+the number of differing force instruction bytes from 1,240 to 16 on
+SM 86 with CUDA 13.4.92. Register allocation and the encoding of the
+final fused operation still differ. Both branches use Modelica's
+`NewtonStages.recover`. The collision and free snapshots still matched
+11,186 and 6,768 complete-solve values bitwise.
+
+With dynamics enabled, the Rust fixture builder walks each DOF's
+ancestors to derive the packed mass rows, symmetric tile indices and
+ordered matrix-vector gathers. All seven arrays must agree with the
+capture before use. The 61-DOF layout has 654 coefficients, 1,247
+product terms and 3,721 tile positions. The DOF parents still come
+from the model capture. Old isolated solver captures that omit those
+parents continue to supply the layout directly.
 
 The standalone replay now advances all continuing worlds to convergence
 with Rumoca-generated kernels. On the RTX 3090, all 24 collision worlds

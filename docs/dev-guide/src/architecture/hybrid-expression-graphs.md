@@ -155,3 +155,129 @@ exercise one PPO kernel and warmed graph submissions. They do not calibrate
 inertia or contact layout costs. Require stage and rollout parity, guarded
 memory bounds, unchanged workload and independently repeated end-to-end
 gains before changing a training default.
+
+## What should the next optimizer search?
+
+A layout choice leaves several independent decisions open. The compiler
+can change the expression graph, choose the boundaries of kernels and
+select a schedule inside each kernel. A given layout can win for one
+schedule and lose for another. The following experiments keep exact
+arithmetic as the default and use ordered captures to reject bad candidates.
+
+### 1. Exploit an invariant robot graph
+
+[NablaEngine, §II-C](https://arxiv.org/pdf/2612.14423) schedules a tree
+level at a time within a warp, keeps factors in registers and reuses a
+factor when all relevant constraint pieces are unchanged.
+[Metamorphysics, §IV](https://arxiv.org/pdf/2612.29337) specializes
+fixed joint types and parameters during code generation and keeps dynamic
+counts on device. Both are December 2026 preprints. Different contact laws,
+learners and GPUs limit performance comparisons.
+
+* Derive row supports, common coefficient runs and independent subtrees
+  from topology once. Specialize only the work common to all active worlds.
+  Recheck address tables after a model change. Retain runtime checks on
+  joint limits and changing contact occupancy.
+* Compare one warp per world on MicroDuck with several warps per world
+  on AgiBot. Track register spills and occupancy alongside kernel time.
+  Keep products in the original column order.
+* Reuse the existing retained-direction and factor checks. A new reuse
+  rule needs a witness that all factor inputs are unchanged. Matching
+  counts alone cannot establish this. A new pose may change inertia
+  even when the set of contacts is identical.
+
+### 2. Search computation boundaries and schedules together
+
+[Korch](https://arxiv.org/abs/2406.09465) splits operators into primitives
+and uses constrained kernel selection. [Welder](https://www.usenix.org/conference/osdi23/presentation/shi)
+prices memory access through tiles. [Mirage, OSDI 2025](https://www.usenix.org/conference/osdi25/presentation/wu-mengdi)
+searches kernel, block and thread programs jointly. For Rumoca, use
+these techniques to generate alternatives around measured memory traffic.
+Allow duplicating a cheap pure index calculation when doing so removes a
+global temporary. Do not duplicate writes, failure checks or random draws.
+A probabilistic equivalence screen can reject a candidate cheaply.
+Acceptance requires the same typed operations, reduction and rounding
+contracts and checked dependencies.
+
+[InstantMimic, Fig. 5](https://arxiv.org/pdf/2609.09821) measures reward
+computation separately in eager, graph-captured and fused forms. Apply that
+experimental design to the pricing of publication, gradient and update
+kernels. The hosted benchmark already uses CUDA graphs. Charge fusion
+for any added barriers, private memory and lost concurrency. Measure
+the remaining device traffic against the captured control.
+
+### 3. Keep search bounded
+
+[Fast and Optimal Extraction for Sparse Equality Graphs, OOPSLA 2024](https://2024.splashcon.org/details/splash-2024-oopsla/144/Fast-and-Optimal-Extraction-for-Sparse-Equality-Graphs)
+and [Tensor Seeks Layout](https://arxiv.org/abs/2608.21555) solve distinct
+selection problems using graph structure. Try decomposition around small
+sets of shared values when the ordered frontier grows wide. Use exact
+small cases to measure the penalty of pruning. For larger regions keep
+a bounded set of candidates with distinct live storage costs. The current
+serial planner provides no optimality guarantee for that extension.
+Validate finalists with device timings on a held-out capture. Keep
+training defaults unchanged if estimated gains disappear.
+
+### 4. Separate reduction semantics from synchronization
+
+[MuJoCo Warp's determinism options](https://mujoco.readthedocs.io/en/latest/mjwarp/)
+separate contact order, constraint order and deterministic atomics.
+[NVIDIA's CCCL discussion](https://developer.nvidia.com/blog/controlling-floating-point-determinism-in-nvidia-cccl/)
+distinguishes repeatable reduction trees from reproducible accumulators.
+Even a fixed tree may round differently from the existing binned sum.
+Grouping contributions by destination and retaining the exact deposit,
+merge, carry and final rounding rules is an experiment for the parity path.
+Ordinary FP32 atomic additions belong in a separate throughput control.
+
+In particular, writing contributions into a list lets the initial Hessian
+seed and the record producer overlap. Updating the output in place with
+atomics requires the seed to finish before additions begin. The next
+consumer still has to wait for the producer in either implementation.
+
+## A measured inertia example
+
+`cargo xtask verify cuda-mass-layout` builds an isolated device probe.
+Its scalar step comes from `NewtonStages.accumulateProduct`, exported by
+`Agibot089NewtonRows`. The step takes three scalars, so the same compiled
+owner runs on both matrix sizes. The Rust host checks both layouts and the
+six full rows, reconstructs expected results with ordered FP32 fused
+multiply-adds, and compares every product and packed panel bitwise. It
+also checks the AgiBot product against active rows of the archived solver.
+The probe computes every row, independent of any solver retirement mask.
+
+Run in the CUDA development shell with the compiler, MSL and CUDA
+toolchain paths from the [AgiBot benchmark](../../../../examples/benchmarks/agibot_speed/README.md).
+For AgiBot, supply a staged 24-tick solver fixture with `M.bin`,
+`Ma_initial_vector.bin`, `Ma_initial.bin`, the row starts and gather.
+The probe cycles those 24 matrix/vector pairs across 369 lanes. For
+MicroDuck supply a staged walking capture. It takes the real 8,192
+first-tick matrices and warm-start accelerations.
+
+```sh
+cargo xtask verify cuda-mass-layout "$RUMOCA" "$MSL" "$BUILD/mass-agi" \
+  --nvcc "$NVCC" --cccl-include "$CCCL" --cudart-dir "$CUDART" \
+  --check --fixture "$AGIBOT_TRACE" --worlds 369
+cargo xtask verify cuda-mass-layout "$RUMOCA" "$MSL" "$BUILD/mass-duck" \
+  --nvcc "$NVCC" --cccl-include "$CCCL" --cudart-dir "$CUDART" \
+  --check --fixture "$MICRODUCK_TRACE" --worlds 8192
+```
+
+The RTX 3090 trial used 256 threads per block and the median of 15
+interleaved CUDA event samples. Each sample replayed 16 dependent
+operations on the same inputs. Times below are microseconds per batched
+product or conversion, excluding uploads and audit reads.
+
+| Batch | Packed gather | Full rows grouped, direct reads | Pack alone | Grouped with panel ready | Pack and use once |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AgiBot 369 | 8.866 | 8.708 | 3.422 | 8.862 | 11.796 |
+| AgiBot repeat | 8.892 | 8.642 | 3.040 | 8.816 | 11.416 |
+| MicroDuck 8,192 | 11.792 | 10.776 | 12.956 | 15.898 | 26.024 |
+| MicroDuck repeat | 11.636 | 10.720 | 12.868 | 15.920 | 26.456 |
+
+The serial layout selector chose grouped direct reads for both fixtures
+at one, two, four and eight products per matrix. Only one use was timed
+as a combined graph. The other reuse counts extrapolate from measured
+component prices. Even a free panel conversion would have lost to
+direct reads in these trials. Grouping the rows saved 1.8–2.8% of
+product time on AgiBot and 7.9–8.6% on MicroDuck. The measurements
+cover a single operator. No robot training default uses these results.

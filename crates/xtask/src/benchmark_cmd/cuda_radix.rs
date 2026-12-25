@@ -12,6 +12,7 @@ pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 mod machine_code;
+mod mass_layout;
 mod microduck_policy;
 mod newton_init;
 mod policy_actor;
@@ -52,6 +53,9 @@ pub(crate) enum CudaCommand {
     /// Verify and time the resident Modelica policy action used by hosted PPO.
     #[command(name = "cuda-policy-actor")]
     PolicyActor(Args),
+    /// Build and compare ordered CUDA mass product layouts on an AgiBot fixture.
+    #[command(name = "cuda-mass-layout")]
+    MassLayout(mass_layout::MassLayoutArgs),
     /// Build and verify the native SONIC 089 sparse Newton initial state.
     #[command(name = "cuda-sonic-newton-init")]
     SonicNewtonInit(Box<newton_init::NewtonInitArgs>),
@@ -69,6 +73,7 @@ impl CudaCommand {
             Self::SonicInertia(args) => sonic_inertia::run(root, args),
             Self::SonicInertiaReplay(args) => sonic_inertia::run_replay(root, args),
             Self::PolicyActor(args) => policy_actor::run(root, args),
+            Self::MassLayout(args) => mass_layout::run(root, args),
             Self::SonicNewtonInit(args) => newton_init::run(root, args),
         }
     }

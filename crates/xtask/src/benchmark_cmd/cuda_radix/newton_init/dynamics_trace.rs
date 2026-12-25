@@ -36,8 +36,6 @@ pub(super) fn stage(
         ("dof_bodyid", I32, &[DOFS]),
         ("dof_parentid", I32, &[DOFS]),
         ("dof_armature", F32, &[DOFS]),
-        ("M_rownnz", I32, &[DOFS]),
-        ("M_rowadr", I32, &[DOFS]),
         ("body_dofadr", I32, &[BODIES]),
         ("body_dofnum", I32, &[BODIES]),
         ("body_gravcomp", F32, &[BODIES]),

@@ -17,6 +17,7 @@ mod collision_trace;
 mod contact_trace;
 mod convex_trace;
 mod dynamics_trace;
+mod mass_topology;
 mod rollout_batch;
 mod solver;
 
@@ -27,7 +28,7 @@ const ROWS: usize = 448;
 const SPARSE: usize = 10640;
 const HESSIAN_UPDATE_ENTRY: &str =
     "_update_gradient_h_incremental_sparse__locals__kernel_42091f09_cuda_kernel_forward";
-const PRECISE_CUDA: &[&str] = &["--fmad=false", "--ftz=false"];
+pub(super) const PRECISE_CUDA: &[&str] = &["--fmad=false", "--ftz=false"];
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NewtonInitArgs {
@@ -407,7 +408,7 @@ fn build_scatter_producer(
     )
 }
 
-fn build_resident(
+pub(super) fn build_resident(
     root: &Path,
     (device, replay): (&Args, Option<&Path>),
     model: &str,
@@ -650,8 +651,6 @@ fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()
     for (name, format, shape) in [
         ("qacc_warmstart", F32, &[SAMPLES, DOFS][..]),
         ("nefc", WideI32, &[SAMPLES]),
-        ("mass_product_rowadr", WideI32, &[DOFS + 1]),
-        ("mass_product_gather", U64, &[1247]),
         ("ne", I32, &[SAMPLES]),
         ("nf", I32, &[SAMPLES]),
     ] {
@@ -664,9 +663,7 @@ fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()
             "initial gradient replay requires deterministic Warp atomics"
         );
     }
-    if args.resident_hessian {
-        write_field(&mut zip, target, "mass_tile_indices", I32, &[DOFS, DOFS])?;
-    }
+    mass_topology::stage(&mut zip, target, args)?;
     if args.standalone_rollout || args.reference_line_search.is_some() {
         stage_line_search_settings(&mut zip, target)?;
     }
@@ -803,8 +800,6 @@ fn stage_euler_trace(
         ("euler_warn_badqacc", Bool, &[]),
         ("dof_damping", F32, &[DOFS]),
         ("dof_dampingpoly", F32, &[DOFS, 2]),
-        ("mass_rowadr", I32, &[DOFS]),
-        ("mass_rownnz", I32, &[DOFS]),
         ("jnt_type", I32, &[44]),
         ("jnt_qposadr", I32, &[44]),
         ("jnt_dofadr", I32, &[44]),
@@ -966,9 +961,6 @@ fn stage_gradient_update_trace(zip: &mut ZipArchive<fs::File>, target: &Path) ->
 }
 
 fn stage_line_search_settings(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result<()> {
-    for name in ["mass_rownnz", "mass_rowadr"] {
-        write_field(zip, target, name, Format::I32, &[DOFS])?;
-    }
     for name in ["tolerance", "line_tolerance"] {
         write_field(zip, target, name, Format::F64, &[])?;
     }
