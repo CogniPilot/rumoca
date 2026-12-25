@@ -594,6 +594,8 @@ fn static_true_relation_memory() -> solve::SolveModel {
                 },
                 events: solve::SolveEventPartition {
                     root_conditions: root,
+                    // A constant root reads nothing an event pass changes.
+                    pass_fixed_relation_roots: vec![0],
                     root_relation_memory_targets: vec![Some(solve::scalar_slot_p(0))],
                     root_zero_domains: vec![solve::RootZeroDomain::Previous],
                     root_relation_refresh_roles: vec![solve::RootRelationRefreshRole::Frozen],

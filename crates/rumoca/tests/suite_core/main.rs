@@ -394,6 +394,7 @@ mod phasor_sources;
 mod piecewise_index_reduction;
 mod pipeline_test;
 mod population_family_lowering;
+mod pre_only_relations_in_a_cycle;
 mod predefined_attribute_modifiers;
 mod predefined_function_lookup;
 mod prepared_vectors_refresh;

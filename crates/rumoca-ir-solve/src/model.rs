@@ -1384,6 +1384,12 @@ pub struct SolveEventPartition {
     /// Compiler certificate describing which root memories may participate in
     /// post-commit algebraic coupling.
     pub root_relation_refresh_roles: Vec<RootRelationRefreshRole>,
+    /// The roots with relation memory whose side is fixed for a whole event
+    /// pass, in root order (`SolveProblem::derive_pass_fixed_relation_roots`).
+    /// Worked out once at lowering and checked against the derivation when
+    /// a problem is validated; the mode search leaves them out (SPEC_0044
+    /// ME-EVENT-008).
+    pub pass_fixed_relation_roots: Vec<usize>,
     /// Hidden P slots that retain the previous value of each DAE condition.
     ///
     /// Event-action programs read these slots to distinguish a rising edge

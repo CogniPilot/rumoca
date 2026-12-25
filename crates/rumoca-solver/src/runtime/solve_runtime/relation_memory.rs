@@ -707,6 +707,12 @@ impl ScalarExecutionView<'_> {
     ) -> Result<ModeSearch, RuntimeSolveError> {
         let limit = self.event_schedule().mode_search_relations();
         let candidates = self.mode_candidates(history, input.p)?;
+        if candidates.is_empty() {
+            let roots = changed_pass_fixed_roots(&self.model.problem.events, history, input.p);
+            if !roots.is_empty() {
+                return Ok(ModeSearch::PreDriven { roots });
+            }
+        }
         let mut roots = Vec::with_capacity(candidates.len());
         for (root, _) in &candidates {
             roots.push(*root);
@@ -768,24 +774,35 @@ impl ScalarExecutionView<'_> {
                  mode search (limit {limit} relations) cannot cover",
                 input.t
             ))),
+            ModeSearch::PreDriven { roots } => Err(RuntimeSolveError::solve_ir(format!(
+                "event iteration at t={} does not settle: relations {roots:?} read only \
+                 values fixed for a pass, and they keep changing as pre advances, so no \
+                 mode of a pass can settle them",
+                input.t
+            ))),
         }
     }
 
     /// Roots whose relation memory differs across the cycle, and every root
     /// with relation memory that reads a coordinate one of them reads, with
-    /// their memory parameters.
+    /// their memory parameters. The roots Solve IR lists as fixed for the
+    /// pass (`SolveEventPartition::pass_fixed_relation_roots`) are left out: their
+    /// side changes only when `pre` advances.
     fn mode_candidates(
         &self,
         history: &std::collections::VecDeque<(Vec<f64>, Vec<f64>)>,
         p: &[f64],
     ) -> Result<Vec<(usize, usize)>, RuntimeSolveError> {
         let events = &self.model.problem.events;
+        let fixed = &events.pass_fixed_relation_roots;
         let targets = events
             .root_relation_memory_targets
             .iter()
             .enumerate()
             .filter_map(|(root, target)| match target {
-                Some(solve::ScalarSlot::P { index, .. }) => Some((root, *index)),
+                Some(solve::ScalarSlot::P { index, .. }) if fixed.binary_search(&root).is_err() => {
+                    Some((root, *index))
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -1827,6 +1844,30 @@ enum ModeSearch {
     /// The cycle has no relation candidates, or more than `limit`, so it was
     /// not searched.
     Unsearched { roots: Vec<usize>, limit: usize },
+    /// Every relation that changed across the cycle is fixed for a pass: the
+    /// values change only as `pre` advances, so no mode of a pass settles them.
+    PreDriven { roots: Vec<usize> },
+}
+
+/// The roots Solve IR lists as fixed for a pass whose relation memory differs
+/// across the recorded passes, in root order.
+fn changed_pass_fixed_roots(
+    events: &solve::SolveEventPartition,
+    history: &std::collections::VecDeque<(Vec<f64>, Vec<f64>)>,
+    p: &[f64],
+) -> Vec<usize> {
+    events
+        .pass_fixed_relation_roots
+        .iter()
+        .copied()
+        .filter(|&root| {
+            matches!(
+                events.root_relation_memory_targets.get(root),
+                Some(Some(solve::ScalarSlot::P { index, .. }))
+                    if history.iter().any(|(_, prior)| prior[*index] != p[*index])
+            )
+        })
+        .collect()
 }
 
 /// Remove the pinned sides of every root in `roots`, keeping the others in order.

@@ -731,6 +731,18 @@ pub fn issue_native_assignment_schedule_with_calls(
     problem.continuous.refresh_owners.native_assignment = Some(issued);
 }
 
+/// Issue every list a lowered problem derives from its finished partitions:
+/// the native assignment schedule, which the wire omits and a load issues
+/// again, and the relation roots fixed for a pass, which the wire carries and
+/// validation derives again.
+pub fn issue_lowered_lists_with_calls(
+    problem: &mut crate::SolveProblem,
+    calls: &crate::SolvePureCallTable,
+) {
+    issue_native_assignment_schedule_with_calls(problem, calls);
+    problem.events.pass_fixed_relation_roots = problem.derive_pass_fixed_relation_roots();
+}
+
 impl ContinuousRefreshOwners {
     pub fn native_assignment_schedule(&self) -> Option<&NativeRefreshAssignmentSchedule> {
         self.native_assignment.as_ref()?.as_ref().ok()

@@ -43,4 +43,7 @@
 /// 106 carries, on the event iteration schedule, the pass that follows an
 /// advance of `pre` (`EventIterationSchedule::advanced_event_pass`), a
 /// required field.
-pub const SOLVE_SCHEMA_VERSION: u16 = 106;
+/// 107 carries the relation roots fixed for an event pass
+/// (`SolveEventPartition::pass_fixed_relation_roots`), a required list that
+/// validation derives again.
+pub const SOLVE_SCHEMA_VERSION: u16 = 107;

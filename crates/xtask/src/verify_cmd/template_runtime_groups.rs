@@ -30,6 +30,13 @@ pub(super) const TEMPLATE_RUNTIME_GROUPS: &[TemplateRuntimeTestGroup] = &[
             "explicit_rhs_targets_reject_implicit_algebraic_models",
         ],
     },
+    // Renders the fmi3 C and rust-fixed-ode sources and reads their walk of the
+    // issued pass-fixed list; it builds nothing, so it needs no toolchain.
+    TemplateRuntimeTestGroup {
+        backend: TemplateRuntimeBackend::Render,
+        test: TEMPLATE_RUNTIME_TEST,
+        filters: &["mode_search_fixed_roots::"],
+    },
     TemplateRuntimeTestGroup {
         backend: TemplateRuntimeBackend::C,
         test: TEMPLATE_RUNTIME_TEST,

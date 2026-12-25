@@ -110,6 +110,9 @@ pub struct ScalarEventProfile {
     /// Per root output: the outputs reading a coordinate it reads, itself
     /// included (ME-EVENT-008 mode search).
     root_neighborhoods: Vec<Vec<usize>>,
+    /// The roots the mode search leaves out, fixed for a whole pass
+    /// (`SolveEventPartition::pass_fixed_relation_roots`, ME-EVENT-008).
+    pass_fixed_relation_roots: Vec<usize>,
     /// The event iteration schedule the component walks (ME-EVENT-006).
     schedule: crate::EventIterationSchedule,
     /// Compiler certificate that one ordered clocked pass is the complete
@@ -427,6 +430,7 @@ fn scalar_event_profile_inner(
         covered_clock_assertion_programs: clock_assertions::covered_programs(problem),
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
             .map_err(|_| "a root condition's coordinate reads cannot be derived")?,
+        pass_fixed_relation_roots: events.pass_fixed_relation_roots.clone(),
     })
 }
 

@@ -1154,7 +1154,7 @@ impl SolveProblem {
         validate_initialization_system_shape(self)?;
         validate_discrete_system_shape(self)?;
         validate_event_partition_shape(self)?;
-        Ok(())
+        certificate::validate_pass_fixed_relation_roots(self)
     }
 
     /// Validate the complete finalized Solve-IR stage contract.

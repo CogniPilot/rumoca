@@ -1,5 +1,5 @@
 {
-  "schema_version": 106,
+  "schema_version": 107,
   "layout": {
     "bindings": {
       "x": {
@@ -666,6 +666,9 @@
     ],
     "root_relation_refresh_roles": [
       "Frozen"
+    ],
+    "pass_fixed_relation_roots": [
+      0
     ],
     "condition_memory_parameter_indices": [],
     "scheduled_root_conditions": [],
