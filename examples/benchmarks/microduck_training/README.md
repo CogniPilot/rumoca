@@ -208,8 +208,7 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-binned \
 ```
 
 The walking build looks for `binned/generated` beside its output directory.
-Pass `--binned DIR` to use a different build. Rebuild walking physics cubins
-that predate the fused `MicroDuckGradientNorm` entry point.
+Pass `--binned DIR` to use a different build.
 
 Capture the flat walking task with the pinned reference interpreter and an
 existing checkpoint. Choose fresh output directories. The default capture
@@ -230,10 +229,28 @@ nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
 ```
 
 Repeat `--walking-contact DIR` to check several traces against the same
-binary. Add `--replay-walking` to reuse a physics cubin in the output
-directory. Each `--walking-servo-build` takes a fresh build directory.
-Omitting this option isolates the mechanical model by supplying recorded
+binary. Add `--replay-walking` to reuse `walking-contact.cubin` in the
+output directory. If the cubin lacks `MicroDuckGradientNorm` or the
+`RmcNewtonFrameBytes` descriptor, rerun without `--replay-walking` in a
+fresh output directory. Use a fresh `--walking-servo-build` directory
+or reuse the existing servo with `--walking-servo-cubin PATH`. Omitting
+both servo options isolates the mechanical model by supplying recorded
 torque, friction and damping.
+
+The native walking runner checks every entry in each linked cubin before
+loading it, including the servo and policy modules. Both the entry frame
+and minimum stack must fit `--cuda-stack-bytes` (default 4,096 bytes
+per thread). The `CUDA stack` log identifies the largest entry. Missing
+or malformed metadata fails verification.
+
+The solver separately allocates one persistent Newton frame per live
+world using the stride published in `RmcNewtonFrameBytes`. The `CUDA frames`
+log reports the allocation. For example, the 8,192-world build used
+3,720 bytes per world, or 30,474,240 bytes total. All frames must fit
+`--cuda-frame-mib` (default 2,048 MiB). If they exceed that budget,
+reduce the world count on both sides or increase the pool budget. Worlds
+retain their own state across graph stages, so the runner cannot reuse
+a smaller pool or fall back to a guessed stride.
 
 The Rust runner uploads the hull topology, controller parameters, delayed
 joint targets and randomized model inputs. Only episode starts supply
@@ -347,6 +364,12 @@ and checks the batch size against the physics and policy traces. Each
 sample now contains 49,152 policy transitions and 196,608 physics steps.
 Allow about 3.3 GiB for the verification trace. The native checker reads
 the Jacobian and constraint rows in windows of up to 4,096 samples.
+
+Changing `--walking-worlds` reuses the Rust executable. Supply a trace for
+the new batch or generate one with `--walking-reference`. Add
+`--estimate-time` for a calibrated prediction before the timed samples.
+See the [timing checks](../gpu_execution_time/README.md) for the PPO
+block width sweep.
 
 The ordinary Warp capture keeps 13 distinct tick graphs and five forward
 passes. Their deterministic workspaces can exhaust a 24 GiB GPU.

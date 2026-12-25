@@ -168,3 +168,29 @@ FROM observed JOIN hosted_runs USING (pid)
 WHERE walking AND stage IS NOT NULL
 GROUP BY stage, arm, gridX, blockX, smem, regs
 ORDER BY stage, arm;
+
+-- Calibration for one complete update window, including conditional bodies.
+-- Measure the union of this process's recorded device intervals. The remaining
+-- time may include submission, waits, graph gaps and unobserved work.
+WITH bounds AS (
+  SELECT DISTINCT pid, begin_ns, end_ns FROM hosted_submissions WHERE end_ns > begin_ns
+), activity AS (
+  SELECT globalPid >> 24 AS pid, start, end FROM CUPTI_ACTIVITY_KIND_KERNEL
+  UNION ALL SELECT globalPid >> 24, start, end FROM CUPTI_ACTIVITY_KIND_MEMCPY
+  UNION ALL SELECT globalPid >> 24, start, end FROM CUPTI_ACTIVITY_KIND_MEMSET
+), clipped AS (
+  SELECT pid, max(start, begin_ns) AS lo, min(end, end_ns) AS hi
+  FROM activity JOIN bounds USING (pid) WHERE start < end_ns AND end > begin_ns AND end > start
+), spans AS (
+  SELECT pid, lo, hi, max(hi) OVER (
+    PARTITION BY pid ORDER BY lo, hi ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+  ) AS prior_end
+  FROM clipped
+), totals AS (
+  SELECT pid, sum(hi - lo) AS summed_ns,
+         sum(max(0, hi - max(lo, coalesce(prior_end, lo)))) AS covered_ns
+  FROM spans GROUP BY pid
+)
+SELECT arm, end_ns - begin_ns AS elapsed_ns, covered_ns, summed_ns - covered_ns AS overlap_excess_ns,
+       end_ns - begin_ns - covered_ns AS uncovered_ns
+FROM totals JOIN bounds USING (pid) JOIN hosted_runs USING (pid) ORDER BY arm;

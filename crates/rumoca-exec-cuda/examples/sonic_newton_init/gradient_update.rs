@@ -3,30 +3,28 @@
 
 //! Live retained-direction and deterministic gradient rebuild after the line search.
 
-use super::{
+use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, DOFS, Result,
-    Routing, Source, WORLDS, compare, force_transpose, gradient, gradient_scatter, line,
+    Routing, Source, compare, force_transpose, gradient, gradient_cells, gradient_scatter, line,
     row_update, search,
     warp_abi::{contiguous, domain},
+    world_count, worlds,
 };
 use std::path::Path;
 
-const WORLDS_USIZE: usize = WORLDS as usize;
-const CELLS: usize = WORLDS_USIZE * DOFS;
-
-pub(super) struct Inputs<'a> {
-    pub(super) routing: &'a Routing,
-    pub(super) initial: &'a gradient::Replay,
-    pub(super) search: &'a search::Replay,
-    pub(super) line: &'a line::Replay,
-    pub(super) rows: &'a row_update::Replay,
-    pub(super) scatter_artifacts: Option<[&'a Path; 2]>,
+pub(crate) struct Inputs<'a> {
+    pub(crate) routing: &'a Routing,
+    pub(crate) initial: &'a gradient::Replay,
+    pub(crate) search: &'a search::Replay,
+    pub(crate) line: &'a line::Replay,
+    pub(crate) rows: &'a row_update::Replay,
+    pub(crate) scatter_artifacts: Option<[&'a Path; 2]>,
 }
 
-pub(super) struct Replay {
+pub(crate) struct Replay {
     module: CUmodule,
     initial: [CUdeviceptr; 4],
-    pub(super) outputs: [CUdeviceptr; 4],
+    pub(crate) outputs: [CUdeviceptr; 4],
     scale: CUdeviceptr,
     unchanged: CUdeviceptr,
     changed: CUdeviceptr,
@@ -61,11 +59,11 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn unchanged(&self) -> CUdeviceptr {
+    pub(crate) fn unchanged(&self) -> CUdeviceptr {
         self.unchanged
     }
 
-    pub(super) fn iteration(
+    pub(crate) fn iteration(
         &self,
         source: &Source<'_>,
         init: CUmodule,
@@ -135,15 +133,15 @@ impl Replay {
         .collect()
     }
 
-    pub(super) fn convergence_inputs(&self) -> [CUdeviceptr; 3] {
+    pub(crate) fn convergence_inputs(&self) -> [CUdeviceptr; 3] {
         [self.outputs[1], self.outputs[2], self.scale]
     }
 
-    pub(super) fn next_search_inputs(&self) -> [CUdeviceptr; 3] {
+    pub(crate) fn next_search_inputs(&self) -> [CUdeviceptr; 3] {
         [self.outputs[1], self.outputs[3], self.changed]
     }
 
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         source: &Source<'_>,
         inputs: Inputs<'_>,
         artifact: &Path,
@@ -151,14 +149,14 @@ impl Replay {
         let (row_force, state_changes) = inputs.rows.gradient_inputs();
         let (alpha, mass_acceleration) = inputs.line.gradient_inputs();
         let [old_force, old_gradient, old_norm] = inputs.initial.outputs();
-        let force = source.output(CELLS)?;
-        let grad = source.output(CELLS)?;
-        let norm = source.output(WORLDS_USIZE)?;
-        let decrement = source.output(WORLDS_USIZE)?;
-        let scale = source.upload(&[1_f32.to_le_bytes(); WORLDS_USIZE], 0)?;
-        let changed_world = source.upload(&[[0; 8]; WORLDS_USIZE], 0)?;
-        let unchanged = source.upload(&[[0xff]; WORLDS_USIZE], 0)?;
-        let done: Vec<_> = (0..WORLDS_USIZE)
+        let force = source.output(gradient_cells())?;
+        let grad = source.output(gradient_cells())?;
+        let norm = source.output(world_count())?;
+        let decrement = source.output(world_count())?;
+        let scale = source.upload(&vec![1_f32.to_le_bytes(); world_count()], 0)?;
+        let changed_world = source.upload(&vec![[0; 8]; world_count()], 0)?;
+        let unchanged = source.upload(&vec![[0xff]; world_count()], 0)?;
+        let done: Vec<_> = (0..world_count())
             .map(|world| [u8::from(inputs.routing.initially_done(world))])
             .collect();
         let done = source.upload(&done, 0)?;
@@ -207,7 +205,7 @@ impl Replay {
             unchanged,
             changed: state_changes,
             update_args: [
-                domain(&[WORLDS_USIZE], 1),
+                domain(&[world_count()], 1),
                 world_field(state_changes, 4),
                 world_field(alpha, 4),
                 world_field(done, 1),
@@ -219,7 +217,7 @@ impl Replay {
             gate_args: [
                 Arg::Address(state_changes),
                 Arg::Address(changed_world),
-                Arg::Unsigned(WORLDS),
+                Arg::Unsigned(worlds()),
             ],
             rebuild_args: inputs.initial.iteration_arguments(gradient::NextGradient {
                 row_force,
@@ -244,7 +242,7 @@ impl Replay {
         }
     }
 
-    pub(super) fn extend_graph<'a>(
+    pub(crate) fn extend_graph<'a>(
         &'a self,
         source: &Source<'_>,
         init_module: CUmodule,
@@ -253,9 +251,14 @@ impl Replay {
         if stages.len() != 14 {
             return Err("gradient update requires tracked constraint rows".into());
         }
-        for (field, cells) in [CELLS, CELLS, WORLDS_USIZE, WORLDS_USIZE]
-            .into_iter()
-            .enumerate()
+        for (field, cells) in [
+            gradient_cells(),
+            gradient_cells(),
+            world_count(),
+            world_count(),
+        ]
+        .into_iter()
+        .enumerate()
         {
             stages.push(CudaGraphStage::Copy {
                 source: self.initial[field],
@@ -306,7 +309,7 @@ impl Replay {
         {
             stages.push(CudaGraphStage::Kernel(CudaKernelStage {
                 function: source.device.get_function(module, entry)?,
-                grid: [(WORLDS * cells as u32).div_ceil(BLOCK), 1, 1],
+                grid: [(worlds() * cells as u32).div_ceil(BLOCK), 1, 1],
                 block: [BLOCK, 1, 1],
                 shared_bytes: 0,
                 arguments,
@@ -326,7 +329,7 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
+    pub(crate) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
         if let Some(transpose) = &self.transpose {
             transpose.compare_records(source)?;
         }
@@ -353,9 +356,9 @@ impl Replay {
             1,
             |_| 1,
         )?;
-        let mut flags = vec![0; WORLDS_USIZE];
+        let mut flags = vec![0; world_count()];
         source.device.copy_bytes_d2h(&mut flags, self.unchanged)?;
-        let expected = source.words::<1>("post_line_search_unchanged", WORLDS_USIZE)?;
+        let expected = source.words::<1>("post_line_search_unchanged", world_count())?;
         if let Some(world) = flags
             .iter()
             .zip(&expected)
@@ -370,5 +373,5 @@ impl Replay {
 }
 
 fn world_field(pointer: CUdeviceptr, bytes: usize) -> Arg {
-    contiguous(pointer, bytes, &[WORLDS_USIZE])
+    contiguous(pointer, bytes, &[world_count()])
 }

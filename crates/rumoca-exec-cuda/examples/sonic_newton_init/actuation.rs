@@ -4,11 +4,10 @@
 //! Bind the checked motor, smooth-force, and inertia stages before Newton.
 
 use crate::{
-    Arg, BLOCK, CUdeviceptr, CUmodule, CudaGraphStage, DOFS, Result, Source, State, WORLDS,
-    compare, dynamics, euler::Pose, inertia_abi, iteration::Kernel,
+    Arg, BLOCK, CUdeviceptr, CUmodule, CudaGraphStage, DOFS, Result, Source, State, compare,
+    dynamics, euler::Pose, inertia_abi, iteration::Kernel, world_count, worlds,
 };
 
-const COUNT: usize = WORLDS as usize;
 const MOTORS: usize = 31;
 const JOINTS: usize = 44;
 
@@ -25,7 +24,7 @@ struct Buffers {
 
 impl Buffers {
     fn allocate(source: &Source<'_>) -> Result<Self> {
-        let motor = || source.output(COUNT * MOTORS);
+        let motor = || source.output(world_count() * MOTORS);
         Ok(Self {
             length: motor()?,
             velocity: motor()?,
@@ -34,7 +33,7 @@ impl Buffers {
             row_address: motor()?,
             column: motor()?,
             effort: motor()?,
-            actuator: source.output(COUNT * DOFS)?,
+            actuator: source.output(world_count() * DOFS)?,
         })
     }
 
@@ -57,7 +56,7 @@ impl MotorInputs<'_, '_> {
         mut arguments: Vec<Arg>,
         predecessors: &[usize],
     ) -> Result<Kernel> {
-        arguments.push(Arg::Unsigned(WORLDS));
+        arguments.push(Arg::Unsigned(worlds()));
         Kernel::linear(
             self.source,
             self.module,
@@ -97,7 +96,7 @@ impl MotorInputs<'_, '_> {
         let control = vec![
             field("actuator_ctrladr", MOTORS)?,
             field("actuator_gainprm", 10 * MOTORS)?,
-            field("ctrl", COUNT * MOTORS)?,
+            field("ctrl", world_count() * MOTORS)?,
             effort.clone(),
         ];
         let mut scatter = self.buffers.transmission().to_vec();
@@ -107,14 +106,14 @@ impl MotorInputs<'_, '_> {
             field("jnt_actgravcomp", JOINTS)?,
             field("jnt_actfrcrange", 2 * JOINTS)?,
             field("dof_jntid", DOFS)?,
-            field("qfrc_gravcomp", COUNT * DOFS)?,
+            field("qfrc_gravcomp", world_count() * DOFS)?,
             actuator.clone(),
         ];
         let smooth = vec![
-            field("qfrc_passive", COUNT * DOFS)?,
-            field("qfrc_bias", COUNT * DOFS)?,
+            field("qfrc_passive", world_count() * DOFS)?,
+            field("qfrc_bias", world_count() * DOFS)?,
             actuator.clone(),
-            field("qfrc_applied", COUNT * DOFS)?,
+            field("qfrc_applied", world_count() * DOFS)?,
             Address(smooth),
         ];
         Ok([
@@ -217,7 +216,10 @@ impl Replay {
         } else {
             "Actuation"
         };
-        println!("{boundary} to Newton: {compared} bitwise values across {COUNT} captured systems");
+        println!(
+            "{boundary} to Newton: {compared} bitwise values across {} captured systems",
+            world_count()
+        );
         if let Some(collision) = &self.collision {
             compared += collision.compare(source)?;
         }
@@ -236,12 +238,12 @@ fn bind_smooth_solve(source: &Source<'_>, state: &State, predecessor: usize) -> 
         module,
         inertia_abi::ENTRY,
         (
-            [WORLDS, 1, 1],
+            [worlds(), 1, 1],
             [inertia_abi::LANES, 1, 1],
             inertia_abi::SHARED_BYTES,
         ),
         abi.arguments(
-            COUNT,
+            world_count(),
             inertia_abi::Solve {
                 gather,
                 mass: state.mass_matrix,

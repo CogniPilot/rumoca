@@ -18,7 +18,10 @@ struct Newton {
     unsigned changed, quadratic;
     bool done, refresh;
 };
-static_assert(sizeof(Newton) <= 1024 * sizeof(float));
+// Each live world retains its own Newton state across dependent graph stages.
+extern "C" {
+__device__ __constant__ unsigned long long RmcNewtonFrameBytes = sizeof(Newton);
+}
 
 struct Sample {
     float free[nv], qacc[nv], constraint[nv], force[capacity];

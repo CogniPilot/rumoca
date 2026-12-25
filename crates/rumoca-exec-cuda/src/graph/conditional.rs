@@ -270,45 +270,17 @@ impl CudaDriver {
         })
     }
 
-    /// Build a graph that evaluates its loop condition entirely on the GPU.
-    ///
-    /// # Safety
-    /// The context, storage, ABI and execution requirements of `build_graph`
-    /// apply to every stage. The condition kernels must set the supplied CUDA
-    /// handle and guarantee finite execution. Each capture section invokes the
-    /// callback with its ordinal among capture sections. The callback must
-    /// enqueue only capturable device operations on the supplied stream, with
-    /// all buffers, libraries and loaded modules kept live through execution.
-    pub unsafe fn build_while_graph<E: From<CudaError>>(
-        &self,
-        stages: &CudaWhileGraph<'_>,
-        capture: impl FnMut(usize, CUstream) -> Result<(), E>,
-    ) -> Result<CudaGraph<'_>, E> {
-        unsafe { self.build_while_graph_with_tail(stages, &[], capture) }
-    }
-
-    /// Build a GPU-controlled loop followed by a dependency-ordered tail.
-    ///
-    /// # Safety
-    /// The requirements of `build_while_graph` apply to the loop. For the
-    /// tail, the requirements of `build_graph` apply with local predecessor
-    /// indices. Tail stages start after the loop's exit stage.
-    pub unsafe fn build_while_graph_with_tail<E: From<CudaError>>(
-        &self,
-        stages: &CudaWhileGraph<'_>,
-        tail: &[CudaGraphStage<'_>],
-        capture: impl FnMut(usize, CUstream) -> Result<(), E>,
-    ) -> Result<CudaGraph<'_>, E> {
-        unsafe { self.build_while_graph_with_sections(&[], stages, tail, |_, _| Ok(()), capture) }
-    }
-
     /// Prepare a single submission containing setup, a conditional loop and its tail.
     /// Setup and loop capture ordinals each start at zero. Setup runs exactly
     /// once per launch, including when the loop condition is initially false.
     ///
     /// # Safety
-    /// The requirements of `build_graph_with_capture` apply to the setup
-    /// sections and `build_while_graph_with_tail` to the loop and tail.
+    /// The requirements of `build_graph_with_capture` apply to the setup.
+    /// For the loop and tail, `build_graph` requirements apply with local
+    /// predecessor indices. Condition kernels must set the supplied CUDA handle
+    /// and guarantee finite execution. Loop captures receive their ordinal and
+    /// must enqueue only capturable device operations on the supplied stream.
+    /// Keep all buffers, libraries and loaded modules live through execution.
     pub unsafe fn build_while_graph_with_sections<E: From<CudaError>>(
         &self,
         setup: &[CudaGraphSection<'_>],

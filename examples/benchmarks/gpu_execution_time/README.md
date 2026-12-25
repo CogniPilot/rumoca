@@ -1,0 +1,123 @@
+# RTX 3090 timing checks
+
+These checks distinguish schedule search, kernel prediction and replay
+estimation. A good result on one does not establish the other two.
+
+## Reproduce the checks
+
+From the repository root, use a built Rumoca CLI and a fresh output directory.
+The following runs need no GPU. The profiles contain CUDA event timings from
+a GeForce RTX 3090 (SM 8.6, driver 595.71.05).
+
+```sh
+nix develop .#ci-template-cuda
+cargo test --locked -p rumoca-pass-schedule -- --nocapture
+profiles=examples/benchmarks/gpu_execution_time/profiles
+out=$(mktemp -d)
+cargo xtask verify gpu-execution-time target/debug/rumoca "$out/validation" \
+    --profile "$profiles/microduck-24-1.txt" \
+    --profile "$profiles/microduck-24-2.txt" \
+    --profile "$profiles/microduck-24-3.txt" \
+    --profile "$profiles/agibot-369.txt" \
+    --profile "$profiles/microduck-8192.txt"
+```
+
+The command compiles `Rumoca.Hardware.Rtx3090` with the Rust ODE target.
+It evaluates the generated code against occupancy, cache, compute and
+bandwidth cases. Omitting the profiles runs only those equation checks.
+The hardware parameters use [NVIDIA's GA102 specifications](https://www.nvidia.com/content/PDF/nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.1.pdf)
+and [Ampere occupancy limits](https://docs.nvidia.com/cuda/ampere-tuning-guide/).
+Treat peak issue rates and DRAM bandwidth as ceilings.
+
+## Kernel prediction
+
+Pass `--calibrate-gradient` on the existing
+[AgiBot](../agibot_speed/README.md#standalone-gpu-training) or
+[MicroDuck](../microduck_training/README.md#compare-one-hosted-walking-ppo-update)
+hosted PPO replay. To extract the final process's sweep when separate
+capacity calibration precedes timing, use
+`grep '^Gradient profile ' run.log | tail -n 27 > profile.txt`.
+Each row gives probe worlds, threads per block and median nanoseconds per
+launch. File names describe the enclosing training process. Both robots
+load the same gradient kernel. All five profiles used policy update cubin
+SHA-256 `4d56029b6977e1656a7bab26261135591179886c287c25df0f7105aa325e325a`.
+
+Each probe uses isolated deterministic inputs. Eight ordered launches per
+graph amortize dispatch and can reuse cached data. After warmup the probe
+rotates the three widths across nine trials and checks guards and all 960
+gradient outputs bitwise. A preliminary fixed-order sweep produced a 26.86%
+worst width penalty. Interleaving prevents one width always running last.
+
+The first file supplies three fit sizes per width. At 64 and 512 worlds,
+fit a nonnegative dispatch cost and cached pass time. Use 4,096 worlds to
+estimate the streaming cost. The footprint is six FP64 samples of 30 slopes
+and 32 features per world. The Modelica model blends from the cached cost
+at one L2 capacity to the streaming cost at two. Each lane accumulates six
+products per pass. All three grids fit in a single wave even at one block
+per SM. This experiment cannot validate predictions for multi-wave kernels.
+
+The six held-out sizes are 256, 369, 1,024, 2,048, 6,144 and 8,192. Across
+five sweeps, mean absolute percentage error on 90 timings was 7.86% with
+16.64% worst error. Using only device ceilings gave 72.07% mean error.
+A single slope gave 15.02%. The three checks per sweep require mean error
+at most 15%, worst error at most 30% and time lost from width selection
+at most 10%. These are experiment criteria, not hardware guarantees.
+
+The model chose the fastest width on 20 of 30 comparisons. It preferred
+128 threads on both largest sizes, where 32 actually won. The worst time
+penalty was 6.64%. Time close finalists on the device before changing
+defaults. These data cover a single kernel and do not establish accuracy
+for contacts, reductions or an unseen device.
+
+## Whole replay
+
+Pass `--estimate-time` to measure a separate warmed replay with one
+pair of CUDA events per graph submission. The scheduler overlaps host
+enqueue with device execution on the default stream. Host gaps between
+submissions and the final synchronization tail are unmodeled. The table
+compares its estimate with the median of five uninstrumented samples,
+including six decisions, 24 physics steps per world and five full-batch
+PPO epochs. The host restores state before each sample. Final physics and
+PPO state are checked outside the timed interval.
+
+| Robot | Worlds | Gradient threads | Replay estimate (ms) | Submit through sync (ms) | Error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AgiBot | 369 | 128 | 429.352 | 433.757 | −1.02% |
+| AgiBot | 369 | 32 | 428.077 | 435.483 | −1.70% |
+| MicroDuck | 8,192 | 128 | 331.522 | 308.987 | +7.29% |
+| MicroDuck | 8,192 | 32 | 305.780 | 303.844 | +0.64% |
+
+Use `--gradient-threads 32`, `64` or `128` to trial a width.
+The default stays at 128. Separate five-sample runs are insufficient to
+distinguish small speed changes from clock and load variation. This
+experiment times native hosted updates, excluding compilation, reference
+generation, UI and checkpoint storage.
+
+With the runtime batch selector and 32 gradient threads, a repeat run
+gave the following results. Both MicroDuck batches used the same Rust
+executable. Each row uses its own warm calibration.
+
+| Robot | Worlds | Replay estimate (ms) | Median of five (ms) | Policy transitions/s |
+| --- | ---: | ---: | ---: | ---: |
+| AgiBot | 369 | 424.861 | 422.056 | 5,246 |
+| MicroDuck | 24 | 16.153 | 16.466 | 8,745 |
+| MicroDuck | 8,192 | 301.753 | 297.559 | 165,184 |
+
+The last run used `--reuse-physics-graphs --default-warp-control`.
+The same hosted workload took 3,576.643 ms with deterministic Warp
+reductions and 254.757 ms with default reductions. Native throughput
+was 12.02× and 0.856× respectively. Only the deterministic reference
+checks bitwise agreement. This compares short, synchronized linear-policy
+updates and makes no prediction about time to learn a walking policy.
+
+## Assignment search
+
+The Rust tests compare the planner with all 216 assignments of each
+six-task graph using synthetic CPU, GPU and copy resources. Seeds 1–64
+informed the search design. On seeds 65–576, the 24-evaluation budget
+matched 506 of 512 exact minima with a 0.093% mean gap and a 12.245% worst
+gap. At 96 evaluations it matched all 512. Each budget separately limits
+greedy constructions and complete schedule evaluations. These results
+concern fixed task order and independent implementation choices. The
+[design discussion](../../../docs/dev-guide/src/architecture/execution-time-model.md)
+covers the assumptions behind placement and derivatives.

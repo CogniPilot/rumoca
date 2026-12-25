@@ -4,15 +4,16 @@
 //! Publish closed-loop, dry friction and joint limit rows from the resident pose.
 
 use super::{
-    BODIES, CELLS, ContactFrames, Layout, Outputs, WORLDS_USIZE,
+    BODIES, ContactFrames, Layout, Outputs,
     allocation::{GroupTables, Words, exact},
 };
 use crate::{
     Arg::{self, Address},
     BLOCK, CUdeviceptr, CudaGraphStage, DOFS, ROWS, Result, Routing, SPARSE, Source, SparseBuffers,
-    State, WORLDS, compare,
+    State, compare,
     iteration::Kernel,
     resident::{JOINTS, QPOS},
+    row_cells, world_count, worlds,
 };
 
 const CONNECTIONS: usize = 6;
@@ -41,9 +42,9 @@ impl Counts {
     pub(crate) fn allocate(source: &Source<'_>) -> Result<Self> {
         let count = |name| {
             if enabled(source) {
-                source.output(WORLDS_USIZE)
+                source.output(world_count())
             } else {
-                source.upload(&source.words::<4>(name, WORLDS_USIZE)?, 0)
+                source.upload(&source.words::<4>(name, world_count())?, 0)
             }
         };
         Ok(Self {
@@ -66,12 +67,12 @@ pub(crate) fn allocate_sparse(
     if !super::allocation::enabled(source) || !super::live_jacobian(source) || layout.is_none() {
         return Err("live non-contact rows require the complete contact allocator".into());
     }
-    let starts = Words::blank(source, CELLS)?;
-    let widths = Words::blank(source, CELLS)?;
-    let columns = Words::blank(source, WORLDS_USIZE * SPARSE + DOFS)?;
-    let counts = Words::blank(source, WORLDS_USIZE)?;
+    let starts = Words::blank(source, row_cells())?;
+    let widths = Words::blank(source, row_cells())?;
+    let columns = Words::blank(source, world_count() * SPARSE + DOFS)?;
+    let counts = Words::blank(source, world_count())?;
     Ok(SparseBuffers {
-        jacobian: source.output(WORLDS_USIZE * SPARSE + DOFS)?,
+        jacobian: source.output(world_count() * SPARSE + DOFS)?,
         columns: columns.wide,
         columns_word: columns.word,
         width: widths.wide,
@@ -117,7 +118,7 @@ impl<'a> Replay<'a> {
         }
         validate(source)?;
         let groups = sparse.groups()?;
-        let ids = source.output(CELLS)?;
+        let ids = source.output(row_cells())?;
         let bindings = Bindings {
             source,
             frames: frames.ok_or("joint rows require resident body velocities")?,
@@ -140,7 +141,7 @@ impl<'a> Replay<'a> {
                 Address(state.rows.reference),
                 Address(state.rows.friction),
                 Address(outputs.status),
-                Arg::Unsigned(WORLDS),
+                Arg::Unsigned(worlds()),
             ],
         };
         let connect = source
@@ -200,7 +201,7 @@ impl<'a> Replay<'a> {
         ] {
             checked += compare(source, name, address, 1, |_| 1)?;
         }
-        let expected = source.words::<8>("dof_frictionadr", WORLDS_USIZE * DOFS)?;
+        let expected = source.words::<8>("dof_frictionadr", world_count() * DOFS)?;
         exact(source, "friction address", self.friction.wide, &expected)?;
         let narrow: Vec<_> = expected
             .into_iter()
@@ -212,7 +213,7 @@ impl<'a> Replay<'a> {
             self.friction.word,
             &narrow,
         )?;
-        let rows: Vec<_> = (0..WORLDS_USIZE)
+        let rows: Vec<_> = (0..world_count())
             .map(|world| layout.non_contact_rows(self.routing, world))
             .collect::<Result<_>>()?;
         let total = compare(source, "id", self.ids, ROWS, |world| rows[world])?;

@@ -5,25 +5,26 @@
 
 #![allow(unsafe_code)]
 
-#[path = "microduck_walking_contact/advance.rs"]
-mod advance;
-#[path = "microduck_walking_contact/branches.rs"]
-mod branches;
-#[path = "microduck_walking_contact/dynamics.rs"]
-mod dynamics;
-#[path = "microduck_walking_contact/episodes.rs"]
-mod episodes;
-#[path = "hosted_policy_actor/learner.rs"]
-mod learner;
-#[path = "microduck_walking_contact/mesh.rs"]
-mod mesh;
-#[path = "microduck_walking_contact/servo.rs"]
-mod servo;
-#[path = "microduck_walking_contact/training.rs"]
-mod training;
-#[path = "microduck_walking_contact/verify.rs"]
-mod verify;
+mod estimate;
+mod hosted_policy_actor {
+    pub(super) mod learner;
+}
+mod microduck_walking_contact {
+    pub(super) mod advance;
+    pub(super) mod branches;
+    pub(super) mod dynamics;
+    pub(super) mod episodes;
+    pub(super) mod mesh;
+    pub(super) mod servo;
+    pub(super) mod training;
+    pub(super) mod verify;
+}
+mod resident_limits;
 
+use hosted_policy_actor::learner;
+use microduck_walking_contact::{
+    advance, branches, dynamics, episodes, mesh, servo, training, verify,
+};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CudaDriver, CudaGraphStage, CudaKernelArgument as Arg, CudaKernelStage,
 };
@@ -36,15 +37,12 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-// PPO uses the same specialization as the policy ports. Recorded-control
-// replays continue to infer their width from the reset history.
-const WORLDS: u32 = match option_env!("RUMOCA_MICRODUCK_ROLLOUT_WORLDS") {
-    None => 24,
-    Some(value) => match u32::from_str_radix(value, 10) {
-        Ok(worlds @ 1..=8192) => worlds,
-        _ => panic!("invalid MicroDuck rollout world count"),
-    },
-};
+
+// Recorded-control replays infer their width from the reset history.
+fn worlds() -> u32 {
+    resident_limits::config().worlds
+}
+
 const GEOMS: usize = 73;
 const BODIES: usize = 18;
 const JOINTS: usize = 16;
@@ -329,12 +327,12 @@ fn kernel<'a>(
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let args: Vec<_> = resident_limits::args().collect();
     if !matches!(args.len(), 2 | 3 | 5) {
         return Err("usage: microduck_walking_contact CUBIN TRACE_DIRECTORY [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());
     }
     let trace = Trace(Path::new(&args[1]));
-    let driver = CudaDriver::new()?;
+    let driver = resident_limits::driver()?;
     let module = driver.load_cubin(Path::new(&args[0]))?;
     let batch = Buffers::new(&driver, &trace, args.get(2).map(Path::new), args.len() == 5)?;
     with_stages(&driver, module, &batch, &trace, |stages| {

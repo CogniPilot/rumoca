@@ -3,6 +3,9 @@
 
 //! Bind the generated full-batch PPO update to the actor's live weights.
 
+mod gradient_profile;
+mod ppo_check;
+
 use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphStage,
     CudaKernelArgument as Arg, CudaKernelStage,
@@ -15,12 +18,12 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-#[path = "ppo_check.rs"]
-mod ppo_check;
-
-const COUNT: usize = crate::WORLDS as usize;
 const STEPS: usize = 24;
-const _: () = assert!(COUNT > 0 && COUNT <= 8192);
+pub(crate) const DECISIONS: usize = STEPS / 4;
+
+pub(crate) fn transitions() -> usize {
+    crate::worlds() as usize * DECISIONS
+}
 
 struct Source<'d> {
     root: PathBuf,
@@ -68,7 +71,7 @@ impl Source<'_> {
     }
 
     fn normalized_noise(&self) -> Result<CUdeviceptr> {
-        let mut noise = self.words::<8>("policy_noise", TRANSITIONS * ACTIONS)?;
+        let mut noise = self.words::<8>("policy_noise", transitions() * ACTIONS)?;
         for value in &mut noise {
             *value = (f64::from_le_bytes(*value) / SIGMA).to_le_bytes();
         }
@@ -120,7 +123,6 @@ pub(crate) fn enqueue<const N: usize>(graphs: [&CudaGraph<'_>; N]) -> Result<()>
 
 const FEATURES: usize = 32;
 const ACTIONS: usize = 29;
-const TRANSITIONS: usize = STEPS / 4 * COUNT;
 const PARAMETERS: usize = (ACTIONS + 1) * FEATURES;
 const BYTES: usize = size_of::<f64>() * PARAMETERS;
 const SIGMA: f64 = 0.05;
@@ -148,6 +150,7 @@ impl Buffers {
     ) -> Result<Self> {
         let alloc = |n| source.device.alloc::<f64>(n);
         let initial = source.words::<8>("policy_weights", ACTIONS * FEATURES)?;
+        let transitions = transitions();
         Ok(Self {
             observations,
             rewards,
@@ -156,9 +159,9 @@ impl Buffers {
             old: alloc(PARAMETERS)?,
             first: alloc(PARAMETERS)?,
             second: alloc(PARAMETERS)?,
-            prediction: alloc(TRANSITIONS * (ACTIONS + 2))?,
-            advantage: alloc(TRANSITIONS * 2)?,
-            slopes: alloc(TRANSITIONS * (ACTIONS + 1))?,
+            prediction: alloc(transitions * (ACTIONS + 2))?,
+            advantage: alloc(transitions * 2)?,
+            slopes: alloc(transitions * (ACTIONS + 1))?,
             gradient: alloc(PARAMETERS)?,
             divisor: alloc(1)?,
         })
@@ -166,37 +169,39 @@ impl Buffers {
 
     fn epoch(&self, step: u32, noise: CUdeviceptr) -> [(&'static str, usize, Vec<Arg>); 6] {
         use Arg::{Address as Ptr, Unsigned};
+        let worlds = crate::worlds();
+        let transitions = transitions();
         [
             (
                 "predict_worlds",
-                TRANSITIONS * (ACTIONS + 1),
+                transitions * (ACTIONS + 1),
                 vec![
                     Ptr(self.weights),
                     Ptr(self.old),
                     Ptr(self.observations),
                     Ptr(self.prediction),
-                    Unsigned(crate::WORLDS),
+                    Unsigned(worlds),
                 ],
             ),
             (
                 "advantage",
-                COUNT,
+                worlds as usize,
                 vec![
                     Ptr(self.prediction),
                     Ptr(self.rewards),
                     Ptr(self.advantage),
-                    Unsigned(crate::WORLDS),
+                    Unsigned(worlds),
                 ],
             ),
             (
                 "slopes",
-                TRANSITIONS,
+                transitions,
                 vec![
                     Ptr(self.prediction),
                     Ptr(self.advantage),
                     Ptr(noise),
                     Ptr(self.slopes),
-                    Unsigned(crate::WORLDS),
+                    Unsigned(worlds),
                 ],
             ),
             (
@@ -206,17 +211,13 @@ impl Buffers {
                     Ptr(self.slopes),
                     Ptr(self.observations),
                     Ptr(self.gradient),
-                    Unsigned(crate::WORLDS),
+                    Unsigned(worlds),
                 ],
             ),
             (
                 "divisor",
                 1,
-                vec![
-                    Ptr(self.gradient),
-                    Ptr(self.divisor),
-                    Unsigned(crate::WORLDS),
-                ],
+                vec![Ptr(self.gradient), Ptr(self.divisor), Unsigned(worlds)],
             ),
             (
                 "adam",
@@ -247,11 +248,16 @@ impl Buffers {
             // Freeze this rollout's actor and critic before the first Adam mutation.
             nodes.push(copy(self.weights, self.old, BYTES));
         }
+        let gradient_width = gradient_profile::selected_width();
         let stages: Vec<_> = steps.flat_map(|step| self.epoch(step, noise)).collect();
         let parents: Vec<_> = (0..stages.len()).collect();
         for (name, cells, arguments) in &stages {
             let i = nodes.len();
-            let threads = if *cells == 1 { 1 } else { 128 };
+            let threads = match (*name, *cells) {
+                (_, 1) => 1,
+                ("gradient", _) => gradient_width,
+                _ => 128,
+            };
             nodes.push(CudaGraphStage::Kernel(CudaKernelStage {
                 function: source
                     .device
@@ -295,7 +301,7 @@ impl Verified {
     }
 }
 
-pub(super) struct Learner<'d> {
+pub(crate) struct Learner<'d> {
     buffers: Buffers,
     reset: CudaGraph<'d>,
     schedule: Vec<Episode<'d>>,
@@ -315,7 +321,7 @@ fn adam_steps(index: usize, epochs: usize) -> Result<std::ops::RangeInclusive<u3
 }
 
 impl<'d> Learner<'d> {
-    pub(super) fn new_schedule(
+    pub(crate) fn new_schedule(
         device: &'d CudaDriver,
         root: &Path,
         weights: CUdeviceptr,
@@ -332,6 +338,11 @@ impl<'d> Learner<'d> {
             .ok_or("expected at least one PPO update")?;
         adam_steps(last, epochs)?;
         let module = device.load_cubin(&root.join("policy_update.cubin"))?;
+        gradient_profile::if_requested(device, module)?;
+        println!(
+            "Hosted PPO gradient block {} threads",
+            gradient_profile::selected_width()
+        );
         let buffers = Buffers::new(&source, weights, inputs)?;
         let reset = unsafe {
             device.build_graph(&[
@@ -373,16 +384,16 @@ impl<'d> Learner<'d> {
             .ok_or_else(|| format!("PPO update {index} is outside the schedule").into())
     }
 
-    pub(super) fn reset(&self) -> Result<()> {
+    pub(crate) fn reset(&self) -> Result<()> {
         self.verified.set(None);
         enqueue([&self.reset])
     }
 
-    pub(super) fn train_at(&self, index: usize) -> Result<()> {
+    pub(crate) fn train_at(&self, index: usize) -> Result<()> {
         enqueue([&self.episode(index)?.graph])
     }
 
-    pub(super) fn check_at(&self, index: usize, verify: bool) -> Result<()> {
+    pub(crate) fn check_at(&self, index: usize, verify: bool) -> Result<()> {
         let episode = self.episode(index)?;
         let source = &episode.source;
         let b = &self.buffers;
@@ -409,10 +420,11 @@ impl<'d> Learner<'d> {
         {
             return Err("PPO must change both actor and critic".into());
         }
+        let transitions = transitions();
         let input = ppo_check::Rollout {
-            observations: &source.read(b.observations, TRANSITIONS * FEATURES)?,
-            rewards: &source.read(b.rewards, TRANSITIONS)?,
-            noise: &source.read(episode.noise, TRANSITIONS * ACTIONS)?,
+            observations: &source.read(b.observations, transitions * FEATURES)?,
+            rewards: &source.read(b.rewards, transitions)?,
+            noise: &source.read(episode.noise, transitions * ACTIONS)?,
             behavior: &behavior,
         };
         ppo_check::verify(
@@ -452,7 +464,7 @@ mod tests {
             gradient: 11,
             divisor: 12,
         };
-        let worlds = crate::WORLDS;
+        let worlds = crate::worlds();
         let step = worlds + 1;
         let episodes = worlds as usize;
         let expected = [

@@ -1,17 +1,13 @@
 //! Construct a resident graph from prepared CUDA kernel launches.
 
+mod conditional;
+
+pub use conditional::{CudaGraphSection, CudaWhileGraph, CudaWhileSection};
 use std::{ffi::c_void, ptr};
 
 use super::{CUcontext, CUdeviceptr, CUfunction, CudaDriver, cuda_check};
 use crate::CudaError;
 use crate::{CUfunctionRaw, CUresult, CUstream, CUstreamRaw};
-
-mod conditional;
-pub use conditional::{CudaGraphSection, CudaWhileGraph, CudaWhileSection};
-
-#[path = "graph_timer.rs"]
-mod timer;
-pub use timer::CudaGraphTimer;
 
 type RawGraph = *mut c_void;
 type RawNode = *mut c_void;
@@ -243,7 +239,7 @@ impl<'stage> CudaGraphStage<'stage> {
 
 /// A CUDA graph executable for a composition with fixed resident buffers.
 pub struct CudaGraph<'device> {
-    driver: &'device CudaDriver,
+    pub(super) driver: &'device CudaDriver,
     executable: RawExecutable,
     launch: Launch,
     destroy: DestroyExecutable,
@@ -509,11 +505,20 @@ impl CudaGraph<'_> {
     /// coordinate accesses to resident buffers and finish before freeing them.
     pub unsafe fn enqueue(&self, stream: CUstream) -> Result<(), CudaError> {
         self.driver.in_context(|| {
-            cuda_check(
-                unsafe { (self.launch)(self.executable, stream.0) },
-                "cuGraphLaunch",
-            )
+            let launch = || unsafe { self.launch_in_context(stream) };
+            if let Some(active) = self.driver.calibration.borrow_mut().as_mut() {
+                return active.record(self.executable as usize, stream, launch);
+            }
+            launch()
         })
+    }
+
+    // Same safety contract as enqueue, with this graph's context already current.
+    pub(super) unsafe fn launch_in_context(&self, stream: CUstream) -> Result<(), CudaError> {
+        cuda_check(
+            unsafe { (self.launch)(self.executable, stream.0) },
+            "cuGraphLaunch",
+        )
     }
 }
 

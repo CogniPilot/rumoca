@@ -2,13 +2,15 @@
 
 #![allow(unsafe_code)]
 
+mod hosted_policy_actor {
+    pub(super) mod signals;
+}
+
+use hosted_policy_actor::signals;
 use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CUstream, CudaDriver, CudaKernelArgument, CudaKernelStage,
 };
 use std::{error::Error, path::Path, time::Duration};
-
-#[path = "hosted_policy_actor/signals.rs"]
-mod signals;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -40,7 +42,7 @@ fn main() -> Result<()> {
 struct ActorInputs {
     weights: Vec<f64>,
     observations: Vec<f64>,
-    perturbations: Vec<f64>,
+    action_noise: Vec<f64>,
 }
 
 impl ActorInputs {
@@ -58,7 +60,7 @@ impl ActorInputs {
         Self {
             weights: values(FEATURES * ACTIONS, 0.137),
             observations: values(OBSERVATION_STRIDE * count, 3.125),
-            perturbations: values(ACTIONS * count, 0.217),
+            action_noise: values(ACTIONS * count, 0.217),
         }
     }
 
@@ -79,8 +81,8 @@ impl ActorInputs {
                         .sum::<f64>()
                 })
             })
-            .zip(&self.perturbations)
-            .map(|(mean, perturbation)| mean + perturbation)
+            .zip(&self.action_noise)
+            .map(|(mean, noise)| mean + noise)
             .collect()
     }
 }
@@ -97,7 +99,7 @@ fn replay(driver: &CudaDriver, function: CUfunction) -> Result<()> {
     let addresses = [
         upload(driver, &inputs.weights)?,
         upload(driver, &inputs.observations)?,
-        upload(driver, &inputs.perturbations)?,
+        upload(driver, &inputs.action_noise)?,
         upload(driver, &vec![PADDING; WORLDS as usize * ACTION_STRIDE])?,
     ];
     for linear in [true, false] {
@@ -122,11 +124,11 @@ fn measure(
     linear: bool,
 ) -> Result<(Vec<f64>, Duration)> {
     use CudaKernelArgument::{Address, Unsigned};
-    let [weights, observations, perturbations, actions] = addresses;
+    let [weights, observations, action_noise, actions] = addresses;
     let arguments = [
         Address(weights),
         Address(observations),
-        Address(perturbations),
+        Address(action_noise),
         Address(actions),
         Unsigned(WORLDS),
         Unsigned(ACTIONS as u32),

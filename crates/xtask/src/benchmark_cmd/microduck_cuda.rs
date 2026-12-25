@@ -19,6 +19,8 @@ pub(crate) struct MicroduckCudaArgs {
     compiler: PathBuf,
     modelica_standard_library: PathBuf,
     output: PathBuf,
+    #[command(flatten)]
+    replay: super::CudaReplayArgs,
     /// Run both pinned scenes against MuJoCo Warp on an RTX 3090.
     #[arg(long, requires = "python")]
     compare_warp: bool,
@@ -463,17 +465,14 @@ impl Benchmark {
             "--example",
             "microduck_walking_contact",
             "--",
-        ])
-        .arg(args.output.join("walking-contact.cubin"))
-        .arg(trace)
-        .args(servo);
+        ]);
+        args.replay.append(&mut run, args.walking_worlds);
+        run.arg(args.output.join("walking-contact.cubin"))
+            .arg(trace)
+            .args(servo);
         if let Some(build) = &args.walking_policy_build {
-            run.env(
-                "RUMOCA_MICRODUCK_ROLLOUT_WORLDS",
-                args.walking_worlds.to_string(),
-            )
-            .arg(build)
-            .arg(args.timing_samples.unwrap_or(0).to_string());
+            run.arg(build)
+                .arg(args.timing_samples.unwrap_or(0).to_string());
         }
         checked(cuda_runtime(&mut run)?)
     }

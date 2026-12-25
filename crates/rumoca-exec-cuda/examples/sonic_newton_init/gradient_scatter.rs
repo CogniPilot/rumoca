@@ -5,16 +5,14 @@
 
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUstream, CudaGraphStage, CudaKernelStage, DOFS, Result, Source,
-    WORLDS,
+    gradient_cells,
     hessian::scatter::Scatter,
     iteration::Kernel,
     warp_abi::{contiguous, domain},
+    world_count, worlds,
 };
 use rumoca_exec_cuda::CUfunction;
 use std::path::{Path, PathBuf};
-
-const WORLD_COUNT: usize = WORLDS as usize;
-const CELLS: usize = WORLD_COUNT * DOFS;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Fields {
@@ -94,7 +92,14 @@ impl Replay {
             (name, None)
         } else {
             let [radix, binned] = libraries;
-            let scatter = Scatter::prepare(source, radix, binned, CELLS, fields.norm, WORLD_COUNT)?;
+            let scatter = Scatter::prepare(
+                source,
+                radix,
+                binned,
+                gradient_cells(),
+                fields.norm,
+                world_count(),
+            )?;
             (entry, Some(scatter))
         };
         let fault = source.upload(&[0_i32.to_le_bytes()], 0)?;
@@ -111,9 +116,9 @@ impl Replay {
 
     fn kernel<'a>(&self, arguments: &'a [Arg], predecessors: &'a [usize]) -> CudaKernelStage<'a> {
         let (blocks, threads) = if self.scatter.is_some() {
-            ((CELLS as u32).div_ceil(BLOCK), BLOCK)
+            ((gradient_cells() as u32).div_ceil(BLOCK), BLOCK)
         } else {
-            (WORLDS, 32)
+            (worlds(), 32)
         };
         CudaKernelStage {
             function: self.function,
@@ -162,8 +167,8 @@ impl Replay {
     pub(crate) fn compare_records(&self, source: &Source<'_>) -> Result<()> {
         self.check_fault(source)?;
         let fields = Fields {
-            gradient: source.output(CELLS)?,
-            norm: source.output(WORLD_COUNT)?,
+            gradient: source.output(gradient_cells())?,
+            norm: source.output(world_count())?,
             ..self.fields
         };
         let reference = self
@@ -171,7 +176,14 @@ impl Replay {
             .as_ref()
             .ok_or("missing diagnostic gradient scatter")?;
         let [radix, binned] = reference.libraries.each_ref();
-        let scatter = Scatter::prepare(source, radix, binned, CELLS, fields.norm, WORLD_COUNT)?;
+        let scatter = Scatter::prepare(
+            source,
+            radix,
+            binned,
+            gradient_cells(),
+            fields.norm,
+            world_count(),
+        )?;
         let fault = source.upload(&[0_i32.to_le_bytes()], 0)?;
         let args = arguments(fields, fault, Some(&scatter));
         let stage = CudaKernelStage {
@@ -205,17 +217,17 @@ impl Replay {
 }
 
 fn arguments(fields: Fields, fault: CUdeviceptr, scatter: Option<&Scatter>) -> [Arg; 15] {
-    let dofs = |address| contiguous(address, 4, &[WORLD_COUNT, DOFS]);
+    let dofs = |address| contiguous(address, 4, &[world_count(), DOFS]);
     let empty = || Arg::Aggregate(Box::new([0; 4]));
     [
-        domain(&[WORLD_COUNT, DOFS], 1),
+        domain(&[world_count(), DOFS], 1),
         dofs(fields.smooth),
         dofs(fields.constraint),
         dofs(fields.mass),
-        contiguous(fields.changed, 4, &[WORLD_COUNT]),
-        contiguous(fields.done, 1, &[WORLD_COUNT]),
+        contiguous(fields.changed, 4, &[world_count()]),
+        contiguous(fields.done, 1, &[world_count()]),
         dofs(fields.gradient),
-        contiguous(fields.norm, 4, &[WORLD_COUNT]),
+        contiguous(fields.norm, 4, &[world_count()]),
         Arg::Unsigned(1),
         Arg::Unsigned(0),
         Arg::Address(fault),

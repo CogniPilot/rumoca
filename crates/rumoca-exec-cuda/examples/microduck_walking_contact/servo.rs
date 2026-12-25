@@ -3,26 +3,26 @@
 
 //! The BAM motor drives control, dry friction and viscous damping together.
 
-use super::{
+use crate::{
     Arg, Buffers, CUdeviceptr, CUfunction, CudaDriver, Path, Result, Trace, episodes::Episodes,
     read, real, upload32,
 };
 
-pub(super) struct Actuation {
+pub(crate) struct Actuation {
     pub control: CUdeviceptr,
     pub dry: CUdeviceptr,
     pub damping: CUdeviceptr,
     pub servo: Option<Servo>,
 }
 
-pub(super) struct Servo {
+pub(crate) struct Servo {
     pub function: CUfunction,
     pub held: CUfunction,
     pub forward: Vec<bool>,
     seeded: CUdeviceptr,
     motor: CUdeviceptr,
     supply: CUdeviceptr,
-    pub(super) target: CUdeviceptr,
+    pub(crate) target: CUdeviceptr,
     history: CUdeviceptr,
     load: CUdeviceptr,
 }
@@ -54,7 +54,7 @@ fn refresh_forces_once_per_decision_unless_a_lane_resets() {
 }
 
 impl Actuation {
-    pub(super) fn new(
+    pub(crate) fn new(
         driver: &CudaDriver,
         trace: &Trace,
         episodes: &Episodes,
@@ -108,7 +108,7 @@ impl Actuation {
         })
     }
 
-    pub(super) fn arguments(&self, batch: &Buffers) -> Vec<Arg> {
+    pub(crate) fn arguments(&self, batch: &Buffers) -> Vec<Arg> {
         use Arg::{Address, Unsigned};
         let Some(servo) = &self.servo else {
             return vec![];
@@ -133,7 +133,7 @@ impl Actuation {
         ]
     }
 
-    pub(super) fn compare(&self, driver: &CudaDriver, trace: &Trace, n: usize) -> Result<()> {
+    pub(crate) fn compare(&self, driver: &CudaDriver, trace: &Trace, n: usize) -> Result<()> {
         let Some(servo) = &self.servo else {
             return Ok(());
         };

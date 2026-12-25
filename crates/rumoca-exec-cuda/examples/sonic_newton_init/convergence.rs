@@ -5,12 +5,12 @@
 
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, DOFS, Result,
-    Routing, Source, WORLDS, gradient_update, line, search,
+    Routing, Source, gradient_update, line, search,
     warp_abi::{contiguous, domain},
+    world_count, worlds,
 };
 use std::{ffi::OsString, path::Path};
 
-const COUNT: usize = WORLDS as usize;
 const ITERATIONS_OVERFLOW: i32 = 1 << 9;
 const ITERATION_FLAGS: i32 = ITERATIONS_OVERFLOW | (1 << 10);
 
@@ -34,7 +34,7 @@ pub(crate) struct Replay {
 struct Options {
     stop: Vec<Arg>,
     recovery: Vec<Arg>,
-    initially_done: [[u8; 1]; COUNT],
+    initially_done: Vec<[u8; 1]>,
     limit: u32,
 }
 
@@ -184,11 +184,17 @@ impl Replay {
             .ok_or("missing diagnostic convergence")?;
         reference.run(source, self.overflow)?;
         let mut total = 0;
-        let done = exact::<1>(source, "done", self.candidate.done, reference.done, COUNT)?;
-        if done != source.words::<1>("post_line_done", COUNT)? {
+        let done = exact::<1>(
+            source,
+            "done",
+            self.candidate.done,
+            reference.done,
+            world_count(),
+        )?;
+        if done != source.words::<1>("post_line_done", world_count())? {
             return Err("live convergence mask differs from the captured first iteration".into());
         }
-        total += COUNT;
+        total += world_count();
         for (name, actual, expected) in [
             ("post_line_niter", self.candidate.niter, reference.niter),
             (
@@ -197,13 +203,13 @@ impl Replay {
                 reference.overflow,
             ),
         ] {
-            let values = exact::<4>(source, name, actual, expected, COUNT)?;
+            let values = exact::<4>(source, name, actual, expected, world_count())?;
             let mask = if name == "post_line_overflow" {
                 ITERATION_FLAGS
             } else {
                 -1
             };
-            let archive = source.words::<4>(name, COUNT)?;
+            let archive = source.words::<4>(name, world_count())?;
             if values
                 .iter()
                 .zip(archive)
@@ -213,7 +219,7 @@ impl Replay {
                     format!("live {name} differs from the captured first iteration").into(),
                 );
             }
-            total += COUNT;
+            total += world_count();
         }
         let remaining = exact::<4>(
             source,
@@ -232,15 +238,15 @@ impl Replay {
             "recovered force",
             self.candidate.force,
             reference.force,
-            COUNT * DOFS,
+            world_count() * DOFS,
         )?;
         total += force.len();
-        let acceleration = read::<4>(source, self.acceleration, COUNT * DOFS)?;
+        let acceleration = read::<4>(source, self.acceleration, world_count() * DOFS)?;
         let force = check_completed(source, "qfrc_constraint", &done, &force)?;
         let acceleration = check_completed(source, "qacc", &done, &acceleration)?;
         println!(
             "Newton convergence: {total} bitwise values, {} finished, {unfinished} continuing",
-            COUNT - unfinished
+            world_count() - unfinished
         );
         println!(
             "Newton first-iteration final state: {force} force and {acceleration} acceleration values matched"
@@ -267,20 +273,26 @@ impl Replay {
         let reference = oracle.with_limit_probe(source, &self.options, world)?;
         candidate.run(source, self.overflow)?;
         reference.run(source, self.overflow)?;
-        let flags = exact::<1>(source, "limit done", candidate.done, reference.done, COUNT)?;
+        let flags = exact::<1>(
+            source,
+            "limit done",
+            candidate.done,
+            reference.done,
+            world_count(),
+        )?;
         let niter = exact::<4>(
             source,
             "limit niter",
             candidate.niter,
             reference.niter,
-            COUNT,
+            world_count(),
         )?;
         let overflow = exact::<4>(
             source,
             "limit overflow",
             candidate.overflow,
             reference.overflow,
-            COUNT,
+            world_count(),
         )?;
         let count = exact::<4>(
             source,
@@ -300,7 +312,7 @@ impl Replay {
             "Newton iteration limit: stopped world {world} at iteration {}",
             self.options.limit
         );
-        Ok(3 * COUNT + 1)
+        Ok(3 * world_count() + 1)
     }
 }
 
@@ -316,7 +328,7 @@ impl Options {
         let tol = source.upload(&[tolerance.to_le_bytes()], 0)?;
         Ok(Self {
             stop: vec![
-                domain(&[COUNT], 1),
+                domain(&[world_count()], 1),
                 contiguous(tol, 4, &[1]),
                 Arg::Unsigned(limit),
                 world(inertia),
@@ -326,14 +338,16 @@ impl Options {
                 world(alpha),
             ],
             recovery: vec![
-                domain(&[COUNT, DOFS], 1),
+                domain(&[world_count(), DOFS], 1),
                 world(inputs.active),
                 dofs(inputs.smooth_force),
                 dofs(mass),
                 dofs(gradient),
                 world(scale),
             ],
-            initially_done: std::array::from_fn(|i| [u8::from(inputs.routing.initially_done(i))]),
+            initially_done: (0..world_count())
+                .map(|i| [u8::from(inputs.routing.initially_done(i))])
+                .collect(),
             limit,
         })
     }
@@ -348,20 +362,20 @@ impl Batch {
         probe: Option<usize>,
     ) -> Result<Self> {
         let done = source.upload(&options.initially_done, 0)?;
-        let mut initial_niter = [[0; 4]; COUNT];
+        let mut initial_niter = vec![[0; 4]; world_count()];
         if let Some(world) = probe {
             initial_niter[world] = (options.limit - 1).to_le_bytes();
         }
         let niter = source.upload(&initial_niter, 0)?;
-        let overflow = source.output(COUNT)?;
+        let overflow = source.output(world_count())?;
         let count = options
             .initially_done
             .iter()
             .filter(|&&flag| flag == [0])
             .count() as u32;
         let remaining = source.upload(&[count.to_le_bytes()], 0)?;
-        let force = source.output(COUNT * DOFS)?;
-        let done_field = contiguous(done, 1, &[COUNT]);
+        let force = source.output(world_count() * DOFS)?;
+        let done_field = contiguous(done, 1, &[world_count()]);
         let mut stop = options.stop.clone();
         stop.extend([
             done_field.clone(),
@@ -411,7 +425,7 @@ impl Batch {
             CudaGraphStage::Copy {
                 source: overflow,
                 destination: self.overflow,
-                bytes: COUNT * size_of::<i32>(),
+                bytes: world_count() * size_of::<i32>(),
                 predecessors: &[],
             },
             self.stop.stage(source, 1, &[0])?,
@@ -433,7 +447,7 @@ impl Entry {
     ) -> Result<CudaGraphStage<'a>> {
         Ok(CudaGraphStage::Kernel(CudaKernelStage {
             function: source.device.get_function(self.module, &self.symbol)?,
-            grid: [(WORLDS * width as u32).div_ceil(BLOCK), 1, 1],
+            grid: [(worlds() * width as u32).div_ceil(BLOCK), 1, 1],
             block: [BLOCK, 1, 1],
             shared_bytes: 0,
             arguments: &self.args,
@@ -450,11 +464,11 @@ fn next_symbol(args: &mut impl Iterator<Item = OsString>) -> Result<String> {
 }
 
 fn world(pointer: CUdeviceptr) -> Arg {
-    contiguous(pointer, 4, &[COUNT])
+    contiguous(pointer, 4, &[world_count()])
 }
 
 fn dofs(pointer: CUdeviceptr) -> Arg {
-    contiguous(pointer, 4, &[COUNT, DOFS])
+    contiguous(pointer, 4, &[world_count(), DOFS])
 }
 
 fn read<const WIDTH: usize>(
@@ -492,7 +506,7 @@ fn check_completed(
     done: &[[u8; 1]],
     values: &[[u8; 4]],
 ) -> Result<usize> {
-    let expected = source.words::<4>(name, COUNT * DOFS)?;
+    let expected = source.words::<4>(name, world_count() * DOFS)?;
     let mut compared = 0;
     for (world, (got, archived)) in values
         .chunks_exact(DOFS)

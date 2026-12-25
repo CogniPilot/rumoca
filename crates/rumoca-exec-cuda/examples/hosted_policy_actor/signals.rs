@@ -1,6 +1,6 @@
 //! Connect the resident actor to the compiled AgiBot observation and actuator refresh.
 
-use super::{ACTIONS, ActorInputs, FEATURES, Result, THREADS, WORLDS, upload};
+use crate::{ACTIONS, ActorInputs, FEATURES, Result, THREADS, WORLDS, upload};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaKernelArgument,
     CudaKernelArgument::{Address, Float64, Unsigned},
@@ -136,12 +136,12 @@ fn resident_replay(
     inputs: &ActorInputs,
 ) -> Result<()> {
     let weights = upload(driver, &inputs.weights)?;
-    let perturbation = upload(driver, &inputs.perturbations)?;
+    let noise = upload(driver, &inputs.action_noise)?;
     let arguments = buffers.refresh_arguments(layout);
     let actor_arguments = [
         Address(weights),
         Address(offset(buffers.y, layout.observation)),
-        Address(perturbation),
+        Address(noise),
         Address(offset(buffers.p, layout.action)),
         Unsigned(WORLDS),
         Unsigned(ACTIONS as u32),
@@ -173,7 +173,7 @@ fn resident_replay(
     );
     drop(graph);
     driver.free(weights)?;
-    driver.free(perturbation)?;
+    driver.free(noise)?;
     Ok(())
 }
 
@@ -258,7 +258,7 @@ fn compare_effort(observed: &[f64], reference: &[f64], layout: &Layout) -> Resul
     Ok(())
 }
 
-pub(super) fn replay(
+pub(crate) fn replay(
     driver: &CudaDriver,
     actor: CUfunction,
     model: &Path,

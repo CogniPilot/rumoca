@@ -6,15 +6,15 @@
 use super::super::LANES;
 use super::{
     Arg, CUdeviceptr, DOFS, INITIAL_ENTRY, Initial, MATRIX, PADDED, Result, STABLE_ENTRY, Source,
-    WORLDS_USIZE, cached_changes, contiguous, gradient_for_worlds, measure, result_arguments,
-    unseeded_outputs,
+    cached_changes, contiguous, gradient_for_worlds, measure, result_arguments, unseeded_outputs,
 };
 use crate::warp_abi::domain;
+use crate::world_count;
 
 const WORLDS: usize = 8192;
 
 pub(super) fn compare(source: &Source<'_>, search: &Initial) -> Result<()> {
-    let active = source.words::<8>("nefc", WORLDS_USIZE)?;
+    let active = source.words::<8>("nefc", world_count())?;
     let done: Vec<_> = active
         .iter()
         .cycle()
@@ -69,8 +69,8 @@ fn compare_stable(
     hessian: CUdeviceptr,
     outputs: [[CUdeviceptr; 4]; 2],
 ) -> Result<Vec<Arg>> {
-    let state = source.words::<4>("post_line_state_changed_count", WORLDS_USIZE)?;
-    let quadratic = source.words::<4>("post_line_quad_changed_count", WORLDS_USIZE)?;
+    let state = source.words::<4>("post_line_state_changed_count", world_count())?;
+    let quadratic = source.words::<4>("post_line_quad_changed_count", world_count())?;
     let mut stable = common.to_vec();
     stable.extend([
         gradient_for_worlds(source, "post_line_grad", WORLDS)?,
@@ -134,7 +134,7 @@ fn cached_outputs(source: &Source<'_>, factor: CUdeviceptr) -> Result<[CUdevicep
 
 fn repeated_matrix(source: &Source<'_>, field: &str) -> Result<Vec<[u8; 4]>> {
     Ok(source
-        .words::<4>(field, WORLDS_USIZE * MATRIX)?
+        .words::<4>(field, world_count() * MATRIX)?
         .into_iter()
         .cycle()
         .take(WORLDS * MATRIX)

@@ -5,19 +5,20 @@
 //! checked narrowphase kernels used by the independent stage verifier.
 
 use super::{
-    Arg, Buffers, CAPACITY, CUdeviceptr, Kernel, ROWS, Result, Source, WORLDS, WORLDS_USIZE,
-    capsule_inputs,
+    Arg, Buffers, CUdeviceptr, Kernel, ROWS, Result, Source, capsule_inputs, contact_capacity,
+};
+use crate::{
+    sonic_convex_gjk::{geometry, launch},
+    world_count, worlds,
 };
 
-#[path = "../../sonic_convex_gjk/geometry.rs"]
-mod geometry;
-#[path = "../../sonic_convex_gjk/launch.rs"]
-mod launch;
-
-pub(super) const ACTIVE_WORDS: usize = WORLDS_USIZE * (1 + ROWS);
 const LANES: u32 = 64;
 pub(super) const BROADPHASE: usize = 4;
 pub(super) const FAMILIES: &[(i32, i32)] = &geometry::FAMILIES;
+
+pub(super) fn active_words() -> usize {
+    world_count() * (1 + ROWS)
+}
 
 pub(super) fn bind(
     source: &Source<'_>,
@@ -29,30 +30,37 @@ pub(super) fn bind(
 ) -> Result<Vec<Kernel>> {
     let narrowphase = source
         .device
-        .load_cubin(&source.root.join("convex_gjk.cubin"))?;
+        .load_cubin_or_baseline(&source.root.join("convex_gjk.cubin"), launch::LEGACY)?;
     let publication = source
         .device
         .load_cubin(&source.root.join("convex_publication.cubin"))?;
-    let records = source.output(CAPACITY * 26)?;
-    let outcome = source.output(CAPACITY)?;
+    let records = source.output(contact_capacity() * 26)?;
+    let outcome = source.output(contact_capacity())?;
     let mut input = capsule_inputs(buffers)
         .map(Arg::Address)
         .collect::<Vec<_>>();
     input.extend(geometry::mesh_inputs(source.device, source.root)?);
     input.extend(
         [
-            source.output(CAPACITY * 65)?,
-            source.output(CAPACITY * 33)?,
+            source.output(contact_capacity() * 65)?,
+            source.output(contact_capacity() * 33)?,
             records,
             outcome,
         ]
         .map(Arg::Address),
     );
-    let limits = [Arg::Unsigned(CAPACITY as u32), Arg::Unsigned(WORLDS)];
+    let limits = [
+        Arg::Unsigned(contact_capacity() as u32),
+        Arg::Unsigned(worlds()),
+    ];
     input.extend(limits.clone());
-    let launch = ([(CAPACITY as u32).div_ceil(LANES), 1, 1], [LANES, 1, 1], 0);
+    let launch = (
+        [(contact_capacity() as u32).div_ceil(LANES), 1, 1],
+        [LANES, 1, 1],
+        0,
+    );
     let mut kernels = Vec::new();
-    let plan = launch::Launch::bind(source.device, narrowphase, CAPACITY as u32)?;
+    let plan = launch::Launch::bind(source.device, narrowphase, contact_capacity() as u32)?;
     for &family in FAMILIES {
         kernels.push(Kernel::bind(
             source,
@@ -91,7 +99,7 @@ pub(super) fn bind(
         .into_iter()
         .map(Arg::Address)
         .chain(material)
-        .chain([Arg::Unsigned(WORLDS)])
+        .chain([Arg::Unsigned(worlds())])
         .collect();
     kernels.push(Kernel::linear(
         source,

@@ -3,12 +3,12 @@
 
 //! Damped integration consumes the solution on the same device.
 
-use super::{Arg, Buffers, CudaDriver, Result, Trace, kernel, read, real};
-use rumoca_exec_cuda::{CUmodule, CudaGraphStage as Stage, CudaKernelStage};
+use crate::{Arg, Buffers, CudaDriver, Result, Trace, kernel, read, real};
+use rumoca_exec_cuda::{CUmodule, CudaFrameUse, CudaGraphStage as Stage, CudaKernelStage};
 
 // A live scratch block holds both the initial Newton state and all subsequent
 // sweeps. Neither the staged solve nor its conditional loop needs host readback.
-pub(super) struct Solver<'a> {
+pub(crate) struct Solver<'a> {
     driver: &'a CudaDriver,
     module: CUmodule,
     worlds: usize,
@@ -17,7 +17,7 @@ pub(super) struct Solver<'a> {
 }
 
 impl<'a> Solver<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         driver: &'a CudaDriver,
         module: CUmodule,
         batch: &Buffers,
@@ -27,6 +27,13 @@ impl<'a> Solver<'a> {
         let n = batch.samples;
         let input = |name, count| real(driver, &trace.reals(name, count)?);
         let remaining = driver.alloc_bytes(size_of::<i32>())?;
+        let scratch = driver.bind_frames(
+            module,
+            "RmcNewtonFrameBytes",
+            u32::try_from(batch.worlds)?,
+            crate::resident_limits::frame_budget()?,
+            CudaFrameUse::PerItem,
+        )?;
         let args = vec![
             Address(batch.smooth),
             Address(batch.rows),
@@ -43,7 +50,7 @@ impl<'a> Solver<'a> {
             Unsigned(batch.worlds as u32),
             Address(batch.reset),
             Unsigned(u32::try_from(n)?),
-            Address(driver.alloc::<f32>(batch.worlds * 1024)?),
+            Address(scratch.address()),
             Address(remaining),
             Address(driver.alloc::<f32>(batch.worlds)?),
         ];
@@ -84,7 +91,7 @@ impl<'a> Solver<'a> {
         }))
     }
 
-    pub(super) fn iteration(&self) -> Result<Vec<Stage<'_>>> {
+    pub(crate) fn iteration(&self) -> Result<Vec<Stage<'_>>> {
         Ok(vec![
             self.lanes("MicroDuckRay", 21, &[])?,
             self.tile("MicroDuckLine", 32, 0, &[0])?,
@@ -98,7 +105,7 @@ impl<'a> Solver<'a> {
         ])
     }
 
-    pub(super) fn solve<'s>(&'s self, body: &'s [Stage<'s>]) -> Result<Vec<Stage<'s>>> {
+    pub(crate) fn solve<'s>(&'s self, body: &'s [Stage<'s>]) -> Result<Vec<Stage<'s>>> {
         let repeat = CudaKernelStage {
             function: self.driver.get_function(self.module, "MicroDuckContinue")?,
             grid: [1; 3],
@@ -127,7 +134,7 @@ impl<'a> Solver<'a> {
         ])
     }
 
-    pub(super) fn integrate<'s>(
+    pub(crate) fn integrate<'s>(
         &'s self,
         mut solve: Vec<Stage<'s>>,
         next: &'s [Arg],
@@ -147,7 +154,7 @@ impl<'a> Solver<'a> {
     }
 }
 
-pub(super) fn compare(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
+pub(crate) fn compare(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
     let n = batch.samples;
     let advanced = read(driver, batch.advanced, n * 193)?;
     let counts = trace.ints("nefc", n)?;

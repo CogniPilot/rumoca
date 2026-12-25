@@ -1,37 +1,34 @@
 //! Resident CUDA stage bindings shared by the AgiBot parity replays.
 
+pub(crate) mod collision;
+mod forces;
+
+use crate::{Layout, Result, WORD, warp_abi};
 use rumoca_exec_cuda::{CUdeviceptr, CudaDriver, CudaKernelArgument as Arg};
 use std::{collections::BTreeMap, fs, ops::Index, path::Path};
 
-use super::{Layout, Result, WORD, warp_abi};
-
-#[path = "resident/collision.rs"]
-pub(crate) mod collision;
-
-#[path = "resident/forces.rs"]
-mod forces;
 use forces::{
     actuator_force_schedule, actuator_kinematics, bias_schedule, passive_schedule,
     velocity_schedule,
 };
 
-pub(super) const BODIES: usize = 47;
-pub(super) const JOINTS: usize = 44;
-pub(super) const DOFS: usize = 61;
-pub(super) const QPOS: usize = 68;
-pub(super) const MASS_ENTRIES: usize = 654;
+pub(crate) const BODIES: usize = 47;
+pub(crate) const JOINTS: usize = 44;
+pub(crate) const DOFS: usize = 61;
+pub(crate) const QPOS: usize = 68;
+pub(crate) const MASS_ENTRIES: usize = 654;
 const BRANCHES: usize = 11;
-pub(super) const BRANCH_ENTRIES: usize = 84;
+pub(crate) const BRANCH_ENTRIES: usize = 84;
 const BLOCK: u32 = 256;
 
 #[derive(Clone)]
-pub(super) struct Buffers {
-    pub(super) worlds: usize,
-    pub(super) fields: BTreeMap<&'static str, CUdeviceptr>,
+pub(crate) struct Buffers {
+    pub(crate) worlds: usize,
+    pub(crate) fields: BTreeMap<&'static str, CUdeviceptr>,
 }
 
 impl Buffers {
-    pub(super) fn bind(&mut self, field: &'static str, address: CUdeviceptr) -> Result<()> {
+    pub(crate) fn bind(&mut self, field: &'static str, address: CUdeviceptr) -> Result<()> {
         if self.fields.contains_key(field) {
             return Err(format!("duplicate SONIC 089 resident buffer {field}").into());
         }
@@ -39,7 +36,7 @@ impl Buffers {
         Ok(())
     }
 
-    pub(super) fn new(worlds: usize) -> Self {
+    pub(crate) fn new(worlds: usize) -> Self {
         Self {
             worlds,
             fields: BTreeMap::new(),
@@ -55,7 +52,7 @@ impl Index<&str> for Buffers {
     }
 }
 
-pub(super) const CONSTANTS: &[(&str, usize)] = &[
+pub(crate) const CONSTANTS: &[(&str, usize)] = &[
     ("qpos0", QPOS),
     ("body_parentid", BODIES),
     ("body_jntnum", BODIES),
@@ -84,7 +81,7 @@ pub(super) const CONSTANTS: &[(&str, usize)] = &[
     ("M_rowadr", DOFS),
 ];
 
-pub(super) const STATE: &[(&str, usize)] = &[
+pub(crate) const STATE: &[(&str, usize)] = &[
     ("qpos", QPOS),
     ("xpos", BODIES * 3),
     ("xquat", BODIES * 4),
@@ -99,16 +96,16 @@ pub(super) const STATE: &[(&str, usize)] = &[
     ("M", MASS_ENTRIES),
 ];
 
-pub(super) struct Kernel {
-    pub(super) module: &'static str,
-    pub(super) symbol: &'static str,
-    pub(super) grid: u32,
-    pub(super) block: u32,
-    pub(super) shared_bytes: u32,
-    pub(super) arguments: Vec<Arg>,
+pub(crate) struct Kernel {
+    pub(crate) module: &'static str,
+    pub(crate) symbol: &'static str,
+    pub(crate) grid: u32,
+    pub(crate) block: u32,
+    pub(crate) shared_bytes: u32,
+    pub(crate) arguments: Vec<Arg>,
 }
 
-pub(super) fn kernel(
+pub(crate) fn kernel(
     worlds: usize,
     module: &'static str,
     symbol: &'static str,
@@ -272,9 +269,9 @@ fn mass_schedule(buffers: &Buffers) -> [Kernel; 4] {
     ]
 }
 
-pub(super) const MOTORS: usize = 31;
+pub(crate) const MOTORS: usize = 31;
 const PADDED_DOFS: usize = 64;
-pub(super) const FORCE_CONSTANTS: Layout = &[
+pub(crate) const FORCE_CONSTANTS: Layout = &[
     ("body_dofadr", BODIES),
     ("body_dofnum", BODIES),
     ("body_gravcomp", BODIES),
@@ -291,7 +288,7 @@ pub(super) const FORCE_CONSTANTS: Layout = &[
     ("actuator_trnid", MOTORS * 2),
     ("gravity", 3),
 ];
-pub(super) const FORCE_OUTPUTS: Layout = &[
+pub(crate) const FORCE_OUTPUTS: Layout = &[
     ("cvel", BODIES * 6),
     ("cdof_dot", DOFS * 6),
     ("cacc", BODIES * 6),
@@ -312,11 +309,11 @@ pub(super) const FORCE_OUTPUTS: Layout = &[
     ("moment_colind", MOTORS),
 ];
 
-pub(super) const FORCE_SCRATCH: Layout = &[("cfrc_body", BODIES * 6)];
+pub(crate) const FORCE_SCRATCH: Layout = &[("cfrc_body", BODIES * 6)];
 
 /// The full step interleaves geometry, collision and constraint construction
 /// between these four groups. The free-motion replay runs them consecutively.
-pub(super) fn prepare_kernels(buffers: &Buffers, with_forces: bool) -> [Vec<Kernel>; 4] {
+pub(crate) fn prepare_kernels(buffers: &Buffers, with_forces: bool) -> [Vec<Kernel>; 4] {
     let [branches, frames, centers, world] = frame_schedule(buffers);
     let [inertias, axes, composite, matrix] = mass_schedule(buffers);
     let mut velocity = Vec::new();
@@ -336,7 +333,7 @@ pub(super) fn prepare_kernels(buffers: &Buffers, with_forces: bool) -> [Vec<Kern
     ]
 }
 
-pub(super) fn load_constants(
+pub(crate) fn load_constants(
     driver: &CudaDriver,
     root: &Path,
     layout: &[(&'static str, usize)],
@@ -352,7 +349,7 @@ pub(super) fn load_constants(
     Ok(())
 }
 
-pub(super) fn init_state(
+pub(crate) fn init_state(
     driver: &CudaDriver,
     layout: impl IntoIterator<Item = &'static (&'static str, usize)>,
     buffers: &mut Buffers,
@@ -369,7 +366,7 @@ pub(super) fn init_state(
     Ok(())
 }
 
-pub(super) fn upload_initial_buffer(
+pub(crate) fn upload_initial_buffer(
     driver: &CudaDriver,
     buffers: &mut Buffers,
     field: &'static str,

@@ -3,16 +3,16 @@
 
 //! Only reset lanes carry a reference state. All other state slots are GPU outputs.
 
-use super::{CUdeviceptr, CudaDriver, Result, Trace, real};
+use crate::{CUdeviceptr, CudaDriver, Result, Trace, real};
 
-pub(super) struct Episodes {
+pub(crate) struct Episodes {
     pub worlds: usize,
     pub reset: Vec<i32>,
     starts: Vec<usize>,
 }
 
 impl Episodes {
-    pub(super) fn new(reset: Vec<i32>) -> Result<Self> {
+    pub(crate) fn new(reset: Vec<i32>) -> Result<Self> {
         // The first physics tick initializes all worlds. Resets only occur
         // between policy decisions, four ticks apart in this walking task.
         let worlds = reset.iter().take_while(|&&r| r == 1).count();
@@ -34,7 +34,7 @@ impl Episodes {
         })
     }
 
-    pub(super) fn state(
+    pub(crate) fn state(
         &self,
         driver: &CudaDriver,
         trace: &Trace,

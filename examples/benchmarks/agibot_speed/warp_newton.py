@@ -87,6 +87,16 @@ def initial_hessian_kernel(model):
     return solver._JTDACJ_sparse(False, model.opt.cone, condim, block, 0, discrete, False)
 
 
+def force_transpose_threads(model, data):
+    # Match MuJoCo Warp 4.1.0 solver._update_qfrc_constraint_blocks on the reference GPU.
+    deterministic = bool(model.opt.deterministic & DeterminismType.ATOMICS)
+    probe = solver._update_constraint_init_qfrc_constraint_blocks(False, 32, int(deterministic), deterministic)
+    device = data.qacc.device
+    suggested, _ = wp.get_suggested_block_size(probe, device)
+    resident = solver.efc_threads_per_world(data.nworld, data.njmax, device, probe, num_waves=1)
+    return max(1, min(suggested, resident))
+
+
 def check_hessian_workspace(model, data):
     """Check the pinned stock reference's byte-array shape limit before timing."""
     from warp._src import context, deterministic
@@ -320,6 +330,7 @@ def capture(model, initial, worlds, deterministic=False, post_line_gradient=Fals
             "row_capacity": data.njmax,
             "initial_hessian_slots": solver._jtdaj_groups_per_world(
                 data.nworld, data.njmax, initial_hessian_kernel(gpu_model)),
+            "force_transpose_threads": force_transpose_threads(gpu_model, data),
             "deterministic": bool(deterministic),
         }
         if euler:

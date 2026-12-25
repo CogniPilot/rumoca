@@ -5,9 +5,10 @@
 
 use super::{
     Arg, CUdeviceptr, CUfunction, Changes, DOFS, Initial, Inputs, PADDED, Result, Source,
-    WORLDS_USIZE, contiguous, kernel, world,
+    contiguous, kernel, world,
 };
 use crate::CUstream;
+use crate::world_count;
 
 mod throughput;
 
@@ -21,9 +22,9 @@ const WARMUP: usize = 5;
 const SAMPLES: usize = 31;
 
 pub(super) fn compare(source: &Source<'_>, initial: &Initial) -> Result<()> {
-    let dimensions = source.upload(&[(DOFS as i32).to_le_bytes(); WORLDS_USIZE], 0)?;
+    let dimensions = source.upload(&vec![(DOFS as i32).to_le_bytes(); world_count()], 0)?;
     let initial_matrix =
-        source.upload(&source.words::<4>("initial_h", WORLDS_USIZE * MATRIX)?, 0)?;
+        source.upload(&source.words::<4>("initial_h", world_count() * MATRIX)?, 0)?;
     let initial_outputs = [outputs(source, None)?, outputs(source, None)?];
     let mut first = initial.arguments.to_vec();
     first[1] = world(dimensions, 4);
@@ -32,21 +33,24 @@ pub(super) fn compare(source: &Source<'_>, initial: &Initial) -> Result<()> {
     measure(
         source,
         "initial",
-        WORLDS_USIZE,
+        world_count(),
         initial.function,
         ("warp_initial_search.cubin", INITIAL_ENTRY),
         &first,
         initial_outputs,
     )?;
 
-    let hessian = source.upload(&source.words::<4>("post_line_h", WORLDS_USIZE * MATRIX)?, 0)?;
+    let hessian = source.upload(
+        &source.words::<4>("post_line_h", world_count() * MATRIX)?,
+        0,
+    )?;
     let changes = Changes {
         state: source.upload(
-            &source.words::<4>("post_line_state_changed_count", WORLDS_USIZE)?,
+            &source.words::<4>("post_line_state_changed_count", world_count())?,
             0,
         )?,
         quadratic: source.upload(
-            &source.words::<4>("post_line_quad_changed_count", WORLDS_USIZE)?,
+            &source.words::<4>("post_line_quad_changed_count", world_count())?,
             0,
         )?,
     };
@@ -68,7 +72,7 @@ pub(super) fn compare(source: &Source<'_>, initial: &Initial) -> Result<()> {
     measure(
         source,
         "stable",
-        WORLDS_USIZE,
+        world_count(),
         next.function,
         ("warp_stable_search.cubin", STABLE_ENTRY),
         &arguments,
@@ -89,7 +93,7 @@ fn compare_cached(
     dimensions: CUdeviceptr,
 ) -> Result<()> {
     let changed = source.upload(&cached_changes(source)?, 0)?;
-    let quadratic = source.upload(&[[0; 4]; WORLDS_USIZE], 0)?;
+    let quadratic = source.upload(&vec![[0; 4]; world_count()], 0)?;
     let mut arguments = stable.arguments.to_vec();
     arguments[1] = world(dimensions, 4);
     arguments[3] = padded_gradient(source, "cached_factor_grad")?;
@@ -102,7 +106,7 @@ fn compare_cached(
     measure(
         source,
         "cached",
-        WORLDS_USIZE,
+        world_count(),
         stable.function,
         ("warp_stable_search.cubin", STABLE_ENTRY),
         &arguments,
@@ -110,11 +114,11 @@ fn compare_cached(
     )
 }
 
-fn cached_changes(source: &Source<'_>) -> Result<[[u8; 4]; WORLDS_USIZE]> {
+fn cached_changes(source: &Source<'_>) -> Result<Vec<[u8; 4]>> {
     let cases = usize::try_from(i64::from_le_bytes(
         source.words("cached_factor_count", 1)?[0],
     ))?;
-    let mut change = [[0; 4]; WORLDS_USIZE];
+    let mut change = vec![[0; 4]; world_count()];
     for state in change
         .get_mut(..cases)
         .ok_or("invalid cached factor witness size")?
@@ -125,13 +129,13 @@ fn cached_changes(source: &Source<'_>) -> Result<[[u8; 4]; WORLDS_USIZE]> {
 }
 
 fn padded_gradient(source: &Source<'_>, field: &str) -> Result<Arg> {
-    gradient_for_worlds(source, field, WORLDS_USIZE)
+    gradient_for_worlds(source, field, world_count())
 }
 
 fn gradient_for_worlds(source: &Source<'_>, field: &str, count: usize) -> Result<Arg> {
     let mut values = Vec::with_capacity(count * PADDED);
     for world in source
-        .words::<4>(field, WORLDS_USIZE * DOFS)?
+        .words::<4>(field, world_count() * DOFS)?
         .chunks_exact(DOFS)
         .cycle()
         .take(count)
@@ -165,7 +169,7 @@ fn result_arguments(
 }
 
 fn outputs(source: &Source<'_>, seed: Option<&str>) -> Result<[CUdeviceptr; 4]> {
-    let size = WORLDS_USIZE * MATRIX;
+    let size = world_count() * MATRIX;
     let factor = if let Some(field) = seed {
         source.upload(&source.words::<4>(field, size)?, 0)?
     } else {
@@ -173,9 +177,9 @@ fn outputs(source: &Source<'_>, seed: Option<&str>) -> Result<[CUdeviceptr; 4]> 
     };
     Ok([
         factor,
-        source.output(WORLDS_USIZE * DOFS)?,
-        source.output(WORLDS_USIZE)?,
-        source.output(WORLDS_USIZE)?,
+        source.output(world_count() * DOFS)?,
+        source.output(world_count())?,
+        source.output(world_count())?,
     ])
 }
 

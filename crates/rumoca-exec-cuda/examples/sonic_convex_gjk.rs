@@ -5,19 +5,21 @@
 
 #![allow(unsafe_code)]
 
+mod resident_limits;
+mod sonic_convex_gjk {
+    pub(super) mod geometry;
+    pub(super) mod launch;
+    pub(super) mod manifold;
+}
+
 use rumoca_exec_cuda::{
     CUdeviceptr, CUstream, CudaDriver, CudaGraphStage, CudaKernelArgument as Arg, CudaKernelStage,
 };
+use sonic_convex_gjk::{
+    geometry::{self, FAMILIES, GEOMETRIES, bytes, ints, upload},
+    launch, manifold,
+};
 use std::{error::Error, path::Path};
-
-#[path = "sonic_convex_gjk/geometry.rs"]
-mod geometry;
-#[path = "sonic_convex_gjk/launch.rs"]
-mod launch;
-use geometry::{FAMILIES, GEOMETRIES, bytes, ints, upload};
-
-#[path = "sonic_convex_gjk/manifold.rs"]
-mod manifold;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -185,7 +187,7 @@ fn launch(
     status: CUdeviceptr,
     count: u32,
 ) -> Result<()> {
-    let module = device.load_cubin(cubin)?;
+    let module = device.load_cubin_or_baseline(cubin, launch::LEGACY)?;
     let plan = launch::Launch::bind(device, module, count)?;
     let function = device.get_function(module, plan.entry())?;
     let arguments = FAMILIES.map(|family| plan.arguments(args, family));
@@ -216,14 +218,14 @@ fn launch(
 }
 
 fn main() -> Result<()> {
-    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let args = resident_limits::args().collect::<Vec<_>>();
     let [cubin, root] = args.as_slice() else {
         return Err("expected a convex GJK cubin and staged capture path".into());
     };
     let root = Path::new(root);
     let candidates = Candidates::read(root)?;
     let count = candidates.slots.len();
-    let device = CudaDriver::new()?;
+    let device = resident_limits::driver()?;
     let mut arguments = candidates.arguments(&device, root)?;
     let mut outputs = vec![];
     for (name, width) in OUTPUTS {

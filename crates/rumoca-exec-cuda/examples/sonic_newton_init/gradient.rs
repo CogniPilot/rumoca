@@ -1,41 +1,41 @@
 //! Connect the deterministic generalized-force and gradient stages to row initialization.
 
-use super::{
+use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaKernelStage, DOFS, ROWS, Result, Routing,
-    SPARSE, Source, SparseBuffers, State, UNWRITTEN, WORLDS, compare, force_transpose,
-    gradient_scatter,
+    SPARSE, Source, SparseBuffers, State, UNWRITTEN, compare, force_transpose, gradient_scatter,
+    world_count,
 };
 use std::path::Path;
 
-pub(super) struct Replay {
+pub(crate) struct Replay {
     force: CUdeviceptr,
-    pub(super) gradient: CUdeviceptr,
-    pub(super) groups: Groups,
+    pub(crate) gradient: CUdeviceptr,
+    pub(crate) groups: Groups,
     norm: CUdeviceptr,
     smooth: CUdeviceptr,
     arguments: [Vec<Arg>; 3],
-    pub(super) scatter: Option<gradient_scatter::Replay>,
-    pub(super) transpose: Option<force_transpose::Replay>,
+    pub(crate) scatter: Option<gradient_scatter::Replay>,
+    pub(crate) transpose: Option<force_transpose::Replay>,
 }
 
-pub(super) struct NextGradient {
-    pub(super) row_force: CUdeviceptr,
-    pub(super) mass_acceleration: CUdeviceptr,
-    pub(super) changed: CUdeviceptr,
-    pub(super) force: CUdeviceptr,
-    pub(super) gradient: CUdeviceptr,
-    pub(super) norm: CUdeviceptr,
+pub(crate) struct NextGradient {
+    pub(crate) row_force: CUdeviceptr,
+    pub(crate) mass_acceleration: CUdeviceptr,
+    pub(crate) changed: CUdeviceptr,
+    pub(crate) force: CUdeviceptr,
+    pub(crate) gradient: CUdeviceptr,
+    pub(crate) norm: CUdeviceptr,
 }
 
-pub(super) struct Groups {
-    pub(super) heads: Vec<[u8; 8]>,
-    pub(super) widths: Vec<[u8; 8]>,
-    pub(super) counts: Vec<[u8; 8]>,
+pub(crate) struct Groups {
+    pub(crate) heads: Vec<[u8; 8]>,
+    pub(crate) widths: Vec<[u8; 8]>,
+    pub(crate) counts: Vec<[u8; 8]>,
 }
 
 impl Groups {
     fn read(source: &Source<'_>, routing: &Routing) -> Result<Self> {
-        let worlds = WORLDS as usize;
+        let worlds = world_count();
         let groups = Self {
             heads: source.witness("jtdaj_adr", worlds * ROWS)?,
             widths: source.witness("jtdaj_nrow", worlds * ROWS)?,
@@ -95,17 +95,17 @@ fn check_group_columns(routing: &Routing, world: usize, head: usize, members: us
 }
 
 impl Replay {
-    pub(super) fn smooth(&self) -> CUdeviceptr {
+    pub(crate) fn smooth(&self) -> CUdeviceptr {
         self.smooth
     }
 
-    pub(super) fn force_topology(&self) -> Option<force_transpose::Topology> {
+    pub(crate) fn force_topology(&self) -> Option<force_transpose::Topology> {
         self.transpose
             .as_ref()
             .map(force_transpose::Replay::topology)
     }
 
-    pub(super) fn enable_scatter(
+    pub(crate) fn enable_scatter(
         &mut self,
         source: &Source<'_>,
         routing: &Routing,
@@ -117,7 +117,7 @@ impl Replay {
             return Ok(());
         }
         let changed = sparse.active_word;
-        let done: Vec<_> = (0..WORLDS as usize)
+        let done: Vec<_> = (0..world_count())
             .map(|world| [u8::from(routing.initially_done(world))])
             .collect();
         let norm: Vec<_> = done
@@ -158,7 +158,7 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn publish(&self, source: &Source<'_>) -> Result<()> {
+    pub(crate) fn publish(&self, source: &Source<'_>) -> Result<()> {
         if let (Some(transpose), Some(scatter)) = (&self.transpose, &self.scatter) {
             transpose.publish(source, CUstream::null())?;
             scatter.enqueue_producer(source)?;
@@ -169,11 +169,11 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn outputs(&self) -> [CUdeviceptr; 3] {
+    pub(crate) fn outputs(&self) -> [CUdeviceptr; 3] {
         [self.force, self.gradient, self.norm]
     }
 
-    pub(super) fn iteration_arguments(&self, next: NextGradient) -> [Vec<Arg>; 3] {
+    pub(crate) fn iteration_arguments(&self, next: NextGradient) -> [Vec<Arg>; 3] {
         use Arg::{Address, Unsigned};
         let mut force = self.arguments[0].clone();
         force[1] = Address(next.row_force);
@@ -185,18 +185,18 @@ impl Replay {
             Address(next.force),
             Address(next.changed),
             Address(next.gradient),
-            Unsigned(WORLDS),
+            Unsigned(crate::worlds()),
         ];
         let norm = vec![
             Address(next.gradient),
             Address(next.changed),
             Address(next.norm),
-            Unsigned(WORLDS),
+            Unsigned(crate::worlds()),
         ];
         [force, gradient, norm]
     }
 
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         source: &Source<'_>,
         routing: &Routing,
         sparse: &SparseBuffers,
@@ -211,10 +211,10 @@ impl Replay {
         }
         let groups = Groups::read(source, routing)?;
         let buffers = sparse.groups()?;
-        let cells = WORLDS as usize * DOFS;
+        let cells = world_count() * DOFS;
         let force = source.output(cells)?;
         let gradient = source.output(cells)?;
-        let norm = source.output(WORLDS as usize)?;
+        let norm = source.output(world_count())?;
         let smooth = state.smooth_force;
         let force_args = vec![
             Address(sparse.jacobian),
@@ -228,7 +228,7 @@ impl Replay {
             Address(buffers.friction.wide),
             Address(sparse.active),
             Address(force),
-            Unsigned(WORLDS),
+            Unsigned(crate::worlds()),
         ];
         let gradient_args = vec![
             Address(state.mass_acceleration),
@@ -236,13 +236,13 @@ impl Replay {
             Address(force),
             Address(sparse.active),
             Address(gradient),
-            Unsigned(WORLDS),
+            Unsigned(crate::worlds()),
         ];
         let norm_args = vec![
             Address(gradient),
             Address(sparse.active),
             Address(norm),
-            Unsigned(WORLDS),
+            Unsigned(crate::worlds()),
         ];
         Ok(Some(Self {
             force,
@@ -256,7 +256,7 @@ impl Replay {
         }))
     }
 
-    pub(super) fn stages(
+    pub(crate) fn stages(
         &self,
         source: &Source<'_>,
         module: CUmodule,
@@ -277,7 +277,7 @@ impl Replay {
             .map(|(arguments, (name, cells, predecessors))| {
                 Ok(CudaKernelStage {
                     function: source.device.get_function(module, name)?,
-                    grid: [(WORLDS * cells as u32).div_ceil(BLOCK), 1, 1],
+                    grid: [(crate::worlds() * cells as u32).div_ceil(BLOCK), 1, 1],
                     block: [BLOCK, 1, 1],
                     shared_bytes: 0,
                     arguments,
@@ -291,7 +291,7 @@ impl Replay {
         Ok(stages)
     }
 
-    pub(super) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
+    pub(crate) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
         if let Some(transpose) = &self.transpose {
             transpose.compare_records(source)?;
         }

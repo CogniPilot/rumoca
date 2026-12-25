@@ -5,8 +5,8 @@
 
 use super::{BODIES, ContactFrames, ContactRecords, GEOMS, LANES};
 use crate::{
-    Arg, CUdeviceptr, CUmodule, DOFS, ROWS, Result, SPARSE, Source, SparseBuffers, WORLDS, compare,
-    iteration::Kernel,
+    Arg, CUdeviceptr, CUmodule, DOFS, ROWS, Result, SPARSE, Source, SparseBuffers, compare,
+    iteration::Kernel, world_count, worlds,
 };
 
 pub(crate) fn enabled(source: &Source<'_>) -> bool {
@@ -40,7 +40,7 @@ impl Inputs<'_> {
                 Arg::Address(self.speed),
                 Arg::Address(self.status),
                 self.records.clone(),
-                Arg::Unsigned(WORLDS),
+                Arg::Unsigned(worlds()),
             ],
             &[0],
         )
@@ -82,7 +82,7 @@ pub(super) fn bind(
         Address(sparse.jacobian),
         Address(input.status),
         input.records.clone(),
-        Arg::Unsigned(WORLDS),
+        Arg::Unsigned(worlds()),
     ];
     Kernel::linear(
         source,
@@ -155,7 +155,7 @@ impl Outputs {
         let active = layout.jacobian_ranges(routing).map(|row| row.len()).sum();
         let lengths = if layout.live_prefix {
             Some(
-                (0..WORLDS as usize)
+                (0..world_count())
                     .map(|world| packed_length(routing, world))
                     .collect::<Result<Vec<_>>>()?,
             )
@@ -176,7 +176,7 @@ impl Outputs {
         let count = compare(source, "J", self.jacobian, SPARSE, |world| {
             lengths.map_or(SPARSE, |n| n[world])
         })?;
-        let mut columns = source.words::<8>("J_colind", WORLDS as usize * SPARSE)?;
+        let mut columns = source.words::<8>("J_colind", world_count() * SPARSE)?;
         if let Some(lengths) = lengths {
             for (world, entries) in columns.chunks_exact_mut(SPARSE).enumerate() {
                 entries[lengths[world]..].fill((-1_i64).to_le_bytes());

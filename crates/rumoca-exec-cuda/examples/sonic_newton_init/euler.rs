@@ -4,11 +4,10 @@
 //! Consume the live Newton mass product in the Euler or rigid direct-motor implicitfast schedule.
 
 use crate::{
-    Arg, BLOCK, CUdeviceptr, CUmodule, CudaGraphStage, DOFS, MASS, Result, Source, State, WORLDS,
-    compare, inertia_abi, iteration::Kernel,
+    Arg, BLOCK, CUdeviceptr, CUmodule, CudaGraphStage, DOFS, MASS, Result, Source, State, compare,
+    inertia_abi, iteration::Kernel, world_count, worlds,
 };
 
-const COUNT: usize = WORLDS as usize;
 const JOINTS: usize = 44;
 const POSITIONS: usize = 68;
 
@@ -60,10 +59,10 @@ impl Buffers {
             velocity: pose.velocity,
             time: source.input("euler_input_time", 1)?,
             overflow: source.input("euler_input_overflow", 1)?,
-            damped_mass: source.output(COUNT * MASS)?,
-            step_acceleration: source.output(COUNT * DOFS)?,
+            damped_mass: source.output(world_count() * MASS)?,
+            step_acceleration: source.output(world_count() * DOFS)?,
             warmstart: state.warmstart,
-            euler_status: source.upload(&[[0; 4]; COUNT], 0)?,
+            euler_status: source.upload(&vec![[0; 4]; world_count()], 0)?,
         })
     }
 
@@ -78,12 +77,12 @@ impl Buffers {
             inertia,
             inertia_abi::ENTRY,
             (
-                [WORLDS, 1, 1],
+                [worlds(), 1, 1],
                 [inertia_abi::LANES, 1, 1],
                 inertia_abi::SHARED_BYTES,
             ),
             abi.arguments(
-                COUNT,
+                world_count(),
                 inertia_abi::Solve {
                     gather,
                     mass: self.damped_mass,
@@ -131,12 +130,12 @@ impl Damping {
                     Address(buffers.mass_matrix),
                     Address(buffers.damped_mass),
                     Address(buffers.euler_status),
-                    Unsigned(WORLDS),
+                    Unsigned(worlds()),
                 ],
                 &[],
             )?));
         }
-        let slope = source.output(COUNT * DOFS)?;
+        let slope = source.output(world_count() * DOFS)?;
         let derivative = Kernel::linear(
             source,
             module,
@@ -152,7 +151,7 @@ impl Damping {
                 Address(slope),
                 Address(buffers.euler_status),
                 Address(0),
-                Unsigned(WORLDS),
+                Unsigned(worlds()),
             ],
             &[],
         )?;
@@ -171,7 +170,7 @@ impl Damping {
                 Address(buffers.damped_mass),
                 Address(buffers.euler_status),
                 Address(0),
-                Unsigned(WORLDS),
+                Unsigned(worlds()),
             ],
             &[0, 1],
         )?;
@@ -192,7 +191,7 @@ impl Damping {
                 CudaGraphStage::Copy {
                     source: buffers.mass_matrix,
                     destination: buffers.damped_mass,
-                    bytes: COUNT * MASS * size_of::<f32>(),
+                    bytes: world_count() * MASS * size_of::<f32>(),
                     predecessors: &[],
                 },
                 diagonal.stage(),
@@ -263,7 +262,7 @@ impl Replay {
         let timestep = field("euler_timestep", 1)?;
         let warn = source.words::<1>("euler_warn_badqacc", 1)?[0][0] != 0;
         let stage = |entry, width, mut arguments: Vec<Arg>, parents: &[usize]| {
-            arguments.push(Unsigned(WORLDS));
+            arguments.push(Unsigned(worlds()));
             Kernel::linear(source, euler, entry, width, BLOCK, arguments, parents)
         };
         let damping = Damping::bind(source, euler, &buffers, timestep.clone())?;
@@ -338,7 +337,7 @@ impl Replay {
             CudaGraphStage::Copy {
                 source: self.buffers.acceleration,
                 destination: self.buffers.warmstart,
-                bytes: COUNT * DOFS * size_of::<f32>(),
+                bytes: world_count() * DOFS * size_of::<f32>(),
                 predecessors: &[],
             },
         ]);
@@ -346,7 +345,7 @@ impl Replay {
     }
 
     pub(crate) fn compare(&self, source: &Source<'_>) -> Result<usize> {
-        let mut bytes = [0; COUNT * size_of::<i32>()];
+        let mut bytes = vec![0; world_count() * size_of::<i32>()];
         source
             .device
             .copy_bytes_d2h(&mut bytes, self.buffers.euler_status)?;
@@ -373,7 +372,10 @@ impl Replay {
             Damping::Euler { .. } => "Euler",
             Damping::Implicitfast(_) => "implicitfast",
         };
-        println!("Newton to {method}: {total} bitwise values across {COUNT} captured systems");
+        println!(
+            "Newton to {method}: {total} bitwise values across {} captured systems",
+            world_count()
+        );
         Ok(total)
     }
 }

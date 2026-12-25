@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-use super::{CAPACITY, CELLS, GEOMETRIES, PAIRS, WORLDS_USIZE, capsule_inputs, floor_plane};
+use super::{GEOMETRIES, PAIRS, capsule_inputs, contact_capacity, convex, floor_plane};
 use crate::{
-    Arg, BLOCK, CUdeviceptr, CudaGraphStage, ROWS, Result, Source, WORLDS, compare_cells,
-    iteration::Kernel, resident::Buffers,
+    Arg, BLOCK, CUdeviceptr, CudaGraphStage, ROWS, Result, Source, compare_cells,
+    iteration::Kernel, resident::Buffers, row_cells, world_count, worlds,
 };
 use std::collections::BTreeSet;
 
-#[path = "convex.rs"]
-mod convex;
-
-pub(super) const PAIR_CELLS: usize = WORLDS_USIZE * GEOMETRIES;
 const SAMPLE_WIDTH: usize = 17;
+
+fn pair_cells() -> usize {
+    world_count() * GEOMETRIES
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Material {
@@ -47,12 +47,12 @@ impl Material {
             {
                 return Ok(0);
             }
-            source.upload(&source.words::<4>(name, CELLS * width)?, 0)
+            source.upload(&source.words::<4>(name, row_cells() * width)?, 0)
         })
     }
 
     fn output(source: &Source<'_>) -> Result<Self> {
-        Self::load(|_, width| source.output(CELLS * width))
+        Self::load(|_, width| source.output(row_cells() * width))
     }
 
     pub(super) fn compare(&self, source: &Source<'_>, counts: &[i32]) -> Result<usize> {
@@ -122,9 +122,9 @@ impl Scratch {
             ],
             buffers,
         )?;
-        let mask_words = PAIR_CELLS
+        let mask_words = pair_cells()
             + if convex_enabled {
-                convex::ACTIVE_WORDS
+                convex::active_words()
             } else {
                 0
             };
@@ -132,7 +132,7 @@ impl Scratch {
             floor: floor as u32,
             masks: source.output(mask_words)?,
             mask_words,
-            samples: source.output(PAIR_CELLS * SAMPLE_WIDTH)?,
+            samples: source.output(pair_cells() * SAMPLE_WIDTH)?,
             material: Material::output(source)?,
         }))
     }
@@ -159,10 +159,13 @@ impl Scratch {
         let evaluate = capsule_inputs(buffers)
             .chain([self.masks, self.samples, clear[2]])
             .map(Arg::Address)
-            .chain([Arg::Unsigned(CAPACITY as u32), Arg::Unsigned(WORLDS)])
+            .chain([
+                Arg::Unsigned(contact_capacity() as u32),
+                Arg::Unsigned(worlds()),
+            ])
             .collect();
         let publish = self.publish_arguments(buffers, clear, contacts);
-        let has_convex = self.mask_words > PAIR_CELLS;
+        let has_convex = self.mask_words > pair_cells();
         let predecessor = convex::BROADPHASE
             + if has_convex {
                 convex::FAMILIES.len()
@@ -174,7 +177,11 @@ impl Scratch {
                 source,
                 module,
                 "SonicEvaluatePlaneCapsule",
-                ([(CAPACITY as u32).div_ceil(BLOCK), 1, 1], [BLOCK, 1, 1], 0),
+                (
+                    [(contact_capacity() as u32).div_ceil(BLOCK), 1, 1],
+                    [BLOCK, 1, 1],
+                    0,
+                ),
                 evaluate,
                 &[2, 3, predecessor],
             )?,
@@ -182,7 +189,7 @@ impl Scratch {
                 source,
                 module,
                 "SonicPublishPlaneCapsule",
-                ([WORLDS.div_ceil(32), 1, 1], [32, 1, 1], 0),
+                ([worlds().div_ceil(32), 1, 1], [32, 1, 1], 0),
                 publish,
                 &[1, predecessor + 1],
             )?,
@@ -190,7 +197,7 @@ impl Scratch {
         if !has_convex {
             return Ok(plane.into());
         }
-        let active = self.masks + (PAIR_CELLS * 4) as CUdeviceptr;
+        let active = self.masks + (pair_cells() * 4) as CUdeviceptr;
         let output = self.material_arguments(buffers, clear, contacts);
         convex::bind(source, buffers, active, clear[2], output, plane)
     }
@@ -205,7 +212,7 @@ impl Scratch {
             .into_iter()
             .map(Arg::Address)
             .chain(self.material_arguments(buffers, clear, contacts))
-            .chain([Arg::Unsigned(self.floor), Arg::Unsigned(WORLDS)])
+            .chain([Arg::Unsigned(self.floor), Arg::Unsigned(worlds())])
             .collect()
     }
 

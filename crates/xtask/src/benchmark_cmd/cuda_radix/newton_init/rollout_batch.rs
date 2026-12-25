@@ -134,6 +134,7 @@ pub(super) fn stage(
     args: &NewtonInitArgs,
 ) -> Result<()> {
     stage_initial_slots(zip, target, args.rollout_worlds as usize)?;
+    stage_force_transpose_threads(zip, target, !args.compare_warp.is_empty())?;
     if !zip.file_names().any(|name| name == "batch_ctrl.npy") {
         ensure!(
             !args.warp_gradient,
@@ -206,6 +207,18 @@ fn stage_initial_slots(zip: &mut ZipArchive<File>, target: &Path, worlds: usize)
     if worlds != super::DEFAULT_WORLDS || zip.index_for_name("initial_hessian_slots.npy").is_some()
     {
         write_field(zip, target, "initial_hessian_slots", Format::I64, &[])?;
+    }
+    Ok(())
+}
+
+fn stage_force_transpose_threads(
+    zip: &mut ZipArchive<File>,
+    target: &Path,
+    live: bool,
+) -> Result<()> {
+    // Only archived runs may fall back to the original full-width tile.
+    if live || zip.index_for_name("force_transpose_threads.npy").is_some() {
+        write_field(zip, target, "force_transpose_threads", Format::I64, &[])?;
     }
     Ok(())
 }
@@ -508,6 +521,26 @@ mod tests {
         let mut captured = ZipArchive::new(writer.finish()?)?;
         stage_initial_slots(&mut captured, directory.path(), 4)?;
         assert_eq!(fs::read(path)?, slots);
+        Ok(())
+    }
+
+    #[test]
+    fn force_transpose_threads_are_required_for_live_comparisons() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("force_transpose_threads.bin");
+        let mut legacy = archive(None, &[])?;
+        stage_force_transpose_threads(&mut legacy, directory.path(), false)?;
+        assert!(!path.exists());
+        assert!(stage_force_transpose_threads(&mut legacy, directory.path(), true).is_err());
+        for live in [false, true] {
+            let mut writer = ZipWriter::new(tempfile::tempfile()?);
+            let threads = 192_i64.to_le_bytes();
+            put(&mut writer, "force_transpose_threads", "<i8", "", &threads)?;
+            let mut captured = ZipArchive::new(writer.finish()?)?;
+            stage_force_transpose_threads(&mut captured, directory.path(), live)?;
+            assert_eq!(fs::read(&path)?, threads);
+            fs::remove_file(&path)?;
+        }
         Ok(())
     }
 

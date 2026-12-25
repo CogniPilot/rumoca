@@ -5,19 +5,54 @@
 
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUstream, CudaGraphStage, CudaKernelStage, DOFS, ROWS, Result,
-    Routing, SPARSE, Source, SparseBuffers, WORLDS,
+    Routing, SPARSE, Source, SparseBuffers,
     hessian::scatter::Scatter,
     iteration::Kernel,
     warp_abi::{contiguous, domain},
+    world_count,
 };
 use rumoca_exec_cuda::CUfunction;
 use std::path::{Path, PathBuf};
 
-const WORLD_COUNT: usize = WORLDS as usize;
-const TILED_BLOCK: u32 = 448;
-const TILED_SHARED: u32 = 7168;
 const MAX_COLUMNS: usize = 23;
-const RECORDS: usize = WORLD_COUNT * ROWS * MAX_COLUMNS;
+
+#[derive(Clone, Copy)]
+struct Tile(u32);
+
+impl Tile {
+    fn read(source: &Source<'_>) -> Result<Self> {
+        // Archived runs without a probe and the diagnostic Warp cubin use the full tile.
+        let path = source.root.join("force_transpose_threads.bin");
+        if !source.standalone || !path.try_exists()? {
+            return Ok(Self(ROWS as u32));
+        }
+        Self::checked(i64::from_le_bytes(
+            source.words("force_transpose_threads", 1)?[0],
+        ))
+    }
+
+    fn checked(threads: i64) -> Result<Self> {
+        // The prefix scan assumes full warps. Each pass covers at most ROWS groups.
+        if !(32..=ROWS as i64).contains(&threads) || threads % 32 != 0 {
+            return Err(format!("invalid force transpose block width {threads}").into());
+        }
+        Ok(Self(threads as u32))
+    }
+
+    fn domain(self) -> Arg {
+        domain(&[world_count(), self.0 as usize], 1)
+    }
+
+    fn shared_bytes(self) -> u32 {
+        // Each lane holds one inclusive prefix and the three group coordinates.
+        self.0 * size_of::<[i32; 4]>() as u32
+    }
+
+    fn records(self) -> usize {
+        // Warp budgets a full set of columns per lane even in the final partial pass.
+        world_count() * ROWS.next_multiple_of(self.0 as usize) * MAX_COLUMNS
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Topology {
@@ -86,6 +121,7 @@ impl Replay {
         topology: Topology,
         fields: Fields,
     ) -> Result<Self> {
+        let tile = Tile::read(source)?;
         let generated = source
             .device
             .load_cubin(&source.root.join("force_transpose.cubin"))?;
@@ -106,9 +142,9 @@ impl Replay {
             source,
             radix,
             binned,
-            source.capacities.transpose(RECORDS),
+            source.capacities.transpose(tile.records()),
             fields.generalized,
-            WORLD_COUNT * DOFS,
+            world_count() * DOFS,
         )?;
         let fault = source.upload(&[0_i32.to_le_bytes()], 0)?;
         Ok(Self {
@@ -120,7 +156,7 @@ impl Replay {
                     .device
                     .get_function(generated, "sonic_newton_force_transpose")?,
             ],
-            arguments: Arguments::bind(topology, fields, fault, &scatter),
+            arguments: Arguments::bind(tile, topology, fields, fault, &scatter),
             topology,
             fields,
             fault,
@@ -139,7 +175,13 @@ impl Replay {
             done,
             ..self.fields
         };
-        let args = Arguments::bind(self.topology, fields, self.fault, &self.scatter);
+        let args = Arguments::bind(
+            self.arguments.tile,
+            self.topology,
+            fields,
+            self.fault,
+            &self.scatter,
+        );
         let [seed, transpose] = stages(self.functions, &args, parents);
         [
             Kernel::rebind(seed, seed.arguments.to_vec()),
@@ -168,7 +210,7 @@ impl Replay {
         let reference = self.reference.ok_or("missing diagnostic force transpose")?;
         self.check_fault(source)?;
         let fields = Fields {
-            generalized: source.output(WORLD_COUNT * DOFS)?,
+            generalized: source.output(world_count() * DOFS)?,
             ..self.fields
         };
         let [radix, binned] = self.libraries.each_ref();
@@ -176,11 +218,17 @@ impl Replay {
             source,
             radix,
             binned,
-            RECORDS,
+            self.arguments.tile.records(),
             fields.generalized,
-            WORLD_COUNT * DOFS,
+            world_count() * DOFS,
         )?;
-        let args = Arguments::bind(self.topology, fields, self.fault, &pinned);
+        let args = Arguments::bind(
+            self.arguments.tile,
+            self.topology,
+            fields,
+            self.fault,
+            &pinned,
+        );
         let graph = unsafe {
             source
                 .device
@@ -199,22 +247,30 @@ impl Replay {
 }
 
 struct Arguments {
+    tile: Tile,
     seed: [Arg; 8],
     transpose: [Arg; 20],
 }
 
 impl Arguments {
-    fn bind(topology: Topology, fields: Fields, fault: CUdeviceptr, scatter: &Scatter) -> Self {
-        let dofs = |address| contiguous(address, 4, &[WORLD_COUNT, DOFS]);
-        let rows = |address| contiguous(address, 4, &[WORLD_COUNT, ROWS]);
-        let sparse = |address| contiguous(address, 4, &[WORLD_COUNT, 1, SPARSE]);
-        let world = |address| contiguous(address, 4, &[WORLD_COUNT]);
-        let bits = |address| contiguous(address, 1, &[WORLD_COUNT]);
-        let unused = || contiguous(0, 4, &[WORLD_COUNT, DOFS]);
+    fn bind(
+        tile: Tile,
+        topology: Topology,
+        fields: Fields,
+        fault: CUdeviceptr,
+        scatter: &Scatter,
+    ) -> Self {
+        let dofs = |address| contiguous(address, 4, &[world_count(), DOFS]);
+        let rows = |address| contiguous(address, 4, &[world_count(), ROWS]);
+        let sparse = |address| contiguous(address, 4, &[world_count(), 1, SPARSE]);
+        let world = |address| contiguous(address, 4, &[world_count()]);
+        let bits = |address| contiguous(address, 1, &[world_count()]);
+        let unused = || contiguous(0, 4, &[world_count(), DOFS]);
         let empty = || Arg::Aggregate(Box::new([0; 4]));
         Self {
+            tile,
             seed: [
-                domain(&[WORLD_COUNT, DOFS], 1),
+                domain(&[world_count(), DOFS], 1),
                 world(topology.friction_count),
                 rows(fields.row_force),
                 dofs(topology.friction_address),
@@ -224,7 +280,7 @@ impl Arguments {
                 dofs(fields.generalized),
             ],
             transpose: [
-                domain(&[WORLD_COUNT, TILED_BLOCK as usize], 1),
+                tile.domain(),
                 rows(topology.head),
                 rows(topology.members),
                 world(topology.groups),
@@ -257,27 +313,51 @@ fn stages<'a>(
     [
         CudaKernelStage {
             function: functions[0],
-            grid: [(WORLDS * DOFS as u32).div_ceil(BLOCK), 1, 1],
+            grid: [(crate::worlds() * DOFS as u32).div_ceil(BLOCK), 1, 1],
             block: [BLOCK, 1, 1],
             shared_bytes: 0,
             arguments: &arguments.seed,
             predecessors: parents[0],
         },
-        transpose_stage(functions[1], &arguments.transpose, parents[1]),
+        transpose_stage(functions[1], arguments, parents[1]),
     ]
 }
 
 fn transpose_stage<'a>(
     function: CUfunction,
-    arguments: &'a [Arg],
+    arguments: &'a Arguments,
     predecessors: &'a [usize],
 ) -> CudaKernelStage<'a> {
     CudaKernelStage {
         function,
-        grid: [WORLDS, 1, 1],
-        block: [TILED_BLOCK, 1, 1],
-        shared_bytes: TILED_SHARED,
-        arguments,
+        grid: [crate::worlds(), 1, 1],
+        block: [arguments.tile.0, 1, 1],
+        shared_bytes: arguments.tile.shared_bytes(),
+        arguments: &arguments.transpose,
         predecessors,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn force_transpose_tile_tracks_the_launch_domain_and_prefix_workspace() -> Result<()> {
+        for (threads, bytes, rows) in [(448, 7168, 448), (192, 3072, 576), (32, 512, 448)] {
+            let tile = Tile::checked(threads)?;
+            assert_eq!(tile.shared_bytes(), bytes);
+            assert_eq!(tile.records(), world_count() * rows * MAX_COLUMNS);
+            let Arg::Aggregate(words) = tile.domain() else {
+                panic!("expected Warp launch domain");
+            };
+            let width = threads as u64;
+            let worlds = u64::from(crate::worlds());
+            assert_eq!(&*words, &[worlds | (width << 32), worlds * width, 1]);
+        }
+        for threads in [-32, 0, 31, 33, 193, 480, i64::MAX] {
+            assert!(Tile::checked(threads).is_err());
+        }
+        Ok(())
     }
 }

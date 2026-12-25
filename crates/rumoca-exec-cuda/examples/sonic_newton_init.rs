@@ -2,75 +2,91 @@
 
 #![allow(unsafe_code)]
 
-use rumoca_exec_cuda::{
-    CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
-    CudaKernelArgument as Arg, CudaKernelStage,
-};
-use std::{error::Error, ffi::OsString, fs, path::Path};
-
+mod common {
+    pub(super) mod scatter;
+}
+mod estimate;
+mod hosted_policy_actor {
+    pub(super) mod learner;
+}
+mod resident_limits;
+mod sonic_convex_gjk {
+    pub(super) mod geometry;
+    pub(super) mod launch;
+}
+mod sonic_free_prefix {
+    pub(super) mod inertia_abi;
+    pub(super) mod policy_bridge {
+        pub(crate) mod mapping;
+    }
+    pub(super) mod resident;
+    pub(super) mod warp_abi;
+}
 mod sonic_newton_init {
     pub(super) mod actuation;
+    pub(super) mod collision;
     pub(super) mod contact_rows;
     pub(super) mod convergence;
     pub(super) mod cooperative_search;
     pub(super) mod dynamics;
     pub(super) mod euler;
     pub(super) mod force_transpose;
+    pub(super) mod gradient;
     pub(super) mod gradient_scatter;
+    pub(super) mod gradient_update;
+    pub(super) mod hessian;
     pub(super) mod iteration;
+    pub(super) mod line;
     pub(super) mod policy;
+    pub(super) mod ray;
     pub(super) mod rollout;
+    pub(super) mod row_update;
     pub(super) mod scatter_capacity;
+    pub(super) mod search;
 }
-use sonic_newton_init::{
-    actuation, contact_rows, convergence, cooperative_search, dynamics, euler, force_transpose,
-    gradient_scatter, iteration, policy, rollout, scatter_capacity,
-};
 
-#[path = "sonic_newton_init/collision.rs"]
-mod collision;
-#[path = "sonic_newton_init/gradient.rs"]
-mod gradient;
-#[path = "sonic_newton_init/gradient_update.rs"]
-mod gradient_update;
-#[path = "sonic_newton_init/hessian.rs"]
-mod hessian;
-#[path = "sonic_free_prefix/inertia_abi.rs"]
-mod inertia_abi;
-#[path = "hosted_policy_actor/learner.rs"]
-mod learner;
-#[path = "sonic_newton_init/line.rs"]
-mod line;
-#[path = "sonic_newton_init/ray.rs"]
-mod ray;
-#[path = "sonic_free_prefix/resident.rs"]
-mod resident;
-#[path = "sonic_newton_init/row_update.rs"]
-mod row_update;
-#[path = "sonic_newton_init/search.rs"]
-mod search;
-#[path = "sonic_free_prefix/warp_abi.rs"]
-mod warp_abi;
+use hosted_policy_actor::learner;
+use rumoca_exec_cuda::{
+    CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
+    CudaKernelArgument as Arg, CudaKernelStage,
+};
+use sonic_free_prefix::{
+    inertia_abi,
+    resident::{self, DOFS, MASS_ENTRIES as MASS},
+    warp_abi,
+};
+use sonic_newton_init::{
+    actuation, collision, contact_rows, convergence, cooperative_search, dynamics, euler,
+    force_transpose, gradient, gradient_scatter, gradient_update, hessian, iteration, line, policy,
+    ray, rollout, row_update, scatter_capacity, search,
+};
+use std::{error::Error, ffi::OsString, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Layout = &'static [(&'static str, usize)];
 
-// The replay example specializes its fixed-size launch descriptors and buffers
-// together. Stage-only captures have one system per snapshot.
-const WORLDS: u32 = match option_env!("RUMOCA_SONIC_ROLLOUT_WORLDS") {
-    None => rollout::STEPS as u32,
-    Some(value) => match u32::from_str_radix(value, 10) {
-        Ok(worlds @ 1..=8192) => worlds,
-        _ => panic!("invalid SONIC rollout world count"),
-    },
-};
-use resident::{DOFS, MASS_ENTRIES as MASS};
 const ROWS: usize = 448;
 const SPARSE: usize = 10640;
 const WORD: usize = 4;
 const GATHER: usize = 1247;
 const BLOCK: u32 = 256;
 const UNWRITTEN: u32 = 0x7fc0_42fe;
+
+fn worlds() -> u32 {
+    resident_limits::config().worlds
+}
+
+fn world_count() -> usize {
+    worlds() as usize
+}
+
+fn row_cells() -> usize {
+    world_count() * ROWS
+}
+
+fn gradient_cells() -> usize {
+    world_count() * DOFS
+}
 
 struct Source<'a> {
     root: &'a Path,
@@ -93,7 +109,7 @@ impl Source<'_> {
     }
 
     fn input(&self, name: &str, width: usize) -> Result<CUdeviceptr> {
-        let cells = width * WORLDS as usize;
+        let cells = width * world_count();
         if self.standalone {
             // Rollout initializes every replica at the first state, after graph construction.
             self.output(cells)
@@ -107,7 +123,7 @@ impl Source<'_> {
         if self.standalone {
             // The rollout validates the constant connection mask and zero
             // applied force before any graph runs.
-            self.upload(&data[..width].repeat(WORLDS as usize), 0)
+            self.upload(&data[..width].repeat(world_count()), 0)
         } else {
             self.upload(&data, 0)
         }
@@ -170,7 +186,7 @@ struct Routing {
 
 impl Routing {
     fn read(source: &Source<'_>) -> Result<Self> {
-        let worlds = WORLDS as usize;
+        let worlds = world_count();
         let layout = Self {
             always_constrained: contact_rows::prefix::always_constrained(source)?,
             counts: contact_rows::prefix::Counts::allocate(source)?,
@@ -287,7 +303,7 @@ impl SparseBuffers {
         if contact_rows::prefix::enabled(source) {
             return contact_rows::prefix::allocate_sparse(source, routing, contacts);
         }
-        let mut jacobian = source.words::<4>("J", WORLDS as usize * SPARSE)?;
+        let mut jacobian = source.words::<4>("J", world_count() * SPARSE)?;
         let mut columns = routing.columns.clone();
         if let Some(layout) = contacts.filter(|_| contact_rows::live_jacobian(source)) {
             layout.seed_jacobian(routing, &mut jacobian, &mut columns);
@@ -303,7 +319,7 @@ impl SparseBuffers {
             .map(|&word| i64::from(i32::from_le_bytes(word)).to_le_bytes())
             .collect();
         let active = if live.is_some() {
-            vec![(-1_i64).to_le_bytes(); WORLDS as usize]
+            vec![(-1_i64).to_le_bytes(); world_count()]
         } else {
             routing.active.clone()
         };
@@ -330,7 +346,7 @@ impl SparseBuffers {
 
 impl State {
     fn allocate(source: &Source<'_>, contacts: Option<&contact_rows::Layout>) -> Result<Self> {
-        let worlds = WORLDS as usize;
+        let worlds = world_count();
         let actuation = source.root.join("actuation.cubin").is_file();
         let smooth_force = if actuation {
             source.output(worlds * DOFS)?
@@ -378,7 +394,7 @@ impl State {
             Address(self.acceleration),
             Unsigned(1),
             Unsigned(1),
-            Unsigned(WORLDS),
+            Unsigned(worlds()),
         ];
         let mass = vec![
             Address(self.mass_matrix),
@@ -387,7 +403,7 @@ impl State {
             Address(self.acceleration),
             Address(active),
             Address(self.mass_acceleration),
-            Unsigned(WORLDS),
+            Unsigned(worlds()),
         ];
         let residual = vec![
             Address(sparse.jacobian),
@@ -400,7 +416,7 @@ impl State {
             Address(self.residual),
             Unsigned(ROWS as u32),
             Unsigned(SPARSE as u32),
-            Unsigned(WORLDS),
+            Unsigned(worlds()),
         ];
         let force = vec![
             Address(self.residual),
@@ -412,7 +428,7 @@ impl State {
             Address(self.row_force),
             Address(self.row_state),
             Unsigned(ROWS as u32),
-            Unsigned(WORLDS),
+            Unsigned(worlds()),
         ];
         Ok([acceleration, mass, residual, force])
     }
@@ -563,7 +579,8 @@ fn verify_replay(
         compared += live.compare_incremental(source, routing, module, incremental, state)?;
     }
     println!(
-        "Native Newton initialization: {compared} bitwise values across {WORLDS} captured systems"
+        "Native Newton initialization: {compared} bitwise values across {} captured systems",
+        worlds()
     );
     Ok(())
 }
@@ -665,7 +682,7 @@ fn prepare_initial_stages<'a>(
     for (i, (name, cells)) in names.into_iter().zip([DOFS, DOFS, ROWS, ROWS]).enumerate() {
         stages.push(CudaKernelStage {
             function: source.device.get_function(module, name)?,
-            grid: [(WORLDS * cells as u32).div_ceil(BLOCK), 1, 1],
+            grid: [(worlds() * cells as u32).div_ceil(BLOCK), 1, 1],
             block: [BLOCK, 1, 1],
             shared_bytes: 0,
             arguments: &args[i],
@@ -679,7 +696,7 @@ fn prepare_initial_stages<'a>(
         stages.extend(hessian.stages(source)?);
     }
     if let (None, Some(search)) = (&hessian, live.search) {
-        stages.extend(search.stages(source)?);
+        stages.extend(search.clock_stages(source)?);
     }
     // These graphs borrow their arguments and buffers through synchronization.
     let initial: Vec<_> = stages.into_iter().map(CudaGraphStage::Kernel).collect();
@@ -701,8 +718,13 @@ fn launch(
     }
     let live_search = if let (Some(hessian), Some(search)) = (hessian, live.search) {
         hessian.publish(source.device)?;
-        let mut stages = search.stages(source)?;
-        let search_nodes = stages.len();
+        let cooperative = search.cooperative_stage();
+        let mut stages = match cooperative {
+            // Downstream diagnostics address four clock slots. These placeholders are
+            // discarded before replace_initial maps the dependencies onto one launch.
+            Some(entry) => vec![entry; search::CLOCK_NODES],
+            None => search.clock_stages(source)?,
+        };
         if let Some(ray) = live.ray {
             stages.extend(ray.stages(source)?);
         }
@@ -719,12 +741,12 @@ fn launch(
         if let Some(incremental) = incremental.as_deref() {
             incremental.extend_graph(source, &mut stages)?;
         }
-        Some(if let Some(entry) = search.cooperative_stage() {
+        Some(if let Some(entry) = cooperative {
             cooperative_search::replace_initial(
                 source,
                 entry,
-                &stages[search_nodes..],
-                search_nodes,
+                &stages[search::CLOCK_NODES..],
+                search::CLOCK_NODES,
             )?
         } else {
             unsafe { source.device.build_graph(&stages) }?
@@ -771,7 +793,7 @@ fn compare_cells(
     width: usize,
     is_live: impl Fn(usize, usize) -> bool,
 ) -> Result<usize> {
-    let count = WORLDS as usize * width;
+    let count = world_count() * width;
     let expected = source.words::<4>(name, count)?;
     let mut actual = vec![0; count * 4];
     source.device.copy_bytes_d2h(&mut actual, address)?;
@@ -813,7 +835,10 @@ fn prepare_initial(
     args: &mut impl Iterator<Item = OsString>,
 ) -> Result<InitialReplays> {
     let mut gradient = gradient::Replay::prepare(source, routing, sparse, state)?;
-    let Some(cubin) = args.next() else {
+    let Some(first) = args.next() else {
+        if source.standalone {
+            return Err("missing cooperative search for standalone rollout".into());
+        }
         return Ok(InitialReplays {
             gradient,
             hessian: None,
@@ -823,7 +848,7 @@ fn prepare_initial(
     let initial = gradient
         .as_mut()
         .ok_or("Newton search needs the resident gradient")?;
-    let layout = search::Layout::parse(args)?;
+    let build = search::Build::parse(first, args, source.standalone)?;
     let hessian = args
         .next()
         .map(|cubin| {
@@ -836,8 +861,7 @@ fn prepare_initial(
     }
     let search = search::Replay::prepare(
         source,
-        Path::new(&cubin),
-        layout,
+        build,
         initial.gradient,
         hessian.as_ref().map(|hessian| hessian.matrix),
         sparse.active,
@@ -1052,11 +1076,11 @@ fn prepare_post_line(
 }
 
 fn main() -> Result<()> {
-    let trace = std::env::args_os()
-        .nth(2)
+    let trace = resident_limits::args()
+        .nth(1)
         .ok_or("missing Newton initialization trace")?;
     let trace = Path::new(&trace);
-    if WORLDS as usize != rollout::STEPS
+    if world_count() != rollout::STEPS
         && !(trace.join("standalone_rollout").is_file() && trace.join("batch_ctrl.bin").is_file())
     {
         return Err("custom world counts require a standalone batch trace".into());
@@ -1065,17 +1089,17 @@ fn main() -> Result<()> {
     if !trace.join("fit_scatter").is_file() {
         return capacities.run(|limits| replay(limits, false));
     }
-    if std::env::var_os("RUMOCA_SONIC_CALIBRATE").is_some() {
+    if resident_limits::config().calibrate_scatter {
         return replay(capacities, true);
     }
     capacities.run_fitted(trace, |limits| replay(limits, false))
 }
 
 fn replay(capacities: scatter_capacity::Capacities, calibrate: bool) -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = resident_limits::args();
     let cubin = args.next().ok_or("missing Newton initialization cubin")?;
     let trace = args.next().ok_or("missing Newton initialization trace")?;
-    let device = CudaDriver::new()?;
+    let device = resident_limits::driver()?;
     let mut source = Source {
         root: Path::new(&trace),
         device: &device,

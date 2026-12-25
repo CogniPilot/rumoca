@@ -3,12 +3,10 @@
 
 //! Bind the deterministic contact support count and row packing stages.
 
-use super::{
-    BODIES, CELLS, COMPONENTS, ContactFrames, ContactRecords, GEOMS, Layout, WORLDS_USIZE,
-};
+use super::{BODIES, COMPONENTS, ContactFrames, ContactRecords, GEOMS, Layout};
 use crate::{
     Arg, BLOCK, CUdeviceptr, CudaGraphStage, DOFS, ROWS, Result, Routing, Source, SparseBuffers,
-    WORLDS, iteration::Kernel,
+    iteration::Kernel, row_cells, world_count, worlds,
 };
 
 pub(crate) fn enabled(source: &Source<'_>) -> bool {
@@ -58,19 +56,19 @@ impl GroupTables {
         }
         if super::prefix::enabled(source) {
             return Ok(Some(Self {
-                heads: Words::blank(source, CELLS)?,
-                widths: Words::blank(source, CELLS)?,
-                counts: Words::blank(source, WORLDS_USIZE)?,
-                friction: Words::blank(source, WORLDS_USIZE * DOFS)?,
+                heads: Words::blank(source, row_cells())?,
+                widths: Words::blank(source, row_cells())?,
+                counts: Words::blank(source, world_count())?,
+                friction: Words::blank(source, world_count() * DOFS)?,
                 prefix: Some(Prefix {
-                    rows: source.output(WORLDS_USIZE)?,
-                    groups: source.output(WORLDS_USIZE)?,
+                    rows: source.output(world_count())?,
+                    groups: source.output(world_count())?,
                 }),
             }));
         }
-        let mut heads = source.words::<8>("jtdaj_adr", CELLS)?;
-        let mut widths = source.words::<8>("jtdaj_nrow", CELLS)?;
-        let mut counts = source.words::<8>("jtdaj_nblock", WORLDS_USIZE)?;
+        let mut heads = source.words::<8>("jtdaj_adr", row_cells())?;
+        let mut widths = source.words::<8>("jtdaj_nrow", row_cells())?;
+        let mut counts = source.words::<8>("jtdaj_nblock", world_count())?;
         let prefix = layout
             .map(|layout| {
                 seed_groups(
@@ -94,7 +92,7 @@ impl GroupTables {
 }
 
 fn captured_friction(source: &Source<'_>, routing: &Routing) -> Result<Words> {
-    let mut addresses = source.words("dof_frictionadr", WORLDS_USIZE * DOFS)?;
+    let mut addresses = source.words("dof_frictionadr", world_count() * DOFS)?;
     for (world, friction) in addresses.chunks_exact_mut(DOFS).enumerate() {
         let first = i32::from_le_bytes(routing.equalities[world]) as i64;
         let count = i32::from_le_bytes(routing.frictions[world]) as i64;
@@ -118,8 +116,8 @@ fn seed_groups(
     widths: &mut [[u8; 8]],
     counts: &mut [[u8; 8]],
 ) -> Result<Prefix> {
-    let mut rows = Vec::with_capacity(WORLDS_USIZE);
-    let mut groups = Vec::with_capacity(WORLDS_USIZE);
+    let mut rows = Vec::with_capacity(world_count());
+    let mut groups = Vec::with_capacity(world_count());
     for (world, count) in counts.iter_mut().enumerate() {
         let prefix = layout.non_contact_rows(routing, world)? as i64;
         let count_value = usize::try_from(i64::from_le_bytes(*count))?;
@@ -157,8 +155,8 @@ impl Addresses {
     pub(super) fn upload(source: &Source<'_>, routing: &Routing, layout: &Layout) -> Result<Self> {
         if enabled(source) {
             Ok(Self {
-                slots: source.upload(&vec![(-1_i32).to_le_bytes(); CELLS], 0)?,
-                rows: source.upload(&vec![(-1_i32).to_le_bytes(); CELLS * COMPONENTS], 0)?,
+                slots: source.upload(&vec![(-1_i32).to_le_bytes(); row_cells()], 0)?,
+                rows: source.upload(&vec![(-1_i32).to_le_bytes(); row_cells() * COMPONENTS], 0)?,
             })
         } else {
             Ok(Self {
@@ -189,7 +187,7 @@ impl<'a> Replay<'a> {
         let module = source
             .device
             .load_cubin(&source.root.join("contact_allocation.cubin"))?;
-        let count = source.witness::<4>("contact_count", WORLDS_USIZE)?;
+        let count = source.witness::<4>("contact_count", world_count())?;
         if count
             .iter()
             .any(|&word| u32::from_le_bytes(word) as usize > ROWS)
@@ -204,7 +202,7 @@ impl<'a> Replay<'a> {
             None if source.standalone => return Err("missing contact producer".into()),
             None => source.upload(&count, 0)?,
         };
-        let sizes = source.output(2 * CELLS)?;
+        let sizes = source.output(2 * row_cells())?;
         let sizing = Kernel::linear(
             source,
             module,
@@ -241,9 +239,9 @@ impl<'a> Replay<'a> {
         let groups = sparse.groups()?;
         let mut starts = routing.row_starts.clone();
         let mut widths = routing.entries.clone();
-        let mut heads = source.words("jtdaj_adr", CELLS)?;
-        let mut members = source.words("jtdaj_nrow", CELLS)?;
-        let counts = source.words("jtdaj_nblock", WORLDS_USIZE)?;
+        let mut heads = source.words("jtdaj_adr", row_cells())?;
+        let mut members = source.words("jtdaj_nrow", row_cells())?;
+        let counts = source.words("jtdaj_nblock", world_count())?;
         if super::prefix::enabled(source) {
             for (world, count) in counts.iter().enumerate() {
                 let base = world * ROWS;
@@ -308,15 +306,17 @@ impl<'a> Replay<'a> {
             exact(source, label, table.word, &narrow)?;
             exact(source, label, table.wide, &expected)?;
         }
-        let active = (0..CELLS).filter(|&index| layout.active(index)).count();
+        let active = (0..row_cells())
+            .filter(|&index| layout.active(index))
+            .count();
         println!("Contact allocation: {active} rigid contact rows matched exactly");
         Ok(active)
     }
 }
 
 fn validate_geom_pairs(source: &Source<'_>, counts: &[[u8; 4]]) -> Result<()> {
-    let geoms = source.words::<4>("contact_geom", CELLS * 2)?;
-    let flags = source.words::<4>("contact_type", CELLS)?;
+    let geoms = source.words::<4>("contact_geom", row_cells() * 2)?;
+    let flags = source.words::<4>("contact_type", row_cells())?;
     for (world, &count) in counts.iter().enumerate() {
         let start = world * ROWS;
         let end = start + u32::from_le_bytes(count) as usize;
@@ -363,7 +363,7 @@ fn sizing_arguments(
         Address(source.upload(&parent, 0)?),
         Address(sizes),
         Address(status),
-        Arg::Unsigned(WORLDS),
+        Arg::Unsigned(worlds()),
     ])
 }
 
@@ -400,7 +400,7 @@ fn packing_arguments(
         Address(groups.counts.word),
         Address(groups.counts.wide),
         Address(status),
-        Arg::Unsigned(WORLDS),
+        Arg::Unsigned(worlds()),
     ])
 }
 

@@ -3,21 +3,17 @@
 
 //! Six live decisions and one hosted PPO update over the walking integration graphs.
 
-use super::{
+use crate::{
     Arg, Buffers, CUdeviceptr, CudaDriver, PhysicsStages, Result, Trace,
     episodes::Episodes,
     kernel,
-    learner::{Learner, clear, enqueue},
+    learner::{DECISIONS, Learner, clear, enqueue, transitions},
     read, upload, verify,
 };
 use rumoca_exec_cuda::{CUmodule, CudaGraph};
 use std::{fs, path::Path, time::Instant};
 
-const WORLDS: usize = super::WORLDS as usize;
-const DECISIONS: usize = 6;
 const TICKS: usize = 4;
-const SAMPLES: usize = WORLDS * TICKS * DECISIONS;
-const TRANSITIONS: usize = WORLDS * DECISIONS;
 const FEATURES: usize = 32;
 const ACTIONS: usize = 29;
 const MOTORS: usize = 15;
@@ -25,13 +21,14 @@ const ADVANCE: usize = 193;
 const POSITION: usize = 127;
 const VELOCITY: usize = 149;
 
-pub(super) fn validate(episodes: &Episodes) -> Result<()> {
-    if episodes.worlds != WORLDS
-        || episodes.reset.len() != SAMPLES
-        || episodes.reset[WORLDS..].iter().any(|&reset| reset != 0)
+pub(crate) fn validate(episodes: &Episodes) -> Result<()> {
+    let worlds = crate::worlds() as usize;
+    if episodes.worlds != worlds
+        || episodes.reset.len() != transitions() * TICKS
+        || episodes.reset[worlds..].iter().any(|&reset| reset != 0)
     {
         return Err(format!(
-            "the MicroDuck policy requires {WORLDS} worlds × {DECISIONS} decisions with no resets, found {} worlds over {} samples",
+            "the MicroDuck policy requires {worlds} worlds × {DECISIONS} decisions with no resets, found {} worlds over {} samples",
             episodes.worlds,
             episodes.reset.len()
         ).into());
@@ -40,16 +37,18 @@ pub(super) fn validate(episodes: &Episodes) -> Result<()> {
 }
 
 #[test]
-fn training_accepts_only_the_specialized_live_batch() {
+fn training_accepts_only_the_configured_live_batch() {
+    let worlds = crate::worlds() as usize;
+    assert_eq!((worlds, transitions()), (24, 144));
     let reset = |worlds: usize| {
         let mut flags = vec![0; worlds * DECISIONS * TICKS];
         flags[..worlds].fill(1);
         flags
     };
-    let mut flags = reset(WORLDS);
+    let mut flags = reset(worlds);
     assert!(validate(&Episodes::new(flags.clone()).unwrap()).is_ok());
-    assert!(validate(&Episodes::new(reset(WORLDS + 1)).unwrap()).is_err());
-    flags[WORLDS * TICKS] = 1;
+    assert!(validate(&Episodes::new(reset(worlds + 1)).unwrap()).is_err());
+    flags[worlds * TICKS] = 1;
     assert!(validate(&Episodes::new(flags).unwrap()).is_err());
 }
 
@@ -103,19 +102,21 @@ impl Ports {
             ACTIONS * FEATURES,
             MOTORS * FEATURES,
         )?;
-        let noise = inputs(trace, "policy_noise", TRANSITIONS, ACTIONS, MOTORS)?;
+        let transitions = transitions();
+        let noise = inputs(trace, "policy_noise", transitions, ACTIONS, MOTORS)?;
         Ok(Self {
             weights: driver.alloc::<f64>((ACTIONS + 1) * FEATURES)?,
             noise: upload(driver, &noise)?,
-            observations: driver.alloc::<f64>(TRANSITIONS * FEATURES)?,
-            actions: driver.alloc::<f64>(TRANSITIONS * ACTIONS)?,
-            rewards: driver.alloc::<f64>(TRANSITIONS)?,
-            terminal: driver.alloc::<f64>(TRANSITIONS)?,
+            observations: driver.alloc::<f64>(transitions * FEATURES)?,
+            actions: driver.alloc::<f64>(transitions * ACTIONS)?,
+            rewards: driver.alloc::<f64>(transitions)?,
+            terminal: driver.alloc::<f64>(transitions)?,
             target: servo.target,
         })
     }
 
     fn check(&self, driver: &CudaDriver, trace: &Trace) -> Result<()> {
+        let transitions = transitions();
         let mut words = 0;
         for (name, output, width) in [
             ("policy_observation", self.observations, FEATURES),
@@ -124,7 +125,7 @@ impl Ports {
             ("policy_terminal", self.terminal, 1),
         ] {
             let expected = trace.words(name)?;
-            let mut actual = vec![0.0f64; TRANSITIONS * width];
+            let mut actual = vec![0.0f64; transitions * width];
             if expected.len() != actual.len() * size_of::<f64>() {
                 return Err(format!("wrong shape for {name}").into());
             }
@@ -132,18 +133,19 @@ impl Ports {
             check_values(name, width, &actual, &expected)?;
             words += actual.len();
         }
-        println!("MicroDuck task and actor: {words} bitwise values over {TRANSITIONS} transitions");
+        println!("MicroDuck task and actor: {words} bitwise values over {transitions} transitions");
         Ok(())
     }
 }
 
 fn check_values(name: &str, width: usize, actual: &[f64], expected: &[u8]) -> Result<()> {
+    let worlds = crate::worlds() as usize;
     for (i, (&value, &word)) in actual.iter().zip(expected.as_chunks::<8>().0).enumerate() {
         if !value.is_finite() || value.to_le_bytes() != word {
             return Err(format!(
                 "{name} decision {}, lane {}, slot {}: got {value:?}, expected {:?}",
-                i / width / WORLDS,
-                (i / width) % WORLDS,
+                i / width / worlds,
+                (i / width) % worlds,
                 i % width,
                 f64::from_le_bytes(word)
             )
@@ -202,26 +204,27 @@ impl<'d> Decision<'d> {
         index: usize,
     ) -> Result<Self> {
         use Arg::{Address as Ptr, Unsigned as Size};
-        let sample = index * WORLDS;
+        let worlds = batch.worlds;
+        let sample = index * worlds;
         let start = sample * TICKS;
-        let final_state = (start + (TICKS - 1) * WORLDS) * ADVANCE;
+        let final_state = (start + (TICKS - 1) * worlds) * ADVANCE;
         let observations = port(ports.observations, sample * FEATURES);
         let actions = port(ports.actions, sample * ACTIONS);
         let held = index
             .checked_sub(1)
-            .map_or(0, |prior| port(ports.actions, prior * WORLDS * ACTIONS));
+            .map_or(0, |prior| port(ports.actions, prior * worlds * ACTIONS));
         let observe = [
             Ptr(state(batch.qpos, start * 22)),
             Ptr(state(batch.velocity, start * 21)),
             Ptr(observations),
-            Size(WORLDS as u32),
+            Size(worlds as u32),
         ];
         let predict = [
             Ptr(ports.weights),
             Ptr(observations),
             Ptr(port(ports.noise, sample * ACTIONS)),
             Ptr(actions),
-            Size(WORLDS as u32),
+            Size(worlds as u32),
             Size(ACTIONS as u32),
             Size(1),
             Size(FEATURES as u32),
@@ -231,7 +234,7 @@ impl<'d> Decision<'d> {
             Ptr(held),
             Ptr(state(ports.target, start * MOTORS)),
             Size(ACTIONS as u32),
-            Size(WORLDS as u32),
+            Size(worlds as u32),
             Size(TICKS as u32),
         ];
         let reward = [
@@ -244,18 +247,18 @@ impl<'d> Decision<'d> {
             Size(ADVANCE as u32),
             Size(ADVANCE as u32),
             Size(ACTIONS as u32),
-            Size(WORLDS as u32),
+            Size(worlds as u32),
         ];
         let sense = driver.get_function(task, "microduck_observe")?;
         let evaluate = driver.get_function(actor, "hosted_policy_actor")?;
         let delay = driver.get_function(task, "microduck_target")?;
         let outcome = driver.get_function(task, "microduck_reward")?;
         let decide = [
-            kernel(sense, WORLDS, 128, &observe, &[]),
-            kernel(evaluate, WORLDS * ACTIONS, 128, &predict, &[0]),
-            kernel(delay, WORLDS, 128, &target, &[1]),
+            kernel(sense, worlds, 128, &observe, &[]),
+            kernel(evaluate, worlds * ACTIONS, 128, &predict, &[0]),
+            kernel(delay, worlds, 128, &target, &[1]),
         ];
-        let score = [kernel(outcome, WORLDS, 128, &reward, &[])];
+        let score = [kernel(outcome, worlds, 128, &reward, &[])];
         let mut ticks = Vec::with_capacity(TICKS);
         for substep in 0..TICKS {
             let sections: Vec<_> = schedule(index * TICKS + substep)
@@ -319,17 +322,25 @@ impl<'d> Training<'d> {
         })
     }
 
-    fn sample(&self, driver: &CudaDriver, batch: &Buffers) -> Result<u64> {
+    fn reset(&self) -> Result<()> {
         enqueue([&self.reset])?;
-        self.learner.reset()?;
-        driver.synchronize()?;
-        let start = Instant::now();
+        self.learner.reset()
+    }
+
+    fn update(&self) -> Result<()> {
         for decision in &self.decisions {
             for tick in &decision.ticks {
                 enqueue([tick])?;
             }
         }
-        self.learner.train_at(0)?;
+        self.learner.train_at(0)
+    }
+
+    fn sample(&self, driver: &CudaDriver, batch: &Buffers) -> Result<u64> {
+        self.reset()?;
+        driver.synchronize()?;
+        let start = Instant::now();
+        self.update()?;
         driver.synchronize()?;
         let elapsed = start.elapsed();
         batch.check_execution(driver)?;
@@ -338,8 +349,12 @@ impl<'d> Training<'d> {
 }
 
 fn check_final(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Result<()> {
-    let start = (SAMPLES - WORLDS) * ADVANCE;
-    let advanced = read(driver, state(batch.advanced, start), WORLDS * ADVANCE)?;
+    let first = batch.samples - batch.worlds;
+    let advanced = read(
+        driver,
+        state(batch.advanced, first * ADVANCE),
+        batch.worlds * ADVANCE,
+    )?;
     for (name, width, offset) in [
         ("next_qpos", 22, POSITION),
         ("next_qvel", 21, VELOCITY),
@@ -347,8 +362,8 @@ fn check_final(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Result<()
     ] {
         let expected = trace.real_range(
             name,
-            SAMPLES * width,
-            (SAMPLES - WORLDS) * width..SAMPLES * width,
+            batch.samples * width,
+            first * width..batch.samples * width,
         )?;
         for (lane, row) in advanced.chunks_exact(ADVANCE).enumerate() {
             let index = lane * width;
@@ -363,7 +378,7 @@ fn check_final(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Result<()
     Ok(())
 }
 
-pub(super) fn run(
+pub(crate) fn run(
     driver: &CudaDriver,
     trace: &Trace,
     batch: &Buffers,
@@ -374,11 +389,12 @@ pub(super) fn run(
     let training = Training::new(driver, trace, batch, physics, build)?;
     training.sample(driver, batch)?;
     training.ports.check(driver, trace)?;
-    super::compare(driver, trace, batch)?;
+    crate::compare(driver, trace, batch)?;
     training.learner.check_at(0, true)?;
     if samples == 0 {
         return Ok(());
     }
+    crate::estimate::predict(driver, 1, || training.reset(), || training.update())?;
     let mut times = Vec::new();
     for sample in 1..=samples {
         let ns = training.sample(driver, batch)?;

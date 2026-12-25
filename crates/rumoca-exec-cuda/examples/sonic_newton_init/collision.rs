@@ -3,23 +3,25 @@
 
 //! Run resident geometry, broadphase, and primitive and convex narrowphase.
 
+mod attachments;
+mod convex;
+mod publication;
+
 use crate::{
-    Arg, BLOCK, CUdeviceptr, CudaGraphStage, ROWS, Result, Source, WORLDS, compare, compare_cells,
+    Arg, BLOCK, CUdeviceptr, CudaGraphStage, ROWS, Result, Source, compare, compare_cells,
     iteration::Kernel,
     resident::{self, BODIES, Buffers, collision as launch},
+    row_cells, world_count,
 };
 
-#[path = "collision/attachments.rs"]
-mod attachments;
-#[path = "collision/publication.rs"]
-mod publication;
 pub(crate) use publication::Material;
 
-const WORLDS_USIZE: usize = WORLDS as usize;
 const GEOMETRIES: usize = launch::GEOMETRIES;
 const PAIRS: usize = launch::PAIRS;
-const CAPACITY: usize = WORLDS_USIZE * launch::PER_WORLD_CAPACITY;
-const CELLS: usize = WORLDS_USIZE * ROWS;
+
+fn contact_capacity() -> usize {
+    world_count() * launch::PER_WORLD_CAPACITY
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct ContactGeometry {
@@ -33,16 +35,16 @@ pub(crate) struct ContactGeometry {
 impl ContactGeometry {
     fn output(source: &Source<'_>, count: CUdeviceptr) -> Result<Self> {
         Ok(Self {
-            distance: source.output(CELLS)?,
-            position: source.output(CELLS * 3)?,
-            frame: source.output(CELLS * 9)?,
+            distance: source.output(row_cells())?,
+            position: source.output(row_cells() * 3)?,
+            frame: source.output(row_cells() * 9)?,
             count: Some(count),
             material: None,
         })
     }
 
     pub(crate) fn captured(source: &Source<'_>, with_frames: bool) -> Result<Self> {
-        let upload = |name, width| source.upload(&source.words::<4>(name, CELLS * width)?, 0);
+        let upload = |name, width| source.upload(&source.words::<4>(name, row_cells() * width)?, 0);
         Ok(Self {
             distance: upload("contact_dist", 1)?,
             position: if with_frames {
@@ -84,7 +86,7 @@ impl Replay {
         if max_blocks == 0 {
             return Err("invalid pinned broadphase grid cap".into());
         }
-        let grid = (WORLDS * PAIRS as u32)
+        let grid = (crate::worlds() * PAIRS as u32)
             .div_ceil(launch::BLOCK)
             .min(max_blocks);
         let expected = source
@@ -92,8 +94,8 @@ impl Replay {
             .unwrap_or_default();
         let clear = [
             buffers["ncollision"],
-            source.output(WORLDS_USIZE)?,
-            source.output(WORLDS_USIZE)?,
+            source.output(world_count())?,
+            source.output(world_count())?,
         ];
         let publication = publication::Scratch::prepare(source, buffers)?;
         if source.standalone && publication.is_none() {
@@ -107,7 +109,7 @@ impl Replay {
         if enabled {
             kernels.push(bind(
                 source,
-                launch::broadphase(buffers, "SonicResidentBroadphase", grid, CAPACITY),
+                launch::broadphase(buffers, "SonicResidentBroadphase", grid, contact_capacity()),
                 &[0],
             )?);
             if let Some(publish) = &publication {
@@ -119,7 +121,11 @@ impl Replay {
                     source,
                     primitive,
                     "SonicResidentPlaneCapsule",
-                    ([(CAPACITY as u32).div_ceil(BLOCK), 1, 1], [BLOCK, 1, 1], 0),
+                    (
+                        [(contact_capacity() as u32).div_ceil(BLOCK), 1, 1],
+                        [BLOCK, 1, 1],
+                        0,
+                    ),
                     capsule_arguments(buffers, clear, slots, contacts),
                     &[1, 2, 3],
                 )?);
@@ -164,7 +170,7 @@ impl Replay {
         let clear = self
             .clear
             .into_iter()
-            .zip([1, WORLDS_USIZE, WORLDS_USIZE])
+            .zip([1, world_count(), world_count()])
             .map(|(destination, words)| CudaGraphStage::Fill {
                 destination,
                 byte: 0,
@@ -197,8 +203,8 @@ impl Replay {
             frames += compare(source, name, address, width, |_| width)?;
         }
         let candidates = self.compare_queue(source)?;
-        let generated = read_words(source, self.clear[1], WORLDS_USIZE)?;
-        let status = read_words(source, self.clear[2], WORLDS_USIZE)?;
+        let generated = read_words(source, self.clear[1], world_count())?;
+        let status = read_words(source, self.clear[2], world_count())?;
         if generated != self.expected || status.iter().any(|&value| value != 0) {
             return Err(format!("native collision detection differed: generated {generated:?}, expected {:?}, status {status:?}", self.expected).into());
         }
@@ -228,7 +234,7 @@ impl Replay {
         let count = read_words(source, self.clear[0], 1)?[0] as usize;
         let counts = read_counts(source, "broadphase_count", PAIRS)?;
         let total = counts.iter().map(|&value| value as usize).sum::<usize>();
-        if count != total || count > CAPACITY {
+        if count != total || count > contact_capacity() {
             return Err(
                 format!("live candidate queue count {count} differs from pinned {total}").into(),
             );
@@ -247,7 +253,7 @@ impl Replay {
                 ]
             })
             .collect();
-        let pinned = source.words::<4>("broadphase_pairs", WORLDS_USIZE * PAIRS * 4)?;
+        let pinned = source.words::<4>("broadphase_pairs", world_count() * PAIRS * 4)?;
         let mut expected = Vec::with_capacity(total);
         for (world, (&count, rows)) in counts
             .iter()
@@ -333,11 +339,11 @@ fn load_buffers(source: &Source<'_>, buffers: &mut Buffers) -> Result<()> {
         buffers,
     )?;
     for (name, size) in [
-        ("geom_xpos", WORLDS_USIZE * GEOMETRIES * 3),
-        ("geom_xquat", WORLDS_USIZE * GEOMETRIES * 4),
-        ("collision_pair", 2 * CAPACITY),
-        ("collision_pairid", 2 * CAPACITY),
-        ("collision_worldid", CAPACITY),
+        ("geom_xpos", world_count() * GEOMETRIES * 3),
+        ("geom_xquat", world_count() * GEOMETRIES * 4),
+        ("collision_pair", 2 * contact_capacity()),
+        ("collision_pairid", 2 * contact_capacity()),
+        ("collision_worldid", contact_capacity()),
         ("ncollision", 1),
     ] {
         buffers.bind(name, source.output(size)?)?;
@@ -347,7 +353,7 @@ fn load_buffers(source: &Source<'_>, buffers: &mut Buffers) -> Result<()> {
 
 fn read_counts(source: &Source<'_>, name: &str, capacity: usize) -> Result<Vec<i32>> {
     let counts: Vec<_> = source
-        .words(name, WORLDS_USIZE)?
+        .words(name, world_count())?
         .into_iter()
         .map(i32::from_le_bytes)
         .collect();
@@ -386,11 +392,11 @@ fn floor_plane(kind: &[[u8; 4]]) -> Result<usize> {
 }
 
 fn upload_slots(source: &Source<'_>, counts: &[i32]) -> Result<CUdeviceptr> {
-    let geom = source.words::<4>("contact_geom", CELLS * 2)?;
-    let endpoint = source.words::<4>("contact_geomcollisionid", CELLS)?;
+    let geom = source.words::<4>("contact_geom", row_cells() * 2)?;
+    let endpoint = source.words::<4>("contact_geomcollisionid", row_cells())?;
     let kind = source.words::<4>("geom_type", GEOMETRIES)?;
     let plane = floor_plane(&kind)?;
-    let mut slots = vec![-1_i32; WORLDS_USIZE * GEOMETRIES * 2];
+    let mut slots = vec![-1_i32; world_count() * GEOMETRIES * 2];
     for (world, &count) in counts.iter().enumerate() {
         for slot in 0..count as usize {
             let i = world * ROWS + slot;
@@ -452,6 +458,9 @@ fn capsule_arguments(
             clear[2],
         ])
         .map(Arg::Address)
-        .chain([Arg::Unsigned(CAPACITY as u32), Arg::Unsigned(WORLDS)])
+        .chain([
+            Arg::Unsigned(contact_capacity() as u32),
+            Arg::Unsigned(crate::worlds()),
+        ])
         .collect()
 }

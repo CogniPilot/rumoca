@@ -3,7 +3,7 @@
 
 //! Locate published reference contacts by pair and collision ID.
 
-use super::{Candidates, FAMILIES, GEOMETRIES, PAIRS, Path, Result, SAMPLES, bytes, ints};
+use crate::{Candidates, FAMILIES, GEOMETRIES, PAIRS, Path, Result, SAMPLES, bytes, ints};
 const CONTACTS: usize = 448;
 const WIDTH: usize = 26;
 
@@ -46,7 +46,7 @@ impl Contacts {
     }
 }
 
-pub(super) fn published(candidates: &Candidates, root: &Path) -> Result<Vec<u8>> {
+pub(crate) fn published(candidates: &Candidates, root: &Path) -> Result<Vec<u8>> {
     let counts = ints(root, "contact_count", SAMPLES)?;
     let source = Contacts::read(root)?;
     let mut result = vec![0; SAMPLES * PAIRS * WIDTH * 4];

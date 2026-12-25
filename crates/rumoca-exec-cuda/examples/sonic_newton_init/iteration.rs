@@ -5,8 +5,8 @@
 
 use crate::{
     Arg, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, DOFS, ROWS, Result,
-    Routing, Source, State, WORLDS, compare, convergence, euler, gradient_update, hessian, line,
-    ray, row_update, search,
+    Routing, Source, State, compare, convergence, euler, gradient_update, hessian, line, ray,
+    row_update, search, worlds,
 };
 use rumoca_exec_cuda::{CUfunction, CudaWhileGraph, CudaWhileSection};
 
@@ -71,7 +71,7 @@ impl Kernel {
             source,
             module,
             entry,
-            ([(WORLDS * cells).div_ceil(block), 1, 1], [block, 1, 1], 0),
+            ([(worlds() * cells).div_ceil(block), 1, 1], [block, 1, 1], 0),
             args,
             predecessors,
         )

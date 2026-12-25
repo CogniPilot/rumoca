@@ -7,6 +7,7 @@ pub(crate) mod agibot_warp_replay;
 pub(crate) mod cuda_map_stages;
 pub(crate) mod cuda_radix;
 pub(crate) mod ephemeris;
+pub(crate) mod gpu_execution_time;
 pub(crate) mod hobie_replay;
 pub(crate) mod manifest;
 pub(crate) mod microduck_cpu;
@@ -15,6 +16,57 @@ pub(crate) mod microduck_speed;
 pub(crate) mod mjlab_agibot;
 pub(crate) mod neural;
 pub(crate) mod python_reference;
+
+#[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+struct CudaReplayArgs {
+    /// Estimate elapsed time using a separate calibrated replay.
+    #[arg(long)]
+    estimate_time: bool,
+    /// Measure alternative PPO gradient block widths on private buffers.
+    #[arg(long)]
+    calibrate_gradient: bool,
+    /// Threads per hosted PPO gradient block (32, 64 or 128).
+    #[arg(long, default_value_t = 128, value_parser = gradient_threads)]
+    gradient_threads: u32,
+    /// Maximum persistent worker frame pool in MiB.
+    #[arg(long, default_value = "2048")]
+    cuda_frame_mib: std::num::NonZeroUsize,
+    /// Maximum compiled stack frame size per CUDA thread in bytes.
+    #[arg(long, default_value = "4096")]
+    cuda_stack_bytes: std::num::NonZeroU32,
+}
+
+fn gradient_threads(value: &str) -> Result<u32, &'static str> {
+    match value.parse() {
+        Ok(width @ (32 | 64 | 128)) => Ok(width),
+        _ => Err("expected 32, 64 or 128 threads"),
+    }
+}
+
+impl CudaReplayArgs {
+    fn limits(&self) -> [String; 4] {
+        [
+            "--cuda-frame-mib".into(),
+            self.cuda_frame_mib.to_string(),
+            "--cuda-stack-bytes".into(),
+            self.cuda_stack_bytes.to_string(),
+        ]
+    }
+
+    fn append(&self, run: &mut Command, worlds: u32) {
+        run.arg("--worlds")
+            .arg(worlds.to_string())
+            .args(self.limits())
+            .arg("--gradient-threads")
+            .arg(self.gradient_threads.to_string());
+        if self.estimate_time {
+            run.arg("--estimate-time");
+        }
+        if self.calibrate_gradient {
+            run.arg("--calibrate-gradient");
+        }
+    }
+}
 
 fn first_allowed_core() -> Result<usize> {
     fs::read_to_string("/proc/self/status")?
@@ -113,6 +165,58 @@ pub(crate) fn estimator_sources(destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cuda_replay_options_precede_ordered_stage_arguments() -> Result<()> {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            replay: CudaReplayArgs,
+        }
+        let run = |flags: &[&str]| -> Result<Vec<_>> {
+            let mut command = Command::new("cargo");
+            let cli = Cli::try_parse_from(std::iter::once("xtask").chain(flags.iter().copied()))?;
+            cli.replay.append(&mut command, 369);
+            command.args(["image", "trace", "--cooperative-search"]);
+            Ok(command.get_args().map(std::ffi::OsStr::to_owned).collect())
+        };
+        assert_eq!(
+            run(&[])?,
+            [
+                "--worlds",
+                "369",
+                "--cuda-frame-mib",
+                "2048",
+                "--cuda-stack-bytes",
+                "4096",
+                "--gradient-threads",
+                "128",
+                "image",
+                "trace",
+                "--cooperative-search",
+            ]
+        );
+        let flags = [
+            "--cuda-frame-mib",
+            "1024",
+            "--cuda-stack-bytes",
+            "8192",
+            "--gradient-threads",
+            "64",
+            "--estimate-time",
+            "--calibrate-gradient",
+        ];
+        assert_eq!(run(&flags)?[2..2 + flags.len()], flags);
+        for (key, value) in [
+            ("--cuda-frame-mib", "0"),
+            ("--cuda-stack-bytes", "0"),
+            ("--gradient-threads", "96"),
+        ] {
+            assert!(run(&[key, value]).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn pinned_checkout_is_repeatable_and_keeps_modified_files() -> Result<()> {

@@ -3,17 +3,14 @@
 
 //! Publish tracked scalar constraints from the live Newton line search.
 
-use super::{
+use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, ROWS, Result,
-    Routing, Source, State, UNWRITTEN, WORLDS, contact_rows, line, warp_abi::contiguous,
-    warp_abi::domain,
+    Routing, Source, State, UNWRITTEN, contact_rows, line, row_cells, warp_abi::contiguous,
+    warp_abi::domain, world_count, worlds,
 };
 use std::{ffi::OsString, path::Path};
 
-const WORLD_COUNT: usize = WORLDS as usize;
-const ROW_COUNT: usize = WORLD_COUNT * ROWS;
-
-pub(super) struct Replay {
+pub(crate) struct Replay {
     candidate: Update,
     reference: Option<Update>,
     reset_module: CUmodule,
@@ -38,11 +35,11 @@ struct Inputs {
 }
 
 impl Replay {
-    pub(super) fn outputs(&self) -> [CUdeviceptr; 2] {
+    pub(crate) fn outputs(&self) -> [CUdeviceptr; 2] {
         [self.candidate.force, self.candidate.state]
     }
 
-    pub(super) fn iteration(
+    pub(crate) fn iteration(
         &self,
         source: &Source<'_>,
         done: CUdeviceptr,
@@ -58,14 +55,14 @@ impl Replay {
             return Err("invalid Newton row launch layout".into());
         };
         let mut args = self.candidate.arguments.clone();
-        args[16] = contiguous(done, 1, &[WORLD_COUNT]);
+        args[16] = contiguous(done, 1, &[world_count()]);
         Ok([
             crate::iteration::Kernel::rebind(reset, self.candidate.reset_arguments.to_vec()),
             crate::iteration::Kernel::rebind(update, args),
         ])
     }
 
-    pub(super) fn hessian_inputs(&self) -> [CUdeviceptr; 3] {
+    pub(crate) fn hessian_inputs(&self) -> [CUdeviceptr; 3] {
         [
             self.candidate.state,
             self.candidate.ids,
@@ -73,11 +70,11 @@ impl Replay {
         ]
     }
 
-    pub(super) fn gradient_inputs(&self) -> (CUdeviceptr, CUdeviceptr) {
+    pub(crate) fn gradient_inputs(&self) -> (CUdeviceptr, CUdeviceptr) {
         (self.candidate.force, self.candidate.changes)
     }
 
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         source: &Source<'_>,
         routing: &Routing,
         state: &State,
@@ -119,7 +116,7 @@ impl Replay {
         })
     }
 
-    pub(super) fn extend_graph<'a>(
+    pub(crate) fn extend_graph<'a>(
         &'a self,
         source: &Source<'_>,
         stages: &mut Vec<CudaGraphStage<'a>>,
@@ -135,7 +132,7 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
+    pub(crate) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
         let reference = self
             .reference
             .as_ref()
@@ -149,11 +146,11 @@ impl Replay {
             ("force", self.candidate.force, reference.force),
             ("state", self.candidate.state, reference.state),
         ] {
-            let values = equal_words(source, name, actual, expected, ROW_COUNT)?;
+            let values = equal_words(source, name, actual, expected, row_cells())?;
             total += check_row_padding(routing, name, &values)?;
         }
         let (quadratic, stable) = self.compare_changes(source, routing, reference)?;
-        total += 2 * WORLD_COUNT + quadratic;
+        total += 2 * world_count() + quadratic;
         println!(
             "Newton row update: {total} matching values, {quadratic} quadratic transitions, \
              {stable} active worlds with unchanged state"
@@ -172,17 +169,17 @@ impl Replay {
             "state change count",
             self.candidate.changes,
             oracle.changes,
-            WORLD_COUNT,
+            world_count(),
         )?;
         let counts = equal_words(
             source,
             "quadratic change count",
             self.candidate.quadratic,
             oracle.quadratic,
-            WORLD_COUNT,
+            world_count(),
         )?;
-        let mut candidate = words(source, self.candidate.ids, ROW_COUNT)?;
-        let mut reference = words(source, oracle.ids, ROW_COUNT)?;
+        let mut candidate = words(source, self.candidate.ids, row_cells())?;
+        let mut reference = words(source, oracle.ids, row_cells())?;
         let mut quadratic_total = 0;
         let mut stable = 0;
         for (world, (count, state_count)) in counts.into_iter().zip(state_counts).enumerate() {
@@ -218,16 +215,16 @@ impl Update {
         (residual, exhausted): (CUdeviceptr, CUdeviceptr),
     ) -> Result<Self> {
         let [force, state, ids] = [
-            source.output(ROW_COUNT)?,
-            source.output(ROW_COUNT)?,
-            source.output(ROW_COUNT)?,
+            source.output(row_cells())?,
+            source.output(row_cells())?,
+            source.output(row_cells())?,
         ];
-        let quadratic = source.output(WORLD_COUNT)?;
-        let changes = source.output(WORLD_COUNT)?;
+        let quadratic = source.output(world_count())?;
+        let changes = source.output(world_count())?;
         let mut arguments = inputs.parameters.clone();
         arguments.extend([
             field(residual, ROWS),
-            contiguous(exhausted, 1, &[WORLD_COUNT]),
+            contiguous(exhausted, 1, &[world_count()]),
             inputs.done.clone(),
             field(force, ROWS),
             field(state, ROWS),
@@ -249,7 +246,7 @@ impl Update {
             init_state,
             arguments,
             reset_arguments: [
-                domain(&[WORLD_COUNT], 1),
+                domain(&[world_count()], 1),
                 field(quadratic, 0),
                 field(changes, 0),
             ],
@@ -267,14 +264,14 @@ impl Update {
             CudaGraphStage::Copy {
                 source: self.init_state,
                 destination: self.state,
-                bytes: ROW_COUNT * size_of::<i32>(),
+                bytes: row_cells() * size_of::<i32>(),
                 predecessors: &[],
             },
             CudaGraphStage::Kernel(CudaKernelStage {
                 function: source
                     .device
                     .get_function(reset_module, "sonic_newton_reset_row_changes")?,
-                grid: [WORLDS.div_ceil(BLOCK), 1, 1],
+                grid: [worlds().div_ceil(BLOCK), 1, 1],
                 block: [BLOCK, 1, 1],
                 shared_bytes: 0,
                 arguments: &self.reset_arguments,
@@ -282,7 +279,7 @@ impl Update {
             }),
             CudaGraphStage::Kernel(CudaKernelStage {
                 function: source.device.get_function(self.module, &self.entry)?,
-                grid: [(ROW_COUNT as u32).div_ceil(BLOCK), 1, 1],
+                grid: [(row_cells() as u32).div_ceil(BLOCK), 1, 1],
                 block: [BLOCK, 1, 1],
                 shared_bytes: 0,
                 arguments: &self.arguments,
@@ -298,9 +295,9 @@ fn empty() -> Arg {
 
 fn field(pointer: CUdeviceptr, width: usize) -> Arg {
     if width == 0 {
-        contiguous(pointer, 4, &[WORLD_COUNT])
+        contiguous(pointer, 4, &[world_count()])
     } else {
-        contiguous(pointer, 4, &[WORLD_COUNT, width])
+        contiguous(pointer, 4, &[world_count(), width])
     }
 }
 
@@ -310,7 +307,7 @@ fn common_inputs(
     rows: &contact_rows::Parameters,
     active: CUdeviceptr,
 ) -> Result<Inputs> {
-    let types = source.witness::<4>("type", ROW_COUNT)?;
+    let types = source.witness::<4>("type", row_cells())?;
     for (world, values) in types.chunks_exact(ROWS).enumerate() {
         if values[..routing.rows(world)]
             .iter()
@@ -321,11 +318,11 @@ fn common_inputs(
             );
         }
     }
-    let done: Vec<_> = (0..WORLD_COUNT)
+    let done: Vec<_> = (0..world_count())
         .map(|world| [u8::from(routing.initially_done(world))])
         .collect();
     let parameters = vec![
-        domain(&[WORLD_COUNT, ROWS], 1),
+        domain(&[world_count(), ROWS], 1),
         empty(),
         field(routing.counts.equalities, 0),
         field(routing.counts.frictions, 0),
@@ -342,7 +339,7 @@ fn common_inputs(
     ];
     Ok(Inputs {
         parameters,
-        done: contiguous(source.upload(&done, 0)?, 1, &[WORLD_COUNT]),
+        done: contiguous(source.upload(&done, 0)?, 1, &[world_count()]),
     })
 }
 

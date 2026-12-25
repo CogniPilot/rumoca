@@ -156,6 +156,8 @@ The 13-stage collision replay also matched its ordinary serial CUDA entry bitwis
 
 ## Predict GPU execution time
 
+The [execution time literature review](./execution-time-model.md) connects compiler cost models to full training updates and explains the evidence required for deadline bounds.
+
 Build a GPU timing model for a **prepared stage or fused group**. A region's work count comes from Solve analysis. Its execution cost also depends on placement, launches, tiling, and the generated memory accesses. The first implementation should predict costs for new legal configurations from measured hardware parameters and compiler facts, then refine those predictions with profiler evidence.
 
 - Derive timing inputs independently from checked Solve IR, using the same source identities as other analyses. Each region records its source assignments, compact work domains, and any proved bounds on iteration or memory accesses. Build the schedule graph from checked value flow, assertion and event ordering, and storage dependencies. Timing works when Jacobian sparsity analysis is disabled. Unknown bounds stay explicit. Recompute the affected timing facts after graph rewrites and preserve source mapping through regrouping.

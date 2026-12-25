@@ -6,18 +6,18 @@
 use crate::Result;
 use rumoca_exec_cuda::{CudaDriver, CudaKernelArgument as Arg};
 use std::{fs, path::Path};
-pub(super) const GEOMETRIES: usize = 66;
+pub(crate) const GEOMETRIES: usize = 66;
 const MESHES: usize = 20;
 const VERTICES: usize = 143;
 const DEGREE: usize = 17;
 const GRAPH: usize = 1277;
-pub(super) const MESH: i32 = 7;
+pub(crate) const MESH: i32 = 7;
 // Convex entries of the SONIC collision table in MuJoCo Warp 4.1 launch order.
 const BOX: i32 = 6;
-pub(super) const FAMILIES: [(i32, i32); 5] =
+pub(crate) const FAMILIES: [(i32, i32); 5] =
     [(2, MESH), (3, MESH), (BOX, BOX), (BOX, MESH), (MESH, MESH)];
 
-pub(super) fn bytes(root: &Path, name: &str, count: usize) -> Result<Vec<u8>> {
+pub(crate) fn bytes(root: &Path, name: &str, count: usize) -> Result<Vec<u8>> {
     let data = fs::read(root.join(format!("{name}.bin")))?;
     if data.len() != count * 4 {
         return Err(format!("invalid shape for {name}").into());
@@ -25,7 +25,7 @@ pub(super) fn bytes(root: &Path, name: &str, count: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-pub(super) fn ints(root: &Path, name: &str, count: usize) -> Result<Vec<i32>> {
+pub(crate) fn ints(root: &Path, name: &str, count: usize) -> Result<Vec<i32>> {
     let data = bytes(root, name, count)?;
     Ok(data
         .as_chunks::<4>()
@@ -36,7 +36,7 @@ pub(super) fn ints(root: &Path, name: &str, count: usize) -> Result<Vec<i32>> {
         .collect())
 }
 
-pub(super) fn upload(device: &CudaDriver, data: &[u8]) -> Result<Arg> {
+pub(crate) fn upload(device: &CudaDriver, data: &[u8]) -> Result<Arg> {
     let address = device.alloc_bytes(data.len())?;
     device.copy_bytes_h2d(address, data)?;
     Ok(Arg::Address(address))
@@ -156,7 +156,7 @@ fn adjacency<const ROWS: usize, const WIDTH: usize>(
     Ok(storage)
 }
 
-pub(super) fn mesh_inputs(device: &CudaDriver, root: &Path) -> Result<[Arg; 7]> {
+pub(crate) fn mesh_inputs(device: &CudaDriver, root: &Path) -> Result<[Arg; 7]> {
     let kinds = ints(root, "geom_type", GEOMETRIES)?;
     let meshes = ints(root, "geom_dataid", GEOMETRIES)?;
     if kinds

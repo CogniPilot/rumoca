@@ -4,16 +4,16 @@
 //! Bind the checked CUDA blocked search with one warp per captured world.
 
 use crate::{
-    Arg, CUdeviceptr, CudaGraphStage, CudaKernelStage, DOFS, Result, Source, WORLDS,
+    Arg, CUdeviceptr, CudaGraphStage, CudaKernelStage, DOFS, Result, Source,
     hessian::PADDED,
     iteration::Kernel,
     warp_abi::{contiguous, domain},
+    world_count, worlds,
 };
 use rumoca_exec_cuda::{CUfunction, CudaGraph};
 
 mod deployment;
 
-const WORLDS_USIZE: usize = WORLDS as usize;
 const LANES: u32 = 32;
 const SHARED: u32 = 7504;
 
@@ -88,10 +88,10 @@ impl Initial {
         }
         let module = source.device.load_cubin(&image)?;
         let done: Vec<_> = if crate::contact_rows::prefix::always_constrained(source)? {
-            vec![[0]; WORLDS_USIZE]
+            vec![[0]; world_count()]
         } else {
             source
-                .words::<8>("nefc", WORLDS_USIZE)?
+                .words::<8>("nefc", world_count())?
                 .iter()
                 .map(|&rows| [u8::from(i64::from_le_bytes(rows) == 0)])
                 .collect()
@@ -106,7 +106,7 @@ impl Initial {
                 .device
                 .get_function(module, "sonic_newton_cooperative_stable")?,
             arguments: [
-                domain(&[WORLDS_USIZE], LANES as usize),
+                domain(&[world_count()], LANES as usize),
                 world(0, 4),
                 world(done, 1),
                 vector(inputs.gradient),
@@ -134,7 +134,7 @@ impl Initial {
         Stable {
             function: self.stable,
             arguments: [
-                domain(&[WORLDS_USIZE], LANES as usize),
+                domain(&[world_count()], LANES as usize),
                 world(0, 4),
                 world(self.done, 1),
                 vector(inputs.gradient),
@@ -169,7 +169,7 @@ fn kernel<'a>(
 ) -> CudaKernelStage<'a> {
     CudaKernelStage {
         function,
-        grid: [WORLDS, 1, 1],
+        grid: [worlds(), 1, 1],
         block: [LANES, 1, 1],
         shared_bytes: SHARED,
         arguments,
@@ -178,15 +178,15 @@ fn kernel<'a>(
 }
 
 fn world(data: CUdeviceptr, bytes: usize) -> Arg {
-    contiguous(data, bytes, &[WORLDS_USIZE])
+    contiguous(data, bytes, &[world_count()])
 }
 
 fn vector(data: CUdeviceptr) -> Arg {
-    contiguous(data, 4, &[WORLDS_USIZE, DOFS, 1])
+    contiguous(data, 4, &[world_count(), DOFS, 1])
 }
 
 fn matrix(data: CUdeviceptr) -> Arg {
-    contiguous(data, 4, &[WORLDS_USIZE, PADDED, PADDED])
+    contiguous(data, 4, &[world_count(), PADDED, PADDED])
 }
 
 fn result_arguments([factor, search, squared, decrement]: [CUdeviceptr; 4]) -> [Arg; 4] {

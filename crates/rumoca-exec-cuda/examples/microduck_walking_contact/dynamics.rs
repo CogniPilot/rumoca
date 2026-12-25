@@ -3,10 +3,10 @@
 
 //! Bind domain-randomized physical parameters to the compact MicroDuck tree.
 
-use super::{Arg, BODIES, Buffers, CudaDriver, Result, Trace, read, real, verify::same};
+use crate::{Arg, BODIES, Buffers, CudaDriver, Result, Trace, read, real, verify::same};
 use Arg::{Address, Unsigned};
 
-pub(super) fn spatial(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
+pub(crate) fn spatial(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
     let n = batch.samples * BODIES;
     let input = |name, width| real(driver, &trace.reals(name, n * width)?);
     if trace.ints("body_parentid", BODIES)?
@@ -31,7 +31,7 @@ pub(super) fn spatial(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Re
     ])
 }
 
-pub(super) fn smooth(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
+pub(crate) fn smooth(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
     let n = batch.samples;
     let input = |name, count| real(driver, &trace.reals(name, count)?);
     let joints = trace.ints("actuator_trnid", 30)?;
@@ -68,7 +68,7 @@ pub(super) fn smooth(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Res
     ])
 }
 
-pub(super) fn compare(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
+pub(crate) fn compare(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
     let n = batch.samples;
     let spatial = read(driver, batch.spatial, n * 21 * 26)?;
     for (key, width, offset) in [
@@ -120,7 +120,7 @@ pub(super) fn compare(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Re
     Ok(())
 }
 
-pub(super) fn rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
+pub(crate) fn rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
     let n = batch.samples;
     let input = |name, count| real(driver, &trace.reals(name, count)?);
     if batch.soles != [30, 69] {
@@ -189,7 +189,7 @@ fn window_rows_use_local_offsets_and_global_sample_ids() {
     assert!(err.to_string().contains("sample 4097"));
 }
 
-pub(super) fn compare_rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
+pub(crate) fn compare_rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
     // At 8192 worlds the Jacobian and native table each exceed 1 GiB.
     // Read matching windows after the run, keeping absolute diagnostic indices.
     const WINDOW: usize = 4096;

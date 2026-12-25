@@ -3,11 +3,8 @@
 
 //! Bind the SONIC replay to the shared deterministic scatter and check producer records.
 
-#[path = "../../common/scatter.rs"]
-mod runtime;
-
+pub(crate) use crate::common::scatter::Scatter;
 use crate::{CUdeviceptr, CudaDriver, Result, Source};
-pub(crate) use runtime::Scatter;
 use std::path::Path;
 
 impl Scatter {

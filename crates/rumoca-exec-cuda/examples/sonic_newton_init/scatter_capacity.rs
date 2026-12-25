@@ -3,7 +3,9 @@
 
 //! Size the deterministic record arrays independently of the physics row limits.
 
-use crate::{Arg, Result, Source, WORLDS, hessian::scatter::Scatter, iteration::Kernel};
+use crate::{
+    Arg, Result, Source, hessian::scatter::Scatter, iteration::Kernel, world_count, worlds,
+};
 use std::{fmt, fs, path::Path};
 
 #[derive(Debug)]
@@ -91,7 +93,7 @@ impl Capacities {
     fn records(self, index: usize, full: usize) -> usize {
         self.0.map_or(full, |limits| {
             (limits[index] as usize)
-                .saturating_mul(WORLDS as usize)
+                .saturating_mul(world_count())
                 .min(full)
         })
     }
@@ -110,7 +112,7 @@ impl Capacities {
         let budgets = self
             .0
             .ok_or("calibration requires explicit scatter budgets")?;
-        let counts = peaks.map(|count| count.div_ceil(WORLDS).max(1));
+        let counts = peaks.map(|count| count.div_ceil(worlds()).max(1));
         if counts.iter().zip(budgets).any(|(&n, limit)| n > limit) {
             return Err(Overflow("scatter calibration").into());
         }
@@ -167,8 +169,8 @@ mod tests {
     #[test]
     fn budgets_pool_across_worlds_and_never_expand_storage() {
         let limits = Capacities(Some([1, 2, u32::MAX]));
-        assert_eq!(limits.hessian(500), (WORLDS as usize).min(500));
-        assert_eq!(limits.delta(500), (2 * WORLDS as usize).min(500));
+        assert_eq!(limits.hessian(500), world_count().min(500));
+        assert_eq!(limits.delta(500), (2 * world_count()).min(500));
         assert_eq!(limits.transpose(500), 500);
         assert_eq!(Capacities::default().delta(500), 500);
     }
@@ -177,10 +179,10 @@ mod tests {
     fn fit_uses_pooled_peaks_and_keeps_empty_scatters_live() {
         let limits = Capacities(Some([4, 4, 4]));
         assert_eq!(
-            limits.fitted([0, WORLDS, WORLDS + 1]).unwrap(),
+            limits.fitted([0, worlds(), worlds() + 1]).unwrap(),
             Capacities(Some([1, 1, 2]))
         );
-        assert!(limits.fitted([4 * WORLDS + 1, 0, 0]).is_err());
+        assert!(limits.fitted([4 * worlds() + 1, 0, 0]).is_err());
     }
 
     #[test]
@@ -189,7 +191,7 @@ mod tests {
         let fitted = Capacities(Some([2; 3]));
         let mut attempts = Vec::new();
         limits
-            .run_with_peaks([2 * WORLDS; 3], |capacity| {
+            .run_with_peaks([2 * worlds(); 3], |capacity| {
                 attempts.push(capacity);
                 if capacity == fitted {
                     return Err(Overflow("test").into());
@@ -200,7 +202,7 @@ mod tests {
         assert_eq!(attempts, [fitted, limits]);
         let mut attempts = 0;
         limits
-            .run_with_peaks([4 * WORLDS; 3], |_| {
+            .run_with_peaks([4 * worlds(); 3], |_| {
                 attempts += 1;
                 Err(Overflow("test").into())
             })

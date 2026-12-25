@@ -3,9 +3,9 @@
 
 //! The oracle's contact IDs and geometry outputs are read only after execution.
 
-use super::{BODIES, Buffers, CudaDriver, FEET, GEOMS, JOINTS, Result, Trace, read};
+use crate::{BODIES, Buffers, CudaDriver, FEET, GEOMS, JOINTS, Result, Trace, read};
 
-pub(super) fn same(name: &str, index: usize, expected: &[f32], actual: &[f32]) -> Result<()> {
+pub(crate) fn same(name: &str, index: usize, expected: &[f32], actual: &[f32]) -> Result<()> {
     if expected.len() != actual.len()
         || expected
             .iter()
@@ -177,7 +177,7 @@ impl Reference {
     }
 }
 
-pub(super) fn compare(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Result<()> {
+pub(crate) fn compare(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Result<()> {
     geometry(driver, trace, batch)?;
     let reference = Reference::load(trace, batch)?;
     let lanes = batch.samples * FEET;

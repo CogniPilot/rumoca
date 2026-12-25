@@ -1,21 +1,20 @@
 //! Produce a resident Newton matrix with the reference sector and group ownership.
 
-#[path = "hessian/incremental.rs"]
-pub(super) mod incremental;
-#[path = "hessian/scatter.rs"]
-pub(super) mod scatter;
+pub(crate) mod incremental;
+pub(crate) mod scatter;
 
 use self::scatter::Scatter;
-use super::{
+use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CudaKernelStage, DOFS, MASS, ROWS, Result, Routing, Source,
-    SparseBuffers, State, WORLDS, compare_cells,
+    SparseBuffers, State, compare_cells,
     gradient::Groups,
     warp_abi::{contiguous, domain},
+    world_count,
 };
 use std::{ffi::OsString, path::Path};
 
-pub(super) const PADDED: usize = 64;
-pub(super) const MATRIX: usize = PADDED * PADDED;
+pub(crate) const PADDED: usize = 64;
+pub(crate) const MATRIX: usize = PADDED * PADDED;
 const SECTOR: u32 = 8;
 const WARP: u32 = 32;
 // The pinned model has at most 23 nonzeros in a row.
@@ -24,7 +23,7 @@ const RECORDS_PER_THREAD: u32 = (MAX_SUPPORT * (MAX_SUPPORT + 1) / 2).div_ceil(W
 
 fn initial_slots(source: &Source<'_>) -> Result<u32> {
     if !source.root.join("initial_hessian_slots.bin").try_exists()? {
-        if WORLDS as usize == crate::rollout::STEPS {
+        if world_count() == crate::rollout::STEPS {
             // The original 24-system reference used every group slot.
             return Ok(ROWS as u32);
         }
@@ -37,24 +36,24 @@ fn initial_slots(source: &Source<'_>) -> Result<u32> {
     Ok(slots as u32)
 }
 
-pub(super) struct Replay {
+pub(crate) struct Replay {
     module: CUmodule,
     slots: u32,
-    pub(super) matrix: CUdeviceptr,
+    pub(crate) matrix: CUdeviceptr,
     fault: CUdeviceptr,
     arguments: [Vec<Arg>; 2],
-    pub(super) scatter: Scatter,
+    pub(crate) scatter: Scatter,
     scatter_artifacts: [OsString; 2],
 }
 
-pub(super) struct Artifacts {
+pub(crate) struct Artifacts {
     cubin: OsString,
     radix: OsString,
     binned: OsString,
 }
 
 impl Artifacts {
-    pub(super) fn parse(
+    pub(crate) fn parse(
         cubin: OsString,
         args: &mut impl Iterator<Item = OsString>,
     ) -> Result<Self> {
@@ -69,11 +68,11 @@ impl Artifacts {
 }
 
 impl Replay {
-    pub(super) fn scatter_artifacts(&self) -> [&Path; 2] {
+    pub(crate) fn scatter_artifacts(&self) -> [&Path; 2] {
         self.scatter_artifacts.each_ref().map(Path::new)
     }
 
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         source: &Source<'_>,
         artifacts: &Artifacts,
         routing: &Routing,
@@ -81,7 +80,7 @@ impl Replay {
         state: &State,
         groups: &Groups,
     ) -> Result<Self> {
-        let worlds = WORLDS as usize;
+        let worlds = world_count();
         let matrix = source.output(worlds * MATRIX)?;
         let fault = source.upload(&[0_u32.to_le_bytes()], 0)?;
         let slots = initial_slots(source)?;
@@ -126,7 +125,7 @@ impl Replay {
         })
     }
 
-    pub(super) fn stages(&self, source: &Source<'_>) -> Result<Vec<CudaKernelStage<'_>>> {
+    pub(crate) fn stages(&self, source: &Source<'_>) -> Result<Vec<CudaKernelStage<'_>>> {
         let nodes = [
             ("sonic_newton_hessian_seed", PADDED as u32 * SECTOR, BLOCK),
             ("sonic_newton_hessian_groups", self.slots * WARP, 128),
@@ -137,7 +136,7 @@ impl Replay {
             .map(|(arguments, (entry, threads, block))| {
                 Ok(CudaKernelStage {
                     function: source.device.get_function(self.module, entry)?,
-                    grid: [(WORLDS * threads).div_ceil(block), 1, 1],
+                    grid: [(crate::worlds() * threads).div_ceil(block), 1, 1],
                     block: [block, 1, 1],
                     shared_bytes: 0,
                     arguments,
@@ -147,7 +146,7 @@ impl Replay {
             .collect()
     }
 
-    pub(super) fn publish(&self, device: &super::CudaDriver) -> Result<()> {
+    pub(crate) fn publish(&self, device: &crate::CudaDriver) -> Result<()> {
         self.scatter.enqueue(device, crate::CUstream::null())
     }
 
@@ -167,7 +166,7 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
+    pub(crate) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
         self.check_fault(source)?;
         self.scatter.report_record_count(source.device)?;
         compare_cells(source, "initial_h", self.matrix, MATRIX, |world, cell| {
@@ -198,7 +197,7 @@ fn seed_arguments(
     routing: &Routing,
     buffers: &Inputs<'_>,
 ) -> Result<Vec<Arg>> {
-    let worlds = WORLDS as usize;
+    let worlds = world_count();
     let mut mass_indices = source.words::<4>("mass_tile_indices", DOFS * DOFS)?;
     for index in &mut mass_indices {
         match i32::from_le_bytes(*index) {
@@ -228,7 +227,7 @@ fn group_arguments(
     buffers: &Inputs<'_>,
     slots: u32,
 ) -> Result<Vec<Arg>> {
-    let worlds = WORLDS as usize;
+    let worlds = world_count();
     for (world, &count) in groups.counts.iter().enumerate() {
         for &head in &groups.heads[world * ROWS..world * ROWS + i64::from_le_bytes(count) as usize]
         {
@@ -250,8 +249,8 @@ fn group_arguments(
         contiguous(tables.counts.word, 4, &[worlds]),
         contiguous(buffers.sparse.width_word, 4, &[worlds, ROWS]),
         contiguous(buffers.sparse.start, 4, &[worlds, ROWS]),
-        contiguous(buffers.sparse.columns_word, 4, &[worlds, 1, super::SPARSE]),
-        contiguous(buffers.sparse.jacobian, 4, &[worlds, 1, super::SPARSE]),
+        contiguous(buffers.sparse.columns_word, 4, &[worlds, 1, crate::SPARSE]),
+        contiguous(buffers.sparse.jacobian, 4, &[worlds, 1, crate::SPARSE]),
         contiguous(buffers.state.rows.diagonal, 4, &[worlds, ROWS]),
         contiguous(buffers.state.row_state, 4, &[worlds, ROWS]),
         empty_tensor(),

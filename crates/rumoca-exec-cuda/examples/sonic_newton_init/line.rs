@@ -3,26 +3,26 @@
 
 //! Connect the standalone line search to the live sparse Newton search and ray products.
 
-use super::{
+use crate::{
     Arg, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, DOFS, ROWS, Result,
-    Routing, Source, State, UNWRITTEN, WORLDS, ray, search, warp_abi::contiguous, warp_abi::domain,
+    Routing, Source, State, UNWRITTEN, ray, search, warp_abi::contiguous, warp_abi::domain,
+    world_count, worlds,
 };
 use std::{ffi::OsString, path::Path};
 
-const WORLDS_USIZE: usize = WORLDS as usize;
 const LANES: usize = 32;
 const COPY_WIDTHS: [usize; 3] = [DOFS, DOFS, ROWS];
 
-pub(super) struct Inputs<'a> {
-    pub(super) routing: &'a Routing,
-    pub(super) state: &'a State,
-    pub(super) search: &'a search::Replay,
-    pub(super) ray: &'a ray::Replay,
-    pub(super) inertia_scale: CUdeviceptr,
-    pub(super) active: CUdeviceptr,
+pub(crate) struct Inputs<'a> {
+    pub(crate) routing: &'a Routing,
+    pub(crate) state: &'a State,
+    pub(crate) search: &'a search::Replay,
+    pub(crate) ray: &'a ray::Replay,
+    pub(crate) inertia_scale: CUdeviceptr,
+    pub(crate) active: CUdeviceptr,
 }
 
-pub(super) struct Replay {
+pub(crate) struct Replay {
     candidate: Kernel,
     reference: Option<Kernel>,
     initial: [CUdeviceptr; 3],
@@ -41,7 +41,7 @@ struct Kernel {
 }
 
 impl Replay {
-    pub(super) fn iteration(
+    pub(crate) fn iteration(
         &self,
         source: &Source<'_>,
         buffers: &crate::iteration::Buffers,
@@ -49,23 +49,23 @@ impl Replay {
         let mut args = self.candidate.arguments.clone();
         args[23] = world_field(buffers.scale, 0);
         args[24] = world_field(buffers.decrement, 0);
-        args[25] = contiguous(buffers.unchanged, 1, &[WORLDS_USIZE]);
+        args[25] = contiguous(buffers.unchanged, 1, &[world_count()]);
         args[26] = world_field(self.candidate.copied[2], ROWS);
         args[27] = world_field(buffers.direction, DOFS);
         args[28] = world_field(buffers.squared, 0);
-        args[32] = contiguous(buffers.done, 1, &[WORLDS_USIZE]);
+        args[32] = contiguous(buffers.done, 1, &[world_count()]);
         args[37] = world_field(buffers.overflow, 0);
         crate::iteration::Kernel::bind(
             source,
             self.candidate.module,
             &self.candidate.entry,
-            ([WORLDS, 1, 1], [LANES as u32, 1, 1], 80),
+            ([worlds(), 1, 1], [LANES as u32, 1, 1], 80),
             args,
             &[0, 1],
         )
     }
 
-    pub(super) fn convergence_inputs(&self) -> [CUdeviceptr; 6] {
+    pub(crate) fn convergence_inputs(&self) -> [CUdeviceptr; 6] {
         [
             self.inertia_scale,
             self.candidate.alpha,
@@ -76,15 +76,15 @@ impl Replay {
         ]
     }
 
-    pub(super) fn gradient_inputs(&self) -> (CUdeviceptr, CUdeviceptr) {
+    pub(crate) fn gradient_inputs(&self) -> (CUdeviceptr, CUdeviceptr) {
         (self.candidate.alpha, self.candidate.copied[1])
     }
 
-    pub(super) fn row_inputs(&self) -> (CUdeviceptr, CUdeviceptr) {
+    pub(crate) fn row_inputs(&self) -> (CUdeviceptr, CUdeviceptr) {
         (self.candidate.copied[2], self.candidate.exhausted)
     }
 
-    pub(super) fn reference_row_inputs(&self) -> Result<(CUdeviceptr, CUdeviceptr)> {
+    pub(crate) fn reference_row_inputs(&self) -> Result<(CUdeviceptr, CUdeviceptr)> {
         let kernel = self
             .reference
             .as_ref()
@@ -92,7 +92,7 @@ impl Replay {
         Ok((kernel.copied[2], kernel.exhausted))
     }
 
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         source: &Source<'_>,
         inputs: Inputs<'_>,
         artifact: &Path,
@@ -127,7 +127,7 @@ impl Replay {
         })
     }
 
-    pub(super) fn extend_graph<'a>(
+    pub(crate) fn extend_graph<'a>(
         &'a self,
         source: &Source<'_>,
         stages: &mut Vec<CudaGraphStage<'a>>,
@@ -142,7 +142,7 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
+    pub(crate) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
         let reference = self
             .reference
             .as_ref()
@@ -170,7 +170,7 @@ impl Replay {
         let mut total = 0;
         let mut bracketed = 0;
         for (name, got, expected, width) in fields {
-            let words = read_matching::<4>(source, name, got, expected, WORLDS_USIZE * width)?;
+            let words = read_matching::<4>(source, name, got, expected, world_count() * width)?;
             let (live, brackets) = validate_field(routing, name, width, &words)?;
             total += live;
             bracketed += brackets;
@@ -222,14 +222,14 @@ fn validate_field(
 impl Kernel {
     fn new(source: &Source<'_>, path: &Path, entry: String, inputs: &[Arg]) -> Result<Self> {
         let copied = [
-            source.output(WORLDS_USIZE * DOFS)?,
-            source.output(WORLDS_USIZE * DOFS)?,
-            source.output(WORLDS_USIZE * ROWS)?,
+            source.output(world_count() * DOFS)?,
+            source.output(world_count() * DOFS)?,
+            source.output(world_count() * ROWS)?,
         ];
-        let overflow = source.upload(&[[0; 4]; WORLDS_USIZE], 0)?;
-        let exhausted = source.upload(&[[0xff]; WORLDS_USIZE], 0)?;
-        let improvement = source.output(WORLDS_USIZE)?;
-        let alpha = source.output(WORLDS_USIZE)?;
+        let overflow = source.upload(&vec![[0; 4]; world_count()], 0)?;
+        let exhausted = source.upload(&vec![[0xff]; world_count()], 0)?;
+        let improvement = source.output(world_count())?;
+        let alpha = source.output(world_count())?;
         let mut arguments = inputs.to_vec();
         arguments.extend([
             world_field(copied[0], DOFS),
@@ -242,7 +242,7 @@ impl Kernel {
             empty(),
             world_field(improvement, 0),
             world_field(alpha, 0),
-            contiguous(exhausted, 1, &[WORLDS_USIZE]),
+            contiguous(exhausted, 1, &[world_count()]),
         ]);
         Ok(Self {
             module: source.device.load_cubin(path)?,
@@ -265,7 +265,7 @@ impl Kernel {
         let copies = std::array::from_fn::<_, 3, _>(|i| CudaGraphStage::Copy {
             source: initial[i],
             destination: self.copied[i],
-            bytes: COPY_WIDTHS[i] * WORLDS_USIZE * size_of::<f32>(),
+            bytes: COPY_WIDTHS[i] * world_count() * size_of::<f32>(),
             predecessors: &[],
         });
         let [qacc, ma, residual] = copies;
@@ -275,7 +275,7 @@ impl Kernel {
             residual,
             CudaGraphStage::Kernel(CudaKernelStage {
                 function: source.device.get_function(self.module, &self.entry)?,
-                grid: [WORLDS, 1, 1],
+                grid: [worlds(), 1, 1],
                 block: [LANES as u32, 1, 1],
                 shared_bytes: 80,
                 arguments: &self.arguments,
@@ -291,9 +291,9 @@ fn empty() -> Arg {
 
 fn world_field(address: CUdeviceptr, width: usize) -> Arg {
     if width == 0 {
-        contiguous(address, 4, &[WORLDS_USIZE])
+        contiguous(address, 4, &[world_count()])
     } else {
-        contiguous(address, 4, &[WORLDS_USIZE, width])
+        contiguous(address, 4, &[world_count(), width])
     }
 }
 
@@ -311,12 +311,12 @@ fn float_option(source: &Source<'_>, name: &str) -> Result<Arg> {
 
 fn base_arguments(source: &Source<'_>, inputs: &Inputs<'_>) -> Result<Vec<Arg>> {
     let routing = inputs.routing;
-    let done: Vec<_> = (0..WORLDS_USIZE)
+    let done: Vec<_> = (0..world_count())
         .map(|world| [u8::from(routing.initially_done(world))])
         .collect();
     let [mv, jv] = inputs.ray.products();
     Ok(vec![
-        domain(&[WORLDS_USIZE, LANES], 1),
+        domain(&[world_count(), LANES], 1),
         Arg::Unsigned(DOFS as u32),
         float_option(source, "tolerance")?,
         float_option(source, "line_tolerance")?,
@@ -339,7 +339,10 @@ fn base_arguments(source: &Source<'_>, inputs: &Inputs<'_>) -> Result<Vec<Arg>> 
         Arg::Unsigned(ROWS as u32),
         empty(),
         world_field(inputs.inertia_scale, 0),
-        world_field(source.upload(&[1_f32.to_le_bytes(); WORLDS_USIZE], 0)?, 0),
+        world_field(
+            source.upload(&vec![1_f32.to_le_bytes(); world_count()], 0)?,
+            0,
+        ),
         world_field(inputs.search.decrement(), 0),
         empty(),
         world_field(inputs.state.residual, ROWS),
@@ -348,7 +351,7 @@ fn base_arguments(source: &Source<'_>, inputs: &Inputs<'_>) -> Result<Vec<Arg>> 
         world_field(mv, DOFS),
         world_field(jv, ROWS),
         empty(),
-        contiguous(source.upload(&done, 0)?, 1, &[WORLDS_USIZE]),
+        contiguous(source.upload(&done, 0)?, 1, &[world_count()]),
     ])
 }
 
@@ -383,14 +386,14 @@ fn compare_flags(source: &Source<'_>, got: &Kernel, expected: &Kernel) -> Result
         "overflow",
         got.overflow,
         expected.overflow,
-        WORLDS_USIZE,
+        world_count(),
     )?;
     let exhausted = read_matching::<1>(
         source,
         "exhaustion",
         got.exhausted,
         expected.exhausted,
-        WORLDS_USIZE,
+        world_count(),
     )?;
-    Ok(WORLDS_USIZE + exhausted.iter().filter(|&&word| word != [0xff]).count())
+    Ok(world_count() + exhausted.iter().filter(|&&word| word != [0xff]).count())
 }

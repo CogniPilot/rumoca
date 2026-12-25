@@ -4,29 +4,29 @@
 //! Bind the generated policy to live SONIC state and motor controls.
 //! Decisions occur at 50 Hz. The Modelica drive runs at 200 Hz using the held action.
 
-#[path = "../sonic_free_prefix/policy_bridge/mapping.rs"]
-mod mapping;
-
 use crate::{
     Arg::{Address, Float64, Unsigned},
-    CUdeviceptr, CUmodule, CUstream, CudaGraphStage, Result, Source, WORD, WORLDS,
+    CUdeviceptr, CUmodule, CUstream, CudaGraphStage, Result, Source, WORD,
     iteration::Kernel,
     resident::{DOFS, MOTORS, QPOS},
     rollout::{
         STEPS,
         transitions::{Graph, History},
     },
+    sonic_free_prefix::policy_bridge::mapping::{ACTIONS, Mapping, upload_indices},
+    world_count, worlds,
 };
-use mapping::{ACTIONS, Mapping, upload_indices};
 use std::cell::Cell;
 
-const COUNT: usize = WORLDS as usize;
 const FEATURES: usize = 32;
 const DECIMATION: usize = 4;
 const DECISIONS: usize = STEPS / DECIMATION;
-const NOISE: usize = DECISIONS * COUNT * ACTIONS;
 const REFRESHES: usize = STEPS + 2 * DECISIONS;
 const BLOCK: u32 = 128;
+
+fn noise_cells() -> usize {
+    DECISIONS * world_count() * ACTIONS
+}
 
 fn offset(base: CUdeviceptr, index: usize) -> CUdeviceptr {
     base + (index * size_of::<f64>()) as u64
@@ -120,9 +120,9 @@ impl Signals {
         let device = source.device;
         let layout = Layout::read(source)?;
         let module = device.load_cubin(&source.root.join("policy_signals.cubin"))?;
-        let workspace = device.alloc_bytes(COUNT * layout.workspace)?;
-        let y = device.alloc::<f64>(COUNT * layout.y)?;
-        let p = device.alloc::<f64>(COUNT * layout.p)?;
+        let workspace = device.alloc_bytes(world_count() * layout.workspace)?;
+        let y = device.alloc::<f64>(world_count() * layout.y)?;
+        let p = device.alloc::<f64>(world_count() * layout.p)?;
         let attach = Kernel::bind(
             source,
             module,
@@ -142,7 +142,7 @@ impl Signals {
                 Address(p),
                 Unsigned(layout.y as u32),
                 Unsigned(layout.p as u32),
-                Unsigned(WORLDS),
+                Unsigned(worlds()),
             ],
             &[0],
         )?;
@@ -160,19 +160,19 @@ impl Signals {
         for (joint, &coordinate) in mapping.position.iter().enumerate() {
             initial[layout.standing + joint] = f64::from(f32::from_le_bytes(pose[coordinate]));
         }
-        device.copy_h2d(p, &initial.repeat(COUNT))?;
+        device.copy_h2d(p, &initial.repeat(world_count()))?;
         Ok(Self {
             layout,
             module,
             y,
             p,
-            status: source.output(COUNT * REFRESHES)?,
+            status: source.output(world_count() * REFRESHES)?,
         })
     }
 
     fn refresh(&self, source: &Source<'_>, index: usize, parent: usize) -> Result<Kernel> {
         // Keep each return code until the run is checked, including pre-actor refreshes.
-        let status = self.status + (index * COUNT * WORD) as u64;
+        let status = self.status + (index * world_count() * WORD) as u64;
         Kernel::linear(
             source,
             self.module,
@@ -186,7 +186,7 @@ impl Signals {
                 Address(status),
                 Unsigned(self.layout.y as u32),
                 Unsigned(self.layout.p as u32),
-                Unsigned(WORLDS),
+                Unsigned(worlds()),
             ],
             &[parent],
         )
@@ -211,7 +211,7 @@ impl Actor {
                 .load_cubin(&source.root.join("policy_actor.cubin"))?,
             // The critic occupies the last row and starts at zero.
             weights: source.upload(&weights, FEATURES)?,
-            noise: source.device.alloc::<f64>(NOISE)?,
+            noise: source.device.alloc::<f64>(noise_cells())?,
         })
     }
 
@@ -226,9 +226,9 @@ impl Actor {
             vec![
                 Address(self.weights),
                 Address(offset(signals.y, ports.observation)),
-                Address(offset(self.noise, decision * COUNT * ACTIONS)),
+                Address(offset(self.noise, decision * world_count() * ACTIONS)),
                 Address(offset(signals.p, ports.action)),
-                Unsigned(WORLDS),
+                Unsigned(worlds()),
                 Unsigned(ACTIONS as u32),
                 Unsigned(1),
                 Unsigned(ports.y as u32),
@@ -275,14 +275,14 @@ impl<'device> Controller<'device> {
                 Address(time),
                 Address(upload_indices(device, &mapping.position)?),
                 Address(upload_indices(device, &mapping.velocity)?),
-                Unsigned(WORLDS),
+                Unsigned(worlds()),
                 Unsigned(QPOS as u32),
                 Unsigned(DOFS as u32),
             ],
             &[],
         )?;
         // The remaining two motors have no policy output. Nothing else writes these controls.
-        let idle = vec![0.0f32; COUNT * MOTORS];
+        let idle = vec![0.0f32; world_count() * MOTORS];
         device.copy_h2d(controls, &idle)?;
         let motors = upload_indices(device, &mapping.motors)?;
         let scatter = |parent| {
@@ -296,7 +296,7 @@ impl<'device> Controller<'device> {
                     Address(signals.y),
                     Address(controls),
                     Address(motors),
-                    Unsigned(WORLDS),
+                    Unsigned(worlds()),
                     Unsigned(MOTORS as u32),
                 ],
                 &[parent],
@@ -341,14 +341,14 @@ impl<'device> Controller<'device> {
     }
 
     pub(crate) fn reset_noise(&self, episode: &Source<'_>) -> Result<CudaGraphStage<'static>> {
-        let values = episode.words::<8>("policy_noise", NOISE)?;
+        let values = episode.words::<8>("policy_noise", noise_cells())?;
         if values.iter().any(|&w| !f64::from_le_bytes(w).is_finite()) {
             return Err("nonfinite input in policy_noise".into());
         }
         Ok(crate::learner::copy(
             episode.upload(&values, 0)?,
             self.noise,
-            NOISE * size_of::<f64>(),
+            noise_cells() * size_of::<f64>(),
         ))
     }
 
@@ -378,7 +378,7 @@ impl<'device> Controller<'device> {
     }
 
     pub(crate) fn check(&self, source: &Source<'_>) -> Result<()> {
-        let mut status = vec![[0; WORD]; COUNT * REFRESHES];
+        let mut status = vec![[0; WORD]; world_count() * REFRESHES];
         source
             .device
             .copy_bytes_d2h(status.as_flattened_mut(), self.signals.status)?;
@@ -387,8 +387,8 @@ impl<'device> Controller<'device> {
             if code != 0 {
                 return Err(format!(
                     "policy refresh {} lane {} returned {code}",
-                    index / COUNT,
-                    index % COUNT
+                    index / world_count(),
+                    index % world_count()
                 )
                 .into());
             }

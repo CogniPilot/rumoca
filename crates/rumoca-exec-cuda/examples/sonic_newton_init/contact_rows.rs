@@ -6,8 +6,8 @@
 use crate::collision::{ContactGeometry, Material};
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUstream, CudaGraphStage, ROWS, Result, Routing, SPARSE, Source,
-    SparseBuffers, State, UNWRITTEN, WORLDS, compare, compare_cells, dynamics::ContactFrames,
-    hessian::scatter::Scatter, iteration::Kernel,
+    SparseBuffers, State, UNWRITTEN, compare, compare_cells, dynamics::ContactFrames,
+    hessian::scatter::Scatter, iteration::Kernel, row_cells, world_count, worlds,
 };
 use std::{ops::Range, path::Path};
 
@@ -16,8 +16,6 @@ mod jacobian;
 pub(crate) mod prefix;
 pub(crate) use jacobian::enabled as live_jacobian;
 
-const WORLDS_USIZE: usize = WORLDS as usize;
-const CELLS: usize = WORLDS_USIZE * ROWS;
 const BODIES: usize = 47;
 const GEOMS: usize = 66;
 const LANES: usize = 8;
@@ -42,8 +40,8 @@ impl Layout {
         }
         let mut layout = Self {
             live_prefix: prefix::enabled(source),
-            slots: source.witness("contact_slots", CELLS)?,
-            limits: source.witness("nl", WORLDS_USIZE)?,
+            slots: source.witness("contact_slots", row_cells())?,
+            limits: source.witness("nl", world_count())?,
             stride,
             records: 0,
         };
@@ -62,7 +60,7 @@ impl Layout {
     }
 
     fn validate(&self, source: &Source<'_>, routing: &Routing) -> Result<()> {
-        let geoms = source.words::<4>("contact_geom", CELLS * 2)?;
+        let geoms = source.words::<4>("contact_geom", row_cells() * 2)?;
         let geom_body = source.words::<4>("contact_geom_body", GEOMS)?;
         if geom_body
             .iter()
@@ -96,7 +94,7 @@ impl Layout {
     }
 
     fn addresses(&self, routing: &Routing) -> Result<Vec<[u8; 4]>> {
-        let mut addresses = vec![[-1_i32; COMPONENTS]; CELLS];
+        let mut addresses = vec![[-1_i32; COMPONENTS]; row_cells()];
         for (index, &slot) in self.slots.iter().enumerate() {
             let slot = i32::from_le_bytes(slot);
             if slot < 0 {
@@ -220,9 +218,9 @@ impl Parameters {
     pub(crate) fn upload(source: &Source<'_>, layout: Option<&Layout>) -> Result<Self> {
         let upload = |name| {
             if prefix::enabled(source) {
-                return source.output(CELLS);
+                return source.output(row_cells());
             }
-            let mut words = source.words::<4>(name, CELLS)?;
+            let mut words = source.words::<4>(name, row_cells())?;
             if let Some(layout) = layout {
                 layout.seed(&mut words);
             }
@@ -257,19 +255,19 @@ impl Outputs {
             source,
             radix,
             binned,
-            CELLS * LANES,
+            row_cells() * LANES,
             self.jacobian_velocity,
-            CELLS,
+            row_cells(),
         )
     }
 
     fn allocate(source: &Source<'_>) -> Result<Self> {
         Ok(Self {
-            jacobian_velocity: source.output(CELLS)?,
-            position: source.output(CELLS)?,
-            margin: source.output(CELLS)?,
-            velocity: source.output(CELLS)?,
-            status: source.upload(&[[0; 4]; WORLDS_USIZE], 0)?,
+            jacobian_velocity: source.output(row_cells())?,
+            position: source.output(row_cells())?,
+            margin: source.output(row_cells())?,
+            velocity: source.output(row_cells())?,
+            status: source.upload(&vec![[0; 4]; world_count()], 0)?,
         })
     }
 }
@@ -382,7 +380,7 @@ impl<'a> Replay<'a> {
             vec![
                 Arg::Address(addresses.slots),
                 Arg::Address(outputs.jacobian_velocity),
-                Arg::Unsigned(WORLDS),
+                Arg::Unsigned(worlds()),
             ],
             &[],
         )?;
@@ -395,7 +393,7 @@ impl<'a> Replay<'a> {
             &outputs,
             contacts,
         )?;
-        row_parameters.extend([Arg::Unsigned(layout.stride), Arg::Unsigned(WORLDS)]);
+        row_parameters.extend([Arg::Unsigned(layout.stride), Arg::Unsigned(worlds())]);
         let parameters = Kernel::linear(
             source,
             module,
@@ -425,8 +423,8 @@ impl<'a> Replay<'a> {
 
     pub(crate) fn clear_addresses(&self) -> [CudaGraphStage<'static>; 2] {
         [
-            (self.addresses.slots, CELLS),
-            (self.addresses.rows, CELLS * COMPONENTS),
+            (self.addresses.slots, row_cells()),
+            (self.addresses.rows, row_cells() * COMPONENTS),
         ]
         .map(|(destination, cells)| CudaGraphStage::Fill {
             destination,
@@ -483,7 +481,7 @@ impl<'a> Replay<'a> {
             .map(|outputs| outputs.compare(source))
             .transpose()?
             .unwrap_or(0);
-        let mut status = [0; 4 * WORLDS_USIZE];
+        let mut status = vec![0; 4 * world_count()];
         source
             .device
             .copy_bytes_d2h(&mut status, self.outputs.status)?;
@@ -500,7 +498,7 @@ impl<'a> Replay<'a> {
         }
         println!(
             "Contact velocity scatter emitted {records} records and sorted {} slots",
-            CELLS * LANES
+            row_cells() * LANES
         );
         compare_cells(
             source,
@@ -533,7 +531,7 @@ impl<'a> Replay<'a> {
                     .map_or(ROWS, |prefix| prefix.routing.rows(world))
             })?;
         }
-        let active = (0..CELLS)
+        let active = (0..row_cells())
             .filter(|&index| self.layout.active(index))
             .count();
         println!(

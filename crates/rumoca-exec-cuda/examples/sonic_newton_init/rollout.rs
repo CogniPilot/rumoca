@@ -6,17 +6,16 @@
 
 use crate::{
     CUdeviceptr, CUmodule, CudaGraph, CudaGraphSection, CudaGraphStage, DOFS, LiveSolver, ROWS,
-    Result, Routing, Source, SparseBuffers, State, WORD, WORLDS, collision, contact_rows, euler,
+    Result, Routing, Source, SparseBuffers, State, WORD, collision, contact_rows, euler,
     force_transpose, gradient, gradient_scatter, hessian, iteration,
     policy::Controller,
     resident::{MOTORS, QPOS},
-    search,
+    search, world_count, worlds,
 };
 
 use crate::learner::{self, clear, copy, enqueue};
 pub(crate) mod transitions;
 
-const COUNT: usize = WORLDS as usize;
 pub(crate) const STEPS: usize = 24;
 
 pub(crate) struct Step<'a> {
@@ -73,7 +72,7 @@ impl<'a> Step<'a> {
         reset.extend(self.transpose.reset_stages());
         reset.extend(self.scatter.reset_stages());
         reset.extend(self.matrix.scatter.reset_stages());
-        reset.push(clear(self.gradient.outputs()[2], COUNT * WORD));
+        reset.push(clear(self.gradient.outputs()[2], world_count() * WORD));
         reset
     }
 
@@ -95,7 +94,7 @@ impl<'a> Step<'a> {
                 hessian::MATRIX,
             ),
         ] {
-            stages.push(copy(from, to, COUNT * width * WORD));
+            stages.push(copy(from, to, world_count() * width * WORD));
         }
         for ((from, to), width) in self
             .gradient
@@ -111,18 +110,22 @@ impl<'a> Step<'a> {
                     .zip([hessian::MATRIX, DOFS, 1, 1]),
             )
         {
-            stages.push(copy(from, to, COUNT * width * WORD));
+            stages.push(copy(from, to, world_count() * width * WORD));
         }
         let [done, overflow, niter] = inputs.convergence.live_status();
-        let scale = source.upload(&[1_f32.to_le_bytes(); COUNT], 0)?;
-        let remaining = source.upload(&[WORLDS.to_le_bytes()], 0)?;
+        let scale = source.upload(&vec![1_f32.to_le_bytes(); world_count()], 0)?;
+        let remaining = source.upload(&[worlds().to_le_bytes()], 0)?;
         stages.extend([
-            copy(scale, inputs.gradient.convergence_inputs()[2], COUNT * WORD),
+            copy(
+                scale,
+                inputs.gradient.convergence_inputs()[2],
+                world_count() * WORD,
+            ),
             copy(remaining, inputs.convergence.remaining_address(), WORD),
-            clear(inputs.gradient.unchanged(), COUNT),
-            clear(done, COUNT),
-            clear(overflow, COUNT * WORD),
-            clear(niter, COUNT * WORD),
+            clear(inputs.gradient.unchanged(), world_count()),
+            clear(done, world_count()),
+            clear(overflow, world_count() * WORD),
+            clear(niter, world_count() * WORD),
         ]);
         Ok(stages)
     }
@@ -194,8 +197,8 @@ impl<'a> Step<'a> {
             ("euler_input_overflow", overflow, 1),
         ] {
             let data = source.words::<WORD>(name, STEPS * width)?;
-            let initial = source.upload(&data[..width].repeat(COUNT), 0)?;
-            stages.push(copy(initial, ptr, COUNT * width * WORD));
+            let initial = source.upload(&data[..width].repeat(world_count()), 0)?;
+            stages.push(copy(initial, ptr, world_count() * width * WORD));
         }
         // The state is shared across reset graphs. Only the noise source changes.
         let mut resets = Vec::new();
@@ -241,7 +244,7 @@ impl<'a> Step<'a> {
                 name: "ctrl",
                 ptr: self.controls,
                 width: MOTORS,
-                output: source.output(STEPS * COUNT * MOTORS)?,
+                output: source.output(STEPS * world_count() * MOTORS)?,
             });
             None
         } else {
@@ -263,7 +266,7 @@ impl<'a> Step<'a> {
         let mut graphs = Vec::new();
         for step in 0..STEPS {
             let controls = if let Some(targets) = &targets {
-                let width = COUNT * MOTORS;
+                let width = world_count() * MOTORS;
                 let row = &targets[step * width..(step + 1) * width];
                 let transfer = copy(source.upload(row, 0)?, self.controls, width * WORD);
                 Some(unsafe { source.device.build_graph(&[transfer])? })
@@ -346,13 +349,17 @@ impl<'a> Step<'a> {
             root: &root,
             ..*source
         };
+        crate::estimate::predict(
+            source.device,
+            updates,
+            || replay.reset(),
+            || replay.run_updates(),
+        )?;
         for sample in 1..=samples {
             replay.reset()?;
             source.device.synchronize()?;
             let start = std::time::Instant::now();
-            for index in 0..updates {
-                replay.run(index, false)?;
-            }
+            replay.run_updates()?;
             source.device.synchronize()?;
             let elapsed = start.elapsed();
             let seconds = elapsed.as_secs_f64();
@@ -368,9 +375,10 @@ impl<'a> Step<'a> {
             }
             measurements.push(u64::try_from(elapsed.as_nanos())?.to_le_bytes());
             println!(
-                "Standalone rollout sample {sample}: {COUNT} worlds, {updates} × {STEPS} substeps, {:.6} ms, {:.2} world-steps/s, final state verified",
+                "Standalone rollout sample {sample}: {} worlds, {updates} × {STEPS} substeps, {:.6} ms, {:.2} world-steps/s, final state verified",
+                world_count(),
                 seconds * 1000.0,
-                (COUNT * STEPS * updates) as f64 / seconds
+                (world_count() * STEPS * updates) as f64 / seconds
             );
         }
         std::fs::write(
@@ -435,7 +443,7 @@ impl<'a> Step<'a> {
                 name,
                 ptr,
                 width,
-                output: source.output(STEPS * COUNT * width)?,
+                output: source.output(STEPS * world_count() * width)?,
             });
         }
         Ok(history)
@@ -469,6 +477,13 @@ impl Replay<'_> {
         enqueue([&self.resets[0]])?;
         if let Some(learner) = &self.learner {
             learner.reset()?;
+        }
+        Ok(())
+    }
+
+    fn run_updates(&self) -> Result<()> {
+        for index in 0..self.resets.len() {
+            self.run(index, false)?;
         }
         Ok(())
     }
@@ -527,14 +542,14 @@ fn controls(source: &Source<'_>, batch: bool) -> Result<Vec<[u8; WORD]>> {
         return Ok(source
             .words::<WORD>("ctrl", STEPS * MOTORS)?
             .chunks_exact(MOTORS)
-            .flat_map(|row| row.repeat(COUNT))
+            .flat_map(|row| row.repeat(world_count()))
             .collect());
     }
-    let values = source.words::<WORD>("batch_ctrl", STEPS * COUNT * MOTORS)?;
-    let distinct = values[..COUNT * MOTORS]
+    let values = source.words::<WORD>("batch_ctrl", STEPS * world_count() * MOTORS)?;
+    let distinct = values[..world_count() * MOTORS]
         .chunks_exact(MOTORS)
         .collect::<std::collections::BTreeSet<_>>();
-    if distinct.len() != COUNT {
+    if distinct.len() != world_count() {
         return Err("expected independent controls for all rollout worlds".into());
     }
     Ok(values)
@@ -549,7 +564,7 @@ struct Field {
 
 impl Field {
     fn check_final(&self, source: &Source<'_>) -> Result<()> {
-        let mut actual = vec![[0; WORD]; COUNT * self.width];
+        let mut actual = vec![[0; WORD]; world_count() * self.width];
         source
             .device
             .copy_bytes_d2h(actual.as_flattened_mut(), self.ptr)?;
@@ -561,14 +576,16 @@ impl Field {
     }
 
     fn record(&self, step: usize) -> CudaGraphStage<'static> {
-        let bytes = COUNT * self.width * WORD;
+        let bytes = world_count() * self.width * WORD;
         copy(self.ptr, self.output + (step * bytes) as u64, bytes)
     }
 
     fn expected(&self, source: &Source<'_>, batch: bool) -> Result<Vec<[u8; WORD]>> {
         match self.name {
-            name if name.starts_with("status_") => Ok(vec![[0; WORD]; STEPS * COUNT]),
-            name if batch => source.words(&format!("batch_{name}"), STEPS * COUNT * self.width),
+            name if name.starts_with("status_") => Ok(vec![[0; WORD]; STEPS * world_count()]),
+            name if batch => {
+                source.words(&format!("batch_{name}"), STEPS * world_count() * self.width)
+            }
             "nefc" => source
                 .words::<8>(self.name, STEPS)?
                 .into_iter()
@@ -584,13 +601,13 @@ fn check_history(source: &Source<'_>, history: &[Field], batch: bool) -> Result<
     let mut first_error = None;
     for field in history {
         let expected = field.expected(source, batch)?;
-        let mut actual = vec![[0; WORD]; STEPS * COUNT * field.width];
+        let mut actual = vec![[0; WORD]; STEPS * world_count() * field.width];
         source
             .device
             .copy_bytes_d2h(actual.as_flattened_mut(), field.output)?;
         total += actual.len();
         for (i, &word) in actual.iter().enumerate() {
-            let step = i / field.width / COUNT;
+            let step = i / field.width / world_count();
             let col = i % field.width;
             let target = if batch {
                 expected[i]
@@ -600,7 +617,7 @@ fn check_history(source: &Source<'_>, history: &[Field], batch: bool) -> Result<
             if word == target {
                 continue;
             }
-            let world = (i / field.width) % COUNT;
+            let world = (i / field.width) % world_count();
             let error = format!(
                 "rollout step {step}, world {world}, {}[{col}]: got {:#010x}, expected {:#010x}",
                 field.name,
@@ -625,7 +642,8 @@ fn check_history(source: &Source<'_>, history: &[Field], batch: bool) -> Result<
         "replicas"
     };
     println!(
-        "Native Newton rollout: {total} bitwise values over {STEPS} consecutive substeps in {COUNT} {lanes}, one initial pose"
+        "Native Newton rollout: {total} bitwise values over {STEPS} consecutive substeps in {} {lanes}, one initial pose",
+        world_count()
     );
     Ok(())
 }

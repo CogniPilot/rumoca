@@ -33,13 +33,16 @@ const PRECISE_CUDA: &[&str] = &["--fmad=false", "--ftz=false"];
 pub(crate) struct NewtonInitArgs {
     #[command(flatten)]
     device: Args,
+    #[command(flatten)]
+    replay: super::super::CudaReplayArgs,
     /// Existing Warp NPZ capture from the SONIC 089 sparse Newton solver.
     #[arg(long, requires = "check")]
     trace: Vec<PathBuf>,
     /// Verify the initial constraint force and gradient from a deterministic Warp capture.
     #[arg(long, requires = "check")]
     gradient: bool,
-    /// Factor the archived Hessian and solve using the GPU-produced gradient.
+    /// Factor the Hessian and solve using the GPU-produced gradient. Isolated clock
+    /// diagnostics may need --cuda-stack-bytes set to their cubin frame size.
     #[arg(long, requires = "gradient")]
     search: bool,
     /// Assemble the Hessian from resident constraint state and sparse inputs before search.
@@ -188,7 +191,7 @@ pub(crate) struct NewtonInitArgs {
     /// Replay an existing cubin without recompiling the same Modelica sources.
     #[arg(long, requires = "check")]
     replay_cubin: Option<PathBuf>,
-    /// Reuse a previous verification's search build directory and its generated layout.
+    /// Reuse the clock diagnostic build and layout. Ignored for cooperative search.
     #[arg(long, requires = "search")]
     replay_search_build: Option<PathBuf>,
     /// Read resident stage cubins from this previous build instead of recompiling them.
@@ -225,13 +228,7 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
         .resident_hessian
         .then(|| build_hessian(root, args, &output.join("hessian")))
         .transpose()?;
-    let search = args
-        .search
-        .then(|| match args.replay_search_build.as_deref() {
-            Some(path) => search_artifact(path),
-            None => build_search(root, &args.device, &output.join("search")),
-        })
-        .transpose()?;
+    let search = SearchBuild::prepare(root, args, &output)?;
     let reference = rollout_batch::reference(root, &output, args)?;
     for (index, trace) in args.trace.iter().chain(&reference).enumerate() {
         let path = output.join(format!("trace-{index}"));
@@ -244,13 +241,9 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
             collision.as_ref(),
         )?;
         println!("Verifying {}", trace.display());
-        let mut run = Command::new("cargo");
-        run.current_dir(root)
-            .env(
-                "RUMOCA_SONIC_ROLLOUT_WORLDS",
-                args.rollout_worlds.to_string(),
-            )
-            .args([
+        let replay = |calibrate: bool| -> Result<()> {
+            let mut run = Command::new("cargo");
+            run.current_dir(root).args([
                 "run",
                 "--locked",
                 "--profile",
@@ -260,32 +253,34 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
                 "--example",
                 "sonic_newton_init",
                 "--",
-            ])
-            .arg(&cubin)
-            .arg(&path);
-        if let Some((cubin, layout)) = &search {
-            run.arg(cubin).args(layout);
-        }
-        if let Some(hessian) = &hessian {
-            run.arg(hessian)
-                .arg(args.radix.as_ref().context("missing Hessian radix build")?)
-                .arg(
-                    args.binned
-                        .as_ref()
-                        .context("missing Hessian binned build")?,
-                );
-            let system_paths = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
-            let paths = std::iter::once(args.device.cudart_dir.canonicalize()?)
-                .chain(env::split_paths(&system_paths));
-            run.env("LD_LIBRARY_PATH", env::join_paths(paths)?);
-        }
-        resident.append(&mut run, args);
+            ]);
+            args.replay.append(&mut run, args.rollout_worlds);
+            if calibrate {
+                run.arg("--calibrate-scatter");
+            }
+            run.arg(&cubin).arg(&path);
+            search.append(&mut run);
+            if let Some(hessian) = &hessian {
+                run.arg(hessian)
+                    .arg(args.radix.as_ref().context("missing Hessian radix build")?)
+                    .arg(
+                        args.binned
+                            .as_ref()
+                            .context("missing Hessian binned build")?,
+                    );
+                let system_paths = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+                let paths = std::iter::once(args.device.cudart_dir.canonicalize()?)
+                    .chain(env::split_paths(&system_paths));
+                run.env("LD_LIBRARY_PATH", env::join_paths(paths)?);
+            }
+            resident.append(&mut run, args);
+            checked(&mut run)
+        };
         // Separate processes keep conditional graph node IDs unambiguous in Nsight.
-        const CALIBRATE: &str = "RUMOCA_SONIC_CALIBRATE";
         if args.fit_scatter {
-            checked(run.env(CALIBRATE, "1"))?;
+            replay(true)?;
         }
-        checked(run.env_remove(CALIBRATE))?;
+        replay(false)?;
         if let Some(samples) = args.rollout_samples {
             rollout_batch::report(&path, samples, args)?;
         }
@@ -434,6 +429,40 @@ fn generate_resident(
     fs::write(manifest_path, toml::to_string(&manifest)?)?;
     compile_model(root, device, &output, &fixture, model)?;
     Ok(output)
+}
+
+enum SearchBuild {
+    Disabled,
+    Cooperative,
+    Clock(PathBuf, Vec<String>),
+}
+
+impl SearchBuild {
+    fn prepare(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Self> {
+        if !args.search {
+            return Ok(Self::Disabled);
+        }
+        if args.standalone_rollout || !args.reference_cooperative_search.is_empty() {
+            return Ok(Self::Cooperative);
+        }
+        let (cubin, layout) = match args.replay_search_build.as_deref() {
+            Some(path) => search_artifact(path)?,
+            None => build_search(root, &args.device, &output.join("search"))?,
+        };
+        Ok(Self::Clock(cubin, layout))
+    }
+
+    fn append(&self, run: &mut Command) {
+        match self {
+            Self::Disabled => {}
+            Self::Cooperative => {
+                run.arg("--cooperative-search");
+            }
+            Self::Clock(cubin, layout) => {
+                run.arg(cubin).args(layout);
+            }
+        }
+    }
 }
 
 fn build_search(root: &Path, device: &Args, output: &Path) -> Result<(PathBuf, Vec<String>)> {

@@ -82,6 +82,29 @@ const ROLLOUT: &[&str] = &[
 ];
 
 #[test]
+fn cooperative_rollouts_skip_the_clock_build_and_legacy_layout() -> anyhow::Result<()> {
+    use super::SearchBuild;
+    use std::process::Command;
+
+    let scratch = tempfile::tempdir()?;
+    let path = scratch.path();
+    let mut options = Cli::try_parse_from(ROLLOUT)?.options;
+    options.replay_search_build = Some(path.join("absent-clock"));
+    let mut run = Command::new("runner");
+    SearchBuild::prepare(path, &options, path)?.append(&mut run);
+    assert!(run.get_args().eq(["--cooperative-search"]));
+
+    options.standalone_rollout = false;
+    assert!(SearchBuild::prepare(path, &options, path).is_err());
+    options.reference_cooperative_search = vec!["initial".into(), "stable".into()];
+    assert!(matches!(
+        SearchBuild::prepare(path, &options, path)?,
+        SearchBuild::Cooperative
+    ));
+    Ok(())
+}
+
+#[test]
 fn warp_gradient_is_opt_in_and_allows_reuse_of_other_stages() {
     let args = Cli::try_parse_from(ROLLOUT).unwrap().options;
     assert!(!args.warp_gradient);

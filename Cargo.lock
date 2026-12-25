@@ -4621,7 +4621,10 @@ dependencies = [
 name = "rumoca-exec-cuda"
 version = "0.11.1"
 dependencies = [
+ "clap",
  "libloading",
+ "object",
+ "rumoca-pass-schedule",
  "serde_json",
  "thiserror 2.0.18",
 ]

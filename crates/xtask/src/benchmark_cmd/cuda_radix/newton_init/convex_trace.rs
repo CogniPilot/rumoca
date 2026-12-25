@@ -75,6 +75,7 @@ pub(super) fn verify(root: &Path, args: &NewtonInitArgs) -> Result<()> {
                     "sonic_convex_gjk",
                     "--",
                 ])
+                .args(args.replay.limits())
                 .env("LD_LIBRARY_PATH", env::join_paths(paths)?)
                 .arg(&cubin)
                 .arg(&target),

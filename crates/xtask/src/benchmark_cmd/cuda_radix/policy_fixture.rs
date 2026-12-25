@@ -23,7 +23,7 @@ fn policy_draws(live: usize, worlds: usize) -> (Vec<[u8; 8]>, impl FnMut() -> Ve
     // The generated learner has a fixed action stride. Inactive rows have
     // zero mean and noise, so their likelihood ratio is one and gradient zero.
     weights[live * FEATURES..].fill([0; 8]);
-    // Draw successive Gaussian perturbations from the same stream after the
+    // Draw successive Gaussian noise samples from the same stream after the
     // initial weights, independently of the total number of updates.
     let noise = move || {
         let mut values: Vec<_> = (0..DECISIONS * worlds * ACTIONS)

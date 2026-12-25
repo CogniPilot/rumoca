@@ -3,7 +3,8 @@
 
 //! Validate decision inputs before integration and outcomes after four physics ticks.
 
-use super::{COUNT, CUdeviceptr, CudaGraph, CudaGraphStage, Result, STEPS, Source, enqueue};
+use super::{CUdeviceptr, CudaGraph, CudaGraphStage, Result, STEPS, Source, enqueue};
+use crate::world_count;
 
 const DECISIONS: usize = STEPS / 4;
 const DOUBLE: usize = size_of::<f64>();
@@ -24,7 +25,7 @@ impl Port {
     ) -> impl Iterator<Item = CudaGraphStage<'a>> {
         parents.iter().enumerate().map(move |(world, parent)| {
             let from = world * self.stride * DOUBLE;
-            let to = (decision * COUNT + world) * self.width * DOUBLE;
+            let to = (decision * world_count() + world) * self.width * DOUBLE;
             CudaGraphStage::Copy {
                 source: self.input + from as u64,
                 destination: self.output + to as u64,
@@ -35,7 +36,7 @@ impl Port {
     }
 
     fn check(&self, source: &Source<'_>) -> Result<usize> {
-        let expected = source.words::<DOUBLE>(self.name, DECISIONS * COUNT * self.width)?;
+        let expected = source.words::<DOUBLE>(self.name, DECISIONS * world_count() * self.width)?;
         let mut actual = vec![[0; DOUBLE]; expected.len()];
         source
             .device
@@ -45,8 +46,8 @@ impl Port {
                 return Err(format!(
                     "{} decision {}, world {}, column {}: got {:?}, expected {:?}",
                     self.name,
-                    i / self.width / COUNT,
-                    (i / self.width) % COUNT,
+                    i / self.width / world_count(),
+                    (i / self.width) % world_count(),
                     i % self.width,
                     f64::from_le_bytes(got),
                     f64::from_le_bytes(want)
@@ -89,10 +90,10 @@ impl<'d> Graph<'d> {
             .len()
             .checked_sub(1)
             .ok_or("policy history requires a producer")?;
-        let parents: Vec<_> = (first..first + ports.len() * COUNT).collect();
+        let parents: Vec<_> = (first..first + ports.len() * world_count()).collect();
         let copies = ports
             .iter()
-            .zip(parents.chunks_exact(COUNT))
+            .zip(parents.chunks_exact(world_count()))
             .flat_map(|(port, parents)| port.stages(decision, parents));
         let nodes: Vec<_> = kernels.into_iter().chain(copies).collect();
         // The first copy follows the last kernel. Every later copy follows the previous one.
@@ -133,7 +134,7 @@ impl History {
                 width,
                 output: source
                     .device
-                    .alloc_bytes(DECISIONS * COUNT * width * DOUBLE)?,
+                    .alloc_bytes(DECISIONS * world_count() * width * DOUBLE)?,
             });
         }
         Ok(Self { ports })
@@ -167,7 +168,8 @@ impl History {
             words += port.check(source)?;
         }
         println!(
-            "Native Modelica controller: {words} bitwise values over {DECISIONS} decisions in {COUNT} worlds"
+            "Native Modelica controller: {words} bitwise values over {DECISIONS} decisions in {} worlds",
+            world_count()
         );
         Ok(())
     }
@@ -186,9 +188,9 @@ mod tests {
             width: 32,
             output: 2000,
         };
-        let parents: Vec<_> = (4..4 + COUNT).collect();
+        let parents: Vec<_> = (4..4 + world_count()).collect();
         let mut copies = port.stages(DECISIONS - 1, &parents);
-        for world in 0..COUNT {
+        for world in 0..world_count() {
             let Some(CudaGraphStage::Copy {
                 source,
                 destination,
@@ -199,7 +201,7 @@ mod tests {
                 panic!("missing policy copy for world {world}");
             };
             assert_eq!(source, port.input + (world * port.stride * DOUBLE) as u64);
-            let sample = (DECISIONS - 1) * COUNT + world;
+            let sample = (DECISIONS - 1) * world_count() + world;
             assert_eq!(
                 destination,
                 port.output + (sample * port.width * DOUBLE) as u64

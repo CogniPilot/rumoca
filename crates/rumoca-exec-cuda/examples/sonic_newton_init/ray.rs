@@ -3,10 +3,10 @@
 
 //! Bind both Newton ray products to the generated Newton search output.
 
-use super::{
+use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaKernelStage, DOFS, GATHER, MASS, ROWS, Result,
-    Routing, SPARSE, Source, SparseBuffers, UNWRITTEN, WORLDS, compare, warp_abi::contiguous,
-    warp_abi::domain,
+    Routing, SPARSE, Source, SparseBuffers, UNWRITTEN, compare, warp_abi::contiguous,
+    warp_abi::domain, world_count,
 };
 use std::{ffi::OsString, path::Path};
 
@@ -22,7 +22,7 @@ struct Kernel {
     output: CUdeviceptr,
 }
 
-pub(super) struct Replay {
+pub(crate) struct Replay {
     candidate: [Kernel; 2],
     reference: Option<[Kernel; 2]>,
     mass: Arg,
@@ -30,14 +30,14 @@ pub(super) struct Replay {
 }
 
 impl Replay {
-    pub(super) fn iteration(
+    pub(crate) fn iteration(
         &self,
         source: &Source<'_>,
         direction: CUdeviceptr,
         skip: CUdeviceptr,
     ) -> Result<Vec<crate::iteration::Kernel>> {
-        let vector = contiguous(direction, 4, &[WORLDS as usize, DOFS]);
-        let mask = contiguous(skip, 1, &[WORLDS as usize]);
+        let vector = contiguous(direction, 4, &[world_count(), DOFS]);
+        let mask = contiguous(skip, 1, &[world_count()]);
         self.candidate
             .iter()
             .zip(WIDTHS)
@@ -54,11 +54,11 @@ impl Replay {
             .collect()
     }
 
-    pub(super) fn products(&self) -> [CUdeviceptr; 2] {
+    pub(crate) fn products(&self) -> [CUdeviceptr; 2] {
         self.candidate.each_ref().map(|kernel| kernel.output)
     }
 
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         source: &Source<'_>,
         routing: &Routing,
         sparse: &SparseBuffers,
@@ -68,7 +68,7 @@ impl Replay {
         args: &mut impl Iterator<Item = OsString>,
     ) -> Result<Self> {
         let module = source.device.load_cubin(artifact)?;
-        let worlds = WORLDS as usize;
+        let worlds = world_count();
         let skip: Vec<_> = (0..worlds)
             .map(|world| [u8::from(routing.initially_done(world))])
             .collect();
@@ -95,7 +95,7 @@ impl Replay {
         })
     }
 
-    pub(super) fn prepare_scale(&mut self, source: &Source<'_>) -> Result<CUdeviceptr> {
+    pub(crate) fn prepare_scale(&mut self, source: &Source<'_>) -> Result<CUdeviceptr> {
         let widths = source.words::<4>("mass_rownnz", DOFS)?;
         let offsets = source.words::<4>("mass_rowadr", DOFS)?;
         for (&width, &offset) in widths.iter().zip(&offsets) {
@@ -110,7 +110,7 @@ impl Replay {
                 return Err("invalid packed inertia diagonal".into());
             }
         }
-        let worlds = WORLDS as usize;
+        let worlds = world_count();
         let output = source.output(worlds)?;
         self.scale = Some(Kernel {
             module: self.candidate[0].module,
@@ -130,7 +130,7 @@ impl Replay {
         Ok(output)
     }
 
-    pub(super) fn scale_stage(&self, source: &Source<'_>) -> Result<CudaKernelStage<'_>> {
+    pub(crate) fn scale_stage(&self, source: &Source<'_>) -> Result<CudaKernelStage<'_>> {
         stage(
             source,
             self.scale.as_ref().ok_or("missing live inertia scale")?,
@@ -139,7 +139,7 @@ impl Replay {
         )
     }
 
-    pub(super) fn stages(&self, source: &Source<'_>) -> Result<Vec<CudaKernelStage<'_>>> {
+    pub(crate) fn stages(&self, source: &Source<'_>) -> Result<Vec<CudaKernelStage<'_>>> {
         let mut stages = stages(source, &self.candidate, &[3])?;
         if let Some(scale) = &self.scale {
             stages.push(stage(source, scale, 1, &[])?);
@@ -147,7 +147,7 @@ impl Replay {
         Ok(stages)
     }
 
-    pub(super) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
+    pub(crate) fn compare(&self, source: &Source<'_>, routing: &Routing) -> Result<usize> {
         let reference = self
             .reference
             .as_ref()
@@ -197,7 +197,7 @@ fn stage<'a>(
 ) -> Result<CudaKernelStage<'a>> {
     Ok(CudaKernelStage {
         function: source.device.get_function(kernel.module, &kernel.entry)?,
-        grid: [(WORLDS * width as u32).div_ceil(BLOCK), 1, 1],
+        grid: [(crate::worlds() * width as u32).div_ceil(BLOCK), 1, 1],
         block: [BLOCK, 1, 1],
         shared_bytes: 0,
         arguments: &kernel.arguments,
@@ -212,7 +212,7 @@ fn mass_arguments(
     vector: &Arg,
     skip: &Arg,
 ) -> Result<Vec<Arg>> {
-    let worlds = WORLDS as usize;
+    let worlds = world_count();
     Ok(vec![
         domain(&[worlds, DOFS], 1),
         contiguous(source.upload_narrow(&routing.mass_starts)?, 4, &[DOFS + 1]),
@@ -224,7 +224,7 @@ fn mass_arguments(
 }
 
 fn jacobian_arguments(sparse: &SparseBuffers, vector: &Arg, skip: &Arg) -> Vec<Arg> {
-    let worlds = WORLDS as usize;
+    let worlds = world_count();
     vec![
         domain(&[worlds, ROWS, 1], 1),
         contiguous(sparse.active_word, 4, &[worlds]),
@@ -261,9 +261,9 @@ fn prepare_pair(
     args: &mut impl Iterator<Item = OsString>,
 ) -> Result<(Kernel, Option<Kernel>)> {
     let kernel = |module, entry| -> Result<Kernel> {
-        let output = source.output(WORLDS as usize * width)?;
+        let output = source.output(world_count() * width)?;
         let mut arguments = inputs.clone();
-        arguments.push(contiguous(output, 4, &[WORLDS as usize, width]));
+        arguments.push(contiguous(output, 4, &[world_count(), width]));
         arguments.extend(options.iter().cloned());
         Ok(Kernel {
             module,
@@ -292,7 +292,7 @@ fn compare_product(
     width: usize,
 ) -> Result<usize> {
     let fetch = |address| -> Result<Vec<u8>> {
-        let mut bytes = vec![0; WORLDS as usize * width * size_of::<f32>()];
+        let mut bytes = vec![0; world_count() * width * size_of::<f32>()];
         source.device.copy_bytes_d2h(&mut bytes, address)?;
         Ok(bytes)
     };

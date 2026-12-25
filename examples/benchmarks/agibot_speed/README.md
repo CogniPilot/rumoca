@@ -1884,6 +1884,14 @@ CUDA stream before the generated search runs. The replay uses the reference
 group geometry and deterministic record capacity. It checks the upper
 Hessian and the lower-triangle cells cleared by the seed.
 
+This isolated clock diagnostic can need a large per-thread stack. The
+CUDA loader reports the entry frame, minimum stack and configured limit
+if a cubin exceeds the budget. For that diagnostic alone, extend the
+command below with `--cuda-stack-bytes 164704` if the linked
+`sonic_newton_search_next_tick` reports 164,704 bytes. Check the size
+for your build and available device memory before increasing the limit.
+Standalone training uses the cooperative search and needs no such override.
+
 ```sh
 nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
   "$RUMOCA" "$MSL_ROOT" "$BUILD/resident-newton" \
@@ -1951,7 +1959,11 @@ Use traces captured with `--post-line-gradient`. The verifier compares
 the done mask, iteration counters, overflow, and remaining-world count.
 It also checks final acceleration and force for the worlds that finish
 at this boundary. The optional `--replay-search-build "$BUILD/search"`
-reuses the cubin and generated layout from a previous verification.
+reuses the clock cubin and generated layout from a previous verification.
+Both `--reference-cooperative-search` and `--standalone-rollout` ignore
+this option. They require `cooperative_search.cubin` and skip the clock
+build, layout and scratch buffers. If a stage archive lacks this kernel,
+rerun in a fresh directory without `--replay-stages`.
 
 Add `--full-solve` with `--reference-convergence` to replay through
 retirement of every world. Continuing iterations use the generated
@@ -3408,14 +3420,19 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
   --warp-gradient --training-updates 2 --rollout-worlds 320 --rollout-samples 3
 ```
 
-The runner specializes the physics launch sizes at build time. The same
-policy module handles all sizes. Modelica folds six decisions per world
+The Rust runner takes the world count at launch. Changing it requires
+matching reference data and leaves the replay executable and policy module
+unchanged. Modelica folds six decisions per world
 into the accumulated gradient in world order, then normalizes over the
 whole batch. Each sample here contains 3,840 policy transitions, including
 the intermediate reset and ten Adam steps. Initialization and checks run
 outside the timing interval. The CLI accepts 1 to 8,192 worlds. Available
 device memory limits both the capture and the full-size scatter fallback.
 Use a smaller batch if either engine cannot fit the run.
+
+Add `--estimate-time` for a calibrated prediction before the timed samples.
+The [timing checks](../gpu_execution_time/README.md) also cover measuring
+alternative PPO block widths with `--calibrate-gradient`.
 
 For the stock default throughput control, use a single training update
 and add `--compare-warp-default`. This keeps the same linear policy,
@@ -3451,6 +3468,14 @@ This is a short hosted-policy benchmark. It does not exercise the Sim
 GUI, run the published SONIC network or train MJLab's default RSL-RL MLP.
 
 #### Checking the deployment
+
+Live paired captures record `force_transpose_threads` from Warp's
+occupancy probe. The standalone runner uses this width for the initial
+and iterative force transpose, with 16 bytes of dynamic shared memory
+per thread. On the RTX 3090 the 24-world capture used 448 threads per
+world and the 320-world capture used 192. Older archives without the
+field use 448. Recapture at the intended batch size on the comparison
+device before checking launch parity.
 
 Profile a separate deterministic pair using the same builds and one
 rollout sample. Use the unprofiled trials for timing.
@@ -3488,21 +3513,28 @@ and no off-device copies.
 
 #### Directed convex collision checks
 
-The framed kernel exports the Modelica call frame stride in
-`SonicConvexFrameBytes`. Both Rust launchers read the same linked
-constant and allocate one frame per thread in the graph. The grid uses
-the smaller of the queue's block count and the number of complete
-64-thread blocks that fit in `RUMOCA_SONIC_CONVEX_MIB` (default 2,048
-MiB). A smaller grid strides over the full candidate queue. A budget
-below one block fails before launch. Dependent geometry families reuse
-the allocation. Independent graphs own separate allocations.
+The Newton and convex runners check every launchable entry in each
+linked cubin before loading it, including on replay. The larger of the
+entry frame and minimum stack must fit `--cuda-stack-bytes`
+(default 4,096 bytes per thread). The `CUDA stack` log reports the peak
+and its kernel. Missing or malformed stack metadata fails verification.
 
-NVCC still controls local storage for calls and spills. On fresh and
-replayed framed kernels, xtask checks the linked parameter layout and
-limits both the entry frame and minimum stack metadata to 4,096 bytes
-per thread. Missing or malformed metadata fails verification. Explicit
-replay of an older unframed entry retains its original launch and prints
-a diagnostic. That baseline has no frame pool or stack limit.
+The convex kernel separately publishes its Modelica call frame stride
+in `SonicConvexFrameBytes`. Both Rust launchers allocate one frame per
+worker. `--cuda-frame-mib` sets the pool budget in MiB.
+The default is 2,048 MiB.
+The grid uses the smaller of the queue's block count and the number of
+complete 64-thread blocks that fit. A smaller grid strides over the full
+queue. A budget below one block fails before launch. Dependent geometry
+families reuse the allocation. Independent graphs own separate allocations.
+
+xtask checks the convex parameter layout. Only explicit replay of the
+historical single-entry `SonicConvexPairContacts` cubin can exceed the
+stack limit. It retains its original launch without a frame pool and
+prints `Replaying unbounded baseline` when over budget. A missing stride
+on a framed kernel always fails. To rebuild, use fresh output directories
+and omit `--replay-cubin` for the directed check or `--replay-stages` for
+the paired run.
 
 Walking can launch a convex family without any candidates. Exercise
 the box–box and box–mesh kernels separately with a Warp reference.

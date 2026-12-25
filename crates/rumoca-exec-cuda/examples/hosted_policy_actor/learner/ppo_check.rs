@@ -4,11 +4,8 @@
 //! Independent scalar check of the generated HostedPPO update after timing.
 //! Recompute from the recorded behavior rollout, never the device's target or gradient.
 
-use super::Result;
-use super::{COUNT, STEPS};
+use super::{DECISIONS, Result, transitions};
 
-const DECISIONS: usize = STEPS / 4;
-const SAMPLES: usize = DECISIONS * COUNT;
 const FEATURES: usize = 32;
 const ACTIONS: usize = 29;
 const CRITIC: usize = ACTIONS * FEATURES;
@@ -49,10 +46,11 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 impl Rollout<'_> {
     fn check(&self) -> Result<()> {
+        let samples = transitions();
         for (name, values, count) in [
-            ("observations", self.observations, SAMPLES * FEATURES),
-            ("rewards", self.rewards, SAMPLES),
-            ("noise", self.noise, SAMPLES * ACTIONS),
+            ("observations", self.observations, samples * FEATURES),
+            ("rewards", self.rewards, samples),
+            ("noise", self.noise, samples * ACTIONS),
             ("behavior", self.behavior, PARAMETERS),
         ] {
             if values.len() != count || values.iter().any(|x| !x.is_finite()) {
@@ -69,11 +67,13 @@ impl Rollout<'_> {
     // PPO.advantages with the last transition terminal. Behavior values remain
     // fixed across all optimization epochs even as the current critic changes.
     fn targets(&self) -> Vec<Target> {
-        let mut targets = vec![Target::default(); SAMPLES];
-        for world in 0..COUNT {
+        let worlds = crate::worlds() as usize;
+        let samples = transitions();
+        let mut targets = vec![Target::default(); samples];
+        for world in 0..worlds {
             let (mut next_value, mut next_advantage) = (0.0, 0.0);
             for decision in (0..DECISIONS).rev() {
-                let sample = decision * COUNT + world;
+                let sample = decision * worlds + world;
                 let old_value = dot(&self.behavior[CRITIC..], self.observation(sample));
                 let residual = self.rewards[sample] + 0.99 * next_value - old_value;
                 let advantage = residual + 0.99 * 0.95 * next_advantage;
@@ -123,7 +123,9 @@ impl Rollout<'_> {
     fn gradient(&self, weights: &[f64], targets: &[Target]) -> [f64; PARAMETERS] {
         let mut gradient = [0.0; PARAMETERS];
         // Inputs are decision-major. HostedPPO accumulates one world at a time.
-        let order = (0..COUNT).flat_map(|world| (world..SAMPLES).step_by(COUNT));
+        let worlds = crate::worlds() as usize;
+        let samples = transitions();
+        let order = (0..worlds).flat_map(|world| (world..samples).step_by(worlds));
         for sample in order {
             let slopes = self.slopes(sample, weights, targets[sample]);
             let observation = self.observation(sample);
@@ -143,7 +145,7 @@ impl Optimizer {
         if !norm.is_finite() {
             return Err(format!("non-finite PPO gradient norm at step {step}").into());
         }
-        let divisor = norm.max(SAMPLES as f64);
+        let divisor = norm.max(transitions() as f64);
         let correction1 = 1.0 - BETA1.powi(step);
         let correction2 = 1.0 - BETA2.powi(step);
         for (i, g) in gradient.iter().enumerate() {
@@ -268,10 +270,11 @@ mod tests {
     fn analytic_actor_and_critic_step_rejects_corrupt_device_results() {
         // An isolated terminal sample contributes to just two coefficients.
         // Earlier decisions have nonzero advantages but zero observations.
-        let mut observations = vec![0.0; SAMPLES * FEATURES];
-        let mut rewards = vec![0.0; SAMPLES];
-        let mut noise = vec![0.0; SAMPLES * ACTIONS];
-        let sample = SAMPLES - 1;
+        let samples = transitions();
+        let mut observations = vec![0.0; samples * FEATURES];
+        let mut rewards = vec![0.0; samples];
+        let mut noise = vec![0.0; samples * ACTIONS];
+        let sample = samples - 1;
         observations[sample * FEATURES + 7] = 1.0;
         rewards[sample] = 1.0;
         noise[sample * ACTIONS + 2] = 0.5;
@@ -286,7 +289,7 @@ mod tests {
         let mut weights = [0.0; PARAMETERS];
         let mut first = [0.0; PARAMETERS];
         let mut second = [0.0; PARAMETERS];
-        let divisor = (SAMPLES as f64).max(104.0_f64.sqrt());
+        let divisor = (samples as f64).max(104.0_f64.sqrt());
         for (index, gradient) in [(actor, -10.0), (critic, -2.0)] {
             let direction = gradient / divisor;
             first[index] = 0.1 * direction;
@@ -342,9 +345,10 @@ mod tests {
             first: &first,
             second: &second,
         };
-        let observations = vec![0.0; SAMPLES * FEATURES];
-        let rewards = vec![0.0; SAMPLES];
-        let noise = vec![0.0; SAMPLES * ACTIONS];
+        let samples = transitions();
+        let observations = vec![0.0; samples * FEATURES];
+        let rewards = vec![0.0; samples];
+        let noise = vec![0.0; samples * ACTIONS];
         let rollout = || Rollout {
             observations: &observations,
             rewards: &rewards,
@@ -388,8 +392,9 @@ mod tests {
             second: [0.0; PARAMETERS],
         };
         let mut gradient = [0.0; PARAMETERS];
-        gradient[0] = 3.0 * SAMPLES as f64;
-        gradient[CRITIC] = 4.0 * SAMPLES as f64;
+        let samples = transitions();
+        gradient[0] = 3.0 * samples as f64;
+        gradient[CRITIC] = 4.0 * samples as f64;
         for step in 1..=2 {
             assert!(state.advance(&gradient, step).is_ok());
         }
@@ -403,16 +408,18 @@ mod tests {
 
     #[test]
     fn finite_world_returns_and_clipping_use_frozen_behavior() {
-        let mut observations = vec![0.0; SAMPLES * FEATURES];
-        let mut rewards = vec![0.0; SAMPLES];
-        let mut noise = vec![0.0; SAMPLES * ACTIONS];
+        let worlds = crate::worlds() as usize;
+        let samples = transitions();
+        let mut observations = vec![0.0; samples * FEATURES];
+        let mut rewards = vec![0.0; samples];
+        let mut noise = vec![0.0; samples * ACTIONS];
         let mut behavior = [0.0; PARAMETERS];
-        let sample = SAMPLES - COUNT - 1;
+        let sample = samples - worlds - 1;
         observations[sample * FEATURES] = 1.0;
-        observations[(sample + COUNT) * FEATURES] = 2.0;
+        observations[(sample + worlds) * FEATURES] = 2.0;
         noise[sample * ACTIONS] = 1.0;
-        rewards[sample + COUNT] = 3.0;
-        if COUNT > 1 {
+        rewards[sample + worlds] = 3.0;
+        if worlds > 1 {
             rewards[sample + 1] = -10.0;
         }
         behavior[CRITIC] = 0.5;
@@ -424,7 +431,7 @@ mod tests {
         };
         let targets = rollout.targets();
         let target = targets[sample];
-        assert_eq!(targets[sample + COUNT].advantage, 2.0);
+        assert_eq!(targets[sample + worlds].advantage, 2.0);
         assert_eq!(target.advantage, 0.99 - 0.5 + 0.99 * 0.95 * 2.0);
         assert_eq!(target.value, target.advantage + 0.5);
         let mut current = behavior;

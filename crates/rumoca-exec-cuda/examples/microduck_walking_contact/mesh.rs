@@ -3,14 +3,14 @@
 
 //! Pack the two static sole hulls without changing the adjacency or face order.
 
-use super::{GEOMS, Result, Trace};
+use crate::{GEOMS, Result, Trace};
 
 const VERTICES: usize = 64;
 const INCIDENT: usize = 9;
 const MESHES: usize = 39;
 
 #[derive(Default)]
-pub(super) struct Hulls {
+pub(crate) struct Hulls {
     pub vertex: Vec<f32>,
     pub neighbor: Vec<i64>,
     pub face_count: Vec<i64>,
@@ -74,7 +74,7 @@ impl Mesh {
 }
 
 impl Hulls {
-    pub(super) fn load(trace: &Trace, soles: [i32; 2]) -> Result<Self> {
+    pub(crate) fn load(trace: &Trace, soles: [i32; 2]) -> Result<Self> {
         let data = trace.ints("geom_dataid", GEOMS)?;
         let graph_start = trace.ints("mesh_graphadr", MESHES)?;
         let vertex_start = trace.ints("mesh_vertadr", MESHES)?;

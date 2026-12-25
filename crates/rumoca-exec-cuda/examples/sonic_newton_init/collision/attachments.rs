@@ -3,9 +3,8 @@
 
 //! Bind the four SONIC 089 sites and two lights to the live rigid body frames.
 
-use super::{
-    Arg, BODIES, Buffers, CUdeviceptr, Kernel, Result, Source, WORLDS_USIZE, bind, resident,
-};
+use super::{Arg, BODIES, Buffers, CUdeviceptr, Kernel, Result, Source, bind, resident};
+use crate::world_count;
 
 const SITES: usize = 4;
 const LIGHTS: usize = 2;
@@ -82,7 +81,7 @@ pub(super) fn prepare(source: &Source<'_>, buffers: &mut Buffers) -> Result<Opti
         &indices("light_targetbodyid", LIGHTS)?,
     )?;
     for (name, width) in OUTPUTS {
-        buffers.bind(name, source.output(width * WORLDS_USIZE)?)?;
+        buffers.bind(name, source.output(width * world_count())?)?;
     }
     let frame = |entry, items, fields: &[&str]| {
         let mut args: Vec<_> = fields
@@ -90,7 +89,7 @@ pub(super) fn prepare(source: &Source<'_>, buffers: &mut Buffers) -> Result<Opti
             .map(|field| Arg::Address(buffers[field]))
             .collect();
         args.extend([Arg::Unsigned(items as u32), Arg::Unsigned(BODIES as u32)]);
-        let stage = resident::kernel(WORLDS_USIZE, "geometry", entry, items, args);
+        let stage = resident::kernel(world_count(), "geometry", entry, items, args);
         bind(source, stage, &[])
     };
     let sites = frame(

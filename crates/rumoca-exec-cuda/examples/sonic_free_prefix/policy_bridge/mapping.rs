@@ -10,16 +10,16 @@ use crate::{
 use rumoca_exec_cuda::{CUdeviceptr, CudaDriver};
 use std::{fs, path::Path};
 
-pub(super) const ACTIONS: usize = 29;
+pub(crate) const ACTIONS: usize = 29;
 
-pub(super) struct Mapping {
-    pub(super) position: Vec<usize>,
-    pub(super) velocity: Vec<usize>,
-    pub(super) motors: Vec<usize>,
+pub(crate) struct Mapping {
+    pub(crate) position: Vec<usize>,
+    pub(crate) velocity: Vec<usize>,
+    pub(crate) motors: Vec<usize>,
 }
 
 impl Mapping {
-    pub(super) fn from_archive(archive: &Path) -> Result<Self> {
+    pub(crate) fn from_archive(archive: &Path) -> Result<Self> {
         let trnid = indices(archive, "actuator_trnid", 2 * MOTORS)?;
         let qpos = indices(archive, "jnt_qposadr", JOINTS)?;
         let dof = indices(archive, "jnt_dofadr", JOINTS)?;
@@ -60,7 +60,7 @@ fn indices(archive: &Path, name: &str, count: usize) -> Result<Vec<usize>> {
         .collect())
 }
 
-pub(super) fn upload_indices(driver: &CudaDriver, ids: &[usize]) -> Result<CUdeviceptr> {
+pub(crate) fn upload_indices(driver: &CudaDriver, ids: &[usize]) -> Result<CUdeviceptr> {
     let bytes: Vec<u8> = ids
         .iter()
         .flat_map(|&id| (id as u32).to_le_bytes())

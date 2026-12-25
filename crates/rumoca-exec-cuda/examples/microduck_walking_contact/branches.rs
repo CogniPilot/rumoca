@@ -3,7 +3,7 @@
 
 //! Publish one checked branch layout for all walking worlds.
 
-use super::{
+use crate::{
     Arg, BODIES, BRANCHES, Buffers, CudaDriver, JOINTS, POSITIONS, Result, Trace, real, upload32,
 };
 
@@ -96,7 +96,7 @@ impl Layout {
     }
 }
 
-pub(super) fn arguments(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
+pub(crate) fn arguments(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
     use Arg::{Address, Unsigned};
     let starts = trace.ints("body_branch_start", BRANCHES + 1)?;
     let branches = trace.ints("body_branches", 19)?;

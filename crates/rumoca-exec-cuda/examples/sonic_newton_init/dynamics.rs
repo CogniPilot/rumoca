@@ -3,7 +3,9 @@
 
 //! Bind resident kinematics, inertia, and force stages to the Newton state.
 
-use crate::{CUdeviceptr, Result, Source, State, WORLDS, collision, iteration::Kernel, resident};
+use crate::{
+    CUdeviceptr, Result, Source, State, collision, iteration::Kernel, resident, world_count,
+};
 use std::collections::BTreeMap;
 
 pub(crate) fn enabled(source: &Source<'_>) -> bool {
@@ -89,7 +91,7 @@ pub(crate) fn prepare(source: &Source<'_>, state: &State) -> Result<Prepared> {
 }
 
 fn bind_buffers(source: &Source<'_>, state: &State) -> Result<resident::Buffers> {
-    let worlds = WORLDS as usize;
+    let worlds = world_count();
     let pose = state
         .pose
         .ok_or("resident dynamics requires an Euler pose")?;

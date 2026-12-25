@@ -6,12 +6,11 @@
 use super::{MATRIX, PADDED, SECTOR, WARP, empty_scatter, empty_tensor, scatter::Scatter};
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, ROWS, Result,
-    Routing, Source, WORLDS, compare, compare_cells, row_update,
+    Routing, Source, compare, compare_cells, row_update,
     warp_abi::{contiguous, domain},
+    world_count, worlds,
 };
 use std::path::Path;
-
-const WORLD_COUNT: usize = WORLDS as usize;
 
 struct Layout {
     slots: u32,
@@ -41,7 +40,7 @@ impl Layout {
         let per_thread = (ROWS as u32).div_ceil(slots) * entries;
         Ok(Self {
             slots,
-            records: WORLD_COUNT * (slots * WARP * per_thread) as usize,
+            records: world_count() * (slots * WARP * per_thread) as usize,
         })
     }
 }
@@ -109,7 +108,7 @@ impl Replay {
         rows: &row_update::Replay,
     ) -> Result<Self> {
         let layout = Layout::read(source, routing)?;
-        let matrix = source.output(WORLD_COUNT * MATRIX)?;
+        let matrix = source.output(world_count() * MATRIX)?;
         let fault = source.upload(&[0_u32.to_le_bytes()], 0)?;
         let [radix, binned] = &initial.scatter_artifacts;
         let scatter = Scatter::prepare(
@@ -118,23 +117,23 @@ impl Replay {
             Path::new(binned),
             source.capacities.delta(layout.records),
             matrix,
-            WORLD_COUNT * MATRIX,
+            world_count() * MATRIX,
         )?;
         let [state, ids, counts] = rows.hessian_inputs();
         // The resident grouped seed and incremental deployment share the sparse Jacobian descriptors.
         let topology = &initial.arguments[1][8..13];
         let mut arguments = vec![domain(
-            &[WORLD_COUNT, layout.slots as usize, WARP as usize],
+            &[world_count(), layout.slots as usize, WARP as usize],
             1,
         )];
         arguments.extend_from_slice(topology);
         arguments.extend([
-            contiguous(state, 4, &[WORLD_COUNT, ROWS]),
+            contiguous(state, 4, &[world_count(), ROWS]),
             empty_tensor(),
-            contiguous(ids, 4, &[WORLD_COUNT, ROWS]),
-            contiguous(counts, 4, &[WORLD_COUNT]),
+            contiguous(ids, 4, &[world_count(), ROWS]),
+            contiguous(counts, 4, &[world_count()]),
             Arg::Unsigned(layout.slots),
-            contiguous(matrix, 4, &[WORLD_COUNT, PADDED, PADDED]),
+            contiguous(matrix, 4, &[world_count(), PADDED, PADDED]),
             Arg::Unsigned(1),
             Arg::Unsigned(0),
             Arg::Address(fault),
@@ -169,7 +168,7 @@ impl Replay {
         stages.push(CudaGraphStage::Copy {
             source: self.init_matrix,
             destination: self.matrix,
-            bytes: WORLD_COUNT * MATRIX * size_of::<f32>(),
+            bytes: world_count() * MATRIX * size_of::<f32>(),
             predecessors: &[],
         });
         // Like the reference side stream, Hessian contributions only wait for the row update.
@@ -177,7 +176,7 @@ impl Replay {
             function: source
                 .device
                 .get_function(self.module, "sonic_newton_hessian_delta")?,
-            grid: [(WORLDS * self.slots * WARP).div_ceil(BLOCK), 1, 1],
+            grid: [(worlds() * self.slots * WARP).div_ceil(BLOCK), 1, 1],
             block: [BLOCK, 1, 1],
             shared_bytes: 0,
             arguments: &self.arguments,

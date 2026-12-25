@@ -1,13 +1,13 @@
 //! By-value argument words for the pinned Warp launch layout.
 
-use super::Arg;
+use crate::Arg;
 use rumoca_exec_cuda::CUdeviceptr;
 
 const fn word_pair(low: usize, high: usize) -> u64 {
     (low as u64) | ((high as u64) << 32)
 }
 
-pub(super) fn domain(shape: &[usize], lanes_per_coordinate: usize) -> Arg {
+pub(crate) fn domain(shape: &[usize], lanes_per_coordinate: usize) -> Arg {
     assert!((1..=3).contains(&shape.len()));
     let mut words = vec![word_pair(shape[0], shape.get(1).copied().unwrap_or(0))];
     if let Some(&third) = shape.get(2) {
@@ -20,7 +20,7 @@ pub(super) fn domain(shape: &[usize], lanes_per_coordinate: usize) -> Arg {
     Arg::Aggregate(words.into_boxed_slice())
 }
 
-pub(super) fn contiguous(data: CUdeviceptr, element_bytes: usize, shape: &[usize]) -> Arg {
+pub(crate) fn contiguous(data: CUdeviceptr, element_bytes: usize, shape: &[usize]) -> Arg {
     let mut sizes = [0; 4];
     let mut strides = [0; 4];
     let mut stride = element_bytes;
