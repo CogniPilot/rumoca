@@ -776,10 +776,24 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The macOS and Windows test builds report how long each crate took, so
+      # their time can be read from the run. The report changes neither what is
+      # built nor what is tested, and the steps that record it cannot fail the
+      # job. The v0.10.3 recovery checkout predates the option.
       - name: Run workspace tests
         if: runner.os == 'macOS' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
-        run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
+        run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+
+      # Cargo's report joins compiling and linking; this tells them apart.
+      - name: Sample compiler and linker processes (Windows)
+        if: runner.os == 'Windows' && matrix.part == 'test'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        run: >-
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-File',
+          '.github/scripts/sample-build-processes.ps1', 'target/build-processes.csv'
 
       - name: Run workspace tests (Windows unlocked launcher)
         if: runner.os == 'Windows' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
@@ -796,7 +810,20 @@ jobs:
           launcher_dir=$(mktemp -d "$runner_temp/rumoca-xtask.XXXXXX")
           trap 'rm -rf -- "$launcher_dir"' EXIT
           cp -- "$target_dir/debug/xtask.exe" "$launcher_dir/xtask.exe"
-          bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace
+          bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+
+      - name: Upload build timings (macOS and Windows)
+        if: runner.os != 'Linux' && matrix.part == 'test' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-timings-${{ matrix.os }}
+          path: |
+            target/cargo-timings/cargo-timing.html
+            target/build-processes.csv
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build all binaries
         if: matrix.part == 'lint' || matrix.part == 'binaries'
@@ -1487,7 +1514,18 @@ jobs:
           monitor &
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
-          ./target/debug/xtask coverage run
+          ./target/debug/xtask coverage run ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+
+      - name: Upload build timings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-timings-coverage
+          path: target/llvm-cov-target/cargo-timings/cargo-timing.html
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Generate trim candidate inventory
         run: |

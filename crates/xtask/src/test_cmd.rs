@@ -98,11 +98,21 @@ pub(crate) const COVERAGE_TEST_FEATURES: &[&str] = &[
 /// on Linux also the heavy Solve regressions and the MSL harness unit tests)
 /// are folded into this one nextest build: their features are test-only
 /// markers, so the test profile compiles once instead of once per feature set.
-pub(crate) fn run_workspace_tests(root: &Path) -> Result<()> {
-    crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
-    let args = workspace_nextest_args(cfg!(target_os = "linux"), None);
-    run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+pub(crate) fn run_workspace_tests(root: &Path, timings: bool) -> Result<()> {
+    run_workspace_nextest(root, None, timings)?;
     run_workspace_doctests(root)
+}
+
+/// The nextest part of [`run_workspace_tests`]: every test, or one
+/// partition. With `timings`, Cargo also writes its build report; the build
+/// and the tests are the same.
+fn run_workspace_nextest(root: &Path, partition: Option<&str>, timings: bool) -> Result<()> {
+    crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
+    let mut args = workspace_nextest_args(cfg!(target_os = "linux"), partition);
+    if timings {
+        args.push("--timings".to_string());
+    }
+    run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// The `cargo nextest` arguments of the one workspace test build's unit and
@@ -195,6 +205,10 @@ pub(crate) struct WorkspaceArgs {
     /// Run only the workspace doctests (`cargo test --doc`).
     #[arg(long)]
     doc: bool,
+    /// Have Cargo report how long each crate of the test build took, in
+    /// `cargo-timings` under the target directory.
+    #[arg(long, conflicts_with = "doc")]
+    timings: bool,
 }
 
 impl WorkspaceArgs {
@@ -203,11 +217,9 @@ impl WorkspaceArgs {
         if self.doc {
             run_workspace_doctests(root)
         } else if let Some(partition) = self.nextest_partition.as_deref() {
-            crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
-            let args = workspace_nextest_args(cfg!(target_os = "linux"), Some(partition));
-            run_cargo(root, &args.iter().map(String::as_str).collect::<Vec<_>>())
+            run_workspace_nextest(root, Some(partition), self.timings)
         } else {
-            run_workspace_tests(root)
+            run_workspace_tests(root, self.timings)
         }
     }
 }

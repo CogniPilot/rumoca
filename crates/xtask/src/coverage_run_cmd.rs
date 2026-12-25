@@ -17,6 +17,19 @@ pub(crate) struct CoverageCargoArgs {
     pub(crate) summary_report: Vec<String>,
 }
 
+impl CoverageCargoArgs {
+    /// With `timings`, the test run also writes Cargo's build report. `cargo
+    /// llvm-cov` hands Cargo a flag it does not know only when the `test` it
+    /// runs by default is named.
+    pub(crate) fn with_timings(mut self, timings: bool) -> Self {
+        if timings {
+            self.test.insert(1, "test".to_string());
+            self.test.push("--timings".to_string());
+        }
+        self
+    }
+}
+
 pub(crate) fn cargo_args(args: &CoverageRunArgs) -> CoverageCargoArgs {
     let package_args = package_args(&args.packages);
     let mut full_args = vec!["llvm-cov".to_string()];
@@ -123,6 +136,19 @@ mod tests {
             args.summary_report.last().map(String::as_str),
             Some("target/llvm-cov/workspace-summary.json")
         );
+    }
+
+    #[test]
+    fn timings_only_name_the_default_test_command_and_add_the_report() {
+        let run = CoverageRunArgs {
+            no_clean: false,
+            packages: Vec::new(),
+        };
+        let plain = cargo_args(&run).with_timings(false).test;
+        let timed = cargo_args(&run).with_timings(true).test;
+        assert_eq!(timed[..2], ["llvm-cov", "test"]);
+        assert_eq!(timed[2..timed.len() - 1], plain[1..]);
+        assert_eq!(timed.last().map(String::as_str), Some("--timings"));
     }
 
     #[test]
