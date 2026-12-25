@@ -368,6 +368,83 @@ fn test_typecheck_instanced_uses_modifier_source_scope_for_bindings() {
     );
 }
 
+/// MLS §7.2.4 reads a modification binding where it was written; a written
+/// scope the instance tree does not hold is refused, never read elsewhere.
+#[test]
+fn test_typecheck_instanced_refuses_a_binding_written_in_an_unknown_body() {
+    let source = r#"
+        record LeftPayload
+            Real x;
+        end LeftPayload;
+        record RightPayload
+            Real x;
+        end RightPayload;
+        model Holder
+            LeftPayload payload;
+        end Holder;
+        model Test
+            RightPayload payload;
+            Holder holder;
+        end Test;
+    "#;
+    let parsed = parse(source);
+    let resolved = resolve(parsed).expect("resolve should succeed");
+    let tree = resolved.into_inner();
+    let test = tree
+        .get_class_by_qualified_name("Test")
+        .expect("Test class");
+    let holder = tree
+        .get_class_by_qualified_name("Holder")
+        .expect("Holder class");
+
+    let mut overlay = InstanceOverlay::new();
+    add_instanced_component(
+        &mut overlay,
+        "payload",
+        test.components.get("payload").expect("outer payload"),
+        false,
+    );
+    add_instanced_component(
+        &mut overlay,
+        "holder",
+        test.components.get("holder").expect("holder component"),
+        false,
+    );
+    let nested = holder.components.get("payload").expect("nested payload");
+    let mut outer_payload_ref = make_comp_ref("payload");
+    outer_payload_ref.parts[0].ident.location = nested.location.clone();
+    let nested_id = overlay.alloc_id();
+    overlay.add_component(InstanceData {
+        instance_id: nested_id,
+        qualified_name: QualifiedName::from_dotted("holder.payload"),
+        source_location: nested.location.clone(),
+        type_name: nested.type_name.to_string(),
+        type_def_id: nested.type_def_id,
+        binding: Some(Expression::ComponentReference(outer_payload_ref)),
+        binding_source_scope: Some(rumoca_ir_ast::SourceScope::Occurrence(
+            rumoca_ir_ast::BodyId(rumoca_core::InstanceId(999_999)),
+        )),
+        binding_from_modification: true,
+        is_primitive: false,
+        ..Default::default()
+    });
+
+    let diagnostics = typecheck_instanced(&tree, &mut overlay, "Test")
+        .expect_err("a binding written in a body the instance tree lacks is a fault");
+    let messages = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code.as_deref() == Some("ET000"))
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        messages.contains(
+            &"missing source context: component occurrence `holder.payload` was written in a \
+              scope the instance tree does not hold: no class body has instance id 999999"
+        ),
+        "expected the unknown-scope refusal, got: {diagnostics:?}"
+    );
+}
+
 #[test]
 fn test_typecheck_instanced_uses_modifier_source_scope_for_structural_values() {
     let source = r#"
