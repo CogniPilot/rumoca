@@ -209,6 +209,9 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-binned \
 
 The walking build looks for `binned/generated` beside its output directory.
 Pass `--binned DIR` to use a different build.
+For the fixed-offset Modelica carry calculation, add `--aligned-bins`
+to `cuda-binned` and generate a fresh walking cubin against those
+headers. Omit `--replay-walking` for this first run.
 
 Capture the flat walking task with the pinned reference interpreter and an
 existing checkpoint. Choose fresh output directories. The default capture

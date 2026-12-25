@@ -170,6 +170,94 @@ package BinnedSum "Warp run-to-run deterministic sum of Binary32 scatter contrib
     end if;
   end mergeBinary32;
 
+  function alignedSeed "Derive successive fold-three units from the leading bin"
+    input Real contribution;
+    input Integer exponentField, fraction;
+    output Real seed[6];
+  protected
+    Integer index;
+    Real value, first, middle, last;
+  algorithm
+    index := if exponentField == 0 then (if fraction >= 131072 then 19 else lastBin)
+      elseif exponentField == 255 then lastBin else div(254 - exponentField, 13);
+    value := if exponentField == 255 then 0 else contribution;
+    (first, middle, last) := consecutiveUnits(index);
+    seed := {first, middle, last, if index == 0 then 2048 else 1,
+      if index == 0 then value*compression else value, value};
+  end alignedSeed;
+
+  function alignedDeposit "Normalize each primary by one exact carry unit"
+    input Real contribution, primary[2], finalOdd, units[3];
+    input Integer exponentField;
+    output Real accumulator[7];
+  protected
+    Real third;
+    Boolean low1, low2, low3;
+  algorithm
+    if exponentField == 255 then
+      accumulator := {0 + contribution, 0, 0, 0, 0, 0, 0};
+    else
+      // The anchor is 6u. A deposited primary lies in [5u, 7u).
+      // Moving the high digit into the carry gives a primary in [6u, 7u).
+      third := 6*units[3] + finalOdd;
+      low1 := primary[1] < 6*units[1];
+      low2 := primary[2] < 6*units[2];
+      low3 := third < 6*units[3];
+      accumulator := {if low1 then primary[1] + units[1] else primary[1],
+                      if low2 then primary[2] + units[2] else primary[2],
+                      if low3 then third + units[3] else third,
+                      if low1 then -1 else 0, if low2 then -1 else 0, if low3 then -1 else 0, 0};
+    end if;
+  end alignedDeposit;
+
+  function alignedMerge "Merge normalized fold-three bins at fixed offsets"
+    input Real left[6], right[6];
+    input Integer leftField, rightField;
+    output Real accumulator[7];
+  protected
+    Integer leftIndex, rightIndex, shift;
+    Real base[6], aligned[6], first, middle, last, a, b, c, ca, cb, cc;
+    Boolean high1, high2, high3;
+  algorithm
+    if right[1] == 0 then
+      accumulator := cat(1, left, {0.0});
+    elseif left[1] == 0 then
+      accumulator := cat(1, right, {0.0});
+    elseif leftField == 255 or rightField == 255 then
+      accumulator := cat(1, left, {0.0});
+      accumulator[1] := left[1] + right[1];
+    else
+      leftIndex := div(266 - leftField, 13);
+      rightIndex := div(266 - rightField, 13);
+      shift := abs(leftIndex - rightIndex);
+      base := if leftIndex <= rightIndex then left else right;
+      aligned := if leftIndex <= rightIndex then right else left;
+      (first, middle, last) := consecutiveUnits(min(leftIndex, rightIndex));
+      // Subtract the anchor before adding to preserve the original rounding.
+      a := if shift == 0 then base[1] + (aligned[1] - 6*first) else base[1];
+      b := if shift < 2 then base[2] +
+        ((if shift == 0 then aligned[2] else aligned[1]) - 6*middle) else base[2];
+      c := if shift < 3 then base[3] +
+        ((if shift == 0 then aligned[3] elseif shift == 1 then aligned[2] else aligned[1]) - 6*last)
+        else base[3];
+      ca := if shift == 0 then base[4] + aligned[4] else base[4];
+      cb := if shift < 2 then base[5] + (if shift == 0 then aligned[5] else aligned[4]) else base[5];
+      cc := if shift < 3 then base[6] +
+        (if shift == 0 then aligned[6] elseif shift == 1 then aligned[5] else aligned[4])
+        else base[6];
+      // Two normalized residues sum to less than 2u, giving at most one carry.
+      high1 := a >= 7*first;
+      high2 := b >= 7*middle;
+      high3 := c >= 7*last;
+      accumulator := {if high1 then a - first else a,
+                      if high2 then b - middle else b,
+                      if high3 then c - last else c,
+                      if high1 then ca + 1 else ca,
+                      if high2 then cb + 1 else cb,
+                      if high3 then cc + 1 else cc, 0};
+    end if;
+  end alignedMerge;
+
 protected
   constant Integer lastBin = 20;
   constant Integer empty = lastBin + 1;
@@ -200,6 +288,15 @@ protected
   algorithm
     unit := if index <= 0 then 2.0^125 else carryUnit(min(lastBin, index));
   end clampedCarryUnit;
+
+  function consecutiveUnits "Handle the compressed leading bin and clamped subnormal tail"
+    input Integer index;
+    output Real first, middle, last;
+  algorithm
+    first := clampedCarryUnit(index);
+    middle := if index == 0 then 2.0^124 elseif index >= lastBin then first else first*2.0^(-13);
+    last := if index >= lastBin - 1 then middle else middle*2.0^(-13);
+  end consecutiveUnits;
 
   function exponent "Exponent of a bin's reference significand of 1.5"
     input Integer index;

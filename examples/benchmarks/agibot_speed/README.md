@@ -3033,11 +3033,23 @@ This command emits `binned_reduce.cubin`, `binned_apply.cubin`, and their
 CUDA shared libraries. The Rust probe checks one, three and six components,
 for 16 and 65,539 input records, and saves `binned_graph.dot`.
 
+Add `--aligned-bins` to generate the fixed-offset Modelica reduction.
+It computes three consecutive carry units from the first exponent.
+Each normalized primary lies between six and seven units, excluding
+seven. A merge can therefore add at most one carry. Comparisons with
+the exact anchors replace conversions between integer and real bit
+patterns during normalization. The rounding and publication owners
+remain shared with the original `WarpBinnedReduce` path. Rebuild any
+gradient or walking cubin that embeds the headers after changing this
+option. Replaying the old cubin keeps the old operators.
+
 Pass `--reference-warp "$WARP_LIBRARY"` with the Warp 1.20.1 native shared
 library to compare the same inputs through its CUDA ABI. The reference
 comparison adds a mixed-magnitude fixture with signed zero, subnormals,
-infinities and NaNs. It saves `binned_reference_graph.dot` and checks
-15,000 Binary32 destination fields bitwise. Both the build and the
+infinities and NaNs. Cancellation tests span every finite exponent, both
+signs and offsets of zero through three bins. The comparison saves
+`binned_reference_graph.dot` and checks 31,320 Binary32 destinations
+bitwise, including 16,320 cancellation cases. Both the build and the
 comparison run without Python. The candidate libraries link against CUDA
 and can be used independently of the reference shared library. For the
 65,539-record six-component case, the captured graphs matched 29 kernel

@@ -93,6 +93,21 @@ distinguish small speed changes from clock and load variation. This
 experiment times native hosted updates, excluding compilation, reference
 generation, UI and checkpoint storage.
 
+Repeating the 369-world AgiBot test with 128 gradient threads after
+[grouping convex pairs and indexing live contributions](../agibot_speed/README.md#measuring-the-optimized-deterministic-deployment)
+gave the following results. The second build changes the Modelica
+carry and alignment equations used by the same launch schedule.
+
+| Shared reduction | Replay estimate (ms) | Median of five (ms) | Error | CPU scheduling (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 88.312 | 88.888 | −0.65% | 58.33 |
+| `--aligned-bins` | 75.146 | 76.415 | −1.66% | 68.83 |
+
+Both builds submitted 55 graphs. Each build supplied its own measured
+durations, so the error measures replay prediction after calibration.
+It does not test whether hardware ceilings can predict the change in
+reduction time before compiling the second build.
+
 With the runtime batch selector and 32 gradient threads, a repeat run
 gave the following results. Both MicroDuck batches used the same Rust
 executable. Each row uses its own warm calibration.

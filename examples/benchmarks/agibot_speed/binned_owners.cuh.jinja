@@ -5,7 +5,7 @@
       ("ODD", ["integer"], [[]], "integer", [], false),
       ("NORMALIZE", ["integer"], [[]], "integer", [2], false),
   ] %}
-{%- elif model_name == "WarpBinnedReduce" %}
+{%- elif model_name == "WarpBinnedReduce" or model_name == "WarpBinnedAligned" %}
   {%- set signatures = [
       ("INIT", ["real", "integer", "integer"], [[], [], []], "real", [6], false),
       ("LANE", ["real", "real", "real", "real"], [[], [], [], []], "real", [2], false),
