@@ -12,6 +12,7 @@ pub(crate) struct FlattenGraphData {
 }
 
 pub(crate) struct OverlayScopeIndex<'a> {
+    overlay: &'a ast::InstanceOverlay,
     classes: rustc_hash::FxHashMap<ast::QualifiedName, &'a ast::ClassInstanceData>,
     components: rustc_hash::FxHashMap<ast::QualifiedName, &'a ast::InstanceData>,
     /// The path of each class body, by its id.
@@ -61,6 +62,7 @@ impl<'a> OverlayScopeIndex<'a> {
             .map(|component| (component.qualified_name.clone(), component))
             .collect();
         Self {
+            overlay,
             classes,
             components,
             bodies,
@@ -69,8 +71,15 @@ impl<'a> OverlayScopeIndex<'a> {
         }
     }
 
+    /// The instance tree this index was built from.
+    pub(crate) fn overlay(&self) -> &'a ast::InstanceOverlay {
+        self.overlay
+    }
+
     /// `scope` with its path. A scope the instance tree does not hold is a
     /// fault in Instantiate: it is refused, never read as another scope.
+    /// This is `ast::scope_path` with borrowed paths: Flatten asks for every
+    /// component, so it does not clone a path per lookup.
     pub(crate) fn scope(&self, id: ast::SourceScope) -> Result<Scope<'_>, FlattenError> {
         let path = match id {
             ast::SourceScope::Root => Some(&self.root),
@@ -824,14 +833,14 @@ fn source_scope_def_id(
 
 pub(crate) fn process_component_instances_for_flatten(
     flat: &mut flat::Model,
-    overlay: &ast::InstanceOverlay,
+    scope_index: &OverlayScopeIndex<'_>,
     component_override_map: &ComponentOverrideMap,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     component_members: &component_member_scope::ComponentMemberScopes,
 ) -> Result<(), FlattenError> {
     let mut import_cache = ImportCaches::default();
-    let scope_index = OverlayScopeIndex::new(tree, overlay);
+    let overlay = scope_index.overlay();
     transfer_instance_relations(flat, overlay)?;
     for instance_data in overlay.components.values() {
         if is_in_disabled_component(&instance_data.qualified_name, &overlay.disabled_components) {
@@ -850,7 +859,7 @@ pub(crate) fn process_component_instances_for_flatten(
             tree,
             class_index,
             import_cache: &mut import_cache,
-            scope_index: &scope_index,
+            scope_index,
             component_members,
             function_types: functions::FunctionTypeCatalog::new(overlay),
         })?;
@@ -881,14 +890,15 @@ fn track_top_level_component_markers(flat: &mut flat::Model, instance_data: &ast
 pub(crate) fn prepare_context_for_equation_flattening(
     ctx: &mut Context,
     flat: &mut flat::Model,
-    overlay: &ast::InstanceOverlay,
+    scope_index: &OverlayScopeIndex<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     model_name: &str,
     component_override_map: &ComponentOverrideMap,
 ) -> Result<FlattenGraphData, FlattenError> {
+    let overlay = scope_index.overlay();
     pre_collect_functions(ctx, overlay, tree, class_index)?;
-    extract_record_aliases(ctx, overlay, tree)?;
+    extract_record_aliases(ctx, scope_index, tree)?;
     for (outer, inner) in &overlay.outer_prefix_to_inner {
         ctx.record_aliases.insert(outer.clone(), inner.clone());
     }
@@ -901,7 +911,7 @@ pub(crate) fn prepare_context_for_equation_flattening(
             array_comprehension::expand_array_comprehension_bindings(
                 ctx,
                 flat,
-                overlay,
+                scope_index,
                 tree,
                 class_index,
                 component_override_map,
@@ -916,7 +926,7 @@ pub(crate) fn prepare_context_for_equation_flattening(
     inject_model_nested_class_constants(tree, class_index, model_name, ctx);
     inject_model_extends_redeclare_constants(tree, class_index, model_name, ctx);
     inject_enclosing_class_constants(tree, class_index, model_name, ctx)?;
-    inject_component_instance_nested_class_constants(tree, class_index, overlay, ctx);
+    inject_component_instance_nested_class_constants(tree, class_index, overlay, ctx)?;
     // Re-apply parameter lookup from materialized flat variables after
     // class/package constant injection so record rebindings override injected
     // declaration defaults (MLS §7.2.3/§7.2.4, §8.3.3 structural ranges).

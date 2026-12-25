@@ -74,12 +74,12 @@ pub(crate) fn has_expandable_array_comprehension_bindings(overlay: &ast::Instanc
 pub(crate) fn expand_array_comprehension_bindings(
     ctx: &mut Context,
     flat: &mut flat::Model,
-    overlay: &ast::InstanceOverlay,
+    scope_index: &OverlayScopeIndex<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     component_override_map: &ComponentOverrideMap,
 ) -> Result<bool, FlattenError> {
-    let scope_index = OverlayScopeIndex::new(tree, overlay);
+    let overlay = scope_index.overlay();
     let mut import_cache = ImportCaches::default();
     let mut changed_binding = false;
 
@@ -103,7 +103,7 @@ pub(crate) fn expand_array_comprehension_bindings(
 
         let var_name = rumoca_core::VarName::new(instance_data.qualified_name.to_flat_string());
         let prefix = if instance_data.binding_from_modification {
-            variables::modification_binding_prefix_pub(instance_data, tree, &scope_index)?
+            variables::modification_binding_prefix_pub(instance_data, tree, scope_index)?
         } else {
             variables::parent_prefix_pub(&instance_data.qualified_name)
         };
@@ -112,7 +112,7 @@ pub(crate) fn expand_array_comprehension_bindings(
             tree,
             class_index,
             &mut import_cache,
-            &scope_index,
+            scope_index,
             component_override_map,
         )?;
         let binding_imports = if instance_data.binding_from_modification {

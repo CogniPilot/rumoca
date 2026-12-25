@@ -53,8 +53,8 @@ const MAX_EXPR_EVAL_DEPTH: usize = 20;
 /// hand the same answer to every question about one class.
 pub type ClassComponents = std::rc::Rc<IndexMap<String, ast::Component>>;
 
-/// Resolves the effective components of an arbitrary class of the tree.
-/// Resolve the effective components of a class, including inherited ones.
+/// Resolves the effective components of a class of the tree, inherited ones
+/// included.
 pub type ClassComponentsFn = fn(&ast::ClassTree, &ast::ClassDef) -> ClassComponents;
 
 /// What evaluation asks of the phase that runs it: a class's effective
@@ -123,9 +123,9 @@ pub struct InstantiateEvalCtx<'a> {
     pub tree: &'a ast::ClassTree,
     pub mod_env: &'a ast::ModificationEnvironment,
     pub effective_components: &'a IndexMap<String, ast::Component>,
-    /// Resolve effective components of an arbitrary class (including inherited).
-    /// Implementations must return the class's own components when inherited
-    /// component expansion is unavailable.
+    /// What evaluation asks of the running phase: the effective components of
+    /// any class (its own ones when inherited components cannot be expanded),
+    /// and the path of each scope a modification was written in.
     pub resolvers: Resolvers<'a>,
 }
 

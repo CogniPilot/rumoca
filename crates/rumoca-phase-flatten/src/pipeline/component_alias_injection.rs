@@ -289,9 +289,10 @@ pub(crate) fn inject_component_instance_nested_class_constants(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     overlay: &InstanceOverlay,
     ctx: &mut Context,
-) {
+) -> Result<(), FlattenError> {
     const MAX_PASSES: usize = 5;
     let component_scopes = component_scopes_from_overlay(overlay);
+    refuse_unknown_declaration_classes(class_index, &component_scopes)?;
     let component_index = component_index_from_scopes(&component_scopes);
     let mut static_cache: rustc_hash::FxHashMap<
         ComponentStaticConstantKey,
@@ -392,6 +393,28 @@ pub(crate) fn inject_component_instance_nested_class_constants(
             break;
         }
     }
+    Ok(())
+}
+
+/// A component declared in a class the class tree does not hold is a fault in
+/// Instantiate. It is refused here, by name, before any constant is injected,
+/// so below this point a declaration scope without a name means only that the
+/// declaration recorded none.
+fn refuse_unknown_declaration_classes(
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    component_scopes: &[ComponentScopeEntry<'_>],
+) -> Result<(), FlattenError> {
+    for (_, comp_scope, comp) in component_scopes {
+        if let Some(class) = comp.declaration_scope()
+            && class_index.qualified_name(class).is_none()
+        {
+            return Err(FlattenError::missing_source_context(format!(
+                "component `{comp_scope}` is declared in {}, a class the class tree does not hold",
+                rumoca_ir_ast::UnknownScope(rumoca_ir_ast::SourceScope::Lexical(class))
+            )));
+        }
+    }
+    Ok(())
 }
 
 type ComponentScopeEntry<'a> = (
@@ -707,6 +730,8 @@ pub(crate) fn inject_component_declared_class_overrides(
     ctx: &mut Context,
 ) {
     let active_alias = active_component_alias(&comp.type_name);
+    // Unknown declaration classes were refused on entry; `None` here is a
+    // declaration that recorded no scope.
     let modifier_context = comp
         .declaration_scope()
         .and_then(|class| class_index.qualified_name(class))

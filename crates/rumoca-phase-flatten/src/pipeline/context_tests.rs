@@ -1882,6 +1882,48 @@ mod tests {
         assert!(index.declaration(DefId::new(5)).is_err());
     }
 
+    /// A component declared in a class the class tree does not hold: the two
+    /// lookups that read its declaration class refuse it by name instead of
+    /// reading constants through another scope or skipping it.
+    #[test]
+    fn a_component_declared_in_an_unknown_class_is_refused() {
+        let unknown = DefId::new(999);
+        let mut overlay = ast::InstanceOverlay::new();
+        overlay.add_component(InstanceData {
+            instance_id: InstanceId(1),
+            qualified_name: ast::QualifiedName::from_ident("c"),
+            type_name: "Pkg.C".into(),
+            type_def_id: Some(DefId::new(7)),
+            declaration_source_scope: Some(unknown),
+            ..Default::default()
+        });
+        let tree = ClassTree::default();
+        let class_index = ast::ClassDefIndex::from_tree(&tree);
+
+        let packages = component_type_alias_packages(
+            &overlay,
+            &tree,
+            &class_index,
+            &rustc_hash::FxHashSet::default(),
+        );
+        assert!(
+            matches!(packages, Err(FlattenError::MissingSourceContext { .. })),
+            "the type-alias lookup must refuse the component, not skip it"
+        );
+
+        let mut ctx = Context::new();
+        let injected = inject_component_instance_nested_class_constants(
+            &tree,
+            &class_index,
+            &overlay,
+            &mut ctx,
+        );
+        assert!(
+            matches!(injected, Err(FlattenError::MissingSourceContext { .. })),
+            "constant injection must refuse the component, not read another scope"
+        );
+    }
+
     mod enum_and_overrides;
 
     mod scalar_inventory;

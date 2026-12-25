@@ -9,7 +9,9 @@
 //! `extends` modifier.
 //!
 //! Names are built under a scope from its path. [`ScopePaths`] gives that
-//! path; [`scope_path`] is the one function that renders a scope with it.
+//! path and [`scope_path`] renders a scope with it. Flatten's scope index
+//! answers the same three cases with borrowed paths, because it looks scopes
+//! up for every component; both refuse a scope they cannot place.
 
 use rumoca_core::{DefId, InstanceId};
 use serde::{Deserialize, Serialize};

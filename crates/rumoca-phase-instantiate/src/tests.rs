@@ -1815,3 +1815,37 @@ fn a_modification_written_in_an_unknown_body_is_refused_not_read_elsewhere() {
     assert_eq!(value, None, "the value must not be read in another scope");
     assert_eq!(ctx.bodies.take_fault(), Some(ast::UnknownScope(unknown)));
 }
+
+#[test]
+fn a_kept_scope_fault_refuses_the_class_by_name() {
+    // Evaluation inside `Model`'s body asked for a body nobody built. Even
+    // when the body itself finished without an error, the class is refused,
+    // and the refusal names the class, its path and the unknown scope.
+    let mut ctx = InstantiateContext::new();
+    let class = ast::ClassDef {
+        name: make_token("Model"),
+        ..Default::default()
+    };
+    ctx.push_inner_scope();
+    ctx.open_body(
+        ast::BodyId(rumoca_core::InstanceId(1)),
+        ast::QualifiedName::from_ident("m"),
+    );
+    let unknown = ast::BodyId(rumoca_core::InstanceId(999));
+    assert_eq!(
+        ast::ScopePaths::body_path(&ctx.scope_paths(), unknown),
+        None
+    );
+
+    let refused = ctx
+        .finish_class_body(&class, Ok(()))
+        .expect_err("a kept fault must refuse the class");
+
+    let InstantiateError::MissingSourceContext { reason } = refused.as_ref() else {
+        panic!("expected missing source context, got {refused:?}");
+    };
+    assert!(reason.contains("`Model`"), "{reason}");
+    let fault = ast::UnknownScope(ast::SourceScope::Occurrence(unknown)).to_string();
+    assert!(reason.contains(&fault), "{reason}");
+    assert_eq!(ctx.bodies.take_fault(), None, "the fault is reported once");
+}
