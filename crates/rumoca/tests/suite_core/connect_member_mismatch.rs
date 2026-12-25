@@ -7,12 +7,6 @@ use std::path::PathBuf;
 
 use rumoca::Compiler;
 
-fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    root.is_dir().then_some(root)
-}
-
 /// The refusal's text: code, both connectors and the unmatched members.
 fn refusal(source: &str, model: &str, root: Option<&PathBuf>) -> String {
     let mut compiler = Compiler::new().model(model);
@@ -141,10 +135,7 @@ end Partial;
 
 #[test]
 fn msl_connectors_of_different_domains_are_refused() {
-    let Some(root) = msl_root() else {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let cases = [
         (
             "ResistorToHeat",

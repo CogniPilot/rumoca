@@ -49,10 +49,7 @@ end LeastSquaresFit;
 /// equations `A**T (A x - b) = 0`.
 #[test]
 fn matrices_least_squares_executes_its_lapack_driver() {
-    let Some(root) = super::native_linear_solve::msl_root() else {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let result = simulate(FIT_SOURCE, "LeastSquaresFit", Some(&root));
     let (x1, x2) = (column(&result, "x[1]"), column(&result, "x[2]"));
     for (sample, time) in result.times.iter().enumerate() {

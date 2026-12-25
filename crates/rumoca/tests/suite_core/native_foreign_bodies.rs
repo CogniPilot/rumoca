@@ -5,16 +5,8 @@
 //! runtime owns no foreign code, so a declaration proven against its catalog
 //! row executes that row's body, and any other external interface is refused.
 
-use std::path::PathBuf;
-
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
-
-fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    root.is_dir().then_some(root)
-}
 
 /// The exposed-state part of `Modelica.Math.Random.Examples.GenerateRandomNumbers`.
 const MSL_SOURCE: &str = r#"
@@ -63,10 +55,7 @@ const REFERENCE: [(&str, [f64; 3]); 3] = [
 
 #[test]
 fn msl_xorshift_generators_reproduce_the_c_sources() {
-    let Some(root) = msl_root() else {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let compiled = Compiler::new()
         .model("XorshiftDraws")
         .source_root(root.to_string_lossy().as_ref())

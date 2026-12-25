@@ -369,12 +369,7 @@ fn completion_timing_summary_reports_warm_source_root_namespace_cache_reuse() {
 #[test]
 fn msl_completion_loads_libraries_on_demand() {
     run_async_test(async {
-        let Some(msl_root) = cached_msl_source_root() else {
-            eprintln!(
-                "msl_completion_loads_libraries_on_demand: cached MSL not found under target/msl"
-            );
-            return;
-        };
+        let msl_root = msl_source_root();
         let temp = new_temp_dir("msl-completion-load");
         let active_path = temp.join("active.mo");
         let source_root_key = canonical_path_key(msl_root.to_string_lossy().as_ref());
@@ -407,12 +402,7 @@ fn msl_completion_loads_libraries_on_demand() {
 #[test]
 fn msl_completion_on_open_source_root_example_returns_namespace_members() {
     run_async_test(async {
-        let Some(msl_root) = cached_msl_source_root() else {
-            eprintln!(
-                "msl_completion_on_open_source_root_example_returns_namespace_members: cached MSL not found under target/msl"
-            );
-            return;
-        };
+        let msl_root = msl_source_root();
         let example_path = msl_root.join("Electrical/Analog/Examples/Resistor.mo");
         let example_uri = Url::from_file_path(&example_path).expect("file uri");
         let source = std::fs::read_to_string(&example_path).expect("read MSL example");

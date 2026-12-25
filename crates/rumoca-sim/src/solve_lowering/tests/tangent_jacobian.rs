@@ -475,17 +475,9 @@ fn colored_tangent_jacobians_match_the_dense_reference_and_the_one_direction_pas
     assert!(check_colored_blocks("TangentChain", &model) >= 1);
 }
 
-pub(super) fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    root.is_dir().then_some(root)
-}
-
 #[test]
 fn fourbar1_tangent_jacobians_match_the_dense_reference() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let model = lower_source(
         "model TangentFourbar1\n  extends Modelica.Mechanics.MultiBody.Examples.Loops.Fourbar1;\nend TangentFourbar1;\n",
         "TangentFourbar1",

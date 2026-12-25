@@ -554,12 +554,7 @@ end InactiveWhen;"#,
 /// Keep the actual MSL class in the normal suite, not only the external canary.
 #[test]
 fn initialization_bindings_preserve_msl_boolean_network_convergence() {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    // Jobs without the pinned MSL checkout skip it, as the other MSL tests do.
-    if !root.is_dir() {
-        return;
-    }
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let model = "Modelica.Blocks.Examples.BooleanNetwork1";
     let compiled = Compiler::new()
         .model(model)

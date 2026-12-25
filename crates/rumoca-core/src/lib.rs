@@ -192,6 +192,27 @@ pub fn msl_cache_dir_from_manifest(manifest_dir: &str) -> PathBuf {
     workspace_root_from_manifest_dir(manifest_dir).join("target/msl")
 }
 
+/// The pinned Modelica Standard Library a test compiles against:
+/// `<workspace>/target/msl/ModelicaStandardLibrary-4.1.0`.
+///
+/// # Panics
+///
+/// When the library is missing or incomplete. A test that needs it fails
+/// there, naming the file, instead of passing without checking anything.
+#[track_caller]
+pub fn required_msl_root(manifest_dir: &str) -> PathBuf {
+    let root = msl_cache_dir_from_manifest(manifest_dir).join("ModelicaStandardLibrary-4.1.0");
+    for file in ["Complex.mo", "Modelica 4.1.0/package.mo"] {
+        let path = root.join(file);
+        assert!(
+            path.is_file(),
+            "required library file {} is missing; run cargo xtask repo modelica-deps ensure",
+            path.display()
+        );
+    }
+    root
+}
+
 /// Every solver a user may name, in the spelling reports and errors use.
 ///
 /// This is the whole set. A solver that cannot run today carries no name here:
@@ -243,6 +264,15 @@ pub fn canonical_solver_name(raw: &str) -> Result<&'static str, UnknownSolverNam
         .ok_or_else(|| UnknownSolverName {
             requested: trimmed.to_string(),
         })
+}
+
+#[cfg(test)]
+mod required_library_tests {
+    #[test]
+    #[should_panic(expected = "run cargo xtask repo modelica-deps ensure")]
+    fn a_missing_library_fails_the_test_that_needs_it() {
+        super::required_msl_root("no-such-workspace/crates/none");
+    }
 }
 
 #[cfg(test)]

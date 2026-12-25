@@ -8,24 +8,14 @@
 //! linearized there. Once `m` is settled, the temperature row solves `H`
 //! through a regular enthalpy block.
 
-use std::path::PathBuf;
-
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
 
 const MODEL: &str = "Modelica.Thermal.FluidHeatFlow.Examples.TwoTanks";
 
-fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    root.exists().then_some(root)
-}
-
 #[test]
 fn a_tank_without_a_mass_start_initializes_from_its_level_and_temperature() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let compiled = Compiler::new()
         .model(MODEL)
         .source_root(root.to_str().expect("MSL root path is UTF-8"))

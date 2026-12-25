@@ -26,7 +26,7 @@ end FirstConjunctiveTick;
 
 #[test]
 fn first_conjunctive_tick_retains_the_initialized_input_latch() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let compiled = Compiler::new()
         .model("FirstConjunctiveTick")
         .source_root(root.to_string_lossy().as_ref())
@@ -68,7 +68,7 @@ fn first_conjunctive_tick_retains_the_initialized_input_latch() {
 
 #[test]
 fn an_unticked_clock_to_boolean_retains_its_false_hold_start() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let compiled = Compiler::new()
         .model("UntickedClockHold")
         .source_root(root.to_string_lossy().as_ref())

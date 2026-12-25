@@ -21,7 +21,7 @@ const VISCOSITY: [f64; 3] = [
 
 #[test]
 fn msl_glycol_viscosity_uses_its_checked_coefficient_interface() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let original = root.join("Modelica 4.1.0/Media/Incompressible.mo");
     for (model, observable) in [
         ("Modelica.Media.Incompressible.Examples.TestGlycol", "eta"),

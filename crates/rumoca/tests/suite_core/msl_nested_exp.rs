@@ -20,7 +20,7 @@ end NestedExponential;
 
 #[test]
 fn nested_exponential_polynomial_call_uses_its_checked_interface() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     for model in ["DirectExponential", "NestedExponential"] {
         let compiled = Compiler::new()
             .model(model)

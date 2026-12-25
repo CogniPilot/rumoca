@@ -19,7 +19,7 @@ const MODEL: &str = "Modelica.Electrical.PowerConverters.Examples.ACDC.Rectifier
 
 #[test]
 fn a_relation_on_its_switching_surface_does_not_refuse_the_event() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let dir = tempdir().expect("tempdir");
     for t_end in ["0.11", "0.2"] {
         let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))

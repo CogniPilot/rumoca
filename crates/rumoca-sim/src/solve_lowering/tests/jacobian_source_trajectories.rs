@@ -9,7 +9,7 @@ use rumoca_eval_solve::projection_policy::{JacobianSources, with_jacobian_source
 use rumoca_ir_solve::{self as solve, ColoredTangentPlan};
 
 use super::super::entry::lower_dae_for_simulation;
-use super::tangent_jacobian::{LOOPS, affine_chain, compile_with_roots, msl_root};
+use super::tangent_jacobian::{LOOPS, affine_chain, compile_with_roots};
 use crate::{SimOptions, SimResult, simulate_dae};
 
 fn options(t_end: f64) -> SimOptions {
@@ -109,9 +109,7 @@ const MSL_MODELS: [(&str, &str); 4] = [
 /// one-direction build bit for bit.
 #[test]
 fn msl_trajectories_under_each_jacobian_source() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let mut refused_blocks = 0;
     for (short, name) in MSL_MODELS {
         let wrapper = format!("JacobianSources{short}");

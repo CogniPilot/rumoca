@@ -650,7 +650,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p target/msl
-          touch target/msl/formatter-stability-required
           msl_dir=target/msl/ModelicaStandardLibrary-4.1.0
           # Accept only the release-zip layout: a stale or foreign top-level entry
           # (for example an unversioned Modelica/ tree) would load a second provider.
