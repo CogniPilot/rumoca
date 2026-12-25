@@ -9,6 +9,7 @@ use rumoca_ir_ast as ast;
 use std::path::Path;
 use std::sync::Once;
 
+use crate::cache_store::FamilyDir;
 use crate::merge::merge_stored_definitions;
 #[cfg(test)]
 use crate::parsed_artifact_cache::{
@@ -172,12 +173,12 @@ pub fn parse_files_parallel<P: AsRef<Path> + Sync>(
     paths: &[P],
 ) -> Result<Vec<(String, ast::StoredDefinition)>> {
     let cache_dir = resolve_parsed_artifact_cache_dir();
-    parse_files_parallel_with_cache_dir(paths, cache_dir.as_deref())
+    parse_files_parallel_with_cache_dir(paths, cache_dir.as_ref())
 }
 
 pub(crate) fn parse_files_parallel_with_cache_dir<P: AsRef<Path> + Sync>(
     paths: &[P],
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
 ) -> Result<Vec<(String, ast::StoredDefinition)>> {
     init_rayon_pool();
     paths
@@ -189,7 +190,7 @@ pub(crate) fn parse_files_parallel_with_cache_dir<P: AsRef<Path> + Sync>(
 #[cfg(test)]
 pub(crate) fn parse_files_parallel_with_cache_statuses<P: AsRef<Path> + Sync>(
     paths: &[P],
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
 ) -> Result<Vec<(String, ast::StoredDefinition, ParsedArtifactCacheStatus)>> {
     init_rayon_pool();
     paths
@@ -214,12 +215,12 @@ pub(crate) fn parse_files_parallel_with_cache_statuses<P: AsRef<Path> + Sync>(
 /// - Vector of [`ParseFailure`] for failed parses
 pub fn parse_files_parallel_lenient<P: AsRef<Path> + Sync>(paths: &[P]) -> LenientParseResult {
     let cache_dir = resolve_parsed_artifact_cache_dir();
-    parse_files_parallel_lenient_with_cache_dir(paths, cache_dir.as_deref())
+    parse_files_parallel_lenient_with_cache_dir(paths, cache_dir.as_ref())
 }
 
 pub(crate) fn parse_files_parallel_lenient_with_cache_dir<P: AsRef<Path> + Sync>(
     paths: &[P],
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
 ) -> LenientParseResult {
     init_rayon_pool();
     let results: Vec<_> = paths
@@ -269,6 +270,7 @@ pub fn parse_and_merge_parallel<P: AsRef<Path> + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache_store::CacheFamily;
     use std::io::Write;
     use tempfile::NamedTempFile;
 
@@ -300,7 +302,7 @@ mod tests {
     #[test]
     fn parse_files_parallel_reuses_cached_artifacts_for_unchanged_files() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let cache_dir = temp.path().join("cache");
+        let cache_dir = CacheFamily::ParsedFiles.dir(&temp.path().join("cache"));
         let file = temp.path().join("Model.mo");
         std::fs::write(&file, "model M\n  Real x;\nend M;\n").expect("write model");
 
@@ -318,7 +320,7 @@ mod tests {
     #[test]
     fn parse_files_parallel_only_reparses_changed_workspace_files() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let cache_dir = temp.path().join("cache");
+        let cache_dir = CacheFamily::ParsedFiles.dir(&temp.path().join("cache"));
         let left = temp.path().join("Left.mo");
         let right = temp.path().join("Right.mo");
         std::fs::write(&left, "model Left\n  Real x;\nend Left;\n").expect("write left");

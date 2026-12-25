@@ -2,16 +2,16 @@
 //! valid only for the same complete source inventories and compiler inputs.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
 use bincode::Options;
 use indexmap::IndexSet;
 
-use crate::cache::{maybe_prune_cache_after_write, record_cache_file_access};
+use crate::cache::record_cache_file_access;
+use crate::cache_store::{CacheFamily, FamilyDir, publish_cache_entry};
 use crate::parsed_artifact_cache::{
     parse_file_from_hashed_source, persist_selected_artifact,
     resolve_parsed_artifact_cache_dir_from_root,
@@ -41,6 +41,8 @@ impl StrictSourceSelection {
 /// On-disk selection and the current inventory against which it can be read.
 pub struct StrictSourceCache {
     root: PathBuf,
+    selections: FamilyDir,
+    key: String,
     entry: PathBuf,
     library_files: HashMap<String, HashedSourceRootFile>,
 }
@@ -77,12 +79,13 @@ impl StrictSourceCache {
             libraries,
             local_keys,
         ))?;
-        let key = blake3::hash(&key).to_hex();
-        let entry = root
-            .join("strict-source-closures")
-            .join(format!("{key}.bin"));
+        let key = blake3::hash(&key).to_hex().to_string();
+        let selections = CacheFamily::StrictSourceClosures.dir(&root);
+        let entry = selections.entry_path(&key);
         Ok(Self {
             root,
+            selections,
+            key,
             entry,
             library_files,
         })
@@ -129,7 +132,7 @@ impl StrictSourceCache {
                 .get(uri)
                 .with_context(|| format!("missing selected file {uri}"))?;
             let (document, _) =
-                parse_file_from_hashed_source(file.read_verified()?, artifacts.as_deref(), true)?;
+                parse_file_from_hashed_source(file.read_verified()?, artifacts.as_ref(), true)?;
             definitions.push(document);
         }
         session.replace_in_memory_source_set(
@@ -157,14 +160,11 @@ impl StrictSourceCache {
             .with_limit(MAX_ENTRY_BYTES - blake3::OUT_LEN as u64)
             .serialize(selection)?;
         self.persist_selected_files(selection, session)?;
-        let dir = self
-            .entry
-            .parent()
-            .context("missing selection cache directory")?;
-        fs::create_dir_all(dir)?;
-        write_selection(&self.entry, &payload)?;
-        record_cache_file_access(&self.entry);
-        maybe_prune_cache_after_write(self.root.parent());
+        publish_cache_entry(&self.selections, &self.key, |writer| {
+            writer.write_all(blake3::hash(&payload).as_bytes())?;
+            writer.write_all(&payload)?;
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -175,7 +175,6 @@ impl StrictSourceCache {
     ) -> Result<()> {
         let artifacts = resolve_parsed_artifact_cache_dir_from_root(Some(&self.root))
             .context("missing parsed artifact cache directory")?;
-        fs::create_dir_all(&artifacts)?;
         for uri in &selection.files {
             let Some(file) = self.library_files.get(uri) else {
                 continue;
@@ -195,23 +194,4 @@ impl StrictSourceCache {
         }
         Ok(())
     }
-}
-
-fn write_selection(path: &Path, payload: &[u8]) -> std::io::Result<()> {
-    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let pending = path.with_extension(format!("{}.{sequence}.tmp", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&pending)?;
-    let written = file
-        .write_all(blake3::hash(payload).as_bytes())
-        .and_then(|()| file.write_all(payload));
-    drop(file);
-    let published = written.and_then(|()| fs::rename(&pending, path));
-    if published.is_err() {
-        let _ = fs::remove_file(&pending);
-    }
-    published
 }

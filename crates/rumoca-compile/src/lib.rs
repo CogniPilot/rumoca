@@ -44,6 +44,8 @@ mod adversarial_function_projection_tests;
 #[cfg(test)]
 mod adversarial_when_call_tests;
 pub mod cache;
+mod cache_ledger;
+mod cache_store;
 mod codegen_api;
 mod codegen_target;
 mod embedded_packages;

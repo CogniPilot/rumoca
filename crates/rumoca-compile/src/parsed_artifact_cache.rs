@@ -1,13 +1,12 @@
 use anyhow::{Context, Result};
 use indexmap::IndexMap;
 use rumoca_ir_ast::StoredDefinition;
-use std::fs;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::io::BufReader;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::cache_store::{CacheFamily, FamilyDir, publish_cache_entry};
 use crate::instrumentation::{
     record_parsed_file_artifact_cache_hit, record_parsed_file_artifact_cache_miss,
     record_parsed_file_parse, record_parsed_file_parse_duration,
@@ -18,7 +17,6 @@ use crate::source_root_cache::{
 };
 
 const PARSED_ARTIFACT_CACHE_SCHEMA_VERSION: u32 = 9;
-const PARSED_ARTIFACT_CACHE_DIR: &str = "parsed-files";
 const MAX_IN_MEMORY_PARSED_ARTIFACTS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,35 +48,16 @@ fn artifact_cache_key(file_name: &str, source_hash: &str) -> Result<String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-fn cache_file_path(cache_dir: &Path, cache_key: &str) -> PathBuf {
-    cache_dir.join(format!("{cache_key}.bin"))
-}
-
 fn try_read_cache(path: &Path) -> Option<StoredDefinition> {
     let file = File::open(path).ok()?;
     bincode::deserialize_from::<_, StoredDefinition>(BufReader::new(file)).ok()
 }
 
-fn write_cache(path: &Path, definition: &StoredDefinition) -> Result<()> {
-    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = path.with_extension(format!("{}.{sequence}.tmp", std::process::id()));
-    let file = File::create(&tmp_path).with_context(|| format!("create {}", tmp_path.display()))?;
-    let mut writer = BufWriter::new(file);
-    bincode::serialize_into(&mut writer, definition)
-        .context("serialize parsed artifact payload")?;
-    writer
-        .flush()
-        .with_context(|| format!("flush {}", tmp_path.display()))?;
-    if let Err(rename_err) = fs::rename(&tmp_path, path) {
-        fs::copy(&tmp_path, path)
-            .with_context(|| format!("copy {} -> {}", tmp_path.display(), path.display()))?;
-        let _ = fs::remove_file(&tmp_path);
-        if !path.is_file() {
-            return Err(rename_err).context("finalize parsed artifact cache file");
-        }
-    }
-    Ok(())
+fn write_cache(cache_dir: &FamilyDir, key: &str, definition: &StoredDefinition) -> Result<()> {
+    publish_cache_entry(cache_dir, key, |writer| {
+        bincode::serialize_into(writer, definition).context("serialize parsed artifact payload")
+    })
+    .map(|_| ())
 }
 
 fn get_in_memory(cache_key: &str) -> Result<Option<ParsedArtifact>> {
@@ -109,18 +88,20 @@ fn insert_in_memory(cache_key: String, definition: ParsedArtifact) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn resolve_parsed_artifact_cache_dir_from_root(root: Option<&Path>) -> Option<PathBuf> {
-    root.map(|root| root.join(PARSED_ARTIFACT_CACHE_DIR))
+pub(crate) fn resolve_parsed_artifact_cache_dir_from_root(
+    root: Option<&Path>,
+) -> Option<FamilyDir> {
+    root.map(|root| CacheFamily::ParsedFiles.dir(root))
 }
 
-pub(crate) fn resolve_parsed_artifact_cache_dir() -> Option<PathBuf> {
+pub(crate) fn resolve_parsed_artifact_cache_dir() -> Option<FamilyDir> {
     let root = resolve_source_root_cache_dir();
     resolve_parsed_artifact_cache_dir_from_root(root.as_deref())
 }
 
 pub(crate) fn parse_file_with_artifact_cache(
     path: &Path,
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
 ) -> Result<(String, StoredDefinition)> {
     let (file_name, definition, _) = parse_file_with_artifact_cache_status(path, cache_dir)?;
     Ok((file_name, definition))
@@ -128,7 +109,7 @@ pub(crate) fn parse_file_with_artifact_cache(
 
 pub(crate) fn parse_file_with_artifact_cache_status(
     path: &Path,
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
 ) -> Result<(String, StoredDefinition, ParsedArtifactCacheStatus)> {
     let source = std::fs::read_to_string(path)
         .with_context(|| format!("Failed to read file: {}", path.display()))?;
@@ -137,7 +118,7 @@ pub(crate) fn parse_file_with_artifact_cache_status(
 
 pub(crate) fn parse_file_from_hashed_source(
     file: HashedSourceRootFile<Vec<u8>>,
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
     write_miss: bool,
 ) -> Result<(ParsedSourceDocument, ParsedArtifactCacheStatus)> {
     let file_name = file.path().to_string_lossy().to_string();
@@ -154,7 +135,7 @@ pub(crate) fn parse_file_from_hashed_source(
 fn parse_file_with_preloaded_source_status(
     path: &Path,
     source: String,
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
 ) -> Result<(String, StoredDefinition, ParsedArtifactCacheStatus)> {
     let file_name = path.to_string_lossy().to_string();
     let cache_key = artifact_cache_key(&file_name, &content_hash(&source))?;
@@ -166,7 +147,7 @@ fn parse_file_with_preloaded_source_status(
 fn parse_with_cache_key(
     file_name: &str,
     cache_key: String,
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
     source: &str,
     write_miss: bool,
 ) -> Result<(ParsedArtifact, ParsedArtifactCacheStatus)> {
@@ -176,7 +157,7 @@ fn parse_with_cache_key(
     }
 
     if let Some(cache_dir) = cache_dir {
-        let cache_file = cache_file_path(cache_dir, &cache_key);
+        let cache_file = cache_dir.entry_path(&cache_key);
         if let Some(definition) = try_read_cache(&cache_file) {
             crate::cache::record_cache_file_access(&cache_file);
             let definition = Arc::new(definition);
@@ -198,30 +179,23 @@ fn parse_with_cache_key(
     }
     insert_in_memory(cache_key.clone(), Arc::clone(&definition))?;
 
-    if write_miss
-        && let Some(cache_dir) = cache_dir
-        && fs::create_dir_all(cache_dir).is_ok()
-    {
-        let cache_file = cache_file_path(cache_dir, &cache_key);
-        if write_cache(&cache_file, &definition).is_ok() {
-            crate::cache::record_cache_file_access(&cache_file);
-        }
+    // A write that fails is skipped: the next compile misses this entry.
+    if write_miss && let Some(cache_dir) = cache_dir {
+        let _ = write_cache(cache_dir, &cache_key, &definition);
     }
 
     Ok((definition, ParsedArtifactCacheStatus::Miss))
 }
 
 pub(crate) fn persist_selected_artifact(
-    cache_dir: &Path,
+    cache_dir: &FamilyDir,
     file_name: &str,
     source_hash: &str,
     definition: &StoredDefinition,
 ) -> Result<()> {
     let key = artifact_cache_key(file_name, source_hash)?;
-    let path = cache_file_path(cache_dir, &key);
-    if !path.is_file() {
-        write_cache(&path, definition)?;
-        crate::cache::record_cache_file_access(&path);
+    if !cache_dir.entry_path(&key).is_file() {
+        write_cache(cache_dir, &key, definition)?;
     }
     Ok(())
 }
@@ -238,10 +212,11 @@ mod tests {
         let class = definition.classes.get_mut("M").expect("model M");
         class.redeclare_target_def_id = Some(rumoca_core::DefId::new(42));
         let temp = tempfile::tempdir().expect("temporary cache directory");
-        let cache_file = temp.path().join("artifact.bin");
+        let cache_dir = CacheFamily::ParsedFiles.dir(temp.path());
 
-        write_cache(&cache_file, &definition).expect("cache write should succeed");
-        let restored = try_read_cache(&cache_file).expect("cache read should succeed");
+        write_cache(&cache_dir, "artifact", &definition).expect("cache write should succeed");
+        let restored =
+            try_read_cache(&cache_dir.entry_path("artifact")).expect("cache read should succeed");
 
         assert_eq!(restored, definition);
     }
@@ -254,10 +229,11 @@ mod tests {
         )
         .expect("test source should parse");
         let temp = tempfile::tempdir().expect("temporary cache directory");
-        let cache_file = temp.path().join("artifact.bin");
+        let cache_dir = CacheFamily::ParsedFiles.dir(temp.path());
 
-        write_cache(&cache_file, &definition).expect("cache write should succeed");
-        let restored = try_read_cache(&cache_file).expect("cache read should succeed");
+        write_cache(&cache_dir, "artifact", &definition).expect("cache write should succeed");
+        let restored =
+            try_read_cache(&cache_dir.entry_path("artifact")).expect("cache read should succeed");
 
         assert_eq!(restored, definition);
     }

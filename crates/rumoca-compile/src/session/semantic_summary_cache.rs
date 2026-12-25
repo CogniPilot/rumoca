@@ -11,16 +11,15 @@ use bincode::Options;
 use indexmap::IndexMap;
 use rumoca_ir_ast as ast;
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::cache_store::{CacheFamily, FamilyDir, publish_cache_entry};
 use crate::source_root_cache::source_root_cache_compiler_version;
 
 const SEMANTIC_SUMMARY_CACHE_SCHEMA_VERSION: u32 = 11;
-const SEMANTIC_SUMMARY_CACHE_DIR: &str = "semantic-summaries";
 const SEMANTIC_SUMMARY_CACHE_MAGIC: &[u8] = b"rumoca-semantic-summary-v1";
 const MAX_SEMANTIC_SUMMARY_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -182,8 +181,10 @@ impl SourceRootSemanticSummary {
     }
 }
 
-pub(crate) fn resolve_semantic_summary_cache_dir_from_root(root: Option<&Path>) -> Option<PathBuf> {
-    root.map(|root| root.join(SEMANTIC_SUMMARY_CACHE_DIR))
+pub(crate) fn resolve_semantic_summary_cache_dir_from_root(
+    root: Option<&Path>,
+) -> Option<FamilyDir> {
+    root.map(|root| CacheFamily::SemanticSummaries.dir(root))
 }
 
 pub(crate) fn source_root_semantic_cache_key(
@@ -202,14 +203,12 @@ pub(crate) fn source_root_semantic_cache_key(
 }
 
 pub(crate) fn read_source_root_semantic_summary(
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
     source_root_id: &str,
     cache_key: &str,
     docs: &[(String, ast::StoredDefinition)],
 ) -> Option<SourceRootSemanticSummary> {
-    let cache_dir = cache_dir?;
-    let cache_file = cache_file_path(cache_dir, cache_key);
-    let file = File::open(cache_file).ok()?;
+    let file = File::open(cache_dir?.entry_path(cache_key)).ok()?;
     let payload = read_summary_payload(file).ok()?;
     summary_from_payload(payload, source_root_id, cache_key, docs)
 }
@@ -239,7 +238,7 @@ fn semantic_summary_bincode_options() -> impl Options {
 }
 
 pub(crate) fn write_source_root_semantic_summary(
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
     source_root_id: &str,
     source_root_path: &Path,
     cache_key: &str,
@@ -248,23 +247,14 @@ pub(crate) fn write_source_root_semantic_summary(
     let Some(cache_dir) = cache_dir else {
         return false;
     };
-    if fs::create_dir_all(cache_dir).is_err() {
-        return false;
-    }
-
-    let cache_file = cache_file_path(cache_dir, cache_key);
     write_summary_cache(
-        &cache_file,
+        cache_dir,
         source_root_id,
         source_root_path,
         cache_key,
         summary,
     )
     .is_ok()
-}
-
-fn cache_file_path(cache_dir: &Path, cache_key: &str) -> PathBuf {
-    cache_dir.join(format!("{cache_key}.bin"))
 }
 
 fn summary_from_payload(
@@ -336,14 +326,14 @@ fn summary_from_payload(
 }
 
 fn write_summary_cache(
-    path: &Path,
+    cache_dir: &FamilyDir,
     source_root_id: &str,
     source_root_path: &Path,
     cache_key: &str,
     summary: &SourceRootSemanticSummary,
 ) -> Result<()> {
     write_summary_cache_with_manifest_fingerprint(
-        path,
+        cache_dir,
         source_root_id,
         source_root_path,
         cache_key,
@@ -353,7 +343,7 @@ fn write_summary_cache(
 }
 
 fn write_summary_cache_with_manifest_fingerprint(
-    path: &Path,
+    cache_dir: &FamilyDir,
     source_root_id: &str,
     source_root_path: &Path,
     cache_key: &str,
@@ -396,26 +386,14 @@ fn write_summary_cache_with_manifest_fingerprint(
         files,
         resolved_aggregate: summary.resolved_aggregate.clone(),
     };
-    let tmp_path = path.with_extension(format!("{}.tmp", std::process::id()));
-    let file = File::create(&tmp_path).with_context(|| format!("create {}", tmp_path.display()))?;
-    let mut writer = BufWriter::new(file);
-    writer
-        .write_all(SEMANTIC_SUMMARY_CACHE_MAGIC)
-        .context("write semantic summary cache header")?;
-    semantic_summary_bincode_options()
-        .serialize_into(&mut writer, &payload)
-        .context("serialize semantic summary payload")?;
-    writer
-        .flush()
-        .with_context(|| format!("flush {}", tmp_path.display()))?;
-    if let Err(rename_err) = fs::rename(&tmp_path, path) {
-        fs::copy(&tmp_path, path)
-            .with_context(|| format!("copy {} -> {}", tmp_path.display(), path.display()))?;
-        let _ = fs::remove_file(&tmp_path);
-        if !path.is_file() {
-            return Err(rename_err).context("finalize semantic summary cache file");
-        }
-    }
+    publish_cache_entry(cache_dir, cache_key, |writer| {
+        writer
+            .write_all(SEMANTIC_SUMMARY_CACHE_MAGIC)
+            .context("write semantic summary cache header")?;
+        semantic_summary_bincode_options()
+            .serialize_into(writer, &payload)
+            .context("serialize semantic summary payload")
+    })?;
     Ok(())
 }
 
@@ -502,7 +480,7 @@ fn resolved_aggregate_fingerprint(aggregate: &SourceRootResolvedAggregate) -> Fi
 
 #[cfg(test)]
 pub(crate) fn write_source_root_semantic_summary_with_class_graph_fingerprint(
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
     source_root_id: &str,
     source_root_path: &Path,
     cache_key: &str,
@@ -512,13 +490,8 @@ pub(crate) fn write_source_root_semantic_summary_with_class_graph_fingerprint(
     let Some(cache_dir) = cache_dir else {
         return false;
     };
-    if fs::create_dir_all(cache_dir).is_err() {
-        return false;
-    }
-
-    let cache_file = cache_file_path(cache_dir, cache_key);
     write_summary_cache_with_manifest_fingerprint(
-        &cache_file,
+        cache_dir,
         source_root_id,
         source_root_path,
         cache_key,

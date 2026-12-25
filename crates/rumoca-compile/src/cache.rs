@@ -2,19 +2,20 @@
 
 use anyhow::{Context, Result, bail};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
+use crate::cache_ledger::{self, LedgerMark, StoreLock};
+use crate::cache_store::{self, STORE_DIR};
 use crate::source_root_cache::resolve_cache_root_dir;
 
 pub const DEFAULT_CACHE_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const CACHE_ACCESS_METADATA_SUFFIX: &str = ".rumoca-access";
-const CACHE_PRUNE_LOCK_STALE_AFTER: Duration = Duration::from_secs(30 * 60);
-const CACHE_AUTO_PRUNE_CHECK_INTERVAL: Duration = Duration::from_secs(10 * 60);
-const CACHE_AUTO_PRUNE_CHECK_FILE: &str = ".rumoca-prune-checked";
+/// Disk space charged for an entry's access marker: one allocation block, the
+/// least a non-empty file takes on common file systems.
+const CACHE_ACCESS_MARKER_DISK_BYTES: u64 = 4096;
 /// A cache hit rewrites its access marker only when the marker is at least
 /// this old. LRU pruning orders by last use, and an hour is far finer than any
 /// prune age, while a warm compile no longer writes one marker per hit (#152).
@@ -75,31 +76,9 @@ pub fn cache_root_dir() -> PathBuf {
 
 pub fn cache_status(root: Option<&Path>) -> Result<CacheStatus> {
     let root = root.map(Path::to_path_buf).unwrap_or_else(cache_root_dir);
-    let mut status = CacheStatus {
-        root: root.clone(),
-        total_bytes: 0,
-        file_count: 0,
-        dir_count: 0,
-        subcaches: Vec::new(),
-    };
-    if !root.exists() {
-        return Ok(status);
-    }
-    collect_cache_status(&root, &mut status)
-        .with_context(|| format!("scan cache root {}", root.display()))?;
-    status.subcaches = collect_cache_subtrees(&root)
-        .with_context(|| format!("scan cache subtrees under {}", root.display()))?;
+    let (status, _) =
+        walk_cache(&root).with_context(|| format!("scan cache root {}", root.display()))?;
     Ok(status)
-}
-
-/// Default automatic-prune budget: cap total cache size, no age or per-family
-/// limits. Explicit limits come from `cache prune` CLI flags.
-fn default_prune_options() -> CachePruneOptions {
-    CachePruneOptions {
-        max_bytes: DEFAULT_CACHE_MAX_BYTES,
-        max_age: None,
-        family_budgets: Vec::new(),
-    }
 }
 
 pub(crate) fn record_cache_file_access(path: &Path) {
@@ -143,64 +122,23 @@ fn system_time_secs_since_unix_epoch(time: SystemTime) -> std::io::Result<u64> {
         })
 }
 
-pub(crate) fn maybe_prune_cache_after_write(root: Option<&Path>) {
-    let options = default_prune_options();
-    let prune_root = root.map(Path::to_path_buf).unwrap_or_else(cache_root_dir);
-    let _lock = match try_acquire_cache_prune_lock(&prune_root) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return,
-        Err(err) => {
-            eprintln!(
-                "failed to acquire cache prune lock under {}: {err}",
-                prune_root.display()
-            );
-            return;
-        }
-    };
-    if auto_prune_was_checked_recently(&prune_root) {
-        return;
-    }
-    let report = match prune_cache_after_write_with_options(Some(&prune_root), &options) {
-        Ok(report) => report,
-        Err(err) => {
-            eprintln!(
-                "failed to auto-prune cache under {}: {err:#}",
-                prune_root.display()
-            );
-            return;
-        }
-    };
-    record_auto_prune_check(&prune_root);
-    if let Some(report) = report {
-        eprintln!(
-            "Rumoca cache auto-prune: removed {} files totaling {} bytes ({} -> {}, limit {} bytes)",
-            report.removed_files,
-            report.removed_bytes,
-            report.before.total_bytes,
-            report.after.total_bytes,
-            report.max_bytes
-        );
-    }
+/// The disk space an entry and its access marker take: allocated blocks, not
+/// the file length, since entries are small and blocks are what fill the disk.
+pub(crate) fn entry_disk_bytes(metadata: &fs::Metadata) -> u64 {
+    file_disk_bytes(metadata).saturating_add(CACHE_ACCESS_MARKER_DISK_BYTES)
 }
 
-fn auto_prune_was_checked_recently(root: &Path) -> bool {
-    let Ok(modified) = fs::metadata(root.join(CACHE_AUTO_PRUNE_CHECK_FILE))
-        .and_then(|metadata| metadata.modified())
-    else {
-        return false;
-    };
-    SystemTime::now()
-        .duration_since(modified)
-        .is_ok_and(|elapsed| elapsed < CACHE_AUTO_PRUNE_CHECK_INTERVAL)
+#[cfg(unix)]
+fn file_disk_bytes(metadata: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    metadata.len().max(metadata.blocks().saturating_mul(512))
 }
 
-fn record_auto_prune_check(root: &Path) {
-    if let Err(err) = fs::write(root.join(CACHE_AUTO_PRUNE_CHECK_FILE), []) {
-        eprintln!(
-            "failed to record cache prune check under {}: {err}",
-            root.display()
-        );
-    }
+#[cfg(not(unix))]
+fn file_disk_bytes(metadata: &fs::Metadata) -> u64 {
+    metadata
+        .len()
+        .next_multiple_of(CACHE_ACCESS_MARKER_DISK_BYTES)
 }
 
 pub fn parse_byte_size(raw: &str) -> Result<u64> {
@@ -274,28 +212,154 @@ pub fn prune_cache_with_options(
     dry_run: bool,
 ) -> Result<CachePruneReport> {
     let root = root.map(Path::to_path_buf).unwrap_or_else(cache_root_dir);
-    let before = cache_status(Some(&root))?;
-    let mut files = Vec::new();
-    if should_scan_for_prune(&before, options) && root.exists() {
-        collect_cache_files(&root, &mut files)
-            .with_context(|| format!("scan cache files under {}", root.display()))?;
+    let store = root.join(STORE_DIR);
+    let marks = if dry_run || !store.is_dir() {
+        None
+    } else {
+        let lock = StoreLock::acquire(&store)
+            .with_context(|| format!("lock cache store {}", store.display()))?;
+        let marks = cache_store::shard_dirs(&store)
+            .filter(|shard| shard.is_dir())
+            .map(|shard| LedgerMark::read(&shard, &lock).map(|mark| (shard, mark)))
+            .collect::<std::io::Result<Vec<_>>>()
+            .with_context(|| format!("read ledgers under {}", store.display()))?;
+        Some((lock, marks))
+    };
+    let WalkedPrune {
+        report,
+        removed_by_dir: removed,
+        dir_bytes: shard_bytes,
+    } = prune_walked(&root, options, dry_run)?;
+    if let Some((lock, marks)) = marks {
+        for (shard, mark) in marks {
+            let total = shard_bytes
+                .get(&shard)
+                .copied()
+                .unwrap_or(0)
+                .saturating_sub(removed.get(&shard).copied().unwrap_or(0));
+            cache_ledger::write_checkpoint(&shard, total, &mark, &lock)
+                .with_context(|| format!("write ledger in {}", shard.display()))?;
+        }
+    }
+    Ok(report)
+}
+
+struct WalkedPrune {
+    report: CachePruneReport,
+    /// Bytes removed from each directory.
+    removed_by_dir: HashMap<PathBuf, u64>,
+    /// Bytes each directory held in the walk.
+    dir_bytes: HashMap<PathBuf, u64>,
+}
+
+/// Walk the cache once and remove by `options`. Returns the report with the
+/// bytes each directory held in the walk and the bytes removed from it, so the
+/// caller can checkpoint shard ledgers it marked before the walk without a
+/// second walk.
+fn prune_walked(root: &Path, options: &CachePruneOptions, dry_run: bool) -> Result<WalkedPrune> {
+    let (before, mut files) =
+        walk_cache(root).with_context(|| format!("scan cache root {}", root.display()))?;
+    let mut dir_bytes = HashMap::<PathBuf, u64>::new();
+    for entry in &files {
+        if let Some(dir) = entry.path.parent() {
+            *dir_bytes.entry(dir.to_path_buf()).or_default() += entry.bytes;
+        }
+    }
+    if should_scan_for_prune(&before, options) {
+        for entry in &mut files {
+            if let Some(accessed) = read_cache_file_access(&entry.path) {
+                entry.last_used = accessed;
+            }
+        }
         files.sort_by(|left, right| {
-            cache_file_prune_priority(&root, &left.path)
-                .cmp(&cache_file_prune_priority(&root, &right.path))
+            cache_file_prune_priority(root, &left.path)
+                .cmp(&cache_file_prune_priority(root, &right.path))
                 .then_with(|| left.last_used.cmp(&right.last_used))
                 .then_with(|| left.path.cmp(&right.path))
         });
+    } else {
+        files.clear();
     }
 
+    let CacheRemoval {
+        projected_bytes,
+        projected_family_bytes,
+        removed_paths,
+        removed_files,
+        removed_bytes,
+    } = remove_by_policy(&before, &files, options, options.max_bytes, dry_run);
+    let mut removed_by_dir = HashMap::<PathBuf, u64>::new();
+    for entry in files
+        .iter()
+        .filter(|entry| removed_paths.contains(&entry.path))
+    {
+        if let Some(dir) = entry.path.parent() {
+            *removed_by_dir.entry(dir.to_path_buf()).or_default() += entry.bytes;
+        }
+    }
+    if !dry_run {
+        remove_emptied_cache_dirs(root, &removed_paths);
+    }
+
+    let after = CacheStatus {
+        total_bytes: projected_bytes,
+        file_count: before.file_count.saturating_sub(removed_files),
+        dir_count: before.dir_count,
+        subcaches: before
+            .subcaches
+            .iter()
+            .map(|subcache| CacheSubtreeStatus {
+                total_bytes: projected_family_bytes
+                    .get(&subcache.name)
+                    .copied()
+                    .unwrap_or(subcache.total_bytes),
+                ..subcache.clone()
+            })
+            .collect(),
+        root: root.to_path_buf(),
+    };
+    let report = CachePruneReport {
+        before,
+        after,
+        max_bytes: options.max_bytes,
+        removed_files,
+        removed_bytes,
+        dry_run,
+    };
+    Ok(WalkedPrune {
+        report,
+        removed_by_dir,
+        dir_bytes,
+    })
+}
+
+struct CacheRemoval {
+    projected_bytes: u64,
+    projected_family_bytes: HashMap<String, u64>,
+    removed_paths: HashSet<PathBuf>,
+    removed_files: usize,
+    removed_bytes: u64,
+}
+
+/// Remove entries past `options.max_age`, then over a family budget, then, when
+/// the cache holds more than `options.max_bytes`, the least recently used until
+/// it holds `target_bytes`.
+fn remove_by_policy(
+    before: &CacheStatus,
+    files: &[CacheFileEntry],
+    options: &CachePruneOptions,
+    target_bytes: u64,
+    dry_run: bool,
+) -> CacheRemoval {
     let mut projected_bytes = before.total_bytes;
-    let mut projected_family_bytes = family_size_map(&before);
+    let mut projected_family_bytes = family_size_map(before);
     let mut removed_paths = HashSet::new();
     let mut removed_files = 0;
     let mut removed_bytes = 0;
 
     if let Some(max_age) = options.max_age {
         let now = SystemTime::now();
-        for entry in &files {
+        for entry in files {
             if cache_file_exceeds_max_age(entry.last_used, now, max_age) {
                 remove_projected_cache_entry(
                     entry,
@@ -328,45 +392,30 @@ pub fn prune_cache_with_options(
         }
     }
 
-    for entry in &files {
-        if projected_bytes <= options.max_bytes {
-            break;
+    if before.total_bytes > options.max_bytes {
+        for entry in files {
+            if projected_bytes <= target_bytes {
+                break;
+            }
+            remove_projected_cache_entry(
+                entry,
+                dry_run,
+                &mut removed_paths,
+                &mut projected_bytes,
+                &mut projected_family_bytes,
+                &mut removed_files,
+                &mut removed_bytes,
+            );
         }
-        remove_projected_cache_entry(
-            entry,
-            dry_run,
-            &mut removed_paths,
-            &mut projected_bytes,
-            &mut projected_family_bytes,
-            &mut removed_files,
-            &mut removed_bytes,
-        );
     }
 
-    if !dry_run && root.exists() {
-        let _ = remove_empty_cache_dirs(&root, &root);
-    }
-
-    let after = if dry_run {
-        CacheStatus {
-            total_bytes: projected_bytes,
-            file_count: before.file_count.saturating_sub(removed_files),
-            dir_count: before.dir_count,
-            subcaches: before.subcaches.clone(),
-            root: root.clone(),
-        }
-    } else {
-        cache_status(Some(&root))?
-    };
-
-    Ok(CachePruneReport {
-        before,
-        after,
-        max_bytes: options.max_bytes,
+    CacheRemoval {
+        projected_bytes,
+        projected_family_bytes,
+        removed_paths,
         removed_files,
         removed_bytes,
-        dry_run,
-    })
+    }
 }
 
 fn should_scan_for_prune(status: &CacheStatus, options: &CachePruneOptions) -> bool {
@@ -411,15 +460,17 @@ fn remove_projected_cache_entry(
     if !removed_paths.insert(entry.path.clone()) {
         return;
     }
+    // A file that could not be removed still counts toward the cache, so the
+    // checkpoint never undercounts.
+    if !dry_run && remove_cache_file_and_metadata(&entry.path).is_err() {
+        return;
+    }
     *projected_bytes = projected_bytes.saturating_sub(entry.bytes);
     if let Some(bytes) = projected_family_bytes.get_mut(&entry.family) {
         *bytes = bytes.saturating_sub(entry.bytes);
     }
     *removed_files += 1;
     *removed_bytes = removed_bytes.saturating_add(entry.bytes);
-    if !dry_run {
-        let _ = remove_cache_file_and_metadata(&entry.path);
-    }
 }
 
 fn cache_file_prune_priority(root: &Path, path: &Path) -> u8 {
@@ -433,102 +484,12 @@ fn cache_file_prune_priority(root: &Path, path: &Path) -> u8 {
             std::path::Component::Normal(name) => name.to_str(),
             _ => None,
         })
-        == Some("source-roots")
+        == Some(STORE_DIR)
     {
         1
     } else {
         0
     }
-}
-
-struct CachePruneLock {
-    path: PathBuf,
-    token: String,
-}
-
-impl Drop for CachePruneLock {
-    fn drop(&mut self) {
-        if lock_file_matches_token(&self.path, &self.token) {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
-fn try_acquire_cache_prune_lock(root: &Path) -> std::io::Result<Option<CachePruneLock>> {
-    let path = cache_prune_lock_path(root);
-    remove_stale_cache_prune_lock(&path);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let token = cache_prune_lock_token()?;
-    writeln!(file, "{token}")?;
-    Ok(Some(CachePruneLock { path, token }))
-}
-
-fn remove_stale_cache_prune_lock(path: &Path) {
-    let Ok(metadata) = fs::metadata(path) else {
-        return;
-    };
-    let Ok(modified) = metadata.modified() else {
-        return;
-    };
-    let Ok(age) = SystemTime::now().duration_since(modified) else {
-        return;
-    };
-    if age <= CACHE_PRUNE_LOCK_STALE_AFTER {
-        return;
-    }
-    let Ok(observed) = fs::read_to_string(path) else {
-        return;
-    };
-    if fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_some_and(|current_age| current_age > CACHE_PRUNE_LOCK_STALE_AFTER)
-        && lock_file_matches_token(path, observed.trim_end())
-    {
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn cache_prune_lock_token() -> std::io::Result<String> {
-    let now_nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "cache prune lock timestamp precedes Unix epoch by {:?}",
-                    error.duration()
-                ),
-            )
-        })?;
-    Ok(format!("pid={} token={now_nanos}", std::process::id()))
-}
-
-fn lock_file_matches_token(path: &Path, token: &str) -> bool {
-    fs::read_to_string(path)
-        .map(|content| content.trim_end() == token)
-        .unwrap_or(false)
-}
-
-fn cache_prune_lock_path(root: &Path) -> PathBuf {
-    let lock_name = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .map(|name| format!(".{name}.rumoca-prune.lock"))
-        .unwrap_or_else(|| ".rumoca-cache.rumoca-prune.lock".to_string());
-    root.parent()
-        .map(|parent| parent.join(&lock_name))
-        .unwrap_or_else(|| PathBuf::from(lock_name))
 }
 
 #[cfg(test)]
@@ -544,84 +505,93 @@ pub(crate) fn prune_cache_after_write(
     }
 }
 
-pub(crate) fn prune_cache_after_write_with_options(
-    root: Option<&Path>,
-    options: &CachePruneOptions,
-) -> Result<Option<CachePruneReport>> {
-    let report = prune_cache_with_options(root, options, false)?;
-    if report.removed_files == 0 {
-        Ok(None)
-    } else {
-        Ok(Some(report))
+/// One walk of the cache: its totals, one subtree per top-level entry, and
+/// every entry with its size and mtime as its last use until markers are read.
+fn walk_cache(root: &Path) -> std::io::Result<(CacheStatus, Vec<CacheFileEntry>)> {
+    let mut status = CacheStatus {
+        root: root.to_path_buf(),
+        total_bytes: 0,
+        file_count: 0,
+        dir_count: 0,
+        subcaches: Vec::new(),
+    };
+    let mut files = Vec::new();
+    let Some(metadata) = present(fs::symlink_metadata(root))? else {
+        return Ok((status, files));
+    };
+    if !metadata.is_dir() {
+        return Ok((status, files));
     }
-}
-
-fn collect_cache_subtrees(root: &Path) -> std::io::Result<Vec<CacheSubtreeStatus>> {
-    let mut entries = fs::read_dir(root)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|entry| entry.path());
-    let mut subcaches = Vec::new();
-    for entry in entries {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let mut status = CacheStatus {
-            root: path.clone(),
+    status.dir_count += 1;
+    let Some(entries) = present(fs::read_dir(root))? else {
+        return Ok((status, files));
+    };
+    let mut top_level = entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    top_level.sort();
+    for path in top_level {
+        if is_cache_bookkeeping_file(&path) {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mut subtree = CacheSubtreeStatus {
+            name,
+            path: path.clone(),
             total_bytes: 0,
             file_count: 0,
             dir_count: 0,
-            subcaches: Vec::new(),
         };
-        collect_cache_status(&path, &mut status)?;
-        subcaches.push(CacheSubtreeStatus {
-            name,
-            path,
-            total_bytes: status.total_bytes,
-            file_count: status.file_count,
-            dir_count: status.dir_count,
-        });
+        walk_cache_subtree(&path, &mut subtree, &mut files)?;
+        status.total_bytes += subtree.total_bytes;
+        status.file_count += subtree.file_count;
+        status.dir_count += subtree.dir_count;
+        status.subcaches.push(subtree);
     }
-    Ok(subcaches)
+    Ok((status, files))
 }
 
-fn collect_cache_status(path: &Path, status: &mut CacheStatus) -> std::io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.is_dir() {
-        status.dir_count += 1;
-        for entry in fs::read_dir(path)? {
-            collect_cache_status(&entry?.path(), status)?;
-        }
-    } else if metadata.is_file() && !is_cache_access_metadata_file(path) {
-        status.file_count += 1;
-        status.total_bytes += metadata.len();
-    }
-    Ok(())
-}
-
-fn collect_cache_files(path: &Path, out: &mut Vec<CacheFileEntry>) -> std::io::Result<()> {
-    collect_cache_files_inner(path, path, out)
-}
-
-fn collect_cache_files_inner(
-    root: &Path,
+fn walk_cache_subtree(
     path: &Path,
-    out: &mut Vec<CacheFileEntry>,
+    subtree: &mut CacheSubtreeStatus,
+    files: &mut Vec<CacheFileEntry>,
 ) -> std::io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
+    let Some(metadata) = present(fs::symlink_metadata(path))? else {
+        return Ok(());
+    };
     if metadata.is_dir() {
-        for entry in fs::read_dir(path)? {
-            collect_cache_files_inner(root, &entry?.path(), out)?;
+        subtree.dir_count += 1;
+        let Some(entries) = present(fs::read_dir(path))? else {
+            return Ok(());
+        };
+        for entry in entries {
+            walk_cache_subtree(&entry?.path(), subtree, files)?;
         }
-    } else if metadata.is_file() && !is_cache_access_metadata_file(path) {
-        out.push(CacheFileEntry {
+    } else if metadata.is_file() && !is_cache_bookkeeping_file(path) {
+        let bytes = entry_disk_bytes(&metadata);
+        subtree.file_count += 1;
+        subtree.total_bytes += bytes;
+        files.push(CacheFileEntry {
             path: path.to_path_buf(),
-            family: cache_family_name(root, path),
-            bytes: metadata.len(),
-            last_used: match read_cache_file_access(path)? {
-                Some(accessed) => accessed,
-                None => metadata.modified()?,
-            },
+            family: subtree.name.clone(),
+            bytes,
+            last_used: metadata.modified()?,
         });
     }
     Ok(())
+}
+
+/// Writers stage and rename entries while a walk runs, so an entry listed a
+/// moment ago may be gone: that is not an error, it is simply not counted.
+pub(crate) fn present<T>(result: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn cache_access_metadata_path(path: &Path) -> PathBuf {
@@ -631,25 +601,24 @@ fn cache_access_metadata_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{file_name}{CACHE_ACCESS_METADATA_SUFFIX}"))
 }
 
-fn read_cache_file_access(path: &Path) -> std::io::Result<Option<SystemTime>> {
-    let access_path = cache_access_metadata_path(path);
-    let raw = match fs::read_to_string(&access_path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let accessed_secs = raw.trim().parse::<u64>().map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "invalid cache access timestamp in {}: {error}",
-                access_path.display()
-            ),
-        )
-    })?;
-    Ok(Some(
-        SystemTime::UNIX_EPOCH + Duration::from_secs(accessed_secs),
-    ))
+/// When the entry was last used, if its marker says so. A marker is only an
+/// ordering hint: a missing, empty or torn one (a writer killed between
+/// truncate and write) falls back to the entry's mtime and never fails a prune.
+pub(crate) fn read_cache_file_access(path: &Path) -> Option<SystemTime> {
+    let raw = fs::read_to_string(cache_access_metadata_path(path)).ok()?;
+    let accessed_secs = raw.trim().parse::<u64>().ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(accessed_secs))
+}
+
+/// Files that describe the cache rather than hold an entry, and staging files
+/// of writes in progress: never counted and never pruned here. Removing a
+/// ledger lock while another process holds it would let a second owner lock a
+/// new file, and staging files are left to shard upkeep, which removes them
+/// once they are abandoned.
+pub(crate) fn is_cache_bookkeeping_file(path: &Path) -> bool {
+    is_cache_access_metadata_file(path)
+        || cache_ledger::is_ledger_file(path)
+        || cache_store::is_staging_file(path)
 }
 
 fn is_cache_access_metadata_file(path: &Path) -> bool {
@@ -658,39 +627,32 @@ fn is_cache_access_metadata_file(path: &Path) -> bool {
         .is_some_and(|name| name.ends_with(CACHE_ACCESS_METADATA_SUFFIX))
 }
 
-fn remove_cache_file_and_metadata(path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_cache_file_and_metadata(path: &Path) -> std::io::Result<()> {
     let remove_result = fs::remove_file(path);
     let _ = fs::remove_file(cache_access_metadata_path(path));
     remove_result
 }
 
-fn cache_family_name(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .ok()
-        .and_then(|relative| relative.components().next())
-        .and_then(|component| match component {
-            std::path::Component::Normal(name) => name.to_str(),
-            _ => None,
-        })
-        .unwrap_or("")
-        .to_string()
-}
-
-fn remove_empty_cache_dirs(root: &Path, path: &Path) -> std::io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(path)? {
-        let child = entry?.path();
-        if child.is_dir() {
-            let _ = remove_empty_cache_dirs(root, &child);
+/// Remove the directories a prune emptied, deepest first, up to `root`. Only
+/// the parents of removed entries are looked at, and `remove_dir` refuses a
+/// directory that is not empty, such as one a writer has just used again.
+fn remove_emptied_cache_dirs(root: &Path, removed: &HashSet<PathBuf>) {
+    let mut dirs = removed
+        .iter()
+        .filter_map(|path| path.parent())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in dirs {
+        let mut dir = Some(dir);
+        while let Some(current) = dir.filter(|dir| *dir != root && dir.starts_with(root)) {
+            if fs::remove_dir(current).is_err() {
+                break;
+            }
+            dir = current.parent();
         }
     }
-    if path != root && fs::read_dir(path)?.next().is_none() {
-        fs::remove_dir(path)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -731,12 +693,14 @@ mod tests {
         write_file(&root.join("a-old.bin"), 5);
         write_file(&root.join("b-new.bin"), 7);
 
-        let report = prune_cache(Some(root), 8, false).expect("prune");
+        let (old, new) = (cost(&root.join("a-old.bin")), cost(&root.join("b-new.bin")));
 
-        assert_eq!(report.before.total_bytes, 12);
-        assert!(report.after.total_bytes <= 8);
+        let report = prune_cache(Some(root), new, false).expect("prune");
+
+        assert_eq!(report.before.total_bytes, old + new);
+        assert_eq!(report.after.total_bytes, new);
         assert_eq!(report.removed_files, 1);
-        assert_eq!(report.removed_bytes, 5);
+        assert_eq!(report.removed_bytes, old);
         assert!(!root.join("a-old.bin").exists());
         assert!(root.join("b-new.bin").exists());
     }
@@ -789,10 +753,10 @@ mod tests {
         write_cache_file_access(&old, SystemTime::UNIX_EPOCH + Duration::from_secs(10))
             .expect("write old access metadata");
 
-        let report = prune_cache(Some(root), 8, false).expect("prune");
+        let report = prune_cache(Some(root), cost(&recent), false).expect("prune");
 
         assert_eq!(report.removed_files, 1);
-        assert_eq!(report.removed_bytes, 7);
+        assert_eq!(report.removed_bytes, cost_of_len(7));
         assert!(recent.exists());
         assert!(!old.exists());
         assert!(!cache_access_metadata_path(&old).exists());
@@ -810,21 +774,64 @@ mod tests {
 
         let status = cache_status(Some(root)).expect("status");
 
-        assert_eq!(status.total_bytes, 5);
+        assert_eq!(status.total_bytes, cost(&artifact));
         assert_eq!(status.file_count, 1);
     }
 
+    /// On main one empty or torn marker failed every prune, and the failed
+    /// check was never stamped, so each later write walked the cache again.
     #[test]
-    fn cache_access_metadata_rejects_malformed_timestamps() {
+    fn a_torn_access_marker_falls_back_to_mtime_and_never_fails_a_prune() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path();
-        let artifact = root.join("artifact.bin");
-        write_file(&artifact, 5);
-        fs::write(cache_access_metadata_path(&artifact), "not-a-timestamp")
-            .expect("write malformed access metadata");
+        let torn = root.join("a-torn.bin");
+        let used = root.join("b-used.bin");
+        write_file(&torn, 5);
+        write_file(&used, 5);
+        fs::write(cache_access_metadata_path(&torn), "").expect("torn marker");
+        write_cache_file_access(&used, SystemTime::now() + Duration::from_secs(60))
+            .expect("marker");
 
-        let error = prune_cache(Some(root), 1, true).expect_err("malformed metadata should fail");
-        assert!(format!("{error:#}").contains("invalid cache access timestamp"));
+        let report = prune_cache(Some(root), cost(&used), false).expect("prune");
+
+        assert_eq!(report.removed_files, 1);
+        assert!(!torn.exists());
+        assert!(used.exists());
+    }
+
+    #[test]
+    fn an_entry_that_vanishes_during_a_walk_is_not_an_error() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let gone = temp.path().join("renamed-away.tmp");
+        assert!(
+            present(fs::symlink_metadata(&gone))
+                .expect("vanished")
+                .is_none()
+        );
+        assert!(present(fs::read_dir(&gone)).expect("vanished").is_none());
+        let mut subtree = CacheSubtreeStatus {
+            name: "gone".to_string(),
+            path: gone.clone(),
+            total_bytes: 0,
+            file_count: 0,
+            dir_count: 0,
+        };
+        let mut files = Vec::new();
+        walk_cache_subtree(&gone, &mut subtree, &mut files).expect("vanished entry");
+        assert_eq!((subtree.file_count, files.len()), (0, 0));
+    }
+
+    #[test]
+    fn entries_cost_their_disk_blocks_and_one_marker_block() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("small.bin");
+        write_file(&path, 5);
+        let metadata = fs::metadata(&path).expect("metadata");
+        assert!(entry_disk_bytes(&metadata) >= 5 + CACHE_ACCESS_MARKER_DISK_BYTES);
+        assert_eq!(
+            entry_disk_bytes(&metadata),
+            file_disk_bytes(&metadata) + CACHE_ACCESS_MARKER_DISK_BYTES
+        );
     }
 
     #[test]
@@ -844,13 +851,14 @@ mod tests {
         let root = temp.path();
         write_file(&root.join("a-old.bin"), 5);
         write_file(&root.join("b-new.bin"), 7);
+        let budget = cost(&root.join("b-new.bin"));
 
-        let first = prune_cache_after_write(Some(root), 8)
+        let first = prune_cache_after_write(Some(root), budget)
             .expect("first prune")
             .expect("first prune should remove files");
         assert_eq!(first.removed_files, 1);
 
-        let second = prune_cache_after_write(Some(root), 8).expect("second prune");
+        let second = prune_cache_after_write(Some(root), budget).expect("second prune");
         assert!(second.is_none());
     }
 
@@ -858,16 +866,17 @@ mod tests {
     fn prune_cache_prefers_non_source_root_families() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path();
-        fs::create_dir_all(root.join("source-roots/parsed-files")).expect("mkdir source-roots");
+        fs::create_dir_all(root.join("source-roots-v2/parsed-files")).expect("mkdir store");
         fs::create_dir_all(root.join("results/rumoca_dae")).expect("mkdir results");
-        write_file(&root.join("source-roots/parsed-files/a.bin"), 5);
+        write_file(&root.join("source-roots-v2/parsed-files/a.bin"), 5);
         write_file(&root.join("results/rumoca_dae/b.json"), 7);
+        let budget = cost(&root.join("source-roots-v2/parsed-files/a.bin"));
 
-        let report = prune_cache(Some(root), 8, false).expect("prune");
+        let report = prune_cache(Some(root), budget, false).expect("prune");
 
         assert_eq!(report.removed_files, 1);
-        assert_eq!(report.removed_bytes, 7);
-        assert!(root.join("source-roots/parsed-files/a.bin").exists());
+        assert_eq!(report.removed_bytes, cost_of_len(7));
+        assert!(root.join("source-roots-v2/parsed-files/a.bin").exists());
         assert!(!root.join("results/rumoca_dae/b.json").exists());
     }
 
@@ -875,16 +884,16 @@ mod tests {
     fn prune_cache_enforces_family_budget_without_total_pressure() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path();
-        fs::create_dir_all(root.join("source-roots/parsed-files")).expect("mkdir source-roots");
+        fs::create_dir_all(root.join("source-roots-v2/parsed-files")).expect("mkdir store");
         fs::create_dir_all(root.join("results/rumoca_dae")).expect("mkdir results");
-        write_file(&root.join("source-roots/parsed-files/a.bin"), 5);
+        write_file(&root.join("source-roots-v2/parsed-files/a.bin"), 5);
         write_file(&root.join("results/rumoca_dae/b.json"), 7);
         write_file(&root.join("results/rumoca_dae/c.json"), 6);
 
         let report = prune_cache_with_options(
             Some(root),
             &CachePruneOptions {
-                max_bytes: 100,
+                max_bytes: u64::MAX,
                 max_age: None,
                 family_budgets: vec![CacheFamilyBudget {
                     family: "results".to_string(),
@@ -896,8 +905,8 @@ mod tests {
         .expect("prune");
 
         assert_eq!(report.removed_files, 2);
-        assert_eq!(report.removed_bytes, 13);
-        assert!(root.join("source-roots/parsed-files/a.bin").exists());
+        assert_eq!(report.removed_bytes, cost_of_len(7) + cost_of_len(6));
+        assert!(root.join("source-roots-v2/parsed-files/a.bin").exists());
         assert!(!root.join("results/rumoca_dae/b.json").exists());
         assert!(!root.join("results/rumoca_dae/c.json").exists());
     }
@@ -906,52 +915,56 @@ mod tests {
     fn cache_status_reports_top_level_subcaches() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path();
-        fs::create_dir_all(root.join("source-roots/parsed-files")).expect("mkdir source-roots");
+        fs::create_dir_all(root.join("source-roots-v2/parsed-files")).expect("mkdir store");
         fs::create_dir_all(root.join("results/rumoca_dae")).expect("mkdir results");
-        write_file(&root.join("source-roots/parsed-files/a.bin"), 5);
+        write_file(&root.join("source-roots-v2/parsed-files/a.bin"), 5);
         write_file(&root.join("results/rumoca_dae/b.json"), 7);
 
         let status = cache_status(Some(root)).expect("status");
 
-        assert_eq!(status.total_bytes, 12);
+        assert_eq!(status.total_bytes, cost_of_len(7) + cost_of_len(5));
         assert_eq!(status.subcaches.len(), 2);
         assert_eq!(status.subcaches[0].name, "results");
-        assert_eq!(status.subcaches[0].total_bytes, 7);
-        assert_eq!(status.subcaches[1].name, "source-roots");
-        assert_eq!(status.subcaches[1].total_bytes, 5);
+        assert_eq!(status.subcaches[0].total_bytes, cost_of_len(7));
+        assert_eq!(status.subcaches[1].name, "source-roots-v2");
+        assert_eq!(status.subcaches[1].total_bytes, cost_of_len(5));
     }
 
     #[test]
-    fn auto_prune_lock_allows_one_owner_per_cache_root() {
+    fn a_prune_removes_only_the_directories_it_emptied() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = temp.path().join("cache");
-        fs::create_dir_all(&root).expect("mkdir cache");
+        let root = temp.path();
+        fs::create_dir_all(root.join("results/a/deep")).expect("mkdir");
+        fs::create_dir_all(root.join("results/b")).expect("mkdir");
+        fs::create_dir_all(root.join("unrelated-empty")).expect("mkdir");
+        write_file(&root.join("results/a/deep/old.bin"), 5);
+        write_file(&root.join("results/b/old.bin"), 5);
+        write_file(&root.join("results/b/new.bin"), 5);
+        write_cache_file_access(
+            &root.join("results/b/new.bin"),
+            SystemTime::now() + Duration::from_secs(60),
+        )
+        .expect("marker");
+        let keep = cost(&root.join("results/b/new.bin"));
 
-        let first = try_acquire_cache_prune_lock(&root)
-            .expect("first lock attempt")
-            .expect("first lock");
-        assert!(
-            try_acquire_cache_prune_lock(&root)
-                .expect("second lock attempt")
-                .is_none(),
-            "second owner should skip while prune lock is held"
-        );
-        drop(first);
+        let report = prune_cache(Some(root), keep, false).expect("prune");
 
-        assert!(
-            try_acquire_cache_prune_lock(&root)
-                .expect("reusable lock attempt")
-                .is_some(),
-            "lock should be reusable after owner drops it"
-        );
+        assert_eq!(report.removed_files, 2);
+        assert!(!root.join("results/a").exists());
+        assert!(root.join("results/b/new.bin").exists());
+        assert!(root.join("unrelated-empty").exists());
     }
 
-    #[test]
-    fn recent_auto_prune_check_avoids_a_repeated_cache_walk() {
+    fn cost(path: &Path) -> u64 {
+        entry_disk_bytes(&fs::metadata(path).expect("metadata"))
+    }
+
+    /// The cost of a fresh file of `len` bytes on the test file system.
+    fn cost_of_len(len: usize) -> u64 {
         let temp = tempfile::tempdir().expect("tempdir");
-        assert!(!auto_prune_was_checked_recently(temp.path()));
-        record_auto_prune_check(temp.path());
-        assert!(auto_prune_was_checked_recently(temp.path()));
+        let path = temp.path().join("probe.bin");
+        write_file(&path, len);
+        cost(&path)
     }
 
     fn write_file(path: &Path, bytes: usize) {
