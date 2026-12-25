@@ -2,15 +2,27 @@
 // Queue dispatch follows MuJoCo Warp 4.1.0, collision_convex.py.
 // Copyright 2025 The Newton Developers.
 // Copyright 2026 CogniPilot Foundation.
+#define RMC_RESIDENT_EXTERNAL_FRAMES
+#define RMC_TYPED_WORKSPACE_OFFSET 0
 #include "convex_gjk_owners.cuh"
 
+{%- from "fmi-typed-functions.jinja" import functions %}
+{{ functions(typed_pure_calls, device=true, workspace=true) }}
+
+// The launcher sizes its own frame pool from this same linked module.
+constexpr size_t frame_bytes = {{ solve_blocks.lanes.workspace.call_frame_bytes }};
+static_assert(frame_bytes > 0 && frame_bytes % alignof(int64_t) == 0);
+extern "C" {
+__device__ __constant__ unsigned long long SonicConvexFrameBytes = frame_bytes;
+}
+
 template<unsigned N, auto owner>
-__device__ __forceinline__ bool evaluate(const void** inputs, float* result)
+__device__ __forceinline__ bool evaluate(const void** inputs, float* result, unsigned char* frame)
 {
     bool passed[1 + N] = {};
     void* outputs[1 + N] = {result};
     for (unsigned i = 0; i < N; ++i) outputs[1+i] = passed + i;
-    if (owner(inputs, outputs, nullptr)) return false;
+    if (owner(inputs, outputs, nullptr, frame)) return false;
     for (unsigned i = 0; i < N; ++i) {
         if (!passed[i]) return false;
     }
@@ -20,19 +32,21 @@ __device__ __forceinline__ bool evaluate(const void** inputs, float* result)
 // Match the broadphase ABI and issue the complete checked Modelica phase
 // once per candidate of this geometry family. The seed remains on device.
 extern "C" __global__ __launch_bounds__(64, 8)
-void SonicConvexPairContacts(const int* count, const int2* pairs, const int2* pair_ids,
+void SonicConvexPairContactsFramed(const int* count, const int2* pairs, const int2* pair_ids,
     const int* world_ids, const int* geometry_type, const float* size, const float* margin,
     const float* gap, const float* position, const float* orientation, const int* mesh_id,
     const float* vertices, const int64_t* graphs, const float* tolerance,
     const float* normals, const int64_t* incidence, const int64_t* polygons,
     float* phase, float* penetration, float* records, int* status, unsigned capacity,
-    unsigned worlds, unsigned first_type, unsigned second_type)
+    unsigned worlds, unsigned first_type, unsigned second_type, unsigned char* frames)
 {
     constexpr unsigned geometries = 66;
     constexpr unsigned graph_words = 1277;
     constexpr unsigned vertex_words = 143 * 3;
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned stride = gridDim.x * blockDim.x;
-    for (unsigned row = blockIdx.x * blockDim.x + threadIdx.x; row < capacity && row < *count; row += stride) {
+    unsigned char* frame = frames + worker * frame_bytes;
+    for (unsigned row = worker; row < capacity && row < *count; row += stride) {
         const int2 pair = pairs[row];
         if (geometry_type[pair.x] != first_type || geometry_type[pair.y] != second_type) continue;
         const unsigned world = world_ids[row];
@@ -53,9 +67,9 @@ void SonicConvexPairContacts(const int* count, const int2* pairs, const int2* pa
             graphs + graph_words * second_mesh, phase + 65 * row,
         };
         status[row] = -2;
-        if (!evaluate<RMC_CONVEX_PHASE_PREDICATES, RMC_CONVEX_PHASE>(inputs, phase + 65 * row)) continue;
+        if (!evaluate<RMC_CONVEX_PHASE_PREDICATES, RMC_CONVEX_PHASE>(inputs, phase + 65 * row, frame)) continue;
         status[row] = -3;
-        if (!evaluate<RMC_CONVEX_EPA_PREDICATES, RMC_CONVEX_EPA>(inputs, penetration + 33 * row)) continue;
+        if (!evaluate<RMC_CONVEX_EPA_PREDICATES, RMC_CONVEX_EPA>(inputs, penetration + 33 * row, frame)) continue;
         const void* manifold[] = {
             kinds, left_margin_gap, right_margin_gap, position + 3 * left, position + 3 * right,
             orientation + 4 * left, orientation + 4 * right, size + 3 * pair.x, size + 3 * pair.y,
@@ -66,7 +80,7 @@ void SonicConvexPairContacts(const int* count, const int2* pairs, const int2* pa
             penetration + 33 * row,
         };
         status[row] = -4;
-        if (!evaluate<RMC_CONVEX_CONTACTS_PREDICATES, RMC_CONVEX_CONTACTS>(manifold, records + 26 * row)) continue;
+        if (!evaluate<RMC_CONVEX_CONTACTS_PREDICATES, RMC_CONVEX_CONTACTS>(manifold, records + 26 * row, frame)) continue;
         status[row] = 1;
     }
 }

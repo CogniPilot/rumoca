@@ -679,8 +679,8 @@ the elapsed time. Ratios use the within-run medians, since GPU load varies.
   with the same 25 submissions, 217 line searches and five Adam updates.
   Both longer recorded-target checks matched all 113,205 active rows.
 
-For the next pass, measure the live record count on device before choosing
-the sort size. Keep the reference contact order and rounding at box corners.
+The scatter calibration below measures live record counts on device before
+choosing a sort size. Keep the reference contact order and rounding at box corners.
 MicroDuck's initial Hessian, gradient norm and ray each took roughly 12%
 of native kernel time in the new profile.
 
@@ -765,6 +765,77 @@ Both launched 48 initial Hessian grids of 4,400 blocks of 128 threads and
 344 incremental grids of 2,920 blocks of 256 threads. Register counts
 differed. CUB reduce-by-key and radix one-sweep kernels accounted for
 80.09% of native kernel time and 94.31% of reference kernel time.
+
+#### Calibrated scatter and convex storage
+
+On the 320-world, two-update workload above, `--fit-scatter` measured
+950,400 initial Hessian, 1,536,742 incremental Hessian and 164,184
+transpose records at their respective peaks. The fitted budgets were
+2,970, 4,803 and 514 records per world. The median native sample fell
+from 1,105.054 to 836.171 ms. Nsight recorded 111 submissions and no
+calibration probes or off-device copies in the measured run. The peaks
+depend on the trajectory, so overflow checks remain active.
+
+For AgiBot convex collision, Solve determines the storage required by a
+Modelica call including nested calls. Each GPU worker reuses its own
+335,368-byte frame across candidate pairs. The graph allocator fits whole
+64-thread blocks into a configurable budget. A 21 MiB budget exercised
+the grid stride with one block on the reference and directed box cases.
+All 91 published contacts matched. A 20 MiB budget failed before launch.
+The linked entry's frame dropped from 68,080 to 2,192 bytes per thread.
+The independent 4,096-byte limit on the compiled entry catches a return
+to oversized local frames. It does not bound all CUDA context memory.
+
+#### Training with default and deterministic Warp reductions
+
+These RTX 3090 measurements used MuJoCo Warp 4.1.0 and Warp 1.20.1.
+Each entry is the median of five warmed samples from submission through
+synchronization. A sample collects six decisions per world over 24
+physics ticks and runs one update of five full-batch PPO epochs. Both
+engines use the same Modelica linear actor, critic and learner. The unit
+is **policy transitions per second**, including PPO time. Compilation,
+graph capture, scatter calibration and reference checks are outside the
+interval. These short samples do not measure learning progress or the
+stock MJLab neural network.
+
+| Model | Worlds | Rumoca | Warp ALL | Warp NONE (default) | Rumoca / ALL | Rumoca / default |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AgiBot 089 | 369 | 4,751.63 | 250.26 | 36,593.25 | 18.9865× | 0.1299× |
+| MicroDuck | 8,192 | 161,447.78 | 13,425.10 | 187,888.72 | 12.0258× | 0.8593× |
+
+The bitwise comparison uses deterministic ALL. It covered 5,127,624
+physics and status values and 139,482 controller values on AgiBot,
+8,145,176 constraint rows on MicroDuck, and all 2,880 actor, critic and
+Adam words on each robot. Default Warp permits different reduction order
+and trajectories. Its column measures throughput only.
+
+* AgiBot used `--rollout-worlds 369 --training-updates 1 --rollout-samples 5
+  --scatter-capacity 4096 8192 1024 --warp-gradient --fit-scatter
+  --compare-warp-default`. The deterministic Hessian sort workspace
+  required 2,065,992,447 bytes. Warp's signed 32-bit byte-array dimension
+  limited this paired fixture to 369 worlds on this device.
+* MicroDuck used `--walking-worlds 8192 --timing-samples 5
+  --reuse-physics-graphs --default-warp-control`. This is the fixture's
+  configured ceiling. A separate 24-world Nsight trace verified the
+  shared step and forward graphs. Warp submitted 60 graphs and Rumoca
+  submitted 25. Both ran five Adam epochs with zero phase errors and
+  zero off-device copies.
+
+Neither batch establishes the hardware maximum for default Warp.
+Sampling process memory every 100 ms gave these peaks in MiB.
+
+| Model | Rumoca timed process | Rumoca calibration | Warp reference process |
+| --- | ---: | ---: | ---: |
+| AgiBot 089 | 3,124 | 3,222 | 6,678 |
+| MicroDuck | 3,760 | n/a | 19,116 |
+
+The reference process runs both modes and includes frameworks, graph
+storage and validation. Its peak cannot be attributed to default Warp
+alone. The AgiBot run allocated 6,400 worker frames with the default
+2 GiB budget. The earlier unframed kernel peaked at 8,990 MiB in the
+timed process and took 429.571 ms per update. The framed run used 65%
+less peak memory and took 465.945 ms. Recheck throughput on an idle
+card before attributing the timing difference entirely to storage.
 
 #### Earlier SONIC and browser baselines
 

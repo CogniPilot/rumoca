@@ -37,6 +37,7 @@ pub(super) fn verify(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     } else {
         build(root, device, None)?
     };
+    super::machine_code::convex::check(&cubin, args.replay_cubin.is_some())?;
     let output = device.output.canonicalize()?;
     let mut captures = args.trace.clone();
     if let [python, xml] = args.compare_convex_boxes.as_slice() {

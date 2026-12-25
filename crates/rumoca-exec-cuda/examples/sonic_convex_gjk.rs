@@ -12,6 +12,8 @@ use std::{error::Error, path::Path};
 
 #[path = "sonic_convex_gjk/geometry.rs"]
 mod geometry;
+#[path = "sonic_convex_gjk/launch.rs"]
+mod launch;
 use geometry::{FAMILIES, GEOMETRIES, bytes, ints, upload};
 
 #[path = "sonic_convex_gjk/manifold.rs"]
@@ -184,12 +186,10 @@ fn launch(
     count: u32,
 ) -> Result<()> {
     let module = device.load_cubin(cubin)?;
-    let function = device.get_function(module, "SonicConvexPairContacts")?;
-    let arguments = FAMILIES.map(|(first, second)| {
-        let mut values = args.to_vec();
-        values.extend([Arg::Unsigned(first as u32), Arg::Unsigned(second as u32)]);
-        values
-    });
+    let plan = launch::Launch::bind(device, module, count)?;
+    let function = device.get_function(module, plan.entry())?;
+    let arguments = FAMILIES.map(|family| plan.arguments(args, family));
+    let (grid, block, shared_bytes) = plan.dimensions();
     let mut stages = vec![CudaGraphStage::Fill {
         destination: status,
         byte: 0,
@@ -200,9 +200,9 @@ fn launch(
     for (arguments, predecessors) in arguments.iter().zip(&deps) {
         stages.push(CudaGraphStage::Kernel(CudaKernelStage {
             function,
-            grid: [count.div_ceil(64), 1, 1],
-            block: [64, 1, 1],
-            shared_bytes: 0,
+            grid,
+            block,
+            shared_bytes,
             arguments,
             predecessors,
         }));

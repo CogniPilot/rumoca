@@ -38,7 +38,9 @@ typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 
 {{ function_prototypes(typed_pure_calls, device=true, root_zero_inputs=false) }}
 {{ device_assertions(device=true) }}
+#ifndef RMC_RESIDENT_EXTERNAL_FRAMES
 {{ functions(typed_pure_calls, device=true, workspace=false) }}
+#endif
 {%- endset %}
 {{ real_extremum_prelude("cuda") }}
 {{ printed_operators }}

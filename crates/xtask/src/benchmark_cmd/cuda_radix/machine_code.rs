@@ -6,7 +6,10 @@ use object::read::elf::{ElfFile64, FileHeader};
 use object::{LittleEndian, Object, ObjectSection, SectionFlags};
 use std::{fs, path::Path};
 
+pub(super) mod convex;
+
 struct Code<'a> {
+    kernel: &'a str,
     flags: u32,
     abi_version: u8,
     parameters: Parameters,
@@ -20,24 +23,52 @@ struct Parameters {
     descriptors: Vec<[u8; 12]>,
 }
 
+struct Attribute<'a> {
+    format: u8,
+    kind: u8,
+    value: u16,
+    data: &'a [u8],
+}
+
+fn attribute(attributes: &[u8]) -> Result<(Attribute<'_>, &[u8])> {
+    let (&[format, kind, lo, hi], tail) = attributes
+        .split_first_chunk::<4>()
+        .context("truncated CUDA metadata attribute")?;
+    let value = u16::from_le_bytes([lo, hi]);
+    ensure!(
+        (1..=4).contains(&format),
+        "unknown CUDA metadata value format"
+    );
+    let length = if format == 4 { usize::from(value) } else { 0 };
+    let (data, rest) = tail
+        .split_at_checked(length)
+        .context("truncated CUDA metadata payload")?;
+    Ok((
+        Attribute {
+            format,
+            kind,
+            value,
+            data,
+        },
+        rest,
+    ))
+}
+
 fn parameters(mut attributes: &[u8]) -> Result<Parameters> {
     let mut descriptors = Vec::<[u8; 12]>::new();
     let mut bank = None;
     let mut bytes = None;
     while !attributes.is_empty() {
-        let ([format, kind, lo, hi], tail) = attributes
-            .split_first_chunk::<4>()
-            .context("truncated CUDA metadata attribute")?;
-        let value = u16::from_le_bytes([*lo, *hi]);
-        ensure!(
-            (1..=4).contains(format),
-            "unknown CUDA metadata value format"
-        );
-        let length = if *format == 4 { usize::from(value) } else { 0 };
-        let (data, rest) = tail
-            .split_at_checked(length)
-            .context("truncated CUDA metadata payload")?;
-        match (*format, *kind) {
+        let (
+            Attribute {
+                format,
+                kind,
+                value,
+                data,
+            },
+            rest,
+        ) = attribute(attributes)?;
+        match (format, kind) {
             // EIATTR_PARAM_CBANK starts with a cubin-local symbol index.
             (4, 0x0a) => {
                 let [_, _, _, _, base_lo, base_hi, size_lo, size_hi] = data else {
@@ -125,6 +156,7 @@ fn code<'a>(artifact: &'a [u8], entry: Option<&str>) -> Result<Code<'a>> {
         .section_by_name(&format!(".nv.info.{kernel}"))
         .context("missing CUDA entry metadata")?;
     Ok(Code {
+        kernel,
         flags: elf.e_flags(endian),
         abi_version: elf.e_ident().abi_version,
         parameters: parameters(metadata.data()?)?,

@@ -11,6 +11,8 @@ use super::{
 
 #[path = "../../sonic_convex_gjk/geometry.rs"]
 mod geometry;
+#[path = "../../sonic_convex_gjk/launch.rs"]
+mod launch;
 
 pub(super) const ACTIVE_WORDS: usize = WORLDS_USIZE * (1 + ROWS);
 const LANES: u32 = 64;
@@ -50,15 +52,14 @@ pub(super) fn bind(
     input.extend(limits.clone());
     let launch = ([(CAPACITY as u32).div_ceil(LANES), 1, 1], [LANES, 1, 1], 0);
     let mut kernels = Vec::new();
-    for &(first, second) in FAMILIES {
-        let mut args = input.clone();
-        args.extend([Arg::Unsigned(first as u32), Arg::Unsigned(second as u32)]);
+    let plan = launch::Launch::bind(source.device, narrowphase, CAPACITY as u32)?;
+    for &family in FAMILIES {
         kernels.push(Kernel::bind(
             source,
             narrowphase,
-            "SonicConvexPairContacts",
-            launch,
-            args,
+            plan.entry(),
+            plan.dimensions(),
+            plan.arguments(&input, family),
             &[BROADPHASE + kernels.len()],
         )?);
     }

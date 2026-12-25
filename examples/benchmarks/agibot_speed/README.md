@@ -3488,6 +3488,22 @@ and no off-device copies.
 
 #### Directed convex collision checks
 
+The framed kernel exports the Modelica call frame stride in
+`SonicConvexFrameBytes`. Both Rust launchers read the same linked
+constant and allocate one frame per thread in the graph. The grid uses
+the smaller of the queue's block count and the number of complete
+64-thread blocks that fit in `RUMOCA_SONIC_CONVEX_MIB` (default 2,048
+MiB). A smaller grid strides over the full candidate queue. A budget
+below one block fails before launch. Dependent geometry families reuse
+the allocation. Independent graphs own separate allocations.
+
+NVCC still controls local storage for calls and spills. On fresh and
+replayed framed kernels, xtask checks the linked parameter layout and
+limits both the entry frame and minimum stack metadata to 4,096 bytes
+per thread. Missing or malformed metadata fails verification. Explicit
+replay of an older unframed entry retains its original launch and prints
+a diagnostic. That baseline has no frame pool or stack limit.
+
 Walking can launch a convex family without any candidates. Exercise
 the box–box and box–mesh kernels separately with a Warp reference.
 The Rust verifier can reuse the narrowphase built by the paired run.

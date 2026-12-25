@@ -102,6 +102,10 @@ pub(super) fn build(
             "missing convex narrowphase cubin at {}",
             kernel.display()
         );
+        super::machine_code::convex::check(
+            &kernel,
+            args.convex_cubin.is_some() || args.replay_stages.is_some(),
+        )?;
         device.output = output.join("convex-publication");
         let publication = build_resident(
             root,
