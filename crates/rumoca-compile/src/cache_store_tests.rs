@@ -250,6 +250,83 @@ fn many_writers_bring_a_store_over_its_limit_back_under_it() {
     assert!(counted >= after, "ledgers undercount: {counted} < {after}");
 }
 
+/// Processes that miss the same files at once, as parallel tests on a cold
+/// cache do, each publish them. The disk holds every entry once, so the
+/// ledgers must count it once: counted per writer, a store far under its limit
+/// would look over it and a trim would delete good entries.
+#[test]
+fn writers_of_the_same_entries_count_each_once_and_start_no_trim() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = temp.path();
+    let dir = CacheFamily::ParsedFiles.dir(store);
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| publish_shared(&dir, 200));
+        }
+    });
+
+    let on_disk = walked_total(store);
+    assert_eq!(store_total(store), Some(on_disk));
+    // The store holds half its limit; eight times that would be over it.
+    let units = upkeep_until_settled(store, on_disk * 2, on_disk);
+    assert_eq!(units, 1, "a trim ran on a store under its limit");
+    assert_eq!(walked_total(store), on_disk);
+}
+
+/// An entry that is already there is kept, so a reader that cannot use one
+/// removes it, and the next publish of that key writes it anew.
+#[test]
+fn a_discarded_entry_is_replaced_by_the_next_publish_and_a_kept_one_is_not() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = CacheFamily::ParsedFiles.dir(temp.path());
+    let path = publish(&dir, "entry", 10);
+    assert!(cache_access_marker(&path).exists());
+
+    assert_eq!(publish(&dir, "entry", 30), path);
+    assert_eq!(fs::read(&path).expect("kept").len(), 10);
+
+    discard_cache_entry(&path);
+    assert!(!path.exists());
+    assert!(!cache_access_marker(&path).exists());
+    publish(&dir, "entry", 30);
+    assert_eq!(fs::read(&path).expect("replaced").len(), 30);
+}
+
+/// A reader that used an entry just as a trim removed it leaves the entry's
+/// access marker behind; measuring the shard removes it and keeps the others.
+#[test]
+fn measuring_a_shard_removes_access_markers_without_an_entry() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = temp.path();
+    let dir = CacheFamily::ParsedFiles.dir(store);
+    let kept = publish(&dir, "kept", 10);
+    let shard = kept.parent().expect("shard");
+    let orphan = cache_access_marker(&shard.join("gone.bin"));
+    fs::write(&orphan, "1").expect("orphan marker");
+
+    let lock = StoreLock::acquire(store).expect("store lock");
+    let mark = LedgerMark::read(shard, &lock).expect("mark");
+    rework_shard(shard, &mark, None, &lock).expect("measure");
+
+    assert!(!orphan.exists());
+    assert!(cache_access_marker(&kept).exists());
+    assert!(kept.exists());
+}
+
+/// A writer that saw a trim running takes the lock only after another process
+/// finished it. That is not a failure: there is nothing left to do.
+#[test]
+fn a_trim_that_another_process_finished_is_not_an_error() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = temp.path();
+    publish(&CacheFamily::ParsedFiles.dir(store), "entry", 10);
+    let lock = StoreLock::acquire(store).expect("store lock");
+
+    assert!(!store.join(TRIM_STATE).exists());
+    trim_next_shard(store, &lock).expect("no trim state");
+}
+
 /// What the next writers' upkeep does once writes stop: finish the running
 /// trim, check again, and trim again while the store is over its limit.
 fn settle(store: &Path, limits: StoreLimits) {
@@ -262,6 +339,13 @@ fn settle(store: &Path, limits: StoreLimits) {
             }
         }
         upkeep(store, limits);
+    }
+}
+
+/// The same entries whichever writer publishes them.
+fn publish_shared(dir: &FamilyDir, count: usize) {
+    for index in 0..count {
+        publish(dir, &format!("shared-{index}"), 10);
     }
 }
 

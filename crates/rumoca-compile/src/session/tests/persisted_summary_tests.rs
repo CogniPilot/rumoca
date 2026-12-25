@@ -862,6 +862,10 @@ fn mismatched_class_graph_fingerprint_ignores_persisted_semantic_summary() {
             .hydrate_source_root_semantic_summary_from_cache(Some(&summary_dir), "workspace::Lib"),
         "class-graph fingerprint mismatches must not hydrate a stale semantic summary"
     );
+    assert!(
+        !summary_dir.entry_path(&cache_key).exists(),
+        "a rejected summary is removed, so the next build of it can be published"
+    );
 }
 
 #[test]

@@ -16,7 +16,7 @@ use std::io::{BufReader, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use crate::cache_store::{CacheFamily, FamilyDir, publish_cache_entry};
+use crate::cache_store::{CacheFamily, FamilyDir, discard_cache_entry, publish_cache_entry};
 use crate::source_root_cache::source_root_cache_compiler_version;
 
 const SEMANTIC_SUMMARY_CACHE_SCHEMA_VERSION: u32 = 11;
@@ -208,9 +208,17 @@ pub(crate) fn read_source_root_semantic_summary(
     cache_key: &str,
     docs: &[(String, ast::StoredDefinition)],
 ) -> Option<SourceRootSemanticSummary> {
-    let file = File::open(cache_dir?.entry_path(cache_key)).ok()?;
-    let payload = read_summary_payload(file).ok()?;
-    summary_from_payload(payload, source_root_id, cache_key, docs)
+    let entry = cache_dir?.entry_path(cache_key);
+    let file = File::open(&entry).ok()?;
+    let summary = read_summary_payload(file)
+        .ok()
+        .and_then(|payload| summary_from_payload(payload, source_root_id, cache_key, docs));
+    // An entry this reader rejects is removed: the summary built after this
+    // miss has the same key, and an entry that is already there is kept.
+    if summary.is_none() {
+        discard_cache_entry(&entry);
+    }
+    summary
 }
 
 fn read_summary_payload(file: File) -> Result<CachedSourceRootSemanticSummaryPayload> {
@@ -490,6 +498,8 @@ pub(crate) fn write_source_root_semantic_summary_with_class_graph_fingerprint(
     let Some(cache_dir) = cache_dir else {
         return false;
     };
+    // The test replaces the entry that is there, which a publish alone keeps.
+    discard_cache_entry(&cache_dir.entry_path(cache_key));
     write_summary_cache_with_manifest_fingerprint(
         cache_dir,
         source_root_id,

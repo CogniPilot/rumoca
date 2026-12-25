@@ -621,6 +621,13 @@ pub(crate) fn is_cache_bookkeeping_file(path: &Path) -> bool {
         || cache_store::is_staging_file(path)
 }
 
+/// The entry an access marker belongs to, or `None` for any other file.
+pub(crate) fn access_marker_entry(marker: &Path) -> Option<PathBuf> {
+    let name = marker.file_name()?.to_str()?;
+    let entry = name.strip_suffix(CACHE_ACCESS_METADATA_SUFFIX)?;
+    Some(marker.with_file_name(entry))
+}
+
 fn is_cache_access_metadata_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())

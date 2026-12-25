@@ -21,8 +21,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 
 use crate::cache::{
-    DEFAULT_CACHE_MAX_BYTES, entry_disk_bytes, is_cache_bookkeeping_file, present,
-    read_cache_file_access, record_cache_file_access, remove_cache_file_and_metadata,
+    DEFAULT_CACHE_MAX_BYTES, access_marker_entry, entry_disk_bytes, is_cache_bookkeeping_file,
+    present, read_cache_file_access, record_cache_file_access, remove_cache_file_and_metadata,
 };
 use crate::cache_ledger::{self, LedgerMark, StoreLock};
 
@@ -117,6 +117,12 @@ impl FamilyDir {
 /// move it into place, mark it used and run one unit of upkeep. A failed write
 /// is skipped, not repaired: its staging file is removed and the next compile
 /// misses the entry.
+///
+/// A key names its content, so an entry that is already there is kept as it
+/// is: nothing is written or counted, whether it is found here or by
+/// [`cache_ledger::record_and_rename`] after another writer got in first. A
+/// reader that rejects an entry removes it (see [`discard_cache_entry`]), which
+/// is what lets the next publish replace it.
 pub(crate) fn publish_cache_entry(
     dir: &FamilyDir,
     key: &str,
@@ -125,6 +131,10 @@ pub(crate) fn publish_cache_entry(
     let shard = dir.shard_dir(key);
     ensure_shard(&dir.path, &shard).with_context(|| format!("create {}", shard.display()))?;
     let path = shard.join(format!("{key}.bin"));
+    if path.is_file() {
+        record_cache_file_access(&path);
+        return Ok(path);
+    }
     let staging = staging_path(&path);
     let bytes = stage(&staging, write).inspect_err(|_| {
         let _ = fs::remove_file(&staging);
@@ -134,6 +144,13 @@ pub(crate) fn publish_cache_entry(
     record_cache_file_access(&path);
     upkeep(&dir.store, dir.limits);
     Ok(path)
+}
+
+/// Remove an entry its reader could not use, with its access marker, so the
+/// next publish of its key writes a good one instead of keeping this one. Its
+/// bytes stay in the ledger until its shard is next measured.
+pub(crate) fn discard_cache_entry(path: &Path) {
+    let _ = remove_cache_file_and_metadata(path);
 }
 
 /// Create `shard` with its ledger already started at zero: the directory is
@@ -192,12 +209,7 @@ pub(crate) fn is_staging_file(path: &Path) -> bool {
 /// One bounded unit of upkeep for `store`, by whichever writer gets its lock;
 /// the others skip. Failures are printed every time and never fail the write.
 fn upkeep(store: &Path, limits: StoreLimits) {
-    let trimming = store.join(TRIM_STATE).exists();
-    let legacy = legacy_store(store).filter(|legacy| {
-        legacy.exists() && !stamped_within(&store.join(LEGACY_RETRY_STAMP), CHECK_INTERVAL)
-    });
-    let check_due = !stamped_within(&store.join(CHECK_STAMP), CHECK_INTERVAL);
-    if !trimming && legacy.is_none() && !check_due {
+    if UpkeepUnit::due(store).is_none() {
         return;
     }
     let lock = match StoreLock::try_acquire(store) {
@@ -208,24 +220,49 @@ fn upkeep(store: &Path, limits: StoreLimits) {
             return;
         }
     };
-    let unit = if trimming {
-        trim_next_shard(store, &lock)
-    } else if let Some(legacy) = legacy {
-        remove_legacy_entries(&legacy, LEGACY_REMOVALS_PER_PUBLISH).inspect_err(|_| {
-            stamp(&store.join(LEGACY_RETRY_STAMP));
-        })
-    } else {
-        check_store(store, limits, &lock).inspect_err(|_| {
+    // What is due is decided again under the lock: the unit seen before it
+    // may have been done by the process that held the lock until now.
+    let unit = match UpkeepUnit::due(store) {
+        None => Ok(()),
+        Some(UpkeepUnit::Trim) => trim_next_shard(store, &lock),
+        Some(UpkeepUnit::Legacy(legacy)) => {
+            remove_legacy_entries(&legacy, LEGACY_REMOVALS_PER_PUBLISH).inspect_err(|_| {
+                stamp(&store.join(LEGACY_RETRY_STAMP));
+            })
+        }
+        Some(UpkeepUnit::Check) => check_store(store, limits, &lock).inspect_err(|_| {
             // A store that cannot be checked costs one attempt per interval,
             // not one per write.
             stamp(&store.join(CHECK_STAMP));
-        })
+        }),
     };
     if let Err(error) = unit {
         eprintln!(
             "Rumoca cache upkeep under {} failed: {error:#}",
             store.display()
         );
+    }
+}
+
+/// The one unit of upkeep a store needs next, read from its state files.
+enum UpkeepUnit {
+    Trim,
+    Legacy(PathBuf),
+    Check,
+}
+
+impl UpkeepUnit {
+    fn due(store: &Path) -> Option<Self> {
+        if store.join(TRIM_STATE).exists() {
+            return Some(Self::Trim);
+        }
+        let legacy = legacy_store(store).filter(|legacy| {
+            legacy.exists() && !stamped_within(&store.join(LEGACY_RETRY_STAMP), CHECK_INTERVAL)
+        });
+        if let Some(legacy) = legacy {
+            return Some(Self::Legacy(legacy));
+        }
+        (!stamped_within(&store.join(CHECK_STAMP), CHECK_INTERVAL)).then_some(Self::Check)
     }
 }
 
@@ -346,7 +383,7 @@ fn write_trim_state(store: &Path, state: &TrimState) -> io::Result<()> {
 fn trim_next_shard(store: &Path, lock: &StoreLock) -> Result<()> {
     let Some(state) = read_trim_state(store) else {
         // A damaged state file: end this trim, and let the next check decide.
-        fs::remove_file(store.join(TRIM_STATE))?;
+        present(fs::remove_file(store.join(TRIM_STATE)))?;
         return Ok(());
     };
     let shard = shard_dirs(store).nth(state.next);
@@ -360,7 +397,7 @@ fn trim_next_shard(store: &Path, lock: &StoreLock) -> Result<()> {
     };
     let next = state.next + 1;
     if next >= CacheFamily::ALL.len() * SHARDS_PER_FAMILY {
-        fs::remove_file(store.join(TRIM_STATE))?;
+        present(fs::remove_file(store.join(TRIM_STATE)))?;
         let _ = fs::remove_file(store.join(CHECK_STAMP));
     } else {
         write_trim_state(store, &TrimState { next, ..state })?;
@@ -368,10 +405,10 @@ fn trim_next_shard(store: &Path, lock: &StoreLock) -> Result<()> {
     trimmed
 }
 
-/// Measure one shard, delete abandoned staging files, and with `keep_ppm`
-/// remove its least recently used entries until it holds that share of what it
-/// held. The result becomes the shard's checkpoint, which keeps everything
-/// published since `mark`.
+/// Measure one shard, delete abandoned staging files and access markers whose
+/// entry is gone, and with `keep_ppm` remove its least recently used entries
+/// until it holds that share of what it held. The result becomes the shard's
+/// checkpoint, which keeps everything published since `mark`.
 fn rework_shard(
     shard: &Path,
     mark: &LedgerMark,
@@ -380,6 +417,7 @@ fn rework_shard(
 ) -> Result<u64> {
     let now = SystemTime::now();
     let mut entries = Vec::new();
+    let mut markers = Vec::new();
     let mut total = 0u64;
     let listing = fs::read_dir(shard).with_context(|| format!("list {}", shard.display()))?;
     for entry in listing {
@@ -399,12 +437,25 @@ fn rework_shard(
             }
             continue;
         }
+        if let Some(entry) = access_marker_entry(&path) {
+            markers.push((path, entry));
+            continue;
+        }
         if is_cache_bookkeeping_file(&path) {
             continue;
         }
         let bytes = entry_disk_bytes(&metadata);
         total = total.saturating_add(bytes);
         entries.push((path, bytes, metadata.modified()?));
+    }
+    // A reader that used an entry just as a trim removed it leaves a marker
+    // behind. A marker removed here by mistake, because its entry was
+    // published while the shard was being listed, only costs the entry its
+    // last-used time until it is next read.
+    for (marker, entry) in markers {
+        if !entry.is_file() {
+            present(fs::remove_file(&marker))?;
+        }
     }
     if let Some(keep_ppm) = keep_ppm {
         let keep =

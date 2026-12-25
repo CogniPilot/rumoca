@@ -11,7 +11,7 @@ use bincode::Options;
 use indexmap::IndexSet;
 
 use crate::cache::record_cache_file_access;
-use crate::cache_store::{CacheFamily, FamilyDir, publish_cache_entry};
+use crate::cache_store::{CacheFamily, FamilyDir, discard_cache_entry, publish_cache_entry};
 use crate::parsed_artifact_cache::{
     parse_file_from_hashed_source, persist_selected_artifact,
     resolve_parsed_artifact_cache_dir_from_root,
@@ -93,7 +93,23 @@ impl StrictSourceCache {
 
     /// Populate an empty session with just the inputs a previous strict
     /// invocation selected. Files are opened only through the current inventory.
+    ///
+    /// A selection that cannot be restored is removed: the compile that
+    /// follows publishes under the same key, and an entry that is already
+    /// there is kept.
     pub fn restore(
+        &self,
+        session: &mut Session,
+        local: &[(String, String)],
+    ) -> Result<StrictSourceSelection> {
+        let restored = self.restore_selection(session, local);
+        if restored.is_err() {
+            discard_cache_entry(&self.entry);
+        }
+        restored
+    }
+
+    fn restore_selection(
         &self,
         session: &mut Session,
         local: &[(String, String)],
@@ -193,5 +209,37 @@ impl StrictSourceCache {
             persist_selected_artifact(&artifacts, uri, file.source_hash(), definition)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The compile that follows a failed restore publishes under the same
+    /// key, and a publish keeps an entry that is already there.
+    #[test]
+    fn a_selection_that_cannot_be_restored_is_removed() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().to_path_buf();
+        let selections = CacheFamily::StrictSourceClosures.dir(&root);
+        let key = "selection".to_string();
+        let entry = publish_cache_entry(&selections, &key, |writer| {
+            writer.write_all(b"not a selection")?;
+            Ok(())
+        })
+        .expect("publish a damaged selection");
+        let cache = StrictSourceCache {
+            root,
+            selections,
+            key,
+            entry: entry.clone(),
+            library_files: HashMap::new(),
+        };
+
+        assert!(cache.restore(&mut Session::default(), &[]).is_err());
+        assert!(!entry.exists());
+        // With no entry a restore is a plain miss.
+        assert!(cache.restore(&mut Session::default(), &[]).is_err());
     }
 }

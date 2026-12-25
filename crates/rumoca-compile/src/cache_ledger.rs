@@ -2,18 +2,25 @@
 //! file per shard instead of walking every cache entry.
 //!
 //! Every entry is published through [`record_and_rename`], which adds the
-//! entry's size to its shard's ledger under a shared lock before the entry
-//! appears. Upkeep, one process at a time under the store's [`StoreLock`],
-//! marks a shard's ledger, measures or trims the shard without blocking
-//! writers, and then replaces the ledger with its result plus every record
-//! appended since the mark. Each lock on a ledger itself is held only to read
-//! or rewrite that one file.
+//! entry's size to its shard's ledger before the entry appears, both under the
+//! ledger's lock. An entry that is already there is left alone and not counted
+//! again, so processes that miss the same file at once count it once. Upkeep,
+//! one process at a time under the store's [`StoreLock`], marks a shard's
+//! ledger, measures or trims the shard without blocking writers, and then
+//! replaces the ledger with its result plus every record appended since the
+//! mark. Each lock on a ledger itself is held only to read or rewrite that one
+//! file, or to publish one entry.
 //!
 //! Nothing can be missed: a file published before the mark was renamed before
 //! the mark was read, so the walk sees it, and one published after the mark is
-//! carried as a record. A file can be counted twice, and a crash between the
-//! two steps of a publish leaves a record without a file, so the ledger can
-//! only overcount, which brings the next prune forward.
+//! carried as a record. A file can be counted twice, and a process killed
+//! between the two steps of a publish leaves a record without a file, so the
+//! ledger can only overcount, which brings the next prune forward.
+//!
+//! That holds for a killed process, not for a machine that loses power:
+//! nothing here is synced, so an entry's rename can survive while its record
+//! does not, and the ledger then misses that entry until the next trim or
+//! `cache prune` measures its shard.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
@@ -37,12 +44,6 @@ impl FileLock {
             .write(true)
             .truncate(false)
             .open(root.join(name))
-    }
-
-    fn shared(root: &Path, name: &str) -> io::Result<Self> {
-        let file = Self::open(root, name)?;
-        file.lock_shared()?;
-        Ok(Self(file))
     }
 
     fn exclusive(root: &Path, name: &str) -> io::Result<Self> {
@@ -117,8 +118,9 @@ pub(crate) fn start_ledger(dir: &Path) -> io::Result<()> {
 }
 
 /// Count `bytes` for the finished `temp` file in `shard`'s ledger and move it
-/// to `path`. A failed publish is skipped, not repaired: the temporary file is
-/// removed and the next compile misses this entry.
+/// to `path`, unless an entry is already there: that one stays, `temp` is
+/// removed and nothing is counted. A failed publish is skipped, not repaired:
+/// the temporary file is removed and the next compile misses this entry.
 pub(crate) fn record_and_rename(
     shard: &Path,
     bytes: u64,
@@ -126,20 +128,26 @@ pub(crate) fn record_and_rename(
     path: &Path,
 ) -> io::Result<()> {
     let published = append_and_rename(shard, bytes, temp, path);
-    if published.is_err() {
+    if !matches!(published, Ok(true)) {
         let _ = fs::remove_file(temp);
     }
-    published
+    published.map(|_| ())
 }
 
-fn append_and_rename(shard: &Path, bytes: u64, temp: &Path, path: &Path) -> io::Result<()> {
-    let _lock = FileLock::shared(shard, LEDGER_LOCK_FILE)?;
+/// `false` when `path` already held an entry. The lock is exclusive, so of
+/// several writers of one entry exactly one finds it missing.
+fn append_and_rename(shard: &Path, bytes: u64, temp: &Path, path: &Path) -> io::Result<bool> {
+    let _lock = FileLock::exclusive(shard, LEDGER_LOCK_FILE)?;
+    if path.is_file() {
+        return Ok(false);
+    }
     OpenOptions::new()
         .create(true)
         .append(true)
         .open(shard.join(LEDGER_FILE))?
         .write_all(format!("{RECORD_PREFIX}{bytes}\n").as_bytes())?;
-    fs::rename(temp, path)
+    fs::rename(temp, path)?;
+    Ok(true)
 }
 
 /// Replace the ledger with the `total` a prune measured after `mark`, keeping
@@ -343,6 +351,22 @@ mod tests {
 
         let expected = (1..=8u64).map(|bytes| bytes * 50).sum::<u64>();
         assert_eq!(ledger_total(root), Some(expected));
+    }
+
+    #[test]
+    fn an_entry_that_is_already_there_is_kept_and_not_counted_again() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        checkpoint(root, 0);
+        publish(root, "a.bin", 5).expect("first publish");
+
+        let staged = root.join("a.bin.tmp");
+        fs::write(&staged, b"second").expect("stage");
+        record_and_rename(root, 9, &staged, &root.join("a.bin")).expect("second publish");
+
+        assert_eq!(ledger_total(root), Some(5));
+        assert_eq!(fs::read(root.join("a.bin")).expect("entry"), b"x");
+        assert!(!staged.exists());
     }
 
     #[test]

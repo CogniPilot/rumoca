@@ -6,7 +6,7 @@ use std::io::BufReader;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::cache_store::{CacheFamily, FamilyDir, publish_cache_entry};
+use crate::cache_store::{CacheFamily, FamilyDir, discard_cache_entry, publish_cache_entry};
 use crate::instrumentation::{
     record_parsed_file_artifact_cache_hit, record_parsed_file_artifact_cache_miss,
     record_parsed_file_parse, record_parsed_file_parse_duration,
@@ -48,9 +48,15 @@ fn artifact_cache_key(file_name: &str, source_hash: &str) -> Result<String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+/// The entry at `path`, if there is one and it decodes. One that does not
+/// decode is removed, so the parse that follows this miss can publish it anew.
 fn try_read_cache(path: &Path) -> Option<StoredDefinition> {
     let file = File::open(path).ok()?;
-    bincode::deserialize_from::<_, StoredDefinition>(BufReader::new(file)).ok()
+    let definition = bincode::deserialize_from::<_, StoredDefinition>(BufReader::new(file)).ok();
+    if definition.is_none() {
+        discard_cache_entry(path);
+    }
+    definition
 }
 
 fn write_cache(cache_dir: &FamilyDir, key: &str, definition: &StoredDefinition) -> Result<()> {
