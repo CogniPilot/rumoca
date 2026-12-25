@@ -622,7 +622,7 @@ impl Resolver {
 
         // Publish the exact name and scope tables built during resolution.
         tree.scope_tree = std::mem::take(&mut self.scope_tree);
-        tree.def_map = std::mem::take(&mut self.def_names);
+        tree.def_map = std::mem::take(&mut self.def_names).into();
         tree.name_map = std::mem::take(&mut self.name_to_def);
         tree.scope_to_class = self
             .scope_to_class_def

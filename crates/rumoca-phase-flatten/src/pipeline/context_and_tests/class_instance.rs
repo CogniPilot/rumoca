@@ -42,7 +42,7 @@ fn process_class_instance_body(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
     let prefix = &class_data.qualified_name;
-    let def_map = Some(&tree.def_map);
+    let def_map = Some(&*tree.def_map);
     let class_scope = class_data.qualified_name.to_component_path();
     let (override_packages, override_functions) =
         override_context_for_component_path(&class_scope, component_override_map);

@@ -134,7 +134,7 @@ pub struct ClassTree {
     pub scope_tree: ScopeTree,
     /// Map from DefId to qualified name (e.g., "Package.SubPackage.Model").
     /// Populated during the resolve phase for O(1) resolved definition lookup.
-    pub def_map: AstIndexMap<DefId, String>,
+    pub def_map: DefMap,
     /// Inverse map from qualified name to DefId for O(1) resolved definition lookup.
     /// This includes non-class definitions such as components.
     /// Populated during the resolve phase alongside def_map.
@@ -150,6 +150,83 @@ pub struct ClassTree {
     pub source_map: rumoca_core::SourceMap,
 }
 
+/// Each resolved definition's qualified name, by `DefId`, with an index of
+/// the definitions by the last segment of their name.
+///
+/// The map reads as an `AstIndexMap`. It changes only through
+/// [`DefMap::insert`] or by replacing the whole value, and both drop the
+/// index, so the index cannot fall behind the map. The index is built on the
+/// first leaf lookup after a change: resolve publishes the map once, so in a
+/// compile it is built once, and a lookup costs the same however large the
+/// library is.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DefMap {
+    names: AstIndexMap<DefId, String>,
+    #[serde(skip)]
+    by_leaf: std::sync::OnceLock<FxHashMap<String, Vec<DefId>>>,
+}
+
+impl DefMap {
+    /// Set `def_id`'s qualified name, returning the name it replaces.
+    pub fn insert(&mut self, def_id: DefId, name: String) -> Option<String> {
+        self.by_leaf = std::sync::OnceLock::new();
+        self.names.insert(def_id, name)
+    }
+
+    /// The definitions whose qualified name ends in the top-level segment
+    /// `leaf` (`a.b[c.d]` ends in `b[c.d]`; empty segments are skipped), in
+    /// map order.
+    pub fn with_leaf_name(&self, leaf: &str) -> &[DefId] {
+        let index = self.by_leaf.get_or_init(|| leaf_name_index(&self.names));
+        index.get(leaf).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// `names`' definitions by the last top-level segment of their name.
+fn leaf_name_index(names: &AstIndexMap<DefId, String>) -> FxHashMap<String, Vec<DefId>> {
+    let mut index: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
+    for (def_id, qualified) in names {
+        if let Some(last) = last_top_level_segment(qualified) {
+            index.entry(last.to_string()).or_default().push(*def_id);
+        }
+    }
+    index
+}
+
+/// The last non-empty top-level segment of `path`.
+fn last_top_level_segment(path: &str) -> Option<&str> {
+    let mut last = None;
+    rumoca_core::visit_top_level_path_segments(path, |segment| last = Some(segment));
+    last
+}
+
+impl From<AstIndexMap<DefId, String>> for DefMap {
+    fn from(names: AstIndexMap<DefId, String>) -> Self {
+        Self {
+            names,
+            by_leaf: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for DefMap {
+    type Target = AstIndexMap<DefId, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.names
+    }
+}
+
+impl<'a> IntoIterator for &'a DefMap {
+    type Item = (&'a DefId, &'a String);
+    type IntoIter = indexmap::map::Iter<'a, DefId, String>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.names.iter()
+    }
+}
+
 impl ClassTree {
     /// Create a new empty class tree.
     pub fn new() -> Self {
@@ -157,7 +234,7 @@ impl ClassTree {
             definitions: StoredDefinition::default(),
             type_table: TypeTable::new(),
             scope_tree: ScopeTree::new(),
-            def_map: AstIndexMap::default(),
+            def_map: DefMap::default(),
             name_map: AstIndexMap::default(),
             scope_to_class: AstIndexMap::default(),
             source_map: rumoca_core::SourceMap::new(),
@@ -190,7 +267,7 @@ impl ClassTree {
             definitions,
             type_table: TypeTable::new(),
             scope_tree: ScopeTree::new(),
-            def_map: AstIndexMap::default(),
+            def_map: DefMap::default(),
             name_map: AstIndexMap::default(),
             scope_to_class: AstIndexMap::default(),
             source_map: rumoca_core::SourceMap::new(),
