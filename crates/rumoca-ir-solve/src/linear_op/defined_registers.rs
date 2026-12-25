@@ -9,6 +9,12 @@ use std::collections::BTreeMap;
 
 use super::Reg;
 
+#[cfg(test)]
+thread_local! {
+    /// Searches of the defined runs on this thread, for tests that count work.
+    pub(super) static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Registers marked defined, as non-empty runs that are neither overlapping
 /// nor adjacent (`start -> exclusive end`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,6 +47,8 @@ impl DefinedRegisters {
 
     /// The lowest register of `start..start + len` that is not defined.
     pub(crate) fn first_undefined(&self, start: Reg, len: usize) -> Option<Reg> {
+        #[cfg(test)]
+        LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         let start = start as usize;
         let end = start.saturating_add(len);
         if start >= end {
@@ -66,6 +74,8 @@ impl DefinedRegisters {
     ) -> Option<Reg> {
         let mut ordinal = 0;
         while ordinal < count {
+            #[cfg(test)]
+            LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
             let register = start as usize + ordinal * stride;
             let covered_to = match self.runs.range(..=register).next_back() {
                 Some((_, &run_end)) if run_end > register => run_end,
