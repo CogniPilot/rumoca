@@ -35,6 +35,9 @@ use crate::{
 pub struct ScalarEventProfile {
     /// Per root output: whether and how it is evaluated in Event Mode.
     roots: Vec<ScalarEventRoot>,
+    /// The roots the later event pass's frozen refresh encodes
+    /// (`SolveEventPartition::frozen_refresh_roots`, ME-EVENT-006).
+    frozen_refresh_roots: Vec<usize>,
     has_quotient_memory: bool,
     #[serde(flatten)]
     initial_seeds: InitialSeeds,
@@ -384,6 +387,7 @@ fn scalar_event_profile_inner(
         seeded_clock_literals,
         surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
+        frozen_refresh_roots: events.frozen_refresh_roots(),
         entry: entry::EventEntryStorage::new(
             &pre_bindings,
             &events.condition_memory_parameter_indices,

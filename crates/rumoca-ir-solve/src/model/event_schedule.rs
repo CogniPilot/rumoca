@@ -4,7 +4,9 @@
 //! how every executor walks it: the sub-step order of the three nested fixed
 //! points, their iteration cap, and the coupled Newton solve a stalled discrete
 //! settle hands over to. The linked runtime and the generated C both execute
-//! the schedule they are given; neither keeps its own order or cap.
+//! the schedule they are given; neither keeps its own order or cap. The first
+//! pass of an event walks [`EventIterationSchedule::event_pass`]; every pass
+//! after `pre` has advanced walks [`EventIterationSchedule::advanced_event_pass`].
 //!
 //! A schedule is valid by construction: its fields are private, and both the
 //! standard schedule and a deserialized one pass [`EventIterationSchedule::new`].
@@ -26,6 +28,15 @@ pub enum EventPassStep {
     /// runtime assignments when it changed, so discrete consumers read the
     /// refreshed side.
     RelationRefresh,
+    /// Refresh only the relations Solve IR lists in
+    /// [`crate::SolveEventPartition::frozen_refresh_roots`], then rerun the
+    /// runtime assignments when one changed. After `pre` advances, the projected
+    /// coordinate was solved with discrete values that followed the previous
+    /// `pre`; a relation that reads that coordinate is judged at the relation
+    /// pass check instead, after the discrete settle under the new `pre`
+    /// (MLS Appendix B solves relations and unknowns as one system). A frozen
+    /// relation reads no coordinate, so it is judged here.
+    FrozenRelationRefresh,
     /// Run the relation pass to its fixed point under this pass's `pre`.
     RelationSettle,
 }
@@ -128,6 +139,7 @@ impl std::error::Error for EventScheduleError {}
 #[serde(try_from = "EventScheduleWire")]
 pub struct EventIterationSchedule {
     event_pass: Vec<EventPassStep>,
+    advanced_event_pass: Vec<EventPassStep>,
     relation_pass: Vec<RelationPassStep>,
     settle_pass: Vec<SettleStep>,
     fixed_point_cap: usize,
@@ -139,6 +151,7 @@ pub struct EventIterationSchedule {
 #[derive(Deserialize)]
 struct EventScheduleWire {
     event_pass: Vec<EventPassStep>,
+    advanced_event_pass: Vec<EventPassStep>,
     relation_pass: Vec<RelationPassStep>,
     settle_pass: Vec<SettleStep>,
     fixed_point_cap: usize,
@@ -158,6 +171,7 @@ impl TryFrom<EventScheduleWire> for EventIterationSchedule {
             wire.fixed_point_cap,
             wire.stalled_settle,
         )?
+        .with_advanced_event_pass(wire.advanced_event_pass)?
         .with_relation_surface_window(wire.relation_surface_window)
         .map(|schedule| schedule.with_mode_search_relations(wire.mode_search_relations))
     }
@@ -182,12 +196,7 @@ impl EventIterationSchedule {
         if fixed_point_cap == 0 || stalled_settle.iteration_cap == 0 {
             return Err(EventScheduleError::ZeroCap);
         }
-        let settles = |step: &EventPassStep| *step == EventPassStep::RelationSettle;
-        if event_pass.last() != Some(&EventPassStep::RelationSettle)
-            || event_pass.iter().filter(|step| settles(step)).count() != 1
-        {
-            return Err(EventScheduleError::EventPassMustEndWithRelationSettle);
-        }
+        check_event_pass(&event_pass)?;
         let position = |wanted: RelationPassStep| {
             let mut found = relation_pass
                 .iter()
@@ -219,6 +228,7 @@ impl EventIterationSchedule {
             return Err(EventScheduleError::SettlePassMustCheckOnce);
         }
         Ok(Self {
+            advanced_event_pass: event_pass.clone(),
             event_pass,
             relation_pass,
             settle_pass,
@@ -232,7 +242,9 @@ impl EventIterationSchedule {
     /// The schedule every component carries today: MLS Appendix B with the
     /// relation overrides applied first, relation memory refreshed from the
     /// projected coordinate before discrete consumers read it, and a
-    /// projection only after a discrete change.
+    /// projection only after a discrete change. After `pre` advances, only the
+    /// frozen relations are refreshed before the relation settle; the others
+    /// are judged after the discrete settle under the new `pre`.
     ///
     /// Built directly rather than through [`Self::new`]: the literal is fixed,
     /// and a test proves [`Self::new`] accepts it.
@@ -244,6 +256,14 @@ impl EventIterationSchedule {
                 EventPassStep::AlgebraicProjection,
                 EventPassStep::RuntimeAssignments,
                 EventPassStep::RelationRefresh,
+                EventPassStep::RelationSettle,
+            ],
+            advanced_event_pass: vec![
+                EventPassStep::RelationOverrides,
+                EventPassStep::RuntimeAssignments,
+                EventPassStep::AlgebraicProjection,
+                EventPassStep::RuntimeAssignments,
+                EventPassStep::FrozenRelationRefresh,
                 EventPassStep::RelationSettle,
             ],
             relation_pass: vec![
@@ -269,8 +289,25 @@ impl EventIterationSchedule {
         }
     }
 
+    /// The steps of an event's first pass, before any `pre` has advanced.
     pub fn event_pass(&self) -> &[EventPassStep] {
         &self.event_pass
+    }
+
+    /// The steps of every later pass, each after `pre` has advanced.
+    pub fn advanced_event_pass(&self) -> &[EventPassStep] {
+        &self.advanced_event_pass
+    }
+
+    /// Set [`Self::advanced_event_pass`], refusing a pass that does not end
+    /// with its one relation settle.
+    pub fn with_advanced_event_pass(
+        mut self,
+        steps: Vec<EventPassStep>,
+    ) -> Result<Self, EventScheduleError> {
+        check_event_pass(&steps)?;
+        self.advanced_event_pass = steps;
+        Ok(self)
     }
 
     pub fn relation_pass(&self) -> &[RelationPassStep] {
@@ -334,6 +371,17 @@ impl EventIterationSchedule {
     }
 }
 
+/// An event pass runs exactly one relation settle, as its last step.
+fn check_event_pass(steps: &[EventPassStep]) -> Result<(), EventScheduleError> {
+    let settles = |step: &&EventPassStep| **step == EventPassStep::RelationSettle;
+    if steps.last() != Some(&EventPassStep::RelationSettle)
+        || steps.iter().filter(settles).count() != 1
+    {
+        return Err(EventScheduleError::EventPassMustEndWithRelationSettle);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,9 +404,12 @@ mod tests {
                 standard.fixed_point_cap(),
                 *standard.stalled_settle(),
             )
+            .and_then(|schedule| {
+                schedule.with_advanced_event_pass(standard.advanced_event_pass().to_vec())
+            })
             .and_then(|schedule| schedule.with_relation_surface_window(8))
             .map(|schedule| schedule.with_mode_search_relations(4)),
-            Ok(standard)
+            Ok(standard.clone())
         );
     }
 
@@ -430,5 +481,45 @@ mod tests {
             .expect("serializes")
             .replace("\"fixed_point_cap\":32", "\"fixed_point_cap\":0");
         assert!(serde_json::from_str::<EventIterationSchedule>(&text).is_err());
+    }
+
+    #[test]
+    fn an_advanced_pass_must_end_with_its_relation_settle() {
+        let standard = EventIterationSchedule::standard();
+        assert_eq!(
+            standard.clone().with_advanced_event_pass(vec![
+                EventPassStep::FrozenRelationRefresh,
+                EventPassStep::RelationSettle,
+                EventPassStep::RuntimeAssignments,
+            ]),
+            Err(EventScheduleError::EventPassMustEndWithRelationSettle)
+        );
+        let text = serde_json::to_string(&standard)
+            .expect("serializes")
+            .replace(
+                "\"FrozenRelationRefresh\",\"RelationSettle\"",
+                "\"RelationSettle\",\"FrozenRelationRefresh\"",
+            );
+        assert!(serde_json::from_str::<EventIterationSchedule>(&text).is_err());
+    }
+
+    #[test]
+    fn after_pre_advances_the_standard_pass_refreshes_only_frozen_relations() {
+        let standard = EventIterationSchedule::standard();
+        assert!(
+            standard
+                .event_pass()
+                .contains(&EventPassStep::RelationRefresh)
+        );
+        assert!(
+            !standard
+                .advanced_event_pass()
+                .contains(&EventPassStep::RelationRefresh)
+        );
+        assert!(
+            standard
+                .advanced_event_pass()
+                .contains(&EventPassStep::FrozenRelationRefresh)
+        );
     }
 }

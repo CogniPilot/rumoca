@@ -353,6 +353,8 @@ const ROOT_ZERO: [i8; ROOT_SLOTS] = [{% for root in (ev.roots if ev else []) %}{
 const ROOT_MEMORY: [Option<usize>; ROOT_SLOTS] = [{% for root in (ev.roots if ev else []) %}{% if root.memory is not none %}Some({{ root.memory }}){% else %}None{% endif %}, {% else %}None{% endfor %}];
 /// Whether a root's relation memory is refreshed after the event commit.
 const ROOT_ALGEBRAIC: [bool; ROOT_SLOTS] = [{% for root in (ev.roots if ev else []) %}{{ "true" if root.algebraic_dependent else "false" }}, {% else %}false{% endfor %}];
+/// The roots the later event pass's frozen refresh encodes (ME-EVENT-006).
+const FROZEN_REFRESH_ROOTS: &[usize] = &[{% for root in (ev.frozen_refresh_roots if ev else []) %}{{ root }}, {% endfor %}];
 /// Event indicators: the roots a state event is searched on.
 const INDICATORS: usize = {{ nind }};
 const INDICATOR_SLOTS: usize = {{ [nind, 1] | max }};
@@ -473,6 +475,7 @@ const INPUT_SLOTS: usize = {{ [ev.discrete_input_runs.scalar_count if ev else 0,
 {%- set schedule = ev.schedule if ev else none %}
 const FIXED_POINT_CAP: usize = {{ schedule.fixed_point_cap if schedule else 1 }};
 const EVENT_PASS: &[EventStep] = &[{% for s in (schedule.event_pass if schedule else []) %}EventStep::{{ s }}, {% endfor %}];
+const ADVANCED_EVENT_PASS: &[EventStep] = &[{% for s in (schedule.advanced_event_pass if schedule else []) %}EventStep::{{ s }}, {% endfor %}];
 const RELATION_PASS: &[RelationStep] = &[{% for s in (schedule.relation_pass if schedule else []) %}RelationStep::{{ s }}, {% endfor %}];
 /// A cycling iteration is resolved by the mode search: it looks back over the
 /// last `SURFACE_WINDOW` passes and searches at most `MODE_LIMIT` relations.

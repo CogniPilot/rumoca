@@ -49,6 +49,7 @@ mod model {
     const ROOT_ZERO: [i8; ROOT_SLOTS] = [0];
     const ROOT_MEMORY: [Option<usize>; ROOT_SLOTS] = [None];
     const ROOT_ALGEBRAIC: [bool; ROOT_SLOTS] = [false];
+    const FROZEN_REFRESH_ROOTS: &[usize] = &[];
     const INDICATORS: usize = 1;
     const INDICATOR_SLOTS: usize = 1;
     const INDICATOR_ROOT: [usize; INDICATOR_SLOTS] = [0];
@@ -111,6 +112,14 @@ mod model {
         EventStep::AlgebraicProjection,
         EventStep::RuntimeAssignments,
         EventStep::RelationRefresh,
+        EventStep::RelationSettle,
+    ];
+    const ADVANCED_EVENT_PASS: &[EventStep] = &[
+        EventStep::RelationOverrides,
+        EventStep::RuntimeAssignments,
+        EventStep::AlgebraicProjection,
+        EventStep::RuntimeAssignments,
+        EventStep::FrozenRelationRefresh,
         EventStep::RelationSettle,
     ];
     const RELATION_PASS: &[RelationStep] = &[

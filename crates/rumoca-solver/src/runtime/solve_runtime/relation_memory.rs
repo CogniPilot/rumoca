@@ -421,12 +421,18 @@ impl ScalarExecutionView<'_> {
         let mut action_pre_p = std::borrow::Cow::Borrowed(event_pre_p);
         let mut history = std::collections::VecDeque::with_capacity(window + 1);
         for event_iteration in 0..self.event_schedule().fixed_point_cap() {
-            let mut changed = if event_iteration == 0 {
-                false
+            // The schedule issues the steps of the first pass and of every
+            // pass after `pre` has advanced (ME-EVENT-006).
+            let (mut changed, steps) = if event_iteration == 0 {
+                (false, self.event_schedule().event_pass())
             } else {
-                self.advance_completed_event_pass(y, p)?
+                (
+                    self.advance_completed_event_pass(y, p)?,
+                    self.event_schedule().advanced_event_pass(),
+                )
             };
             changed |= self.run_event_pass(
+                steps,
                 &mut DiscreteRowsSettleInput {
                     y,
                     p,
@@ -521,6 +527,7 @@ impl ScalarExecutionView<'_> {
                 solve::EventPassStep::RelationOverrides
                 | solve::EventPassStep::RuntimeAssignments
                 | solve::EventPassStep::RelationRefresh
+                | solve::EventPassStep::FrozenRelationRefresh
                 | solve::EventPassStep::RelationSettle => {}
             }
         }
@@ -539,9 +546,11 @@ impl ScalarExecutionView<'_> {
         &self.model.problem.discrete.event_iteration_plan.schedule
     }
 
-    /// Walk one event pass of the schedule under this pass's fixed `pre`.
+    /// Walk one event pass of the schedule, `steps`, under this pass's fixed
+    /// `pre`.
     fn run_event_pass(
         &self,
+        steps: &[solve::EventPassStep],
         input: &mut DiscreteRowsSettleInput<'_>,
         row_filter: EventUpdateRowFilter,
         event_iteration: usize,
@@ -549,7 +558,7 @@ impl ScalarExecutionView<'_> {
         project_algebraics: &mut ProjectAlgebraics<'_>,
     ) -> Result<bool, RuntimeSolveError> {
         let mut changed = false;
-        for step in self.event_schedule().event_pass() {
+        for step in steps {
             changed |= match step {
                 solve::EventPassStep::RelationOverrides => self
                     .apply_root_relation_memory_overrides(
@@ -566,9 +575,19 @@ impl ScalarExecutionView<'_> {
                 // take their one whole-event pass; updating it only afterward
                 // lets fixed/clocked owners consume the stale side, and they
                 // may not run again merely because relation memory changed.
-                solve::EventPassStep::RelationRefresh => {
-                    self.refresh_relations_then_assign(input, root_relation_overrides)?
-                }
+                solve::EventPassStep::RelationRefresh => self.refresh_relations_then_assign(
+                    input,
+                    root_relation_overrides,
+                    RelationRefreshScope::All,
+                )?,
+                // After `pre` advanced, the coordinate was projected with the
+                // previous pass's discrete values; relations reading it are
+                // judged after the discrete settle (ME-EVENT-006).
+                solve::EventPassStep::FrozenRelationRefresh => self.refresh_relations_then_assign(
+                    input,
+                    root_relation_overrides,
+                    RelationRefreshScope::Frozen,
+                )?,
                 solve::EventPassStep::RelationSettle => self
                     .settle_event_equations_with_fixed_pre(
                         input,
@@ -588,14 +607,23 @@ impl ScalarExecutionView<'_> {
         &self,
         input: &mut DiscreteRowsSettleInput<'_>,
         root_relation_overrides: &mut Vec<(usize, f64)>,
+        scope: RelationRefreshScope,
     ) -> Result<bool, RuntimeSolveError> {
-        let refreshed = self.refresh_event_relation_memory(
-            input.t,
-            input.y,
-            input.p,
-            input.tol,
-            root_relation_overrides,
-        )?;
+        let refreshed = match scope {
+            RelationRefreshScope::All => self.refresh_event_relation_memory(
+                input.t,
+                input.y,
+                input.p,
+                input.tol,
+                root_relation_overrides,
+            )?,
+            RelationRefreshScope::Frozen => self.refresh_frozen_relation_memory(
+                input.t,
+                input.y,
+                input.p,
+                root_relation_overrides,
+            )?,
+        };
         if refreshed {
             self.run_runtime_assignments(input)?;
         }
@@ -1048,6 +1076,44 @@ impl ScalarExecutionView<'_> {
             p,
             root_relation_overrides,
             algebraic,
+        )?;
+        Ok(released || changed)
+    }
+
+    /// Refresh the relation memory of the roots Solve IR lists for a frozen
+    /// refresh (`SolveEventPartition::frozen_refresh_roots`): they read no
+    /// projected coordinate, so their side is exact under the current `pre`
+    /// and parameters (ME-EVENT-006).
+    fn refresh_frozen_relation_memory(
+        &self,
+        t: f64,
+        y: &[f64],
+        p: &mut [f64],
+        root_relation_overrides: &mut Vec<(usize, f64)>,
+    ) -> Result<bool, RuntimeSolveError> {
+        let events = &self.model.problem.events;
+        if events
+            .root_relation_memory_targets
+            .iter()
+            .all(Option::is_none)
+        {
+            return Ok(false);
+        }
+        let roots = self.eval_root_conditions_from_solver_y(t, y, p)?;
+        let mut listed = vec![false; roots.len()];
+        for root in events.frozen_refresh_roots() {
+            if let Some(slot) = listed.get_mut(root) {
+                *slot = true;
+            }
+        }
+        let frozen = |root_index: usize| listed[root_index];
+        let released =
+            self.release_reversed_relation_overrides(&roots, root_relation_overrides, frozen)?;
+        let changed = self.update_root_relation_memory_from_values_where(
+            &roots,
+            p,
+            root_relation_overrides,
+            frozen,
         )?;
         Ok(released || changed)
     }
@@ -1668,6 +1734,13 @@ impl ScalarExecutionView<'_> {
         }
         Ok(())
     }
+}
+
+/// Which relations an event-pass refresh judges (ME-EVENT-006).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelationRefreshScope {
+    All,
+    Frozen,
 }
 
 /// What one relation pass did: whether it changed the coordinate, and whether

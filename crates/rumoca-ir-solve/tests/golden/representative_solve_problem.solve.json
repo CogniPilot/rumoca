@@ -443,6 +443,14 @@
           "RelationRefresh",
           "RelationSettle"
         ],
+        "advanced_event_pass": [
+          "RelationOverrides",
+          "RuntimeAssignments",
+          "AlgebraicProjection",
+          "RuntimeAssignments",
+          "FrozenRelationRefresh",
+          "RelationSettle"
+        ],
         "relation_pass": [
           "DiscreteSettle",
           "SettledIfRelationsUnchanged",
