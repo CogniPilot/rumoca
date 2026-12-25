@@ -3527,6 +3527,28 @@ For the RTX 3090 result, build the convex stage separately with
 with `--convex-cubin "$BUILD/boxes/convex_gjk.cubin"` in place of
 `--live-convex-contacts`.
 
+For the smaller inertia deployment, build a separate cubin and check
+its accelerations against the archived inputs.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-inertia \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/compact" \
+  --toolkit-lib "$CUDA_TOOLKIT_LIB" --reference "$REFERENCE_DIR" --compact-inertia
+```
+
+Replace the value of `--euler-inertia` in `paired_args` with
+`"$BUILD/compact/inertia_abi.cubin"`. Each lane reads the index for
+its cell and calls the Modelica gather directly into the shared mass
+matrix. The compiled module declares the required 15,408 bytes per
+block in `SonicInertiaCompactBytes`. Both inertia launches validate
+the layout at load time. The pinned module keeps its 30,304-byte
+layout and remains available for `--require-machine-code` checks.
+
+To reproduce the combined measurement, also build a separate
+`cuda-binned` directory with `--aligned-bins`, point `--binned` at
+that directory and rebuild the gradient using the new headers.
+Use a fresh output directory and omit `--replay-cubin`.
+
 #### Checking the deployment
 
 Live paired captures record `force_transpose_threads` from Warp's

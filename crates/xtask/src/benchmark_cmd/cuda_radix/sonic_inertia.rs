@@ -42,6 +42,9 @@ pub(crate) struct Args {
     /// Fail if the generated CUDA instructions differ from the reference cubin.
     #[arg(long, requires = "warp_cubin")]
     require_machine_code: bool,
+    /// Gather packed mass entries directly into the shared matrix, omitting the auxiliary index tile.
+    #[arg(long, conflicts_with = "require_machine_code")]
+    compact_inertia: bool,
 }
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
@@ -137,7 +140,14 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     )?;
     let generated = output.join("generated");
     let cubin = output.join("inertia_abi.cubin");
-    let mut compile = cuda_example(root, "sonic_inertia_compile");
+    let compiler = || {
+        let mut command = cuda_example(root, "sonic_inertia_compile");
+        if args.compact_inertia {
+            command.arg("--compact-inertia");
+        }
+        command
+    };
+    let mut compile = compiler();
     if args.emit_linked_ptx {
         compile.arg("--emit-linked-ptx");
     }
@@ -151,7 +161,7 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         if let Some(publishing_reference) = warp_publishing_cubin {
             let publishing_candidate = output.join("inertia_factors.cubin");
             checked(
-                cuda_example(root, "sonic_inertia_compile")
+                compiler()
                     .arg("--publish-factors")
                     .arg(&toolkit)
                     .arg(&publishing_candidate)

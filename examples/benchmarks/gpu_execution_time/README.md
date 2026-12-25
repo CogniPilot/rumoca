@@ -98,12 +98,13 @@ Repeating the 369-world AgiBot test with 128 gradient threads after
 gave the following results. The second build changes the Modelica
 carry and alignment equations used by the same launch schedule.
 
-| Shared reduction | Replay estimate (ms) | Median of five (ms) | Error | CPU scheduling (µs) |
+| Deployment | Replay estimate (ms) | Median of five (ms) | Error | CPU scheduling (µs) |
 | --- | ---: | ---: | ---: | ---: |
 | Original | 88.312 | 88.888 | −0.65% | 58.33 |
 | `--aligned-bins` | 75.146 | 76.415 | −1.66% | 68.83 |
+| `--aligned-bins` and `--compact-inertia` | 72.358 | 65.815 | +9.94% | 62.86 |
 
-Both builds submitted 55 graphs. Each build supplied its own measured
+All three builds submitted 55 graphs. Each build supplied its own measured
 durations, so the error measures replay prediction after calibration.
 It does not test whether hardware ceilings can predict the change in
 reduction time before compiling the second build.

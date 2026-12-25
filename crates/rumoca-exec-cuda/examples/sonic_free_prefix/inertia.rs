@@ -190,11 +190,16 @@ impl ReplayInputs {
 pub(super) fn replay(cubins: &Path, archive: &Path, abi: Abi) -> Result<()> {
     let driver = CudaDriver::new()?;
     let mut inputs = ReplayInputs::new(&driver, archive, abi)?;
-    let stages = match abi {
-        Abi::Resident => schedule(&inputs.buffers),
-        Abi::Pinned => pinned_kernels(&driver, &inputs.buffers, [None; 2])?.map(Stage::Kernel),
+    let graph = match abi {
+        Abi::Resident => build_graph(&driver, cubins, &schedule(&inputs.buffers))?,
+        Abi::Pinned => bind_pinned_graph(
+            &driver,
+            &cubins.join("inertia_abi.cubin"),
+            PINNED_ENTRY,
+            &inputs.buffers,
+            [None; 2],
+        )?,
     };
-    let graph = build_graph(&driver, cubins, &stages)?;
     let mut compared = 0;
     for step in 0..STEPS {
         inputs.upload(&driver, step)?;
@@ -232,6 +237,7 @@ fn pinned_kernels(
     driver: &CudaDriver,
     buffers: &Buffers,
     factors: [Option<FactorOutput>; 2],
+    shared_bytes: u32,
 ) -> Result<[Kernel; 2]> {
     let abi = inertia_abi::InertiaAbi::new(driver)?;
     let worlds = buffers.worlds;
@@ -240,7 +246,7 @@ fn pinned_kernels(
         symbol: PINNED_ENTRY,
         grid: worlds as u32,
         block: inertia_abi::LANES,
-        shared_bytes: inertia_abi::SHARED_BYTES,
+        shared_bytes,
         arguments: abi.arguments(
             worlds,
             inertia_abi::Solve {
@@ -270,8 +276,14 @@ fn bind_pinned_graph<'device>(
     buffers: &Buffers,
     factors: [Option<FactorOutput>; 2],
 ) -> Result<CudaGraph<'device>> {
-    let function = driver.get_function(driver.load_cubin(cubin)?, symbol)?;
-    let kernels = pinned_kernels(driver, buffers, factors)?;
+    let module = driver.load_cubin(cubin)?;
+    let function = driver.get_function(module, symbol)?;
+    let kernels = pinned_kernels(
+        driver,
+        buffers,
+        factors,
+        inertia_abi::shared_bytes(driver, module)?,
+    )?;
     let stages = std::array::from_fn::<_, 2, _>(|index| {
         let kernel = &kernels[index];
         let predecessors: &[usize] = if index == 0 { &[] } else { &[0] };

@@ -389,6 +389,15 @@ __device__ auto reshape_square(TileLine<Element, Cells>& line)
 extern "C" __device__ void rumoca_inertia_factor(float*, int*);
 extern "C" __device__ void rumoca_inertia_solve(float*, float*);
 
+#ifdef RMC_INERTIA_COMPACT
+// Mirror the arena's 16-byte rounding for one matrix and two vectors.
+constexpr unsigned tile_bytes(unsigned cells) { return (cells * sizeof(float) + 15u) & ~15u; }
+extern "C" {
+__device__ __constant__ unsigned SonicInertiaCompactBytes =
+    tile_bytes(matrix_cells) + 2 * tile_bytes(dofs);
+}
+#endif
+
 extern "C" __global__ void SonicResidentInertiaAbi(
     Launch launch, Tensor<int>, Tensor<int>, Tensor<float> mass, Tensor<int>,
     Tensor<int> lookup, Tensor<int> block_start, Tensor<float> rhs, Tensor<float> output, Tensor<float> factors)
@@ -399,7 +408,9 @@ extern "C" __global__ void SonicResidentInertiaAbi(
          index < launch.size;
          index += static_cast<size_t>(blockDim.x) * static_cast<size_t>(gridDim.x)) {
         SharedTileArena::reset();
+#ifndef RMC_INERTIA_COMPACT
         auto indices = allocate_tile_line<int, matrix_cells>();
+#endif
         auto dense = allocate_tile_line<float, matrix_cells>();
         TileMatrixView<float, dofs> matrix = nullptr;
         auto vector = allocate_tile_line<float, dofs>();
@@ -413,6 +424,20 @@ extern "C" __global__ void SonicResidentInertiaAbi(
         const int world = coordinate;
         const int start = read_at(block_start, block);
 
+#ifdef RMC_INERTIA_COMPACT
+        // The ABI binds a contiguous packed row. Modelica owns the zero sentinel.
+        auto packed_row = project_row(mass, world);
+        if (packed_row.shape[0] != 654 || packed_row.strides[0] != sizeof(float))
+            __trap();
+        #pragma unroll 8
+        for (int cell = threadIdx.x; cell < matrix_cells; cell += lane_count) {
+            const int64_t slot = read_at(lookup, block * matrix_cells + cell);
+            const void* inputs[] = {packed_row.data, &slot};
+            void* outputs[] = {dense.data.ptr + cell};
+            if (RMC_INERTIA_LOAD(inputs, outputs, nullptr) != 0)
+                __trap();
+        }
+#else
         load_shared_line<int, matrix_cells, lane_count>(lookup, block * matrix_cells, indices);
         auto packed_row = project_row(mass, world);
         const auto fragment = load_indexed_fragment<matrix_cells, lane_count>(packed_row, indices.data.ptr, 0, 0);
@@ -425,6 +450,7 @@ extern "C" __global__ void SonicResidentInertiaAbi(
                 break;
             dense.data(entry) = fragment.words[slot];
         }
+#endif
         dense.initialized = true;
         __syncthreads();
         matrix = reshape_square<float, matrix_cells, dofs>(dense);

@@ -240,7 +240,7 @@ fn bind_smooth_solve(source: &Source<'_>, state: &State, predecessor: usize) -> 
         (
             [worlds(), 1, 1],
             [inertia_abi::LANES, 1, 1],
-            inertia_abi::SHARED_BYTES,
+            inertia_abi::shared_bytes(source.device, module)?,
         ),
         abi.arguments(
             world_count(),

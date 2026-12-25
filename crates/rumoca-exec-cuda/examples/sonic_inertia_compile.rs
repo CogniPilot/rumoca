@@ -57,7 +57,7 @@ fn read_output(handle: &Handle, size: Size, read: Read) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn compile(lib: &Library, path: &Path, publish_factors: bool) -> Result<Vec<u8>> {
+fn compile(lib: &Library, path: &Path, publish_factors: bool, compact: bool) -> Result<Vec<u8>> {
     let mut major = 0;
     let mut minor = 0;
     let version = unsafe { lib.get::<Version>(b"nvrtcVersion\0")? };
@@ -104,6 +104,9 @@ fn compile(lib: &Library, path: &Path, publish_factors: bool) -> Result<Vec<u8>>
     ];
     if publish_factors {
         options.push(c"--define-macro=RMC_INERTIA_PUBLISH_FACTOR");
+    }
+    if compact {
+        options.push(c"--define-macro=RMC_INERTIA_COMPACT");
     }
     let options: Vec<_> = options.into_iter().map(CStr::as_ptr).collect();
     let status = unsafe { compile(program.0, options.len() as i32, options.as_ptr()) };
@@ -193,13 +196,17 @@ fn open_library(toolkit: &Path, name: &str) -> Result<Library> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (publish_factors, emit_linked_ptx, args) = match args.as_slice() {
+    let (compact, args) = match args.as_slice() {
+        [mode, args @ ..] if mode == "--compact-inertia" => (true, args),
+        args => (false, args),
+    };
+    let (publish_factors, emit_linked_ptx, args) = match args {
         [mode, args @ ..] if mode == "--publish-factors" => (true, false, args),
         [mode, args @ ..] if mode == "--emit-linked-ptx" => (false, true, args),
         args => (false, false, args),
     };
     let [toolkit, output, launch, factor, substitution] = args else {
-        return Err("usage: sonic_inertia_compile [--publish-factors | --emit-linked-ptx] <cuda-library-directory> <cubin> <launch.cu> <factor.cu> <substitution.cu>".into());
+        return Err("usage: sonic_inertia_compile [--compact-inertia] [--publish-factors | --emit-linked-ptx] <cuda-library-directory> <cubin> <launch.cu> <factor.cu> <substitution.cu>".into());
     };
     let cubin = Path::new(output);
     let ptx = emit_linked_ptx.then(|| cubin.with_extension("ptx"));
@@ -211,9 +218,9 @@ fn main() -> Result<()> {
     let nvrtc = open_library(toolkit, "libnvrtc.so.13")?;
     let linker = open_library(toolkit, "libnvJitLink.so.13")?;
     let inputs = [
-        compile(&nvrtc, Path::new(launch), publish_factors)?,
-        compile(&nvrtc, Path::new(factor), false)?,
-        compile(&nvrtc, Path::new(substitution), false)?,
+        compile(&nvrtc, Path::new(launch), publish_factors, compact)?,
+        compile(&nvrtc, Path::new(factor), false, false)?,
+        compile(&nvrtc, Path::new(substitution), false, false)?,
     ];
     fs::write(cubin, link(&linker, &inputs, LinkOutput::Cubin)?)?;
     if let Some(ptx) = ptx {

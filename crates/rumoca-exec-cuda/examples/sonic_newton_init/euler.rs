@@ -79,7 +79,7 @@ impl Buffers {
             (
                 [worlds(), 1, 1],
                 [inertia_abi::LANES, 1, 1],
-                inertia_abi::SHARED_BYTES,
+                inertia_abi::shared_bytes(source.device, inertia)?,
             ),
             abi.arguments(
                 world_count(),

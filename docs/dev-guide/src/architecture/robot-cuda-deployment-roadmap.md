@@ -872,6 +872,42 @@ the same workload predicted 88.312 ms for 55 submissions, 0.65% below
 the median. Planning on the CPU took 58 microseconds.
 That prediction does not establish accuracy on an unseen graph or GPU.
 
+#### Shared Modelica reduction and compact inertia
+
+Both models now have the option to build their reduction kernels with
+`cuda-binned --aligned-bins`. The new Modelica operators matched all
+31,320 output words in the standalone Warp comparison, including
+16,320 cancellation cases. AgiBot took 76.415 ms per update with these
+operators and the original inertia layout. Adding `--compact-inertia`
+removed the shared index tile and reduced dynamic shared memory per
+block from 30,304 to 15,408 bytes. The inertia cubin shrank from 225,952
+to 114,656 bytes. All 936,960 accelerations in the separate 320-world
+archive matched bitwise.
+
+These RTX 3090 trials used fresh Warp controls and the same hosted
+linear policy, six decisions, 24 physics ticks and five full-batch PPO
+epochs per update. The rows show the median of five warmed trials in
+policy transitions per second. Setup, calibration, validation and
+rendering are excluded. The world counts are the fixture limits above.
+
+| Model | Worlds | Rumoca | Warp ALL | Warp NONE (default) | Rumoca / ALL | Rumoca / default |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AgiBot 089 | 369 | 33,640.00 | 258.28 | 37,084.23 | 130.2474× | 0.9071× |
+| MicroDuck | 8,192 | 167,342.46 | 13,688.73 | 192,053.99 | 12.2248× | 0.8713× |
+
+The same physics, control and learner checks passed against deterministic
+ALL, including all 2,880 actor, critic and Adam words on each robot.
+Default Warp is a throughput control only. Closing the default gap at
+these batch sizes requires saving 6.113 ms per AgiBot update and
+37.793 ms per MicroDuck update.
+
+Separate Nsight Systems traces put AgiBot's 48 inertia launches at
+13.28 ms per update before the layout change and 1.74 ms after it.
+The compact run spent 8.78 ms publishing binned results and 8.59 ms
+on convex contacts. The calibrated schedule predicted 72.358 ms over
+55 submissions, 9.94% above the 65.815 ms unprofiled median. CPU
+planning took 62.86 microseconds.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at
