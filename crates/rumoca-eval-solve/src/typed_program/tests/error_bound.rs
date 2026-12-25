@@ -276,3 +276,28 @@ fn an_operation_without_a_rule_has_no_bound() {
         f64::INFINITY
     );
 }
+
+#[test]
+fn integer_arithmetic_is_exact_on_exact_operands_only() {
+    // The derivative of n x is n, where n = -(2 k - 7) and k is 1 or 2 by a
+    // comparison of x and y.
+    let table = table(2, |builder, x| {
+        let [one, two, seven] = [1, 2, 7].map(|value| {
+            let value = SolveValue::integer(arithmetic(), value).unwrap();
+            builder.constant(value, span(10))
+        });
+        let less = builder.compare(SolveCompareOperator::Less, x[0], x[1], span(11))?;
+        let k = builder.select(less, one?, two?, span(12))?;
+        let twice = builder.binary(SolveBinaryOperator::Add, k, k, span(13))?;
+        let left = builder.binary(SolveBinaryOperator::Subtract, twice, seven?, span(14))?;
+        let n = builder.unary(SolveUnaryOperator::Negate, left, span(15))?;
+        let n = builder.convert(SolveConversionOperator::IntegerToReal, n, span(16))?;
+        builder.binary(SolveBinaryOperator::Multiply, n, x[0], span(17))
+    });
+    let along = [1.0, 0.0];
+    let (tangent, bound) = derivative(&table, &[1.0, 2.0], &along);
+    assert!(tangent == 5.0 && bound <= 8.0 * rounding(5.0), "{bound:e}");
+    // Two rounded ones do not decide the comparison, so k is not known.
+    let (tangent, bound) = derivative(&table, &[1.0, 1.0], &along);
+    assert_eq!((tangent, bound), (3.0, f64::INFINITY));
+}
