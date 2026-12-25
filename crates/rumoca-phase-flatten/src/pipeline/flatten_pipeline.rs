@@ -13,13 +13,25 @@ pub(crate) struct FlattenGraphData {
 
 pub(crate) struct OverlayScopeIndex<'a> {
     overlay: &'a ast::InstanceOverlay,
-    classes: rustc_hash::FxHashMap<ast::QualifiedName, &'a ast::ClassInstanceData>,
-    components: rustc_hash::FxHashMap<ast::QualifiedName, &'a ast::InstanceData>,
+    classes: rustc_hash::FxHashMap<PathKey<'a>, &'a ast::ClassInstanceData>,
+    components: rustc_hash::FxHashMap<PathKey<'a>, &'a ast::InstanceData>,
     /// The path of each class body, by its id.
     bodies: rustc_hash::FxHashMap<ast::BodyId, &'a ast::QualifiedName>,
     /// The path of each lexical class.
     class_paths: ast::ClassPaths,
     root: ast::QualifiedName,
+}
+
+/// A path as a key of a map over a whole overlay. `QualifiedName` hashes only
+/// its shape, so there every path of one shape would share a bucket; this key
+/// hashes the identifiers too. Equality is the path's own.
+#[derive(PartialEq, Eq)]
+struct PathKey<'a>(&'a ast::QualifiedName);
+
+impl std::hash::Hash for PathKey<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.parts.hash(state);
+    }
 }
 
 /// A written scope and its path: the scope keys the import caches, and
@@ -54,12 +66,12 @@ impl<'a> OverlayScopeIndex<'a> {
         let classes = overlay
             .classes
             .values()
-            .map(|class_data| (class_data.qualified_name.clone(), class_data))
+            .map(|class_data| (PathKey(&class_data.qualified_name), class_data))
             .collect();
         let components = overlay
             .components
             .values()
-            .map(|component| (component.qualified_name.clone(), component))
+            .map(|component| (PathKey(&component.qualified_name), component))
             .collect();
         Self {
             overlay,
@@ -112,7 +124,7 @@ impl<'a> OverlayScopeIndex<'a> {
     /// The class body Instantiate built at the scope's path. A lexical scope
     /// is looked up by its class name the same way.
     fn body(&self, scope: Scope<'_>) -> Option<&'a ast::ClassInstanceData> {
-        self.classes.get(scope.path()).copied()
+        self.classes.get(&PathKey(scope.path())).copied()
     }
 
     /// The name of the class whose scope `scope` is: the class its path names
@@ -456,7 +468,7 @@ fn preferred_package_aliases_for_instance(
     let mut path = instance.qualified_name.to_component_path();
     while let Some(parent) = path.parent() {
         let parent_qn = qualified_name_from_component_path(&parent);
-        if let Some(component) = scope_index.components.get(&parent_qn) {
+        if let Some(component) = scope_index.components.get(&PathKey(&parent_qn)) {
             for class_override in component.class_overrides.values() {
                 push_unique_alias(&mut aliases, &class_override.alias);
             }
