@@ -1781,7 +1781,7 @@ fn outlined_assignment_slices_preserve_commits_and_stop_at_first_fault() {
         ],
     ];
     let schedule = compile_assignment_schedule(&rows, &[0, 1, 2, 3, 4, 6]).unwrap();
-    assert_eq!(schedule.slices.len(), 2);
+    assert_eq!(schedule.slices, 2);
 
     let mut values = [0.0, 0.0, 0.0, 0.0, 19.0, 2.0, 23.0];
     let error = schedule.call(&mut values, &[], 0.0).unwrap_err();

@@ -1253,7 +1253,7 @@ fn a_long_assignment_schedule_is_cut_between_segments_and_keeps_commit_order() {
         .collect::<Vec<_>>();
     let targets = (1..=segments).collect::<Vec<_>>();
     let compiled = compile_assignment_schedule(&rows, &targets).unwrap();
-    assert_eq!(compiled.slices.len(), 3);
+    assert_eq!(compiled.slices, 3);
     let mut y = vec![f64::NAN; segments + 1];
     y[0] = 5.0;
     compiled.call(&mut y, &[], 0.0).unwrap();

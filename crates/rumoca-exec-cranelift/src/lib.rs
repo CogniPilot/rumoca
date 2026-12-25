@@ -632,14 +632,26 @@ pub fn compile_exact_assignment_schedule(
         .map(|jit| CompiledAssignmentSchedule { jit })
 }
 
-pub fn compile_exact_assignment_schedule_with_pure_calls(
+/// Compile `schedules` together: a run of segments several of them hold is
+/// compiled once. The results keep the order of `schedules`.
+pub fn compile_exact_assignment_schedules_with_pure_calls(
     source: &rumoca_ir_solve::ComputeBlock,
     owners: &rumoca_ir_solve::ContinuousRefreshOwners,
-    schedule: &rumoca_ir_solve::ExactRefreshAssignmentSchedule,
+    schedules: &[rumoca_ir_solve::ExactRefreshAssignmentSchedule],
     pure_calls: &CompiledPureCallTable,
-) -> Result<CompiledAssignmentSchedule, CompileError> {
-    emit::compile_exact_assignment_schedule(source, owners, schedule, Some(pure_calls.jit.clone()))
-        .map(|jit| CompiledAssignmentSchedule { jit })
+) -> Result<Vec<CompiledAssignmentSchedule>, CompileError> {
+    emit::compile_exact_assignment_schedules(
+        source,
+        owners,
+        schedules,
+        Some(pure_calls.jit.clone()),
+    )
+    .map(|schedules| {
+        schedules
+            .into_iter()
+            .map(|jit| CompiledAssignmentSchedule { jit })
+            .collect()
+    })
 }
 
 #[cfg(test)]

@@ -274,6 +274,19 @@ impl SolveExecutionBackend for RecordingBackend {
         )
     }
 
+    fn compile_assignment_schedules(
+        &self,
+        source: &solve::ComputeBlock,
+        owners: &solve::ContinuousRefreshOwners,
+        schedules: &[solve::ExactRefreshAssignmentSchedule],
+    ) -> Result<Vec<Rc<dyn CompiledSolveAssignmentSchedule>>, String> {
+        self.log.observe(
+            "assignment_schedule",
+            self.inner
+                .compile_assignment_schedules(source, owners, schedules),
+        )
+    }
+
     fn compile_issued_assignment_rows(
         &self,
         rows: &solve::IssuedAssignmentRows,

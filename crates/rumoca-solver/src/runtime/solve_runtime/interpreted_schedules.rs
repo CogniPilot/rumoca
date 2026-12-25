@@ -58,21 +58,18 @@ impl InterpretedSchedules {
     ) -> Result<(CompiledSchedules, Self), EvalSolveError> {
         let continuous = &model.problem.continuous;
         let owners = &continuous.refresh_owners;
-        let mut compiled = CompiledSchedules::default();
+        let schedules = owners.exact_assignment_schedules();
+        if let Some(backend) = backend {
+            let compiled = compile_schedules(backend, &continuous.implicit_rhs, owners)?;
+            return Ok((compiled, Self::default()));
+        }
         let mut prepared = FxHashMap::default();
-        for schedule in owners.exact_assignment_schedules() {
-            let sequence = schedule.sequence_id();
-            if let Some(backend) = backend {
-                let admitted =
-                    compile_schedule(backend, &continuous.implicit_rhs, owners, schedule)?;
-                compiled.insert(sequence, admitted);
-                continue;
-            }
+        for schedule in schedules {
             let interpreted = prepare_schedule(schedule, &continuous.implicit_rhs, owners)?;
-            prepared.insert(sequence, Rc::new(interpreted));
+            prepared.insert(schedule.sequence_id(), Rc::new(interpreted));
         }
         Ok((
-            compiled,
+            CompiledSchedules::default(),
             Self {
                 prepared,
                 outputs: RefCell::default(),
@@ -81,18 +78,34 @@ impl InterpretedSchedules {
     }
 }
 
-/// A required schedule is either lowered completely or preparation fails.
-fn compile_schedule(
+/// The required schedules are either lowered completely or preparation fails.
+fn compile_schedules(
     backend: &dyn SolveExecutionBackend,
     source: &solve::ComputeBlock,
     owners: &solve::ContinuousRefreshOwners,
-    schedule: &solve::ExactRefreshAssignmentSchedule,
-) -> Result<Rc<dyn CompiledSolveAssignmentSchedule>, EvalSolveError> {
-    super::required_compiled(
+) -> Result<CompiledSchedules, EvalSolveError> {
+    let schedules = owners.exact_assignment_schedules();
+    let compiled = super::required_compiled(
         "assignment_schedule",
         &[],
-        backend.compile_assignment_schedule(source, owners, schedule),
-    )
+        backend
+            .compile_assignment_schedules(source, owners, schedules)
+            .and_then(|compiled| {
+                if compiled.len() == schedules.len() {
+                    return Ok(compiled);
+                }
+                Err(format!(
+                    "{} assignment schedules compiled to {} entries",
+                    schedules.len(),
+                    compiled.len()
+                ))
+            }),
+    )?;
+    Ok(schedules
+        .iter()
+        .map(solve::ExactRefreshAssignmentSchedule::sequence_id)
+        .zip(compiled)
+        .collect())
 }
 
 impl ScalarExecutionView<'_> {

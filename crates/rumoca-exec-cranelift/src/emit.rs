@@ -57,6 +57,7 @@ use assignment_schedule::*;
 pub(crate) use assignment_schedule::{
     CompiledAssignmentSchedule, compile_assignment_schedule,
     compile_assignment_schedule_with_pure_calls, compile_exact_assignment_schedule,
+    compile_exact_assignment_schedules,
 };
 use host_runtime::{host_jit_builder, register_math_symbols, with_active_external_tables};
 pub(crate) use input_validation::InputRequirements as EmitInputRequirements;
@@ -736,7 +737,8 @@ thread_local! {
     static LOWERED_PROGRAM_BODIES: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Program bodies lowered into row functions and row batches on this thread.
+/// Program bodies lowered into row functions, row batches and assignment
+/// schedules on this thread.
 #[cfg(test)]
 pub(crate) fn lowered_program_bodies_on_this_thread() -> usize {
     LOWERED_PROGRAM_BODIES.with(Cell::get)
@@ -2165,12 +2167,7 @@ impl CraneliftEmitter {
             })
             .transpose()?;
         let pointer_type = self.module.target_config().pointer_type();
-        let mut signature = self.module.make_signature();
-        signature.returns.push(AbiParam::new(types::I8));
-        signature.params.push(AbiParam::new(pointer_type)); // mutable y
-        signature.params.push(AbiParam::new(pointer_type)); // p
-        signature.params.push(AbiParam::new(types::F64)); // t
-        signature.params.push(AbiParam::new(pointer_type)); // caller-owned scratch
+        let signature = assignment_schedule_signature(&self.module);
         let profile_id = NEXT_ASSIGNMENT_KERNEL_ID.fetch_add(1, Ordering::Relaxed);
         let func_id = self
             .module
@@ -2238,6 +2235,7 @@ impl CraneliftEmitter {
                     fold_carried_versions: Vec::new(),
                     known_constants: HashMap::new(),
                 };
+                count_lowered_program_body();
                 row_lower.lower_assignments(row, targets)?;
                 target_offset += output_count;
             }
