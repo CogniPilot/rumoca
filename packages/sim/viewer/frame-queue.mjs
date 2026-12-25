@@ -2,33 +2,61 @@
 // than the GPU draws shows its world ever later, and holds up every other page
 // that shares the GPU. `ready()` says whether to submit another frame, without
 // waiting; call `submitted()` after each one.
-export function frameQueue(gl, {limit = 2, patience = 10000, clock = () => performance.now()} = {}) {
+function counted({limit = 2, patience = 10000, clock = () => performance.now()}, {unfinished, drop}) {
   let waiting = [];
-  function clear() {
-    for (const {fence} of waiting) gl.deleteSync(fence);
-    waiting = [];
-  }
-  // A lost context's fences never complete, and mean nothing to the restored one.
-  for (const event of ['webglcontextlost', 'webglcontextrestored']) gl.canvas.addEventListener(event, clear);
   return {
     ready() {
-      if (gl.isContextLost()) clear();
-      // Every status but "not yet" ends the wait, failure included. So does
-      // `patience`: a fence that never completes must not freeze the view.
+      // `patience`: a frame that never reports its end must not freeze the view.
       const now = clock();
-      waiting = waiting.filter(({fence, since}) => {
-        if (now - since < patience && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) return true;
-        gl.deleteSync(fence);
+      waiting = waiting.filter(({frame, since}) => {
+        if (now - since < patience && unfinished(frame)) return true;
+        drop?.(frame);
         return false;
       });
       return waiting.length < limit;
+    },
+    add(frame) { waiting.push({frame, since: clock()}); },
+    clear() {
+      for (const {frame} of waiting) drop?.(frame);
+      waiting = [];
+    },
+  };
+}
+
+/** The unfinished frames of a WebGL context. */
+export function frameQueue(gl, options = {}) {
+  const frames = counted(options, {
+    // Every status but "not yet" ends the wait, failure included.
+    unfinished: fence => gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED,
+    drop: fence => gl.deleteSync(fence),
+  });
+  // A lost context's fences never complete, and mean nothing to the restored one.
+  for (const event of ['webglcontextlost', 'webglcontextrestored']) gl.canvas.addEventListener(event, frames.clear);
+  return {
+    ready() {
+      if (gl.isContextLost()) frames.clear();
+      return frames.ready();
     },
     submitted() {
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       // An unflushed fence might never complete.
       gl.flush();
-      if (fence) waiting.push({fence, since: clock()});
+      if (fence) frames.add(fence);
     },
-    clear,
+    clear: frames.clear,
+  };
+}
+
+/** The unfinished frames of a WebGPU queue, which reports the end of each itself. */
+export function gpuFrameQueue(queue, options = {}) {
+  const frames = counted(options, {unfinished: frame => !frame.ended});
+  return {
+    ready: frames.ready,
+    submitted() {
+      const frame = {ended: false}, end = () => { frame.ended = true; };
+      frames.add(frame);
+      queue.onSubmittedWorkDone().then(end, end);
+    },
+    clear: frames.clear,
   };
 }

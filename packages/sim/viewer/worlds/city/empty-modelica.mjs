@@ -122,9 +122,8 @@ async function run() {
     const values = session.read_bound(read);
     const root = renderedEntity(layout, values, 0);
     const rows = [root, ...root.links].map(({r, q}) => [...r, ...q]);
-    viewport.draw(rows[0], root.meshId === 1 ? rows : [], view);
+    if (viewport.draw(rows[0], root.meshId === 1 ? rows : [], view)) frames++;
     readout.textContent = (values[layout.names.length] * 3.6).toFixed(1) + ' km/h';
-    frames++;
     if (now - since > 500) {
       const elapsed = (now - since) / 1000;
       $('runStats').textContent = (frames / elapsed).toFixed(0) + ' FPS · ' +

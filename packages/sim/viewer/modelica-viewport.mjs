@@ -1,3 +1,5 @@
+import {gpuFrameQueue} from './frame-queue.mjs';
+
 const setInputs = (prefix, fields, value) => [...fields].map((axis, index) =>
   '    p[rumoca_p_' + prefix + axis + '] = ' + value(index) + ';').join('\n');
 
@@ -98,9 +100,11 @@ export async function openModelicaViewport(canvas, source, parts, signal) {
   });
   const storage = device.createBuffer({size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
   const bindings = device.createBindGroup({layout: bindLayout, entries: [{binding: 0, resource: {buffer: storage}}]});
+  const frames = gpuFrameQueue(device.queue);
   let depth;
   return {
     lost: device.lost,
+    /** Draws the scene, unless the GPU is behind; returns whether it drew. */
     draw(root, poses, view) {
       const ratio = Math.min(devicePixelRatio, 1.5);
       const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
@@ -110,7 +114,10 @@ export async function openModelicaViewport(canvas, source, parts, signal) {
         canvas.height = height;
         depth?.destroy();
         depth = device.createTexture({size: [width, height], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT});
+        // A resized canvas is blank, so its next frame is always drawn.
+        frames.clear();
       }
+      if (!frames.ready()) return false;
       data.set(root, 0);
       data.set(view, 7);
       data[10] = width / height;
@@ -136,6 +143,8 @@ export async function openModelicaViewport(canvas, source, parts, signal) {
       }
       pass.end();
       device.queue.submit([commands.finish()]);
+      frames.submitted();
+      return true;
     },
   };
 }
