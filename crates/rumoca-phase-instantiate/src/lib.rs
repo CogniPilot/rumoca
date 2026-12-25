@@ -539,9 +539,8 @@ impl InstantiateContext {
             return;
         };
         let declared_scope = if data.binding_from_modification {
-            data.binding_source_scope
-                .as_ref()
-                .map(ast::QualifiedName::to_flat_string)
+            data.binding_scope()
+                .map(|scope| scope.path().to_flat_string())
         } else {
             data.qualified_name
                 .to_component_path()

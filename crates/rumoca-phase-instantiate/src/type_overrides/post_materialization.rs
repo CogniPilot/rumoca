@@ -240,7 +240,7 @@ fn binding_scope(
     }
     source_scope(
         component,
-        component.binding_source_scope.as_ref(),
+        component.binding_scope().map(ast::ScopeView::path),
         expression,
         scope_ids,
         selected_roots,
@@ -256,7 +256,7 @@ fn attribute_scope(
     scope_ids: &FxHashMap<ComponentPath, InstanceId>,
     selected_roots: &FxHashSet<DefId>,
 ) -> InstantiateResult<Option<InstanceId>> {
-    let Some(written_scope) = component.attribute_source_scopes.get(name) else {
+    let Some(written_scope) = component.attribute_scope(name).map(ast::ScopeView::path) else {
         return Ok(Some(owner));
     };
     source_scope(

@@ -508,7 +508,7 @@ pub(super) fn extract_attributes(
             &value.value,
             eval_ctx,
             imports,
-            value.source_scope.as_ref(),
+            value.written_scope().map(ast::ScopeView::path),
         )?),
         None => None,
     };
@@ -570,10 +570,13 @@ fn extract_fixed_attribute(
 ) -> InstantiateResult<Option<Vec<bool>>> {
     let path = ast::QualifiedName::from_ident(comp_name).child("fixed");
     match eval_ctx.mod_env.get(&path) {
-        Some(value) => {
-            parse_required_fixed(&value.value, eval_ctx, imports, value.source_scope.as_ref())
-                .map(Some)
-        }
+        Some(value) => parse_required_fixed(
+            &value.value,
+            eval_ctx,
+            imports,
+            value.written_scope().map(ast::ScopeView::path),
+        )
+        .map(Some),
         None => comp
             .modifications
             .get("fixed")

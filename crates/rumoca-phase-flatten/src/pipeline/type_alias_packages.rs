@@ -11,7 +11,6 @@
 //! in it or in a package it extends; otherwise there is no answer, and the
 //! constant lookup falls back to what the declaration alone determines.
 
-use super::declaration_scope;
 use rumoca_core::{DefId, InstanceId};
 use rumoca_ir_ast as ast;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -55,7 +54,7 @@ pub(crate) fn component_type_alias_packages(
         .filter(|component| component.type_reference_root_def_id.is_none())
         .filter_map(|component| {
             let type_class = component.type_def_id?;
-            let scope = declaration_scope(component)?.path().to_flat_string();
+            let scope = component.declaration_scope()?.path().to_flat_string();
             let type_path = rumoca_core::ComponentPath::from_flat_path(&component.type_name);
             let package = match type_path.len() {
                 0 => return None,

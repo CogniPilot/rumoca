@@ -790,9 +790,8 @@ impl TypeChecker {
             // type lookup cannot accidentally capture a same-named nested
             // component (for example `stack(stackData=stackData)`).
             let binding_scope = if data.binding_from_modification {
-                data.binding_source_scope
-                    .as_ref()
-                    .map(|scope| scope.to_component_path())
+                data.binding_scope()
+                    .map(|scope| scope.path().to_component_path())
                     .or_else(|| data.qualified_name.to_component_path().parent())
             } else {
                 data.qualified_name.to_component_path().parent()

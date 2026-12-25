@@ -707,7 +707,8 @@ pub(crate) fn inject_component_declared_class_overrides(
     ctx: &mut Context,
 ) {
     let active_alias = active_component_alias(&comp.type_name);
-    let modifier_context = declaration_scope(comp)
+    let modifier_context = comp
+        .declaration_scope()
         .map(|scope| scope.path().to_string())
         .unwrap_or_else(|| resolve_context.to_string());
     let request = ComponentClassOverrideInject {

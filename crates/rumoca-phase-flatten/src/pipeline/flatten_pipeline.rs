@@ -48,13 +48,16 @@ impl<'a> OverlayScopeIndex<'a> {
     /// The root model's body answers the empty path. A path that names no
     /// class body — a lexical class name, or a component with no instantiated
     /// body — answers `None`, because no occurrence identity exists for it.
-    pub(crate) fn class_occurrence(&self, scope: ScopeView<'_>) -> Option<rumoca_core::InstanceId> {
+    pub(crate) fn class_occurrence(
+        &self,
+        scope: ast::ScopeView<'_>,
+    ) -> Option<rumoca_core::InstanceId> {
         self.body(scope).map(|class| class.instance_id)
     }
 
     /// The class body Instantiate built at the scope's path. A lexical scope
     /// is looked up by its class name the same way.
-    fn body(&self, scope: ScopeView<'_>) -> Option<&'a ast::ClassInstanceData> {
+    fn body(&self, scope: ast::ScopeView<'_>) -> Option<&'a ast::ClassInstanceData> {
         self.classes.get(scope.path()).copied()
     }
 
@@ -62,7 +65,7 @@ impl<'a> OverlayScopeIndex<'a> {
     /// if there is one, otherwise the lexical class of the body at the path.
     fn class_name(
         &self,
-        scope: ScopeView<'_>,
+        scope: ast::ScopeView<'_>,
         class_index: &ast::ClassDefIndex<'_>,
     ) -> Option<String> {
         if scope.class_def(class_index).is_some() {
@@ -135,7 +138,8 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         &instance_scope,
         component_override_map,
     );
-    let declaration_scope = declaration_scope(instance)
+    let declaration_scope = instance
+        .declaration_scope()
         .ok_or_else(|| missing_source_scope_error(instance, tree, "declaration"))?;
     let mut declaration = cached_import_map_for_instance_scope(
         declaration_scope,
@@ -177,7 +181,7 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         declaration: &declaration,
         binding_expr,
     })?;
-    if let Some(binding_scope) = binding_scope(instance)
+    if let Some(binding_scope) = instance.binding_scope()
         && let Some(binding_expr) = binding_expr
     {
         augment_imports_for_expr(
@@ -199,7 +203,8 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         declaration: &declaration,
         binding_expr,
     });
-    let attribute_function_scopes = attribute_scopes(instance)
+    let attribute_function_scopes = instance
+        .attribute_scopes()
         .filter_map(|(attr_name, scope)| {
             scope_index
                 .class_name(scope, class_index)
@@ -212,7 +217,8 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         binding,
         attributes,
         declaration_function_scope: scope_index.class_name(declaration_scope, class_index),
-        binding_function_scope: binding_scope(instance)
+        binding_function_scope: instance
+            .binding_scope()
             .and_then(|scope| scope_index.class_name(scope, class_index)),
         attribute_function_scopes,
     })
@@ -235,7 +241,7 @@ fn binding_import_context_for_instance(
     if !(request.instance.binding_from_modification && request.binding_expr.is_some()) {
         return Ok(Arc::clone(request.declaration));
     }
-    let binding_scope = binding_scope(request.instance).ok_or_else(|| {
+    let binding_scope = request.instance.binding_scope().ok_or_else(|| {
         missing_source_scope_error(request.instance, request.tree, "modifier binding")
     })?;
     let mut imports = cached_import_map_for_instance_scope(
@@ -261,7 +267,9 @@ fn binding_import_context_for_instance(
 fn attribute_import_contexts_for_instance(
     request: ImportContextBuild<'_, '_>,
 ) -> rustc_hash::FxHashMap<String, Arc<qualify::ImportMap>> {
-    attribute_scopes(request.instance)
+    request
+        .instance
+        .attribute_scopes()
         .map(|(attr_name, scope)| {
             let mut imports = cached_import_map_for_instance_scope(
                 scope,
@@ -314,7 +322,7 @@ fn override_import_data_for_instance(
 }
 
 fn override_import_data_for_qualified_scope(
-    scope: ScopeView<'_>,
+    scope: ast::ScopeView<'_>,
     component_override_map: &ComponentOverrideMap,
 ) -> OverrideImportData {
     override_import_data_for_component_path(
@@ -430,7 +438,7 @@ fn missing_source_scope_error(
 }
 
 fn augment_imports_for_instance_exprs(
-    scope: ScopeView<'_>,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     instance: &ast::InstanceData,
@@ -468,7 +476,7 @@ fn instance_attribute_expr<'a>(
 }
 
 fn augment_imports_for_expr(
-    scope: ScopeView<'_>,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     expr: &ast::Expression,
@@ -597,7 +605,7 @@ fn class_has_referenced_member(
 }
 
 fn cached_import_map_for_instance_scope<'tree>(
-    scope: ScopeView<'_>,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     cache: &mut ImportCaches,
@@ -615,7 +623,7 @@ fn cached_import_map_for_instance_scope<'tree>(
 }
 
 fn import_map_for_instance_scope<'tree>(
-    scope: ScopeView<'_>,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     cache: &mut ImportCaches,
@@ -658,7 +666,7 @@ fn cached_source_import_map<'tree>(
     }
     let mut imports = qualify::ImportMap::default();
     qualify::collect_imports_for_source_scope(class_index, source_scope, &mut imports);
-    let lexical = ScopeView::Lexical(source_scope);
+    let lexical = ast::ScopeView::Lexical(source_scope);
     collect_lexical_constant_aliases_for_scope(tree, class_index, lexical, &[], &mut imports);
     if let Some(source_def_id) = source_scope_def_id(class_index, lexical) {
         qualify::extend_imports_if_absent(
@@ -674,7 +682,7 @@ fn cached_source_import_map<'tree>(
 fn extend_cached_lexical_constant_aliases<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    source_scope: ScopeView<'_>,
+    source_scope: ast::ScopeView<'_>,
     active_packages: &[String],
     imports: &mut Arc<qualify::ImportMap>,
     cache: &mut rustc_hash::FxHashMap<(ast::QualifiedName, Vec<String>), Arc<qualify::ImportMap>>,
@@ -705,7 +713,7 @@ fn extend_cached_lexical_constant_aliases<'tree>(
 fn collect_lexical_constant_aliases_for_scope<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    source_scope: ScopeView<'_>,
+    source_scope: ast::ScopeView<'_>,
     active_packages: &[String],
     imports: &mut qualify::ImportMap,
 ) {
@@ -722,7 +730,7 @@ fn collect_lexical_constant_aliases_for_scope<'tree>(
 
 fn source_scope_def_id(
     class_index: &ast::ClassDefIndex<'_>,
-    source_scope: ScopeView<'_>,
+    source_scope: ast::ScopeView<'_>,
 ) -> Option<rumoca_core::DefId> {
     class_index.def_id_by_qualified_name(&source_scope.path().to_flat_string())
 }

@@ -13,7 +13,6 @@ use rumoca_ir_flat as flat;
 use crate::ast_lower;
 use crate::errors::FlattenError;
 use crate::functions;
-use crate::pipeline::{ScopeView, attribute_scope, binding_scope, declaration_scope};
 use crate::qualify::{ImportMap, QualifyOptions, qualify_expression_with_imports};
 use crate::source_spans::required_location_span;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -67,7 +66,8 @@ fn modification_binding_prefix(
     instance: &ast::InstanceData,
     tree: &ast::ClassTree,
 ) -> Result<ast::QualifiedName, FlattenError> {
-    binding_scope(instance)
+    instance
+        .binding_scope()
         .map(|scope| scope.path().clone())
         .ok_or_else(|| missing_instance_source_scope_error(instance, tree, "modifier binding"))
 }
@@ -100,7 +100,8 @@ fn attribute_prefix(
     attr_name: &str,
     fallback: ast::QualifiedName,
 ) -> ast::QualifiedName {
-    attribute_scope(instance, attr_name)
+    instance
+        .attribute_scope(attr_name)
         .map(|scope| scope.path().clone())
         .unwrap_or(fallback)
 }
@@ -419,8 +420,10 @@ fn qualify_variable_attribute(
         return Ok(None);
     };
     let attr_prefix = attribute_prefix(ctx.instance, attr_name, ctx.prefix.clone());
-    let source_scope =
-        attribute_scope(ctx.instance, attr_name).or_else(|| declaration_scope(ctx.instance));
+    let source_scope = ctx
+        .instance
+        .attribute_scope(attr_name)
+        .or_else(|| ctx.instance.declaration_scope());
     let imports = imports_without_component_shadowing(
         ctx.imports.attribute_imports(attr_name),
         source_scope,
@@ -501,8 +504,9 @@ fn references_declaration_component(
     class_index: &ast::ClassDefIndex<'_>,
     expression: &ast::Expression,
 ) -> bool {
-    let Some(class_def) =
-        declaration_scope(instance).and_then(|scope| scope.class_def(class_index))
+    let Some(class_def) = instance
+        .declaration_scope()
+        .and_then(|scope| scope.class_def(class_index))
     else {
         return false;
     };
@@ -550,7 +554,7 @@ fn qualify_modification_binding(
     let mod_prefix = modification_binding_prefix(ctx.instance, ctx.tree)?;
     let imports = imports_without_component_shadowing(
         ctx.imports.binding_imports(),
-        binding_scope(ctx.instance),
+        ctx.instance.binding_scope(),
         ctx.class_index,
         expr,
     );
@@ -576,7 +580,7 @@ fn qualify_declaration_binding(
 ) -> Result<rumoca_core::Expression, FlattenError> {
     let imports = imports_without_component_shadowing(
         &ctx.imports.declaration,
-        declaration_scope(ctx.instance),
+        ctx.instance.declaration_scope(),
         ctx.class_index,
         expr,
     );
@@ -609,7 +613,7 @@ fn qualify_declaration_binding(
 /// aliases available for constructors and qualified constants.
 fn imports_without_component_shadowing(
     imports: &ImportMap,
-    source_scope: Option<ScopeView<'_>>,
+    source_scope: Option<ast::ScopeView<'_>>,
     class_index: &ast::ClassDefIndex<'_>,
     expression: &ast::Expression,
 ) -> ImportMap {

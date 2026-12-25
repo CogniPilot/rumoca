@@ -51,7 +51,7 @@ fn modifier_binding_scope(
     if !instance_data.binding_from_modification {
         return Ok(None);
     }
-    let Some(scope) = binding_scope(instance_data) else {
+    let Some(scope) = instance_data.binding_scope() else {
         return Ok(None);
     };
     scope_index
@@ -82,7 +82,7 @@ fn attribute_source_scope(
     attribute: &str,
     scope_index: &OverlayScopeIndex<'_>,
 ) -> Option<rumoca_core::InstanceId> {
-    let scope = attribute_scope(instance_data, attribute)?;
+    let scope = instance_data.attribute_scope(attribute)?;
     scope_index.class_occurrence(scope)
 }
 
