@@ -18,7 +18,7 @@ mod checked_dae_tests;
 mod checked_function_region_tests;
 #[cfg(test)]
 mod codegen_test_support;
-pub use lane_execution::lane_workspace;
+pub use lane_execution::{CudaLaneCalls, lane_workspace};
 mod dae_backend;
 mod dae_diagnostics;
 #[cfg(test)]
@@ -296,6 +296,7 @@ struct PreparedSolveBlocks {
 
 fn solve_template_blocks_value(
     handle: &solve_lazy::SolveRenderHandle,
+    local_budget: u64,
 ) -> Result<PreparedSolveBlocks, CodegenError> {
     let solve_problem = handle.problem();
     let artifacts = handle.artifacts();
@@ -334,7 +335,7 @@ fn solve_template_blocks_value(
         // Per-lane execution view (exact-assignment refresh, events, delays,
         // initialization bindings, start values, typed functions) for batched
         // targets that run one model instance per thread. Built on first read.
-        lanes => lane_execution::LaneBlocks::value(handle.clone()),
+        lanes => lane_execution::LaneBlocks::value(handle.clone(), local_budget),
         // The projection onto the retained state manifold for targets that
         // drive it themselves after each accepted step (the shared kernel's
         // `manifold_kernel`). Built on first read.

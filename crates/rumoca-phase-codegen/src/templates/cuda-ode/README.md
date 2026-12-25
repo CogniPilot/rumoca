@@ -159,6 +159,13 @@ the specialization's local budget. Maps that exceed either limit use the
 ordered entry. A Map proved with portable arithmetic can use its issued
 Binary64 or Binary32 point type in the cooperative path.
 
+Set `cuda_local_arrays = true` at the root of a CUDA Solve target
+with typed C owners to place eligible arrays in private storage up to
+the `[specialization]` table's `local_budget_bytes`. By default these
+arrays stay in the workspace. With private arrays enabled, a Map point
+that calls another owner uses the ordered entry. The linked workspace
+alone cannot bound the callee's private arrays.
+
 A directory target can extend `cuda-model-ode.cu.jinja` and override
 `cuda_periodic_execution` to substitute a checked clock implementation.
 The base template still provides the Solve clock schedule, initialization,

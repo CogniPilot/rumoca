@@ -953,20 +953,48 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Value {
     }
 }
 
-/// One lane's typed workspace as Solve issues it
-/// ([`solve::SolvePureCallTable::lane_workspace`]), after placing every
-/// owner's host frame; `None` when a frame has no bound.
-/// Placed with no local array budget, as the lane families are
-/// (`PureCallFamilies::new`): every array sits in the workspace.
+/// Independent CUDA call deployment choices. The local array profile must
+/// agree across admission, typed owners and the lazy lane workspace.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CudaLaneCalls<'a> {
+    pub packed: Option<&'a solve::SolveTargetProfile>,
+    pub maps: Option<(&'a solve::SolveTargetProfile, &'a crate::CudaMapLaunch)>,
+    pub local_arrays: Option<&'a solve::SolveTargetProfile>,
+}
+
+impl CudaLaneCalls<'_> {
+    pub(super) fn local_budget(self) -> u64 {
+        self.local_arrays.map_or(0, |profile| {
+            u64::from(profile.select().local_budget_bytes())
+        })
+    }
+
+    /// Check the lane bound under the same placement as the target renderer.
+    pub fn workspace(self, table: &solve::SolvePureCallTable) -> Option<solve::SolveLaneWorkspace> {
+        placed_workspace(table, self.local_budget())
+    }
+}
+
+/// One lane's checked workspace with all owned arrays in the frame.
 pub fn lane_workspace(table: &solve::SolvePureCallTable) -> Option<solve::SolveLaneWorkspace> {
+    placed_workspace(table, 0)
+}
+
+fn placed_workspace(
+    table: &solve::SolvePureCallTable,
+    local_budget: u64,
+) -> Option<solve::SolveLaneWorkspace> {
     for owner in table.owners() {
-        rumoca_pass_workspace::prepare_host_program(owner.body(), 0)?;
+        rumoca_pass_workspace::prepare_host_program(owner.body(), local_budget)?;
     }
     table.lane_workspace()
 }
 
-fn lane_workspace_value(table: &solve::SolvePureCallTable) -> Result<Value, CodegenError> {
-    lane_workspace(table)
+fn lane_workspace_value(
+    table: &solve::SolvePureCallTable,
+    local_budget: u64,
+) -> Result<Value, CodegenError> {
+    placed_workspace(table, local_budget)
         .map(|workspace| Value::from_serialize(&workspace))
         .ok_or_else(|| {
             refuse(
@@ -984,7 +1012,11 @@ fn start_values(values: &solve::SolveInitialValues, retain_runs: bool) -> Value 
     }
 }
 
-fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenError> {
+fn lane_part(
+    handle: &SolveRenderHandle,
+    key: &str,
+    local_budget: u64,
+) -> Result<Value, CodegenError> {
     let problem = handle.problem();
     let pure_calls = handle.inlined_pure_calls();
     match key {
@@ -993,7 +1025,9 @@ fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenErro
         "delays" => delays_value(problem, pure_calls),
         "initialization" => initialization_value(problem, pure_calls),
         "functions" => Ok(functions_value(pure_calls)),
-        "workspace" => pure_calls.map_or(Ok(Value::default()), lane_workspace_value),
+        "workspace" => pure_calls.map_or(Ok(Value::default()), |table| {
+            lane_workspace_value(table, local_budget)
+        }),
         _ => Ok(handle.model().map_or_else(
             || Value::from(()),
             |model| {
@@ -1016,6 +1050,7 @@ fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenErro
 /// it pay nothing and an unsupported part only fails the template reading it.
 pub(super) struct LaneBlocks {
     handle: SolveRenderHandle,
+    local_budget: u64,
     parts: [OnceLock<Result<Value, CodegenError>>; KEYS.len()],
 }
 
@@ -1036,9 +1071,10 @@ impl std::fmt::Debug for LaneBlocks {
 }
 
 impl LaneBlocks {
-    pub(super) fn value(handle: SolveRenderHandle) -> Value {
+    pub(super) fn value(handle: SolveRenderHandle, local_budget: u64) -> Value {
         Value::from_object(Self {
             handle,
+            local_budget,
             parts: Default::default(),
         })
     }
@@ -1056,7 +1092,7 @@ impl Object for LaneBlocks {
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         let key = key.as_str()?;
         let index = KEYS.iter().position(|candidate| *candidate == key)?;
-        match self.parts[index].get_or_init(|| lane_part(&self.handle, key)) {
+        match self.parts[index].get_or_init(|| lane_part(&self.handle, key, self.local_budget)) {
             Ok(value) => Some(value.clone()),
             Err(error) => Some(Value::from(
                 crate::errors::render_err(error.to_string()).with_source(error.clone()),

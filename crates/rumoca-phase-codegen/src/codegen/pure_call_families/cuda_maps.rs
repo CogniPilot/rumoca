@@ -77,7 +77,8 @@ impl PureCallFamilies {
             {
                 continue;
             }
-            if let Some(plan) = warp_map(table, frames, &stage, profile, launch) {
+            if let Some(plan) = warp_map(table, frames, &stage, profile, launch, self.local_budget)
+            {
                 owner["warp_map_cells"] = Json::from(plan.cells);
                 owner["body"]["operations"][stage.operation()]["operation"]["warp_map"] =
                     serde_json::to_value(plan)
@@ -189,13 +190,14 @@ fn warp_map(
     stage: &SolveMapStage<'_>,
     profile: &solve::SolveTargetProfile,
     launch: &CudaMapLaunch,
+    local_array_budget: u64,
 ) -> Option<WarpMap> {
     let scratch_bytes = launch.warp_scratch_bytes;
     let local_budget = launch
         .warp_local_bytes
         .unwrap_or_else(|| profile.select().local_budget_bytes());
     let worker_workspace_bytes = table.host_workspace_bytes_for_calls(stage.point(), frames)?;
-    let local_bytes = local_point_cells(stage.point())?
+    let local_bytes = local_point_cells(stage.point(), local_array_budget)?
         .checked_mul(solve::TypedProgram::HOST_CELL_BYTES as u64)?
         .checked_add(worker_workspace_bytes)?;
     // Stage admission already proved the point body under portable arithmetic.
@@ -255,15 +257,22 @@ fn warp_scratch_cells(scalar: solve::SolveScalarType, count: u32) -> u32 {
     count.div_ceil(per_cell)
 }
 
-fn local_point_cells(program: &solve::TypedProgram) -> Option<u64> {
+fn local_point_cells(program: &solve::TypedProgram, local_array_budget: u64) -> Option<u64> {
     if program.runtime_tensor_count() != 0 || !program.assigned_state_types().is_empty() {
         return None;
     }
     let entered = program.integer_intervals();
     let mut nested = 0;
-    for index in 0..program.operations().len() {
+    for (index, operation) in program.operations().iter().enumerate() {
+        // The linked workspace excludes private arrays inside callees.
+        // Keep the ordered entry when their per-worker bound is unknown.
+        if local_array_budget > 0
+            && matches!(operation.operation(), solve::SolveOperation::Call { .. })
+        {
+            return None;
+        }
         for region in entered.regions(index)? {
-            nested = nested.max(local_point_cells(region.program())?);
+            nested = nested.max(local_point_cells(region.program(), local_array_budget)?);
         }
     }
     Some(local_frame_cells(program).saturating_add(nested))

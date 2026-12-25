@@ -11,6 +11,102 @@ fn cuda_manifest() -> (TargetBundle, &'static str) {
     (bundle, text)
 }
 
+const CUDA_LOCAL_PROFILE: &str = r#"
+[specialization]
+schema_version = 2
+name = "cuda-local-test"
+layout = "dense-host-v1"
+integer_deployment = "wide"
+max_unrolled_passes = 32
+max_unrolled_operations = 4096
+max_call_partition_operations = 256
+local_budget_bytes = 4096
+admits_nested_map_frames = false
+"#;
+
+#[test]
+fn cuda_local_arrays_require_a_cuda_profile() {
+    let (_, text) = cuda_manifest();
+    let selected = format!("cuda_local_arrays = true\n{text}");
+    let other = selected.replace("name = \"cuda-ode\"", "name = \"other\"");
+    for invalid in [selected, format!("{other}\n{CUDA_LOCAL_PROFILE}")] {
+        let error = parse_target_manifest(&invalid).unwrap_err();
+        assert!(error.to_string().contains("cuda_local_arrays"), "{error:#}");
+    }
+}
+
+#[test]
+fn cuda_local_arrays_use_the_selected_budget_for_owners_and_lane_bounds() {
+    let model = "LocalArrays";
+    let result = Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model LocalArrays
+  function advance
+    input Real previous[8];
+    output Real next[8];
+  algorithm
+    next := previous;
+    for i in 1:8 loop
+      if previous[i] < 0 then
+        break;
+      end if;
+      next[i] := previous[i]+1;
+    end for;
+  end advance;
+  input Real x[8] = zeros(8);
+  output Real y[8] = advance(x);
+end LocalArrays;
+"#,
+            "LocalArrays.mo",
+        )
+        .unwrap();
+    let (bundle, text) = cuda_manifest();
+    let source = TargetSource::Compiled(&result);
+    let frames = |text: &str| {
+        let manifest = parse_target_manifest(text).unwrap();
+        let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
+        let renderer = resolve_manifest_renderer(
+            source,
+            &manifest,
+            &TargetModelIdentity::new(model),
+            EmissionPolicy::reviewable(),
+            validated,
+        )
+        .unwrap();
+        renderer
+            .render(
+                source,
+                r#"{{ solve_blocks.lanes.workspace.call_frame_bytes }}
+{% for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+{{ owner.body.storage.host_workspace.child_offset }}
+{% endfor %}"#,
+                model,
+            )
+            .unwrap()
+            .split_whitespace()
+            .map(|bytes| bytes.parse::<usize>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    // Admission prepares the same frame as the renderer when a cap is declared.
+    let capped = text.replace(
+        "[capabilities]",
+        "[capabilities]\nmax_lane_workspace_cells = 1024",
+    );
+    let profiled = format!("{capped}\n{CUDA_LOCAL_PROFILE}");
+    let selected = format!("cuda_local_arrays = true\n{profiled}");
+    let baseline = frames(&capped);
+    assert_eq!(frames(&profiled), baseline);
+    assert_eq!(
+        frames(&selected.replace("bytes = 4096", "bytes = 8")),
+        baseline
+    );
+    let local = frames(&selected);
+    assert!(local[0] < baseline[0]);
+    assert!(local[1..].iter().sum::<usize>() < baseline[1..].iter().sum::<usize>());
+}
+
 #[test]
 fn solve_evaluates_the_selected_vector_call_once() {
     use rumoca_ir_solve::{ComputeNode, LinearOp};
@@ -214,12 +310,14 @@ local_budget_bytes = 4096
 admits_nested_map_frames = false
 "#
     );
+    let private_calls = format!("cuda_local_arrays = true\n{binary32}");
     for (target, bytes, local, result_type) in [
         (text, 0, "", None),
         (text, 256, "", None),
         (text, 4096, "", Some("double")),
         (text, 4096, "\nwarp_local_bytes = 0", None),
         (&binary32, 4096, "", Some("float")),
+        (&private_calls, 4096, "", None),
     ] {
         let manifest = parse_target_manifest(&format!(
             "{target}\n[cuda_maps]\nmin_points = 32\nwarp_scratch_bytes = {bytes}{local}"

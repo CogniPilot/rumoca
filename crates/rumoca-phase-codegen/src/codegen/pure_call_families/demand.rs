@@ -287,9 +287,10 @@ impl PureCallFamilies {
         artifacts: &solve::SolveArtifacts,
         emit_directional: bool,
         host_forks: Option<&solve::SolveHostForks>,
-        packed_target: Option<&solve::SolveTargetProfile>,
-        map_target: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
+        calls: crate::CudaLaneCalls<'_>,
     ) -> Result<Self, CodegenError> {
+        let packed_target = calls.packed;
+        let map_target = calls.maps;
         let target = packed_target.or(map_target.map(|(profile, _)| profile));
         let (families, packed) = rayon::join(
             || {
@@ -298,7 +299,12 @@ impl PureCallFamilies {
                         .ok_or_else(|| {
                             CodegenError::template("Solve call closure contains a foreign owner")
                         })?;
-                Self::new_for_forms(table, emit_directional, 0, Some(&reachable))
+                Self::new_for_forms(
+                    table,
+                    emit_directional,
+                    calls.local_budget(),
+                    Some(&reachable),
+                )
             },
             || prepare_cuda_packed_calls(table, problem, artifacts, packed_target),
         );

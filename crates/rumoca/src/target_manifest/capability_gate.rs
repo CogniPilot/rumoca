@@ -174,8 +174,20 @@ fn validate_lowered_solve_export(
     .map_err(|error| anyhow::anyhow!(error.to_string()))
     .context("Lower complete Solve model for target capability validation")?;
     let model = lowered.model();
+    let default_profile = rumoca_ir_solve::SolveTargetProfile::current_dense_host();
+    let selected = manifest.specialization.as_ref();
+    let target = selected.unwrap_or(&default_profile);
+    let calls = rumoca_phase_codegen::CudaLaneCalls {
+        packed: selected.filter(|_| manifest.cuda_packed_calls),
+        maps: manifest
+            .cuda_maps
+            .as_ref()
+            .filter(|launch| launch.min_points != 0)
+            .map(|launch| (target, launch)),
+        local_arrays: selected.filter(|_| manifest.cuda_local_arrays),
+    };
     let affine = if initializes_lanes {
-        lane_validation::validate(result, model, manifest, capabilities)?;
+        lane_validation::validate(result, model, manifest, capabilities, calls)?;
         false
     } else {
         validate_casadi_model(
@@ -185,15 +197,13 @@ fn validate_lowered_solve_export(
             builtin_name == Some("casadi-ode"),
         )?
     };
-    let target = manifest.specialization.as_ref();
     let renderer = if manifest.reads(TargetStage::Dae) {
         crate::compiler::solve_model::build_solve_model_template_renderer(
             std::sync::Arc::new(model.clone()),
             Some(lowered.prepared_dae()),
             initializes_lanes,
             target,
-            manifest.cuda_packed_calls,
-            manifest.cuda_maps.as_ref(),
+            calls,
         )?
     } else {
         crate::compiler::solve_model::build_solve_model_template_renderer(
@@ -201,8 +211,7 @@ fn validate_lowered_solve_export(
             None,
             initializes_lanes,
             target,
-            manifest.cuda_packed_calls,
-            manifest.cuda_maps.as_ref(),
+            calls,
         )?
     }
     .with_source_map(result.dae.source_map());
