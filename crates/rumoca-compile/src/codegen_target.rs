@@ -1490,7 +1490,7 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
     {
         bail!("cuda_packed_calls requires cuda-ode with nvptx-f32 arithmetic or a tile budget");
     }
-    if let Some(launch) = manifest.cuda_maps {
+    if let Some(launch) = &manifest.cuda_maps {
         if manifest.ir != TargetTemplateIr::Solve || manifest.name.as_deref() != Some("cuda-ode") {
             bail!("[cuda_maps] requires the cuda-ode Solve target");
         }

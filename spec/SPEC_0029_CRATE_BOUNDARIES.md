@@ -337,13 +337,13 @@ Tier 1 — Foundation: rumoca-core
 ```
 
 Within Tier 3, phases MUST compose through IR/evaluation crates rather than depend on other phases.
-Shared prerequisite analyses are the sole reasoned, bidirectionally gated
-exception; test fixtures are outside this production rule.
+Only shared prerequisite analyses can qualify for a justified, bidirectionally gated exception. Test fixtures are exempt.
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
 | Renderers consume Solve prerequisite analyses over checked programs | `rumoca-phase-solve` prepares checked call, storage, and arithmetic facts for `rumoca-phase-codegen` | Host and device renderers use the same proofs and print the admitted schedules |
 | Solve workspace placement is an external optimization pass | `rumoca-pass-workspace` and `rumoca-ir-solve` | The pass reads the issued Solve lifetimes. The IR checks each returned offset and extent. IR crates do not depend on pass crates. |
+| Execution scheduling is an external optimization pass | `rumoca-pass-schedule` | Rank caller-admitted implementations and estimate resource occupancy. Codegen owns target declarations and emission. Device runtimes collect timings. IR crates remain independent of the pass. |
 | The optional `rumoca-solver/native-wasm` feature consumes sealed `rumoca-exec-wasm` products and owns their canonical runtime error mapping; the execution crate never depends on the solver | Linked FMI kernel | Concrete entry execution preserves the dependency DAG |
 
 Input-boundary and simulation-composition ownership is

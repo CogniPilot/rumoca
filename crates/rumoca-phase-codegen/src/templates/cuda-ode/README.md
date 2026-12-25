@@ -240,6 +240,35 @@ count and the launched thread count, and skip the launch for zero worlds.
 These initial settings follow the launch choices in [MuJoCo Warp 4.1.0's
 pair broad phase](https://github.com/google-deepmind/mujoco_warp/blob/f102bd8578f182d8352fe251d4102dfaacfeaf5c/mujoco_warp/_src/collision_driver.py#L1075-L1115).
 
+### Choosing the width of a checked Map
+
+A directory target can supply per-launch costs for a specific model, build,
+device and batch. For example, these illustrative timings choose 64 threads
+for family 3 on a 256-point domain.
+
+```toml
+[cuda_maps]
+block_threads = 128
+timings = [
+  { family = 3, points = 256, block_threads = 128, duration_ns = 8500 },
+  { family = 3, points = 256, block_threads = 64, duration_ns = 7100 },
+]
+```
+
+Read family and point counts from the target's dispatch table. Measure
+each candidate with its matching launch bound. Include the baseline in
+each group of timings. Costs must be positive and each width unique.
+Keep the target local to that deployment. Refresh the measurements if
+family numbering, code, hardware, compiler flags or batch size change.
+The lookup uses family and point count only.
+
+The scheduling pass preserves the default on ties or missing measurements.
+It chooses one width per family for both the kernel launch bound and the
+host dispatch entry. When every stage has a cost, the composition's
+`estimated_ns` includes each invocation on the ordered stream. This
+estimate excludes transfers and host launch delays. A cost cannot enable
+a Map that failed Solve's independence or fault checks.
+
 A caller can place the stage in a CUDA graph before the first consumer of its
 result. Rust hosts can bind the emitted symbol with
 `CudaDriver::bind_pointwise_map`, allocate its reported workspace, and

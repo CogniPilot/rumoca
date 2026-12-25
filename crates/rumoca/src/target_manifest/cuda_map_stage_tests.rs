@@ -305,4 +305,97 @@ fn cuda_dispatch_links_the_producer_and_consumer_from_modelica() {
     assert_eq!(find(consumer)["stage"]["inputs"][0][1]["scalar_count"], 64);
     assert_eq!(find(producer)["block_threads"], 64);
     assert_eq!(find(consumer)["block_threads"], 64);
+    assert!(composition.get("estimated_ns").is_none());
+    check_timed_pipeline(&result, model, composition, false);
+    check_timed_pipeline(&result, model, composition, true);
+}
+
+fn check_timed_pipeline(
+    result: &CompilationResult,
+    model: &str,
+    composition: &serde_json::Value,
+    price_consumer: bool,
+) {
+    let (bundle, text) = cuda_manifest();
+    let source = TargetSource::Compiled(result);
+    // Synthetic device timings. Only the first family benefits from 32 threads.
+    let first = composition["stages"][0]["family"].as_u64().unwrap();
+    let second = composition["stages"][1]["family"].as_u64().unwrap();
+    let consumer = if price_consumer {
+        format!(
+            r#"
+  {{ family = {second}, points = 64, block_threads = 32, duration_ns = 200 }},
+  {{ family = {second}, points = 64, block_threads = 64, duration_ns = 200 }},"#
+        )
+    } else {
+        String::new()
+    };
+    let configured = format!(
+        r#"{text}
+[cuda_maps]
+block_threads = 64
+timings = [
+  {{ family = {first}, points = 64, block_threads = 64, duration_ns = 300 }},
+  {{ family = {first}, points = 64, block_threads = 32, duration_ns = 120 }},{consumer}
+]
+"#
+    );
+    let tuned = parse_target_manifest(&configured).unwrap();
+    let validated = validate_target_bundle_requirements(source, &tuned, &bundle).unwrap();
+    let renderer = resolve_manifest_renderer(
+        source,
+        &tuned,
+        &TargetModelIdentity::new(model),
+        EmissionPolicy::reviewable(),
+        validated,
+    )
+    .unwrap();
+    let dispatch = renderer
+        .render(
+            source,
+            "{% include 'cuda-map-dispatch.json.jinja' %}",
+            model,
+        )
+        .unwrap();
+    let timed: serde_json::Value = serde_json::from_str(&dispatch).unwrap();
+    assert_eq!(timed["compositions"][0]["stages"], composition["stages"]);
+    let estimate = timed["compositions"][0].get("estimated_ns");
+    if price_consumer {
+        assert_eq!(estimate, Some(&serde_json::json!(320)));
+    } else {
+        assert!(estimate.is_none(), "missing costs must not count as zero");
+    }
+    let files = render_manifest_files(result, &renderer, &bundle, &tuned, model).unwrap();
+    let code = &files
+        .iter()
+        .find(|file| file.path.ends_with("_ode.cu"))
+        .unwrap()
+        .content;
+    for (family, width) in [(first, 32), (second, 64)] {
+        let map = timed["maps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["family"] == family)
+            .unwrap();
+        assert_eq!(map["block_threads"], width);
+        assert!(code.contains(&format!(
+            "__launch_bounds__({width})\nvoid {model}_map_{family}_batch("
+        )));
+    }
+}
+
+#[test]
+fn cuda_map_timings_require_safe_widths_and_a_comparable_baseline() {
+    let (_, text) = cuda_manifest();
+    let row = |threads, ns| {
+        format!("{{family = 2, points = 64, block_threads = {threads}, duration_ns = {ns}}}")
+    };
+    let base = row(128, 1);
+    for invalid in [row(128, 2), row(1, 5), row(64, 0)] {
+        let configured = format!("{text}\n[cuda_maps]\ntimings = [{base}, {invalid}]");
+        assert!(parse_target_manifest(&configured).is_err());
+    }
+    let missing = format!("{text}\n[cuda_maps]\ntimings = [{}]", row(32, 1));
+    assert!(parse_target_manifest(&missing).is_err());
 }
