@@ -36,6 +36,8 @@
   "spawn-sites.mjs": "adds the island boardwalk spawn for AgiBot, added a south beach approach",
   "vehicle-catalog.mjs": "registers the AgiBot preview as a selectable robot",
   "visuals.js": "adds shared coastal rock albedo, normal and roughness maps to the existing boulders, expanded beach grid, palms, wet sand, caustics and rock shading",
+  "wreck-field-bytes.mjs": "join a file published in parts, checking each",
+  "wreck-game-current.mjs": "load the locator in the parts its record names",
   "wreck-mesh.html": "named Rumoca Sim",
   "wreck-volume.html": "named Rumoca Sim",
   "wreck-volume.mjs": "named Rumoca Sim",

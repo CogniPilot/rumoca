@@ -5,7 +5,7 @@ import {extname, join, resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
 import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
-import {describeSite, siteRootFiles, stagedPack} from './site.mjs';
+import {contentOf, describeSite, siteRootFiles, stagedPack} from './site.mjs';
 
 const {positionals, values} = parseArgs({
   allowPositionals: true,
@@ -81,8 +81,8 @@ async function handle(request, response) {
       throw new Error('A file of /sim could not be read: ' + path);
     }
     if (entry) {
-      response.writeHead(200, {'Content-Type': types[extname(path) || '.html'], 'X-Sim-Source': entry.source})
-        .end(request.method === 'HEAD' ? undefined : await entry.text());
+      response.writeHead(200, {'Content-Type': types[extname(path) || '.html'] || 'application/octet-stream', 'X-Sim-Source': entry.source})
+        .end(request.method === 'HEAD' ? undefined : await contentOf(entry));
       return;
     }
   }

@@ -1,8 +1,8 @@
 import {fieldBytes} from './wreck-field-bytes.mjs';
 
 const assets=new URL('./assets/wreck-flow/mesh-inspection/',import.meta.url);
-async function verified(file,checksum){
-  const bytes=await fieldBytes(file);
+async function verified(file,checksum,parts){
+  const bytes=await fieldBytes(file,parts);
   const hash=await (await import('./vendor/sha256.mjs')).sha256Hex(bytes);
   if(hash!==checksum)throw Error('Wreck current checksum mismatch for '+file);
   return bytes;
@@ -65,7 +65,7 @@ export async function withWrecks(harbor,sites){
     if(!r.ok)throw Error('Missing wreck current for '+site);
     const meta=await r.json();
     if(meta.site!==site||meta.harborField!==harbor.key||!harbor.incident.every((v,i)=>v===meta.incident[i]))throw Error('Incompatible wreck current for '+site);
-    const [geo,vel]=await Promise.all([verified(meta.file,meta.locatorSha256),verified(meta.velocityFile,meta.velocitySha256)]);
+    const [geo,vel]=await Promise.all([verified(meta.file,meta.locatorSha256,meta.fileParts),verified(meta.velocityFile,meta.velocitySha256)]);
     return wreckPatch(meta,geo,new Int16Array(vel));
   }));
   const coarse=new Float64Array(3);

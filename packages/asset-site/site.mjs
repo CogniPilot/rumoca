@@ -1,4 +1,6 @@
 import {createHash} from 'node:crypto';
+import {readdir, stat} from 'node:fs/promises';
+import {join, relative, resolve, sep} from 'node:path';
 
 // The asset site: a second host for files of the published site that are too
 // heavy for GitHub Pages, whose whole site may not exceed 1 GB. Every file is
@@ -27,6 +29,20 @@ export const headersFile = '/*\n  Access-Control-Allow-Origin: ' + served['acces
 
 // The host's limit on one file.
 export const largestFile = 25 * 1024 * 1024;
+
+// Refuses folders that hold a file over that limit, naming every one.
+export async function refuseOversized(...folders) {
+  const oversized = [];
+  for (const folder of folders) {
+    const root = resolve(folder);
+    for (const entry of await readdir(root, {recursive: true, withFileTypes: true})) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name), {size} = await stat(path);
+      if (size > largestFile) oversized.push(relative(root, path).split(sep).join('/') + ' (' + size + ' bytes)');
+    }
+  }
+  if (oversized.length) throw new Error('Cloudflare cannot serve a static file larger than 25 MiB: ' + oversized.sort().join(', '));
+}
 
 // The files of the site. For now one, which proves the deployment: the
 // account, the address and the headers.
