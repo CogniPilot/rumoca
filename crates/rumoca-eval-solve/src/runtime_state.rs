@@ -59,34 +59,3 @@ impl SimulationRuntimeState {
             .bit_eq(&snapshot.impure_random)
     }
 }
-
-/// Runtime-state guard for one simulation/evaluation boundary.
-pub struct SimulationContext {
-    runtime_state: SimulationRuntimeState,
-}
-
-impl SimulationContext {
-    pub fn new() -> Self {
-        clear_runtime_state();
-        Self {
-            runtime_state: SimulationRuntimeState::new(),
-        }
-    }
-
-    pub fn runtime_state(&self) -> &SimulationRuntimeState {
-        &self.runtime_state
-    }
-}
-
-impl Default for SimulationContext {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Drop for SimulationContext {
-    fn drop(&mut self) {
-        self.runtime_state.clear();
-        clear_runtime_state();
-    }
-}
