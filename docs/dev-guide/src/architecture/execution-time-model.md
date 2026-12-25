@@ -91,6 +91,11 @@ including any resets between updates. Record compilation and warmup separately.
 
 ## What the scheduling pass can measure
 
+[Choosing scalar, sparse and dense regions](hybrid-expression-graphs.md)
+describes a separate search over layouts shared between producers and
+consumers. It includes a test for the case where two consumers reuse one
+packed copy.
+
 `rumoca-pass-schedule` takes an ordered graph of tasks, exclusive resources
 and costs in nanoseconds. Its Rust search starts at the caller's baseline,
 tries an earliest-finish assignment, then explores critical-path changes in
