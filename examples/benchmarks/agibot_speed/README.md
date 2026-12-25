@@ -1919,6 +1919,16 @@ constraint and gradient buffers against Warp. Standalone rollouts compile
 the Modelica setup even when reusing a stage archive. They do not load
 the three reference cubins.
 
+Add `--reference-initial-products "$WARP_INERTIA_SCALE_CUBIN" "$WARP_INITIAL_JACOBIAN_CUBIN" "$WARP_INITIAL_ROWS_CUBIN"`
+with `--reference-setup` and `--reference-row-update` to check inertia
+scaling, the initial Jacobian residual and the first constraint evaluation.
+Use the Jacobian variant that subtracts the reference acceleration and
+the untracked 33-argument deterministic constraint kernel. Tracked updates
+can have the same symbol with a different parameter layout. The replay
+launches independent graphs with the same acceleration and checks both
+the active values and the untouched padding. Supplying the setup and
+row-update references also checks Warp's row counter reset.
+
 Pass `--reference-ray "$WARP_MASS_RAY_CUBIN" "$WARP_JACOBIAN_RAY_CUBIN"`
 with `--resident-hessian` to extend the device graph through `M * search`
 and `J * search`. Both generated kernels read the device search vector.

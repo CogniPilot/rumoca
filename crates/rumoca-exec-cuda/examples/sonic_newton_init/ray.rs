@@ -30,6 +30,32 @@ pub(crate) struct Replay {
 }
 
 impl Replay {
+    pub(crate) fn initial_jacobian(
+        &self,
+        source: &Source<'_>,
+        state: &crate::State,
+        products: &crate::setup::Products,
+    ) -> Result<crate::iteration::Kernel> {
+        let jacobian = &self.candidate[1];
+        let mut args = jacobian.arguments.clone();
+        let rows = |ptr| contiguous(ptr, 4, &[world_count(), ROWS]);
+        args[6] = rows(state.rows.reference);
+        args[9] = contiguous(state.acceleration, 4, &[world_count(), DOFS]);
+        args[10] = contiguous(products.done, 1, &[world_count()]);
+        args[12] = rows(products.residual);
+        // Subtracting aref adds one adjoint descriptor to the launch.
+        args.push(Arg::Aggregate(Box::new([0; 4])));
+        crate::iteration::Kernel::linear(
+            source,
+            jacobian.module,
+            "sonic_newton_initial_jacobian",
+            ROWS as u32,
+            BLOCK,
+            args,
+            &[],
+        )
+    }
+
     // The initial Ma product and each subsequent search direction use the
     // same sparse gather. Before skip_empty, even zero-row worlds need Ma.
     pub(crate) fn initial_mass(

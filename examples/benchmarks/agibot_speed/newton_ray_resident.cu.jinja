@@ -66,23 +66,47 @@ extern "C" __global__ void sonic_newton_inertia_scale(
     Launch1 dim, int nv, Tensor<int> widths, Tensor<int> offsets, Tensor<float> mass,
     Tensor<int> /* compact dof count */, Tensor<int> /* compact dof map */, Tensor<float> scale)
 {
+#ifdef RMC_PACKED_MASS_GATHER
     const size_t stride = size_t(blockDim.x) * gridDim.x;
     for (size_t thread = physical_thread(); thread < dim.size; thread += stride) {
+#else
+    // Warp loads the two world-independent row strides before entering the
+    // one-dimensional grid loop, in row-address then row-width order.
+    const size_t offset_stride = offsets.strides[0];
+    const size_t width_stride = widths.strides[0];
+    for (size_t thread = size_t(blockDim.x) * blockIdx.x + threadIdx.x;
+         thread < dim.size; thread += size_t(blockDim.x) * gridDim.x) {
+#endif
         const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
         float trace = 0.0f;
 #ifdef RMC_PACKED_MASS_GATHER
         #pragma unroll 8
 #endif
         for (int axis = 0; axis < nv; ++axis) {
+#ifdef RMC_PACKED_MASS_GATHER
             const int diagonal = element(offsets, axis) + element(widths, axis) - 1;
             const void* in[] = {&trace, &element(mass, world, diagonal)};
+#else
+            const auto* start = reinterpret_cast<const char*>(offsets.data) + axis * offset_stride;
+            const auto* count = reinterpret_cast<const char*>(widths.data) + axis * width_stride;
+            const int diagonal = *reinterpret_cast<const int*>(start)
+                + (*reinterpret_cast<const int*>(count) - 1);
+            const void* in[] = {&trace, &ray_at(mass, world, diagonal)};
+#endif
             void* out[] = {&trace};
             if (RMC_NEWTON_RAY_TRACE(in, out, nullptr)) trace = NAN;
         }
         const void* in[] = {&trace};
+#ifdef RMC_PACKED_MASS_GATHER
         float &value = element(scale, world);
+#else
+        float value;
+#endif
         void* out[] = {&value};
         if (RMC_NEWTON_RAY_INVERSE_TRACE(in, out, nullptr)) value = NAN;
+#ifndef RMC_PACKED_MASS_GATHER
+        ray_at(scale, world) = value;
+#endif
     }
 }
 
@@ -129,29 +153,21 @@ extern "C" __global__ void sonic_newton_mass_ray(
 #endif
 }
 
-extern "C" __global__ void sonic_newton_jacobian_ray(
-    Launch3 dim, Tensor<int> active, Tensor<int> widths, Tensor<int> offsets, Tensor<int> columns,
-    Tensor<float> jacobian, Tensor<float> /* reference acceleration */, Tensor<int> /* compact map */,
-    int capacity, Tensor<float> direction, Tensor<bool> skip, int stride, Tensor<float> product,
-    int /* phase */, int /* debug */, int* /* overflow */,
-    ScatterFloat /* Jacobian adjoint */, ScatterFloat /* direction adjoint */)
+namespace {
+__device__ float residual(float product, float reference) {
+    const void* in[] = {&product, &reference};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_RAY_RESIDUAL(in, out, nullptr) ? NAN : result;
+}
+
+// Initial Jaref and the line-search ray share the sparse row traversal.
+template<bool Initial>
+__device__ void sparse_jacobian(
+    Launch3 dim, Tensor<int> active, Tensor<int> widths, Tensor<int> offsets,
+    Tensor<int> columns, Tensor<float> jacobian, Tensor<float> reference,
+    int capacity, Tensor<float> direction, Tensor<bool> skip, int stride, Tensor<float> product)
 {
-#ifdef RMC_PACKED_MASS_GATHER
-    // One lane for every allocated row, including inactive padding.
-    const unsigned thread = blockIdx.x * blockDim.x + threadIdx.x;
-    if (thread >= dim.size) return;
-    const unsigned world = thread / dim.shape[1], row = thread % dim.shape[1];
-    if (skip.data[world] || row >= unsigned(active.data[world])) return;
-    const int start = world * columns.shape[2] + offsets.data[thread];
-    const int width = widths.data[thread];
-    const float* vector = direction.data + world * direction.shape[1];
-    float value = 0.0f;
-    #pragma unroll 4
-    for (int i = start; i < start + width; ++i) {
-        value = accumulate(jacobian.data[i], vector[columns.data[i]], value);
-    }
-    product.data[thread] = value;
-#else
     const size_t thread = physical_thread();
     if (thread >= dim.size) return;
     const size_t logical = first_two_coordinates(thread, dim);
@@ -172,7 +188,51 @@ extern "C" __global__ void sonic_newton_jacobian_ray(
             const int col = ray_at(columns, world, 0, i);
             value = accumulate(ray_at(jacobian, world, 0, i), ray_at(direction, world, col), value);
         }
-        ray_at(product, world, row) = value;
+        if constexpr (Initial) {
+            ray_at(product, world, row) = residual(value, ray_at(reference, world, row));
+        } else {
+            ray_at(product, world, row) = value;
+        }
     }
+}
+}
+
+extern "C" __global__ void sonic_newton_jacobian_ray(
+    Launch3 dim, Tensor<int> active, Tensor<int> widths, Tensor<int> offsets, Tensor<int> columns,
+    Tensor<float> jacobian, Tensor<float> reference, Tensor<int> /* compact map */,
+    int capacity, Tensor<float> direction, Tensor<bool> skip, int stride, Tensor<float> product,
+    int /* phase */, int /* debug */, int* /* overflow */,
+    ScatterFloat /* Jacobian adjoint */, ScatterFloat /* direction adjoint */)
+{
+#ifdef RMC_PACKED_MASS_GATHER
+    // One lane for every allocated row, including inactive padding.
+    const unsigned thread = blockIdx.x * blockDim.x + threadIdx.x;
+    if (thread >= dim.size) return;
+    const unsigned world = thread / dim.shape[1], row = thread % dim.shape[1];
+    if (skip.data[world] || row >= unsigned(active.data[world])) return;
+    const int start = world * columns.shape[2] + offsets.data[thread];
+    const int width = widths.data[thread];
+    const float* vector = direction.data + world * direction.shape[1];
+    float value = 0.0f;
+    #pragma unroll 4
+    for (int i = start; i < start + width; ++i) {
+        value = accumulate(jacobian.data[i], vector[columns.data[i]], value);
+    }
+    product.data[thread] = value;
+#else
+    sparse_jacobian<false>(dim, active, widths, offsets, columns, jacobian, reference,
+                           capacity, direction, skip, stride, product);
 #endif
+}
+
+extern "C" __global__ void sonic_newton_initial_jacobian(
+    Launch3 dim, Tensor<int> active, Tensor<int> widths, Tensor<int> offsets, Tensor<int> columns,
+    Tensor<float> jacobian, Tensor<float> reference, Tensor<int> /* compact map */,
+    int capacity, Tensor<float> acceleration, Tensor<bool> skip, int stride, Tensor<float> product,
+    int /* phase */, int /* debug */, int* /* overflow */,
+    ScatterFloat /* Jacobian adjoint */, ScatterFloat /* acceleration adjoint */,
+    ScatterFloat /* reference adjoint */)
+{
+    sparse_jacobian<true>(dim, active, widths, offsets, columns, jacobian, reference,
+                          capacity, acceleration, skip, stride, product);
 }

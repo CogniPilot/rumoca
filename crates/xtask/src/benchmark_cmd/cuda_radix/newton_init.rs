@@ -65,6 +65,11 @@ pub(crate) struct NewtonInitArgs {
     #[arg(long, value_names = ["DOF_CUBIN", "SOLVER_CUBIN", "GRADIENT_CUBIN"], num_args = 3,
           requires = "check", conflicts_with = "standalone_rollout")]
     reference_setup: Vec<PathBuf>,
+    /// Audit the initial sparse products against the pinned deterministic solver.
+    #[arg(long, value_names = ["INERTIA_CUBIN", "JAREF_CUBIN", "INITIAL_ROWS_CUBIN"],
+          num_args = 3, requires_all = ["reference_setup", "reference_row_update"],
+          conflicts_with = "standalone_rollout")]
+    reference_initial_products: Vec<PathBuf>,
     /// Compare the live mass and Jacobian ray products against these pinned Warp cubins.
     #[arg(long, value_names = ["MASS_CUBIN", "JACOBIAN_CUBIN"], num_args = 2, requires = "resident_hessian")]
     reference_ray: Vec<PathBuf>,

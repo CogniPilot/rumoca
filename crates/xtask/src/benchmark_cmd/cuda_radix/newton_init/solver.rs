@@ -113,8 +113,8 @@ impl<'a> Deployment<'a> {
         }
         let mut flags = program.flags.to_vec();
         let mut replay = args.replay_stages.as_deref();
-        if program.stage == SETUP.stage {
-            // Earlier stage archives used flat acceleration and host-initialized masks.
+        if [SETUP.stage, RAY.stage, ROW_UPDATE.stage].contains(&program.stage) {
+            // Earlier stage archives lack the sparse initialization entries.
             replay = None;
         }
         if program.stage == COOPERATIVE_SEARCH.stage && args.cache_search_panels {
@@ -324,6 +324,7 @@ const RAY: Program = Program {
 
 pub(super) struct Kernels<'a> {
     setup: Deployment<'a>,
+    initial_products: &'a [PathBuf],
     convergence: Deployment<'a>,
     gradient_scatter: Deployment<'a>,
     force_transpose: Deployment<'a>,
@@ -348,8 +349,41 @@ impl<'a> Kernels<'a> {
                 "sonic_newton_skip_empty",
             )?;
         }
+        let row_update = deploy(ROW_UPDATE, args.reference_row_update.as_slice())?;
+        let ray = deploy(RAY, &args.reference_ray)?;
+        if let (Some(cubin), [_, solver, _]) = (&row_update.cubin, setup.references) {
+            machine_code::compare_entry_layout(
+                solver,
+                "_zero_change_counters_1e273adc_cuda_kernel_forward",
+                cubin,
+                "sonic_newton_reset_row_changes",
+            )?;
+        }
+        if let [scale, jacobian, rows] = args.reference_initial_products.as_slice() {
+            let ray_cubin = ray.cubin.as_ref().context("missing sparse ray kernels")?;
+            let row_cubin = row_update.cubin.as_ref().context("missing row kernels")?;
+            machine_code::compare_entry_layout(
+                scale,
+                "_inertia_scale__locals__kernel_7b89b123_cuda_kernel_forward",
+                ray_cubin,
+                "sonic_newton_inertia_scale",
+            )?;
+            machine_code::compare_entry_layout(
+                jacobian,
+                "_mul_jac_vec_kernel__locals__kernel_620be4de_cuda_kernel_forward",
+                ray_cubin,
+                "sonic_newton_initial_jacobian",
+            )?;
+            machine_code::compare_entry_layout(
+                rows,
+                "_update_constraint_efc__locals__kernel_514567f2_cuda_kernel_forward",
+                row_cubin,
+                "sonic_newton_initial_rows",
+            )?;
+        }
         Ok(Self {
             setup,
+            initial_products: &args.reference_initial_products,
             convergence: deploy(CONVERGENCE, &args.reference_convergence)?,
             gradient_scatter: if args.warp_gradient {
                 Deployment::warp_gradient(root, args, output)?
@@ -359,13 +393,20 @@ impl<'a> Kernels<'a> {
             force_transpose: deploy(FORCE_TRANSPOSE, &args.reference_force_transpose)?,
             cooperative_search: deploy(COOPERATIVE_SEARCH, &args.reference_cooperative_search)?,
             gradient_update: deploy(GRADIENT_UPDATE, args.reference_gradient_update.as_slice())?,
-            row_update: deploy(ROW_UPDATE, args.reference_row_update.as_slice())?,
+            row_update,
             line_search: deploy(LINE_SEARCH, args.reference_line_search.as_slice())?,
-            ray: deploy(RAY, &args.reference_ray)?,
+            ray,
         })
     }
 
     pub(super) fn stage(&self, trace: &Path) -> Result<()> {
+        for (path, name) in self.initial_products.iter().zip([
+            "warp_initial_scale.cubin",
+            "warp_initial_jacobian.cubin",
+            "warp_initial_rows.cubin",
+        ]) {
+            fs::copy(path, trace.join(name))?;
+        }
         self.setup.stage(
             trace,
             [

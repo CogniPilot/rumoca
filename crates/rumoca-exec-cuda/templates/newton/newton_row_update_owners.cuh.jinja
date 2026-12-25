@@ -6,3 +6,10 @@
       [[], [], [], [], [], []], "real", [], false),
 ] %}
 {%- set result_tuples = {"UPDATE": ["integer", "boolean", "boolean"]} %}
+{%- if not dense_factor|default(false) %}
+{%- set signatures = signatures + [
+    ("INITIAL", ["real", "real", "real", "boolean", "boolean"],
+      [[], [], [], [], []], "real", [], false),
+] %}
+{%- set result_tuples = {"UPDATE": ["integer", "boolean", "boolean"], "INITIAL": ["integer"]} %}
+{%- endif %}

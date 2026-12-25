@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tracked constraint launch follows MuJoCo Warp 4.1.0, solver.py.
+// Initial and tracked constraint launches follow MuJoCo Warp 4.1.0, solver.py.
 // Copyright 2025 The Newton Developers.
 // Ordered counter layout and replay follow NVIDIA Warp 1.20.1, deterministic.h.
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
@@ -88,11 +88,44 @@ __device__ __constant__ unsigned SonicOrderedRowsV1 = sizeof(OrderedCounter);
 extern "C" __global__ void sonic_newton_reset_row_changes(
     Launch1 dim, Tensor<int> quadratic, Tensor<int> states)
 {
-    const size_t stride = size_t(blockDim.x) * gridDim.x;
-    for (size_t thread = physical_thread(); thread < dim.size; thread += stride) {
+    for (size_t thread = size_t(blockDim.x) * blockIdx.x + threadIdx.x;
+         thread < dim.size; thread += size_t(blockDim.x) * gridDim.x) {
         const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
         at(quadratic, world) = 0;
         at(states, world) = 0;
+    }
+}
+
+// The pinned deterministic launch has five inactive adjoint buffers.
+// The first evaluation has no previous state or counter reservations.
+extern "C" __global__ void sonic_newton_initial_rows(
+    Launch dim, Tensor<float>, Tensor<int> ne, Tensor<int> nf, Tensor<int> nefc,
+    Tensor<float>, Tensor<int>, Tensor<int>, Tensor<int>, Tensor<int>,
+    Tensor<float> diagonal, Tensor<float> friction_loss, int capacity, int stride,
+    Tensor<float> residual, Tensor<bool>, Tensor<bool> done, Tensor<float> force,
+    Tensor<int> state, Tensor<int>, Tensor<int>, Tensor<int>, Tensor<float>,
+    Tensor<float>, Tensor<int>, int, int, int*, sonic_warp::ScatterFloat,
+    sonic_warp::ScatterFloat, sonic_warp::ScatterFloat, sonic_warp::ScatterFloat,
+    sonic_warp::ScatterFloat)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    const int world = logical / dim.shape[1], lane = logical % dim.shape[1];
+    if (at(done, world)) return;
+    const int equalities = at(ne, world), friction_end = equalities + at(nf, world);
+    const int end = min(at(nefc, world), capacity);
+    for (int row = lane; row < end; row += stride) {
+        const bool equality = row < equalities;
+        const bool friction = !equality && row < friction_end;
+        const float loss = friction ? at(friction_loss, world, row) : 0.0f;
+        const void* in[] = {&at(residual, world, row), &at(diagonal, world, row),
+                            &loss, &equality, &friction};
+        int64_t next = -1;
+        float &published = at(force, world, row);
+        void* out[] = {&published, &next};
+        if (RMC_NEWTON_ROW_INITIAL(in, out, nullptr)) published = NAN;
+        at(state, world, row) = int(next);
     }
 }
 

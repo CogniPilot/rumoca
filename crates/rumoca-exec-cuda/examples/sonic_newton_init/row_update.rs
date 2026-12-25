@@ -21,7 +21,7 @@ pub(crate) struct Deployment<'a> {
 pub(crate) struct Replay {
     candidate: Update,
     reference: Option<Update>,
-    reset_module: CUmodule,
+    reset: (CUmodule, &'static str),
 }
 
 struct Update {
@@ -44,6 +44,31 @@ struct Inputs {
 }
 
 impl Replay {
+    pub(crate) fn initial_rows(
+        &self,
+        source: &Source<'_>,
+        products: &crate::setup::Products,
+    ) -> Result<crate::iteration::Kernel> {
+        let mut args = self.candidate.arguments.clone();
+        args[14] = field(products.residual, ROWS);
+        args[16] = contiguous(products.done, 1, &[world_count()]);
+        args[17] = field(products.force, ROWS);
+        args[18] = field(products.state, ROWS);
+        // No tracked changes on the first pass. The five inactive adjoint
+        // descriptors follow the deterministic launch's phase and fault fields.
+        args.extend([Arg::Unsigned(1), Arg::Unsigned(0), Arg::Address(0)]);
+        args.extend((0..5).map(|_| Arg::Aggregate(Box::new([0; 4]))));
+        crate::iteration::Kernel::linear(
+            source,
+            self.candidate.module,
+            "sonic_newton_initial_rows",
+            ROWS as u32,
+            BLOCK,
+            args,
+            &[],
+        )
+    }
+
     pub(crate) fn outputs(&self) -> [CUdeviceptr; 2] {
         [self.candidate.force, self.candidate.state]
     }
@@ -57,9 +82,7 @@ impl Replay {
             _,
             CudaGraphStage::Kernel(reset),
             CudaGraphStage::Kernel(update),
-        ] = self
-            .candidate
-            .stages(source, self.reset_module, &[2], &[3])?
+        ] = self.candidate.stages(source, self.reset, &[2], &[3])?
         else {
             return Err("invalid Newton row launch layout".into());
         };
@@ -129,7 +152,7 @@ impl Replay {
                 deployment.ordered,
             )?,
             reference,
-            reset_module,
+            reset: (reset_module, "sonic_newton_reset_row_changes"),
         })
     }
 
@@ -144,7 +167,7 @@ impl Replay {
         }
         stages.extend(
             self.candidate
-                .stages(source, self.reset_module, &[10], &[11, 12])?,
+                .stages(source, self.reset, &[10], &[11, 12])?,
         );
         Ok(())
     }
@@ -171,7 +194,17 @@ impl Replay {
             .reference
             .as_ref()
             .ok_or("missing diagnostic row update")?;
-        let stages = reference.stages(source, self.reset_module, &[], &[0, 1])?;
+        // Older row-only captures don't include the separate Warp solver module.
+        let solver = source.root.join("warp_solver.cubin");
+        let reset = if solver.try_exists()? {
+            (
+                source.device.load_cubin(&solver)?,
+                "_zero_change_counters_1e273adc_cuda_kernel_forward",
+            )
+        } else {
+            self.reset
+        };
+        let stages = reference.stages(source, reset, &[], &[0, 1])?;
         let graph = reference.with_passes(source, &stages, 2, |nodes| {
             Ok(unsafe { source.device.build_graph(nodes) }?)
         })?;
@@ -331,7 +364,7 @@ impl Update {
     fn stages<'a>(
         &'a self,
         source: &Source<'_>,
-        reset_module: CUmodule,
+        (reset_module, reset_entry): (CUmodule, &str),
         reset_predecessors: &'a [usize],
         predecessors: &'a [usize],
     ) -> Result<[CudaGraphStage<'a>; 3]> {
@@ -343,9 +376,7 @@ impl Update {
                 predecessors: &[],
             },
             CudaGraphStage::Kernel(CudaKernelStage {
-                function: source
-                    .device
-                    .get_function(reset_module, "sonic_newton_reset_row_changes")?,
+                function: source.device.get_function(reset_module, reset_entry)?,
                 grid: [worlds().div_ceil(BLOCK), 1, 1],
                 block: [BLOCK, 1, 1],
                 shared_bytes: 0,

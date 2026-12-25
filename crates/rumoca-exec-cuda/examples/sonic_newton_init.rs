@@ -532,6 +532,15 @@ impl<'a> LiveSolver<'a> {
             compared += contacts.compare(source, &state.rows)?;
         }
         compared += compare_initial(source, routing, state)?;
+        if source.root.join("warp_initial_rows.cubin").is_file() {
+            compared += setup::compare_products(
+                source,
+                routing,
+                state,
+                self.ray.ok_or("missing initial sparse products")?,
+                self.rows.ok_or("missing initial row kernel")?,
+            )?;
+        }
         if let Some(gradient) = gradient {
             compared += gradient.compare(source, routing)?;
         }
@@ -639,11 +648,10 @@ struct Initialization<'a> {
     before: Vec<Vec<CudaGraphStage<'a>>>,
     update: Option<[CudaGraphStage<'a>; 1]>,
     forces: Vec<CudaGraphStage<'a>>,
-    initial: Vec<CudaGraphStage<'a>>,
 }
 
 impl<'a> Initialization<'a> {
-    fn new(live: &LiveSolver<'a>, initial: Vec<CudaGraphStage<'a>>) -> Self {
+    fn new(live: &LiveSolver<'a>) -> Self {
         let [frames, centers, velocity, forces] = live
             .actuation
             .map(actuation::Replay::stages)
@@ -681,7 +689,6 @@ impl<'a> Initialization<'a> {
             before,
             update: live.contacts.map(contact_rows::Replay::update),
             forces,
-            initial,
         }
     }
 
@@ -696,9 +703,14 @@ impl<'a> Initialization<'a> {
         sections
     }
 
-    fn graph<'d>(&self, source: &Source<'d>, live: &LiveSolver<'_>) -> Result<CudaGraph<'d>> {
+    fn graph<'d>(
+        &self,
+        source: &Source<'d>,
+        live: &LiveSolver<'_>,
+        diagnostic: &[CudaGraphStage<'_>],
+    ) -> Result<CudaGraph<'d>> {
         let mut sections = self.before_solver();
-        sections.push(CudaGraphSection::Stages(&self.initial));
+        sections.push(CudaGraphSection::Stages(diagnostic));
         // The contact scatter libraries and stage arguments outlive graph execution.
         unsafe {
             source
@@ -719,7 +731,7 @@ fn prepare_initial_stages<'a>(
     gradient: Option<&'a gradient::Replay>,
     hessian: Option<&'a hessian::Replay>,
     live: &LiveSolver<'a>,
-) -> Result<Initialization<'a>> {
+) -> Result<Vec<CudaGraphStage<'a>>> {
     let names = [
         "sonic_newton_acceleration",
         "sonic_newton_mass_acceleration",
@@ -757,8 +769,7 @@ fn prepare_initial_stages<'a>(
         stages.extend(search.clock_stages(source)?);
     }
     // These graphs borrow their arguments and buffers through synchronization.
-    let initial: Vec<_> = stages.into_iter().map(CudaGraphStage::Kernel).collect();
-    Ok(Initialization::new(live, initial))
+    Ok(stages.into_iter().map(CudaGraphStage::Kernel).collect())
 }
 
 fn launch(
@@ -1241,17 +1252,18 @@ fn replay(capacities: scatter_capacity::Capacities, calibrate: bool) -> Result<(
         line.as_ref(),
         &post_line,
     );
-    let args = state.arguments(&source, &routing, &sparse)?;
-    let setup = prepare_initial_stages(
-        &source,
-        module,
-        &args,
-        gradient.as_ref(),
-        hessian.as_ref(),
-        &live,
-    )?;
+    let setup = Initialization::new(&live);
     if !source.standalone {
-        let initial = setup.graph(&source, &live)?;
+        let args = state.arguments(&source, &routing, &sparse)?;
+        let diagnostic = prepare_initial_stages(
+            &source,
+            module,
+            &args,
+            gradient.as_ref(),
+            hessian.as_ref(),
+            &live,
+        )?;
+        let initial = setup.graph(&source, &live, &diagnostic)?;
         launch(
             &source,
             module,

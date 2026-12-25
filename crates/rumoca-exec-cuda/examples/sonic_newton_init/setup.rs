@@ -6,11 +6,20 @@
 //! Launch descriptors shared between the live graph and the mixed-world check.
 
 use crate::{
-    BLOCK, CUdeviceptr, CUmodule, CUstream, DOFS, Result, Source, WORD, gradient_cells,
+    BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, DOFS, ROWS, Result, Routing, Source,
+    State, UNWRITTEN, WORD, gradient_cells,
     iteration::Kernel,
+    ray, row_cells, row_update,
     warp_abi::{contiguous, domain},
     world_count, worlds,
 };
+
+pub(crate) struct Products {
+    pub(crate) done: CUdeviceptr,
+    pub(crate) residual: CUdeviceptr,
+    pub(crate) force: CUdeviceptr,
+    pub(crate) state: CUdeviceptr,
+}
 
 pub(crate) struct Fields {
     pub(crate) rows: CUdeviceptr,
@@ -211,6 +220,105 @@ fn probe(source: &Source<'_>, pinned: bool) -> Result<Vec<u8>> {
         return Err("Newton initialization retired the wrong number of worlds".into());
     }
     Ok(bytes)
+}
+
+// Keep the reference outside the graph under test. Both graphs read the
+// captured starting acceleration and have independent sentinel-filled outputs.
+fn run_products(
+    source: &Source<'_>,
+    state: &State,
+    ray: &ray::Replay,
+    rows: &row_update::Replay,
+    pinned: bool,
+) -> Result<Vec<[u8; WORD]>> {
+    let products = Products {
+        done: source.upload(&vec![[0u8]; world_count()], 0)?,
+        residual: source.output(row_cells())?,
+        force: source.output(row_cells())?,
+        state: source.output(row_cells())?,
+    };
+    let scale_output = source.output(world_count())?;
+    let mut scale = ray.scale_stage(source)?;
+    let mut args = scale.arguments.to_vec();
+    args[7] = contiguous(scale_output, WORD, &[world_count()]);
+    scale.arguments = &args;
+    let jacobian = ray.initial_jacobian(source, state, &products)?;
+    let force = rows.initial_rows(source, &products)?;
+    let (CudaGraphStage::Kernel(mut jacobian), CudaGraphStage::Kernel(mut force)) =
+        (jacobian.stage(), force.stage())
+    else {
+        return Err("expected two initial sparse kernels".into());
+    };
+    if pinned {
+        let load = |artifact: &str, entry: &str| {
+            let module = source.device.load_cubin(&source.root.join(artifact))?;
+            source.device.get_function(module, entry)
+        };
+        scale.function = load(
+            "warp_initial_scale.cubin",
+            "_inertia_scale__locals__kernel_7b89b123_cuda_kernel_forward",
+        )?;
+        jacobian.function = load(
+            "warp_initial_jacobian.cubin",
+            "_mul_jac_vec_kernel__locals__kernel_620be4de_cuda_kernel_forward",
+        )?;
+        force.function = load(
+            "warp_initial_rows.cubin",
+            "_update_constraint_efc__locals__kernel_514567f2_cuda_kernel_forward",
+        )?;
+    }
+    jacobian.predecessors = &[0];
+    force.predecessors = &[1];
+    let graph = unsafe { source.device.build_kernel_graph(&[scale, jacobian, force]) }?;
+    unsafe { graph.enqueue(CUstream::null()) }?;
+    source.device.synchronize()?;
+    let mut output = Vec::new();
+    for (ptr, count) in [
+        (scale_output, world_count()),
+        (products.residual, row_cells()),
+        (products.force, row_cells()),
+        (products.state, row_cells()),
+    ] {
+        let base = output.len();
+        output.resize(base + count, [0u8; WORD]);
+        source
+            .device
+            .copy_bytes_d2h(output[base..].as_flattened_mut(), ptr)?;
+    }
+    Ok(output)
+}
+
+pub(crate) fn compare_products(
+    source: &Source<'_>,
+    routing: &Routing,
+    state: &State,
+    ray: &ray::Replay,
+    rows: &row_update::Replay,
+) -> Result<usize> {
+    let candidate = run_products(source, state, ray, rows, false)?;
+    let reference = run_products(source, state, ray, rows, true)?;
+    for (i, &value) in reference.iter().enumerate() {
+        let active = i.checked_sub(world_count()).is_none_or(|offset| {
+            let cell = offset % row_cells();
+            cell % ROWS < routing.rows(cell / ROWS)
+        });
+        if active == (value == UNWRITTEN.to_le_bytes()) {
+            return Err(format!("unexpected Warp initial product write mask at word {i}").into());
+        }
+    }
+    if let Some(i) = candidate.iter().zip(&reference).position(|(a, b)| a != b) {
+        return Err(format!(
+            "initial sparse product word {i}: generated {:08x}, Warp {:08x}",
+            u32::from_le_bytes(candidate[i]),
+            u32::from_le_bytes(reference[i])
+        )
+        .into());
+    }
+    println!(
+        "Newton initial products: {} matching words including inactive padding",
+        candidate.len()
+    );
+    Ok(candidate.len())
 }
 
 pub(crate) fn compare(source: &Source<'_>) -> Result<()> {

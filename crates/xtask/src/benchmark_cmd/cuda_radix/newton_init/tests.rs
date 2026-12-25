@@ -411,9 +411,49 @@ fn standalone_rollout_accepts_native_convex_or_a_reused_cubin() {
     assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
 }
 
+const SETUP: &[&str] = &[
+    "--reference-setup",
+    "dof.cubin",
+    "solver.cubin",
+    "grad.cubin",
+];
+const INITIAL_PRODUCTS: &[&str] = &[
+    "--reference-initial-products",
+    "inertia.cubin",
+    "jaref.cubin",
+    "initial_rows.cubin",
+];
+
+#[test]
+fn initial_products_require_both_setup_and_row_update() -> anyhow::Result<()> {
+    let mut audit = ROLLOUT
+        .iter()
+        .copied()
+        .take_while(|&arg| arg != "--euler-build")
+        .collect::<Vec<_>>();
+    audit.extend_from_slice(INITIAL_PRODUCTS);
+    audit.extend([
+        "--reference-ray",
+        "mass.cubin",
+        "jacobian.cubin",
+        "--reference-line-search",
+        "line.cubin",
+    ]);
+    let rows = ["--reference-row-update", "rows.cubin"];
+    for only in [SETUP, &rows] {
+        let error = Cli::try_parse_from(audit.iter().chain(only)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{only:?}");
+    }
+    let args = Cli::try_parse_from(audit.iter().chain(SETUP).chain(&rows))?.options;
+    assert_eq!(args.reference_initial_products.len(), 3);
+    Ok(())
+}
+
 #[test]
 fn standalone_rollout_excludes_reference_kernels() {
     for extra in [
+        SETUP,
+        INITIAL_PRODUCTS,
         &["--reference-ray", "mass.cubin", "jacobian.cubin"][..],
         &[
             "--reference-hessian-seed",

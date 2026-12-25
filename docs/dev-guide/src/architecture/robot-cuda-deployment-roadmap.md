@@ -283,17 +283,18 @@ SM86 with CUDA 13.4.92. Applying the minus sign to the gradient inside
 Modelica's explicit fused multiply-add reduced that to six bytes in
 three instructions. The load, fused operation and store still differ
 in register assignment or sign encoding. The audit matched the CUDA
-parameter layouts for all 20 audited Newton entries, including the four
-sparse setup kernels. Seven SM86 instruction sections match byte for byte.
+parameter layouts for all 24 audited Newton entries. Ten SM86 instruction
+sections match byte for byte.
 These are solver initialization, empty-world retirement, gradient
-initialization, the force seed, gradient update, mass ray and Jacobian ray.
+initialization, the force seed, gradient update, mass ray, Jacobian ray,
+inertia scale, initial Jacobian residual and row counter reset.
 The ray matches cover the reference sparse traversal, including signed
 coordinates and row bounds. The optional packed gather is measured separately.
 
 Three more sections differ only in the constant-bank addresses used to
 call `vprintf`. The audit resolves the callee and format string in both
 cubins and still counts those bytes as differences. Warm start differs in
-one signed comparison instruction (`>= 1` versus `> 0`). Nine other
+one signed comparison instruction (`>= 1` versus `> 0`). Ten other
 sections, including force recovery, still have instruction differences.
 
 The live graph resets the Newton status on the device before evaluating
@@ -301,6 +302,13 @@ the initial residual and mass product. It publishes the transposed force,
 retires worlds with no rows, initializes the gradient, then builds the
 Hessian and solves for the search direction. The initial mass product
 and subsequent ray products use the same generated sparse mass kernel.
+The two Jacobian products share the sparse traversal. For the initial
+residual the generated Modelica function subtracts the reference
+acceleration. The first constraint evaluation computes force and state
+without recording changes. Its 33-argument layout matches Warp, although
+its instructions differ. On each of the collision and free-motion
+captures, independent graphs matched 32,280 words for the inertia scale,
+Jacobian residual, force and state, including inactive row padding.
 A separate setup probe compares 12,244 bytes with Warp across 24 worlds
 with zero, one or two rows. Applying the skip twice checks that a retired
 world cannot decrement the remaining count twice. This probe ends before
@@ -313,6 +321,15 @@ dimensions as the pinned Warp setup, on one stream. This comparison
 excludes auxiliary scatter publication, copies and loop control.
 Both updates matched 334,080 physics and status values, 9,072 controller
 values and 2,880 policy and optimizer words per update.
+
+The trace also contained 586 Newton iterations inside conditional loops.
+The separate pinned Warp trace contained 286 such iterations. Across both
+traces the line search started after both ray kernels finished, and the
+stable Cholesky kernel started after the Hessian delta and gradient scatter
+finished. The principal grid and block dimensions agreed. Independent
+branches started in different orders, and CUDA assigned different streams.
+These checks establish the observed dependencies. Instruction identity
+and performance require separate measurements.
 
 The deterministic row diagnostic uses Warp's 34-argument layout. The
 two-pass kernel reserves changed rows by world and thread ordinal with
@@ -1033,11 +1050,13 @@ in the same invocation.
 | Paired with parallel Newton branches | 9 | 59.404 | 49.598 | 58.095 | 1.1713× |
 | Paired with sparse Newton setup | 9 | 60.165 | 50.418 | 58.084 | 1.1521× |
 | Paired with warm-start branch hints | 9 | 59.051 | 57.516 | 58.147 | 1.0110× |
-| Replay of the last paired inputs | 51 | 59.030 | 49.565 | — | — |
+| Replay of the warm-start trial inputs | 51 | 59.030 | 49.565 | — | — |
+| Replay with sparse initial products | 51 | 59.950 | 52.066 | — | — |
+| Paired with sparse initial products | 9 | 57.829 | 50.866 | 58.992 | 1.1597× |
 
-The two sparse setup trials differed in their warm-start branch hints.
+The sparse Newton setup and warm-start trials differed in their branch hints.
 The atomic samples in the second trial ranged from 50.246 to 62.206 ms.
-The 51-sample repeat kept the hints and reused that trial's saved inputs.
+The first 51-sample repeat kept the hints and reused that trial's saved inputs.
 It measured 44,668 atomic versus 37,506 deterministic policy transitions/s.
 Atomic update times at the 10th and 90th percentiles were 48.397 and
 50.771 ms. The repeat did not retime Warp. The spread between paired
@@ -1045,6 +1064,24 @@ trials precludes attributing a speed change to the hints alone.
 In the long replay's atomic warmup, contact counts agreed on all 8,856
 world steps, iteration counts differed on 75 and the maximum absolute
 difference over actor, critic and Adam values was 1.55 × 10⁻⁵.
+
+The sparse initial products replay reused the same inputs. It measured
+42,523 atomic versus 36,931 deterministic policy transitions/s. Atomic
+updates took 50.566 to 54.215 ms between the 10th and 90th percentiles.
+In the atomic warmup the contact count changed on one world step and
+the iteration count changed on 74. Maximum absolute differences were
+2.74 × 10⁻⁶ for generalized position, 2.90 × 10⁻⁴ for velocity, 15.46 for
+acceleration and 2.05 × 10⁻⁵ over actor, critic and Adam values.
+
+The paired sparse initial products trial measured 43,526 atomic and
+38,285 deterministic Rumoca policy transitions/s against 37,531 for
+default Warp. All nine atomic samples (49.685–55.364 ms) finished
+below the fastest default Warp sample (56.626 ms). The two engines ran
+sequentially on one RTX 3090. The atomic warmup matched all contact
+counts, changed 77 solver iteration counts and differed by up to
+4.05 × 10⁻⁵ across actor, critic and Adam values. The deterministic path
+matched Warp on 5,136,480 physics and status values, 139,482 controller
+values and 2,880 actor, critic and Adam values.
 
 The parallel run measured 44,639 policy transitions/s for atomic Rumoca
 and 38,110 for default Warp. Relative to the deterministic capture, the

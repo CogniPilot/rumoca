@@ -151,19 +151,21 @@ impl<'a> Step<'a> {
         let fields = self.setup_fields(active);
         let [warm, reset_status, skip, initialize] = fields.kernels(source)?;
         let count = source.upload(&[worlds().to_le_bytes()], 0)?;
-        let [
-            _,
-            _,
-            jacobian,
-            force,
-            _,
-            _,
-            Kernel(seed_matrix),
-            Kernel(groups),
-        ] = self.initial.initial.as_slice()
-        else {
+        let matrix_stages = self.matrix.stages(source)?;
+        let [seed_matrix, groups] = matrix_stages.as_slice() else {
             return Err("missing sparse Newton setup stages".into());
         };
+        let products = crate::setup::Products {
+            done: fields.done,
+            residual: self.state.residual,
+            force: self.state.row_force,
+            state: self.state.row_state,
+        };
+        let jacobian = self
+            .iteration
+            .ray
+            .initial_jacobian(source, self.state, &products)?;
+        let force = self.iteration.rows.initial_rows(source, &products)?;
         let mass = self
             .iteration
             .ray
@@ -183,9 +185,9 @@ impl<'a> Step<'a> {
             warm.stage(),
             Kernel(self.iteration.ray.scale_stage(source)?),
             reset_status.stage(),
-            jacobian.with_predecessors(&[]),
+            jacobian.stage(),
             mass.stage(),
-            force.with_predecessors(&[]),
+            force.stage(),
             force_seed.stage(),
             transpose.stage(),
         ];
