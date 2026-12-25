@@ -543,5 +543,4 @@ pub(crate) fn store_total(store: &Path) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "cache_store_tests.rs"]
 mod tests;
