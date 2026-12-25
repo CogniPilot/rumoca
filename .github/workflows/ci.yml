@@ -524,13 +524,21 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
           printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
 
+      # Only when less than 40 GB is free or the free space cannot be read:
+      # deleting takes about two minutes, and the job itself uses up to 13 GB.
       - name: Reclaim unused SDKs before Linux tests
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           echo "== disk before Linux test SDK reclaim =="
-          df -h . / /tmp
+          disk=$(df -BG . / /tmp)
+          printf '%s\n' "$disk"
+          free_gb=$(awk 'NR > 1 { if ($4 !~ /^[0-9]+G$/) { bad = 1; exit } if (least == "" || $4 + 0 < least) least = $4 + 0 } END { if (!bad) print least }' <<< "$disk")
+          if [[ "$free_gb" =~ ^[0-9]+$ ]] && (( free_gb >= 40 )); then
+            echo "$free_gb GB free: nothing to reclaim"
+            exit 0
+          fi
           # Same fixed SDK paths as the template-runtime job; keep Rust, Cargo,
           # Nix, target outputs and qualification evidence untouched.
           for path in /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; do
@@ -1476,15 +1484,24 @@ jobs:
       - name: Build coverage helper
         run: cargo build --package xtask --bin xtask
 
+      # The SDKs only when less than 40 GB is free or the free space cannot be
+      # read: deleting them takes about two minutes, and the job itself uses up
+      # to 11 GB.
       - name: Reclaim runner disk before coverage
         shell: bash
         run: |
           set -euo pipefail
           echo "== disk before cleanup =="
-          df -h . / /tmp || true
-          du -sh target target/debug target/debug/deps target/debug/build target/debug/incremental ~/.cargo ~/.rustup /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL 2>/dev/null || true
-
+          disk=$(df -BG . / /tmp) || disk=
+          printf '%s\n' "$disk"
           rm -rf target/debug/deps target/debug/build target/debug/incremental target/debug/.fingerprint
+          free_gb=$(awk 'NR > 1 { if ($4 !~ /^[0-9]+G$/) { bad = 1; exit } if (least == "" || $4 + 0 < least) least = $4 + 0 } END { if (!bad) print least }' <<< "$disk")
+          if [[ "$free_gb" =~ ^[0-9]+$ ]] && (( free_gb >= 40 )); then
+            echo "$free_gb GB free: nothing to reclaim"
+            exit 0
+          fi
+          du -sh target target/debug ~/.cargo ~/.rustup /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+
           sudo rm -rf \
             /usr/share/dotnet \
             /usr/local/lib/android \
