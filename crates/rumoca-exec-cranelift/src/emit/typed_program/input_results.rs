@@ -116,6 +116,16 @@ impl InputResults {
         input: Value,
         output: Value,
     ) -> Result<(), CompileError> {
+        // A failed check records its fault while the body runs. Keeping that
+        // result would answer the next equal call without recording it again.
+        // The record lasts for the whole invocation, so results computed after
+        // it are not kept either, whether or not their own checks held.
+        let faulted = scratch::recorded_trial_fault(builder);
+        let keep = builder.create_block();
+        let done = builder.create_block();
+        builder.ins().brif(faulted, done, &[], keep, &[]);
+        builder.switch_to_block(keep);
+        builder.seal_block(keep);
         let cached_input = cell_pointer(builder, cache, 1, "pure result inputs")?;
         let cached_output = self.output_pointer(builder, cache)?;
         copy_cells(builder, config, input, cached_input, self.input_cells);
@@ -123,6 +133,9 @@ impl InputResults {
         // Publish last, only after the complete typed body returned successfully.
         let one = builder.ins().iconst(types::I64, 1);
         builder.ins().store(MemFlags::new(), one, cache, 0);
+        builder.ins().jump(done, &[]);
+        builder.switch_to_block(done);
+        builder.seal_block(done);
         Ok(())
     }
 

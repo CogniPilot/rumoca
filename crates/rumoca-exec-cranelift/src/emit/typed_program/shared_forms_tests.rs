@@ -277,3 +277,30 @@ fn owners_that_record_from_one_body_compile_it_once() {
         "a body that records nothing needs no entries"
     );
 }
+
+/// A failed check is reported by every call that fails it: a result whose
+/// evaluation recorded a fault is not kept, because returning it again would
+/// skip the check.
+#[test]
+fn a_repeated_call_records_its_fault_again() {
+    let table = recording_table();
+    let compiled = crate::compile_pure_call_table(&table).unwrap();
+    for owner in table.owners() {
+        let site = owner.call_site();
+        let mut output = vec![f64::NAN; site.output_scalar_count().unwrap()];
+        for call in 1..=2 {
+            let ((), fault) = rumoca_eval_solve::with_trial_fault_scope(|| {
+                compiled
+                    .call_scalar_payload(
+                        rumoca_eval_solve::PureCallInvocation::Primal(&site),
+                        &[0.0],
+                        &mut output,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                    )
+                    .unwrap();
+            });
+            assert_eq!(fault, table.trial_fault_code(owner.id(), 1), "call {call}");
+        }
+    }
+}

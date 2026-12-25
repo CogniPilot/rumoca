@@ -44,6 +44,8 @@ pub(crate) struct NativeScratch {
 /// Offsets of `top` and `end` in [`NativeScratch`], read by generated code.
 const TOP_OFFSET: i32 = std::mem::offset_of!(NativeScratch, top) as i32;
 const END_OFFSET: i32 = std::mem::offset_of!(NativeScratch, end) as i32;
+/// Offset of `trial_fault`, read before a result is kept.
+const TRIAL_FAULT_OFFSET: i32 = std::mem::offset_of!(NativeScratch, trial_fault) as i32;
 
 /// Storage with no issued size grows to exactly what its first frame asks.
 impl Default for NativeScratch {
@@ -204,6 +206,14 @@ pub(super) fn record_trial_fault(
         &[arena, code],
         None,
     );
+}
+
+/// Whether this invocation has recorded a trial fault so far: nonzero when it has.
+pub(super) fn recorded_trial_fault(builder: &mut FunctionBuilder<'_>) -> Value {
+    let arena = parameter(builder);
+    builder
+        .ins()
+        .load(types::I64, MemFlags::new(), arena, TRIAL_FAULT_OFFSET)
 }
 
 unsafe extern "C" fn grow_native(scratch: *mut NativeScratch, cells: u64) -> *mut u64 {
