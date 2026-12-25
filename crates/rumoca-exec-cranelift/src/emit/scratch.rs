@@ -188,11 +188,16 @@ unsafe extern "C" fn record_trial_fault_native(scratch: *mut NativeScratch, code
 }
 
 /// Record `code` as this invocation's trial fault unless one is recorded
-/// already. Emitted only on a failed recording check, so the success path is
-/// unchanged.
-pub(super) fn record_trial_fault(builder: &mut FunctionBuilder<'_>, code: u64) {
+/// already, with the owner's part when the body takes it as an argument.
+/// Emitted only on a failed recording check, so the success path is unchanged.
+pub(super) fn record_trial_fault(
+    builder: &mut FunctionBuilder<'_>,
+    code: u64,
+    owner_part: Option<Value>,
+) {
     let arena = parameter(builder);
     let code = builder.ins().iconst(types::I64, code as i64);
+    let code = owner_part.map_or(code, |owner| builder.ins().bor(owner, code));
     let _ = host_call(
         builder,
         record_trial_fault_native as *const () as usize,

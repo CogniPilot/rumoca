@@ -42,17 +42,31 @@ impl SolveTrialFaultCode {
         }
     }
 
+    /// The part of every code `owner` records that names `owner`. A code is
+    /// this part and its [`Self::check_part`], in separate bits, so a body
+    /// several owners share holds the check parts and takes this one as an
+    /// argument.
+    #[must_use]
+    pub fn owner_part(owner: SolvePureCallOwnerId) -> u64 {
+        u64::from(owner.index()) << 32
+    }
+
+    /// The part of this code that names the check, equal for the same check
+    /// of every owner sharing the body.
+    #[must_use]
+    pub const fn check_part(self) -> u64 {
+        self.0.get() & u32::MAX as u64
+    }
+
     fn encode(owner: SolvePureCallOwnerId, predicate_output: usize) -> Option<Self> {
         let predicate = u32::try_from(predicate_output).ok()?.checked_add(1)?;
-        NonZeroU64::new((u64::from(owner.index()) << 32) | u64::from(predicate)).map(Self)
+        NonZeroU64::new(Self::owner_part(owner) | u64::from(predicate)).map(Self)
     }
 
     fn decode(self) -> (SolvePureCallOwnerId, usize) {
-        let bits = self.0.get();
-        let predicate = (bits & u64::from(u32::MAX)) as usize - 1;
         (
-            SolvePureCallOwnerId::from_index((bits >> 32) as u32),
-            predicate,
+            SolvePureCallOwnerId::from_index((self.0.get() >> 32) as u32),
+            self.check_part() as usize - 1,
         )
     }
 }
@@ -95,6 +109,18 @@ impl SolvePureCallTable {
             .map(|output| {
                 self.trial_fault_code(owner.id(), output)
                     .map(SolveTrialFaultCode::bits)
+            })
+            .collect()
+    }
+
+    /// [`Self::trial_fault_codes`] without the owner's part, for a body
+    /// several owners share ([`SolveTrialFaultCode::owner_part`]).
+    #[must_use]
+    pub fn trial_fault_check_parts(&self, owner: &SolvePureCallOwner) -> Vec<Option<u64>> {
+        (0..owner.outputs().len())
+            .map(|output| {
+                self.trial_fault_code(owner.id(), output)
+                    .map(SolveTrialFaultCode::check_part)
             })
             .collect()
     }

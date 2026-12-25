@@ -25,3 +25,8 @@ pub(super) fn observation_owner_symbol(table: usize, owner: solve::SolvePureCall
         owner.index()
     )
 }
+
+/// The value body `source` and its invocations enter, private to the module.
+pub(super) fn recording_body_symbol(table: usize, source: solve::SolvePureCallOwnerId) -> String {
+    format!("rumoca_typed_recording_body_{table}_{}", source.index())
+}

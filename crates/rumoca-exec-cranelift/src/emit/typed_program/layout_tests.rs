@@ -239,6 +239,7 @@ fn lower_with_layout(
         operation: std::ptr::null(),
         table: None,
         trial_faults: &[],
+        trial_fault_owner: None,
         observation_records: &[],
         inline_depth: 0,
         bound_bodies: &mut BoundBodies::new(),

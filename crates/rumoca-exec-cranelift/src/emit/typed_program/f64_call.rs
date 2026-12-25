@@ -321,6 +321,7 @@ impl TableCompiler {
             observation: None,
             table: Some(table),
             trial_faults: &trial_faults,
+            trial_fault_owner: None,
             observation_records: &[],
             inline_depth: 0,
             bound_bodies: &mut self.bound_bodies,

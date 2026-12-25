@@ -41,7 +41,7 @@ impl ProgramLowerer<'_, '_> {
         if self.observation.is_none()
             && let Some(code) = self.trial_faults.get(predicate_output).copied().flatten()
         {
-            super::super::scratch::record_trial_fault(self.builder, code);
+            super::super::scratch::record_trial_fault(self.builder, code, self.trial_fault_owner);
         }
         if let solve::SolveAssertionMessage::Captures { program } = message {
             let input = self.packed_tape(captures, "assertion message captures")?;

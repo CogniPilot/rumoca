@@ -9,9 +9,12 @@
 //! callee, announces which owner a call enters. So such an owner is its
 //! source's program: its admission is the source's, and its directional and
 //! observation forms are the source's code. Its value form is too, unless
-//! either owner records a trial fault, whose code encodes the owner id. Those
-//! forms reuse the source's functions instead of being built again; every
-//! other form is the owner's own.
+//! the owners record trial faults, whose codes name the owner. Then the body
+//! is still compiled once and takes the owner's part of the code as an
+//! argument, which only a failed check reads. Each owner enters it through a
+//! function of its own that passes that part and keeps the owner's last
+//! result: a result kept for another owner would skip a check whose failure
+//! this owner has to record.
 
 use rumoca_ir_solve as solve;
 
@@ -23,12 +26,16 @@ pub(super) struct ReusedForms {
     pub(super) program: Option<usize>,
     /// The owner whose value form this one reuses.
     pub(super) primal: Option<usize>,
+    /// The owner whose fault-recording body this owner's value form enters:
+    /// the declared source, for itself and for every invocation of it. `None`
+    /// for a body one owner has alone.
+    pub(super) recording_body: Option<usize>,
 }
 
 /// What each owner reuses from an earlier owner.
 pub(super) fn reused_forms(table: &solve::SolvePureCallTable) -> Vec<ReusedForms> {
     let owners = table.owners();
-    owners
+    let mut reused: Vec<_> = owners
         .iter()
         .map(|owner| {
             let index = owner.id().index() as usize;
@@ -51,14 +58,25 @@ pub(super) fn reused_forms(table: &solve::SolvePureCallTable) -> Vec<ReusedForms
                     },
                 "an invocation is a clone of its declared source"
             );
-            // Whether a check records follows the shared assertion flow, so
-            // both owners record or neither does.
+            // Which checks record follows the shared assertion flow, so both
+            // owners record the same ones, or neither records any. The shared
+            // body is compiled with the source's check parts.
+            debug_assert_eq!(
+                table.trial_fault_check_parts(owner),
+                table.trial_fault_check_parts(declared)
+            );
             let records = |owner| table.trial_fault_codes(owner).iter().any(Option::is_some);
-            debug_assert_eq!(records(owner), records(declared));
             ReusedForms {
                 program: Some(source),
                 primal: (!records(owner)).then_some(source),
+                recording_body: records(owner).then_some(source),
             }
         })
-        .collect()
+        .collect();
+    for index in 0..reused.len() {
+        if let Some(source) = reused[index].recording_body {
+            reused[source].recording_body = Some(source);
+        }
+    }
+    reused
 }

@@ -193,12 +193,9 @@ fn equal_declared_bodies_compile_separately() {
     assert_ne!(one, other);
 }
 
-/// A failed presence check records a code that names its owner, so an
-/// invocation of such a body keeps its own value form, and its failure names
-/// the invocation, not the declaration.
-#[test]
-fn a_trial_fault_keeps_each_owner_its_own_value_form() {
-    let table = declared_and_invoked(
+/// A body whose presence check always fails.
+fn recording_table() -> solve::SolvePureCallTable {
+    declared_and_invoked(
         solve::SolvePureCallForms::PrimalAndDirectional,
         vec![
             solve::SolvePureCallOutput::result(real()),
@@ -212,7 +209,17 @@ fn a_trial_fault_keeps_each_owner_its_own_value_form() {
             builder.store(outputs[0], read, at(7))?;
             builder.store(outputs[1], inactive, at(8))
         },
-    );
+    )
+}
+
+/// A failed presence check records a code that names its owner. The body is
+/// compiled once, and each owner's own entry gives it the owner's part of the
+/// code, so an invocation's failure names the invocation, not the declaration.
+/// Both owners are called with the same input: neither may take the other's
+/// last result, which would skip the check.
+#[test]
+fn a_shared_recording_body_names_the_owner_that_was_called() {
+    let table = recording_table();
     let [declared, invoked] = table.owners() else {
         panic!("expected a declaration and one invocation");
     };
@@ -225,7 +232,8 @@ fn a_trial_fault_keeps_each_owner_its_own_value_form() {
     };
     assert_ne!(source, own);
     assert_derived_forms_shared(&compiled.jit);
-    for (owner, code) in [declared, invoked].into_iter().zip(codes) {
+    let owners = [(invoked, codes[1]), (declared, codes[0])];
+    for (owner, code) in owners {
         let site = owner.call_site();
         let mut output = vec![f64::NAN; site.output_scalar_count().unwrap()];
         let ((), fault) = rumoca_eval_solve::with_trial_fault_scope(|| {
@@ -241,4 +249,31 @@ fn a_trial_fault_keeps_each_owner_its_own_value_form() {
         });
         assert_eq!(fault, code);
     }
+}
+
+#[test]
+fn owners_that_record_from_one_body_compile_it_once() {
+    let table = recording_table();
+    let reused = shared_forms::reused_forms(&table);
+    assert_eq!(
+        reused
+            .iter()
+            .map(|forms| forms.recording_body)
+            .collect::<Vec<_>>(),
+        [Some(0), Some(0)],
+        "the source and its invocation enter the source's body"
+    );
+    assert!(reused.iter().all(|forms| forms.primal.is_none()));
+    let support = support::decide(0, &table).unwrap();
+    let mut compiler = TableCompiler::new(0, &table, Emission::Define, &support).unwrap();
+    compiler.compile_all(&table, &support).unwrap();
+    assert_eq!(compiler.recording_bodies.iter().flatten().count(), 1);
+
+    let alone = sine_table(solve::SolvePureCallForms::Primal);
+    assert!(
+        shared_forms::reused_forms(&alone)
+            .iter()
+            .all(|forms| forms.recording_body.is_none()),
+        "a body that records nothing needs no entries"
+    );
 }

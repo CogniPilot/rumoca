@@ -33,6 +33,7 @@ mod runtime_tensor;
 pub(super) use native::rumoca_host_native;
 #[cfg(test)]
 mod local_store_tests;
+mod owner_entries;
 #[cfg(test)]
 mod pointwise_abs_tests;
 #[cfg(test)]
@@ -106,6 +107,9 @@ struct TypedProgramCompilation<'a> {
     /// The trial-fault code of each predicate output whose failed check this
     /// value form records (`SolvePureCallTable::trial_fault_codes`); empty for other forms.
     trial_faults: &'a [Option<u64>],
+    /// Whether this unit is a value body several owners enter: `trial_faults`
+    /// then hold the check parts, and the owner's part is an argument.
+    shared_recording_body: bool,
     /// Which owners' observation forms can record an assertion
     /// (`SolvePureCallTable::observation_may_record`); empty for other forms.
     observation_records: &'a [bool],
@@ -446,6 +450,8 @@ struct TableCompiler {
     bound_bodies: BoundBodies,
     /// The earlier owner whose forms each owner reuses (`shared_forms`).
     reused_forms: Vec<shared_forms::ReusedForms>,
+    /// The value body each source's owners enter, where they record faults.
+    recording_bodies: Vec<Option<FuncId>>,
 }
 
 impl TableCompiler {
@@ -535,6 +541,7 @@ impl TableCompiler {
             recursive_functions,
             input_results: Vec::new(),
             bound_bodies: BoundBodies::new(),
+            recording_bodies: vec![None; reused_forms.len()],
             reused_forms,
         })
     }
@@ -546,8 +553,8 @@ impl TableCompiler {
     ) -> Result<(), CompileError> {
         for (owner, admitted) in table.owners().iter().zip(support) {
             let reused = self.reused_forms[owner.id().index() as usize];
-            if admitted.primal_is_native() && reused.primal.is_none() {
-                self.lower_primal(table, owner)?;
+            if admitted.primal_is_native() {
+                self.compile_value_form(table, owner, reused)?;
             }
             if admitted.primal_is_native()
                 && publishes_predicates(owner)
@@ -561,6 +568,20 @@ impl TableCompiler {
             }
         }
         finalize_jit_module(&mut self.module)
+    }
+
+    /// The owner's value form, unless it is an earlier owner's function.
+    fn compile_value_form(
+        &mut self,
+        table: &solve::SolvePureCallTable,
+        owner: &solve::SolvePureCallOwner,
+        reused: shared_forms::ReusedForms,
+    ) -> Result<(), CompileError> {
+        match (reused.recording_body, reused.primal) {
+            (Some(source), _) => self.compile_recording_entry(table, owner, source),
+            (None, None) => self.lower_primal(table, owner),
+            (None, Some(_)) => Ok(()),
+        }
     }
 
     fn lower_primal(
@@ -615,6 +636,7 @@ impl TableCompiler {
                 observation: Some(owner),
                 table: None,
                 trial_faults: &[],
+                shared_recording_body: false,
                 observation_records: &records,
             },
             &functions,
@@ -644,6 +666,7 @@ impl TableCompiler {
                 observation: None,
                 table: Some(table),
                 trial_faults: &table.trial_fault_codes(owner),
+                shared_recording_body: false,
                 observation_records: &[],
             },
             &functions,
@@ -675,6 +698,7 @@ impl TableCompiler {
                 observation: None,
                 table: None,
                 trial_faults: &[],
+                shared_recording_body: false,
                 observation_records: &[],
             },
             &functions,
@@ -689,57 +713,6 @@ impl TableCompiler {
             .flatten()
             .ok_or_else(|| CompileError::Backend("typed owner function is missing".into()))?;
         self.compile_group_entry(public, recursive)
-    }
-
-    fn compile_group_entry(
-        &mut self,
-        public: FuncId,
-        recursive: FuncId,
-    ) -> Result<(), CompileError> {
-        let pointer_type = self.module.target_config().pointer_type();
-        let mut context = self.module.make_context();
-        context
-            .func
-            .signature
-            .returns
-            .push(AbiParam::new(types::I8));
-        context
-            .func
-            .signature
-            .params
-            .push(AbiParam::new(pointer_type));
-        context
-            .func
-            .signature
-            .params
-            .push(AbiParam::new(pointer_type));
-        context
-            .func
-            .signature
-            .params
-            .push(AbiParam::new(pointer_type)); // caller-owned scratch
-        let mut builder_context = FunctionBuilderContext::new();
-        {
-            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
-            let entry = builder.create_block();
-            builder.append_block_params_for_function_params(entry);
-            builder.switch_to_block(entry);
-            builder.seal_block(entry);
-            let parameters = builder.block_params(entry).to_vec();
-            let _frame = scratch::enter(&mut builder);
-            let depth = builder.ins().iconst(types::I64, 1);
-            let local = declare_far_call_in_func(&mut self.module, recursive, builder.func);
-            let call = builder
-                .ins()
-                .call(local, &[parameters[0], parameters[1], depth, parameters[2]]);
-            let status = builder.inst_results(call)[0];
-            scratch::leave(&mut builder);
-            builder.ins().return_(&[status]);
-            scratch::finalize(builder);
-        }
-        self.module.queue_function(public, &mut context)?;
-        self.module.clear_context(&mut context);
-        Ok(())
     }
 
     fn compile_directional_owner(
@@ -767,6 +740,7 @@ impl TableCompiler {
                 observation: None,
                 table: None,
                 trial_faults: &[],
+                shared_recording_body: false,
                 observation_records: &[],
             },
             &functions,
@@ -788,16 +762,22 @@ impl TableCompiler {
             observation,
             table,
             trial_faults,
+            shared_recording_body,
             observation_records,
         } = unit;
         let config = self.module.target_config();
         let pointer_type = config.pointer_type();
-        let input_results = InputResults::for_program(coordinate, program, observation.is_some())?;
+        // A shared recording body leaves its results to each owner's entry.
+        let input_results = if shared_recording_body {
+            None
+        } else {
+            InputResults::for_program(coordinate, program, observation.is_some())?
+        };
         let mut context = self.module.make_context();
         program_signature(
             &mut context.func.signature,
             pointer_type,
-            recursion.is_some(),
+            recursion.is_some() || shared_recording_body,
         );
         let mut builder_context = FunctionBuilderContext::new();
         {
@@ -854,11 +834,8 @@ impl TableCompiler {
                 // declined callee declines its callers by name; the defined
                 // forms of admitted owners then only inline admitted callees.
                 table: table.filter(|_| observation.is_none() && self.emission == Emission::Define),
-                trial_faults: if observation.is_none() {
-                    trial_faults
-                } else {
-                    &[]
-                },
+                trial_faults,
+                trial_fault_owner: shared_recording_body.then(|| parameters[2]),
                 observation_records,
                 inline_depth: 0,
                 bound_bodies: &mut self.bound_bodies,
@@ -1061,6 +1038,8 @@ struct ProgramLowerer<'a, 'b> {
     /// The trial-fault code of each predicate output of the owner being
     /// lowered, when this is a value form; empty otherwise.
     trial_faults: &'a [Option<u64>],
+    /// The owner's part of those codes, when it is this function's argument.
+    trial_fault_owner: Option<Value>,
     /// Which owners' observation forms can record; see [`TypedProgramCompilation`].
     observation_records: &'a [bool],
     /// Calls lowered inline around this program.
