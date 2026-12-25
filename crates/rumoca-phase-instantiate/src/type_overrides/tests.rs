@@ -827,9 +827,13 @@ end Test;
         "driveData.JL",
         expected,
     );
+    let bodies = ast::InstanceScopePaths::new(&tree, &overlay);
     assert_eq!(
-        inertia.binding_source_scope,
-        Some(ast::QualifiedName::new()),
+        inertia
+            .binding_source_scope
+            .and_then(|scope| ast::scope_path(&bodies, scope).ok())
+            .map(|path| path.to_flat_string()),
+        Some(String::new()),
         "the nested binding must retain the root writer occurrence"
     );
 }

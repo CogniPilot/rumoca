@@ -32,11 +32,12 @@ pub(crate) fn extract_component_array_dimensions(
         let name = instance_data.qualified_name.to_flat_string();
 
         // Don't overwrite existing dimensions (might be more accurate from flat model).
-        if ctx.array_dimensions.contains_key(&name) {
+        if ctx.values.dimensions().contains_key(&name) {
             continue;
         }
 
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert(name, instance_data.dims.clone());
     }
 
@@ -45,8 +46,9 @@ pub(crate) fn extract_component_array_dimensions(
     // the parent path "plug_p.pin" is registered with dimensions [3] for use
     // in array equation expansion (MLS §10.5).
     for (name, dims) in &overlay.array_parent_dims {
-        if !ctx.array_dimensions.contains_key(name.as_str()) {
-            ctx.array_dimensions
+        if !ctx.values.dimensions().contains_key(name.as_str()) {
+            ctx.values
+                .dimensions_mut()
                 .insert(name.to_flat_string(), dims.clone());
         }
     }
@@ -72,12 +74,12 @@ pub(crate) fn has_expandable_array_comprehension_bindings(overlay: &ast::Instanc
 pub(crate) fn expand_array_comprehension_bindings(
     ctx: &mut Context,
     flat: &mut flat::Model,
-    overlay: &ast::InstanceOverlay,
+    scope_index: &OverlayScopeIndex<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     component_override_map: &ComponentOverrideMap,
 ) -> Result<bool, FlattenError> {
-    let scope_index = OverlayScopeIndex::new(overlay);
+    let overlay = scope_index.overlay();
     let mut import_cache = ImportCaches::default();
     let mut changed_binding = false;
 
@@ -101,7 +103,7 @@ pub(crate) fn expand_array_comprehension_bindings(
 
         let var_name = rumoca_core::VarName::new(instance_data.qualified_name.to_flat_string());
         let prefix = if instance_data.binding_from_modification {
-            variables::modification_binding_prefix_pub(instance_data, tree)?
+            variables::modification_binding_prefix_pub(instance_data, tree, scope_index)?
         } else {
             variables::parent_prefix_pub(&instance_data.qualified_name)
         };
@@ -110,7 +112,7 @@ pub(crate) fn expand_array_comprehension_bindings(
             tree,
             class_index,
             &mut import_cache,
-            &scope_index,
+            scope_index,
             component_override_map,
         )?;
         let binding_imports = if instance_data.binding_from_modification {
@@ -132,7 +134,8 @@ pub(crate) fn expand_array_comprehension_bindings(
             )
         {
             complete_unknown_extents(&mut flat_var.dims, &inferred_dims);
-            ctx.array_dimensions
+            ctx.values
+                .dimensions_mut()
                 .insert(var_name.to_string(), flat_var.dims.clone());
             continue;
         }
@@ -171,7 +174,8 @@ pub(crate) fn expand_array_comprehension_bindings(
 
         if let Some(inferred_dims) = infer_array_dimensions(&flat_binding) {
             complete_unknown_extents(&mut flat_var.dims, &inferred_dims);
-            ctx.array_dimensions
+            ctx.values
+                .dimensions_mut()
                 .insert(var_name.to_string(), flat_var.dims.clone());
             #[cfg(feature = "tracing")]
             tracing::debug!(

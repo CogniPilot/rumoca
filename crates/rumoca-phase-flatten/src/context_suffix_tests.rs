@@ -18,7 +18,7 @@ fn test_enum_reference_matches_parameter_ignores_fake_suffix_from_subscript_dot(
 #[test]
 fn test_lookup_enum_reference_candidate_ignores_fake_suffix_from_subscript_dot() {
     let mut ctx = Context::new();
-    ctx.enum_parameter_values.insert(
+    ctx.values.enumerations_mut().insert(
         "medium].energyDynamics".to_string(),
         "Modelica.Fluid.Types.Dynamics.FixedInitial".to_string(),
     );

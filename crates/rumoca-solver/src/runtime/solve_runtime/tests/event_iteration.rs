@@ -903,6 +903,8 @@ fn clock_owner_observes_projected_relation_memory_on_its_only_event_pass() {
                     ]],
                     "clock_reads_relation_root.mo",
                 ),
+                // A constant root reads nothing an event pass changes.
+                pass_fixed_relation_roots: vec![0],
                 root_relation_memory_targets: vec![Some(solve::scalar_slot_p(0))],
                 root_zero_domains: vec![solve::RootZeroDomain::Previous],
                 root_relation_refresh_roles: vec![solve::RootRelationRefreshRole::Frozen],

@@ -493,6 +493,8 @@ const MODE_SLOTS: usize = {{ [schedule.mode_search_relations if schedule else 0,
 /// `NEIGHBOR[NEIGHBOR_OFFSET[r]..NEIGHBOR_OFFSET[r + 1]]`.
 const NEIGHBOR_OFFSET: &[usize] = &[{% for offset in nb.offsets %}{{ offset }}, {% endfor %}];
 const NEIGHBOR: &[usize] = &[{% for root in nb.flat %}{{ root }}, {% endfor %}];
+/// The relations the mode search leaves out, fixed for a whole pass (ME-EVENT-008).
+const PASS_FIXED_ROOTS: &[usize] = &[{% for root in (ev.pass_fixed_relation_roots if ev else []) %}{{ root }}, {% endfor %}];
 const SETTLE_PASS: &[SettleStep] = &[{% for s in (schedule.settle_pass if schedule else []) %}SettleStep::{{ s }}, {% endfor %}];
 {% include "rust-fixed-ode-events.jinja" %}
 

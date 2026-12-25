@@ -92,8 +92,8 @@ fn held(ctx: &Context, prefix: &str) -> (Vec<String>, Vec<String>) {
         names
     };
     (
-        names(ctx.parameter_values.keys().collect()),
-        names(ctx.real_parameter_values.keys().collect()),
+        names(ctx.values.integers().keys().collect()),
+        names(ctx.values.reals().keys().collect()),
     )
 }
 
@@ -119,17 +119,19 @@ fn an_extracted_default_does_not_hide_a_modified_integer() {
     let tree = tree();
     let class_index = ast::ClassDefIndex::from_tree(&tree);
     let mut ctx = seeded(&tree, &class_index);
-    ctx.parameter_values.insert("q.b.m".to_string(), 5);
-    ctx.parameter_values.insert("q.b.nNodes".to_string(), 1);
+    ctx.values.integers_mut().insert("q.b.m".to_string(), 5);
+    ctx.values
+        .integers_mut()
+        .insert("q.b.nNodes".to_string(), 1);
     for name in ["q.b.m", "q.b.nNodes"] {
         ctx.flat_parameter_constant_keys.insert(name.to_string());
     }
     let base = class_index.get_by_qualified_name("L.Base").expect("L.Base");
     extract_constants_from_class_with_prefix(&class_index, "q.b", base, &mut ctx);
     assert_eq!(ctx.get_integer_param("q.b.m"), Some(5));
-    assert_eq!(ctx.real_parameter_values.get("q.b.m"), None);
+    assert_eq!(ctx.values.reals().get("q.b.m"), None);
     assert_eq!(ctx.get_integer_param("q.b.nNodes"), Some(1));
-    assert_eq!(ctx.real_parameter_values.get("q.b.nNodes"), None);
+    assert_eq!(ctx.values.reals().get("q.b.nNodes"), None);
 }
 
 /// A Real record field whose declared value is `0` and whose modified value is
@@ -140,19 +142,17 @@ fn a_record_default_does_not_replace_or_shadow_a_modified_real_field() {
     let tree = tree();
     let class_index = ast::ClassDefIndex::from_tree(&tree);
     let mut ctx = seeded(&tree, &class_index);
-    ctx.real_parameter_values
+    ctx.values
+        .reals_mut()
         .insert("q.r.p".to_string(), 102.18857277543316);
-    ctx.parameter_values.insert("q.r.n".to_string(), 9);
+    ctx.values.integers_mut().insert("q.r.n".to_string(), 9);
     for field in ["q.r.p", "q.r.n"] {
         ctx.flat_parameter_constant_keys.insert(field.to_string());
     }
     let package = class_index.get_by_qualified_name("L").expect("package L");
     extract_constants_from_class_with_prefix(&class_index, "q", package, &mut ctx);
-    assert_eq!(
-        ctx.real_parameter_values.get("q.r.p"),
-        Some(&102.18857277543316)
-    );
-    assert_eq!(ctx.parameter_values.get("q.r.p"), None);
+    assert_eq!(ctx.values.reals().get("q.r.p"), Some(&102.18857277543316));
+    assert_eq!(ctx.values.integers().get("q.r.p"), None);
     assert_eq!(ctx.get_integer_param("q.r.p"), None);
     assert_eq!(ctx.get_integer_param("q.r.n"), Some(9));
     // Read through the record constant too, the field is the modified value,
@@ -359,7 +359,7 @@ fn a_declaration_of_unresolved_type_is_refused_by_name() {
     let (integers, reals) = held(&ctx, "q.b.");
     assert!(integers.is_empty(), "{integers:?}");
     assert!(reals.is_empty(), "{reals:?}");
-    assert_eq!(ctx.boolean_parameter_values.get("q.b.on"), None);
+    assert_eq!(ctx.values.booleans().get("q.b.on"), None);
     let refusal = ctx
         .raise_constant_refusal()
         .expect_err("refused")
@@ -405,11 +405,8 @@ fn a_boolean_attribute_of_a_real_type_is_a_boolean() {
         "L",
         &mut ctx,
     );
-    assert_eq!(
-        ctx.boolean_parameter_values.get("q.w.unbounded"),
-        Some(&true)
-    );
-    assert_eq!(ctx.real_parameter_values.get("q.w.unbounded"), None);
+    assert_eq!(ctx.values.booleans().get("q.w.unbounded"), Some(&true));
+    assert_eq!(ctx.values.reals().get("q.w.unbounded"), None);
 }
 
 /// A type named through a replaceable package (`Medium.Count`) has the type

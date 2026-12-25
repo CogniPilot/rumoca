@@ -7,9 +7,9 @@
 //! exchange that integrates it and reconstructs one integrated column instead is
 //! regular where the primary folds whenever the whole group keeps full row rank.
 
+use super::evaluation::equation_variables;
 use rumoca_eval_solve::dense_basis::{ColumnChoice, DenseStageMatrix};
 use rumoca_eval_solve::projection_policy::MAX_ALTERNATE_CHARTS_PER_GROUP;
-use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 use rumoca_phase_structural::{FormalStageCoordinate, ReducedSelectionChart};
 
@@ -330,14 +330,6 @@ fn exchange_charts(
                 .collect();
             chart(dependent, trial)
         }))
-        .collect()
-}
-
-/// The formal variable indices a stage equation reads.
-fn equation_variables(inputs: &[dae::CoordinateView<'_>]) -> Vec<u32> {
-    inputs
-        .iter()
-        .filter_map(|&input| super::evaluation::variable(input))
         .collect()
 }
 

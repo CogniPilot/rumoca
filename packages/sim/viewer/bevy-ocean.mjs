@@ -3,6 +3,7 @@ import {beachViews, islandViews} from './harbor-cameras.mjs';
 import {enuEulerQuaternion, worldRenderPose, yawOf} from './render-system.mjs';
 import {courseRenderFrame} from './regatta-render-system.mjs';
 import {oceanLighting} from './ocean-lighting.mjs';
+import {numberedFrameQueue} from './frame-queue.mjs';
 
 const $ = id => document.getElementById(id);
 const address = new URL(location.href);
@@ -137,6 +138,9 @@ async function run() {
     params.set('gui',hud.value);
     history.replaceState(history.state,'',address);
   },{signal});
+  const frames=numberedFrameQueue(api.ocean_finished_frame);
+  // A resized canvas is blank, so its next frame is always drawn.
+  addEventListener('resize',frames.clear,{signal});
   let priorCameraKey=false,priorResetKey=false;
   $('pause').addEventListener('click',()=>{
     running=!running;
@@ -144,6 +148,11 @@ async function run() {
     actor?.setPaused(!running);
     $('pause').textContent=running?'Pause':'Resume';
   },{signal});
+
+  function requestFrame() {
+    if(signal.aborted||!frames.ready())return;
+    try{frames.submitted(api.ocean_draw());}catch(error){fail(error);}
+  }
 
   function draw(now) {
     if(signal.aborted)return;
@@ -218,6 +227,9 @@ async function run() {
     }
     setView(view,input.camera.value,pose,world.time,world.get('boatWater.tide'),actor);
     api.ocean_view(view);
+    // Asked during an animation callback, winit would put off to the next one the
+    // update it is about to make. A timer runs after this frame's callbacks.
+    setTimeout(requestFrame);
     requestAnimationFrame(next=>{try{draw(next);}catch(error){fail(error);}});
   }
   draw(performance.now());

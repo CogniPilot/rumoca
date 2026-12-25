@@ -196,8 +196,8 @@ fn test_try_eval_integer_with_ctx_div_builtin_remains_truncating() {
 #[test]
 fn test_infer_simple_equation_scalar_count_dot_product_is_scalar() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert("a".to_string(), vec![3]);
-    ctx.array_dimensions.insert("b".to_string(), vec![3]);
+    ctx.values.dimensions_mut().insert("a".to_string(), vec![3]);
+    ctx.values.dimensions_mut().insert("b".to_string(), vec![3]);
 
     let lhs = ast::Expression::Binary {
         op: OpBinary::Mul,
@@ -213,9 +213,11 @@ fn test_infer_simple_equation_scalar_count_dot_product_is_scalar() {
 #[test]
 fn test_infer_simple_equation_scalar_count_matrix_vector_result() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert("y".to_string(), vec![2]);
-    ctx.array_dimensions.insert("A".to_string(), vec![2, 2]);
-    ctx.array_dimensions.insert("x".to_string(), vec![2]);
+    ctx.values.dimensions_mut().insert("y".to_string(), vec![2]);
+    ctx.values
+        .dimensions_mut()
+        .insert("A".to_string(), vec![2, 2]);
+    ctx.values.dimensions_mut().insert("x".to_string(), vec![2]);
 
     let lhs = ast::Expression::ComponentReference(make_comp_ref("y"));
     let rhs = ast::Expression::Binary {
@@ -232,7 +234,9 @@ fn test_infer_simple_equation_scalar_count_matrix_vector_result() {
 #[test]
 fn whole_matrix_equation_creates_compact_structured_family() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert("x".to_string(), vec![2, 3]);
+    ctx.values
+        .dimensions_mut()
+        .insert("x".to_string(), vec![2, 3]);
     let equation = InstanceEquation {
         equation: ast::Equation::Simple {
             lhs: ast::Expression::ComponentReference(make_comp_ref("x")),
@@ -263,7 +267,7 @@ fn whole_matrix_equation_creates_compact_structured_family() {
 #[test]
 fn test_infer_simple_equation_scalar_count_fallback_uses_lhs_dims() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert("y".to_string(), vec![3]);
+    ctx.values.dimensions_mut().insert("y".to_string(), vec![3]);
 
     let lhs = ast::Expression::ComponentReference(make_comp_ref("y"));
     let rhs = make_call("zeros", vec![make_int(3)]);
@@ -274,7 +278,7 @@ fn test_infer_simple_equation_scalar_count_fallback_uses_lhs_dims() {
 #[test]
 fn test_infer_simple_equation_scalar_count_zero_sized_array() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert("y".to_string(), vec![0]);
+    ctx.values.dimensions_mut().insert("y".to_string(), vec![0]);
 
     let lhs = ast::Expression::ComponentReference(make_comp_ref("y"));
     let rhs = make_int(0);
@@ -286,7 +290,8 @@ fn test_infer_simple_equation_scalar_count_zero_sized_array() {
 #[test]
 fn test_infer_simple_equation_scalar_count_indexed_parent_keeps_field_dims() {
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("medium_T[2].state.X".to_string(), vec![2]);
 
     let lhs =
@@ -300,7 +305,7 @@ fn test_infer_simple_equation_scalar_count_indexed_parent_keeps_field_dims() {
 #[test]
 fn test_infer_simple_equation_scalar_count_indexed_ref_uses_unscripted_dims() {
     let mut ctx = Context::new();
-    ctx.array_dimensions.insert("A".to_string(), vec![3]);
+    ctx.values.dimensions_mut().insert("A".to_string(), vec![3]);
 
     let lhs = ast::Expression::ComponentReference(make_comp_ref_with_first_index("A", 1));
     let rhs = make_int(0);
@@ -312,9 +317,11 @@ fn test_infer_simple_equation_scalar_count_indexed_ref_uses_unscripted_dims() {
 #[test]
 fn test_infer_simple_equation_scalar_count_prefix_with_dot_inside_subscript_uses_field_dims() {
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("bus[data.medium]".to_string(), vec![5]);
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("bus[data.medium].x".to_string(), vec![2]);
 
     let lhs = ast::Expression::ComponentReference(make_comp_ref("x"));
@@ -330,9 +337,11 @@ fn test_infer_simple_equation_scalar_count_prefix_with_dot_inside_subscript_uses
 #[test]
 fn test_infer_size_constant_from_dims_ns_uses_substance_names() {
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("m.medium.substanceNames".to_string(), vec![4]);
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("m.medium.X".to_string(), vec![7]);
 
     let prefix = QualifiedName::from_dotted("m.medium");
@@ -342,7 +351,8 @@ fn test_infer_size_constant_from_dims_ns_uses_substance_names() {
 #[test]
 fn test_infer_size_constant_from_dims_ns_does_not_fallback_to_x() {
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("m.medium.X".to_string(), vec![7]);
 
     let prefix = QualifiedName::from_dotted("m.medium");
@@ -352,7 +362,8 @@ fn test_infer_size_constant_from_dims_ns_does_not_fallback_to_x() {
 #[test]
 fn test_lookup_parameter_in_scope_uses_unindexed_array_element_scope() {
     let mut ctx = Context::new();
-    ctx.parameter_values
+    ctx.values
+        .integers_mut()
         .insert("adaptor.filter.transferFunction[1].nx".to_string(), 1_i64);
 
     let prefix = QualifiedName::from_dotted("adaptor.filter[1].transferFunction[1]");
@@ -363,9 +374,10 @@ fn test_lookup_parameter_in_scope_uses_unindexed_array_element_scope() {
 #[test]
 fn test_lookup_parameter_in_scope_prefers_indexed_scope_override() {
     let mut ctx = Context::new();
-    ctx.parameter_values
+    ctx.values
+        .integers_mut()
         .insert("adaptor.filter.transferFunction.nx".to_string(), 1_i64);
-    ctx.parameter_values.insert(
+    ctx.values.integers_mut().insert(
         "adaptor.filter[1].transferFunction[1].nx".to_string(),
         0_i64,
     );
@@ -378,7 +390,8 @@ fn test_lookup_parameter_in_scope_prefers_indexed_scope_override() {
 #[test]
 fn test_size_call_uses_unindexed_array_element_scope() {
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("adaptor.filter.transferFunction[1].a".to_string(), vec![2]);
 
     let prefix = QualifiedName::from_dotted("adaptor.filter[1].transferFunction[1]");
@@ -399,17 +412,19 @@ fn test_size_call_uses_unindexed_array_element_scope() {
 #[test]
 fn test_lookup_parameter_in_scope_reads_a_package_alias_under_its_own_name() {
     let mut ctx = Context::new();
-    ctx.parameter_values.insert("m.nXi".to_string(), 9_i64);
-    ctx.parameter_values
+    ctx.values.integers_mut().insert("m.nXi".to_string(), 9_i64);
+    ctx.values
+        .integers_mut()
         .insert("m.medium.nXi".to_string(), 2_i64);
-    ctx.parameter_values
+    ctx.values
+        .integers_mut()
         .insert("m.Medium.nXi".to_string(), 3_i64);
 
     let prefix = QualifiedName::from_dotted("m");
     let cref = make_comp_ref("Medium.nXi");
     assert_eq!(lookup_parameter_in_scope(&ctx, &cref, &prefix), Some(3_i64));
 
-    ctx.parameter_values.remove("m.Medium.nXi");
+    ctx.values.integers_mut().remove("m.Medium.nXi");
     assert_eq!(lookup_parameter_in_scope(&ctx, &cref, &prefix), None);
 
     let component = make_comp_ref("medium.nXi");

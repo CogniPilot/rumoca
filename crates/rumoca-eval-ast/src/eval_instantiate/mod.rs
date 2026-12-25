@@ -53,18 +53,80 @@ const MAX_EXPR_EVAL_DEPTH: usize = 20;
 /// hand the same answer to every question about one class.
 pub type ClassComponents = std::rc::Rc<IndexMap<String, ast::Component>>;
 
-/// Resolves the effective components of an arbitrary class of the tree.
-pub type ResolveClassComponents = fn(&ast::ClassTree, &ast::ClassDef) -> ClassComponents;
+/// Resolves the effective components of a class of the tree, inherited ones
+/// included.
+pub type ClassComponentsFn = fn(&ast::ClassTree, &ast::ClassDef) -> ClassComponents;
+
+/// What evaluation asks of the phase that runs it: a class's effective
+/// components, and the path of the scope a modification was written in.
+#[derive(Clone, Copy)]
+pub struct Resolvers<'a> {
+    class_components: ClassComponentsFn,
+    scope_paths: &'a dyn ast::ScopePaths,
+}
+
+impl<'a> Resolvers<'a> {
+    pub fn new(class_components: ClassComponentsFn, scope_paths: &'a dyn ast::ScopePaths) -> Self {
+        Self {
+            class_components,
+            scope_paths,
+        }
+    }
+
+    /// The effective components of `class`. Implementations return the
+    /// class's own components when inherited expansion is unavailable.
+    pub fn class_components(
+        &self,
+        tree: &ast::ClassTree,
+        class: &ast::ClassDef,
+    ) -> ClassComponents {
+        (self.class_components)(tree, class)
+    }
+
+    /// The path names are built under in `scope`. A scope the phase does not
+    /// know is an error, never a reason to read another scope.
+    pub fn scope_path(
+        &self,
+        scope: ast::SourceScope,
+    ) -> Result<ast::QualifiedName, ast::UnknownScope> {
+        ast::scope_path(self.scope_paths, scope)
+    }
+}
+
+impl ast::ScopePaths for Resolvers<'_> {
+    fn body_path(&self, body: ast::BodyId) -> Option<ast::QualifiedName> {
+        self.scope_paths.body_path(body)
+    }
+
+    fn class_path(&self, class: rumoca_core::DefId) -> Option<ast::QualifiedName> {
+        self.scope_paths.class_path(class)
+    }
+}
+
+/// Scope paths for evaluation outside any instantiation: no body is known,
+/// and no class either. Only for evaluating expressions that carry no
+/// written scope.
+pub struct NoScopePaths;
+
+impl ast::ScopePaths for NoScopePaths {
+    fn body_path(&self, _body: ast::BodyId) -> Option<ast::QualifiedName> {
+        None
+    }
+
+    fn class_path(&self, _class: rumoca_core::DefId) -> Option<ast::QualifiedName> {
+        None
+    }
+}
 
 /// Context for instantiation-phase AST expression evaluation.
 pub struct InstantiateEvalCtx<'a> {
     pub tree: &'a ast::ClassTree,
     pub mod_env: &'a ast::ModificationEnvironment,
     pub effective_components: &'a IndexMap<String, ast::Component>,
-    /// Resolve effective components of an arbitrary class (including inherited).
-    /// Implementations must return the class's own components when inherited
-    /// component expansion is unavailable.
-    pub resolve_class_components: ResolveClassComponents,
+    /// What evaluation asks of the running phase: the effective components of
+    /// any class (its own ones when inherited components cannot be expanded),
+    /// and the path of each scope a modification was written in.
+    pub resolvers: Resolvers<'a>,
 }
 
 #[derive(Copy, Clone)]
@@ -72,7 +134,7 @@ struct ConditionEvalEnv<'a> {
     mod_env: &'a ast::ModificationEnvironment,
     effective_components: &'a IndexMap<String, ast::Component>,
     tree: &'a ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'a>,
 }
 
 /// Look up a class by name in the class tree.
@@ -178,14 +240,14 @@ pub fn evaluate_component_condition_with_outer_values(
         tree,
         mod_env,
         effective_components,
-        resolve_class_components,
+        resolvers,
     } = ctx;
     let adapter = InstantiateScalarAdapter {
         env: IntegerEvalEnv {
             mod_env,
             effective_components,
             tree,
-            resolve_class_components: *resolve_class_components,
+            resolvers: *resolvers,
         },
         local_ints: None,
         local_bools: outer_values.bools,
@@ -199,7 +261,7 @@ fn evaluate_component_condition_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     depth: usize,
 ) -> Option<bool> {
     if depth > MAX_EXPR_EVAL_DEPTH {
@@ -210,7 +272,7 @@ fn evaluate_component_condition_with_depth(
             mod_env,
             effective_components,
             tree,
-            resolve_class_components,
+            resolvers,
         },
         local_ints: None,
         local_bools: None,
@@ -225,7 +287,7 @@ fn eval_param_ref(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     depth: usize,
 ) -> Option<bool> {
     // Build qualified path for multi-part references (e.g., smpmData.useDamperCage)
@@ -236,14 +298,16 @@ fn eval_param_ref(
             return Some(val);
         }
         if let Some(source_scope) = mod_value.written_scope() {
-            let scope_prefix = source_scope.path().to_flat_string();
+            // An unknown scope is a fault the phase records; reading another
+            // scope instead would give a wrong value with no error.
+            let scope_prefix = resolvers.scope_path(source_scope).ok()?.to_flat_string();
             if let Some(val) = eval_scoped_string_condition_with_depth(
                 &mod_value.value,
                 ConditionEvalEnv {
                     mod_env,
                     effective_components,
                     tree,
-                    resolve_class_components,
+                    resolvers,
                 },
                 Some(scope_prefix.as_str()),
                 depth + 1,
@@ -259,7 +323,7 @@ fn eval_param_ref(
                 mod_env,
                 effective_components,
                 tree,
-                resolve_class_components,
+                resolvers,
                 depth + 1,
             )
         {
@@ -286,7 +350,7 @@ fn eval_param_ref(
             mod_env,
             effective_components,
             tree,
-            resolve_class_components,
+            resolvers,
             depth + 1,
         );
     }
@@ -299,14 +363,14 @@ fn eval_param_ref(
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
     };
     let (binding, binding_scope) = resolve_component_ref_expr(
         comp_ref,
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
         None,
     )?;
     eval_scoped_string_condition_with_depth(&binding, env, binding_scope.as_deref(), depth + 1)
@@ -336,7 +400,7 @@ fn evaluate_enum_equality_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     depth: usize,
 ) -> Option<bool> {
     // Prevent deep recursion
@@ -351,7 +415,7 @@ fn evaluate_enum_equality_with_depth(
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
         None,
         depth,
     );
@@ -360,7 +424,7 @@ fn evaluate_enum_equality_with_depth(
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
         None,
         depth,
     );
@@ -380,7 +444,7 @@ fn enum_value_for_comparison_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     scope_prefix: Option<&str>,
     depth: usize,
 ) -> Option<String> {
@@ -393,7 +457,7 @@ fn enum_value_for_comparison_with_depth(
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
         scope_prefix,
         depth,
     )
@@ -455,7 +519,7 @@ fn get_enum_value_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     scope_prefix: Option<&str>,
     depth: usize,
 ) -> Option<ResolvedValueText> {
@@ -479,7 +543,7 @@ fn get_enum_value_with_depth(
             mod_env,
             effective_components,
             tree,
-            resolve_class_components,
+            resolvers,
             scope_prefix,
         )
         .and_then(|(resolved_expr, next_scope)| {
@@ -488,7 +552,7 @@ fn get_enum_value_with_depth(
                 mod_env,
                 effective_components,
                 tree,
-                resolve_class_components,
+                resolvers,
                 next_scope.as_deref(),
                 depth + 1,
             )
@@ -502,7 +566,7 @@ fn get_enum_value_with_depth(
             mod_env,
             effective_components,
             tree,
-            resolve_class_components,
+            resolvers,
             scope_prefix,
             depth + 1,
         ),
@@ -515,7 +579,7 @@ fn get_enum_value_with_depth(
                 mod_env,
                 effective_components,
                 tree,
-                resolve_class_components,
+                resolvers,
             };
             eval_if_enum_value(branches, else_branch, env, scope_prefix, depth + 1)
         }
@@ -543,7 +607,7 @@ fn eval_if_enum_value(
                     env.mod_env,
                     env.effective_components,
                     env.tree,
-                    env.resolve_class_components,
+                    env.resolvers,
                     scope_prefix,
                     depth,
                 );
@@ -557,7 +621,7 @@ fn eval_if_enum_value(
         env.mod_env,
         env.effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         scope_prefix,
         depth,
     )
@@ -568,50 +632,44 @@ fn resolve_component_ref_expr(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     scope_prefix: Option<&str>,
 ) -> Option<(ast::Expression, Option<String>)> {
     let dotted = component_ref_to_dotted_no_subscripts(comp_ref)?;
     let candidate_paths = candidate_paths_for_ref(comp_ref, dotted.as_str(), scope_prefix);
 
-    lookup_exact_component_ref(candidate_paths.as_slice(), mod_env, effective_components)
-        .or_else(|| {
-            resolve_component_ref_from_record_defaults(
-                comp_ref,
-                effective_components,
-                tree,
-                resolve_class_components,
-            )
+    lookup_exact_component_ref(
+        candidate_paths.as_slice(),
+        mod_env,
+        effective_components,
+        resolvers,
+    )
+    .ok()?
+    .or_else(|| {
+        resolve_component_ref_from_record_defaults(comp_ref, effective_components, tree, resolvers)
             .map(|expr| (expr, parent_dotted_scope(&dotted)))
-        })
-        .or_else(|| {
-            if comp_ref.parts.len() != 1 {
-                return None;
-            }
-            let prefix = scope_prefix?;
-            let scoped_expr = resolve_scoped_record_field_expr(
-                prefix,
-                dotted.as_str(),
-                effective_components,
-                tree,
-            )?;
-            Some((scoped_expr, Some(prefix.to_string())))
-        })
-        .or_else(|| {
-            resolve_class_redeclare_field_expr(comp_ref, mod_env, tree, resolve_class_components)
-                .map(|expr| (expr, None))
-        })
-        .or_else(|| {
-            resolve_class_constant_binding(comp_ref, tree, resolve_class_components)
-                .map(|expr| (expr, None))
-        })
+    })
+    .or_else(|| {
+        if comp_ref.parts.len() != 1 {
+            return None;
+        }
+        let prefix = scope_prefix?;
+        let scoped_expr =
+            resolve_scoped_record_field_expr(prefix, dotted.as_str(), effective_components, tree)?;
+        Some((scoped_expr, Some(prefix.to_string())))
+    })
+    .or_else(|| {
+        resolve_class_redeclare_field_expr(comp_ref, mod_env, tree, resolvers)
+            .map(|expr| (expr, None))
+    })
+    .or_else(|| resolve_class_constant_binding(comp_ref, tree, resolvers).map(|expr| (expr, None)))
 }
 
 fn resolve_class_redeclare_field_expr(
     comp_ref: &ast::ComponentReference,
     mod_env: &ast::ModificationEnvironment,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
 ) -> Option<ast::Expression> {
     if comp_ref.parts.len() != 2
         || comp_ref
@@ -639,7 +697,7 @@ fn resolve_class_redeclare_field_expr(
     }
 
     let target_class = resolve_class_from_cref(tree, target_cref)?;
-    let effective_components = resolve_class_components(tree, target_class);
+    let effective_components = resolvers.class_components(tree, target_class);
     let field_component = effective_components.get(field_name)?;
     component_expr_for_structural_eval(field_component).cloned()
 }
@@ -659,29 +717,32 @@ fn candidate_paths_for_ref(
     paths
 }
 
+/// The value an exact candidate path names, with the scope it is read in.
+/// `Err` when a modification names a scope the phase does not know: the
+/// caller must stop, not try another source.
 fn lookup_exact_component_ref(
     candidate_paths: &[String],
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
-) -> Option<(ast::Expression, Option<String>)> {
+    resolvers: Resolvers<'_>,
+) -> Result<Option<(ast::Expression, Option<String>)>, ast::UnknownScope> {
     for candidate in candidate_paths {
         if let Some(mod_value) = mod_env.get(&ast::QualifiedName::from_dotted(candidate))
             && !transparent_self_modifier(candidate, &mod_value.value)
         {
-            return Some((
-                mod_value.value.clone(),
-                mod_value
-                    .written_scope()
-                    .map(|scope| scope.path().to_flat_string())
-                    .or_else(|| parent_dotted_scope(candidate)),
-            ));
+            // No written scope: the modifier is read where its target lives.
+            let scope = match mod_value.written_scope() {
+                Some(scope) => Some(resolvers.scope_path(scope)?.to_flat_string()),
+                None => parent_dotted_scope(candidate),
+            };
+            return Ok(Some((mod_value.value.clone(), scope)));
         }
         if let Some(comp) = effective_components.get(candidate.as_str()) {
-            let expr = component_expr_for_structural_eval(comp)?;
-            return Some((expr.clone(), parent_dotted_scope(candidate)));
+            return Ok(component_expr_for_structural_eval(comp)
+                .map(|expr| (expr.clone(), parent_dotted_scope(candidate))));
         }
     }
-    None
+    Ok(None)
 }
 
 fn transparent_self_modifier(candidate: &str, value: &ast::Expression) -> bool {
@@ -722,7 +783,7 @@ pub(super) struct IntegerEvalEnv<'a> {
     mod_env: &'a ast::ModificationEnvironment,
     effective_components: &'a IndexMap<String, ast::Component>,
     tree: &'a ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'a>,
 }
 
 struct InstantiateScalarAdapter<'a> {
@@ -787,22 +848,17 @@ fn resolve_scalar_declaration_expr<'a>(
     // value comes from the record's modification or its declared default. The
     // Boolean and Integer paths already resolve both; a Real parameter
     // expression that compares against one needs the same reach.
-    resolve_class_redeclare_field_expr(
-        comp_ref,
-        env.mod_env,
-        env.tree,
-        env.resolve_class_components,
-    )
-    .or_else(|| resolve_class_constant_binding(comp_ref, env.tree, env.resolve_class_components))
-    .or_else(|| {
-        resolve_component_ref_from_record_defaults(
-            comp_ref,
-            env.effective_components,
-            env.tree,
-            env.resolve_class_components,
-        )
-    })
-    .map(Cow::Owned)
+    resolve_class_redeclare_field_expr(comp_ref, env.mod_env, env.tree, env.resolvers)
+        .or_else(|| resolve_class_constant_binding(comp_ref, env.tree, env.resolvers))
+        .or_else(|| {
+            resolve_component_ref_from_record_defaults(
+                comp_ref,
+                env.effective_components,
+                env.tree,
+                env.resolvers,
+            )
+        })
+        .map(Cow::Owned)
 }
 
 impl AstScalarContext for InstantiateScalarAdapter<'_> {
@@ -862,7 +918,7 @@ impl AstScalarContext for InstantiateScalarAdapter<'_> {
                     self.env.mod_env,
                     self.env.effective_components,
                     self.env.tree,
-                    self.env.resolve_class_components,
+                    self.env.resolvers,
                     depth,
                 )
             })
@@ -937,7 +993,7 @@ impl AstScalarContext for InstantiateScalarAdapter<'_> {
             self.env.mod_env,
             self.env.effective_components,
             self.env.tree,
-            self.env.resolve_class_components,
+            self.env.resolvers,
             depth,
         )
     }
@@ -973,14 +1029,14 @@ pub fn try_eval_real_expr_with_known(
         tree,
         mod_env,
         effective_components,
-        resolve_class_components,
+        resolvers,
     } = ctx;
     let adapter = InstantiateScalarAdapter {
         env: IntegerEvalEnv {
             mod_env,
             effective_components,
             tree,
-            resolve_class_components: *resolve_class_components,
+            resolvers: *resolvers,
         },
         local_ints: None,
         local_bools: None,
@@ -996,14 +1052,14 @@ pub fn try_eval_integer_expr(ctx: &InstantiateEvalCtx, expr: &ast::Expression) -
         tree,
         mod_env,
         effective_components,
-        resolve_class_components,
+        resolvers,
     } = ctx;
     try_eval_integer_expr_with_depth_and_locals(
         expr,
         mod_env,
         effective_components,
         tree,
-        *resolve_class_components,
+        *resolvers,
         0,
         None,
     )
@@ -1014,7 +1070,7 @@ fn try_eval_integer_expr_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     depth: usize,
 ) -> Option<i64> {
     try_eval_integer_expr_with_depth_and_locals(
@@ -1022,7 +1078,7 @@ fn try_eval_integer_expr_with_depth(
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
         depth,
         None,
     )
@@ -1033,7 +1089,7 @@ fn try_eval_integer_expr_with_depth_and_locals(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: ResolveClassComponents,
+    resolvers: Resolvers<'_>,
     depth: usize,
     local_ints: Option<&FxHashMap<String, i64>>,
 ) -> Option<i64> {
@@ -1045,7 +1101,7 @@ fn try_eval_integer_expr_with_depth_and_locals(
             mod_env,
             effective_components,
             tree,
-            resolve_class_components,
+            resolvers,
         },
         local_ints,
         local_bools: None,
@@ -1127,7 +1183,7 @@ fn eval_integer_component_ref(
             env.mod_env,
             env.effective_components,
             env.tree,
-            env.resolve_class_components,
+            env.resolvers,
             depth + 1,
             local_ints,
         )
@@ -1208,7 +1264,7 @@ fn eval_integer_class_constant_ref(
         .collect::<Vec<_>>()
         .join(".");
     let class = env.tree.get_class_by_qualified_name(&class_path)?;
-    let effective_components = (env.resolve_class_components)(env.tree, class);
+    let effective_components = env.resolvers.class_components(env.tree, class);
     let field_component = effective_components.get(field_name)?;
     if !matches!(
         field_component.variability,
@@ -1223,7 +1279,7 @@ fn eval_integer_class_constant_ref(
         env.mod_env,
         &effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         depth + 1,
         local_ints,
     )
@@ -1268,7 +1324,7 @@ fn eval_integer_class_redeclare_field_ref(
     }
 
     let target_class = resolve_class_from_cref(env.tree, target_cref)?;
-    let effective_components = (env.resolve_class_components)(env.tree, target_class);
+    let effective_components = env.resolvers.class_components(env.tree, target_class);
     let field_component = effective_components.get(field_name)?;
     let value_expr = component_expr_for_structural_eval(field_component)?;
 
@@ -1277,7 +1333,7 @@ fn eval_integer_class_redeclare_field_ref(
         env.mod_env,
         &effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         depth + 1,
         local_ints,
     )
@@ -1353,7 +1409,7 @@ fn eval_integer_record_field_ref(
 
     // MLS §7.1: the record's fields include the inherited ones, so iterate its
     // effective components rather than only what the class declares itself.
-    let record_fields = (env.resolve_class_components)(env.tree, record_class);
+    let record_fields = env.resolvers.class_components(env.tree, record_class);
     let mut local_values: FxHashMap<String, i64> = FxHashMap::default();
     for (name, field_comp) in record_fields.iter() {
         let field_mod = root_comp.modifications.get(name);
@@ -1368,7 +1424,7 @@ fn eval_integer_record_field_ref(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 depth + 1,
                 Some(&local_values),
             )
@@ -1386,7 +1442,7 @@ fn eval_integer_record_field_ref(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 depth + 1,
                 Some(&local_values),
             );
@@ -1501,7 +1557,7 @@ fn resolve_record_field_override_from_mod_env(
             env.mod_env,
             env.effective_components,
             env.tree,
-            env.resolve_class_components,
+            env.resolvers,
             depth + 1,
             None,
         ) else {
@@ -1624,7 +1680,7 @@ fn eval_integer_function_call(
             env.mod_env,
             env.effective_components,
             env.tree,
-            env.resolve_class_components,
+            env.resolvers,
             depth + 1,
             local_ints,
         )

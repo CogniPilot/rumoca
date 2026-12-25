@@ -44,14 +44,14 @@ pub fn try_eval_string_expr(ctx: &InstantiateEvalCtx, expr: &ast::Expression) ->
         tree,
         mod_env,
         effective_components,
-        resolve_class_components,
+        resolvers,
     } = ctx;
     get_enum_value_with_depth(
         expr,
         mod_env,
         effective_components,
         tree,
-        *resolve_class_components,
+        *resolvers,
         None,
         0,
     )?
@@ -77,7 +77,7 @@ pub fn eval_state_select_expr_with_source_scope(
         mod_env: ctx.mod_env,
         effective_components: ctx.effective_components,
         tree: ctx.tree,
-        resolve_class_components: ctx.resolve_class_components,
+        resolvers: ctx.resolvers,
     };
     let scope_prefix = source_scope.map(ast::QualifiedName::to_flat_string);
     eval_state_select_expr_with_depth(expr, env, scope_prefix.as_deref(), 0)
@@ -103,7 +103,7 @@ fn eval_state_select_expr_with_depth(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 scope_prefix,
             )?;
             eval_state_select_expr_with_depth(&resolved_expr, env, next_scope.as_deref(), depth + 1)
@@ -176,18 +176,14 @@ fn state_select_from_modelica_literal(value: &str) -> Option<rumoca_core::StateS
 pub fn extract_binding(
     comp: &ast::Component,
     mod_env: &ast::ModificationEnvironment,
-) -> (Option<ast::Expression>, bool, Option<ast::QualifiedName>) {
+) -> (Option<ast::Expression>, bool, Option<ast::SourceScope>) {
     // Check mod_env for binding override (outer modification takes precedence)
     // The binding modification is stored under just the component name
     let binding_path = ast::QualifiedName::from_ident(&comp.name);
     if let Some(mod_value) = mod_env.get(&binding_path)
         && let Some(binding_value) = mod_value.value.component_modifier_binding_value()
     {
-        return (
-            Some(binding_value.clone()),
-            true,
-            mod_value.source_scope.clone(),
-        );
+        return (Some(binding_value.clone()), true, mod_value.written_scope());
     }
 
     // Check if the component has an explicit binding from declaration
@@ -275,7 +271,7 @@ pub fn extract_int_params_with_mods(ctx: &InstantiateEvalCtx) -> FxHashMap<Strin
         tree,
         mod_env,
         effective_components,
-        resolve_class_components,
+        resolvers,
     } = ctx;
     let mut int_params = extract_params_with_mods(effective_components, mod_env, |comp, expr| {
         if !matches!(
@@ -284,14 +280,7 @@ pub fn extract_int_params_with_mods(ctx: &InstantiateEvalCtx) -> FxHashMap<Strin
         ) {
             return None;
         }
-        try_eval_integer_expr_with_depth(
-            expr,
-            mod_env,
-            effective_components,
-            tree,
-            *resolve_class_components,
-            0,
-        )
+        try_eval_integer_expr_with_depth(expr, mod_env, effective_components, tree, *resolvers, 0)
     });
 
     // Also add dotted keys from multi-part modifications in mod_env.
@@ -312,7 +301,7 @@ pub fn extract_int_params_with_mods(ctx: &InstantiateEvalCtx) -> FxHashMap<Strin
                 mod_env,
                 effective_components,
                 tree,
-                *resolve_class_components,
+                *resolvers,
                 0,
             ) {
                 int_params.insert(dotted_key, value);
@@ -428,10 +417,11 @@ pub fn propagate_scoped_record_alias_integer_params(
     int_params: &mut FxHashMap<String, i64>,
     mod_env: &ast::ModificationEnvironment,
     instance_scope: &ast::QualifiedName,
-) {
-    let aliases = collect_scoped_record_aliases(mod_env, instance_scope);
+    scope_paths: &dyn ast::ScopePaths,
+) -> Result<(), ast::UnknownScope> {
+    let aliases = collect_scoped_record_aliases(mod_env, instance_scope, scope_paths)?;
     if aliases.is_empty() {
-        return;
+        return Ok(());
     }
 
     const MAX_ALIAS_PROPAGATION_PASSES: usize = 8;
@@ -447,12 +437,14 @@ pub fn propagate_scoped_record_alias_integer_params(
             break;
         }
     }
+    Ok(())
 }
 
 fn collect_scoped_record_aliases(
     mod_env: &ast::ModificationEnvironment,
     instance_scope: &ast::QualifiedName,
-) -> Vec<(String, String)> {
+    scope_paths: &dyn ast::ScopePaths,
+) -> Result<Vec<(String, String)>, ast::UnknownScope> {
     let mut aliases = Vec::new();
     for (target_qn, mod_value) in &mod_env.active {
         if target_qn.parts.len() != 1 {
@@ -466,16 +458,16 @@ fn collect_scoped_record_aliases(
             continue;
         };
         let alias_name = instance_scope.join(target_qn).to_flat_string();
-        let target_scope = mod_value
-            .written_scope()
-            .map(ast::ScopeView::path)
-            .unwrap_or(instance_scope);
+        let target_scope = match mod_value.written_scope() {
+            Some(scope) => ast::scope_path(scope_paths, scope)?,
+            None => instance_scope.clone(),
+        };
         let target_name = target_scope
             .join(&ast::QualifiedName::from_dotted(&target_relative))
             .to_flat_string();
         aliases.push((alias_name, target_name));
     }
-    aliases
+    Ok(aliases)
 }
 
 fn propagate_integer_alias(
@@ -708,7 +700,7 @@ mod tests {
             ast::ModificationValue::with_source_scope(
                 source.clone(),
                 Some(source),
-                Some(ast::QualifiedName::new()),
+                Some(ast::SourceScope::Root),
                 1,
             ),
         );
@@ -721,7 +713,9 @@ mod tests {
             &mut int_params,
             &mod_env,
             &ast::QualifiedName::from_dotted("cell.cell"),
-        );
+            &crate::eval_instantiate::NoScopePaths,
+        )
+        .expect("no modification here names a body");
 
         assert_eq!(int_params.get("cell.cell.cellData.nRC"), Some(&2));
     }

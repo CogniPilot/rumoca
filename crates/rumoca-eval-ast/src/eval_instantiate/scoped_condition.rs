@@ -24,7 +24,7 @@ pub(super) fn eval_scoped_string_condition_with_depth(
             env.mod_env,
             env.effective_components,
             env.tree,
-            env.resolve_class_components,
+            env.resolvers,
             scope_prefix,
         )
         .and_then(|(resolved_expr, next_scope)| {
@@ -41,7 +41,7 @@ pub(super) fn eval_scoped_string_condition_with_depth(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 depth + 1,
             )
         }),
@@ -81,7 +81,7 @@ pub(super) fn eval_scoped_string_condition_with_depth(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 depth + 1,
             )
         }),
@@ -90,7 +90,7 @@ pub(super) fn eval_scoped_string_condition_with_depth(
             env.mod_env,
             env.effective_components,
             env.tree,
-            env.resolve_class_components,
+            env.resolvers,
             depth + 1,
         ),
     }
@@ -171,7 +171,7 @@ fn eval_scoped_enum_equality(
         env.mod_env,
         env.effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         scope_prefix,
         depth,
     )?;
@@ -180,7 +180,7 @@ fn eval_scoped_enum_equality(
         env.mod_env,
         env.effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         scope_prefix,
         depth,
     )?;

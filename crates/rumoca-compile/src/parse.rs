@@ -7,7 +7,6 @@ use rayon::prelude::*;
 use rumoca_core::{SourceId, Span};
 use rumoca_ir_ast as ast;
 use std::path::Path;
-use std::sync::Once;
 
 use crate::cache_store::FamilyDir;
 use crate::merge::merge_stored_definitions;
@@ -18,21 +17,6 @@ use crate::parsed_artifact_cache::{
 use crate::parsed_artifact_cache::{
     parse_file_with_artifact_cache, resolve_parsed_artifact_cache_dir,
 };
-
-static RAYON_INIT: Once = Once::new();
-
-/// Initialize rayon thread pool with shared compiler worker sizing and 16MB stack per thread.
-/// The large stack size is needed for deep MSL class hierarchies.
-fn init_rayon_pool() {
-    RAYON_INIT.call_once(|| {
-        let num_threads = crate::parallelism::default_worker_threads();
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(num_threads)
-            .stack_size(16 * 1024 * 1024) // 16 MB per thread for deep MSL class hierarchies
-            .build_global()
-            .ok(); // Ignore error if pool already initialized
-    });
-}
 
 /// Result of successfully parsing a file: (file_path, parsed_definition)
 pub type ParseSuccess = (String, ast::StoredDefinition);
@@ -180,7 +164,7 @@ pub(crate) fn parse_files_parallel_with_cache_dir<P: AsRef<Path> + Sync>(
     paths: &[P],
     cache_dir: Option<&FamilyDir>,
 ) -> Result<Vec<(String, ast::StoredDefinition)>> {
-    init_rayon_pool();
+    crate::parallelism::ensure_worker_pool();
     paths
         .par_iter()
         .map(|path| parse_file_with_artifact_cache(path.as_ref(), cache_dir))
@@ -192,7 +176,7 @@ pub(crate) fn parse_files_parallel_with_cache_statuses<P: AsRef<Path> + Sync>(
     paths: &[P],
     cache_dir: Option<&FamilyDir>,
 ) -> Result<Vec<(String, ast::StoredDefinition, ParsedArtifactCacheStatus)>> {
-    init_rayon_pool();
+    crate::parallelism::ensure_worker_pool();
     paths
         .par_iter()
         .map(|path| parse_file_with_artifact_cache_status(path.as_ref(), cache_dir))
@@ -222,7 +206,7 @@ pub(crate) fn parse_files_parallel_lenient_with_cache_dir<P: AsRef<Path> + Sync>
     paths: &[P],
     cache_dir: Option<&FamilyDir>,
 ) -> LenientParseResult {
-    init_rayon_pool();
+    crate::parallelism::ensure_worker_pool();
     let results: Vec<_> = paths
         .par_iter()
         .map(|path| {

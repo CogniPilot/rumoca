@@ -146,6 +146,7 @@ mod model {
     const MODE_SLOTS: usize = 4;
     const NEIGHBOR_OFFSET: &[usize] = &[0, 1];
     const NEIGHBOR: &[usize] = &[0];
+    const PASS_FIXED_ROOTS: &[usize] = &[];
 
     include!("../../src/templates/rust-fixed-ode/events.rs");
 }

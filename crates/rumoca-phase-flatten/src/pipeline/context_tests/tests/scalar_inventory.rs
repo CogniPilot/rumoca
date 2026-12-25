@@ -189,11 +189,11 @@ fn inventory_model() -> flat::Model {
 fn scalar_inventory_preserves_aggregate_index_string_and_modifier_dependencies() {
     let mut ctx = Context::new();
     ctx.build_parameter_lookup(&inventory_model(), &source_backed_tree());
-    assert_eq!(ctx.parameter_values.get("n"), Some(&3));
-    assert_eq!(ctx.real_parameter_values.get("gain"), Some(&5.0));
-    assert_eq!(ctx.boolean_parameter_values.get("enabled"), Some(&true));
-    assert_eq!(ctx.parameter_values.get("emptyCount"), Some(&0));
-    assert_eq!(ctx.parameter_values.get("parent.child.chosen"), Some(&7));
+    assert_eq!(ctx.values.integers().get("n"), Some(&3));
+    assert_eq!(ctx.values.reals().get("gain"), Some(&5.0));
+    assert_eq!(ctx.values.booleans().get("enabled"), Some(&true));
+    assert_eq!(ctx.values.integers().get("emptyCount"), Some(&0));
+    assert_eq!(ctx.values.integers().get("parent.child.chosen"), Some(&7));
     for name in [
         "dimensions",
         "dimensionAlias",
@@ -202,13 +202,13 @@ fn scalar_inventory_preserves_aggregate_index_string_and_modifier_dependencies()
         "label",
         "labelAlias",
     ] {
-        assert!(ctx.aggregate_parameter_values.contains_key(name), "{name}");
-        assert!(!ctx.parameter_values.contains_key(name), "{name}");
-        assert!(!ctx.real_parameter_values.contains_key(name), "{name}");
-        assert!(!ctx.boolean_parameter_values.contains_key(name), "{name}");
+        assert!(ctx.values.aggregates().contains_key(name), "{name}");
+        assert!(!ctx.values.integers().contains_key(name), "{name}");
+        assert!(!ctx.values.reals().contains_key(name), "{name}");
+        assert!(!ctx.values.booleans().contains_key(name), "{name}");
     }
-    assert_eq!(ctx.array_dimensions.get("singleton"), Some(&vec![1]));
-    assert_eq!(ctx.array_dimensions.get("empty"), Some(&vec![0]));
+    assert_eq!(ctx.values.dimensions().get("singleton"), Some(&vec![1]));
+    assert_eq!(ctx.values.dimensions().get("empty"), Some(&vec![0]));
 }
 
 /// A value goes to the one inventory of its declared type, which the passes
@@ -226,8 +226,8 @@ fn a_parameter_is_written_to_the_inventory_of_its_effective_type_only() {
 
     let mut ctx = Context::new();
     ctx.build_parameter_lookup(&model, &source_backed_tree());
-    assert_eq!(ctx.real_parameter_values.get("gain"), Some(&3.0));
-    assert_eq!(ctx.parameter_values.get("gain"), None);
-    assert_eq!(ctx.parameter_values.get("n"), Some(&3));
-    assert_eq!(ctx.real_parameter_values.get("n"), None);
+    assert_eq!(ctx.values.reals().get("gain"), Some(&3.0));
+    assert_eq!(ctx.values.integers().get("gain"), None);
+    assert_eq!(ctx.values.integers().get("n"), Some(&3));
+    assert_eq!(ctx.values.reals().get("n"), None);
 }

@@ -275,7 +275,7 @@ fn structural_false_when_if_ignores_inactive_duplicate_target() {
     let span = test_span();
     let mut ctx = crate::Context::default();
     ctx.structural_params.insert("p".to_string());
-    ctx.boolean_parameter_values.insert("p".to_string(), false);
+    ctx.values.booleans_mut().insert("p".to_string(), false);
     let blocks = [ast::EquationBlock {
         cond: bool_expr(true, span),
         eqs: vec![

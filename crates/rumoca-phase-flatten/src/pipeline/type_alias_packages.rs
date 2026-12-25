@@ -26,7 +26,7 @@ pub(crate) fn component_type_alias_packages(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     package_def_ids: &FxHashSet<DefId>,
-) -> FxHashMap<InstanceId, DefId> {
+) -> Result<FxHashMap<InstanceId, DefId>, crate::FlattenError> {
     let class_scopes: FxHashMap<DefId, rumoca_core::ScopeId> = tree
         .scope_to_class
         .iter()
@@ -48,29 +48,42 @@ pub(crate) fn component_type_alias_packages(
                 && declares_or_inherits(class_index, package, model))
             .then_some((class.instance_id, package))
         });
-    overlay
+    let mut packages: FxHashMap<InstanceId, DefId> = FxHashMap::default();
+    for component in overlay
         .components
         .values()
         .filter(|component| component.type_reference_root_def_id.is_none())
-        .filter_map(|component| {
-            let type_class = component.type_def_id?;
-            let scope = component.declaration_scope()?.path().to_flat_string();
-            let type_path = rumoca_core::ComponentPath::from_flat_path(&component.type_name);
-            let package = match type_path.len() {
-                0 => return None,
-                1 => member_package(tree, &class_scopes, class_index, &scope, &type_path)?,
-                _ => {
-                    let head = type_path.prefix(1)?;
-                    let spelled = resolved_class(tree, &class_scopes, class_index, &scope, &head)?;
-                    alias_target(class_index, spelled)?
-                }
-            };
-            (package_def_ids.contains(&package)
-                && declares_or_inherits(class_index, package, type_class))
-            .then_some((component.instance_id, package))
-        })
-        .chain(root)
-        .collect()
+    {
+        let (Some(type_class), Some(declared_in)) =
+            (component.type_def_id, component.declaration_scope())
+        else {
+            continue;
+        };
+        let scope = class_index.qualified_name(declared_in).ok_or_else(|| {
+            crate::FlattenError::missing_source_context(format!(
+                "component `{}` is declared in {}, a class the class tree does not hold",
+                component.qualified_name.to_flat_string(),
+                ast::UnknownScope(ast::SourceScope::Lexical(declared_in))
+            ))
+        })?;
+        let type_path = rumoca_core::ComponentPath::from_flat_path(&component.type_name);
+        let package = match type_path.len() {
+            0 => None,
+            1 => member_package(tree, &class_scopes, class_index, scope, &type_path),
+            _ => type_path.prefix(1).and_then(|head| {
+                resolved_class(tree, &class_scopes, class_index, scope, &head)
+                    .and_then(|spelled| alias_target(class_index, spelled))
+            }),
+        };
+        if let Some(package) = package.filter(|package| {
+            package_def_ids.contains(package)
+                && declares_or_inherits(class_index, *package, type_class)
+        }) {
+            packages.insert(component.instance_id, package);
+        }
+    }
+    packages.extend(root);
+    Ok(packages)
 }
 
 /// For a type named by one identifier (`ExtendedProperties medium` written

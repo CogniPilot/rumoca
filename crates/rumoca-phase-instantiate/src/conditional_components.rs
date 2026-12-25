@@ -10,8 +10,8 @@
 
 use super::{
     IndexMap, InstantiateContext, InstantiateError, InstantiateEvalCtx, InstantiateResult,
-    OuterValues, ast, evaluate_component_condition_with_outer_values, find_class_in_tree,
-    resolve_effective_components_for_eval,
+    OuterValues, Resolvers, ast, evaluate_component_condition_with_outer_values,
+    find_class_in_tree, resolve_effective_components_for_eval,
 };
 
 impl InstantiateContext {
@@ -161,11 +161,13 @@ pub(crate) fn mark_disabled_component_if_needed(
         return Ok(false);
     };
 
+    let scope_paths = ctx.scope_paths();
+
     let eval_ctx = InstantiateEvalCtx {
         tree: scope.tree,
         mod_env: ctx.mod_env(),
         effective_components: scope.effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     let Some(condition_value) = decide_condition(&eval_ctx, cond, scope) else {
         if condition_deferrable_to_synthesized_inner(

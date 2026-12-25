@@ -185,7 +185,6 @@ fn run_worker_process(
         Command::new(worker_exe)
     };
     command
-        .env("RAYON_NUM_THREADS", "1")
         .env("MIMALLOC_ARENA_EAGER_COMMIT", "0")
         .env("MIMALLOC_PURGE_DELAY", "0");
     command.arg("--request-json").arg(request_json);

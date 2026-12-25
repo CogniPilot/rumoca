@@ -4,6 +4,7 @@ import {oceanLighting} from './ocean-lighting.mjs';
 import {worldRenderPose} from './render-system.mjs';
 import {mountBrowserBevyHud} from './browser-bevy-hud.mjs';
 import {createBrowserViewport} from './browser-viewport.mjs';
+import {frameQueue} from './frame-queue.mjs';
 import {cameraSystem,modelCameraComponents} from './camera-system.mjs';
 import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
@@ -396,6 +397,7 @@ async function run(saved=readReset(),carried){
   renderer.debug.checkShaderErrors=mpDebug||url.searchParams.has('debugShaders');
   renderer.setPixelRatio(Math.min(mobile ? .8 : 1,devicePixelRatio));renderer.toneMapping=T.ACESFilmicToneMapping;
   cleanup(()=>{renderer.dispose();renderer.forceContextLoss();});
+  const frames=frameQueue(renderer.getContext());
   const sharedViewport=createBrowserViewport(renderer.domElement,$('sceneRenderer'),url,signal,{
     ocean:true,modelicaAvailable:document.body.dataset.modelicaOcean==='true',up:[0,0,1]
   });
@@ -5106,13 +5108,15 @@ async function run(saved=readReset(),carried){
     const knots=(w*knotsPerMetrePerSecond).toFixed(1)+' kn';
     $('windOut').value=knots;$('wind').setAttribute('aria-valuetext',knots);}
   $('wind').oninput=()=>{applyWind();remote.changeWeather('wind',Number($('wind').value));};
-  function resize(){
+  function sizeCanvas(){
     const pixelScale=oceanPixelRatio(profile,mobile,innerWidth,innerHeight,devicePixelRatio,resolution.scale);
     renderer.setDrawingBufferSize(innerWidth,innerHeight,pixelScale);
     if(!profile.skipCaptures)ocean.resizeCaptures(resolution.scale);
     camera.aspect=innerWidth/innerHeight;
     camera.updateProjectionMatrix();
   }
+  // A resized canvas is blank, so its next frame is always drawn.
+  function resize(){sizeCanvas();frames.clear();}
   resize();on(window,'resize',resize);
   const sprayPose=new Float64Array(6);
   const hullDisplay=displayPose(),flightDisplay=displayPose(),committeeDisplay=displayPose(),motorDisplay=motor?displayPose():null;
@@ -5788,7 +5792,8 @@ async function run(saved=readReset(),carried){
     // Track small refresh-clock drift (e.g. 59.94 Hz) without alternating
     // between one and three refreshes when timestamps straddle the deadline.
     if(Math.abs(now-drawDeadline)<.5)drawDeadline=now;
-    if(now<drawDeadline){requestAnimationFrame(draw);return;}
+    // A frame is due only once the GPU has room for it.
+    if(now<drawDeadline||!frames.ready()){requestAnimationFrame(draw);return;}
     const scheduledAt=drawDeadline;
     const missedSlots=Math.max(0,Math.floor((now-scheduledAt)/renderInterval));
     drawDeadline+=renderInterval;
@@ -5978,7 +5983,8 @@ async function run(saved=readReset(),carried){
       }
       const denseFleet=remote.npc.habitat.vessels.length>=3;
       // Preserve thin rigging and water highlights at the selected desktop High resolution.
-      if(frame?.gapMs>0&&resolution.sample(frame))resize();
+      // This frame draws the resized canvas.
+      if(frame?.gapMs>0&&resolution.sample(frame))sizeCanvas();
       const frameSeconds=Math.max(0,Math.min(.22,(now-prev)/1000));prev=now;
       // Encode incoming fields against the surface at this draw time. At
       // lower frame rates, the preceding draw can be half a wake tick behind.
@@ -7250,6 +7256,8 @@ async function run(saved=readReset(),carried){
       if(probe)probe.end(drawEndedAt,t,{inlinePhysicsMs,renderContext,waveFieldMs,npcDrawMs,wildlifeDrawMs,networkFrameMs,
         audio:{effects:audio.timing(),music:musicRadio.timing()}});
       performanceTimeline.tick(drawEndedAt);
+      // A selected shared viewport draws in its own context.
+      if(!sharedViewport?.selected)frames.submitted();
       requestAnimationFrame(draw);
     }catch(error){clearInterval(physicsTimer);showStartupError(error);}
   }

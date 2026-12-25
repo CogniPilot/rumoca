@@ -707,6 +707,12 @@ impl ScalarExecutionView<'_> {
     ) -> Result<ModeSearch, RuntimeSolveError> {
         let limit = self.event_schedule().mode_search_relations();
         let candidates = self.mode_candidates(history, input.p)?;
+        if candidates.is_empty() {
+            let roots = changed_pass_fixed_roots(&self.model.problem.events, history, input.p);
+            if !roots.is_empty() {
+                return Ok(ModeSearch::PreDriven { roots });
+            }
+        }
         let mut roots = Vec::with_capacity(candidates.len());
         for (root, _) in &candidates {
             roots.push(*root);
@@ -768,24 +774,35 @@ impl ScalarExecutionView<'_> {
                  mode search (limit {limit} relations) cannot cover",
                 input.t
             ))),
+            ModeSearch::PreDriven { roots } => Err(RuntimeSolveError::solve_ir(format!(
+                "event iteration at t={} does not settle: relations {roots:?} read only \
+                 values fixed for a pass, and they keep changing as pre advances, so no \
+                 mode of a pass can settle them",
+                input.t
+            ))),
         }
     }
 
     /// Roots whose relation memory differs across the cycle, and every root
     /// with relation memory that reads a coordinate one of them reads, with
-    /// their memory parameters.
+    /// their memory parameters. The roots Solve IR lists as fixed for the
+    /// pass (`SolveEventPartition::pass_fixed_relation_roots`) are left out: their
+    /// side changes only when `pre` advances.
     fn mode_candidates(
         &self,
         history: &std::collections::VecDeque<(Vec<f64>, Vec<f64>)>,
         p: &[f64],
     ) -> Result<Vec<(usize, usize)>, RuntimeSolveError> {
         let events = &self.model.problem.events;
+        let fixed = &events.pass_fixed_relation_roots;
         let targets = events
             .root_relation_memory_targets
             .iter()
             .enumerate()
             .filter_map(|(root, target)| match target {
-                Some(solve::ScalarSlot::P { index, .. }) => Some((root, *index)),
+                Some(solve::ScalarSlot::P { index, .. }) if fixed.binary_search(&root).is_err() => {
+                    Some((root, *index))
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -1329,14 +1346,18 @@ impl ScalarExecutionView<'_> {
         clocks_tick
     }
 
-    pub fn eval_event_actions(
-        &self,
+    /// Every event action's condition at one point, before any action runs or
+    /// reports: the values, the parameter view they were read with, and the
+    /// event observations that view used.
+    fn event_action_values<'v>(
+        &'v self,
         y: &[f64],
-        p: &[f64],
+        p: &'v [f64],
         event_pre_p: &[f64],
         t: f64,
         row_filter: EventUpdateRowFilter,
-    ) -> Result<EventActionOutcome, RuntimeSolveError> {
+        selected: &dyn Fn(usize) -> bool,
+    ) -> Result<EventActionValues<'v>, RuntimeSolveError> {
         let events = &self.model.problem.events;
         // A clock ticks in the passes that run its rows: a pass settling only
         // unowned rows (the initialization instant before a phase-zero tick,
@@ -1353,7 +1374,7 @@ impl ScalarExecutionView<'_> {
         let mut active_rows = self.scalar.event_action_active_row_indices.borrow_mut();
         active_rows.clear();
         for (row, action) in events.actions.iter().enumerate() {
-            if self.scalar.event_transaction_coverage.event_actions[row] {
+            if self.scalar.event_transaction_coverage.event_actions[row] || !selected(row) {
                 continue;
             }
             let active = match action.clock_owner {
@@ -1378,6 +1399,79 @@ impl ScalarExecutionView<'_> {
             context,
         )?;
         self.project_event_transaction_action_values(t, row_filter, &mut values)?;
+        Ok(EventActionValues {
+            values,
+            action_p,
+            observations,
+        })
+    }
+
+    /// The message of the first error-level assertion broken at `(y, p, t)`
+    /// among those that read no solver coordinate outside `reads`, read
+    /// without running or reporting any action.
+    ///
+    /// A solve that stops leaves every coordinate it did not reach at its
+    /// seed. An assertion confined to the coordinates of the row the solve
+    /// stopped on reads exactly the values that row was evaluated with, so
+    /// its verdict belongs to that point; any other assertion could be
+    /// reading a seed, and is not asked.
+    pub(crate) fn assertion_broken_within(
+        &self,
+        reads: &[std::ops::Range<usize>],
+        (y, p, t): (&[f64], &[f64], f64),
+    ) -> Result<Option<String>, RuntimeSolveError> {
+        let actions = &self.model.problem.events.actions;
+        let conditions = &self.scalar.event_action_conditions;
+        let confined = |action: usize| {
+            matches!(actions[action].kind, solve::SolveEventActionKind::Assert)
+                && actions[action].clock_owner.is_none()
+                && conditions
+                    .block()
+                    .output_position(action)
+                    .and_then(|(program, _)| conditions.program_y_input_ranges(program))
+                    .is_some_and(|ranges| ranges_within(&ranges, reads))
+        };
+        let EventActionValues {
+            values,
+            action_p,
+            observations,
+        } = self.event_action_values(y, p, p, t, EventUpdateRowFilter::UnownedOnly, &confined)?;
+        let context = RowEvalContext {
+            event_observations: Some(&observations),
+            ..self.row_eval_context()
+        };
+        for (action, value) in values.iter().enumerate() {
+            if *value > 0.5 && confined(action) {
+                return self
+                    .event_action_message(
+                        &actions[action],
+                        RowEvalPoint { y, p: &action_p, t },
+                        context,
+                    )
+                    .map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn eval_event_actions(
+        &self,
+        y: &[f64],
+        p: &[f64],
+        event_pre_p: &[f64],
+        t: f64,
+        row_filter: EventUpdateRowFilter,
+    ) -> Result<EventActionOutcome, RuntimeSolveError> {
+        let events = &self.model.problem.events;
+        let EventActionValues {
+            values,
+            action_p,
+            observations,
+        } = self.event_action_values(y, p, event_pre_p, t, row_filter, &|_| true)?;
+        let context = RowEvalContext {
+            event_observations: Some(&observations),
+            ..self.row_eval_context()
+        };
         let mut request = solve_eval::EventActionRequest::Continue;
         for (value, action) in values.iter().zip(&events.actions) {
             if *value <= 0.5 {
@@ -1423,187 +1517,6 @@ impl ScalarExecutionView<'_> {
                 Ok(EventActionOutcome::Terminated { time: t, message })
             }
         }
-    }
-
-    pub fn record_visible_sample(
-        &self,
-        data: &mut [Vec<f64>],
-        solver_y: &[f64],
-        params: &[f64],
-        t: f64,
-    ) -> Result<(), RuntimeSolveError> {
-        let mut values = self.scalar.visible_scratch.borrow_mut();
-        self.visible_values_into(solver_y, params, t, &mut values)?;
-        push_visible_values(data, &values)
-    }
-
-    pub fn visible_values(
-        &self,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
-    ) -> Result<Vec<f64>, RuntimeSolveError> {
-        let mut values = Vec::new();
-        self.visible_values_into(y, params, t, &mut values)?;
-        Ok(values)
-    }
-
-    pub(super) fn visible_values_into(
-        &self,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
-        values: &mut Vec<f64>,
-    ) -> Result<(), RuntimeSolveError> {
-        if let Some(plan) = &self.scalar.visible_value_plan {
-            resize_runtime_values(values, plan.entries.len(), 0.0, "visible values")?;
-            self.write_planned_visible_values(plan, y, params, t, values)?;
-            return Ok(());
-        }
-        if self.scalar.visible_value_rows.len() == self.model.visible_projection.scalar_count() {
-            resize_runtime_values(
-                values,
-                self.scalar.visible_value_rows.len(),
-                0.0,
-                "visible values",
-            )?;
-            self.eval_lifecycle_block(
-                &self.scalar.visible_value_rows,
-                RowEvalPoint { y, p: params, t },
-                values,
-            )?;
-            return Ok(());
-        }
-        if self.scalar.lifecycle().is_some() {
-            return Err(RuntimeSolveError::solve_ir(
-                "prepared visible output extent differs from its source",
-            ));
-        }
-        let computed =
-            visible_values_with_context(&self.model, y, params, t, self.row_eval_context())?;
-        copy_runtime_values_into(values, &computed, "visible values")
-    }
-
-    pub(super) fn write_planned_visible_values(
-        &self,
-        plan: &VisibleValuePlan,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
-        values: &mut [f64],
-    ) -> Result<(), RuntimeSolveError> {
-        for (slot, entry) in values.iter_mut().zip(plan.entries.iter().copied()) {
-            if let VisibleValuePlanEntry::Direct(source) = entry {
-                *slot = direct_visible_value(source, y, params, t)?;
-            }
-        }
-        if !plan.expression_rows.is_empty() {
-            self.eval_visible_expression_rows(
-                &plan.expression_rows,
-                RowEvalPoint { y, p: params, t },
-                values,
-            )?;
-            copy_grouped_expression_values(plan, values)?;
-        }
-        Ok(())
-    }
-
-    /// Evaluate the visible expression rows `rows`, each into its own slot of
-    /// `values`: the one evaluator of a planned read, full or selected.
-    pub(super) fn eval_visible_expression_rows(
-        &self,
-        rows: &[usize],
-        point: RowEvalPoint<'_>,
-        values: &mut [f64],
-    ) -> Result<(), RuntimeSolveError> {
-        self.eval_single_output_rows_with_native(
-            SpecializedRows {
-                block: &self.scalar.visible_value_rows,
-                cache: &self.scalar.compiled_visible_rows,
-                failed: &self.scalar.failed_visible_rows,
-            },
-            rows,
-            point,
-            values,
-        )
-    }
-
-    pub fn visible_values_for_names(
-        &self,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
-        names: &[String],
-    ) -> Result<IndexMap<String, f64>, RuntimeSolveError> {
-        if self.scalar.visible_value_rows.len() == self.model.visible_projection.scalar_count() {
-            return self.visible_values_for_names_from_rows(y, params, t, names);
-        }
-        let all_values = self.visible_values(y, params, t)?;
-        let mut values = IndexMap::new();
-        reserve_runtime_index_map_capacity(&mut values, names.len(), "visible name values")?;
-        for name in names {
-            let Some(idx) = self.scalar.visible_name_index.get(name).copied() else {
-                continue;
-            };
-            let value = all_values.get(idx).copied().ok_or_else(|| {
-                visible_value_index_error(name, idx, all_values.len(), "visible values")
-            })?;
-            values.insert(name.clone(), value);
-        }
-        Ok(values)
-    }
-
-    pub(super) fn visible_values_for_names_from_rows(
-        &self,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
-        names: &[String],
-    ) -> Result<IndexMap<String, f64>, RuntimeSolveError> {
-        let mut values = IndexMap::new();
-        reserve_runtime_index_map_capacity(&mut values, names.len(), "visible row name values")?;
-        for name in names {
-            if let Some(value) = self.visible_value_from_row(name, y, params, t)? {
-                values.insert(name.clone(), value);
-            }
-        }
-        Ok(values)
-    }
-
-    pub(super) fn visible_value_from_row(
-        &self,
-        name: &str,
-        y: &[f64],
-        params: &[f64],
-        t: f64,
-    ) -> Result<Option<f64>, RuntimeSolveError> {
-        let Some(idx) = self.scalar.visible_name_index.get(name).copied() else {
-            return Ok(None);
-        };
-        if idx >= self.scalar.visible_value_rows.len() {
-            return Err(visible_value_index_error(
-                name,
-                idx,
-                self.scalar.visible_value_rows.len(),
-                "visible value rows",
-            ));
-        }
-        let value = if self.scalar.lifecycle().is_some() {
-            self.eval_lifecycle_row(
-                &self.scalar.visible_value_rows,
-                idx,
-                RowEvalPoint { y, p: params, t },
-            )?
-        } else {
-            self.scalar.visible_value_rows.eval_row_with_context(
-                idx,
-                y,
-                params,
-                t,
-                self.row_eval_context(),
-            )?
-        };
-        Ok(Some(value))
     }
 
     pub(crate) fn populate_solver_y_from_state(
@@ -1827,6 +1740,30 @@ enum ModeSearch {
     /// The cycle has no relation candidates, or more than `limit`, so it was
     /// not searched.
     Unsearched { roots: Vec<usize>, limit: usize },
+    /// Every relation that changed across the cycle is fixed for a pass: the
+    /// values change only as `pre` advances, so no mode of a pass settles them.
+    PreDriven { roots: Vec<usize> },
+}
+
+/// The roots Solve IR lists as fixed for a pass whose relation memory differs
+/// across the recorded passes, in root order.
+fn changed_pass_fixed_roots(
+    events: &solve::SolveEventPartition,
+    history: &std::collections::VecDeque<(Vec<f64>, Vec<f64>)>,
+    p: &[f64],
+) -> Vec<usize> {
+    events
+        .pass_fixed_relation_roots
+        .iter()
+        .copied()
+        .filter(|&root| {
+            matches!(
+                events.root_relation_memory_targets.get(root),
+                Some(Some(solve::ScalarSlot::P { index, .. }))
+                    if history.iter().any(|(_, prior)| prior[*index] != p[*index])
+            )
+        })
+        .collect()
 }
 
 /// Remove the pinned sides of every root in `roots`, keeping the others in order.
@@ -1848,6 +1785,24 @@ fn mode_sides(mode: usize, count: usize) -> Vec<f64> {
         sides.push(if mode >> bit & 1 == 1 { 1.0 } else { 0.0 });
     }
     sides
+}
+
+/// Every event action's condition at one point, with the parameter view and
+/// event observations they were read with.
+struct EventActionValues<'v> {
+    values: Vec<f64>,
+    action_p: std::borrow::Cow<'v, [f64]>,
+    observations: solve_eval::CheckedEventObservationContext<'v>,
+}
+
+/// Whether every interval of `ranges` lies inside one interval of `reads`,
+/// both sorted and merged as `row_y_input_ranges` returns them.
+fn ranges_within(ranges: &[std::ops::Range<usize>], reads: &[std::ops::Range<usize>]) -> bool {
+    ranges.iter().all(|range| {
+        reads
+            .iter()
+            .any(|read| read.start <= range.start && range.end <= read.end)
+    })
 }
 
 #[cfg(test)]

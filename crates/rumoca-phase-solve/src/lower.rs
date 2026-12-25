@@ -147,7 +147,7 @@ pub(crate) fn lower_solve_problem(
     problem.continuous.refresh_owners =
         crate::continuous_refresh_owners(&mut problem, primary, &pure_calls, profile)
             .map_err(eval_error)?;
-    solve::issue_native_assignment_schedule_with_calls(&mut problem, &pure_calls);
+    solve::issue_lowered_lists_with_calls(&mut problem, &pure_calls);
     solve::validate_problem_pure_call_sites(&problem, &pure_calls)?;
     Ok((problem, pure_calls, warnings))
 }

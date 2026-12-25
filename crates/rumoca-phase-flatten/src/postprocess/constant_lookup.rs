@@ -162,7 +162,7 @@ pub(super) fn scalar_parameter_literal(
     span: rumoca_core::Span,
     ctx: &Context,
 ) -> Option<rumoca_core::Expression> {
-    if let Some(v) = ctx.real_parameter_values.get(key)
+    if let Some(v) = ctx.values.reals().get(key)
         && v.is_finite()
     {
         return Some(rumoca_core::Expression::Literal {
@@ -170,19 +170,20 @@ pub(super) fn scalar_parameter_literal(
             span,
         });
     }
-    if let Some(v) = ctx.parameter_values.get(key) {
+    if let Some(v) = ctx.values.integers().get(key) {
         return Some(rumoca_core::Expression::Literal {
             value: rumoca_core::Literal::Integer(*v),
             span,
         });
     }
-    if let Some(v) = ctx.boolean_parameter_values.get(key) {
+    if let Some(v) = ctx.values.booleans().get(key) {
         return Some(rumoca_core::Expression::Literal {
             value: rumoca_core::Literal::Boolean(*v),
             span,
         });
     }
-    ctx.enum_parameter_values
+    ctx.values
+        .enumerations()
         .get(key)
         .map(|v| rumoca_core::Expression::VarRef {
             name: rumoca_core::Reference::generated(v.clone()),
@@ -192,13 +193,15 @@ pub(super) fn scalar_parameter_literal(
 }
 
 pub(super) fn reference_key_has_array_shape(key: &str, ctx: &Context, scope: &str) -> bool {
-    ctx.array_dimensions
+    ctx.values
+        .dimensions()
         .get(key)
         .is_some_and(|dims| !dims.is_empty())
         || scoped_lookup_candidates(key, scope)
             .into_iter()
             .any(|candidate| {
-                ctx.array_dimensions
+                ctx.values
+                    .dimensions()
                     .get(&candidate)
                     .is_some_and(|dims| !dims.is_empty())
             })
@@ -414,15 +417,15 @@ fn resolve_alias_target_with_scope(name: &str, scope: &str, ctx: &Context) -> Op
 
 fn constant_key_or_prefix_exists(name: &str, ctx: &Context) -> bool {
     ctx.constant_values.contains_key(name)
-        || ctx.real_parameter_values.contains_key(name)
-        || ctx.parameter_values.contains_key(name)
-        || ctx.boolean_parameter_values.contains_key(name)
-        || ctx.enum_parameter_values.contains_key(name)
+        || ctx.values.reals().contains_key(name)
+        || ctx.values.integers().contains_key(name)
+        || ctx.values.booleans().contains_key(name)
+        || ctx.values.enumerations().contains_key(name)
         || map_has_key_prefix(&ctx.constant_values, name)
-        || map_has_key_prefix(&ctx.real_parameter_values, name)
-        || map_has_key_prefix(&ctx.parameter_values, name)
-        || map_has_key_prefix(&ctx.boolean_parameter_values, name)
-        || map_has_key_prefix(&ctx.enum_parameter_values, name)
+        || map_has_key_prefix(ctx.values.reals(), name)
+        || map_has_key_prefix(ctx.values.integers(), name)
+        || map_has_key_prefix(ctx.values.booleans(), name)
+        || map_has_key_prefix(ctx.values.enumerations(), name)
 }
 
 fn map_has_key_prefix<T>(map: &rustc_hash::FxHashMap<String, T>, prefix: &str) -> bool {
@@ -499,7 +502,7 @@ pub(crate) fn resolve_constant_field_access(
         if let Some(value) = ctx.constant_values.get(&key) {
             return Some(value.clone().with_span(span));
         }
-        if let Some(value) = ctx.real_parameter_values.get(&key)
+        if let Some(value) = ctx.values.reals().get(&key)
             && value.is_finite()
         {
             return Some(rumoca_core::Expression::Literal {
@@ -507,19 +510,19 @@ pub(crate) fn resolve_constant_field_access(
                 span,
             });
         }
-        if let Some(value) = ctx.parameter_values.get(&key) {
+        if let Some(value) = ctx.values.integers().get(&key) {
             return Some(rumoca_core::Expression::Literal {
                 value: rumoca_core::Literal::Integer(*value),
                 span,
             });
         }
-        if let Some(value) = ctx.boolean_parameter_values.get(&key) {
+        if let Some(value) = ctx.values.booleans().get(&key) {
             return Some(rumoca_core::Expression::Literal {
                 value: rumoca_core::Literal::Boolean(*value),
                 span,
             });
         }
-        if let Some(value) = ctx.enum_parameter_values.get(&key) {
+        if let Some(value) = ctx.values.enumerations().get(&key) {
             return Some(rumoca_core::Expression::VarRef {
                 name: rumoca_core::Reference::generated(value.clone()),
                 subscripts: vec![],

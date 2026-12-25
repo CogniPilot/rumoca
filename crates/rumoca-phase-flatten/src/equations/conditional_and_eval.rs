@@ -516,7 +516,7 @@ pub(crate) fn try_eval_integer_with_ctx(
             #[cfg(feature = "tracing")]
             if val.is_none() {
                 let qualified_name = build_qualified_name(prefix, cr);
-                debug!(param = %qualified_name, known_params = ?ctx.parameter_values.keys().take(10).collect::<Vec<_>>(), "parameter not found in any scope");
+                debug!(param = %qualified_name, known_params = ?ctx.values.integers().keys().take(10).collect::<Vec<_>>(), "parameter not found in any scope");
             }
             val
         }
@@ -1559,24 +1559,24 @@ fn substitute_index_in_subscript(
 ///
 /// If a ClassTree is provided, functions will be looked up on-demand during evaluation.
 pub(crate) fn build_eval_context(ctx: &Context, tree: Option<&ClassTree>) -> EvalContext {
-    let parameter_capacity = ctx.parameter_values.len()
-        + ctx.boolean_parameter_values.len()
-        + ctx.enum_parameter_values.len()
-        + ctx.array_dimensions.len();
+    let parameter_capacity = ctx.values.integers().len()
+        + ctx.values.booleans().len()
+        + ctx.values.enumerations().len()
+        + ctx.values.dimensions().len();
     let mut eval_ctx = EvalContext::with_capacity(parameter_capacity, 0, ctx.functions.len() * 2);
 
     // Add integer parameters
-    for (name, value) in &ctx.parameter_values {
+    for (name, value) in ctx.values.integers() {
         eval_ctx.add_parameter(name.clone(), Value::Integer(*value));
     }
 
     // Add boolean parameters
-    for (name, value) in &ctx.boolean_parameter_values {
+    for (name, value) in ctx.values.booleans() {
         eval_ctx.add_parameter(name.clone(), Value::Bool(*value));
     }
 
     // Add enum parameters
-    for (name, value) in &ctx.enum_parameter_values {
+    for (name, value) in ctx.values.enumerations() {
         // The value is a qualified enum literal like "Type.Literal"
         // Parse it into type and literal parts
         if let Some((type_name, literal)) = crate::path_utils::scope_split(value) {
@@ -1590,7 +1590,7 @@ pub(crate) fn build_eval_context(ctx: &Context, tree: Option<&ClassTree>) -> Eva
     // Add array dimensions as array values (for size() evaluation)
     // This is a simplified representation - we create arrays of the right size
     // but with placeholder values, since we mainly need the dimensions
-    for (name, dims) in &ctx.array_dimensions {
+    for (name, dims) in ctx.values.dimensions() {
         if dims.len() == 1 {
             // 1D array
             let arr: Vec<Value> = (0..dims[0]).map(|_| Value::Integer(0)).collect();

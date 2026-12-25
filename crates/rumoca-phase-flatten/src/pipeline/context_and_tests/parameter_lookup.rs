@@ -30,11 +30,7 @@ impl Context {
         Self {
             declared_dimensions: std::sync::Arc::default(),
             declared_constants: std::cell::OnceCell::new(),
-            parameter_values: rustc_hash::FxHashMap::default(),
-            real_parameter_values: rustc_hash::FxHashMap::default(),
-            boolean_parameter_values: rustc_hash::FxHashMap::default(),
-            enum_parameter_values: rustc_hash::FxHashMap::default(),
-            aggregate_parameter_values: rustc_hash::FxHashMap::default(),
+            values: Default::default(),
             resource_roots: rumoca_core::resource_roots::ResourceRoots::new(),
             declared_enumeration_literals: Default::default(),
             constant_values: rustc_hash::FxHashMap::default(),
@@ -62,7 +58,6 @@ impl Context {
             declared_types: rustc_hash::FxHashMap::default(),
             flat_parameter_constant_keys: rustc_hash::FxHashSet::default(),
             expanded_component_keys: rustc_hash::FxHashSet::default(),
-            array_dimensions: rustc_hash::FxHashMap::default(),
             structural_params: std::collections::HashSet::new(),
             non_structural_params: std::collections::HashSet::new(),
             tunable_params: std::collections::HashSet::new(),
@@ -340,19 +335,18 @@ impl Context {
             }
 
             // Propagate integer value if available
-            if !self.parameter_values.contains_key(*name)
-                && let Some(val) = self.parameter_values.get(&resolved).copied()
+            if !self.values.integers().contains_key(*name)
+                && let Some(val) = self.values.integers().get(&resolved).copied()
             {
-                self.parameter_values.insert((*name).to_string(), val);
+                self.values.integers_mut().insert((*name).to_string(), val);
                 progress = true;
             }
 
             // Propagate boolean value if available
-            if !self.boolean_parameter_values.contains_key(*name)
-                && let Some(val) = self.boolean_parameter_values.get(&resolved).copied()
+            if !self.values.booleans().contains_key(*name)
+                && let Some(val) = self.values.booleans().get(&resolved).copied()
             {
-                self.boolean_parameter_values
-                    .insert((*name).to_string(), val);
+                self.values.booleans_mut().insert((*name).to_string(), val);
                 progress = true;
             }
 
@@ -360,18 +354,22 @@ impl Context {
             // Skip when the name passes through an expanded array component element,
             // since alias resolution would point to the parent array's dims.
             if !has_embedded_array_subscript_in_parent(name)
-                && !self.array_dimensions.contains_key(*name)
-                && let Some(dims) = self.array_dimensions.get(&resolved).cloned()
+                && !self.values.dimensions().contains_key(*name)
+                && let Some(dims) = self.values.dimensions().get(&resolved).cloned()
             {
-                self.array_dimensions.insert((*name).to_string(), dims);
+                self.values
+                    .dimensions_mut()
+                    .insert((*name).to_string(), dims);
                 progress = true;
             }
 
             // Propagate enum values if available
-            if !self.enum_parameter_values.contains_key(*name)
-                && let Some(val) = self.enum_parameter_values.get(&resolved).cloned()
+            if !self.values.enumerations().contains_key(*name)
+                && let Some(val) = self.values.enumerations().get(&resolved).cloned()
             {
-                self.enum_parameter_values.insert((*name).to_string(), val);
+                self.values
+                    .enumerations_mut()
+                    .insert((*name).to_string(), val);
                 progress = true;
             }
         }

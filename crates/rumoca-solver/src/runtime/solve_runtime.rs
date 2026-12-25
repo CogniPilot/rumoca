@@ -119,6 +119,7 @@ mod refresh_static_cache;
 use refresh_static_cache::StaticRefreshCache;
 mod complete_derivative;
 mod relation_memory;
+mod visible_values;
 pub use reference_reverse::ReferenceReverseExecution;
 mod seed_linearization;
 mod sensitivity;

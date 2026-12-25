@@ -275,3 +275,18 @@ fn post_commit_reachability_does_not_cross_relation_evaluation() {
         [false, false]
     );
 }
+
+#[test]
+fn a_root_is_fixed_for_the_pass_only_when_it_reads_no_coordinate_and_no_varying_parameter() {
+    let roots = block(vec![
+        vec![
+            LinearOp::LoadY { dst: 0, index: 0 },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+        load_p(5),
+        load_p(7),
+    ]);
+    let fixed =
+        crate::certificate::root_outputs_reading_only_fixed_parameters(&roots, |index| index == 5);
+    assert_eq!(fixed, [false, false, true]);
+}

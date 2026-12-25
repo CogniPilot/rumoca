@@ -133,11 +133,12 @@ fn test_array_element_binding_preserves_modifier_source_scope() {
             attributes: &[],
         },
     };
+    let bodies = crate::scope_paths::test_support::TestBodies::default();
     let source = make_comp_ref_expr(&["outer", "x"]);
     let parent_mod = ast::ModificationValue::with_source_scope(
         source.clone(),
         Some(source),
-        Some(ast::QualifiedName::from_dotted("outerScope")),
+        Some(bodies.scope("outerScope")),
         2,
     );
 
@@ -146,12 +147,12 @@ fn test_array_element_binding_preserves_modifier_source_scope() {
         &make_comp_ref_expr(&["resolved", "x"]),
         &[2],
         &parent_mod,
-        Some(ast::QualifiedName::from_dotted("declarationScope")),
+        Some(bodies.scope("declarationScope")),
     )
     .expect("array element binding modification should succeed");
 
     assert_eq!(
-        value.source_scope.map(|scope| scope.to_flat_string()),
+        value.source_scope.map(|scope| bodies.render(scope)),
         Some("outerScope".to_string())
     );
     assert_eq!(
@@ -207,6 +208,7 @@ fn test_resolve_mod_to_array_symmetric_orientation_with_unary_minus() {
         &rumoca_ir_ast::ModificationEnvironment::default(),
         &IndexMap::default(),
         &ast::ClassTree::default(),
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
     );
 
     let ast::Expression::Array { elements, .. } = resolved else {
@@ -227,6 +229,7 @@ fn test_resolve_mod_to_array_fill_constructor() {
         &rumoca_ir_ast::ModificationEnvironment::default(),
         &IndexMap::default(),
         &ast::ClassTree::default(),
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
     );
 
     let ast::Expression::Array { elements, .. } = resolved else {
@@ -457,6 +460,7 @@ fn test_resolve_mod_to_array_substitutes_comprehension_index_in_class_modificati
         &rumoca_ir_ast::ModificationEnvironment::default(),
         &IndexMap::default(),
         &ast::ClassTree::default(),
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
     );
     let ast::Expression::Array { elements, .. } = resolved else {
         panic!("class modification comprehension should resolve to an array");
@@ -630,6 +634,7 @@ fn test_distribute_mods_for_element_fill_modifier() {
         &rumoca_ir_ast::ModificationEnvironment::default(),
         &IndexMap::default(),
         &ast::ClassTree::default(),
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
     );
     assert_eq!(
         resolved_mods.len(),

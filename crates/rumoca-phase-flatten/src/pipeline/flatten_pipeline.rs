@@ -12,20 +12,45 @@ pub(crate) struct FlattenGraphData {
 }
 
 pub(crate) struct OverlayScopeIndex<'a> {
+    overlay: &'a ast::InstanceOverlay,
     classes: rustc_hash::FxHashMap<ast::QualifiedName, &'a ast::ClassInstanceData>,
     components: rustc_hash::FxHashMap<ast::QualifiedName, &'a ast::InstanceData>,
+    /// The path of each class body, by its id.
+    bodies: rustc_hash::FxHashMap<ast::BodyId, &'a ast::QualifiedName>,
+    /// The path of each lexical class.
+    class_paths: ast::ClassPaths,
+    root: ast::QualifiedName,
+}
+
+/// A written scope and its path: the scope keys the import caches, and
+/// names are built under the path.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Scope<'s> {
+    pub(crate) id: ast::SourceScope,
+    path: &'s ast::QualifiedName,
+}
+
+impl<'s> Scope<'s> {
+    pub(crate) fn path(self) -> &'s ast::QualifiedName {
+        self.path
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct ImportCaches {
-    instance: rustc_hash::FxHashMap<ast::QualifiedName, Arc<qualify::ImportMap>>,
+    instance: rustc_hash::FxHashMap<ast::SourceScope, Arc<qualify::ImportMap>>,
     source: rustc_hash::FxHashMap<ast::QualifiedName, Arc<qualify::ImportMap>>,
     lexical_constants:
-        rustc_hash::FxHashMap<(ast::QualifiedName, Vec<String>), Arc<qualify::ImportMap>>,
+        rustc_hash::FxHashMap<(ast::SourceScope, Vec<String>), Arc<qualify::ImportMap>>,
 }
 
 impl<'a> OverlayScopeIndex<'a> {
-    pub(crate) fn new(overlay: &'a ast::InstanceOverlay) -> Self {
+    pub(crate) fn new(tree: &ast::ClassTree, overlay: &'a ast::InstanceOverlay) -> Self {
+        let bodies = overlay
+            .classes
+            .iter()
+            .map(|(id, class_data)| (ast::BodyId(*id), &class_data.qualified_name))
+            .collect();
         let classes = overlay
             .classes
             .values()
@@ -37,9 +62,41 @@ impl<'a> OverlayScopeIndex<'a> {
             .map(|component| (component.qualified_name.clone(), component))
             .collect();
         Self {
+            overlay,
             classes,
             components,
+            bodies,
+            class_paths: ast::ClassPaths::from_tree(tree),
+            root: ast::QualifiedName::new(),
         }
+    }
+
+    /// The instance tree this index was built from.
+    pub(crate) fn overlay(&self) -> &'a ast::InstanceOverlay {
+        self.overlay
+    }
+
+    /// `scope` with its path. A scope the instance tree does not hold is a
+    /// fault in Instantiate: it is refused, never read as another scope.
+    /// This is `ast::scope_path` with borrowed paths: Flatten asks for every
+    /// component, so it does not clone a path per lookup.
+    pub(crate) fn scope(&self, id: ast::SourceScope) -> Result<Scope<'_>, FlattenError> {
+        let path = match id {
+            ast::SourceScope::Root => Some(&self.root),
+            ast::SourceScope::Occurrence(body) => self.bodies.get(&body).copied(),
+            ast::SourceScope::Lexical(class) => self.class_paths.get(class),
+        };
+        path.map(|path| Scope { id, path }).ok_or_else(|| {
+            FlattenError::missing_source_context(format!(
+                "{} names a scope the instance tree does not hold",
+                ast::UnknownScope(id)
+            ))
+        })
+    }
+
+    /// The scope of a declaration written in `class`.
+    pub(crate) fn declaration(&self, class: rumoca_core::DefId) -> Result<Scope<'_>, FlattenError> {
+        self.scope(ast::SourceScope::Lexical(class))
     }
 
     /// Class-body occurrence that instantiation created for the instance path
@@ -48,27 +105,23 @@ impl<'a> OverlayScopeIndex<'a> {
     /// The root model's body answers the empty path. A path that names no
     /// class body — a lexical class name, or a component with no instantiated
     /// body — answers `None`, because no occurrence identity exists for it.
-    pub(crate) fn class_occurrence(
-        &self,
-        scope: ast::ScopeView<'_>,
-    ) -> Option<rumoca_core::InstanceId> {
+    pub(crate) fn class_occurrence(&self, scope: Scope<'_>) -> Option<rumoca_core::InstanceId> {
         self.body(scope).map(|class| class.instance_id)
     }
 
     /// The class body Instantiate built at the scope's path. A lexical scope
     /// is looked up by its class name the same way.
-    fn body(&self, scope: ast::ScopeView<'_>) -> Option<&'a ast::ClassInstanceData> {
+    fn body(&self, scope: Scope<'_>) -> Option<&'a ast::ClassInstanceData> {
         self.classes.get(scope.path()).copied()
     }
 
     /// The name of the class whose scope `scope` is: the class its path names
     /// if there is one, otherwise the lexical class of the body at the path.
-    fn class_name(
-        &self,
-        scope: ast::ScopeView<'_>,
-        class_index: &ast::ClassDefIndex<'_>,
-    ) -> Option<String> {
-        if scope.class_def(class_index).is_some() {
+    fn class_name(&self, scope: Scope<'_>, class_index: &ast::ClassDefIndex<'_>) -> Option<String> {
+        if class_index
+            .get_by_qualified_name(&scope.path().to_flat_string())
+            .is_some()
+        {
             return Some(scope.path().to_flat_string());
         }
         self.body(scope)
@@ -123,6 +176,35 @@ fn restrict_type_identities_to_closure(
         .retain(|root| retained_roots.contains(root) || !outside_roots.contains(root));
 }
 
+/// The scopes an instance's declaration, modifier binding and attribute
+/// modifiers were written in, each with its path.
+struct WrittenScopes<'s, 'i> {
+    declaration: Scope<'s>,
+    binding: Option<Scope<'s>>,
+    attributes: Vec<(&'i String, Scope<'s>)>,
+}
+
+fn written_scopes<'s, 'i>(
+    instance: &'i ast::InstanceData,
+    tree: &ast::ClassTree,
+    scope_index: &'s OverlayScopeIndex<'_>,
+) -> Result<WrittenScopes<'s, 'i>, FlattenError> {
+    let declaration = instance
+        .declaration_scope()
+        .ok_or_else(|| missing_source_scope_error(instance, tree, "declaration"))?;
+    Ok(WrittenScopes {
+        declaration: scope_index.declaration(declaration)?,
+        binding: instance
+            .binding_scope()
+            .map(|scope| scope_index.scope(scope))
+            .transpose()?,
+        attributes: instance
+            .attribute_scopes()
+            .map(|(attr_name, scope)| Ok((attr_name, scope_index.scope(scope)?)))
+            .collect::<Result<_, FlattenError>>()?,
+    })
+}
+
 pub(crate) fn variable_import_context_for_instance<'tree>(
     instance: &ast::InstanceData,
     tree: &ast::ClassTree,
@@ -138,9 +220,11 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         &instance_scope,
         component_override_map,
     );
-    let declaration_scope = instance
-        .declaration_scope()
-        .ok_or_else(|| missing_source_scope_error(instance, tree, "declaration"))?;
+    let WrittenScopes {
+        declaration: declaration_scope,
+        binding: binding_scope,
+        attributes: attribute_scopes,
+    } = written_scopes(instance, tree, scope_index)?;
     let mut declaration = cached_import_map_for_instance_scope(
         declaration_scope,
         tree,
@@ -181,7 +265,7 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         declaration: &declaration,
         binding_expr,
     })?;
-    if let Some(binding_scope) = instance.binding_scope()
+    if let Some(binding_scope) = binding_scope
         && let Some(binding_expr) = binding_expr
     {
         augment_imports_for_expr(
@@ -193,19 +277,22 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
             scope_index,
         );
     }
-    let attributes = attribute_import_contexts_for_instance(ImportContextBuild {
-        instance,
-        tree,
-        class_index,
-        import_cache,
-        scope_index,
-        component_override_map,
-        declaration: &declaration,
-        binding_expr,
-    });
-    let attribute_function_scopes = instance
-        .attribute_scopes()
-        .filter_map(|(attr_name, scope)| {
+    let attributes = attribute_import_contexts_for_instance(
+        &attribute_scopes,
+        ImportContextBuild {
+            instance,
+            tree,
+            class_index,
+            import_cache,
+            scope_index,
+            component_override_map,
+            declaration: &declaration,
+            binding_expr,
+        },
+    );
+    let attribute_function_scopes = attribute_scopes
+        .iter()
+        .filter_map(|&(attr_name, scope)| {
             scope_index
                 .class_name(scope, class_index)
                 .map(|function_scope| (attr_name.clone(), function_scope))
@@ -217,10 +304,15 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         binding,
         attributes,
         declaration_function_scope: scope_index.class_name(declaration_scope, class_index),
-        binding_function_scope: instance
-            .binding_scope()
+        binding_function_scope: binding_scope
             .and_then(|scope| scope_index.class_name(scope, class_index)),
         attribute_function_scopes,
+        declaration_scope: declaration_scope.path().clone(),
+        binding_scope: binding_scope.map(|scope| scope.path().clone()),
+        attribute_scopes: attribute_scopes
+            .iter()
+            .map(|&(attr_name, scope)| (attr_name.clone(), scope.path().clone()))
+            .collect(),
     })
 }
 
@@ -244,6 +336,7 @@ fn binding_import_context_for_instance(
     let binding_scope = request.instance.binding_scope().ok_or_else(|| {
         missing_source_scope_error(request.instance, request.tree, "modifier binding")
     })?;
+    let binding_scope = request.scope_index.scope(binding_scope)?;
     let mut imports = cached_import_map_for_instance_scope(
         binding_scope,
         request.tree,
@@ -265,12 +358,12 @@ fn binding_import_context_for_instance(
 }
 
 fn attribute_import_contexts_for_instance(
+    attribute_scopes: &[(&String, Scope<'_>)],
     request: ImportContextBuild<'_, '_>,
 ) -> rustc_hash::FxHashMap<String, Arc<qualify::ImportMap>> {
-    request
-        .instance
-        .attribute_scopes()
-        .map(|(attr_name, scope)| {
+    attribute_scopes
+        .iter()
+        .map(|&(attr_name, scope)| {
             let mut imports = cached_import_map_for_instance_scope(
                 scope,
                 request.tree,
@@ -322,7 +415,7 @@ fn override_import_data_for_instance(
 }
 
 fn override_import_data_for_qualified_scope(
-    scope: ast::ScopeView<'_>,
+    scope: Scope<'_>,
     component_override_map: &ComponentOverrideMap,
 ) -> OverrideImportData {
     override_import_data_for_component_path(
@@ -438,7 +531,7 @@ fn missing_source_scope_error(
 }
 
 fn augment_imports_for_instance_exprs(
-    scope: ast::ScopeView<'_>,
+    scope: Scope<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     instance: &ast::InstanceData,
@@ -476,7 +569,7 @@ fn instance_attribute_expr<'a>(
 }
 
 fn augment_imports_for_expr(
-    scope: ast::ScopeView<'_>,
+    scope: Scope<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     expr: &ast::Expression,
@@ -605,25 +698,23 @@ fn class_has_referenced_member(
 }
 
 fn cached_import_map_for_instance_scope<'tree>(
-    scope: ast::ScopeView<'_>,
+    scope: Scope<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     cache: &mut ImportCaches,
     scope_index: &OverlayScopeIndex<'_>,
 ) -> Arc<qualify::ImportMap> {
-    if let Some(imports) = cache.instance.get(scope.path()) {
+    if let Some(imports) = cache.instance.get(&scope.id) {
         return Arc::clone(imports);
     }
     let imports = import_map_for_instance_scope(scope, tree, class_index, cache, scope_index);
     let imports = Arc::new(imports);
-    cache
-        .instance
-        .insert(scope.path().clone(), Arc::clone(&imports));
+    cache.instance.insert(scope.id, Arc::clone(&imports));
     imports
 }
 
 fn import_map_for_instance_scope<'tree>(
-    scope: ast::ScopeView<'_>,
+    scope: Scope<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     cache: &mut ImportCaches,
@@ -649,7 +740,13 @@ fn import_map_for_instance_scope<'tree>(
         .unwrap_or_default();
     if class_index.get_by_qualified_name(&scope_name).is_some() {
         qualify::collect_imports_for_source_scope(class_index, scope.path(), &mut imports);
-        collect_lexical_constant_aliases_for_scope(tree, class_index, scope, &[], &mut imports);
+        collect_lexical_constant_aliases_for_scope(
+            tree,
+            class_index,
+            scope.path(),
+            &[],
+            &mut imports,
+        );
     }
     qualify::collect_lexical_package_aliases(class_index, &scope_name, &mut imports);
     imports
@@ -666,9 +763,8 @@ fn cached_source_import_map<'tree>(
     }
     let mut imports = qualify::ImportMap::default();
     qualify::collect_imports_for_source_scope(class_index, source_scope, &mut imports);
-    let lexical = ast::ScopeView::Lexical(source_scope);
-    collect_lexical_constant_aliases_for_scope(tree, class_index, lexical, &[], &mut imports);
-    if let Some(source_def_id) = source_scope_def_id(class_index, lexical) {
+    collect_lexical_constant_aliases_for_scope(tree, class_index, source_scope, &[], &mut imports);
+    if let Some(source_def_id) = source_scope_def_id(class_index, source_scope) {
         qualify::extend_imports_if_absent(
             &mut imports,
             &class_index.lexical_package_aliases(source_def_id),
@@ -682,16 +778,16 @@ fn cached_source_import_map<'tree>(
 fn extend_cached_lexical_constant_aliases<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    source_scope: ast::ScopeView<'_>,
+    source_scope: Scope<'_>,
     active_packages: &[String],
     imports: &mut Arc<qualify::ImportMap>,
-    cache: &mut rustc_hash::FxHashMap<(ast::QualifiedName, Vec<String>), Arc<qualify::ImportMap>>,
+    cache: &mut rustc_hash::FxHashMap<(ast::SourceScope, Vec<String>), Arc<qualify::ImportMap>>,
 ) {
     // The base instance/source maps already contain the empty-package result.
     if active_packages.is_empty() {
         return;
     }
-    let key = (source_scope.path().clone(), active_packages.to_vec());
+    let key = (source_scope.id, active_packages.to_vec());
     let aliases = if let Some(aliases) = cache.get(&key) {
         Arc::clone(aliases)
     } else {
@@ -699,7 +795,7 @@ fn extend_cached_lexical_constant_aliases<'tree>(
         collect_lexical_constant_aliases_for_scope(
             tree,
             class_index,
-            source_scope,
+            source_scope.path(),
             active_packages,
             &mut aliases,
         );
@@ -713,7 +809,7 @@ fn extend_cached_lexical_constant_aliases<'tree>(
 fn collect_lexical_constant_aliases_for_scope<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    source_scope: ast::ScopeView<'_>,
+    source_scope: &ast::QualifiedName,
     active_packages: &[String],
     imports: &mut qualify::ImportMap,
 ) {
@@ -730,21 +826,21 @@ fn collect_lexical_constant_aliases_for_scope<'tree>(
 
 fn source_scope_def_id(
     class_index: &ast::ClassDefIndex<'_>,
-    source_scope: ast::ScopeView<'_>,
+    source_scope: &ast::QualifiedName,
 ) -> Option<rumoca_core::DefId> {
-    class_index.def_id_by_qualified_name(&source_scope.path().to_flat_string())
+    class_index.def_id_by_qualified_name(&source_scope.to_flat_string())
 }
 
 pub(crate) fn process_component_instances_for_flatten(
     flat: &mut flat::Model,
-    overlay: &ast::InstanceOverlay,
+    scope_index: &OverlayScopeIndex<'_>,
     component_override_map: &ComponentOverrideMap,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     component_members: &component_member_scope::ComponentMemberScopes,
 ) -> Result<(), FlattenError> {
     let mut import_cache = ImportCaches::default();
-    let scope_index = OverlayScopeIndex::new(overlay);
+    let overlay = scope_index.overlay();
     transfer_instance_relations(flat, overlay)?;
     for instance_data in overlay.components.values() {
         if is_in_disabled_component(&instance_data.qualified_name, &overlay.disabled_components) {
@@ -763,7 +859,7 @@ pub(crate) fn process_component_instances_for_flatten(
             tree,
             class_index,
             import_cache: &mut import_cache,
-            scope_index: &scope_index,
+            scope_index,
             component_members,
             function_types: functions::FunctionTypeCatalog::new(overlay),
         })?;
@@ -794,14 +890,15 @@ fn track_top_level_component_markers(flat: &mut flat::Model, instance_data: &ast
 pub(crate) fn prepare_context_for_equation_flattening(
     ctx: &mut Context,
     flat: &mut flat::Model,
-    overlay: &ast::InstanceOverlay,
+    scope_index: &OverlayScopeIndex<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     model_name: &str,
     component_override_map: &ComponentOverrideMap,
 ) -> Result<FlattenGraphData, FlattenError> {
+    let overlay = scope_index.overlay();
     pre_collect_functions(ctx, overlay, tree, class_index)?;
-    extract_record_aliases(ctx, overlay, tree)?;
+    extract_record_aliases(ctx, scope_index, tree)?;
     for (outer, inner) in &overlay.outer_prefix_to_inner {
         ctx.record_aliases.insert(outer.clone(), inner.clone());
     }
@@ -814,7 +911,7 @@ pub(crate) fn prepare_context_for_equation_flattening(
             array_comprehension::expand_array_comprehension_bindings(
                 ctx,
                 flat,
-                overlay,
+                scope_index,
                 tree,
                 class_index,
                 component_override_map,
@@ -829,7 +926,7 @@ pub(crate) fn prepare_context_for_equation_flattening(
     inject_model_nested_class_constants(tree, class_index, model_name, ctx);
     inject_model_extends_redeclare_constants(tree, class_index, model_name, ctx);
     inject_enclosing_class_constants(tree, class_index, model_name, ctx)?;
-    inject_component_instance_nested_class_constants(tree, class_index, overlay, ctx);
+    inject_component_instance_nested_class_constants(tree, class_index, overlay, ctx)?;
     // Re-apply parameter lookup from materialized flat variables after
     // class/package constant injection so record rebindings override injected
     // declaration defaults (MLS §7.2.3/§7.2.4, §8.3.3 structural ranges).
@@ -1026,7 +1123,7 @@ pub(crate) fn finalize_flat_model(
     functions::prune_unreachable_functions(flat);
     functions::validate_flat_function_bindings(flat)?;
     ctx.refresh_enum_parameter_lookup(flat);
-    enum_literals::canonicalize_flat_enum_literals(flat, tree, &ctx.enum_parameter_values);
+    enum_literals::canonicalize_flat_enum_literals(flat, tree, ctx.values.enumerations());
     flat.enum_literal_ordinals = collect_enum_literal_ordinals(tree, closure);
     flat.enumeration_declarations = enum_literals::collect_enumeration_declarations(tree, flat);
     flat.package_constant_ambiguities = ctx.take_package_constant_ambiguities();

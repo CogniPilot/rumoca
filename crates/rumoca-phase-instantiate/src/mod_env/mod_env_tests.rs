@@ -80,7 +80,7 @@ fn process_nested_test_modifications(
     ctx: &mut InstantiateContext,
     prefix: &ast::QualifiedName,
     modifications: &[ast::Expression],
-    source_scope: Option<ast::QualifiedName>,
+    source_scope: Option<ast::SourceScope>,
     flags: NestedModificationFlags<'_>,
 ) -> InstantiateResult<()> {
     let effective_components = IndexMap::default();
@@ -184,25 +184,26 @@ fn test_nested_attribute_final_flag_is_preserved() {
 #[test]
 fn nested_start_attribute_preserves_local_parameter_reference() {
     let mut ctx = InstantiateContext::new();
+    let hex = ctx.test_body("HEX");
     ctx.mod_env_mut().add(
         ast::QualifiedName::from_ident("h_start"),
         ast::ModificationValue::with_source_scope(
             make_comp_ref_expr(&["h_start_1"]),
             Some(make_comp_ref_expr(&["h_start_1"])),
-            Some(ast::QualifiedName::from_ident("HEX")),
+            Some(hex),
             1,
         ),
     );
 
     let prefix = ast::QualifiedName::from_ident("h");
-    let source_scope = Some(ast::QualifiedName::from_dotted("HEX.pipe_1"));
+    let source_scope = Some(ctx.test_body("HEX.pipe_1"));
     let modifications = vec![make_start_modification(make_comp_ref_expr(&["h_start"]))];
 
     process_nested_test_modifications(
         &mut ctx,
         &prefix,
         &modifications,
-        source_scope.clone(),
+        source_scope,
         NestedModificationFlags {
             prefixes: ModifierPrefixes::default(),
             each_flags: &[],
@@ -231,6 +232,7 @@ fn sibling_primitive_parameter_reference_does_not_project_attributes() {
         &ast::ModificationEnvironment::default(),
         &effective_components,
         &ast::ClassTree::default(),
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
     );
 
     assert!(
@@ -277,6 +279,7 @@ fn test_collect_structural_integer_fields_from_sibling_reference() {
         &ast::ModificationEnvironment::default(),
         &effective_components,
         &tree,
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
     );
     assert_eq!(resolved.len(), 2);
 

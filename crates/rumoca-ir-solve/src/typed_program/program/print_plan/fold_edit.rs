@@ -90,9 +90,11 @@ impl FoldEdit {
         })
     }
 
-    pub(super) fn arms(&self, operation: usize) -> Option<[&Self; 2]> {
+    /// The edits of the arms of the conditional at `operation`, in region
+    /// order: the true arm, each `elseif` body, then `otherwise`.
+    pub(super) fn arms(&self, operation: usize) -> Option<Vec<&Self>> {
         match &self.change {
-            Change::Branch { yes, no } if self.producer == operation => Some([yes, no]),
+            Change::Branch { yes, no } if self.producer == operation => Some(vec![yes, no]),
             Change::Direct(trace) => trace.arms(operation),
             _ => None,
         }
@@ -292,8 +294,9 @@ fn change(
             SparseUpdates::collect(program, uses, result, store, inputs, whole_carry_abi)
                 .map(Change::Updates)
         }
-        // An `elseif` arm reads the tuple its guard returned, so only a
-        // two-way conditional forwards the carry through its arms.
+        // A sparse branch returns one delta per arm and is dispatched two
+        // ways; an `elseif` chain keeps the carry in place along a Direct
+        // trace instead (below), when every arm reaches the same carry.
         SolveOperation::Conditional {
             destinations,
             captures,

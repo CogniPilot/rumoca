@@ -34,6 +34,8 @@ impl EventWrites {
 #[derive(Clone, Copy)]
 enum EventWriteScope {
     Full,
+    /// Every owner, with the `pre` copies held: what one event pass writes.
+    FullWithFixedPre,
     AfterClock,
     AfterClockWithFixedPre,
 }
@@ -78,7 +80,11 @@ fn other_event_writes(problem: &SolveProblem, scope: EventWriteScope) -> EventWr
         writes.write(*slot, 1);
     }
     for owner in &discrete.guarded_assignments {
-        if !matches!(scope, EventWriteScope::Full) && !owner.clock_owners().is_empty() {
+        let full = matches!(
+            scope,
+            EventWriteScope::Full | EventWriteScope::FullWithFixedPre
+        );
+        if !full && !owner.clock_owners().is_empty() {
             continue;
         }
         for range in owner.target_ranges() {
@@ -88,7 +94,10 @@ fn other_event_writes(problem: &SolveProblem, scope: EventWriteScope) -> EventWr
     writes
         .parameters
         .extend(&events.condition_memory_parameter_indices);
-    if !matches!(scope, EventWriteScope::AfterClockWithFixedPre) {
+    if !matches!(
+        scope,
+        EventWriteScope::AfterClockWithFixedPre | EventWriteScope::FullWithFixedPre
+    ) {
         writes.parameters.extend(
             problem
                 .solve_layout
@@ -167,6 +176,52 @@ impl SolveProblem {
         }
         writes.opaque = false;
         Some(self.event_iteration_parameters_with_targets(writes, clock_targets, binding_targets))
+    }
+
+    /// Derive the roots with relation memory whose side is fixed for a whole
+    /// event pass, in root order, as lowering issues them in
+    /// `SolveEventPartition::pass_fixed_relation_roots`: each reads no solver coordinate and no parameter
+    /// an event pass can change with `pre` held. Its side changes only when
+    /// `pre` advances, so it is no party to a relation cycle and the mode
+    /// search leaves it out (SPEC_0044 ME-EVENT-008). Structured updates
+    /// count by their checked scalar targets; an event transaction, or a
+    /// structured update whose targets cannot be expanded, leaves no root
+    /// fixed.
+    #[must_use]
+    pub fn derive_pass_fixed_relation_roots(&self) -> Vec<usize> {
+        let mut writes = clock_activation_writes(
+            self,
+            equation_event_writes(self, EventWriteScope::FullWithFixedPre),
+        );
+        if !self.discrete.event_transactions.is_empty() {
+            return Vec::new();
+        }
+        for update in 0..self.discrete.structured_updates.len() {
+            let Ok(assignments) = self.discrete.structured_assignments(update) else {
+                return Vec::new();
+            };
+            for (target, _) in assignments {
+                writes.write(target, 1);
+            }
+        }
+        writes.opaque = false;
+        let varying = self.event_iteration_parameters_with_writes(writes);
+        let events = &self.events;
+        crate::certificate::root_outputs_reading_only_fixed_parameters(
+            &events.root_conditions,
+            |index| varying.contains(&index),
+        )
+        .into_iter()
+        .enumerate()
+        .filter(|&(root, fixed)| {
+            fixed
+                && events
+                    .root_relation_memory_targets
+                    .get(root)
+                    .is_some_and(Option::is_some)
+        })
+        .map(|(root, _)| root)
+        .collect()
     }
 
     /// Numeric P lanes that may change during an event iteration. The algebraic

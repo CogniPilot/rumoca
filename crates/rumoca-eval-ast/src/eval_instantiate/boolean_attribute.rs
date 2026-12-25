@@ -12,7 +12,7 @@ pub fn try_eval_uniform_boolean_attribute(
         mod_env: ctx.mod_env,
         effective_components: ctx.effective_components,
         tree: ctx.tree,
-        resolve_class_components: ctx.resolve_class_components,
+        resolvers: ctx.resolvers,
     };
     let scope = source_scope.map(ast::QualifiedName::to_flat_string);
     eval_uniform(expression, env, scope.as_deref(), 0)
@@ -34,7 +34,7 @@ pub fn eval_boolean_attribute_values(
         mod_env: ctx.mod_env,
         effective_components: ctx.effective_components,
         tree: ctx.tree,
-        resolve_class_components: ctx.resolve_class_components,
+        resolvers: ctx.resolvers,
     };
     let scope = source_scope.map(ast::QualifiedName::to_flat_string);
     eval_values(expression, env, scope.as_deref(), 0)
@@ -57,7 +57,7 @@ fn eval_values(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 scope,
             )?;
             eval_values(&binding, env, binding_scope.as_deref(), depth + 1)
@@ -90,7 +90,7 @@ fn eval_uniform(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 scope,
             )?;
             eval_uniform(&binding, env, binding_scope.as_deref(), depth + 1)
@@ -112,7 +112,7 @@ fn eval_uniform(
                 tree: env.tree,
                 mod_env: env.mod_env,
                 effective_components: env.effective_components,
-                resolve_class_components: env.resolve_class_components,
+                resolvers: env.resolvers,
             };
             if dimensions.is_empty()
                 || !dimensions

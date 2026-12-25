@@ -539,7 +539,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     ctx.seed_record_constructor_inputs(&class_index);
     ctx.seed_component_member_scopes(overlay);
     ctx.component_type_alias_packages =
-        pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx.package_def_ids);
+        pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx.package_def_ids)?;
     let mut flat = flat::Model::new();
     flat.predefined_string_declaration = ctx.predefined_string_declaration;
     flat.predefined_types = flat::PredefinedTypeIds {
@@ -553,9 +553,11 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
         build_component_override_map(overlay, tree, &class_index, model_name)?;
 
     initialize_flat_metadata(&mut flat, overlay, closure);
+    // Built once: it walks the whole class tree for its class paths.
+    let scope_index = pipeline::OverlayScopeIndex::new(tree, overlay);
     process_component_instances_for_flatten(
         &mut flat,
-        overlay,
+        &scope_index,
         &component_override_map,
         tree,
         &class_index,
@@ -564,7 +566,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     let flatten_graph = prepare_context_for_equation_flattening(
         &mut ctx,
         &mut flat,
-        overlay,
+        &scope_index,
         tree,
         &class_index,
         model_name,
@@ -808,9 +810,10 @@ fn enum_literal_name_aliases(literal: &str) -> Vec<String> {
 /// of the component (MLS §7.2.4).
 fn extract_record_aliases(
     ctx: &mut Context,
-    overlay: &ast::InstanceOverlay,
+    scope_index: &crate::pipeline::OverlayScopeIndex<'_>,
     tree: &ast::ClassTree,
 ) -> Result<(), FlattenError> {
+    let overlay = scope_index.overlay();
     for (_def_id, instance_data) in &overlay.components {
         // Record-alias canonicalization is only valid for non-primitive component
         // containers (records/connectors/classes). Primitive scalar bindings like
@@ -838,7 +841,8 @@ fn extract_record_aliases(
         // to the parent scope (sibling variables).
         let alias_target = if instance_data.binding_from_modification {
             // Modification bindings: qualify from modifier lexical scope.
-            let source_scope = variables::modification_binding_prefix_pub(instance_data, tree)?;
+            let source_scope =
+                variables::modification_binding_prefix_pub(instance_data, tree, scope_index)?;
             if source_scope.is_empty() {
                 alias_target_unqualified
             } else {
@@ -1210,8 +1214,8 @@ mod nested_class_constant_scope_tests {
 
         extract_nested_class_constants(&tree, &class_index, &outer, "Outer", &mut ctx);
 
-        assert_eq!(ctx.parameter_values.get("PkgAlias.nX"), Some(&2));
-        assert_eq!(ctx.parameter_values.get("nX"), Some(&2));
+        assert_eq!(ctx.values.integers().get("PkgAlias.nX"), Some(&2));
+        assert_eq!(ctx.values.integers().get("nX"), Some(&2));
         assert!(
             !ctx.constant_values.keys().any(|key| {
                 key == "cellData"

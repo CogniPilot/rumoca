@@ -14,7 +14,7 @@ use super::*;
 pub(super) fn resolve_class_constant_binding(
     comp_ref: &ast::ComponentReference,
     tree: &ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'_>,
 ) -> Option<ast::Expression> {
     if comp_ref.parts.len() < 2
         || comp_ref
@@ -31,7 +31,7 @@ pub(super) fn resolve_class_constant_binding(
         .collect::<Vec<_>>()
         .join(".");
     let class = tree.get_class_by_qualified_name(&class_path)?;
-    let effective_components = resolve_class_components(tree, class);
+    let effective_components = resolvers.class_components(tree, class);
     let component = effective_components.get(member)?;
     if !matches!(component.variability, rumoca_core::Variability::Constant(_)) {
         return None;
@@ -50,7 +50,7 @@ pub(super) fn resolve_component_ref_from_record_defaults(
     comp_ref: &ast::ComponentReference,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'_>,
 ) -> Option<ast::Expression> {
     if comp_ref.parts.len() < 2 || comp_ref.parts.iter().any(|part| part.subs.is_some()) {
         return None;
@@ -68,7 +68,8 @@ pub(super) fn resolve_component_ref_from_record_defaults(
 
         let type_def_id = current.type_def_id?;
         let class = tree.get_class_by_def_id(type_def_id)?;
-        let field_comp = resolve_class_components(tree, class)
+        let field_comp = resolvers
+            .class_components(tree, class)
             .get(field_name)?
             .clone();
         expr = component_expr_for_structural_eval(&field_comp).cloned();

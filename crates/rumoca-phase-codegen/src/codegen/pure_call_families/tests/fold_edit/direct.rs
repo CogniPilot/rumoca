@@ -154,7 +154,7 @@ fn private_nested_fold_updates_preserve_old_reads_and_failed_outputs() {
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
-    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 8);
+    assert_eq!(carry_registers_in_place(&source, 0), 8);
     source.push_str(
         r#"
 int main(void) {

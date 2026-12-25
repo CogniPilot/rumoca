@@ -1173,7 +1173,7 @@ int main(void) {
 
 /// Compile `fixture` to embedded C, build it with `driver`, run it, and return
 /// the generated C source together with the program's stdout.
-fn build_and_run(model: &str, fixture: &str, driver: &str) -> (String, String) {
+pub(super) fn build_and_run(model: &str, fixture: &str, driver: &str) -> (String, String) {
     let dir = tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");
     let file = write_fixture(dir.path(), model, fixture);

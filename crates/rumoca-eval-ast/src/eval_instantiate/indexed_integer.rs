@@ -89,7 +89,10 @@ fn project_reference(
         return project(&binding, indices, adapter, depth + 1);
     }
     if let Some(class) = selected_package(reference, adapter.env) {
-        let components = (adapter.env.resolve_class_components)(adapter.env.tree, class);
+        let components = adapter
+            .env
+            .resolvers
+            .class_components(adapter.env.tree, class);
         let field = components.get(reference.parts.last()?.ident.text.as_ref())?;
         if !matches!(field.variability, rumoca_core::Variability::Constant(_)) {
             return None;

@@ -9,7 +9,8 @@ fn test_eval_enum_params_resolves_conditional_enum_binding_from_known_boolean() 
         rumoca_core::ComponentPath::from_flat_path("pipe1.system"),
         rumoca_core::ComponentPath::from_flat_path("system"),
     );
-    ctx.boolean_parameter_values
+    ctx.values
+        .booleans_mut()
         .insert("Medium.singleState".to_string(), true);
 
     let params = vec![
@@ -95,7 +96,7 @@ fn test_try_eval_const_enum_with_scope_accepts_scoped_enum_literal_ref() {
 #[test]
 fn test_try_eval_const_flat_expr_with_scope_resolves_enum_alias_component_ref() {
     let mut ctx = Context::new();
-    ctx.enum_parameter_values.insert(
+    ctx.values.enumerations_mut().insert(
         "Modelica.Electrical.Digital.Tables.L.'U'".to_string(),
         "Modelica.Electrical.Digital.Interfaces.Logic.'U'".to_string(),
     );
@@ -156,14 +157,18 @@ fn test_lookup_with_scope_simple_name_does_not_use_suffix_lookup() {
 #[test]
 fn test_eval_lookup_trait_resolves_scoped_values() {
     let mut ctx = Context::new();
-    ctx.parameter_values.insert("sys.n".to_string(), 4);
-    ctx.real_parameter_values
+    ctx.values.integers_mut().insert("sys.n".to_string(), 4);
+    ctx.values
+        .reals_mut()
         .insert("sys.inner.r".to_string(), 2.5);
-    ctx.boolean_parameter_values
+    ctx.values
+        .booleans_mut()
         .insert("sys.flag".to_string(), true);
-    ctx.enum_parameter_values
+    ctx.values
+        .enumerations_mut()
         .insert("sys.mode".to_string(), "Pkg.Mode.Fast".to_string());
-    ctx.parameter_values
+    ctx.values
+        .integers_mut()
         .insert("source.medium.nXi".to_string(), 3);
     ctx.record_aliases.insert(
         rumoca_core::ComponentPath::from_flat_path("sys.alias"),

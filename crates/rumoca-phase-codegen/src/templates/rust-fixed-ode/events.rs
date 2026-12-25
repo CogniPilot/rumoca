@@ -1205,7 +1205,8 @@ impl EvHistory {
 }
 
 /// The relations to search: those whose memory changed over the recorded
-/// passes, and every relation reading a coordinate one of them reads.
+/// passes, and every relation reading a coordinate one of them reads, less
+/// the relations Solve IR lists in `PASS_FIXED_ROOTS`.
 fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usize; MODE_SLOTS]) -> usize {
     let mut cycling = [false; ROOT_SLOTS];
     let mut joined = [false; ROOT_SLOTS];
@@ -1214,12 +1215,18 @@ fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usi
             cycling[root] = (0..surface.count).any(|k| surface.p[k][SURFACE_ROOT_OFFSETS[root]].to_bits() != p[memory].to_bits());
         }
     }
+    for &root in PASS_FIXED_ROOTS {
+        cycling[root] = false;
+    }
     for root in 0..N_ROOTS {
         if cycling[root] {
             for &neighbor in &NEIGHBOR[NEIGHBOR_OFFSET[root]..NEIGHBOR_OFFSET[root + 1]] {
                 joined[neighbor] = true;
             }
         }
+    }
+    for &root in PASS_FIXED_ROOTS {
+        joined[root] = false;
     }
     let mut count = 0;
     for root in 0..N_ROOTS {

@@ -13,6 +13,7 @@ mod in_row_selected_regions;
 mod issue_818;
 mod jax_compact_stencils;
 mod jax_lazy_conditionals;
+mod mode_search_fixed_roots;
 mod rust_fixed_ode_event_guards;
 mod rust_fixed_ode_event_semantics;
 mod rust_fixed_ode_events;

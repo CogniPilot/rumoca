@@ -512,7 +512,7 @@ fn substitutes_late_scoped_constant_inside_array_subscript() {
         },
     ));
     let mut ctx = Context::new();
-    ctx.parameter_values.insert("medium.nS".to_string(), 2);
+    ctx.values.integers_mut().insert("medium.nS".to_string(), 2);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
 
@@ -652,7 +652,7 @@ fn substitutes_scoped_relative_constant_alias_field() {
         "medium.steam".to_string(),
         generated_var_ref("Utilities.Water95_Utilities.Constants"),
     );
-    ctx.real_parameter_values.insert(
+    ctx.values.reals_mut().insert(
         "medium.Utilities.Water95_Utilities.Constants.R_s".to_string(),
         461.526,
     );
@@ -697,9 +697,8 @@ fn substitutes_assert_condition_with_component_origin_scope() {
     ));
 
     let mut ctx = Context::new();
-    ctx.real_parameter_values.insert("TD".to_string(), 0.0);
-    ctx.real_parameter_values
-        .insert("line.TD".to_string(), 0.001);
+    ctx.values.reals_mut().insert("TD".to_string(), 0.0);
+    ctx.values.reals_mut().insert("line.TD".to_string(), 0.001);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
 
@@ -761,9 +760,8 @@ fn substituted_assert_condition_prefers_evaluated_scalar_over_stale_default() {
         .insert("line.F".to_string(), int_literal(0));
     ctx.constant_values
         .insert("line.TD".to_string(), int_literal(0));
-    ctx.real_parameter_values.insert("line.F".to_string(), 0.0);
-    ctx.real_parameter_values
-        .insert("line.TD".to_string(), 0.001);
+    ctx.values.reals_mut().insert("line.F".to_string(), 0.0);
+    ctx.values.reals_mut().insert("line.TD".to_string(), 0.001);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
 
@@ -1191,7 +1189,9 @@ fn substitutes_variable_attribute_constants_in_variable_scope() {
         "tank.medium.reference_X".to_string(),
         reference_x_fill_expr(),
     );
-    ctx.parameter_values.insert("tank.medium.nS".to_string(), 1);
+    ctx.values
+        .integers_mut()
+        .insert("tank.medium.nS".to_string(), 1);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
 
@@ -1228,7 +1228,9 @@ fn substitutes_component_equation_constants_in_origin_scope() {
         "tank.medium.reference_X".to_string(),
         reference_x_fill_expr(),
     );
-    ctx.parameter_values.insert("tank.medium.nS".to_string(), 1);
+    ctx.values
+        .integers_mut()
+        .insert("tank.medium.nS".to_string(), 1);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
 
@@ -1288,7 +1290,9 @@ fn substitutes_package_constant_in_structured_template_and_preserves_binder() {
             span: test_span(),
         },
     );
-    ctx.array_dimensions.insert(table_name.to_string(), vec![2]);
+    ctx.values
+        .dimensions_mut()
+        .insert(table_name.to_string(), vec![2]);
 
     substitute_known_constants_in_flat(&mut model, &ctx)
         .expect("structured templates fold translation-time package constants");
@@ -1353,9 +1357,11 @@ fn does_not_substitute_array_shaped_scalar_parameter_ref() {
     ));
 
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("CriticalDamping.c0".to_string(), vec![0]);
-    ctx.real_parameter_values
+    ctx.values
+        .reals_mut()
         .insert("CriticalDamping.c0".to_string(), 0.0);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
@@ -1379,9 +1385,11 @@ fn does_not_substitute_scoped_zero_length_array_parameter_ref() {
     ));
 
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("CriticalDamping.c0".to_string(), vec![0]);
-    ctx.real_parameter_values
+    ctx.values
+        .reals_mut()
         .insert("CriticalDamping.c0".to_string(), 0.0);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
@@ -1405,7 +1413,8 @@ fn does_not_substitute_array_shaped_scalar_constant_expr() {
     ));
 
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("CriticalDamping.c0".to_string(), vec![0]);
     ctx.constant_values.insert(
         "CriticalDamping.c0".to_string(),
@@ -1436,7 +1445,8 @@ fn materializes_referenced_zero_sized_array_declaration() {
     ));
 
     let mut ctx = Context::new();
-    ctx.array_dimensions
+    ctx.values
+        .dimensions_mut()
         .insert("CriticalDamping.c0".to_string(), vec![0]);
 
     substitute_known_constants_in_flat(&mut model, &ctx).unwrap();
@@ -1471,7 +1481,7 @@ fn substitutes_field_access_on_zero_arg_constructor_constants() {
     model.add_function(function);
 
     let mut ctx = Context::new();
-    ctx.boolean_parameter_values.insert(
+    ctx.values.booleans_mut().insert(
         "Modelica.Electrical.Batteries.ParameterRecords.ExampleData.useLinearSOCDependency"
             .to_string(),
         false,

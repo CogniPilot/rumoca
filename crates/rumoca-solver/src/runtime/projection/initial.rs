@@ -195,19 +195,47 @@ pub(super) fn projection_error_for_rows<M: ImplicitProjectionModel>(
     ))
 }
 
-/// A value projection that ran out of iterations, reported at its worst row.
+/// A projection that stopped at `point`, reported by its worst scaled row.
+/// An assertion confined to that row's reads and broken there leads the
+/// message: it names, in the model's words, why the row could not be solved.
 pub(super) fn projection_not_converged<M: ImplicitProjectionModel>(
     model: &M,
     message: &str,
+    point: (&[f64], &[f64], f64),
     rows: &[usize],
     residual: &[f64],
     row_scales: &[f64],
     tolerance: f64,
 ) -> RuntimeSolveError {
+    let report = projection_residual_report(model, message, rows, residual, row_scales, tolerance);
+    let assertion = worst_scaled_row(residual, row_scales, tolerance).and_then(|(offset, _)| {
+        model.assertion_broken_on_row(rows.get(offset).copied().unwrap_or(offset), point)
+    });
     RuntimeSolveError::ProjectionNotConverged {
-        message: projection_residual_report(model, message, rows, residual, row_scales, tolerance),
+        message: match assertion {
+            Some(assertion) => {
+                format!("assertion failed where the solve stopped: {assertion}; {report}")
+            }
+            None => report,
+        },
         non_finite: !residual.iter().all(|value| value.is_finite()),
     }
+}
+
+/// The offset and value of the residual row farthest outside its scaled
+/// tolerance, a non-finite row first.
+fn worst_scaled_row(residual: &[f64], row_scales: &[f64], tolerance: f64) -> Option<(usize, f64)> {
+    residual
+        .iter()
+        .copied()
+        .enumerate()
+        .max_by(|(lhs_offset, lhs), (rhs_offset, rhs)| {
+            let lhs_scale = row_scales.get(*lhs_offset).copied().unwrap_or(1.0);
+            let rhs_scale = row_scales.get(*rhs_offset).copied().unwrap_or(1.0);
+            let lhs_ratio = residual_sort_key(*lhs) / scaled_tolerance(tolerance, lhs_scale);
+            let rhs_ratio = residual_sort_key(*rhs) / scaled_tolerance(tolerance, rhs_scale);
+            lhs_ratio.total_cmp(&rhs_ratio)
+        })
 }
 
 /// `message` followed by the worst scaled residual row of a projection.
@@ -219,19 +247,7 @@ fn projection_residual_report<M: ImplicitProjectionModel>(
     row_scales: &[f64],
     tolerance: f64,
 ) -> String {
-    let worst =
-        residual
-            .iter()
-            .copied()
-            .enumerate()
-            .max_by(|(lhs_offset, lhs), (rhs_offset, rhs)| {
-                let lhs_scale = row_scales.get(*lhs_offset).copied().unwrap_or(1.0);
-                let rhs_scale = row_scales.get(*rhs_offset).copied().unwrap_or(1.0);
-                let lhs_ratio = residual_sort_key(*lhs) / scaled_tolerance(tolerance, lhs_scale);
-                let rhs_ratio = residual_sort_key(*rhs) / scaled_tolerance(tolerance, rhs_scale);
-                lhs_ratio.total_cmp(&rhs_ratio)
-            });
-    match worst {
+    match worst_scaled_row(residual, row_scales, tolerance) {
         Some((offset, value)) => {
             let row = rows.get(offset).copied().unwrap_or(offset);
             let target = model

@@ -27,7 +27,7 @@ type ProjectionBaseCache = HashMap<usize, Arc<ast::Expression>>;
 pub(crate) struct RecordBindingProjection<'a> {
     pub(crate) value: &'a ast::Expression,
     pub(crate) source: Option<&'a ast::Expression>,
-    pub(crate) source_scope: Option<ast::QualifiedName>,
+    pub(crate) source_scope: Option<ast::SourceScope>,
     /// The hierarchy level the record binding was set on (MLS §8.6.2); each
     /// field binding projected from it was set on the same level.
     pub(crate) level: u32,
@@ -53,6 +53,29 @@ pub(super) fn is_record_typed(tree: &ast::ClassTree, class: &ast::ClassDef, dept
         }
         _ => false,
     }
+}
+
+/// The record binding with its record constructor calls each in their one
+/// bound form (MLS 3.7 §12.6: named arguments in input order) before any
+/// field is taken, and the path of the scope it was written in, where its
+/// names are read.
+fn normalized_binding(
+    tree: &ast::ClassTree,
+    ctx: &InstantiateContext,
+    binding: &RecordBindingProjection<'_>,
+) -> InstantiateResult<(
+    ast::Expression,
+    Option<ast::Expression>,
+    Option<ast::QualifiedName>,
+)> {
+    let scope_path = crate::scope_paths::written_path(&ctx.scope_paths(), binding.source_scope)?;
+    let (value, source) = record_calls::normalize_binding(
+        tree,
+        &ctx.record_constructors,
+        binding,
+        scope_path.as_ref(),
+    )?;
+    Ok((value, source, scope_path))
 }
 
 /// Propagate a record binding to scalar field bindings.
@@ -84,10 +107,7 @@ pub(crate) fn propagate_record_binding_to_fields(
     } else {
         &effective
     };
-    // MLS 3.7 §12.6: the binding's record constructor calls, each in its one
-    // bound form (named arguments in input order) before any field is taken.
-    let (value, source) =
-        record_calls::normalize_binding(tree, &ctx.record_constructors, &binding)?;
+    let (value, source, scope_path) = normalized_binding(tree, ctx, &binding)?;
     let binding = RecordBindingProjection {
         value: &value,
         source: source.as_ref(),
@@ -147,7 +167,7 @@ pub(crate) fn propagate_record_binding_to_fields(
             project_record_field_binding(
                 tree,
                 binding.value,
-                binding.source_scope.as_ref(),
+                scope_path.as_ref(),
                 nested_class,
                 field_name,
                 field_def_id,
@@ -158,7 +178,7 @@ pub(crate) fn propagate_record_binding_to_fields(
             Some(source_expr) if source_expr != binding.value => project_record_field_binding(
                 tree,
                 source_expr,
-                binding.source_scope.as_ref(),
+                scope_path.as_ref(),
                 nested_class,
                 field_name,
                 field_def_id,
@@ -172,7 +192,7 @@ pub(crate) fn propagate_record_binding_to_fields(
             ast::ModificationValue::with_source_scope_and_prefixes(
                 field_access,
                 Some(field_source),
-                binding.source_scope.clone(),
+                binding.source_scope,
                 binding.each,
                 false,
                 binding.level,

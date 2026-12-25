@@ -131,17 +131,17 @@ impl rumoca_core::ExpressionVisitor for MissingZeroSizedArrayRefCollector<'_> {
 }
 
 fn zero_sized_array_dims_for_ref(name: &rumoca_core::Reference, ctx: &Context) -> Option<Vec<i64>> {
-    let dims = ctx.array_dimensions.get(name.as_str()).or_else(|| {
+    let dims = ctx.values.dimensions().get(name.as_str()).or_else(|| {
         name.target_def_id()
             .and_then(|def_id| ctx.target_def_names.get(&def_id))
-            .and_then(|target_name| ctx.array_dimensions.get(target_name))
+            .and_then(|target_name| ctx.values.dimensions().get(target_name))
     });
     // `q.Q` with `QPort q[0]` is as empty as `q` itself (MLS §10.1).
     let enclosing =
         |path: &rumoca_core::VarName| path.enclosing_scope().map(rumoca_core::VarName::new);
     let parents = std::iter::successors(enclosing(name.var_name()), enclosing);
     dims.into_iter()
-        .chain(parents.filter_map(|path| ctx.array_dimensions.get(path.as_str())))
+        .chain(parents.filter_map(|path| ctx.values.dimensions().get(path.as_str())))
         .find(|dims| dims.iter().any(|dim| *dim <= 0))
         .cloned()
 }
@@ -270,9 +270,11 @@ mod tests {
             ));
         }
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("CriticalDamping.c0".to_string(), vec![0]);
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("CriticalDamping.c1".to_string(), vec![0]);
 
         materialize_referenced_zero_sized_array_variables(&mut flat, &ctx)

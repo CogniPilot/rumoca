@@ -973,6 +973,11 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
 static const size_t rmc_neighbor_offset[{{ nb.offsets|length }}] = { {% for o in nb.offsets %}{{ o }},{% endfor %} };
 static const size_t rmc_neighbor[{{ [nb.flat|length, 1]|max }}] = { {% for r in nb.flat %}{{ r }},{% else %}0{% endfor %} };
 static const size_t rmc_surface_root_offset[RMC_ROOT_SLOTS] = { {% for slot in ev.surface.root_offsets %}{{ slot if slot is not none else 0 }},{% else %}0{% endfor %} };
+/* The roots Solve IR lists as fixed for a whole pass (pass_fixed_relation_roots):
+   their side changes only when pre advances, so they are no candidates. */
+static const size_t rmc_pass_fixed_roots[{{ [ev.pass_fixed_relation_roots|length, 1]|max }}] = { {% for root in ev.pass_fixed_relation_roots %}{{ root }},{% else %}0{% endfor %} };
+#define RMC_PASS_FIXED_COUNT {{ ev.pass_fixed_relation_roots|length }}
+
 static size_t rmc_mode_candidates(const ModelInstance* m, const RmcSurface* s, size_t* candidates) {
     bool cycling[RMC_ROOT_SLOTS] = {false}, joined[RMC_ROOT_SLOTS] = {false};
     for (size_t root = 0; root != RMC_ROOTS; ++root) {
@@ -980,8 +985,10 @@ static size_t rmc_mode_candidates(const ModelInstance* m, const RmcSurface* s, s
         for (size_t k = 0; memory >= 0 && k < s->count && !cycling[root]; ++k)
             cycling[root] = s->data[k * s->width + Y_LEN + rmc_surface_root_offset[root]] != m->p[memory];
     }
+    for (size_t k = 0; k != RMC_PASS_FIXED_COUNT; ++k) cycling[rmc_pass_fixed_roots[k]] = false;
     for (size_t root = 0; root != RMC_ROOTS; ++root)
         for (size_t k = rmc_neighbor_offset[root]; cycling[root] && k < rmc_neighbor_offset[root + 1]; ++k) joined[rmc_neighbor[k]] = true;
+    for (size_t k = 0; k != RMC_PASS_FIXED_COUNT; ++k) joined[rmc_pass_fixed_roots[k]] = false;
     size_t count = 0;
     for (size_t root = 0; root != RMC_ROOTS; ++root)
         if (joined[root] && rmc_root_memory[root] >= 0) { if (count < RMC_MODE_LIMIT) candidates[count] = root; ++count; }

@@ -113,11 +113,26 @@ fn make_eval_ctx<'a>(
     mod_env: &'a ast::ModificationEnvironment,
     effective_components: &'a IndexMap<String, ast::Component>,
 ) -> InstantiateEvalCtx<'a> {
+    make_eval_ctx_with(
+        tree,
+        mod_env,
+        effective_components,
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
+    )
+}
+
+/// An evaluation context whose modifications name scopes `scope_paths` knows.
+fn make_eval_ctx_with<'a>(
+    tree: &'a ast::ClassTree,
+    mod_env: &'a ast::ModificationEnvironment,
+    effective_components: &'a IndexMap<String, ast::Component>,
+    scope_paths: &'a dyn ast::ScopePaths,
+) -> InstantiateEvalCtx<'a> {
     InstantiateEvalCtx {
         tree,
         mod_env,
         effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, scope_paths),
     }
 }
 
@@ -324,6 +339,7 @@ fn test_extract_attributes_outer_state_select_overrides_local() {
 
 #[test]
 fn test_extract_attributes_evaluates_outer_state_select_in_modifier_source_scope() {
+    let bodies = crate::scope_paths::test_support::TestBodies::default();
     let comp = make_component("x", "Real", None);
     let state_select_expr = make_if_expr(
         make_comp_ref_expr(&["pT_explicit"]),
@@ -337,7 +353,7 @@ fn test_extract_attributes_evaluates_outer_state_select_in_modifier_source_scope
         ast::ModificationValue::with_source_scope(
             state_select_expr,
             None,
-            Some(ast::QualifiedName::from_dotted("Medium")),
+            Some(bodies.scope("Medium")),
             1,
         ),
     );
@@ -353,7 +369,7 @@ fn test_extract_attributes_evaluates_outer_state_select_in_modifier_source_scope
     effective_components.insert("Medium.pT_explicit".to_string(), p_t_explicit);
 
     let tree = ast::ClassTree::default();
-    let eval_ctx = make_eval_ctx(&tree, &mod_env, &effective_components);
+    let eval_ctx = make_eval_ctx_with(&tree, &mod_env, &effective_components, &bodies);
     let attrs = extract_attributes(&comp, &mod_env, "x", &eval_ctx, &[])
         .expect("source-scoped stateSelect should evaluate");
 
@@ -1013,7 +1029,10 @@ fn test_extract_int_params_record_alias_prefers_rebound_field_values() {
         tree: &tree,
         mod_env: &mod_env,
         effective_components: &effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(
+            resolve_effective_components_for_eval,
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
+        ),
     };
     let int_params = extract_int_params_with_mods(&eval_ctx);
 
@@ -1042,7 +1061,7 @@ fn test_register_known_integer_instance_uses_modifier_source_scope() {
             field_def_id: None,
             span: rumoca_core::Span::DUMMY,
         }),
-        binding_source_scope: Some(ast::QualifiedName::new()),
+        binding_source_scope: Some(ast::SourceScope::Root),
         binding_from_modification: true,
         variability: rumoca_core::Variability::Parameter(make_token("parameter")),
         is_discrete_type: true,
@@ -1421,23 +1440,47 @@ fn test_class_extends_transitive() {
 
 #[test]
 fn test_record_declaration_binding_expands_in_instance_owner_scope() {
+    let mut ctx = InstantiateContext::new();
+    let owner = ctx.test_body("reluctance_m");
+    let ast::SourceScope::Occurrence(body) = owner else {
+        panic!("a named test body is an occurrence");
+    };
+    ctx.bodies.enter(body);
     let scope = binding_scope_for_record_expansion(
+        &ctx,
+        &ast::QualifiedName::from_dotted("reluctance_m.V_m"),
+        false,
+        None,
+    )
+    .expect("the owner's body is being built");
+
+    assert_eq!(scope, Some(owner));
+}
+
+#[test]
+fn test_record_declaration_binding_outside_its_owner_body_is_refused() {
+    let ctx = InstantiateContext::new();
+    let scope = binding_scope_for_record_expansion(
+        &ctx,
         &ast::QualifiedName::from_dotted("reluctance_m.V_m"),
         false,
         None,
     );
 
-    assert_eq!(scope, Some(ast::QualifiedName::from_dotted("reluctance_m")));
+    assert!(scope.is_err(), "no body is being built at reluctance_m");
 }
 
 #[test]
 fn test_record_modifier_binding_keeps_lexical_source_scope() {
-    let source_scope = ast::QualifiedName::from_dotted("outer_model");
+    let mut ctx = InstantiateContext::new();
+    let source_scope = ctx.test_body("outer_model");
     let scope = binding_scope_for_record_expansion(
+        &ctx,
         &ast::QualifiedName::from_dotted("sub.V_m"),
         true,
-        Some(&source_scope),
-    );
+        Some(source_scope),
+    )
+    .expect("a modifier binding keeps its written scope");
 
     assert_eq!(scope, Some(source_scope));
 }
@@ -1470,7 +1513,7 @@ fn inherited_attribute_modification_keeps_written_source_scope() {
 
     assert_eq!(
         attrs.source_scopes.get("start"),
-        Some(&ast::QualifiedName::from_ident("Derived"))
+        Some(&ast::SourceScope::Lexical(DefId::new(2)))
     );
     assert_eq!(attrs.start, Some(start_expr));
 }
@@ -1706,6 +1749,7 @@ end P;
     let resolved =
         rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve");
     let instanced = instantiate(resolved, "P.M").expect("P.M should instantiate");
+    let scope_paths = ast::InstanceScopePaths::new(&instanced.tree, &instanced.overlay);
     let attribute_scope = |path: &str, attribute: &str| {
         let data = instanced
             .overlay
@@ -1714,8 +1758,11 @@ end P;
             .map(|(_, data)| data)
             .find(|data| data.qualified_name.to_flat_string() == path)
             .unwrap_or_else(|| panic!("{path} should be instantiated"));
-        data.attribute_scope(attribute)
-            .map(|scope| scope.path().to_flat_string())
+        data.attribute_scope(attribute).map(|scope| {
+            ast::scope_path(&scope_paths, scope)
+                .expect("every written scope is known")
+                .to_flat_string()
+        })
     };
     assert_eq!(
         attribute_scope("t", "min").as_deref(),
@@ -1732,4 +1779,73 @@ end P;
         Some(""),
         "`x(start = s1)` is written in the root body, so it reads `s1` from there"
     );
+}
+
+#[test]
+fn a_modification_written_in_an_unknown_body_is_refused_not_read_elsewhere() {
+    // `flag = other` was written in a body Instantiate never built. Reading
+    // `other` anywhere else (here the root, where `other = true`) would give
+    // a value with no error, so evaluation stops and the fault is kept for
+    // the class to be refused by name.
+    let mut ctx = InstantiateContext::new();
+    let unknown = ast::SourceScope::Occurrence(ast::BodyId(rumoca_core::InstanceId(999)));
+    ctx.mod_env_mut().add(
+        ast::QualifiedName::from_ident("flag"),
+        ast::ModificationValue::with_source_scope(
+            make_comp_ref_expr(&["other"]),
+            None,
+            Some(unknown),
+            1,
+        ),
+    );
+    ctx.mod_env_mut().add(
+        ast::QualifiedName::from_ident("other"),
+        ast::ModificationValue::simple(make_bool_expr(true), 1),
+    );
+    let effective_components = IndexMap::default();
+    let tree = ast::ClassTree::default();
+    let scope_paths = ctx.scope_paths();
+    let eval_ctx = make_eval_ctx_with(&tree, ctx.mod_env(), &effective_components, &scope_paths);
+
+    let value = rumoca_eval_ast::eval_instantiate::evaluate_component_condition(
+        &eval_ctx,
+        &make_comp_ref_expr(&["flag"]),
+    );
+
+    assert_eq!(value, None, "the value must not be read in another scope");
+    assert_eq!(ctx.bodies.take_fault(), Some(ast::UnknownScope(unknown)));
+}
+
+#[test]
+fn a_kept_scope_fault_refuses_the_class_by_name() {
+    // Evaluation inside `Model`'s body asked for a body nobody built. Even
+    // when the body itself finished without an error, the class is refused,
+    // and the refusal names the class, its path and the unknown scope.
+    let mut ctx = InstantiateContext::new();
+    let class = ast::ClassDef {
+        name: make_token("Model"),
+        ..Default::default()
+    };
+    ctx.push_inner_scope();
+    ctx.open_body(
+        ast::BodyId(rumoca_core::InstanceId(1)),
+        ast::QualifiedName::from_ident("m"),
+    );
+    let unknown = ast::BodyId(rumoca_core::InstanceId(999));
+    assert_eq!(
+        ast::ScopePaths::body_path(&ctx.scope_paths(), unknown),
+        None
+    );
+
+    let refused = ctx
+        .finish_class_body(&class, Ok(()))
+        .expect_err("a kept fault must refuse the class");
+
+    let InstantiateError::MissingSourceContext { reason } = refused.as_ref() else {
+        panic!("expected missing source context, got {refused:?}");
+    };
+    assert!(reason.contains("`Model`"), "{reason}");
+    let fault = ast::UnknownScope(ast::SourceScope::Occurrence(unknown)).to_string();
+    assert!(reason.contains(&fault), "{reason}");
+    assert_eq!(ctx.bodies.take_fault(), None, "the fault is reported once");
 }

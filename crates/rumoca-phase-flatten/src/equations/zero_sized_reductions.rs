@@ -374,7 +374,8 @@ mod tests {
     #[test]
     fn simplifies_sum_over_zero_sized_component_array_field() {
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("tank.topPorts".to_string(), vec![0]);
 
         let expr = call("sum", vec![var_ref(&["topPorts", "m_flow"])]);
@@ -387,7 +388,8 @@ mod tests {
     #[test]
     fn preserves_sum_over_nonzero_component_array_field() {
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("tank.topPorts".to_string(), vec![1]);
 
         let expr = call("sum", vec![var_ref(&["topPorts", "m_flow"])]);
@@ -400,7 +402,8 @@ mod tests {
     #[test]
     fn expands_sum_over_component_array_field() {
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("tank.topPorts".to_string(), vec![2]);
 
         let expr = call("sum", vec![var_ref(&["topPorts", "m_flow"])]);
@@ -434,7 +437,8 @@ mod tests {
     #[test]
     fn expands_product_over_component_array_field() {
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("tank.topPorts".to_string(), vec![2]);
 
         let expr = call("product", vec![var_ref(&["topPorts", "m_flow"])]);
@@ -469,7 +473,8 @@ mod tests {
     #[test]
     fn preserves_qualified_sum_over_zero_sized_component_array_field() {
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("tank.topPorts".to_string(), vec![0]);
 
         let expr = qualified_call(&["Pkg", "sum"], vec![var_ref(&["topPorts", "m_flow"])]);
@@ -482,7 +487,8 @@ mod tests {
     #[test]
     fn simplifies_product_over_zero_sized_component_array_field() {
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("tank.topPorts".to_string(), vec![0]);
 
         let expr = call("product", vec![var_ref(&["topPorts", "m_flow"])]);
@@ -495,7 +501,8 @@ mod tests {
     fn large_component_array_reductions_have_bounded_expression_depth() {
         for function in ["sum", "product"] {
             let mut ctx = Context::new();
-            ctx.array_dimensions
+            ctx.values
+                .dimensions_mut()
                 .insert("tank.topPorts".to_string(), vec![20_000]);
             let expr = call(function, vec![var_ref(&["topPorts", "m_flow"])]);
             let ast::Expression::FunctionCall {
@@ -539,7 +546,9 @@ mod tests {
     #[test]
     fn reported_simple_array_reduction_uses_bounded_depth_expansion() {
         let mut ctx = Context::new();
-        ctx.array_dimensions.insert("S10000.u".into(), vec![10_000]);
+        ctx.values
+            .dimensions_mut()
+            .insert("S10000.u".into(), vec![10_000]);
         let expr = call("sum", vec![var_ref(&["u"])]);
         let ast::Expression::FunctionCall {
             comp, args, span, ..
@@ -570,7 +579,8 @@ mod tests {
 
     fn expand_component_array_reduction(function: &str, count: i64) -> ast::Expression {
         let mut ctx = Context::new();
-        ctx.array_dimensions
+        ctx.values
+            .dimensions_mut()
             .insert("tank.topPorts".into(), vec![count]);
         let expr = call(function, vec![var_ref(&["topPorts", "m_flow"])]);
         let ast::Expression::FunctionCall {
@@ -613,7 +623,9 @@ mod tests {
     #[test]
     fn qualified_and_local_sum_calls_are_not_expanded_as_builtins() {
         let mut ctx = Context::new();
-        ctx.array_dimensions.insert("tank.topPorts".into(), vec![2]);
+        ctx.values
+            .dimensions_mut()
+            .insert("tank.topPorts".into(), vec![2]);
         let mut local = component_ref(&["sum"]);
         local.local = true;
         for comp in [component_ref(&["Pkg", "sum"]), local] {

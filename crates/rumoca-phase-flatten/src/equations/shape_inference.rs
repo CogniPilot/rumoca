@@ -755,7 +755,7 @@ end ScalarElements;
     #[test]
     fn one_argument_size_of_vector_has_vector_shape_with_one_element() {
         let mut ctx = Context::new();
-        ctx.array_dimensions.insert("v".to_string(), vec![4]);
+        ctx.values.dimensions_mut().insert("v".to_string(), vec![4]);
 
         assert_eq!(
             infer_expression_shape(
@@ -770,7 +770,9 @@ end ScalarElements;
     #[test]
     fn one_argument_size_of_matrix_has_vector_shape_with_two_elements() {
         let mut ctx = Context::new();
-        ctx.array_dimensions.insert("m".to_string(), vec![3, 5]);
+        ctx.values
+            .dimensions_mut()
+            .insert("m".to_string(), vec![3, 5]);
 
         assert_eq!(
             infer_expression_shape(
@@ -786,7 +788,9 @@ end ScalarElements;
     fn cross_proves_three_vector_equation_cardinality() {
         let mut ctx = Context::new();
         for name in ["r", "f", "ta", "tb"] {
-            ctx.array_dimensions.insert(name.to_string(), vec![3]);
+            ctx.values
+                .dimensions_mut()
+                .insert(name.to_string(), vec![3]);
         }
         let cross = function_call("cross", vec![reference("r"), reference("f")]);
         let torque_sum = ast::Expression::Binary {
@@ -815,8 +819,8 @@ end ScalarElements;
     #[test]
     fn cross_shape_is_not_invented_for_non_three_vectors() {
         let mut ctx = Context::new();
-        ctx.array_dimensions.insert("x".to_string(), vec![2]);
-        ctx.array_dimensions.insert("y".to_string(), vec![2]);
+        ctx.values.dimensions_mut().insert("x".to_string(), vec![2]);
+        ctx.values.dimensions_mut().insert("y".to_string(), vec![2]);
 
         assert_eq!(
             infer_expression_shape(
@@ -831,8 +835,10 @@ end ScalarElements;
     #[test]
     fn constructor_equations_preserve_all_axes_and_empty_extents() {
         let mut ctx = constructor_context();
-        ctx.parameter_values.insert("joint.n".to_owned(), 3);
-        ctx.array_dimensions.insert("joint.v".to_owned(), vec![4]);
+        ctx.values.integers_mut().insert("joint.n".to_owned(), 3);
+        ctx.values
+            .dimensions_mut()
+            .insert("joint.v".to_owned(), vec![4]);
         let prefix = ast::QualifiedName::from_dotted("joint");
         let cases = [
             (function_call("zeros", vec![reference("n")]), vec![3]),

@@ -29,12 +29,12 @@ struct ScopedKeySnapshot {
 impl ScopedKeySnapshot {
     fn capture(ctx: &Context, scope: &str) -> Self {
         Self {
-            parameter_values: scoped_keys(&ctx.parameter_values, scope),
-            real_parameter_values: scoped_keys(&ctx.real_parameter_values, scope),
-            boolean_parameter_values: scoped_keys(&ctx.boolean_parameter_values, scope),
-            enum_parameter_values: scoped_keys(&ctx.enum_parameter_values, scope),
+            parameter_values: scoped_keys(ctx.values.integers(), scope),
+            real_parameter_values: scoped_keys(ctx.values.reals(), scope),
+            boolean_parameter_values: scoped_keys(ctx.values.booleans(), scope),
+            enum_parameter_values: scoped_keys(ctx.values.enumerations(), scope),
             constant_values: scoped_keys(&ctx.constant_values, scope),
-            array_dimensions: scoped_keys(&ctx.array_dimensions, scope),
+            array_dimensions: scoped_keys(ctx.values.dimensions(), scope),
             modified_constant_keys: ctx
                 .modified_constant_keys
                 .iter()
@@ -60,22 +60,22 @@ impl ScopedConstantDelta {
     fn capture(ctx: &Context, scope: &str, before: &ScopedKeySnapshot) -> Option<Self> {
         let delta = Self {
             parameter_values: capture_map_delta(
-                &ctx.parameter_values,
+                ctx.values.integers(),
                 scope,
                 &before.parameter_values,
             ),
             real_parameter_values: capture_map_delta(
-                &ctx.real_parameter_values,
+                ctx.values.reals(),
                 scope,
                 &before.real_parameter_values,
             ),
             boolean_parameter_values: capture_map_delta(
-                &ctx.boolean_parameter_values,
+                ctx.values.booleans(),
                 scope,
                 &before.boolean_parameter_values,
             ),
             enum_parameter_values: capture_string_map_delta(
-                &ctx.enum_parameter_values,
+                ctx.values.enumerations(),
                 scope,
                 &before.enum_parameter_values,
             ),
@@ -85,7 +85,7 @@ impl ScopedConstantDelta {
                 &before.constant_values,
             )?,
             array_dimensions: capture_map_delta(
-                &ctx.array_dimensions,
+                ctx.values.dimensions(),
                 scope,
                 &before.array_dimensions,
             ),
@@ -106,25 +106,25 @@ impl ScopedConstantDelta {
             &self.parameter_values,
             scope,
             &ctx.flat_parameter_constant_keys,
-            &mut ctx.parameter_values,
+            ctx.values.integers_mut(),
         );
         replay_map_delta(
             &self.real_parameter_values,
             scope,
             &ctx.flat_parameter_constant_keys,
-            &mut ctx.real_parameter_values,
+            ctx.values.reals_mut(),
         );
         replay_map_delta(
             &self.boolean_parameter_values,
             scope,
             &ctx.flat_parameter_constant_keys,
-            &mut ctx.boolean_parameter_values,
+            ctx.values.booleans_mut(),
         );
         replay_map_delta(
             &self.enum_parameter_values,
             scope,
             &ctx.flat_parameter_constant_keys,
-            &mut ctx.enum_parameter_values,
+            ctx.values.enumerations_mut(),
         );
         replay_map_delta(
             &self.constant_values,
@@ -136,7 +136,7 @@ impl ScopedConstantDelta {
             &self.array_dimensions,
             scope,
             &ctx.flat_parameter_constant_keys,
-            &mut ctx.array_dimensions,
+            ctx.values.dimensions_mut(),
         );
         for suffix in &self.modified_constant_keys {
             ctx.modified_constant_keys
@@ -289,9 +289,10 @@ pub(crate) fn inject_component_instance_nested_class_constants(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     overlay: &InstanceOverlay,
     ctx: &mut Context,
-) {
+) -> Result<(), FlattenError> {
     const MAX_PASSES: usize = 5;
     let component_scopes = component_scopes_from_overlay(overlay);
+    refuse_unknown_declaration_classes(class_index, &component_scopes)?;
     let component_index = component_index_from_scopes(&component_scopes);
     let mut static_cache: rustc_hash::FxHashMap<
         ComponentStaticConstantKey,
@@ -392,6 +393,28 @@ pub(crate) fn inject_component_instance_nested_class_constants(
             break;
         }
     }
+    Ok(())
+}
+
+/// A component declared in a class the class tree does not hold is a fault in
+/// Instantiate. It is refused here, by name, before any constant is injected,
+/// so below this point a declaration scope without a name means only that the
+/// declaration recorded none.
+fn refuse_unknown_declaration_classes(
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    component_scopes: &[ComponentScopeEntry<'_>],
+) -> Result<(), FlattenError> {
+    for (_, comp_scope, comp) in component_scopes {
+        if let Some(class) = comp.declaration_scope()
+            && class_index.qualified_name(class).is_none()
+        {
+            return Err(FlattenError::missing_source_context(format!(
+                "component `{comp_scope}` is declared in {}, a class the class tree does not hold",
+                rumoca_ir_ast::UnknownScope(rumoca_ir_ast::SourceScope::Lexical(class))
+            )));
+        }
+    }
+    Ok(())
 }
 
 type ComponentScopeEntry<'a> = (
@@ -547,11 +570,11 @@ fn cache_component_static_delta(
 }
 
 fn component_constant_footprint(ctx: &Context) -> usize {
-    ctx.parameter_values.len()
-        + ctx.array_dimensions.len()
-        + ctx.boolean_parameter_values.len()
-        + ctx.real_parameter_values.len()
-        + ctx.enum_parameter_values.len()
+    ctx.values.integers().len()
+        + ctx.values.dimensions().len()
+        + ctx.values.booleans().len()
+        + ctx.values.reals().len()
+        + ctx.values.enumerations().len()
         + ctx.constant_values.len()
 }
 
@@ -707,9 +730,12 @@ pub(crate) fn inject_component_declared_class_overrides(
     ctx: &mut Context,
 ) {
     let active_alias = active_component_alias(&comp.type_name);
+    // Unknown declaration classes were refused on entry; `None` here is a
+    // declaration that recorded no scope.
     let modifier_context = comp
         .declaration_scope()
-        .map(|scope| scope.path().to_string())
+        .and_then(|class| class_index.qualified_name(class))
+        .map(str::to_string)
         .unwrap_or_else(|| resolve_context.to_string());
     let request = ComponentClassOverrideInject {
         tree,
@@ -963,11 +989,11 @@ pub(crate) fn inject_component_enclosing_class_constants(
 
     const MAX_PASSES: usize = 5;
     for _pass in 0..MAX_PASSES {
-        let prev = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len()
-            + ctx.real_parameter_values.len()
-            + ctx.enum_parameter_values.len()
+        let prev = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len()
+            + ctx.values.reals().len()
+            + ctx.values.enumerations().len()
             + ctx.constant_values.len();
 
         // MLS 3.7 section 7.2.4: the outer modification wins. Only the
@@ -1002,11 +1028,11 @@ pub(crate) fn inject_component_enclosing_class_constants(
             );
         }
 
-        let new = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len()
-            + ctx.real_parameter_values.len()
-            + ctx.enum_parameter_values.len()
+        let new = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len()
+            + ctx.values.reals().len()
+            + ctx.values.enumerations().len()
             + ctx.constant_values.len();
         if new == prev {
             break;
@@ -1442,7 +1468,7 @@ end P;
             &mut ctx,
         );
         assert_eq!(
-            ctx.boolean_parameter_values.get("medium.smoothModel"),
+            ctx.values.booleans().get("medium.smoothModel"),
             Some(&true),
             "PartialTwoPhase's default replaced OnePhase's final modifier"
         );

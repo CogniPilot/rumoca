@@ -455,6 +455,29 @@ pub fn derive_root_relation_refresh_roles(
     Ok(roles)
 }
 
+/// For each root output: whether its program reads no solver coordinate and
+/// no parameter for which `varies` holds. A program whose reads cannot be
+/// certified is not fixed.
+pub(crate) fn root_outputs_reading_only_fixed_parameters(
+    roots: &ScalarProgramBlock,
+    varies: impl Fn(usize) -> bool,
+) -> Vec<bool> {
+    let mut fixed = Vec::with_capacity(roots.stored_output_count());
+    for program in roots.programs() {
+        let reads_fixed = program_dependencies(program).is_some_and(|dependencies| {
+            dependencies.iter().all(|slot| match slot {
+                DependencySlot::Y(_) => false,
+                DependencySlot::P(index) => !varies(*index),
+            })
+        });
+        fixed.extend(std::iter::repeat_n(
+            reads_fixed,
+            ScalarProgramBlock::program_output_count(program),
+        ));
+    }
+    fixed
+}
+
 /// Effect of the checked regions reachable with initialization mode cleared.
 fn contains_transient_relation_effect(program: &[LinearOp], initial_mode: Option<usize>) -> bool {
     program.iter().any(|op| match op {
@@ -638,4 +661,27 @@ pub(crate) fn validate_root_relation_refresh_certificates(
         }
     }
     Ok(())
+}
+
+/// The issued pass-fixed list must be the one its reads derive (ME-EVENT-008):
+/// a relation listed wrongly would be left out of a cycle it is part of.
+pub(crate) fn validate_pass_fixed_relation_roots(
+    problem: &SolveProblem,
+) -> Result<(), SolveProblemShapeContractError> {
+    let issued = &problem.events.pass_fixed_relation_roots;
+    let derived = problem.derive_pass_fixed_relation_roots();
+    if *issued == derived {
+        return Ok(());
+    }
+    let row = issued
+        .iter()
+        .zip(&derived)
+        .position(|(issued, derived)| issued != derived)
+        .unwrap_or_else(|| issued.len().min(derived.len()));
+    Err(SolveProblemShapeContractError::DiscreteCertificate {
+        context: "events.pass_fixed_relation_roots",
+        row,
+        detail: "list disagrees with the independently derived pass-fixed reads",
+        span: None,
+    })
 }

@@ -70,11 +70,12 @@ impl Context {
         let mut progress = false;
         for (name, val) in new_vals {
             let should_insert = self
-                .enum_parameter_values
+                .values
+                .enumerations()
                 .get(&name)
                 .is_none_or(|existing| existing != &val);
             if should_insert {
-                self.enum_parameter_values.insert(name, val);
+                self.values.enumerations_mut().insert(name, val);
                 progress = true;
             }
         }
@@ -107,9 +108,9 @@ impl Context {
         }
         try_eval_flat_expr_enum(
             binding,
-            &self.parameter_values,
-            &self.boolean_parameter_values,
-            &self.enum_parameter_values,
+            self.values.integers(),
+            self.values.booleans(),
+            self.values.enumerations(),
         )
         .or_else(|| self.resolve_varref_enum_reference(binding))
     }
@@ -162,13 +163,13 @@ impl Context {
     }
 
     pub(crate) fn lookup_enum_reference_candidate(&self, reference: &str) -> Option<String> {
-        if let Some(enum_val) = self.enum_parameter_values.get(reference) {
+        if let Some(enum_val) = self.values.enumerations().get(reference) {
             return Some(enum_val.clone());
         }
 
         let alias_resolved = self.resolve_alias(reference);
         if alias_resolved != reference
-            && let Some(enum_val) = self.enum_parameter_values.get(&alias_resolved)
+            && let Some(enum_val) = self.values.enumerations().get(&alias_resolved)
         {
             return Some(enum_val.clone());
         }
@@ -205,15 +206,15 @@ impl Context {
     /// `HEX.system.energyDynamics` in the value map, which can suppress
     /// compile-time condition evaluation in initial equations.
     fn normalize_enum_parameter_values(&mut self) {
-        let names: Vec<String> = self.enum_parameter_values.keys().cloned().collect();
+        let names: Vec<String> = self.values.enumerations().keys().cloned().collect();
         for name in names {
-            let Some(current) = self.enum_parameter_values.get(&name).cloned() else {
+            let Some(current) = self.values.enumerations().get(&name).cloned() else {
                 continue;
             };
             if let Some(resolved) = self.resolve_enum_reference_value(&current)
                 && resolved != current
             {
-                self.enum_parameter_values.insert(name, resolved);
+                self.values.enumerations_mut().insert(name, resolved);
             }
         }
     }
@@ -221,13 +222,13 @@ impl Context {
     /// Look up an enum parameter value, resolving through aliases if needed.
     pub(crate) fn get_enum_param(&self, name: &str) -> Option<String> {
         // Try direct lookup first
-        if let Some(val) = self.enum_parameter_values.get(name) {
+        if let Some(val) = self.values.enumerations().get(name) {
             return Some(val.clone());
         }
         // Try alias resolution
         let resolved = self.resolve_alias(name);
         if resolved != name {
-            return self.enum_parameter_values.get(&resolved).cloned();
+            return self.values.enumerations().get(&resolved).cloned();
         }
         None
     }

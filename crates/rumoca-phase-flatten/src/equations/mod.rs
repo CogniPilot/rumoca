@@ -1746,7 +1746,8 @@ fn condition_enum_candidates(ctx: &Context, expr: &ast::Expression) -> Vec<Strin
         ast::Expression::ComponentReference(cr) => {
             let name = cr.to_string();
             let suffix = format!(".{name}");
-            ctx.enum_parameter_values
+            ctx.values
+                .enumerations()
                 .iter()
                 .filter(|(key, _)| key.as_str() == name || key.ends_with(&suffix))
                 .take(12)

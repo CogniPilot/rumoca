@@ -325,7 +325,7 @@ fn eval_mixed_local_value(
         env.mod_env,
         env.effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         depth + 1,
         local_ints,
     ) {
@@ -394,7 +394,7 @@ fn eval_function_expr(
         env.mod_env,
         env.effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         depth,
         Some(&locals.ints),
     ) {
@@ -808,7 +808,7 @@ fn evaluate_for_index_values(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 depth + 1,
                 local_ints,
             )?;
@@ -817,7 +817,7 @@ fn evaluate_for_index_values(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 depth + 1,
                 local_ints,
             )?;
@@ -827,7 +827,7 @@ fn evaluate_for_index_values(
                     env.mod_env,
                     env.effective_components,
                     env.tree,
-                    env.resolve_class_components,
+                    env.resolvers,
                     depth + 1,
                     local_ints,
                 )?
@@ -845,7 +845,7 @@ fn evaluate_for_index_values(
                 env.mod_env,
                 env.effective_components,
                 env.tree,
-                env.resolve_class_components,
+                env.resolvers,
                 depth + 1,
                 local_ints,
             )?;
@@ -889,18 +889,13 @@ pub fn evaluate_array_dimensions(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &ast::AstIndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'_>,
 ) -> Option<Vec<i64>> {
     // Prefer shape_expr because it reflects active modifications.
     // Fall back to precomputed shape only if expression evaluation fails.
     if !shape_expr.is_empty()
-        && let Some(dims) = eval_shape_expr(
-            shape_expr,
-            mod_env,
-            effective_components,
-            tree,
-            resolve_class_components,
-        )
+        && let Some(dims) =
+            eval_shape_expr(shape_expr, mod_env, effective_components, tree, resolvers)
     {
         return Some(dims);
     }
@@ -918,7 +913,7 @@ fn eval_shape_expr(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &ast::AstIndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'_>,
 ) -> Option<Vec<i64>> {
     let mut dims = Vec::with_capacity(shape_expr.len());
     for sub in shape_expr {
@@ -933,7 +928,7 @@ fn eval_shape_expr(
                     mod_env,
                     effective_components,
                     tree,
-                    resolve_class_components,
+                    resolvers,
                 )?;
                 if dim < 0 {
                     return None;
@@ -953,16 +948,9 @@ pub fn try_eval_integer_shape_expr(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &ast::AstIndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'_>,
 ) -> Option<i64> {
-    try_eval_integer_shape_expr_with_depth(
-        expr,
-        mod_env,
-        effective_components,
-        tree,
-        resolve_class_components,
-        0,
-    )
+    try_eval_integer_shape_expr_with_depth(expr, mod_env, effective_components, tree, resolvers, 0)
 }
 
 fn try_eval_integer_shape_expr_with_depth(
@@ -970,7 +958,7 @@ fn try_eval_integer_shape_expr_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &ast::AstIndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'_>,
     depth: usize,
 ) -> Option<i64> {
     if depth > MAX_EXPR_EVAL_DEPTH {
@@ -980,7 +968,7 @@ fn try_eval_integer_shape_expr_with_depth(
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
     };
     ast_scalar::eval_integer(expr, &adapter, "", depth)
 }
@@ -989,7 +977,7 @@ struct ShapeScalarAdapter<'a> {
     mod_env: &'a ast::ModificationEnvironment,
     effective_components: &'a ast::AstIndexMap<String, ast::Component>,
     tree: &'a ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'a>,
 }
 
 impl AstScalarContext for ShapeScalarAdapter<'_> {
@@ -1006,7 +994,7 @@ impl AstScalarContext for ShapeScalarAdapter<'_> {
             self.mod_env,
             self.effective_components,
             self.tree,
-            self.resolve_class_components,
+            self.resolvers,
             depth,
         )
     }
@@ -1017,7 +1005,7 @@ impl AstScalarContext for ShapeScalarAdapter<'_> {
             self.mod_env,
             self.effective_components,
             self.tree,
-            self.resolve_class_components,
+            self.resolvers,
             depth,
         )
     }
@@ -1037,7 +1025,7 @@ impl AstScalarContext for ShapeScalarAdapter<'_> {
                 mod_env: self.mod_env,
                 effective_components: self.effective_components,
                 tree: self.tree,
-                resolve_class_components: self.resolve_class_components,
+                resolvers: self.resolvers,
             },
             depth,
             None,
@@ -1057,7 +1045,7 @@ impl AstScalarContext for ShapeScalarAdapter<'_> {
             self.mod_env,
             self.effective_components,
             self.tree,
-            self.resolve_class_components,
+            self.resolvers,
             depth,
         )
     }
@@ -1082,7 +1070,7 @@ fn eval_integer_shape_component_ref(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &ast::AstIndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
+    resolvers: crate::eval_instantiate::Resolvers<'_>,
     depth: usize,
 ) -> Option<i64> {
     if depth > MAX_EXPR_EVAL_DEPTH {
@@ -1095,7 +1083,7 @@ fn eval_integer_shape_component_ref(
             mod_env,
             effective_components,
             tree,
-            resolve_class_components,
+            resolvers,
             depth + 1,
         )
     };
@@ -1140,7 +1128,7 @@ fn eval_integer_shape_component_ref(
         mod_env,
         effective_components,
         tree,
-        resolve_class_components,
+        resolvers,
     };
     if let Some(value) = super::eval_integer_class_redeclare_field_ref(comp_ref, env, depth, None) {
         return Some(value);

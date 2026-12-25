@@ -154,6 +154,17 @@ pub(crate) trait ImplicitProjectionModel {
         None
     }
 
+    /// The message of an error-level assertion of the model broken at
+    /// `point` that reads only coordinates implicit row `row_idx` reads,
+    /// asked when the projection stops on that row. The default asks none.
+    fn assertion_broken_on_row(
+        &self,
+        _row_idx: usize,
+        _point: (&[f64], &[f64], f64),
+    ) -> Option<String> {
+        None
+    }
+
     /// Whether this plan is a projection of the constructor-validated Solve
     /// aggregate rather than a third-party runtime plan.
     fn algebraic_projection_plan_is_validated(&self) -> bool {
@@ -872,6 +883,7 @@ fn project_algebraics_with_plan_inner<M: ImplicitProjectionModel>(
         return Err(projection_not_converged(
             model,
             "algebraic projection did not establish coordinate convergence",
+            (y, args.parameters, args.time),
             &rows,
             &residual,
             &row_scales,
@@ -884,6 +896,7 @@ fn project_algebraics_with_plan_inner<M: ImplicitProjectionModel>(
     Err(projection_not_converged(
         model,
         "algebraic projection did not converge at event boundary",
+        (y, args.parameters, args.time),
         &rows,
         &residual,
         &row_scales,

@@ -2,9 +2,11 @@
 // cross-owner Solve contracts. split plan: move serialization and event-owner
 // fixture families into dedicated test modules without duplicating builders.
 mod event_iteration_partitions;
+mod representative_partitions;
 
 use super::*;
 use indexmap::IndexMap;
+use representative_partitions::representative_event_partition;
 use rumoca_core::{SourceId, StructuredIndexBinder};
 
 const REPRESENTATIVE_SOLVE_PROBLEM_GOLDEN: &str =
@@ -1204,31 +1206,6 @@ fn solve_model_wire_rejects_a_forged_event_transaction_call_owner() {
         error.to_string().contains("unknown owner 1"),
         "wire replay must resolve the exact model-level owner link: {error}"
     );
-}
-
-fn representative_event_partition() -> SolveEventPartition {
-    SolveEventPartition {
-        root_conditions: ScalarProgramBlock::with_source_span(
-            vec![vec![
-                LinearOp::LoadTime { dst: 0 },
-                LinearOp::LoadP { dst: 1, index: 0 },
-                LinearOp::Compare {
-                    dst: 2,
-                    op: CompareOp::Ge,
-                    lhs: 0,
-                    rhs: 1,
-                },
-                LinearOp::StoreOutput { src: 2 },
-            ]],
-            fixture_provenance(),
-        )
-        .expect("root scalar fixture is computable"),
-        root_relation_memory_targets: vec![Some(scalar_slot_p(2))],
-        root_zero_domains: vec![RootZeroDomain::Previous],
-        root_relation_refresh_roles: vec![RootRelationRefreshRole::Frozen],
-        scheduled_time_events: vec![0.1],
-        ..SolveEventPartition::default()
-    }
 }
 
 fn representative_clock_partition() -> SolveClockPartition {

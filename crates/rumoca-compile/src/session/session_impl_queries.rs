@@ -47,9 +47,8 @@ struct HydratedSourceSetAstState {
 impl Session {
     /// Create a new compilation session.
     pub fn new(config: SessionConfig) -> Self {
-        // Initialize rayon thread pool if parallel mode is enabled
         if config.parallel {
-            init_rayon_pool();
+            crate::parallelism::ensure_worker_pool();
         }
         let query_state = SessionQueryState::default();
         let (snapshot_cache, lightweight_snapshot_cache, workspace_symbol_snapshot_cache) =

@@ -24,7 +24,7 @@ lower-order constraints in `ContinuousSolveSystem::manifold_residual` and
 | Derive independent coordinates and dependent differential coordinates from source-bound equations, derivative incidence, and initialization obligations before constructing executable derivative kernels | structural reduction | Avoid an ill-conditioned ambient ODE with unnecessary independent directions |
 | Keep source tensors and equation families authoritative; coordinate selection is a checked aggregate map over their scalar views, never a replacement collection of scalar declarations | DAE and Solve construction | Preserve SPEC_0032 ownership and provenance |
 | A construction witness binds each candidate set, its integration dimension, reconstruction equations, derivative equations, and coordinate maps to the same DAE | checked Solve construction | Matching alone does not establish numerical regularity |
-| Honor `StateSelect` and `reinit` requirements by typed coordinate identity; every continuous Real `StateSelect.always` value is a forced independent coordinate and one that cannot be selected as a state fails explicitly (MLS 3.7 §4.9.7.1, §3.7.3); an undifferentiated `prefer` value competes through an admitted formal successor, and an unavoidable `never` value fails explicitly | structural reduction | Preserve MLS state-selection semantics |
+| Honor `StateSelect` and `reinit` requirements by typed coordinate identity; every continuous Real `StateSelect.always` value is a forced independent coordinate and one that cannot be selected as a state fails explicitly (MLS 3.7 §4.9.7.1, §3.7.3); an undifferentiated `prefer` value competes through an admitted formal successor, and an unavoidable `never` value fails explicitly; among equally ranked and equally regular values, the first declared is the state | structural reduction | Preserve MLS state-selection semantics |
 | Preserve every source equation, assertion, initialization condition, and visible variable when changing differential roles | structural reconstruction | Coordinate choice cannot change the source solution set |
 | Prove dependency closure for the selected derivative outputs; dependent derivatives execute only when needed by that closure or an observation | Solve planning | Removing outputs must not discard needed equations or compute avoidable derivatives |
 | Classify each holonomic manifold constraint as definitional (a conserved first integral: its lower-order form is implied by the ODE, so one differentiation reconstructs a matched state derivative) or redundant (a loop closure: over-determining at the position level, closed only by differentiating to acceleration, which introduces a multiplier), carry that classification on the prepared manifold, and retain the source coordinates when every manifold constraint is definitional but reduce to an independent basis when any constraint is redundant or the selection integrates an undifferentiated `prefer` value and ranks above the source coordinates | structural reduction classifies; Solve state selection decides | A first integral has no globally injective reduced chart, so a fixed reduced basis folds when a coordinate passes through zero, while a retained loop closure leaves a redundant acceleration residual the solver cannot integrate cheaply; the per-constraint differentiation order separates the two where no whole-model predicate can |
@@ -65,13 +65,13 @@ structural matching. Consuming preparation preserves that exact transformed root
 lowering and FMI projection. Numerical initialization and reconstruction remain
 required before integration; structural matching is no regularity certificate.
 
-`FormalDerivativeView::stages` now exposes complete source-bound equation and
+`FormalDerivativeView::stages` exposes complete source-bound equation and
 coordinate owners at each derivative order minus certified tensor offset.
 These borrowed stages partition the formal system and retain compact tensor
 domains. Their dimensions are structural freedoms, not numerical rank results;
 numerical selection must still certify the relevant stage Jacobians.
 
-`lower_formal_derivative_stages` in `rumoca-phase-solve` now compiles these
+`lower_formal_derivative_stages` in `rumoca-phase-solve` compiles these
 owners through shared typed expression lowering and directional AD. The borrowed
 analysis product retains the formal root, complete tensor captures, equation
 body ordering, compact domains, and call assertions. It evaluates residuals at
@@ -178,7 +178,6 @@ both independent tangent directions are accurate even near the Euler singularity
 An experiment reconstructing dependent values to the existing tolerance can
 still trigger the old dependent-acceleration JVP refusal. Therefore a wrapper
 around the existing full-state RHS is not sufficient evidence for this proposal.
-The compiler must construct and validate the reduced differential system itself.
 
 ## References
 

@@ -15,8 +15,8 @@ pub(super) fn normalize_binding(
     tree: &ast::ClassTree,
     table: &ast::RecordConstructorTable,
     binding: &RecordBindingProjection<'_>,
+    scope: Option<&ast::QualifiedName>,
 ) -> InstantiateResult<(ast::Expression, Option<ast::Expression>)> {
-    let scope = binding.source_scope.as_ref();
     let value = normalize_record_calls(tree, table, scope, binding.value)?;
     let source = binding
         .source

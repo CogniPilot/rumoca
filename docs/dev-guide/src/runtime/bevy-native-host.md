@@ -160,3 +160,15 @@ wasm-pack build examples/bevy-world --release --target web \
 Serve the parent directory with `--bevy-hud`. Open `/sim/bevy-ocean.html`
 with `control=whaler` or `control=agibot`. Select **Bevy** in the **HUD**
 picker to draw the HUD within the scene's Bevy app.
+
+The page asks Bevy for each frame, and asks for none while the GPU has two
+unfinished ones. To check this against the running preview:
+
+```sh
+node packages/sim/check-frame-queue.mjs "$OCEAN_URL" bevy-ocean
+```
+
+A browser without a GPU needs these arguments in `PLAYWRIGHT_CHROMIUM_ARGS`:
+`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader
+--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader
+--enable-features=Vulkan --use-vulkan=swiftshader`.

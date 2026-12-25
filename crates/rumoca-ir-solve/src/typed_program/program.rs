@@ -13,7 +13,7 @@ mod entry_interface;
 mod fault_flow;
 mod fold_carry;
 pub use fault_flow::SolveIntegerIntervals;
-pub use fold_carry::SolveFoldHome;
+pub use fold_carry::{SolveArmHome, SolveArmHomes, SolveFoldHome};
 mod finite;
 mod integer_deployment;
 pub use integer_deployment::{

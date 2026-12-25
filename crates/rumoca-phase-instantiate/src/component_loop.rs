@@ -85,7 +85,7 @@ pub(super) fn instantiate_effective_components(
             ctx.mod_env(),
             effective_components,
             tree,
-            resolve_effective_components_for_eval,
+            Resolvers::new(resolve_effective_components_for_eval, &ctx.scope_paths()),
         );
         let type_info = lookup_type_info(tree, comp, &type_name)?;
         if dims.as_ref().is_some_and(|dims| !dims.is_empty())

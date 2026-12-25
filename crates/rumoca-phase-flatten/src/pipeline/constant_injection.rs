@@ -7,6 +7,7 @@ mod assertion_levels;
 mod component_binding_values;
 mod context;
 mod function_resolution;
+mod parameter_inventory;
 mod record_fields;
 mod structural_asserts;
 
@@ -14,6 +15,7 @@ pub(crate) use assertion_levels::{predefined_assertion_levels, settle_assertion_
 pub(crate) use component_binding_values::collect_component_binding_values;
 pub(crate) use context::{ConstantOccurrenceId, Context, RecordConstructorInput};
 pub(crate) use function_resolution::resolve_function_name;
+pub(crate) use parameter_inventory::ParameterInventory;
 use record_fields::{
     record_field_type, register_named_record_field_constant, register_record_value_fields,
 };
@@ -331,11 +333,11 @@ pub(crate) fn extract_ancestor_constants_multi_pass(
 ) -> Result<(), FlattenError> {
     const MAX_PASSES: usize = 5;
     for _pass in 0..MAX_PASSES {
-        let prev = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len()
-            + ctx.real_parameter_values.len()
-            + ctx.enum_parameter_values.len()
+        let prev = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len()
+            + ctx.values.reals().len()
+            + ctx.values.enumerations().len()
             + ctx.constant_values.len();
         for ancestor in ancestors {
             let ancestor_scope = class_scope_name(tree, ancestor)?;
@@ -351,11 +353,11 @@ pub(crate) fn extract_ancestor_constants_multi_pass(
             }
             extract_constants_from_class(ancestor, ctx);
         }
-        let new = ctx.parameter_values.len()
-            + ctx.array_dimensions.len()
-            + ctx.boolean_parameter_values.len()
-            + ctx.real_parameter_values.len()
-            + ctx.enum_parameter_values.len()
+        let new = ctx.values.integers().len()
+            + ctx.values.dimensions().len()
+            + ctx.values.booleans().len()
+            + ctx.values.reals().len()
+            + ctx.values.enumerations().len()
             + ctx.constant_values.len();
         if new == prev {
             break;
@@ -427,32 +429,33 @@ pub(crate) fn extract_constants_from_class(class_def: &ClassDef, ctx: &mut Conte
         }
         // Integer constants
         if declared == DeclaredType::Scalar(DeclaredScalar::Integer)
-            && !ctx.parameter_values.contains_key(name)
+            && !ctx.values.integers().contains_key(name)
             && let Some(val) = try_eval_const_integer_with_scope(expr, ctx, "")
         {
-            ctx.parameter_values.insert(name.clone(), val);
+            ctx.values.integers_mut().insert(name.clone(), val);
         }
         // Boolean constants
         if declared == DeclaredType::Scalar(DeclaredScalar::Boolean)
-            && !ctx.boolean_parameter_values.contains_key(name)
+            && !ctx.values.booleans().contains_key(name)
             && let Some(val) = try_eval_const_boolean_with_scope(expr, ctx, "")
         {
-            ctx.boolean_parameter_values.insert(name.clone(), val);
+            ctx.values.booleans_mut().insert(name.clone(), val);
         }
         // Array dimensions from shape
-        if !ctx.array_dimensions.contains_key(name) && !comp.shape.is_empty() {
+        if !ctx.values.dimensions().contains_key(name) && !comp.shape.is_empty() {
             let dims: Vec<i64> = comp.shape.iter().map(|&d| d as i64).collect();
-            ctx.array_dimensions.insert(name.clone(), dims);
+            ctx.values.dimensions_mut().insert(name.clone(), dims);
         }
         // Array dimensions from binding (array literal length)
-        if !ctx.array_dimensions.contains_key(name)
+        if !ctx.values.dimensions().contains_key(name)
             && let Some(dims) = infer_dims_from_expr(expr, ctx, "")
         {
-            ctx.array_dimensions.insert(name.clone(), dims);
+            ctx.values.dimensions_mut().insert(name.clone(), dims);
         }
         if let Some(def_id) = comp.def_id {
             let value = ctx.constant_values.get(name).cloned().or_else(|| {
-                ctx.parameter_values
+                ctx.values
+                    .integers()
                     .get(name)
                     .map(|value| rumoca_core::Expression::Literal {
                         value: rumoca_core::Literal::Integer(*value),
@@ -759,7 +762,7 @@ fn try_eval_const_field_access_expr(
     if let Some(value) = lookup_constant_expr_with_scope(&name_text, scope, &ctx.constant_values) {
         return Some(value.with_span(span));
     }
-    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, &ctx.real_parameter_values)
+    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.reals())
         && value.is_finite()
     {
         return Some(rumoca_core::Expression::Literal {
@@ -767,21 +770,19 @@ fn try_eval_const_field_access_expr(
             span,
         });
     }
-    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, &ctx.parameter_values) {
+    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.integers()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Integer(value),
             span,
         });
     }
-    if let Some(value) =
-        lookup_with_qualified_scope(&name, &scope_path, &ctx.boolean_parameter_values)
-    {
+    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.booleans()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Boolean(value),
             span,
         });
     }
-    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, &ctx.enum_parameter_values)
+    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.enumerations())
     {
         return Some(rumoca_core::Expression::VarRef {
             name: rumoca_core::Reference::generated(value),
@@ -1129,27 +1130,26 @@ pub(crate) fn try_eval_const_component_ref_expr(
     if component_ref_has_array_shape(&name, ctx, scope) {
         return None;
     }
-    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, &ctx.real_parameter_values) {
+    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.reals()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Real(v),
             span: owner_span,
         });
     }
-    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, &ctx.parameter_values) {
+    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.integers()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Integer(v),
             span: owner_span,
         });
     }
-    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, &ctx.boolean_parameter_values)
-    {
+    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.booleans()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Boolean(v),
             span: owner_span,
         });
     }
     if let Some(enum_name) =
-        lookup_with_qualified_scope(&name, &scope_path, &ctx.enum_parameter_values)
+        lookup_with_qualified_scope(&name, &scope_path, ctx.values.enumerations())
     {
         let component = core_component_reference_from_ast(cr)?;
         return Some(rumoca_core::Expression::VarRef {
@@ -1179,35 +1179,35 @@ fn try_eval_resolved_const_ref(
     owner_span: rumoca_core::Span,
 ) -> Option<rumoca_core::Expression> {
     if let Some(v) = lookup_constant_expr_with_scope(name, "", &ctx.constant_values) {
-        if lookup_with_scope(name, "", &ctx.array_dimensions).is_some_and(|dims| !dims.is_empty())
+        if lookup_with_scope(name, "", ctx.values.dimensions()).is_some_and(|dims| !dims.is_empty())
             && !constant_expr_preserves_array_shape(&v)
         {
             return None;
         }
         return Some(v);
     }
-    if lookup_with_scope(name, "", &ctx.array_dimensions).is_some_and(|dims| !dims.is_empty()) {
+    if lookup_with_scope(name, "", ctx.values.dimensions()).is_some_and(|dims| !dims.is_empty()) {
         return None;
     }
-    if let Some(v) = lookup_with_scope(name, "", &ctx.real_parameter_values) {
+    if let Some(v) = lookup_with_scope(name, "", ctx.values.reals()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Real(v),
             span: owner_span,
         });
     }
-    if let Some(v) = lookup_with_scope(name, "", &ctx.parameter_values) {
+    if let Some(v) = lookup_with_scope(name, "", ctx.values.integers()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Integer(v),
             span: owner_span,
         });
     }
-    if let Some(v) = lookup_with_scope(name, "", &ctx.boolean_parameter_values) {
+    if let Some(v) = lookup_with_scope(name, "", ctx.values.booleans()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Boolean(v),
             span: owner_span,
         });
     }
-    lookup_with_scope(name, "", &ctx.enum_parameter_values).map(|enum_name| {
+    lookup_with_scope(name, "", ctx.values.enumerations()).map(|enum_name| {
         rumoca_core::Expression::VarRef {
             name: rumoca_core::Reference::generated(enum_name),
             subscripts: vec![],
@@ -1220,7 +1220,7 @@ fn component_ref_has_array_shape(name: &QualifiedName, ctx: &Context, scope: &st
     lookup_with_qualified_scope(
         name,
         &QualifiedName::from_dotted(scope),
-        &ctx.array_dimensions,
+        ctx.values.dimensions(),
     )
     .is_some_and(|dims| !dims.is_empty())
 }
@@ -1503,7 +1503,7 @@ pub(crate) fn try_eval_const_enum_with_scope(
         ast::Expression::ComponentReference(cr) => {
             let name = QualifiedName::from_component_reference(cr).to_flat_string();
 
-            lookup_with_scope(&name, scope, &ctx.enum_parameter_values).or_else(|| {
+            lookup_with_scope(&name, scope, ctx.values.enumerations()).or_else(|| {
                 // Enum literals are valid constant references even when no
                 // enum-valued parameter exists at the same path.
                 looks_like_enum_literal_path(&name).then_some(name)
@@ -1553,7 +1553,7 @@ fn lookup_size_array_dims_with_scope(
     scope: &str,
     ctx: &Context,
 ) -> Option<Vec<i64>> {
-    lookup_with_scope(arr_name, scope, &ctx.array_dimensions)
+    lookup_with_scope(arr_name, scope, ctx.values.dimensions())
         .or_else(|| lookup_scoped_class_member_array_dims(arr_name, scope, ctx))
 }
 
@@ -1647,10 +1647,10 @@ impl rumoca_eval_ast::eval::DimensionInferenceContext for FlattenDimensionContex
     }
 
     fn scalar_value_known(&self, name: &str, scope: &str) -> bool {
-        lookup_with_scope(name, scope, &self.context.parameter_values).is_some()
-            || lookup_with_scope(name, scope, &self.context.real_parameter_values).is_some()
-            || lookup_with_scope(name, scope, &self.context.boolean_parameter_values).is_some()
-            || lookup_with_scope(name, scope, &self.context.enum_parameter_values).is_some()
+        lookup_with_scope(name, scope, self.context.values.integers()).is_some()
+            || lookup_with_scope(name, scope, self.context.values.reals()).is_some()
+            || lookup_with_scope(name, scope, self.context.values.booleans()).is_some()
+            || lookup_with_scope(name, scope, self.context.values.enumerations()).is_some()
     }
 
     fn eval_integer(&self, expression: &ast::Expression, scope: &str) -> Option<i64> {
@@ -1708,7 +1708,7 @@ pub(crate) fn pre_evaluate_structural_equations(
                     value = bool_val,
                     "pre-evaluated structural Boolean equation"
                 );
-                ctx.boolean_parameter_values.insert(var_name, bool_val);
+                ctx.values.booleans_mut().insert(var_name, bool_val);
             }
         }
     }
@@ -1724,20 +1724,19 @@ pub(crate) fn build_structural_eval_context(
 ) -> Result<rumoca_eval_flat::constant::EvalContext, FlattenError> {
     use rumoca_eval_flat::constant::{EvalContext, Value};
 
-    let parameter_capacity = ctx.parameter_values.len()
-        + ctx.real_parameter_values.len()
-        + ctx.boolean_parameter_values.len();
+    let parameter_capacity =
+        ctx.values.integers().len() + ctx.values.reals().len() + ctx.values.booleans().len();
     let mut eval_ctx = EvalContext::with_capacity(parameter_capacity, 0, ctx.functions.len() * 2);
-    for (name, value) in &ctx.parameter_values {
+    for (name, value) in ctx.values.integers() {
         eval_ctx.add_parameter(name.clone(), Value::Integer(*value));
     }
-    for (name, value) in &ctx.real_parameter_values {
+    for (name, value) in ctx.values.reals() {
         eval_ctx.add_parameter(name.clone(), Value::Real(*value));
     }
-    for (name, value) in &ctx.boolean_parameter_values {
+    for (name, value) in ctx.values.booleans() {
         eval_ctx.add_parameter(name.clone(), Value::Bool(*value));
     }
-    for (name, value) in &ctx.aggregate_parameter_values {
+    for (name, value) in ctx.values.aggregates() {
         eval_ctx.add_parameter(name.clone(), value.clone());
     }
     for func in ctx.functions.values() {
@@ -1776,7 +1775,7 @@ pub(crate) fn try_eval_structural_equation(
         format!("{}.{}", prefix.to_flat_string(), var_name_part)
     };
 
-    if ctx.boolean_parameter_values.contains_key(&qualified_var) {
+    if ctx.values.booleans().contains_key(&qualified_var) {
         return Ok(None);
     }
 

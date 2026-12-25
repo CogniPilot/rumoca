@@ -41,8 +41,9 @@ impl Context {
                 flat_var.dims.clone_from(&resolved_dims);
                 changed = true;
             }
-            if self.array_dimensions.get(var_name.as_str()) != Some(&resolved_dims) {
-                self.array_dimensions
+            if self.values.dimensions().get(var_name.as_str()) != Some(&resolved_dims) {
+                self.values
+                    .dimensions_mut()
                     .insert(var_name.to_string(), resolved_dims);
                 changed = true;
             }
@@ -85,7 +86,10 @@ impl Context {
             .binding
             .as_ref()
             .and_then(|binding| self.infer_binding_dimensions(var_name, binding, tree));
-        let resolved_dims = best_dims(self.array_dimensions.get(var_name), inferred_dims.as_ref());
+        let resolved_dims = best_dims(
+            self.values.dimensions().get(var_name),
+            inferred_dims.as_ref(),
+        );
 
         if let Some(dim) = resolved_dims
             .as_ref()

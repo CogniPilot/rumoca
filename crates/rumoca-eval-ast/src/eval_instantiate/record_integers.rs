@@ -41,7 +41,7 @@ fn constructor_integer_field(
         return None;
     }
     // The call binds its arguments into the fields, so it needs its own copy.
-    let mut fields = (*(env.resolve_class_components)(env.tree, record)).clone();
+    let mut fields = (*env.resolvers.class_components(env.tree, record)).clone();
     let target = fields
         .values()
         .find(|component| component.def_id == field.def_id)?;
@@ -82,7 +82,7 @@ fn constructor_integer_field(
         &ast::ModificationEnvironment::default(),
         &fields,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         depth + 1,
         None,
     )
@@ -98,7 +98,7 @@ fn evaluated_argument(
         env.mod_env,
         env.effective_components,
         env.tree,
-        env.resolve_class_components,
+        env.resolvers,
         depth,
         None,
     )?;

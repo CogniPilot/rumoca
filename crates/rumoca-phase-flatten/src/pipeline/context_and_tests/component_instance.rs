@@ -54,6 +54,7 @@ fn modifier_binding_scope(
     let Some(scope) = instance_data.binding_scope() else {
         return Ok(None);
     };
+    let scope = scope_index.scope(scope)?;
     scope_index
         .class_occurrence(scope)
         .map(Some)
@@ -81,9 +82,11 @@ fn attribute_source_scope(
     instance_data: &rumoca_ir_ast::InstanceData,
     attribute: &str,
     scope_index: &OverlayScopeIndex<'_>,
-) -> Option<rumoca_core::InstanceId> {
-    let scope = instance_data.attribute_scope(attribute)?;
-    scope_index.class_occurrence(scope)
+) -> Result<Option<rumoca_core::InstanceId>, FlattenError> {
+    let Some(scope) = instance_data.attribute_scope(attribute) else {
+        return Ok(None);
+    };
+    Ok(scope_index.class_occurrence(scope_index.scope(scope)?))
 }
 
 /// Stamp each attribute expression of `flat_var` with the class occurrence its
@@ -103,7 +106,7 @@ fn attach_attribute_scopes(
         let Some(expression) = expression.as_mut() else {
             continue;
         };
-        let scope = attribute_source_scope(instance_data, attribute, scope_index)
+        let scope = attribute_source_scope(instance_data, attribute, scope_index)?
             .unwrap_or(declaration_scope);
         attach_reference_scope(expression, scope)?;
     }

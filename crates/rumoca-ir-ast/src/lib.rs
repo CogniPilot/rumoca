@@ -104,7 +104,9 @@ pub use instance::{
     ModificationValue, QualifiedName, RecordConstructorInput, RecordConstructorTable,
 };
 pub use scope::{Import as ScopeImport, InheritedMember, Scope, ScopeKind, ScopeTree};
-pub use scope_view::ScopeView;
+pub use scope_view::{
+    BodyId, ClassPaths, InstanceScopePaths, ScopePaths, SourceScope, UnknownScope, scope_path,
+};
 pub use state_machines::{State, StateMachine, StateMachineState, StateMachines, Transition};
 pub use types::{
     ArrayType, BuiltinType, ClassKind, ClassType as TypeClassType, EnumerationType, FunctionType,

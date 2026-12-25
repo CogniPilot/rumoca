@@ -200,8 +200,10 @@ impl TypeChecker {
         for (_def_id, instance_data) in &overlay.components {
             let name_path = Self::instance_component_path(&instance_data.qualified_name);
             let name = name_path.to_flat_string();
-            let binding_scope = Self::instance_binding_scope_name(instance_data);
-            let start_scope = Self::instance_attribute_scope_name(instance_data, "start");
+            let Some((binding_scope, start_scope)) = self.instance_value_scope_names(instance_data)
+            else {
+                continue;
+            };
 
             // Recompute from the most specific declaration source each pass.
             // MLS §10.1 dependency chains can reveal better values in later passes;
@@ -272,8 +274,9 @@ impl TypeChecker {
         data: &rumoca_ir_ast::InstanceData,
         name: &str,
     ) -> bool {
-        let binding_scope = Self::instance_binding_scope_name(data);
-        let start_scope = Self::instance_attribute_scope_name(data, "start");
+        let Some((binding_scope, start_scope)) = self.instance_value_scope_names(data) else {
+            return false;
+        };
         let binding_val = data.binding.as_ref().and_then(|b| {
             rumoca_eval_ast::eval::eval_boolean_with_scope(b, &self.eval_ctx, &binding_scope)
         });
@@ -289,8 +292,9 @@ impl TypeChecker {
 
     /// Try to evaluate a real value from binding or start.
     pub(crate) fn try_eval_real(&mut self, data: &rumoca_ir_ast::InstanceData, name: &str) -> bool {
-        let binding_scope = Self::instance_binding_scope_name(data);
-        let start_scope = Self::instance_attribute_scope_name(data, "start");
+        let Some((binding_scope, start_scope)) = self.instance_value_scope_names(data) else {
+            return false;
+        };
         let binding_val = data.binding.as_ref().and_then(|b| {
             rumoca_eval_ast::eval::eval_real_with_scope(b, &self.eval_ctx, &binding_scope)
         });
@@ -306,8 +310,9 @@ impl TypeChecker {
 
     /// Try to evaluate an enum value from binding or start.
     pub(crate) fn try_eval_enum(&mut self, data: &rumoca_ir_ast::InstanceData, name: &str) -> bool {
-        let binding_scope = Self::instance_binding_scope_name(data);
-        let start_scope = Self::instance_attribute_scope_name(data, "start");
+        let Some((binding_scope, start_scope)) = self.instance_value_scope_names(data) else {
+            return false;
+        };
         let binding_val = data.binding.as_ref().and_then(|b| {
             rumoca_eval_ast::eval::eval_enum_with_scope(b, &self.eval_ctx, &binding_scope)
         });
@@ -357,8 +362,10 @@ impl TypeChecker {
     ) -> bool {
         let name_path = Self::instance_component_path(&instance_data.qualified_name);
         let name = name_path.to_flat_string();
-        let binding_scope = Self::instance_binding_scope_name(instance_data);
-        let start_scope = Self::instance_attribute_scope_name(instance_data, "start");
+        let Some((binding_scope, start_scope)) = self.instance_value_scope_names(instance_data)
+        else {
+            return false;
+        };
 
         // Try to infer from binding first
         if let Some(ref binding) = instance_data.binding

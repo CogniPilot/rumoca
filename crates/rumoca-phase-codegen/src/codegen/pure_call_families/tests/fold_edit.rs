@@ -21,6 +21,16 @@ mod tensor_publication;
 mod windows;
 mod zero_storage;
 
+/// The registers a transition names as the caller's carry `out[output]`,
+/// each with its whole array type so `sizeof` is the carry's extent.
+fn carry_registers_in_place(source: &str, output: usize) -> usize {
+    let carry = format!("])RMC_TYPED_OUTPUT(out[{output}], double))) /* caller carry */");
+    source
+        .lines()
+        .filter(|line| line.starts_with("#define r") && line.ends_with(&carry))
+        .count()
+}
+
 /// The array the fold body edits: the read-only capture, or the carried one.
 fn edited_array<T>(use_capture: bool, original: T, old: T) -> T {
     if use_capture { original } else { old }

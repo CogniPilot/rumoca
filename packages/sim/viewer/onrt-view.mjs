@@ -15,6 +15,7 @@ import {loadBasinMaterials} from './onrt-materials.mjs';
 import {createFacility} from './onrt-facility.mjs';
 import {wakeSamplingGLSL,createDeckHeightMap} from './onrt-wake-display.mjs';
 import {createWakePlayback} from './onrt-playback.mjs';
+import {frameQueue} from './frame-queue.mjs';
 import {mountWorkerTimingPanel} from './worker-timing-panel.mjs';
 
 const timing=mountWorkerTimingPanel('Model basin',{place:button=>document.querySelector('.basin-heading [role="group"]').append(button),continuous:true});
@@ -379,11 +380,14 @@ async function start() {
     $('gaugeError').textContent=count?'RMSE '+(1000*shown.at(-1).rmse).toFixed(1)+' mm · '+count+' samples':'';
   }
   $('comparison').ontoggle=()=>{readoutTick=-1;};
+  const frames=frameQueue(renderer.getContext());
   function frame(now){timing.draw(()=>drawFrame(now));}
   function drawFrame(now) {
     const dt=Math.max(0,Math.min(.15,(now-last)*.001));last=now;
     if(canvas.width!==Math.floor(innerWidth*renderer.getPixelRatio())||canvas.height!==Math.floor(innerHeight*renderer.getPixelRatio())){
       renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;
+      // A resized canvas is blank, so its next frame is always drawn.
+      frames.clear();
       // Keep the vessel centered in the portion of the screen available to the camera.
       camera.setViewOffset(innerWidth,innerHeight,innerWidth>700?-Math.min(170,innerWidth*.14):0,
         innerWidth<580?innerHeight*.17:0,innerWidth,innerHeight);
@@ -492,6 +496,10 @@ async function start() {
         camera.position.y=Math.max(camera.position.y,1.95);
     }
     camera.lookAt(target);camera.updateMatrixWorld();
+    if(frames.ready()){draw(now);frames.submitted();}
+    requestAnimationFrame(frame);
+  }
+  function draw(now){
     if(camera.position.y>0&&!uniforms.contours.value){
       mirror.copy(camera);mirror.position.y=-camera.position.y;
       sight.copy(target);sight.y=-target.y;
@@ -502,7 +510,7 @@ async function start() {
       renderer.render(scene,mirror);renderer.setRenderTarget(null);renderer.clippingPlanes=[];water.visible=true;ghost.visible=showGhost;turnGuide.visible=showGuide;
     }
     drawSpawnEffects(now);
-    renderer.render(scene,camera);requestAnimationFrame(frame);
+    renderer.render(scene,camera);
   }
   reset();requestAnimationFrame(frame);
 }

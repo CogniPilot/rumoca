@@ -228,11 +228,12 @@ fn family_member_component_reindexes_instance_paths() {
         ..Default::default()
     };
     template.component_ref = Some(component_reference(&template.qualified_name));
-    template.declaration_source_scope = Some(qualified(&[("Package", &[]), ("Cell", &[])]));
-    template.binding_source_scope = Some(qualified(&[("c", &[1])]));
+    let body = ast::SourceScope::Occurrence(ast::BodyId(rumoca_core::InstanceId(3)));
+    template.declaration_source_scope = Some(rumoca_core::DefId(5));
+    template.binding_source_scope = Some(body);
     template
         .attribute_source_scopes
-        .insert("start".to_string(), qualified(&[("c", &[1])]));
+        .insert("start".to_string(), body);
     template.oc_record_path = Some("c[1].frame".to_string());
 
     let member = family_member_component(
@@ -250,19 +251,12 @@ fn family_member_component_reindexes_instance_paths() {
             .map(|path| path.to_flat_string()),
         Some("c[2].R".to_string())
     );
-    // Lexical declaration scopes never carry subscripts and stay put.
-    assert_eq!(
-        member.declaration_source_scope.map(|s| s.to_flat_string()),
-        Some("Package.Cell".to_string())
-    );
-    assert_eq!(
-        member.binding_source_scope.map(|s| s.to_flat_string()),
-        Some("c[2]".to_string())
-    );
-    assert_eq!(
-        member.attribute_source_scopes["start"].to_flat_string(),
-        "c[2]"
-    );
+    // Scopes are identities, copied as they are: the declaration's class is
+    // the same for every member, and a body scope is mapped to the member's
+    // own body by the caller, which owns the id map.
+    assert_eq!(member.declaration_source_scope, Some(rumoca_core::DefId(5)));
+    assert_eq!(member.binding_source_scope, Some(body));
+    assert_eq!(member.attribute_source_scopes["start"], body);
     assert_eq!(member.oc_record_path.as_deref(), Some("c[2].frame"));
 }
 

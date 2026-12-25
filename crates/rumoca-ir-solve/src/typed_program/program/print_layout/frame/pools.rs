@@ -16,7 +16,7 @@
 //! own registers.
 
 use super::super::super::{SolveOperation, TypedProgram, conditional_regions};
-use super::super::storage::ReadState;
+use super::super::storage::{Homed, ReadState, StorageLayout};
 use super::{SolveFramePool, SolvePooledProgram, SolveRegionField, SolveRegionStep};
 
 /// The pools of an owner, and the pool of each register of each of its
@@ -30,7 +30,7 @@ pub(super) struct Allocation {
 /// to pools.
 pub(super) fn allocate(owner: &TypedProgram) -> Result<Allocation, String> {
     let mut walk = Walk::default();
-    walk.collect(owner, Vec::new(), &[])?;
+    walk.collect(owner, Vec::new(), &Homed::default())?;
     let Walk {
         mut demands,
         mut programs,
@@ -88,13 +88,13 @@ impl Walk {
         &mut self,
         program: &TypedProgram,
         path: Vec<SolveRegionStep>,
-        homed: &[usize],
+        homed: &Homed,
     ) -> Result<(), String> {
         let layout = program.print_layout()?;
         let storage = &layout.storage_layout;
         let register_types = program.register_types();
         let mut pooled = pooled_registers(program, &layout.alias_of, storage);
-        for &register in homed {
+        for &register in homed.registers() {
             if let Some(entry) = pooled.get_mut(register) {
                 *entry = false;
             }
@@ -105,15 +105,14 @@ impl Walk {
             let start = self.clock;
             self.clock += 1;
             let operation = issued.operation();
-            let homes = storage.fold_home_registers(index);
             for (region, child) in nested_programs(operation)? {
-                let homed = transition_homes(region, &homes);
+                let homed = nested_homes(region, index, storage, homed);
                 let mut path = path.clone();
                 path.push(SolveRegionStep {
                     operation: index,
                     region,
                 });
-                self.collect(child, path, homed)?;
+                self.collect(child, path, &homed)?;
             }
             let end = self.clock.max(start + 1) - 1;
             let mut referenced = Vec::new();
@@ -175,13 +174,20 @@ fn pooled_registers(
         .collect()
 }
 
-/// The homed registers a nested program in `region` receives: only a fold's
-/// own transition keeps its carries' homes.
-fn transition_homes(region: SolveRegionField, homes: &[usize]) -> &[usize] {
-    if region == SolveRegionField::Transition {
-        homes
-    } else {
-        &[]
+/// The homed registers a nested program in `region` of the operation at
+/// `operation` receives: a fold's own transition keeps its carries' homes,
+/// and the arms of a conditional link theirs.
+fn nested_homes(
+    region: SolveRegionField,
+    operation: usize,
+    storage: &StorageLayout,
+    homed: &Homed,
+) -> Homed {
+    match region {
+        SolveRegionField::Transition => storage.fold_homed(operation),
+        SolveRegionField::IfTrue => homed.arm(operation, 0),
+        SolveRegionField::Otherwise => homed.arm(operation, 1),
+        _ => Homed::default(),
     }
 }
 

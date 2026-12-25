@@ -192,6 +192,7 @@ fn test_resolve_sibling_modification_keeps_class_modification_reference() {
             effective_components: &effective_components,
             tree: &ast::ClassTree::default(),
             imports: &[],
+            scope_paths: &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         },
         false,
     )
@@ -222,6 +223,7 @@ fn test_resolve_sibling_modification_still_resolves_scalar_field_override() {
             effective_components: &effective_components,
             tree: &ast::ClassTree::default(),
             imports: &[],
+            scope_paths: &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         },
         false,
     )
@@ -236,13 +238,14 @@ fn test_resolve_sibling_modification_still_resolves_scalar_field_override() {
 
 #[test]
 fn test_declaration_binding_preserves_component_reference_identity() {
+    let bodies = crate::scope_paths::test_support::TestBodies::default();
     let mut mod_env = ast::ModificationEnvironment::default();
     mod_env.add(
         ast::QualifiedName::from_ident("pathLengths"),
         ast::ModificationValue::with_source_scope(
             make_comp_ref_expr(&["length"]),
             Some(make_comp_ref_expr(&["length"])),
-            Some(ast::QualifiedName::from_ident("pipe")),
+            Some(bodies.scope("pipe")),
             1,
         ),
     );
@@ -253,6 +256,7 @@ fn test_declaration_binding_preserves_component_reference_identity() {
         &mod_env,
         &IndexMap::default(),
         &ast::ClassTree::default(),
+        &bodies,
     )
     .expect("declaration binding resolution should succeed");
 
@@ -319,6 +323,7 @@ fn test_resolve_sibling_modification_keeps_function_call_record_like_binding() {
             effective_components: &effective_components,
             tree: &ast::ClassTree::default(),
             imports: &[],
+            scope_paths: &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         },
         false,
     )
@@ -663,14 +668,14 @@ fn test_forwarded_modifier_keeps_forwarded_source_scope() {
     let mut ctx = InstantiateContext::new();
     let key = ast::QualifiedName::from_ident("frictionParameters");
     let forwarded_value = make_comp_ref_expr(&["aimcData", "frictionParameters"]);
-    let forwarded_scope = Some(ast::QualifiedName::new());
+    let forwarded_scope = Some(ast::SourceScope::Root);
 
     ctx.mod_env_mut().active.insert(
         key.clone(),
         ast::ModificationValue::with_source_scope(
             forwarded_value.clone(),
             Some(forwarded_value.clone()),
-            forwarded_scope.clone(),
+            forwarded_scope,
             1,
         ),
     );
@@ -680,7 +685,7 @@ fn test_forwarded_modifier_keeps_forwarded_source_scope() {
     let insert_ctx = ScopedInsertContext {
         parent_snapshot: &parent_snapshot,
         shifted_parent_keys: &shifted_parent_keys,
-        source_scope: Some(ast::QualifiedName::from_ident("aimc")),
+        source_scope: Some(ctx.test_body("aimc")),
         level: 1,
         imports: &[],
     };
@@ -721,23 +726,24 @@ fn test_forwarded_modifier_keeps_forwarded_source_scope() {
 #[test]
 fn test_sibling_modifier_reference_keeps_local_source_scope() {
     let mut ctx = InstantiateContext::new();
+    let pipe = ctx.test_body("pipe");
     ctx.mod_env_mut().active.insert(
         ast::QualifiedName::from_ident("pathLengths"),
         ast::ModificationValue::with_source_scope(
             make_comp_ref_expr(&["length"]),
             Some(make_comp_ref_expr(&["length"])),
-            Some(ast::QualifiedName::from_ident("pipe")),
+            Some(pipe),
             1,
         ),
     );
 
     let parent_snapshot = ctx.mod_env().active.clone();
     let shifted_parent_keys: IndexMap<ast::QualifiedName, ()> = IndexMap::default();
-    let local_scope = Some(ast::QualifiedName::from_ident("flowModel"));
+    let local_scope = Some(ctx.test_body("flowModel"));
     let insert_ctx = ScopedInsertContext {
         parent_snapshot: &parent_snapshot,
         shifted_parent_keys: &shifted_parent_keys,
-        source_scope: local_scope.clone(),
+        source_scope: local_scope,
         level: 1,
         imports: &[],
     };
@@ -772,14 +778,14 @@ fn test_modifier_with_same_resolved_value_keeps_existing_source_scope() {
     let mut ctx = InstantiateContext::new();
     let key = ast::QualifiedName::from_ident("frictionParameters");
     let forwarded_value = make_comp_ref_expr(&["aimcData", "frictionParameters"]);
-    let forwarded_scope = Some(ast::QualifiedName::new());
+    let forwarded_scope = Some(ast::SourceScope::Root);
 
     ctx.mod_env_mut().active.insert(
         key.clone(),
         ast::ModificationValue::with_source_scope(
             forwarded_value.clone(),
             Some(forwarded_value.clone()),
-            forwarded_scope.clone(),
+            forwarded_scope,
             1,
         ),
     );
@@ -789,7 +795,7 @@ fn test_modifier_with_same_resolved_value_keeps_existing_source_scope() {
     let insert_ctx = ScopedInsertContext {
         parent_snapshot: &parent_snapshot,
         shifted_parent_keys: &shifted_parent_keys,
-        source_scope: Some(ast::QualifiedName::from_ident("aimc")),
+        source_scope: Some(ctx.test_body("aimc")),
         level: 1,
         imports: &[],
     };
@@ -896,8 +902,8 @@ fn test_record_projection_preserves_written_source_and_exact_field_identity() {
 
     let resolved = make_resolved_comp_ref_expr(&[("aimcData", 305), ("statorCoreParameters", 519)]);
     let written = make_resolved_comp_ref_expr(&[("statorCoreParameters", 519)]);
-    let source_scope = ast::QualifiedName::from_ident("aimc");
     let mut ctx = InstantiateContext::new();
+    let source_scope = ctx.test_body("aimc");
 
     propagate_record_binding_to_fields(
         &ast::ClassTree::default(),
@@ -905,7 +911,7 @@ fn test_record_projection_preserves_written_source_and_exact_field_identity() {
         RecordBindingProjection {
             value: &resolved,
             source: Some(&written),
-            source_scope: Some(source_scope.clone()),
+            source_scope: Some(source_scope),
             level: 1,
             each: false,
         },
@@ -1208,7 +1214,7 @@ fn test_record_alias_from_outer_scope_projects_declared_default_field() {
         RecordBindingProjection {
             value: &binding_expr,
             source: None,
-            source_scope: Some(ast::QualifiedName::new()),
+            source_scope: Some(ast::SourceScope::Root),
             level: 1,
             each: false,
         },
@@ -1415,13 +1421,14 @@ fn test_propagate_record_binding_projects_through_unique_constructor_record_fiel
         span: rumoca_core::Span::DUMMY,
     };
 
+    let pkg = ctx.test_body("Pkg");
     propagate_record_binding_to_fields(
         &tree,
         &mut ctx,
         RecordBindingProjection {
             value: &binding_expr,
             source: None,
-            source_scope: Some(ast::QualifiedName::from_ident("Pkg")),
+            source_scope: Some(pkg),
             level: 1,
             each: false,
         },

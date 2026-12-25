@@ -19,6 +19,7 @@ mod directional_maximum;
 mod directional_pointwise;
 mod directional_power;
 mod directional_relations;
+mod error_bound;
 mod exact_arithmetic;
 mod immutable_payloads;
 mod index_bounds;

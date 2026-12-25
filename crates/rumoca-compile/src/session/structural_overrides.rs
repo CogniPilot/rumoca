@@ -71,7 +71,8 @@ impl StructuralOverride {
             ModificationValue::with_source_scope(
                 literal.clone(),
                 Some(literal),
-                Some(QualifiedName::default()),
+                // Written before Instantiate has built any body: the root.
+                Some(rumoca_ir_ast::SourceScope::Root),
                 // The override stands where a modifier of the top-level
                 // model would, so it has that modifier's hierarchy level
                 // (MLS §8.6.2).

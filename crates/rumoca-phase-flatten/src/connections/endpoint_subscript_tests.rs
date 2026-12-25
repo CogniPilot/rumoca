@@ -73,13 +73,24 @@ fn declared_connector(
         instance_id: rumoca_core::InstanceId(instance_id),
         qualified_name: ast::QualifiedName::from_dotted(name),
         owner_class_id: Some(rumoca_core::InstanceId(0)),
-        declaration_source_scope: Some(ast::QualifiedName::from_ident(declaration_scope)),
+        declaration_source_scope: Some(class_id(declaration_scope)),
         source_location: declaration_location(),
         dims,
         dims_expr,
         is_connector_type: true,
         ..Default::default()
     }
+}
+
+/// The id of a class these fixtures declare components in, by its name.
+fn class_id(name: &str) -> rumoca_core::DefId {
+    let index = match name {
+        OWNING_SCOPE => 1,
+        "Holder" => 2,
+        "Base" => 3,
+        other => panic!("no test class `{other}`"),
+    };
+    rumoca_core::DefId::new(index)
 }
 
 /// Root class instance owning `connections`, declared in [`OWNING_SCOPE`].

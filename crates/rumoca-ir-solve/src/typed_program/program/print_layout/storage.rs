@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::super::register_uses::RegisterUses;
 use super::super::{
     SolveOperation, SolveRegisterId, SolveScalarType, SolveSlot, SolveSpannedOperation,
-    SolveValueType,
+    SolveValueType, TypedProgram,
 };
 
 /// Whether the C reads a register.
@@ -84,6 +84,10 @@ pub(in crate::typed_program::program) struct StorageLayout {
     /// (transition operation, carry): their seed copy is not printed (see
     /// [`fold_home`]).
     fold_transition_seeded: Box<[Option<SeededFolds>]>,
+    /// Per operation: for a fold with [`fold_homes`], the conditional links
+    /// of its transition and how each of their arms prints in the carry's
+    /// storage (see [`fold_home`] and [`ArmsPrint`]).
+    fold_transition_arms: Box<[Option<Box<[ArmsPrint]>>]>,
     /// Per operation: for a fold, per binder axis, whether the binder is a C
     /// local of the fold's own scope instead of a frame member (see
     /// [`fold_binder_local`]).
@@ -138,8 +142,6 @@ impl StorageLayout {
 }
 
 impl StorageLayout {
-    /// For the fold at `operation`: the transition registers that keep its
-    /// carries in their own storage (see [`fold_home`]).
     /// Whether the fold at `operation` keeps carried output `output` in its
     /// own storage: written in place, with its update chain there.
     pub(in crate::typed_program::program) fn fold_keeps_home(
@@ -154,18 +156,188 @@ impl StorageLayout {
             .is_some_and(Option::is_some)
     }
 
-    pub(in crate::typed_program::program) fn fold_home_registers(
-        &self,
-        operation: usize,
-    ) -> Vec<usize> {
-        self.fold_homes
+    /// For the fold at `operation`: the registers of its transition, and of
+    /// the arms of the transition's conditional links, that keep its carries
+    /// in their own storage.
+    pub(in crate::typed_program::program) fn fold_homed(&self, operation: usize) -> Homed {
+        let homes: Vec<&fold_home::FoldHome> = self
+            .fold_homes
             .get(operation)
             .and_then(Option::as_deref)
             .into_iter()
             .flatten()
             .flatten()
+            .collect();
+        Homed::of(&homes)
+    }
+}
+
+/// The registers of one program that keep an enclosing fold's carry in its
+/// own storage, and those of the arms of its conditional links.
+#[derive(Debug, Clone, Default)]
+pub(in crate::typed_program::program) struct Homed {
+    registers: Vec<usize>,
+    /// Per conditional link: (operation, true arm's, `otherwise` arm's).
+    arms: Vec<(usize, [Homed; 2])>,
+}
+
+impl Homed {
+    fn of(homes: &[&fold_home::FoldHome]) -> Self {
+        let registers = homes
+            .iter()
             .flat_map(|home| home.registers().iter().copied())
+            .collect();
+        let mut operations: Vec<usize> = homes
+            .iter()
+            .flat_map(|home| home.arms().iter().map(|(operation, _)| *operation))
+            .collect();
+        operations.sort_unstable();
+        operations.dedup();
+        let arms = operations
+            .into_iter()
+            .map(|operation| {
+                let arm = |side: usize| {
+                    let chains: Vec<&fold_home::FoldHome> = homes
+                        .iter()
+                        .flat_map(|home| home.arms().iter())
+                        .filter(|(link, _)| *link == operation)
+                        .filter_map(|(_, arms)| match &arms[side] {
+                            fold_home::ArmHome::Chain(home) => Some(home.as_ref()),
+                            fold_home::ArmHome::Unchanged { .. } => None,
+                        })
+                        .collect();
+                    Self::of(&chains)
+                };
+                (operation, [arm(0), arm(1)])
+            })
+            .collect();
+        Self { registers, arms }
+    }
+
+    /// The registers that keep the carry in their own storage.
+    pub(in crate::typed_program::program) fn registers(&self) -> &[usize] {
+        &self.registers
+    }
+
+    /// The homed registers of the true (`side` 0) or `otherwise` (`side` 1)
+    /// arm of the conditional link at `operation`; none for any other
+    /// operation.
+    pub(in crate::typed_program::program) fn arm(&self, operation: usize, side: usize) -> Self {
+        self.arms
+            .iter()
+            .find(|(link, _)| *link == operation)
+            .and_then(|(_, arms)| arms.get(side).cloned())
+            .unwrap_or_default()
+    }
+}
+
+/// How the arms of one conditional link of a fold's transition print in the
+/// carry's storage: the conditional, then per arm (true, `otherwise`) what
+/// the printer changes in that arm's program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(in crate::typed_program::program) struct ArmsPrint {
+    operation: usize,
+    arms: [ArmPrint; 2],
+}
+
+/// What one arm's printing takes from the carry's chain: its final
+/// `same_as` table, in which each chain register names the load of the
+/// capture that roots it (absent when the arm keeps no chain); the stores
+/// that only write the carry back to itself; the inner folds seeded from
+/// the carry in its own storage, as (operation, carry); and the arms of its
+/// own conditional links.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+pub(in crate::typed_program::program) struct ArmPrint {
+    same_as: Option<SameAs>,
+    redundant: Box<[usize]>,
+    seeded: Box<[(usize, usize)]>,
+    arms: Box<[ArmsPrint]>,
+}
+
+impl ArmsPrint {
+    /// The arms of every conditional link of `homes`, chains in `program`.
+    fn of(program: &TypedProgram, homes: &[&fold_home::FoldHome]) -> Box<[Self]> {
+        let mut operations: Vec<usize> = homes
+            .iter()
+            .flat_map(|home| home.arms().iter().map(|(operation, _)| *operation))
+            .collect();
+        operations.sort_unstable();
+        operations.dedup();
+        operations
+            .into_iter()
+            .filter_map(|operation| {
+                let SolveOperation::Conditional {
+                    if_true, otherwise, ..
+                } = program.operations().get(operation)?.operation()
+                else {
+                    return None;
+                };
+                Some(Self {
+                    operation,
+                    arms: [
+                        ArmPrint::of(if_true.body(), homes, operation, 0),
+                        ArmPrint::of(otherwise.body(), homes, operation, 1),
+                    ],
+                })
+            })
             .collect()
+    }
+}
+
+impl ArmPrint {
+    /// Side `side` (0 true, 1 `otherwise`) of the conditional link at
+    /// `operation` of `homes`, whose body is `body`.
+    fn of(
+        body: &TypedProgram,
+        homes: &[&fold_home::FoldHome],
+        operation: usize,
+        side: usize,
+    ) -> Self {
+        let mut chains = Vec::new();
+        let mut redundant = Vec::new();
+        for (_, arms) in homes
+            .iter()
+            .flat_map(|home| home.arms().iter())
+            .filter(|(link, _)| *link == operation)
+        {
+            match &arms[side] {
+                fold_home::ArmHome::Unchanged { store } => redundant.push(*store),
+                fold_home::ArmHome::Chain(home) => {
+                    redundant.push(home.store());
+                    chains.push(home.as_ref());
+                }
+            }
+        }
+        redundant.sort_unstable();
+        redundant.dedup();
+        Self {
+            same_as: Self::same_as(body, &chains),
+            redundant: redundant.into_boxed_slice(),
+            seeded: chains
+                .iter()
+                .flat_map(|home| home.seeded().iter().copied())
+                .collect(),
+            arms: ArmsPrint::of(body, &chains),
+        }
+    }
+
+    /// The arm's `same_as` table with each chain register naming the load
+    /// that roots its chain; none when the arm keeps no chain.
+    fn same_as(body: &TypedProgram, chains: &[&fold_home::FoldHome]) -> Option<SameAs> {
+        if chains.is_empty() {
+            return None;
+        }
+        let mut same_as = body.print_layout().ok()?.storage_layout.same_as.clone();
+        for (register, root) in chains.iter().flat_map(|home| {
+            home.registers()
+                .iter()
+                .map(|&register| (register, home.root()))
+        }) {
+            if let Some(entry) = same_as.get_mut(register) {
+                *entry = Some(root);
+            }
+        }
+        Some(same_as)
     }
 }
 
@@ -226,6 +398,7 @@ impl StorageLayout {
                 (!seeded.is_empty()).then_some(seeded)
             })
             .collect();
+        let fold_transition_arms = fold_transition_arms(inputs.operations, &fold_homes);
         let fold_binder_local = fold_binder_local(inputs.operations);
         Self {
             forward_to,
@@ -238,6 +411,7 @@ impl StorageLayout {
             fold_homes,
             fold_transition_same_as,
             fold_transition_seeded,
+            fold_transition_arms,
             fold_binder_local,
         }
     }
@@ -602,7 +776,8 @@ fn fold_homes(
         .operations
         .iter()
         .zip(fold_in_place)
-        .map(|(spanned, placed)| {
+        .enumerate()
+        .map(|(index, (spanned, placed))| {
             let SolveOperation::Fold {
                 destinations,
                 transition,
@@ -613,6 +788,20 @@ fn fold_homes(
             };
             let placed = placed.as_deref()?;
             let issued = spanned.fold_homes()?;
+            // The chain is the print plan's in-place trace of the carry (the
+            // one contract every target shares), annotated with the proofs
+            // this layout needs; a chain that is not that trace is dropped.
+            let traced = (inputs.fold_carries)(index);
+            let is_trace = |output: usize, home: &crate::SolveFoldHome| {
+                traced.iter().any(|(carry, registers)| {
+                    *carry == output
+                        && registers
+                            .iter()
+                            .rev()
+                            .copied()
+                            .eq(home.registers().iter().map(|register| register.index()))
+                })
+            };
             let homes: FoldHomes = placed
                 .iter()
                 .zip(destinations)
@@ -622,13 +811,36 @@ fn fold_homes(
                         .register_types
                         .get(destination.index())
                         .is_some_and(|value_type| !value_type.dimensions().is_empty());
-                    let home = issued.get(output)?.as_ref()?;
+                    let home = issued
+                        .get(output)?
+                        .as_ref()
+                        .filter(|home| is_trace(output, home))?;
                     (*in_place && array)
                         .then(|| fold_home::of(transition.body(), output, home))
                         .flatten()
                 })
                 .collect();
             homes.iter().any(Option::is_some).then_some(homes)
+        })
+        .collect()
+}
+
+/// Per operation: for a fold whose transition keeps a carry's chain through
+/// conditional links, how each link's arms print in the carry's storage.
+fn fold_transition_arms(
+    operations: &[SolveSpannedOperation],
+    fold_homes: &[Option<FoldHomes>],
+) -> Box<[Option<Box<[ArmsPrint]>>]> {
+    operations
+        .iter()
+        .zip(fold_homes)
+        .map(|(spanned, homes)| {
+            let SolveOperation::Fold { transition, .. } = &spanned.operation else {
+                return None;
+            };
+            let homes: Vec<&fold_home::FoldHome> = homes.as_deref()?.iter().flatten().collect();
+            let arms = ArmsPrint::of(transition.body(), &homes);
+            (!arms.is_empty()).then_some(arms)
         })
         .collect()
 }
