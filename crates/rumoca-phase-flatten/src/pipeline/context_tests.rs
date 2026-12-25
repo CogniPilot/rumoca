@@ -1858,6 +1858,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_scope_the_instance_tree_does_not_hold_is_refused() {
+        let mut overlay = ast::InstanceOverlay::new();
+        overlay.add_class(ast::ClassInstanceData {
+            instance_id: InstanceId(1),
+            qualified_name: ast::QualifiedName::from_ident("outer"),
+            ..Default::default()
+        });
+        let tree = ClassTree::default();
+        let index = OverlayScopeIndex::new(&tree, &overlay);
+
+        let known = ast::SourceScope::Occurrence(ast::BodyId(InstanceId(1)));
+        assert_eq!(
+            index.scope(known).expect("a built body").path(),
+            &ast::QualifiedName::from_ident("outer")
+        );
+        let unknown = ast::SourceScope::Occurrence(ast::BodyId(InstanceId(2)));
+        assert!(
+            index.scope(unknown).is_err(),
+            "an unknown body must not be read as another scope"
+        );
+        assert!(index.declaration(DefId::new(5)).is_err());
+    }
+
     mod enum_and_overrides;
 
     mod scalar_inventory;

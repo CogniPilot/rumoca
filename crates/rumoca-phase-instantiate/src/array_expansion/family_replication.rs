@@ -300,18 +300,9 @@ fn replicate_member(
         .take(template.plan.len())
         .collect();
     let missing = |kind: &str| domain_error(&reindex.member_segment(), kind, span);
-    for (position, data) in template.components.iter().enumerate() {
-        let instance_id = template
-            .plan
-            .component_id(position, &ids)
-            .ok_or_else(|| missing("member component id was not allocated"))?;
-        let mut member = family_member_component(data, instance_id, reindex);
-        member.owner_class_id = data
-            .owner_class_id
-            .map(|owner| template.plan.map_instance_or_same(owner, &ids));
-        ctx.register_known_integer_instance(&member);
-        overlay.add_component(member);
-    }
+    // The member's bodies are known before its components are read: a
+    // component's scopes may name one of them.
+    let mut classes = Vec::with_capacity(template.classes.len());
     for (position, data) in template.classes.iter().enumerate() {
         let instance_id = template
             .plan
@@ -321,6 +312,35 @@ fn replicate_member(
         member.owner_component_id = data
             .owner_component_id
             .map(|owner| template.plan.map_instance_or_same(owner, &ids));
+        ctx.bodies
+            .register(ast::BodyId(instance_id), member.qualified_name.clone());
+        classes.push(member);
+    }
+    // A scope naming a body of the template names the member's copy of it; a
+    // body outside the family, a class or the root is the same for both.
+    let member_scope = |scope: ast::SourceScope| match scope {
+        ast::SourceScope::Occurrence(ast::BodyId(body)) => ast::SourceScope::Occurrence(
+            ast::BodyId(template.plan.map_instance_or_same(body, &ids)),
+        ),
+        other => other,
+    };
+    for (position, data) in template.components.iter().enumerate() {
+        let instance_id = template
+            .plan
+            .component_id(position, &ids)
+            .ok_or_else(|| missing("member component id was not allocated"))?;
+        let mut member = family_member_component(data, instance_id, reindex);
+        member.owner_class_id = data
+            .owner_class_id
+            .map(|owner| template.plan.map_instance_or_same(owner, &ids));
+        member.binding_source_scope = member.binding_source_scope.map(member_scope);
+        for scope in member.attribute_source_scopes.values_mut() {
+            *scope = member_scope(*scope);
+        }
+        ctx.register_known_integer_instance(&member);
+        overlay.add_component(member);
+    }
+    for member in classes {
         overlay.add_class(member);
     }
     for path in &template.disabled_components {

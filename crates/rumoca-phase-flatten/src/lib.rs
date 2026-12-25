@@ -811,6 +811,7 @@ fn extract_record_aliases(
     overlay: &ast::InstanceOverlay,
     tree: &ast::ClassTree,
 ) -> Result<(), FlattenError> {
+    let scope_index = crate::pipeline::OverlayScopeIndex::new(tree, overlay);
     for (_def_id, instance_data) in &overlay.components {
         // Record-alias canonicalization is only valid for non-primitive component
         // containers (records/connectors/classes). Primitive scalar bindings like
@@ -838,7 +839,8 @@ fn extract_record_aliases(
         // to the parent scope (sibling variables).
         let alias_target = if instance_data.binding_from_modification {
             // Modification bindings: qualify from modifier lexical scope.
-            let source_scope = variables::modification_binding_prefix_pub(instance_data, tree)?;
+            let source_scope =
+                variables::modification_binding_prefix_pub(instance_data, tree, &scope_index)?;
             if source_scope.is_empty() {
                 alias_target_unqualified
             } else {

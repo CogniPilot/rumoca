@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rumoca_eval_ast::eval_instantiate::{InstantiateEvalCtx, try_eval_integer_expr};
+use rumoca_eval_ast::eval_instantiate::{InstantiateEvalCtx, Resolvers, try_eval_integer_expr};
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
 
@@ -100,6 +100,7 @@ fn project_expression_selection(
         &ast::ModificationEnvironment::default(),
         effective_components,
         tree,
+        &rumoca_eval_ast::eval_instantiate::NoScopePaths,
     );
     let is_declared_vector = matches!(
         expr,
@@ -171,7 +172,11 @@ pub(super) fn project_array_selection_for_element(
         tree,
         mod_env: &ast::ModificationEnvironment::default(),
         effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        // No modification is in scope here, so no scope is ever read.
+        resolvers: Resolvers::new(
+            resolve_effective_components_for_eval,
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
+        ),
     };
     let mut result_index = result_indices.iter().copied();
     let mut projected = Vec::with_capacity(selection.len().saturating_add(result_indices.len()));

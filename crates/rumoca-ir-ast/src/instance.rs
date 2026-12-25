@@ -405,7 +405,7 @@ pub struct ModificationValue {
     ///
     /// MLS §7.2.4: component modifications are evaluated in the scope where the
     /// modification appears, which may differ from the modified component's scope.
-    pub source_scope: Option<QualifiedName>,
+    pub source_scope: Option<crate::SourceScope>,
     /// The model component hierarchy level this modification was written on:
     /// 1 for a modifier in the top-level model, one more for each component
     /// level below it (MLS §8.6.2). Every constructor takes it, so a
@@ -466,7 +466,7 @@ impl ModificationValue {
     pub fn with_source_scope(
         value: Expression,
         source: Option<Expression>,
-        source_scope: Option<QualifiedName>,
+        source_scope: Option<crate::SourceScope>,
         level: u32,
     ) -> Self {
         Self::with_source_scope_and_prefixes(value, source, source_scope, false, false, level)
@@ -476,7 +476,7 @@ impl ModificationValue {
     pub fn with_source_scope_and_prefixes(
         value: Expression,
         source: Option<Expression>,
-        source_scope: Option<QualifiedName>,
+        source_scope: Option<crate::SourceScope>,
         each: bool,
         final_: bool,
         level: u32,
@@ -576,7 +576,7 @@ pub struct InstanceData {
     pub type_reference_root_def_id: Option<DefId>,
     /// Lexical scope where this component declaration was written.
     #[serde(default)]
-    pub declaration_source_scope: Option<QualifiedName>,
+    pub declaration_source_scope: Option<DefId>,
     /// Active replaceable class/package redeclare overrides for this component instance.
     ///
     /// Keys are the DefIds of the redeclared local classes (e.g., `Medium`).
@@ -654,10 +654,10 @@ pub struct InstanceData {
     ///
     /// Used during flattening to qualify symbolic modifier references according
     /// to MLS §7.2.4 without path-depth heuristics.
-    pub binding_source_scope: Option<QualifiedName>,
+    pub binding_source_scope: Option<crate::SourceScope>,
     /// Lexical scopes where attribute modifiers were written, keyed by attribute
     /// name (`start`, `min`, `max`, `nominal`).
-    pub attribute_source_scopes: IndexMap<String, QualifiedName>,
+    pub attribute_source_scopes: IndexMap<String, crate::SourceScope>,
     /// True if binding came from a modification rather than declaration.
     pub binding_from_modification: bool,
     /// True if this is a primitive type (Real, Integer, Boolean, String).

@@ -55,7 +55,7 @@ fn kept_class_id(tree: &ast::ClassTree, class: &ast::ClassDef) -> Option<DefId> 
 }
 
 /// Callback for resolving effective components.
-/// Suitable for use as `InstantiateEvalCtx::resolve_class_components`.
+/// Suitable for use as `InstantiateEvalCtx::resolvers`.
 pub fn resolve_effective_components_for_eval(
     tree: &ast::ClassTree,
     class: &ast::ClassDef,

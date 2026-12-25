@@ -195,24 +195,70 @@ impl TypeChecker {
             .to_flat_string()
     }
 
-    pub(crate) fn instance_binding_scope_name(data: &rumoca_ir_ast::InstanceData) -> String {
-        if data.binding_from_modification
-            && let Some(scope) = data.binding_scope()
-        {
-            return scope.path().to_flat_string();
+    /// The flat names of the scopes `data`'s binding and `start` were written
+    /// in; a value with no written scope is read where its component lives.
+    /// A scope Instantiate did not record is reported, and `None` returned:
+    /// the value is not read in another scope instead.
+    pub(crate) fn instance_value_scope_names(
+        &mut self,
+        data: &rumoca_ir_ast::InstanceData,
+    ) -> Option<(String, String)> {
+        let enclosing =
+            || Self::enclosing_scope_name(&Self::instance_component_path(&data.qualified_name));
+        let binding_scope = data
+            .binding_scope()
+            .filter(|_| data.binding_from_modification);
+        let names = binding_scope
+            .map(|scope| self.instance_scope_paths.flat_name(scope))
+            .transpose()
+            .and_then(|binding| {
+                let start = data
+                    .attribute_scope("start")
+                    .map(|scope| self.instance_scope_paths.flat_name(scope))
+                    .transpose()?;
+                Ok((binding, start))
+            });
+        match names {
+            Ok((binding, start)) => Some((
+                binding.unwrap_or_else(enclosing),
+                start.unwrap_or_else(enclosing),
+            )),
+            Err(fault) => {
+                self.emit_unknown_scope(data, fault);
+                None
+            }
         }
-        Self::enclosing_scope_name(&Self::instance_component_path(&data.qualified_name))
     }
 
-    pub(crate) fn instance_attribute_scope_name(
+    /// The instance scope `data`'s binding is read in: where its modifier was
+    /// written, else where the component lives.
+    pub(crate) fn instance_binding_scope(
+        &self,
         data: &rumoca_ir_ast::InstanceData,
-        attribute: &str,
-    ) -> String {
-        data.attribute_scope(attribute)
-            .map(|scope| scope.path().to_flat_string())
-            .unwrap_or_else(|| {
-                Self::enclosing_scope_name(&Self::instance_component_path(&data.qualified_name))
-            })
+    ) -> Result<Option<ComponentPath>, rumoca_ir_ast::UnknownScope> {
+        match data
+            .binding_scope()
+            .filter(|_| data.binding_from_modification)
+        {
+            Some(scope) => rumoca_ir_ast::scope_path(&self.instance_scope_paths, scope)
+                .map(|path| Some(path.to_component_path())),
+            None => Ok(data.qualified_name.to_component_path().parent()),
+        }
+    }
+
+    /// Report a written scope the instance tree does not hold: a fault in
+    /// Instantiate, never a reason to read the value somewhere else.
+    pub(crate) fn emit_unknown_scope(
+        &mut self,
+        data: &rumoca_ir_ast::InstanceData,
+        fault: rumoca_ir_ast::UnknownScope,
+    ) {
+        self.emit_typecheck_error(TypeCheckError::MissingSourceContext {
+            reason: format!(
+                "component occurrence `{}` was written in a scope the instance tree does not hold: {fault}",
+                data.qualified_name.to_flat_string()
+            ),
+        });
     }
 
     pub(crate) fn alias_field_key_range<'a>(

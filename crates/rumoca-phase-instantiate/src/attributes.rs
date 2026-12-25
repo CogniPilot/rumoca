@@ -8,7 +8,7 @@ pub(super) struct ComponentAttrsAndBinding {
     pub(super) attrs: ExtractedAttributes,
     pub(super) binding: Option<ast::Expression>,
     pub(super) binding_source: Option<ast::Expression>,
-    pub(super) binding_source_scope: Option<ast::QualifiedName>,
+    pub(super) binding_source_scope: Option<ast::SourceScope>,
     pub(super) binding_from_modification: bool,
     pub(super) binding_is_each: bool,
 }
@@ -63,7 +63,7 @@ pub(super) fn infer_local_attribute_source_scopes(
         if !preserves_attribute_source_scope(attr_name) {
             continue;
         }
-        if !attribute_needs_written_scope(ctx, value, declaration_scope.as_ref()) {
+        if !attribute_needs_written_scope(ctx, value, declaration_scope) {
             continue;
         }
         if extracted_attribute_expr(attrs, attr_name).is_some_and(|expr| expr == value) {
@@ -75,7 +75,7 @@ pub(super) fn infer_local_attribute_source_scopes(
         .start
         .as_ref()
         .is_some_and(|start| start == &comp.start)
-        && attribute_needs_written_scope(ctx, &comp.start, declaration_scope.as_ref())
+        && attribute_needs_written_scope(ctx, &comp.start, declaration_scope)
     {
         insert_attribute_source_scope(ctx, &mut attrs.source_scopes, "start", &comp.start);
     }
@@ -84,12 +84,12 @@ pub(super) fn infer_local_attribute_source_scopes(
 fn attribute_needs_written_scope(
     ctx: &InstantiateContext,
     expr: &ast::Expression,
-    declaration_scope: Option<&ast::QualifiedName>,
+    declaration_scope: Option<rumoca_core::DefId>,
 ) -> bool {
     let Some(written_scope) = expression_source_scope(ctx, expr) else {
         return false;
     };
-    Some(&written_scope) != declaration_scope
+    Some(written_scope) != declaration_scope.map(ast::SourceScope::Lexical)
 }
 
 fn preserves_attribute_source_scope(attr_name: &str) -> bool {
@@ -111,7 +111,7 @@ fn extracted_attribute_expr<'a>(
 
 fn insert_attribute_source_scope(
     ctx: &InstantiateContext,
-    source_scopes: &mut IndexMap<String, ast::QualifiedName>,
+    source_scopes: &mut IndexMap<String, ast::SourceScope>,
     attr_name: &str,
     expr: &ast::Expression,
 ) {
@@ -215,12 +215,8 @@ pub(super) fn merge_type_hierarchy_attributes(
         let written_scope = expression_source_scope(merge.ctx, value);
         if name == "stateSelect" {
             if !state_select_set {
-                attrs.state_select = parse_required_state_select(
-                    value,
-                    merge.eval_ctx,
-                    &[],
-                    written_scope.as_ref(),
-                )?;
+                attrs.state_select =
+                    parse_required_state_select(value, merge.eval_ctx, &[], written_scope)?;
                 state_select_set = true;
             }
             continue;
@@ -228,8 +224,8 @@ pub(super) fn merge_type_hierarchy_attributes(
         let value = TypeAttributeValue {
             name,
             value,
-            written_scope: written_scope.as_ref(),
-            declaration_scope: declaration_scope.as_ref(),
+            written_scope,
+            declaration_scope,
         };
         if merge_type_attribute(merge.eval_ctx, attrs, &value)? {
             let rank = if modification.each { 0 } else { value_rank };
@@ -242,8 +238,8 @@ pub(super) fn merge_type_hierarchy_attributes(
 struct TypeAttributeValue<'a> {
     name: &'a str,
     value: &'a ast::Expression,
-    written_scope: Option<&'a ast::QualifiedName>,
-    declaration_scope: Option<&'a ast::QualifiedName>,
+    written_scope: Option<ast::SourceScope>,
+    declaration_scope: Option<rumoca_core::DefId>,
 }
 
 /// Set one attribute from the type chain unless it is already set; returns
@@ -290,12 +286,10 @@ fn merge_type_attribute(
         attrs.start_source = StartSource::Type;
     }
     if let Some(scope) = attr.written_scope
-        && Some(scope) != attr.declaration_scope
+        && Some(scope) != attr.declaration_scope.map(ast::SourceScope::Lexical)
         && !attrs.source_scopes.contains_key(attr.name)
     {
-        attrs
-            .source_scopes
-            .insert(attr.name.to_string(), scope.clone());
+        attrs.source_scopes.insert(attr.name.to_string(), scope);
     }
     Ok(true)
 }
@@ -477,7 +471,7 @@ pub(super) fn extract_attributes(
         let path = ast::QualifiedName::from_ident(comp_name).child(name);
         let (expr, each) = if let Some(value) = mod_env.get(&path) {
             if let Some(scope) = &value.source_scope {
-                source_scopes.insert(name.to_string(), scope.clone());
+                source_scopes.insert(name.to_string(), *scope);
             }
             // Dotted modifiers may also carry a pre-evaluated structural
             // value. Preserve their parameter dependencies like Q(each ...).
@@ -508,7 +502,7 @@ pub(super) fn extract_attributes(
             &value.value,
             eval_ctx,
             imports,
-            value.written_scope().map(ast::ScopeView::path),
+            value.written_scope(),
         )?),
         None => None,
     };
@@ -570,13 +564,9 @@ fn extract_fixed_attribute(
 ) -> InstantiateResult<Option<Vec<bool>>> {
     let path = ast::QualifiedName::from_ident(comp_name).child("fixed");
     match eval_ctx.mod_env.get(&path) {
-        Some(value) => parse_required_fixed(
-            &value.value,
-            eval_ctx,
-            imports,
-            value.written_scope().map(ast::ScopeView::path),
-        )
-        .map(Some),
+        Some(value) => {
+            parse_required_fixed(&value.value, eval_ctx, imports, value.written_scope()).map(Some)
+        }
         None => comp
             .modifications
             .get("fixed")
@@ -589,8 +579,10 @@ fn parse_required_fixed(
     value: &ast::Expression,
     eval_ctx: &InstantiateEvalCtx<'_>,
     imports: &[(String, String)],
-    source_scope: Option<&ast::QualifiedName>,
+    source_scope: Option<ast::SourceScope>,
 ) -> InstantiateResult<Vec<bool>> {
+    let source_scope = crate::scope_paths::written_path(&eval_ctx.resolvers, source_scope)?;
+    let source_scope = source_scope.as_ref();
     eval_boolean_attribute_values(eval_ctx, value, source_scope)
         .or_else(|| {
             let qualified = crate::dims::qualify_shape_expr_imports(eval_ctx.tree, value, imports);
@@ -608,8 +600,10 @@ fn parse_required_state_select(
     value: &ast::Expression,
     eval_ctx: &InstantiateEvalCtx<'_>,
     imports: &[(String, String)],
-    source_scope: Option<&ast::QualifiedName>,
+    source_scope: Option<ast::SourceScope>,
 ) -> InstantiateResult<rumoca_core::StateSelect> {
+    let source_scope = crate::scope_paths::written_path(&eval_ctx.resolvers, source_scope)?;
+    let source_scope = source_scope.as_ref();
     parse_state_select(value)
         .or_else(|| eval_state_select_expr_with_source_scope(eval_ctx, value, source_scope))
         .or_else(|| {

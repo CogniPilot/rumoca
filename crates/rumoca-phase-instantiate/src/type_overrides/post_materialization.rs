@@ -23,7 +23,20 @@ struct ScopeProof<'i> {
 struct ProofIndex<'i> {
     proofs: FxHashMap<InstanceId, ScopeProof<'i>>,
     scope_ids: FxHashMap<ComponentPath, InstanceId>,
+    /// The path of each class occurrence, by its body id.
+    body_paths: FxHashMap<ast::BodyId, ast::QualifiedName>,
+    class_paths: ast::ClassPaths,
     selected_roots: FxHashSet<DefId>,
+}
+
+impl ast::ScopePaths for ProofIndex<'_> {
+    fn body_path(&self, body: ast::BodyId) -> Option<ast::QualifiedName> {
+        self.body_paths.get(&body).cloned()
+    }
+
+    fn class_path(&self, class: DefId) -> Option<ast::QualifiedName> {
+        self.class_paths.get(class).cloned()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -63,7 +76,10 @@ fn build_scope_proofs<'i>(
     overlay: &ast::InstanceOverlay,
     occurrences: &'i OccurrenceIndex,
 ) -> InstantiateResult<ProofIndex<'i>> {
-    let mut index = ProofIndex::default();
+    let mut index = ProofIndex {
+        class_paths: ast::ClassPaths::from_tree(tree),
+        ..ProofIndex::default()
+    };
     for class in overlay.classes.values() {
         let mut proof = ScopeProof {
             overrides: TypeOverrideMap::default(),
@@ -79,6 +95,9 @@ fn build_scope_proofs<'i>(
         index
             .scope_ids
             .insert(class.qualified_name.to_component_path(), class.instance_id);
+        index
+            .body_paths
+            .insert(ast::BodyId(class.instance_id), class.qualified_name.clone());
     }
 
     for component in overlay.components.values() {
@@ -140,7 +159,7 @@ fn resolve_component_surfaces(
             component,
             component.binding.as_ref(),
             owner,
-            &index.scope_ids,
+            index,
             &index.selected_roots,
             "binding",
         )?;
@@ -151,7 +170,7 @@ fn resolve_component_surfaces(
             component,
             component.binding_source.as_ref(),
             owner,
-            &index.scope_ids,
+            index,
             &index.selected_roots,
             "binding source",
         )?;
@@ -191,7 +210,7 @@ fn resolve_component_surfaces(
             name,
             expression,
             owner,
-            &index.scope_ids,
+            index,
             &index.selected_roots,
         )?;
         push_surface(&mut grouped, scope, surface);
@@ -231,7 +250,7 @@ fn binding_scope(
     component: &ast::InstanceData,
     expression: Option<&ast::Expression>,
     owner: InstanceId,
-    scope_ids: &FxHashMap<ComponentPath, InstanceId>,
+    index: &ProofIndex<'_>,
     selected_roots: &FxHashSet<DefId>,
     surface: &str,
 ) -> InstantiateResult<Option<InstanceId>> {
@@ -240,9 +259,9 @@ fn binding_scope(
     }
     source_scope(
         component,
-        component.binding_scope().map(ast::ScopeView::path),
+        component.binding_scope(),
         expression,
-        scope_ids,
+        index,
         selected_roots,
         surface,
     )
@@ -253,17 +272,17 @@ fn attribute_scope(
     name: &str,
     expression: &ast::Expression,
     owner: InstanceId,
-    scope_ids: &FxHashMap<ComponentPath, InstanceId>,
+    index: &ProofIndex<'_>,
     selected_roots: &FxHashSet<DefId>,
 ) -> InstantiateResult<Option<InstanceId>> {
-    let Some(written_scope) = component.attribute_scope(name).map(ast::ScopeView::path) else {
+    let Some(written_scope) = component.attribute_scope(name) else {
         return Ok(Some(owner));
     };
     source_scope(
         component,
         Some(written_scope),
         Some(expression),
-        scope_ids,
+        index,
         selected_roots,
         name,
     )
@@ -271,13 +290,15 @@ fn attribute_scope(
 
 fn source_scope(
     component: &ast::InstanceData,
-    source: Option<&ast::QualifiedName>,
+    source: Option<ast::SourceScope>,
     expression: Option<&ast::Expression>,
-    scope_ids: &FxHashMap<ComponentPath, InstanceId>,
+    index: &ProofIndex<'_>,
     selected_roots: &FxHashSet<DefId>,
     surface: &str,
 ) -> InstantiateResult<Option<InstanceId>> {
-    let scope_id = source.and_then(|scope| scope_ids.get(&scope.to_component_path()).copied());
+    let source = crate::scope_paths::written_path(index, source)?;
+    let scope_id =
+        source.and_then(|scope| index.scope_ids.get(&scope.to_component_path()).copied());
     if scope_id.is_some()
         || !expression.is_some_and(|value| deferred_selected_root(value, selected_roots))
     {

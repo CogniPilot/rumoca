@@ -57,6 +57,7 @@ mod nested_scope;
 mod package_constant_imports;
 mod path_utils;
 mod plug_compat;
+mod scope_paths;
 mod source_scope;
 mod templates;
 mod traversal_adapter;
@@ -71,7 +72,7 @@ pub use entry::{
 };
 
 use rumoca_eval_ast::eval_instantiate::{
-    InstantiateEvalCtx, OuterValues, array_index_tuples, evaluate_array_dimensions,
+    InstantiateEvalCtx, OuterValues, Resolvers, array_index_tuples, evaluate_array_dimensions,
     evaluate_component_condition_with_outer_values, extract_binding, extract_bool_params_with_mods,
     extract_int_params_with_mods, extract_real_params_with_mods,
     propagate_record_alias_integer_params, propagate_scoped_record_alias_integer_params,
@@ -116,6 +117,7 @@ use package_constant_imports::{
     resolved_imports_with_active_package_constants,
     resolved_imports_with_enclosing_package_constants,
 };
+use scope_paths::binding_scope_for_record_expansion;
 use source_scope::{
     SourceScopeIndex, class_declaration_source_scope, component_declaration_source_scope,
     expression_source_scope, register_zero_sized_array_component,
@@ -162,7 +164,7 @@ pub struct ExtractedAttributes {
     pub nominal: Option<ast::Expression>,
     /// Rank before broadcasting over the component’s leading dimensions.
     pub ranks: IndexMap<String, usize>,
-    pub source_scopes: IndexMap<String, ast::QualifiedName>,
+    pub source_scopes: IndexMap<String, ast::SourceScope>,
     pub quantity: Option<String>,
     pub unit: Option<String>,
     pub display_unit: Option<String>,
@@ -366,6 +368,8 @@ pub struct InstantiateContext {
     active_instantiations: Vec<InstantiationFrame>,
     /// Source declaration scopes keyed by resolved DefId.
     source_scope_index: SourceScopeIndex,
+    /// Every class body allocated so far, by id, and the ones being built.
+    bodies: scope_paths::BodyRegistry,
     /// Active package/type redeclarations inherited from enclosing component scopes.
     active_type_overrides: Vec<TypeOverrideMap>,
     active_package_constant_aliases: Vec<(String, DefId)>,
@@ -427,6 +431,7 @@ impl InstantiateContext {
             options,
             active_instantiations: Vec::new(),
             source_scope_index: SourceScopeIndex::default(),
+            bodies: scope_paths::BodyRegistry::default(),
             active_type_overrides: Vec::new(),
             active_package_constant_aliases: Vec::new(),
             inner_outer_events: 0,
@@ -539,8 +544,11 @@ impl InstantiateContext {
             return;
         };
         let declared_scope = if data.binding_from_modification {
+            // An unknown scope is kept as a fault by the scope paths, and
+            // the class is refused; nothing is registered from it.
             data.binding_scope()
-                .map(|scope| scope.path().to_flat_string())
+                .and_then(|scope| ast::scope_path(&self.scope_paths(), scope).ok())
+                .map(|path| path.to_flat_string())
         } else {
             data.qualified_name
                 .to_component_path()
@@ -907,11 +915,12 @@ fn extract_instance_connections(
     prefix: &ast::QualifiedName,
     params: &connections::ConnectionParams,
 ) -> InstantiateResult<Vec<ast::InstanceConnection>> {
+    let scope_paths = ctx.scope_paths();
     let eval = InstantiateEvalCtx {
         tree,
         mod_env: ctx.mod_env(),
         effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     let rank =
         |names: &[&str]| connections::declared_component_rank(tree, effective_components, names);
@@ -937,9 +946,10 @@ fn instantiate_class(
     ctx.validate_depth_limit(class, &tree.source_map)?;
     ctx.enter_instantiation_class(class, &tree.source_map)?;
     ctx.push_inner_scope(); // Push a new inner scope for this class (MLS §5.4)
-    let result = (|| {
+    let result: InstantiateResult<()> = (|| {
         let instance_id = reserved_instance_id.unwrap_or_else(|| overlay.alloc_id());
         let qualified_name = ctx.current_path();
+        ctx.open_body(ast::BodyId(instance_id), qualified_name.clone());
         // Get or compute the class template (cached to avoid recomputing inheritance)
         // For example, if we have `Resistor r[100]`, we compute the template once and
         // reuse it for all 100 instances, only applying per-instance modifications.
@@ -982,11 +992,12 @@ fn instantiate_class(
         // Extract integer parameter values for for-loop range evaluation
         // This enables proper handling of patterns like:
         // for k in 1:m loop connect(plug_p.pin[k], resistor[k].p); end for;
+        let scope_paths = ctx.scope_paths();
         let eval_ctx = InstantiateEvalCtx {
             tree,
             mod_env: ctx.mod_env(),
             effective_components,
-            resolve_class_components: resolve_effective_components_for_eval,
+            resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
         };
         let int_params = extract_int_params_with_mods(&eval_ctx);
         ctx.register_known_int_params(&qualified_name, &int_params);
@@ -1018,7 +1029,8 @@ fn instantiate_class(
             &mut conn_int_params,
             ctx.mod_env(),
             &qualified_name,
-        );
+            &ctx.scope_paths(),
+        )?;
         let conn_params = connections::ConnectionParams {
             bools: bool_params,
             integers: conn_int_params,
@@ -1069,10 +1081,7 @@ fn instantiate_class(
         Ok(())
     })();
 
-    ctx.pop_inner_scope();
-    ctx.exit_instantiation_class(class);
-
-    result
+    ctx.finish_class_body(class, result)
 }
 
 /// Instance-tree sections converted from one class template.
@@ -1094,11 +1103,12 @@ fn class_instance_sections(
     selected_component_types: &SelectedComponentTypes<'_>,
 ) -> InstantiateResult<ClassSections> {
     let source_map = &tree.source_map;
+    let scope_paths = ctx.scope_paths();
     let eval_ctx = InstantiateEvalCtx {
         tree,
         mod_env: ctx.mod_env(),
         effective_components: &template.effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     // Convert regular equations in one pass without intermediate equation vectors.
     let mut sections = ClassSections {
@@ -1190,7 +1200,7 @@ struct InstanceDataBuild<'a> {
     type_name: String,
     type_def_id: Option<DefId>,
     type_reference_root_def_id: Option<DefId>,
-    declaration_source_scope: Option<ast::QualifiedName>,
+    declaration_source_scope: Option<rumoca_core::DefId>,
     class_overrides: ast::ClassOverrideMap,
     has_forwarding_class_redeclare: bool,
     effective_variability: rumoca_core::Variability,
@@ -1200,7 +1210,7 @@ struct InstanceDataBuild<'a> {
     attrs: ExtractedAttributes,
     binding: Option<ast::Expression>,
     binding_source: Option<ast::Expression>,
-    binding_source_scope: Option<ast::QualifiedName>,
+    binding_source_scope: Option<ast::SourceScope>,
     binding_from_modification: bool,
     type_id: TypeId,
     is_primitive: bool,
@@ -1453,10 +1463,11 @@ fn instantiate_component(
     let type_id = component_type_id(tree, &type_name, class_def, is_primitive);
     let declaration_source_scope = component_declaration_source_scope(ctx, comp);
     let binding_scope_for_record_expansion = binding_scope_for_record_expansion(
+        ctx,
         &qualified_name,
         binding_from_modification,
-        binding_source_scope.as_ref(),
-    );
+        binding_source_scope,
+    )?;
     let causality = resolve_component_causality(comp, class_def, ctx.inherited_causality());
     let is_final = comp.is_final
         || ctx.inherited_final()
@@ -1493,7 +1504,7 @@ fn instantiate_component(
                 .then_some(comp.type_name.def_id)
                 .flatten()
                 .filter(|root_def_id| Some(*root_def_id) != comp.type_def_id),
-            declaration_source_scope: declaration_source_scope.clone(),
+            declaration_source_scope,
             class_overrides: class_overrides.clone(),
             has_forwarding_class_redeclare,
             effective_variability: effective_variability.clone(),
@@ -1503,7 +1514,7 @@ fn instantiate_component(
             attrs,
             binding,
             binding_source,
-            binding_source_scope: binding_source_scope.clone(),
+            binding_source_scope,
             binding_from_modification,
             type_id,
             is_primitive,
@@ -1558,7 +1569,7 @@ fn instantiate_component(
             stream,
             binding_for_record_expansion: binding_for_record_expansion.as_ref(),
             binding_source_for_record_expansion: binding_source_for_record_expansion.as_ref(),
-            binding_scope_for_record_expansion: binding_scope_for_record_expansion.as_ref(),
+            binding_scope_for_record_expansion,
             binding_level_for_record_expansion,
             binding_is_each,
             binding_from_modification,
@@ -1602,8 +1613,13 @@ fn resolve_component_shape(
     class_def: Option<&ast::ClassDef>,
     scope: &ComponentInstantiationScope<'_>,
 ) -> InstantiateResult<(Vec<i64>, Vec<ast::Subscript>)> {
-    let type_dims =
-        resolve_type_alias_dimensions(tree, class_def, ctx.mod_env(), scope.effective_components)?;
+    let type_dims = resolve_type_alias_dimensions(
+        tree,
+        class_def,
+        ctx.mod_env(),
+        scope.effective_components,
+        &ctx.scope_paths(),
+    )?;
     let (mut dims, mut dims_expr) = resolve_component_dimensions(
         comp,
         &type_dims,
@@ -1611,6 +1627,7 @@ fn resolve_component_shape(
         scope.effective_components,
         tree,
         scope.imports.qualification,
+        &ctx.scope_paths(),
     );
     // Like the declaration-side bindings and attributes: a member of a
     // replaceable class is only proved once its selection is known.
@@ -1637,7 +1654,7 @@ struct ComponentBindingInfo {
     attrs: ExtractedAttributes,
     binding: Option<ast::Expression>,
     binding_source: Option<ast::Expression>,
-    binding_source_scope: Option<ast::QualifiedName>,
+    binding_source_scope: Option<ast::SourceScope>,
     binding_from_modification: bool,
     binding_is_each: bool,
 }
@@ -1652,11 +1669,12 @@ fn prepare_component_binding_info(
     imports: &[(String, String)],
 ) -> InstantiateResult<ComponentBindingInfo> {
     let is_discrete_type = type_info.is_discrete;
+    let scope_paths = ctx.scope_paths();
     let eval_ctx = InstantiateEvalCtx {
         tree,
         mod_env: ctx.mod_env(),
         effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     let ComponentAttrsAndBinding {
         mut attrs,
@@ -1709,6 +1727,7 @@ fn prepare_component_binding_info(
             ctx.mod_env(),
             effective_components,
             tree,
+            &ctx.scope_paths(),
         )?;
         if resolved_binding != *declaration_binding {
             binding_source.get_or_insert_with(|| declaration_binding.clone());
@@ -1752,7 +1771,7 @@ struct NestedComponentRequest<'a> {
     stream: bool,
     binding_for_record_expansion: Option<&'a ast::Expression>,
     binding_source_for_record_expansion: Option<&'a ast::Expression>,
-    binding_scope_for_record_expansion: Option<&'a ast::QualifiedName>,
+    binding_scope_for_record_expansion: Option<ast::SourceScope>,
     binding_level_for_record_expansion: Option<u32>,
     binding_is_each: bool,
     /// The binding is an enclosing modifier, not the declaration's own.
@@ -1798,7 +1817,7 @@ fn instantiate_nested_component_if_needed(
                 .map(|(value, level)| RecordBindingProjection {
                     value,
                     source: request.binding_source_for_record_expansion,
-                    source_scope: request.binding_scope_for_record_expansion.cloned(),
+                    source_scope: request.binding_scope_for_record_expansion,
                     level,
                     each: request.binding_is_each,
                 }),
@@ -1808,28 +1827,6 @@ fn instantiate_nested_component_if_needed(
             modifier_imports: request.modifier_imports,
         },
     )
-}
-
-fn binding_scope_for_record_expansion(
-    qualified_name: &ast::QualifiedName,
-    binding_from_modification: bool,
-    binding_source_scope: Option<&ast::QualifiedName>,
-) -> Option<ast::QualifiedName> {
-    if binding_from_modification {
-        return binding_source_scope.cloned();
-    }
-
-    Some(parent_instance_scope(qualified_name))
-}
-
-fn parent_instance_scope(qualified_name: &ast::QualifiedName) -> ast::QualifiedName {
-    if qualified_name.parts.len() <= 1 {
-        ast::QualifiedName::new()
-    } else {
-        ast::QualifiedName {
-            parts: qualified_name.parts[..qualified_name.parts.len() - 1].to_vec(),
-        }
-    }
 }
 
 /// Handle nested class instantiation: set up modification environment,

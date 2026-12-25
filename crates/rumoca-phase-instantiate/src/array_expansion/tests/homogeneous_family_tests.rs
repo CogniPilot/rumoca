@@ -209,6 +209,7 @@ fn a_replicated_element_resolves_its_inner_modifier_in_its_own_body() {
     );
     let scalar = instantiate(INNER_MODIFIER_ARRAY, "Top", false);
     assert_overlays_equivalent(&compact, &scalar);
+    let bodies = ast::InstanceScopePaths::new(&ast::ClassTree::default(), &compact);
     for element in 1..=3 {
         let path = format!("o[{element}].i.x");
         let component = compact
@@ -219,8 +220,8 @@ fn a_replicated_element_resolves_its_inner_modifier_in_its_own_body() {
         assert_eq!(
             component
                 .binding_source_scope
-                .as_ref()
-                .map(ast::QualifiedName::to_flat_string),
+                .and_then(|scope| ast::scope_path(&bodies, scope).ok())
+                .map(|path| path.to_flat_string()),
             Some(format!("o[{element}]")),
             "{path} must resolve `g` in its own element"
         );
@@ -527,7 +528,15 @@ fn zero_sized_record_arrays_retain_declarations_and_modifier_scopes() {
         .unwrap();
     assert!(bound.binding_from_modification);
     assert!(bound.binding.is_some());
-    assert_eq!(bound.binding_source_scope, Some(ast::QualifiedName::new()));
+    let bodies = ast::InstanceScopePaths::new(&ast::ClassTree::default(), &overlay);
+    assert_eq!(
+        bound
+            .binding_source_scope
+            .and_then(|scope| ast::scope_path(&bodies, scope).ok())
+            .map(|path| path.to_flat_string()),
+        Some(String::new()),
+        "the binding is written in the root's body"
+    );
     assert_overlays_equivalent(&overlay, &instantiate(SOURCE, "Vehicle", false));
 }
 

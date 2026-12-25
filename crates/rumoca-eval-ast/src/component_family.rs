@@ -114,14 +114,6 @@ impl FamilyReindex<'_> {
         result
     }
 
-    /// Reindex an optional structured instance path.
-    pub fn optional_qualified_name(
-        &self,
-        name: Option<&ast::QualifiedName>,
-    ) -> Option<ast::QualifiedName> {
-        name.map(|name| self.qualified_name(name))
-    }
-
     /// Reindex a resolved component reference, preserving subscript spans.
     pub fn component_reference(&self, reference: &ComponentReference) -> ComponentReference {
         if !self.reference_ancestors_match(reference.parts()) {
@@ -275,15 +267,9 @@ pub fn family_member_component(
         .component_ref
         .as_ref()
         .map(|reference| reindex.component_reference(reference));
-    member.declaration_source_scope =
-        reindex.optional_qualified_name(template.declaration_source_scope.as_ref());
-    member.binding_source_scope =
-        reindex.optional_qualified_name(template.binding_source_scope.as_ref());
-    member.attribute_source_scopes = template
-        .attribute_source_scopes
-        .iter()
-        .map(|(attribute, scope)| (attribute.clone(), reindex.qualified_name(scope)))
-        .collect();
+    // The declaration scope is a class, the same for every member. Binding
+    // and attribute scopes that name a body inside the family are mapped to
+    // the member's own body by the caller, which owns the id map.
     member.oc_record_path = template
         .oc_record_path
         .as_deref()

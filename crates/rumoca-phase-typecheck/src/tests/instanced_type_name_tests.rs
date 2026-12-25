@@ -352,7 +352,7 @@ fn test_typecheck_instanced_uses_modifier_source_scope_for_bindings() {
         type_name: nested.type_name.to_string(),
         type_def_id: nested.type_def_id,
         binding: Some(Expression::ComponentReference(outer_payload_ref)),
-        binding_source_scope: Some(QualifiedName::new()),
+        binding_source_scope: Some(rumoca_ir_ast::SourceScope::Root),
         binding_from_modification: true,
         is_primitive: false,
         ..Default::default()
@@ -414,7 +414,7 @@ fn test_typecheck_instanced_uses_modifier_source_scope_for_structural_values() {
         type_def_id: nested_n.type_def_id,
         variability: nested_n.variability.clone(),
         binding: Some(Expression::ComponentReference(make_comp_ref("n"))),
-        binding_source_scope: Some(QualifiedName::new()),
+        binding_source_scope: Some(rumoca_ir_ast::SourceScope::Root),
         binding_from_modification: true,
         start: Some(Expression::Terminal {
             terminal_type: TerminalType::UnsignedInteger,

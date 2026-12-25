@@ -203,7 +203,10 @@ fn replace_dimensions(
                     ctx.mod_env(),
                     parents,
                     tree,
-                    crate::inheritance::resolve_effective_components_for_eval,
+                    rumoca_eval_ast::eval_instantiate::Resolvers::new(
+                        crate::inheritance::resolve_effective_components_for_eval,
+                        &ctx.scope_paths(),
+                    ),
                 )
                 .ok_or_else(|| {
                     Box::new(InstantiateError::structural_param_error(

@@ -14,6 +14,7 @@ impl TypeChecker {
         let Some(type_table) = self.initialize_instanced_context(tree) else {
             return;
         };
+        self.instance_scope_paths = rumoca_ir_ast::InstanceScopePaths::new(tree, overlay);
         self.eval_ctx.declared_dimensions = std::sync::Arc::new(
             rumoca_eval_ast::eval::DeclaredDimensions::from_instanced(tree, overlay),
         );
@@ -297,8 +298,10 @@ impl TypeChecker {
         for instance_data in overlay.components.values() {
             let path = instance_data.qualified_name.to_component_path();
             let name = path.to_flat_string();
-            let binding_scope = Self::instance_binding_scope_name(instance_data);
-            let start_scope = Self::instance_attribute_scope_name(instance_data, "start");
+            let Some((binding_scope, start_scope)) = self.instance_value_scope_names(instance_data)
+            else {
+                continue;
+            };
 
             if let Some(ref binding) = instance_data.binding
                 && let Some(value) = rumoca_eval_ast::eval::eval_integer_with_scope(
@@ -789,12 +792,12 @@ impl TypeChecker {
             // component's scope. Instantiation records that source scope so
             // type lookup cannot accidentally capture a same-named nested
             // component (for example `stack(stackData=stackData)`).
-            let binding_scope = if data.binding_from_modification {
-                data.binding_scope()
-                    .map(|scope| scope.path().to_component_path())
-                    .or_else(|| data.qualified_name.to_component_path().parent())
-            } else {
-                data.qualified_name.to_component_path().parent()
+            let binding_scope = match self.instance_binding_scope(data) {
+                Ok(scope) => scope,
+                Err(fault) => {
+                    self.emit_unknown_scope(data, fault);
+                    continue;
+                }
             };
             let previous_scope =
                 std::mem::replace(&mut self.current_instance_scope, binding_scope.clone());

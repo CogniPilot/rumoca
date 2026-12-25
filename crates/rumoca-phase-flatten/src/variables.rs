@@ -26,6 +26,12 @@ pub(crate) struct VariableImportContext {
     pub(crate) declaration_function_scope: Option<String>,
     pub(crate) binding_function_scope: Option<String>,
     pub(crate) attribute_function_scopes: FxHashMap<String, String>,
+    /// The path of the class the declaration was written in.
+    pub(crate) declaration_scope: ast::QualifiedName,
+    /// The path of the scope the modifier binding was written in, if any.
+    pub(crate) binding_scope: Option<ast::QualifiedName>,
+    /// The path of the scope each attribute modifier was written in.
+    pub(crate) attribute_scopes: FxHashMap<String, ast::QualifiedName>,
 }
 
 impl VariableImportContext {
@@ -65,10 +71,10 @@ pub(crate) fn parent_prefix_pub(qn: &ast::QualifiedName) -> ast::QualifiedName {
 fn modification_binding_prefix(
     instance: &ast::InstanceData,
     tree: &ast::ClassTree,
+    binding_scope: Option<&ast::QualifiedName>,
 ) -> Result<ast::QualifiedName, FlattenError> {
-    instance
-        .binding_scope()
-        .map(|scope| scope.path().clone())
+    binding_scope
+        .cloned()
         .ok_or_else(|| missing_instance_source_scope_error(instance, tree, "modifier binding"))
 }
 
@@ -96,13 +102,14 @@ fn instance_source_span(
 }
 
 fn attribute_prefix(
-    instance: &ast::InstanceData,
+    imports: &VariableImportContext,
     attr_name: &str,
     fallback: ast::QualifiedName,
 ) -> ast::QualifiedName {
-    instance
-        .attribute_scope(attr_name)
-        .map(|scope| scope.path().clone())
+    imports
+        .attribute_scopes
+        .get(attr_name)
+        .cloned()
         .unwrap_or(fallback)
 }
 
@@ -110,8 +117,13 @@ fn attribute_prefix(
 pub(crate) fn modification_binding_prefix_pub(
     instance: &ast::InstanceData,
     tree: &ast::ClassTree,
+    scope_index: &crate::pipeline::OverlayScopeIndex<'_>,
 ) -> Result<ast::QualifiedName, FlattenError> {
-    modification_binding_prefix(instance, tree)
+    let binding_scope = instance
+        .binding_scope()
+        .map(|scope| scope_index.scope(scope))
+        .transpose()?;
+    modification_binding_prefix(instance, tree, binding_scope.map(|scope| scope.path()))
 }
 
 const MAX_TYPE_RESOLVE_DEPTH: usize = 16;
@@ -419,11 +431,12 @@ fn qualify_variable_attribute(
     let Some(expr) = expr else {
         return Ok(None);
     };
-    let attr_prefix = attribute_prefix(ctx.instance, attr_name, ctx.prefix.clone());
+    let attr_prefix = attribute_prefix(ctx.imports, attr_name, ctx.prefix.clone());
     let source_scope = ctx
-        .instance
-        .attribute_scope(attr_name)
-        .or_else(|| ctx.instance.declaration_scope());
+        .imports
+        .attribute_scopes
+        .get(attr_name)
+        .or(Some(&ctx.imports.declaration_scope));
     let imports = imports_without_component_shadowing(
         ctx.imports.attribute_imports(attr_name),
         source_scope,
@@ -506,7 +519,7 @@ fn references_declaration_component(
 ) -> bool {
     let Some(class_def) = instance
         .declaration_scope()
-        .and_then(|scope| scope.class_def(class_index))
+        .and_then(|class| class_index.get(class))
     else {
         return false;
     };
@@ -551,10 +564,11 @@ fn qualify_modification_binding(
     ctx: VariableQualifyContext<'_, '_>,
     expr: &ast::Expression,
 ) -> Result<rumoca_core::Expression, FlattenError> {
-    let mod_prefix = modification_binding_prefix(ctx.instance, ctx.tree)?;
+    let mod_prefix =
+        modification_binding_prefix(ctx.instance, ctx.tree, ctx.imports.binding_scope.as_ref())?;
     let imports = imports_without_component_shadowing(
         ctx.imports.binding_imports(),
-        ctx.instance.binding_scope(),
+        ctx.imports.binding_scope.as_ref(),
         ctx.class_index,
         expr,
     );
@@ -580,7 +594,7 @@ fn qualify_declaration_binding(
 ) -> Result<rumoca_core::Expression, FlattenError> {
     let imports = imports_without_component_shadowing(
         &ctx.imports.declaration,
-        ctx.instance.declaration_scope(),
+        Some(&ctx.imports.declaration_scope),
         ctx.class_index,
         expr,
     );
@@ -613,12 +627,14 @@ fn qualify_declaration_binding(
 /// aliases available for constructors and qualified constants.
 fn imports_without_component_shadowing(
     imports: &ImportMap,
-    source_scope: Option<ast::ScopeView<'_>>,
+    source_scope: Option<&ast::QualifiedName>,
     class_index: &ast::ClassDefIndex<'_>,
     expression: &ast::Expression,
 ) -> ImportMap {
     let mut filtered = imports.clone();
-    if let Some(class_def) = source_scope.and_then(|scope| scope.class_def(class_index)) {
+    if let Some(class_def) =
+        source_scope.and_then(|scope| class_index.get_by_qualified_name(&scope.to_flat_string()))
+    {
         for component in class_def.components.keys() {
             filtered.remove(component);
         }
@@ -776,12 +792,18 @@ mod tests {
             source_location: test_location(10, 16),
             binding_source: Some(comp_ref(&["L0", "d"])),
             binding_from_modification: true,
-            binding_source_scope: Some(ast::QualifiedName::from_dotted("aimc")),
+            binding_source_scope: Some(ast::SourceScope::Occurrence(ast::BodyId(
+                rumoca_core::InstanceId(1),
+            ))),
             is_primitive: true,
             ..ast::InstanceData::default()
         };
         let tree = test_tree();
-        let imports = VariableImportContext::default();
+        // The phase resolves each written scope to its path once.
+        let imports = VariableImportContext {
+            binding_scope: Some(ast::QualifiedName::from_dotted("aimc")),
+            ..VariableImportContext::default()
+        };
         let class_index = ast::ClassDefIndex::from_tree(&tree);
         let flat =
             create_flat_variable(&instance, instance.type_id, &tree, &class_index, &imports)?;
@@ -817,7 +839,7 @@ mod tests {
         let mut attribute_source_scopes = ast::AstIndexMap::default();
         attribute_source_scopes.insert(
             "max".to_string(),
-            ast::QualifiedName::from_dotted("leftBoundary1"),
+            ast::SourceScope::Occurrence(ast::BodyId(rumoca_core::InstanceId(1))),
         );
         let instance = ast::InstanceData {
             component_ref: Some(core_component_ref(&["leftBoundary1", "ports", "m_flow"])),
@@ -829,7 +851,15 @@ mod tests {
             ..ast::InstanceData::default()
         };
         let tree = test_tree();
-        let imports = VariableImportContext::default();
+        let imports = VariableImportContext {
+            attribute_scopes: [(
+                "max".to_string(),
+                ast::QualifiedName::from_dotted("leftBoundary1"),
+            )]
+            .into_iter()
+            .collect(),
+            ..VariableImportContext::default()
+        };
         let class_index = ast::ClassDefIndex::from_tree(&tree);
         let flat = create_flat_variable(&instance, instance.type_id, &tree, &class_index, &imports)
             .expect("flat variable");

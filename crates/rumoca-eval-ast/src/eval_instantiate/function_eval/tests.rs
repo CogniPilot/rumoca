@@ -395,7 +395,10 @@ fn integer_div_builtin_remains_truncating() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(try_eval_integer_expr(&ctx, &expr), Some(3));
@@ -413,7 +416,10 @@ fn integer_builtin_floors_negative_real_during_instantiation() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(try_eval_integer_expr(&ctx, &expr), Some(-1));
@@ -426,7 +432,10 @@ fn unqualified_unique_function_call_evaluates_without_def_id() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let expr = if_expr(
         vec![(
@@ -474,7 +483,10 @@ fn scalar_integer_eval_rejects_array_output_functions() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(try_eval_integer_expr(&ctx, &expr), None);
@@ -536,7 +548,10 @@ fn integer_function_while_break_updates_structural_result() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(
@@ -576,7 +591,10 @@ fn integer_function_return_inside_while_exits_function() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(
@@ -612,7 +630,10 @@ fn evaluate_component_condition_with_resolved_enum_ref() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let value = evaluate_component_condition(&ctx, &condition);
 
@@ -644,7 +665,10 @@ fn evaluate_component_condition_with_undeclared_enum_literal_is_unknown() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(evaluate_component_condition(&ctx, &condition), None);
@@ -670,7 +694,10 @@ fn evaluate_component_condition_uses_declaration_binding() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(evaluate_component_condition(&ctx, &condition), Some(true));
@@ -700,7 +727,10 @@ fn evaluate_component_condition_unknown_modifier_blocks_declaration_default() {
         tree: &ast::ClassTree::new(),
         mod_env: &mod_env,
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(evaluate_component_condition(&ctx, &condition), None);
@@ -723,7 +753,10 @@ fn evaluate_component_condition_with_unresolved_enum_ref_is_unknown() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let value = evaluate_component_condition(&ctx, &condition);
 
@@ -791,7 +824,10 @@ fn evaluate_array_dimensions_supports_structural_if_shape_refs() {
         &ast::ModificationEnvironment::new(),
         &components,
         &ast::ClassTree::new(),
-        no_op_resolve_class_components,
+        crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     );
 
     assert_eq!(dims, Some(vec![2]));
@@ -850,7 +886,10 @@ fn evaluate_array_dimensions_rejects_runtime_if_shape_condition() {
         &ast::ModificationEnvironment::new(),
         &components,
         &ast::ClassTree::new(),
-        no_op_resolve_class_components,
+        crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     );
 
     // Non-compile-time condition should keep dimension-expression evaluation
@@ -877,7 +916,10 @@ fn try_eval_integer_expr_prefers_binding_over_start_for_component_refs() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     let value = try_eval_integer_expr(
@@ -913,7 +955,10 @@ fn evaluate_array_dimensions_prefers_binding_over_start_for_shape_refs() {
         &ast::ModificationEnvironment::new(),
         &components,
         &ast::ClassTree::new(),
-        no_op_resolve_class_components,
+        crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     );
 
     assert_eq!(dims, Some(vec![2]));
@@ -968,7 +1013,10 @@ fn evaluate_array_dimensions_reads_record_field_from_class_modification() {
         &mod_env,
         &components,
         &ast::ClassTree::new(),
-        no_op_resolve_class_components,
+        crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     );
 
     assert_eq!(dims, Some(vec![3, 2]));
@@ -992,7 +1040,10 @@ fn try_eval_integer_expr_resolves_enclosing_scope_component_ref() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     let value = try_eval_integer_expr(
@@ -1013,7 +1064,10 @@ fn try_eval_integer_expr_evaluates_if_expressions() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let value = try_eval_integer_expr(&ctx, &expr);
 
@@ -1058,7 +1112,10 @@ fn try_eval_integer_expr_evaluates_parameterized_if_expressions() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &components,
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     assert_eq!(try_eval_integer_expr(&ctx, &expr), Some(2));
@@ -1248,7 +1305,10 @@ fn real_vector_function_interprets_through_the_typed_frame() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     // Equal vectors, eps omitted (declaration default binds).
@@ -1310,7 +1370,10 @@ fn real_vector_function_fails_closed_on_rank_type_and_purity() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     // Rank-2 (matrix) actual fails closed.
@@ -1347,7 +1410,10 @@ fn real_vector_function_fails_closed_on_rank_type_and_purity() {
         tree: &impure_tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let call = func_call(
         "vecEqual",
@@ -1365,7 +1431,10 @@ fn real_vector_function_fails_closed_on_rank_type_and_purity() {
         tree: &external_tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     assert_eq!(
         try_eval_integer_expr(&external_ctx, &structural_int_of_condition(call)),
@@ -1404,7 +1473,10 @@ fn unrelated_integer_function_accepts_vector_arguments() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
 
     let call = func_call("lenOf", vec![real_array_expr(&["4.0", "5.0", "6.0"])]);
@@ -1430,7 +1502,10 @@ fn typed_frame_binding_enforces_the_declared_formal_contract() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let call = func_call(
         "vecEqual",
@@ -1458,7 +1533,10 @@ fn typed_frame_binding_enforces_the_declared_formal_contract() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let call = func_call(
         "vecEqual",
@@ -1484,7 +1562,10 @@ fn typed_frame_binding_enforces_the_declared_formal_contract() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let matching = func_call(
         "vecEqual",
@@ -1539,7 +1620,10 @@ fn resolved_user_declarations_preempt_predefined_size_and_abs() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let mut resolved_call_ref = cref("size");
     resolved_call_ref.parts[0].def_id = Some(size_id);
@@ -1598,7 +1682,10 @@ fn non_finite_real_arithmetic_refuses_to_fold() {
             tree: &tree,
             mod_env: &ast::ModificationEnvironment::new(),
             effective_components: &IndexMap::default(),
-            resolve_class_components: no_op_resolve_class_components,
+            resolvers: crate::eval_instantiate::Resolvers::new(
+                no_op_resolve_class_components,
+                &crate::eval_instantiate::NoScopePaths,
+            ),
         };
         assert_eq!(
             try_eval_integer_expr(
@@ -1626,7 +1713,10 @@ fn colon_range_vector_declaration_accepts_any_length() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let call = func_call(
         "vecEqual",
@@ -1657,7 +1747,10 @@ fn name_only_real_spelling_without_identity_fails_closed() {
         tree: &tree,
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let call = func_call(
         "vecEqual",
@@ -1677,7 +1770,10 @@ fn non_finite_literal_refuses_to_feed_a_structural_boolean() {
         tree: &ast::ClassTree::new(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
-        resolve_class_components: no_op_resolve_class_components,
+        resolvers: crate::eval_instantiate::Resolvers::new(
+            no_op_resolve_class_components,
+            &crate::eval_instantiate::NoScopePaths,
+        ),
     };
     let condition = ast::Expression::Binary {
         op: rumoca_core::OpBinary::Gt,

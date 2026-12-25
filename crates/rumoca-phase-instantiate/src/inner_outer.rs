@@ -6,7 +6,7 @@
 use super::{
     ComponentImports, ComponentInstantiationScope, IndexMap, InnerDeclaration, InstantiateContext,
     InstantiateError, InstantiateEvalCtx, InstantiateOptions, InstantiateResult, MissingInnerInfo,
-    OuterValues, TypeOverrideMap, ast, component_declaration_source_scope,
+    OuterValues, Resolvers, TypeOverrideMap, ast, component_declaration_source_scope,
     evaluate_component_condition_with_outer_values, extract_bool_params_with_mods,
     extract_real_params_with_mods, find_class_in_tree, get_or_compute_template, instantiate_class,
     instantiate_component, is_type_compatible_with_def_id, location_to_span, path_utils,
@@ -82,6 +82,11 @@ pub(crate) fn retry_with_synthetic_inners(
         .map_err(SyntheticInnerError::SourceContext)?;
     let mut overlay = super::entry::begin_root_overlay(tree, &mut ctx, model);
     let root_instance_id = overlay.alloc_id();
+    // The synthesized inners are added at the top of the model (MLS §5.4):
+    // they are written in the root's body, built after them on this id.
+    let root_body = ast::BodyId(root_instance_id);
+    ctx.bodies.register(root_body, ast::QualifiedName::new());
+    ctx.bodies.enter(root_body);
 
     let mut messages: Vec<String> = Vec::new();
 
@@ -143,6 +148,8 @@ pub(crate) fn retry_with_synthetic_inners(
             messages.push(message);
         }
     }
+
+    ctx.bodies.leave();
 
     // Re-run the main model instantiation with inners now available
     if instantiate_class(
@@ -249,11 +256,12 @@ fn register_default_inner_params(
     };
     let template = get_or_compute_template(tree, inner_class, &mut ctx.template_cache)?;
     let class_scope = ast::ModificationEnvironment::new();
+    let scope_paths = ctx.scope_paths();
     let inner_ctx = InstantiateEvalCtx {
         tree,
         mod_env: &class_scope,
         effective_components: &template.effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     let bools = extract_bool_params_with_mods(&template.effective_components, &class_scope);
     let reals = extract_real_params_with_mods(&inner_ctx, &FxHashMap::default());
@@ -489,15 +497,20 @@ fn preregister_inner_params(
         tree,
         mod_env: &class_scope,
         effective_components: &template.effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        // The class's own defaults hold no modification, so no scope is read.
+        resolvers: Resolvers::new(
+            resolve_effective_components_for_eval,
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
+        ),
     };
     let mut bools = extract_bool_params_with_mods(&template.effective_components, &class_scope);
     let class_reals = extract_real_params_with_mods(&inner_ctx, &FxHashMap::default());
+    let scope_paths = ctx.scope_paths();
     let eval_ctx = InstantiateEvalCtx {
         tree,
         mod_env: ctx.mod_env(),
         effective_components: prescan.parent_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     let mut real_overrides = FxHashMap::default();
     for (param, decl) in &template.effective_components {
@@ -587,10 +600,12 @@ fn resolve_inner_outer_type_name(
         return qualified.clone();
     }
 
-    let Some(source_scope) = component_declaration_source_scope(ctx, comp) else {
+    let Some(source_scope) = component_declaration_source_scope(ctx, comp)
+        .and_then(|class| ctx.source_scope_index.class_path(class))
+    else {
         return type_name.to_string();
     };
-    resolve_type_name_in_source_scope(tree, type_name, &source_scope)
+    resolve_type_name_in_source_scope(tree, type_name, source_scope)
         .unwrap_or_else(|| type_name.to_string())
 }
 

@@ -653,14 +653,22 @@ fn test_array_component_modifier_reference_typechecks_in_lexical_parent_scope() 
     "#;
 
     let (tree, mut overlay) = instantiate_test_model(source, "Top");
+    let scope_paths = ast::InstanceScopePaths::new(&tree, &overlay);
+    let written_in = |scope: Option<ast::SourceScope>| {
+        scope.map(|scope| {
+            scope_paths
+                .flat_name(scope)
+                .expect("every written scope is in the instance tree")
+        })
+    };
 
     for index in 1..=3 {
         let cell_parameter_name = format!("group.cells[{index}].V");
         let cell_parameter = find_component(&overlay, &cell_parameter_name)
             .unwrap_or_else(|| panic!("{cell_parameter_name} should exist"));
         assert_eq!(
-            cell_parameter.binding_source_scope,
-            Some(ast::QualifiedName::from_ident("group")),
+            written_in(cell_parameter.binding_source_scope),
+            Some("group".to_string()),
             "{cell_parameter_name} binding must retain its enclosing lexical source scope"
         );
 
@@ -668,10 +676,7 @@ fn test_array_component_modifier_reference_typechecks_in_lexical_parent_scope() 
         let forwarded = find_component(&overlay, &forwarded_name)
             .unwrap_or_else(|| panic!("{forwarded_name} should exist"));
         assert_eq!(
-            forwarded
-                .binding_source_scope
-                .as_ref()
-                .map(ast::QualifiedName::to_flat_string),
+            written_in(forwarded.binding_source_scope),
             Some(format!("group.cells[{index}]")),
             "{forwarded_name} binding must retain the scalar cell source scope"
         );

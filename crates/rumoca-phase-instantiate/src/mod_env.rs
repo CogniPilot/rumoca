@@ -14,7 +14,8 @@ use super::type_overrides::{
 };
 use super::{InstantiateContext, InstantiateError, InstantiateResult};
 use rumoca_eval_ast::eval_instantiate::{
-    InstantiateEvalCtx, evaluate_component_condition, try_eval_integer_expr, try_eval_string_expr,
+    InstantiateEvalCtx, Resolvers, evaluate_component_condition, try_eval_integer_expr,
+    try_eval_string_expr,
 };
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
@@ -55,7 +56,7 @@ pub(super) struct PopulateModEnvInput<'a> {
 struct ScopedInsertContext<'a> {
     parent_snapshot: &'a IndexMap<ast::QualifiedName, rumoca_ir_ast::ModificationValue>,
     shifted_parent_keys: &'a IndexMap<ast::QualifiedName, ()>,
-    source_scope: Option<ast::QualifiedName>,
+    source_scope: Option<ast::SourceScope>,
     /// The hierarchy level these modifications are written on (MLS §8.6.2).
     level: u32,
     /// Import aliases of the class that wrote these modifications (MLS §13.2).
@@ -85,7 +86,7 @@ struct ModifierInsertOptions {
 struct NestedModificationContext<'a> {
     effective_components: &'a IndexMap<String, ast::Component>,
     tree: &'a ast::ClassTree,
-    source_scope: Option<ast::QualifiedName>,
+    source_scope: Option<ast::SourceScope>,
     level: u32,
     /// Import aliases of the class that wrote these modifications (MLS §13.2).
     imports: &'a [(String, String)],
@@ -101,7 +102,7 @@ struct ScopedModifierBinding {
     key: ast::QualifiedName,
     value: ast::Expression,
     source: Option<ast::Expression>,
-    source_scope: Option<ast::QualifiedName>,
+    source_scope: Option<ast::SourceScope>,
     level: u32,
     prefixes: ModifierPrefixes,
 }
@@ -127,7 +128,7 @@ pub(super) fn populate_modification_environment(
         insert_ctx: ScopedInsertContext {
             parent_snapshot,
             shifted_parent_keys,
-            source_scope: Some(enclosing_modifier_scope(ctx)),
+            source_scope: Some(enclosing_modifier_scope(ctx)?),
             level: modifier_level(ctx),
             imports: modifier_imports,
         },
@@ -212,12 +213,12 @@ fn attach_extends_redeclare_class_modifiers(
     imports: &[(String, String)],
     overrides: &mut TypeOverrideMap,
 ) -> InstantiateResult<()> {
-    let source_scope = ctx.current_path();
-    let level = u32::try_from(source_scope.parts.len() + 1).unwrap_or(u32::MAX);
+    let path = ctx.current_path();
+    let level = u32::try_from(path.parts.len() + 1).unwrap_or(u32::MAX);
     let nested_ctx = NestedModificationContext {
         effective_components,
         tree,
-        source_scope: Some(source_scope),
+        source_scope: Some(body_scope_at(ctx, &path)?),
         level,
         imports,
     };
@@ -268,7 +269,7 @@ fn evaluate_selected_class_modifiers(
         &NestedModificationContext {
             effective_components: eval_ctx.effective_components,
             tree: eval_ctx.tree,
-            source_scope: eval_ctx.insert_ctx.source_scope.clone(),
+            source_scope: eval_ctx.insert_ctx.source_scope,
             level: eval_ctx.insert_ctx.level,
             imports: eval_ctx.insert_ctx.imports,
         },
@@ -306,7 +307,7 @@ fn insert_modifier_value_with_structural_overrides(
     insert_ctx: &ScopedInsertContext<'_>,
 ) -> InstantiateResult<()> {
     let qn = target_path(target_name);
-    let written_here = (insert_ctx.source_scope.clone(), insert_ctx.level);
+    let written_here = (insert_ctx.source_scope, insert_ctx.level);
     let (binding_source, (binding_source_scope, binding_level)) =
         inherited_modifier_source_metadata(
             target_name,
@@ -315,7 +316,7 @@ fn insert_modifier_value_with_structural_overrides(
             effective_components,
         )
         .map_or(
-            (Some(value_expr.clone()), written_here.clone()),
+            (Some(value_expr.clone()), written_here),
             |(src, scope, level)| {
                 (
                     src.or_else(|| Some(value_expr.clone())),
@@ -326,6 +327,7 @@ fn insert_modifier_value_with_structural_overrides(
                 )
             },
         );
+    let scope_paths = ctx.scope_paths();
     let resolved_expr = resolve_modification_expr(
         value_expr,
         ModifierResolveScope {
@@ -333,6 +335,7 @@ fn insert_modifier_value_with_structural_overrides(
             effective_components,
             tree,
             imports: insert_ctx.imports,
+            scope_paths: &scope_paths,
         },
         options.allow_string_eval,
     )?;
@@ -341,6 +344,7 @@ fn insert_modifier_value_with_structural_overrides(
         ctx.mod_env(),
         effective_components,
         tree,
+        &scope_paths,
     );
     insert_scoped_modifier_binding(
         ctx,
@@ -348,7 +352,7 @@ fn insert_modifier_value_with_structural_overrides(
             key: qn,
             value: resolved_expr,
             source: binding_source,
-            source_scope: binding_source_scope.clone(),
+            source_scope: binding_source_scope,
             level: binding_level,
             prefixes: options.prefixes,
         },
@@ -363,7 +367,7 @@ fn insert_modifier_value_with_structural_overrides(
                 key: field_qn,
                 value: field_value,
                 source: None,
-                source_scope: binding_source_scope.clone(),
+                source_scope: binding_source_scope,
                 level: binding_level,
                 prefixes: options.prefixes,
             },
@@ -379,7 +383,7 @@ fn inherited_modifier_source_metadata(
     expr: &ast::Expression,
     mod_env: &ast::ModificationEnvironment,
     enclosing_components: &IndexMap<String, ast::Component>,
-) -> Option<(Option<ast::Expression>, Option<ast::QualifiedName>, u32)> {
+) -> Option<(Option<ast::Expression>, Option<ast::SourceScope>, u32)> {
     // A resolved reference to an enclosing declaration is a parameter
     // dependency. Its own lexical expression and scope remain authoritative.
     if let ast::Expression::ComponentReference(reference) = expr
@@ -400,7 +404,7 @@ fn inherited_modifier_source_metadata(
                 .source
                 .clone()
                 .or_else(|| Some(existing.value.clone())),
-            existing.source_scope.clone(),
+            existing.source_scope,
             existing.level,
         ));
     }
@@ -427,7 +431,7 @@ fn inherited_modifier_source_metadata(
             .source
             .clone()
             .or_else(|| Some(mod_value.value.clone())),
-        mod_value.source_scope.clone(),
+        mod_value.source_scope,
         mod_value.level,
     ))
 }
@@ -548,7 +552,7 @@ fn apply_nested_class_modifier(
     let nested_ctx = NestedModificationContext {
         effective_components: eval_ctx.effective_components,
         tree: eval_ctx.tree,
-        source_scope: eval_ctx.insert_ctx.source_scope.clone(),
+        source_scope: eval_ctx.insert_ctx.source_scope,
         level: eval_ctx.insert_ctx.level,
         imports: eval_ctx.insert_ctx.imports,
     };
@@ -585,7 +589,7 @@ fn preserve_redeclare_class_modifier(
         ast::ModificationValue::with_source_scope(
             resolved_class_mod,
             None,
-            eval_ctx.insert_ctx.source_scope.clone(),
+            eval_ctx.insert_ctx.source_scope,
             eval_ctx.insert_ctx.level,
         ),
     );
@@ -771,10 +775,25 @@ fn required_modifier_expr_span(
     Ok(span)
 }
 
-fn enclosing_modifier_scope(ctx: &InstantiateContext) -> ast::QualifiedName {
+/// The body the current component's modifiers are written in: the one
+/// enclosing the component (MLS §7.2.4).
+fn enclosing_modifier_scope(ctx: &InstantiateContext) -> InstantiateResult<ast::SourceScope> {
     let mut path = ctx.current_path();
     path.parts.pop();
-    path
+    body_scope_at(ctx, &path)
+}
+
+/// The body being built at `path`, as the scope of a modification written
+/// there. No body there means the caller is not where it thinks it is.
+pub(super) fn body_scope_at(
+    ctx: &InstantiateContext,
+    path: &ast::QualifiedName,
+) -> InstantiateResult<ast::SourceScope> {
+    ctx.written_scope_at(path).ok_or_else(|| {
+        Box::new(InstantiateError::missing_source_context(format!(
+            "a modification is written at `{path}`, where no class body is being built"
+        )))
+    })
 }
 
 /// The hierarchy level of the class that writes the current component's
@@ -789,6 +808,7 @@ fn collect_structural_integer_fields_from_sibling_reference(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> Vec<(String, ast::Expression)> {
     let ast::Expression::ComponentReference(comp_ref) = expr else {
         return Vec::new();
@@ -809,7 +829,7 @@ fn collect_structural_integer_fields_from_sibling_reference(
         tree,
         mod_env,
         effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, scope_paths),
     };
     // MLS §7.2.4: an enclosing modifier that binds the whole source record
     // overrides the field modifiers of its declaration.
@@ -922,6 +942,8 @@ struct ModifierResolveScope<'a> {
     /// Import aliases visible where the expression was written (MLS §13.2), used
     /// to reach a constant that the writing class named through an `import`.
     imports: &'a [(String, String)],
+    /// The path of each scope a modification in `mod_env` was written in.
+    scope_paths: &'a dyn ast::ScopePaths,
 }
 
 /// Resolve a modification expression by evaluating component references in scope.
@@ -944,6 +966,7 @@ pub(super) fn resolve_declaration_binding_expr(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> InstantiateResult<ast::Expression> {
     resolve_modification_expr_with_depth(
         expr,
@@ -952,6 +975,7 @@ pub(super) fn resolve_declaration_binding_expr(
             effective_components,
             tree,
             imports: &[],
+            scope_paths,
         },
         false,
         ModificationResolveMode::DeclarationBinding,
@@ -998,13 +1022,14 @@ fn resolve_modification_expr_with_depth(
         effective_components,
         tree,
         imports: _,
+        scope_paths,
     } = scope;
 
     let eval_ctx = InstantiateEvalCtx {
         tree,
         mod_env,
         effective_components,
-        resolve_class_components: resolve_effective_components_for_eval,
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, scope_paths),
     };
 
     // Resolve booleans first (e.g., useFilter=useFilter) so conditional
@@ -1283,6 +1308,7 @@ fn nested_modifier_binding(
                 effective_components: nested_ctx.effective_components,
                 tree: nested_ctx.tree,
                 imports: nested_ctx.imports,
+                scope_paths: &ctx.scope_paths(),
             },
             false,
         )?
@@ -1290,7 +1316,7 @@ fn nested_modifier_binding(
     Ok(ast::ModificationValue::with_source_scope_and_prefixes(
         resolved,
         Some(value.clone()),
-        nested_ctx.source_scope.clone(),
+        nested_ctx.source_scope,
         prefixes.each_tail.is_some(),
         prefixes.final_,
         nested_ctx.level,

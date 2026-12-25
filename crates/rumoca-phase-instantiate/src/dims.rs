@@ -4,7 +4,9 @@ use super::inheritance::resolve_effective_components_for_eval;
 use super::{InstantiateError, InstantiateResult};
 use rumoca_core::DefId;
 use rumoca_core::is_builtin_type;
-use rumoca_eval_ast::eval_instantiate::{evaluate_array_dimensions, try_eval_integer_shape_expr};
+use rumoca_eval_ast::eval_instantiate::{
+    Resolvers, evaluate_array_dimensions, try_eval_integer_shape_expr,
+};
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
 use std::sync::Arc;
@@ -97,6 +99,7 @@ pub(super) fn resolve_type_alias_dimensions(
     class_def: Option<&ast::ClassDef>,
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> InstantiateResult<Vec<i64>> {
     let subscripts = collect_type_alias_subscripts(tree, class_def);
     if subscripts.is_empty() {
@@ -109,7 +112,7 @@ pub(super) fn resolve_type_alias_dimensions(
         mod_env,
         effective_components,
         tree,
-        resolve_effective_components_for_eval,
+        Resolvers::new(resolve_effective_components_for_eval, scope_paths),
     ) else {
         let name = class_def
             .map(|class| class.name.text.to_string())
@@ -136,6 +139,7 @@ pub(super) fn resolve_component_dimensions(
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
     imports: &[(String, String)],
+    scope_paths: &dyn ast::ScopePaths,
 ) -> (Vec<i64>, Vec<ast::Subscript>) {
     let mut dims = Vec::new();
     let mut dims_expr = Vec::new();
@@ -151,6 +155,7 @@ pub(super) fn resolve_component_dimensions(
             effective_components,
             tree,
             imports,
+            scope_paths,
         ) {
             if needs_late_recompute {
                 // Defer symbolic dimensions to later phases that have full local
@@ -224,6 +229,7 @@ fn eval_shape_expr_dims(
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
     imports: &[(String, String)],
+    scope_paths: &dyn ast::ScopePaths,
 ) -> Option<Vec<i64>> {
     let mut dims = Vec::with_capacity(shape_expr.len());
     for sub in shape_expr {
@@ -238,7 +244,7 @@ fn eval_shape_expr_dims(
             mod_env,
             effective_components,
             tree,
-            resolve_effective_components_for_eval,
+            Resolvers::new(resolve_effective_components_for_eval, scope_paths),
         )?;
         if dim < 0 {
             return None;
@@ -509,6 +515,7 @@ mod tests {
             &IndexMap::default(),
             &ast::ClassTree::default(),
             &[],
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         );
         assert_eq!(dims, vec![2, 4]);
         assert!(dims_expr.is_empty());
@@ -528,6 +535,7 @@ mod tests {
             &IndexMap::default(),
             &ast::ClassTree::default(),
             &[],
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         );
         assert_eq!(dims, vec![2]);
         assert!(dims_expr.is_empty());
@@ -547,6 +555,7 @@ mod tests {
             &IndexMap::default(),
             &ast::ClassTree::default(),
             &[],
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         );
         assert!(dims.is_empty());
         assert_eq!(dims_expr.len(), 1);
@@ -579,6 +588,7 @@ mod tests {
             &effective_components,
             &ast::ClassTree::default(),
             &[],
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         );
         assert!(dims.is_empty());
         assert_eq!(dims_expr.len(), 1);
@@ -603,6 +613,7 @@ mod tests {
             &IndexMap::default(),
             &ast::ClassTree::default(),
             &[],
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         );
         assert!(
             dims.is_empty(),
@@ -652,6 +663,7 @@ mod tests {
             class_def,
             &ast::ModificationEnvironment::default(),
             &IndexMap::default(),
+            &rumoca_eval_ast::eval_instantiate::NoScopePaths,
         )
         .expect("type alias dimensions should resolve");
         assert_eq!(dims, vec![4]);

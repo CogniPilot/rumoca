@@ -6,7 +6,7 @@ use super::{
     InstantiateContext, InstantiateResult, find_class_in_tree, get_effective_components,
     location_to_span,
 };
-use rumoca_eval_ast::eval_instantiate::{InstantiateEvalCtx, try_eval_integer_expr};
+use rumoca_eval_ast::eval_instantiate::{InstantiateEvalCtx, Resolvers, try_eval_integer_expr};
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
 use rumoca_ir_ast::ExpressionTransformer;
@@ -47,7 +47,7 @@ struct ArrayElementPlan<'a> {
     original_binding: Option<ast::Expression>,
     binding_qn: ast::QualifiedName,
     mod_env_binding: Option<ast::ModificationValue>,
-    binding_source_scope: Option<ast::QualifiedName>,
+    binding_source_scope: Option<ast::SourceScope>,
     scalar_comp: ast::Component,
     source_scoped_modifiers: Vec<SourceScopedModifierProjection>,
     /// The shape class of every non-`each` modifier (MLS §7.2.5), read by
@@ -144,8 +144,8 @@ fn build_element_plan<'a>(
         .or_else(|| comp.binding.clone());
     let binding_source_scope = mod_env_binding
         .as_ref()
-        .and_then(|mv| mv.source_scope.clone())
-        .or_else(|| component_declaration_source_scope(ctx, comp));
+        .and_then(ast::ModificationValue::written_scope)
+        .or_else(|| component_declaration_source_scope(ctx, comp).map(ast::SourceScope::Lexical));
 
     // MLS §7.2.5: Pre-resolve non-`each` modifications that reference array values.
     // Resolve once so each element can be indexed from the resolved array.
@@ -156,6 +156,7 @@ fn build_element_plan<'a>(
         ctx.mod_env(),
         scope.effective_components,
         scope.tree,
+        &ctx.scope_paths(),
     );
     let resolved_mod_names: std::collections::HashSet<String> = resolved_mods
         .iter()
@@ -262,7 +263,7 @@ fn instantiate_array_element(
                 binding,
                 idx,
                 parent_mod,
-                plan.binding_source_scope.clone(),
+                plan.binding_source_scope,
             )
         })
         .transpose()?;
@@ -337,7 +338,7 @@ fn projected_source_scoped_modifiers(
             ast::ModificationValue::with_source_scope_and_prefixes(
                 projected_value,
                 projected_source,
-                projection.original.source_scope.clone(),
+                projection.original.source_scope,
                 false, // Any enclosing `each` has already been consumed.
                 projection.original.final_,
                 projection.original.level,
@@ -374,6 +375,8 @@ fn source_scoped_modifier_projections(
     ctx: &InstantiateContext,
 ) -> InstantiateResult<Vec<SourceScopedModifierProjection>> {
     let probe = vec![1; rank];
+    let scope_paths = ctx.scope_paths();
+    let scope_paths: &dyn ast::ScopePaths = &scope_paths;
     let candidates = ctx.mod_env().active.iter().filter(|(key, value)| {
         key.parts.len() > 1
             && !value.applies_each_at(key)
@@ -384,9 +387,12 @@ fn source_scoped_modifier_projections(
     });
     let mut projections = Vec::new();
     for (key, value) in candidates {
-        let Some(source_scope) = value.written_scope().map(ast::ScopeView::path) else {
+        let Some(source_scope) =
+            crate::scope_paths::written_path(scope_paths, value.written_scope())?
+        else {
             continue;
         };
+        let source_scope = &source_scope;
         let Some(source_components) = source_scope_components(scope.tree, ctx, source_scope)?
         else {
             continue;
@@ -397,6 +403,7 @@ fn source_scoped_modifier_projections(
             &source_components,
             &value.value,
             &probe,
+            scope_paths,
         )?
         else {
             continue;
@@ -411,6 +418,7 @@ fn source_scoped_modifier_projections(
                     &source_components,
                     source,
                     &probe,
+                    scope_paths,
                 )
             })
             .transpose()?
@@ -432,18 +440,19 @@ fn projection_source_expression(
     source_components: &IndexMap<String, ast::Component>,
     expression: &ast::Expression,
     probe: &[i64],
+    scope_paths: &dyn ast::ScopePaths,
 ) -> InstantiateResult<Option<ast::Expression>> {
     // Structural attributes such as fixed need concrete values at instantiation.
     // Resolve constructors before a whole-call selector hides their arguments.
     if let Some(array) =
-        try_eval_structural_array_expr(expression, mod_env, source_components, tree)
+        try_eval_structural_array_expr(expression, mod_env, source_components, tree, scope_paths)
     {
         return Ok(index_array_modification(&array, probe).map(|_| array));
     }
     if index_array_expression_for_element(tree, source_components, expression, probe)?.is_some() {
         return Ok(Some(expression.clone()));
     }
-    let resolved = resolve_mod_to_array(expression, mod_env, source_components, tree);
+    let resolved = resolve_mod_to_array(expression, mod_env, source_components, tree, scope_paths);
     Ok(
         index_array_expression_for_element(tree, source_components, &resolved, probe)?
             .map(|_| resolved),
@@ -585,7 +594,7 @@ fn array_element_binding_modification(
     binding_expr: &ast::Expression,
     idx: &[i64],
     parent_mod: &ast::ModificationValue,
-    binding_source_scope: Option<ast::QualifiedName>,
+    binding_source_scope: Option<ast::SourceScope>,
 ) -> InstantiateResult<ast::ModificationValue> {
     let source = parent_mod
         .source
@@ -595,7 +604,7 @@ fn array_element_binding_modification(
         })
         .transpose()?
         .or_else(|| Some(binding_expr.clone()));
-    let source_scope = parent_mod.source_scope.clone().or(binding_source_scope);
+    let source_scope = parent_mod.source_scope.or(binding_source_scope);
     Ok(ast::ModificationValue::with_source_scope(
         binding_expr.clone(),
         source,
@@ -613,6 +622,7 @@ pub(super) fn pre_resolve_array_modifications(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> Vec<(String, ast::Expression)> {
     let mut resolved = Vec::new();
     for (name, expr) in &comp.modifications {
@@ -626,7 +636,7 @@ pub(super) fn pre_resolve_array_modifications(
         if matches!(expr, ast::Expression::ComponentReference(_)) {
             continue;
         }
-        let val = resolve_mod_to_array(expr, mod_env, effective_components, tree);
+        let val = resolve_mod_to_array(expr, mod_env, effective_components, tree, scope_paths);
         if matches!(val, ast::Expression::Array { .. }) {
             resolved.push((name.clone(), val));
         }
@@ -747,8 +757,9 @@ pub(super) fn resolve_mod_to_array(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> ast::Expression {
-    resolve_mod_to_array_depth(expr, mod_env, effective_components, tree, 0)
+    resolve_mod_to_array_depth(expr, mod_env, effective_components, tree, 0, scope_paths)
 }
 
 /// Resolve a modification expression to an array value with depth limit.
@@ -758,6 +769,7 @@ fn resolve_mod_to_array_depth(
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
     depth: usize,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> ast::Expression {
     const MAX_DEPTH: usize = 5;
     if depth >= MAX_DEPTH {
@@ -767,20 +779,30 @@ fn resolve_mod_to_array_depth(
         && cref.parts.len() == 1
     {
         let name = cref.parts[0].ident.text.as_ref();
-        if let Some(resolved) = resolve_single_ref(name, mod_env, effective_components, tree, depth)
-        {
+        if let Some(resolved) = resolve_single_ref(
+            name,
+            mod_env,
+            effective_components,
+            tree,
+            depth,
+            scope_paths,
+        ) {
             return resolved;
         }
     }
     // MLS §10.4.1: Evaluate array comprehensions like {j for j in 1:m}
-    if let Some(array) = try_eval_array_comprehension(expr, mod_env, effective_components, tree) {
+    if let Some(array) =
+        try_eval_array_comprehension(expr, mod_env, effective_components, tree, scope_paths)
+    {
         return array;
     }
     // Evaluate structural array-valued expressions used in non-`each` modifiers
     // (e.g., k=fill(1, n), phase=-symmetricOrientation(m)). This allows
     // per-element modifier distribution during array component expansion
     // (MLS §7.2.5).
-    if let Some(array) = try_eval_structural_array_expr(expr, mod_env, effective_components, tree) {
+    if let Some(array) =
+        try_eval_structural_array_expr(expr, mod_env, effective_components, tree, scope_paths)
+    {
         return array;
     }
     expr.clone()
@@ -793,11 +815,18 @@ fn resolve_single_ref(
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
     depth: usize,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> Option<ast::Expression> {
     let qn = ast::QualifiedName::from_ident(name);
     if let Some(mv) = mod_env.active.get(&qn) {
-        let resolved =
-            resolve_mod_to_array_depth(&mv.value, mod_env, effective_components, tree, depth + 1);
+        let resolved = resolve_mod_to_array_depth(
+            &mv.value,
+            mod_env,
+            effective_components,
+            tree,
+            depth + 1,
+            scope_paths,
+        );
         if matches!(resolved, ast::Expression::Array { .. }) {
             return Some(resolved);
         }
@@ -805,14 +834,26 @@ fn resolve_single_ref(
     // Check effective_components for array-valued bindings (including fill/zeros/ones).
     let comp = effective_components.get(name)?;
     if let Some(ref binding) = comp.binding {
-        let resolved =
-            resolve_mod_to_array_depth(binding, mod_env, effective_components, tree, depth + 1);
+        let resolved = resolve_mod_to_array_depth(
+            binding,
+            mod_env,
+            effective_components,
+            tree,
+            depth + 1,
+            scope_paths,
+        );
         if matches!(resolved, ast::Expression::Array { .. }) {
             return Some(resolved);
         }
     }
-    let resolved_start =
-        resolve_mod_to_array_depth(&comp.start, mod_env, effective_components, tree, depth + 1);
+    let resolved_start = resolve_mod_to_array_depth(
+        &comp.start,
+        mod_env,
+        effective_components,
+        tree,
+        depth + 1,
+        scope_paths,
+    );
     if matches!(resolved_start, ast::Expression::Array { .. }) {
         return Some(resolved_start);
     }
@@ -835,14 +876,27 @@ fn try_eval_structural_array_expr(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> Option<ast::Expression> {
     match expr {
         ast::Expression::Unary { op, rhs, span } => {
-            let array = try_eval_structural_array_expr(rhs, mod_env, effective_components, tree)?;
+            let array = try_eval_structural_array_expr(
+                rhs,
+                mod_env,
+                effective_components,
+                tree,
+                scope_paths,
+            )?;
             return apply_unary_to_structural_array(op, &array, *span);
         }
         ast::Expression::Parenthesized { inner, .. } => {
-            return try_eval_structural_array_expr(inner, mod_env, effective_components, tree);
+            return try_eval_structural_array_expr(
+                inner,
+                mod_env,
+                effective_components,
+                tree,
+                scope_paths,
+            );
         }
         _ => {}
     }
@@ -868,7 +922,7 @@ fn try_eval_structural_array_expr(
                 tree,
                 mod_env,
                 effective_components,
-                resolve_class_components: resolve_effective_components_for_eval,
+                resolvers: Resolvers::new(resolve_effective_components_for_eval, scope_paths),
             };
             let n = try_eval_integer_expr(&eval_ctx, count_expr)?;
             let len = n.max(0) as usize;
@@ -918,7 +972,7 @@ fn try_eval_structural_array_expr(
                 tree,
                 mod_env,
                 effective_components,
-                resolve_class_components: resolve_effective_components_for_eval,
+                resolvers: Resolvers::new(resolve_effective_components_for_eval, scope_paths),
             };
             let m = try_eval_integer_expr(&eval_ctx, &args[0])?;
             let values = symmetric_orientation_values(m)?;
@@ -1067,6 +1121,7 @@ fn try_eval_array_comprehension(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> Option<ast::Expression> {
     let ast::Expression::ArrayComprehension {
         expr: body,
@@ -1085,7 +1140,13 @@ fn try_eval_array_comprehension(
     let loop_var = for_idx.ident.text.as_ref();
 
     // Evaluate the range bounds
-    let (start, end) = eval_range_bounds(&for_idx.range, mod_env, effective_components, tree)?;
+    let (start, end) = eval_range_bounds(
+        &for_idx.range,
+        mod_env,
+        effective_components,
+        tree,
+        scope_paths,
+    )?;
 
     // Generate elements by substituting the loop variable
     let mut elements = Vec::with_capacity((end - start + 1).max(0) as usize);
@@ -1106,6 +1167,7 @@ fn eval_range_bounds(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
+    scope_paths: &dyn ast::ScopePaths,
 ) -> Option<(i64, i64)> {
     match range {
         ast::Expression::Range { start, end, .. } => {
@@ -1113,7 +1175,7 @@ fn eval_range_bounds(
                 tree,
                 mod_env,
                 effective_components,
-                resolve_class_components: resolve_effective_components_for_eval,
+                resolvers: Resolvers::new(resolve_effective_components_for_eval, scope_paths),
             };
             let s = try_eval_integer_expr(&eval_ctx, start)?;
             let e = try_eval_integer_expr(&eval_ctx, end)?;

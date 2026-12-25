@@ -19,7 +19,8 @@ pub(super) fn register_zero_sized_array_component(
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct SourceScopeIndex {
-    component_scopes: FxHashMap<DefId, ast::QualifiedName>,
+    /// The class each component is declared in, by the component's id.
+    component_classes: FxHashMap<DefId, DefId>,
     class_scopes: FxHashMap<DefId, ast::QualifiedName>,
     class_ranges: FxHashMap<rumoca_core::SourceId, SourceScopeFile>,
 }
@@ -30,6 +31,7 @@ struct SourceScopeRange {
     end: u32,
     scope: ast::QualifiedName,
     scope_id: Option<rumoca_core::ScopeId>,
+    class: Option<DefId>,
     children: Vec<usize>,
 }
 
@@ -73,30 +75,46 @@ impl SourceScopeIndex {
                         end: class.location.end,
                         scope: class_scope.clone(),
                         scope_id: class.scope_id,
+                        class: class.def_id,
                         children: Vec::new(),
                     });
             }
-            self.collect_component_scopes(class, &class_scope);
+            if let Some(class_id) = class.def_id {
+                self.collect_component_classes(class, class_id);
+            }
             self.collect_classes(&class.classes, path);
             let _ = path.pop();
         }
     }
 
-    fn collect_component_scopes(
-        &mut self,
-        class: &ast::ClassDef,
-        class_scope: &ast::QualifiedName,
-    ) {
+    fn collect_component_classes(&mut self, class: &ast::ClassDef, class_id: DefId) {
         for component in class.components.values() {
             let Some(def_id) = component.def_id else {
                 continue;
             };
-            self.component_scopes.insert(def_id, class_scope.clone());
+            self.component_classes.insert(def_id, class_id);
         }
     }
 
-    fn component_scope(&self, comp: &ast::Component) -> Option<ast::QualifiedName> {
-        self.component_scopes.get(&comp.def_id?).cloned()
+    /// The class `comp` is declared in.
+    fn component_class(&self, comp: &ast::Component) -> Option<DefId> {
+        self.component_classes.get(&comp.def_id?).copied()
+    }
+
+    /// The qualified name of the class with this id, from how classes nest.
+    pub(super) fn class_path(&self, class: DefId) -> Option<&ast::QualifiedName> {
+        self.class_scopes.get(&class)
+    }
+
+    /// The innermost class whose source text contains `location`.
+    fn class_at(&self, location: &Location) -> Option<DefId> {
+        if !has_source_range(location) {
+            return None;
+        }
+        self.class_ranges
+            .get(&location.source)?
+            .scope_for(location)
+            .and_then(|range| range.class)
     }
 
     fn class_scope(&self, class: &ast::ClassDef) -> Option<ast::QualifiedName> {
@@ -167,11 +185,12 @@ fn has_source_range(location: &Location) -> bool {
     location.has_source()
 }
 
+/// The class `comp`'s declaration was written in.
 pub(super) fn component_declaration_source_scope(
     ctx: &InstantiateContext,
     comp: &ast::Component,
-) -> Option<ast::QualifiedName> {
-    ctx.source_scope_index.component_scope(comp)
+) -> Option<DefId> {
+    ctx.source_scope_index.component_class(comp)
 }
 
 pub(super) fn class_declaration_source_scope(
@@ -181,13 +200,14 @@ pub(super) fn class_declaration_source_scope(
     ctx.source_scope_index.class_scope(class)
 }
 
+/// The class whose source text `expr` was written in.
 pub(super) fn expression_source_scope(
     ctx: &InstantiateContext,
     expr: &ast::Expression,
-) -> Option<ast::QualifiedName> {
+) -> Option<ast::SourceScope> {
     ctx.source_scope_index
-        .scope_for_location(expr.get_location()?)
-        .map(|(scope, _)| scope)
+        .class_at(expr.get_location()?)
+        .map(ast::SourceScope::Lexical)
 }
 
 pub(super) fn location_source_scope(
@@ -207,6 +227,7 @@ mod tests {
             end,
             scope: ast::QualifiedName::from_dotted(name),
             scope_id: Some(rumoca_core::ScopeId::new(scope)),
+            class: None,
             children: Vec::new(),
         }
     }
