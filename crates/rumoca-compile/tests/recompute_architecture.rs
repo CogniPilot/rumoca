@@ -41,8 +41,8 @@ const INSTRUMENT_DEFINITIONS: &[&str] = &["instrumentation.rs", "session/compile
 const PARALLEL_FORMS: &[&str] = &[".par_", ".into_par_", "rayon::"];
 
 /// `rayon::` paths that hand over no work: the prelude import (its methods are
-/// counted as `par_*` calls) and the pool builder.
-const NOT_A_HAND_OFF: &[&str] = &["rayon::prelude", "rayon::ThreadPoolBuilder"];
+/// counted as `par_*` calls).
+const NOT_A_HAND_OFF: &[&str] = &["rayon::prelude"];
 
 /// The `std::thread` scopes in the session, each by file and the one result
 /// consumer it spawns. A consumer drains finished phase results and runs no

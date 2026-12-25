@@ -391,7 +391,6 @@ impl ModelWorkerDaemon {
             flush_subnormals,
         );
         let mut child = command
-            .env("RAYON_NUM_THREADS", "1")
             .env("MIMALLOC_ARENA_EAGER_COMMIT", "0")
             .env("MIMALLOC_PURGE_DELAY", "0")
             .stdin(Stdio::piped())

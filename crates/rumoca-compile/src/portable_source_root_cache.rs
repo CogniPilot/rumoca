@@ -369,6 +369,7 @@ enum ParsedFile {
 }
 
 fn parse_modelica_files(files: &[PortableModelicaFile]) -> Result<Vec<ParsedFile>> {
+    crate::parallelism::ensure_worker_pool();
     files.par_iter().map(parse_modelica_file).collect()
 }
 

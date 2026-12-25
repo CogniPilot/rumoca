@@ -206,6 +206,7 @@ fn hash_source_root_inputs<Contents: Send>(
         recursive_collect_dirs(path, &mut dirs)?;
         dirs.sort();
     }
+    crate::parallelism::ensure_worker_pool();
     let entries = files
         .par_iter()
         .map(|file| {

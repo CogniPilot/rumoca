@@ -101,7 +101,6 @@ use class_interface::ClassInterface;
 use class_interface::FileClassInterfaceIndex;
 mod config;
 pub use config::SessionConfig;
-use config::init_rayon_pool;
 mod structural_overrides;
 pub use structural_overrides::StructuralOverride;
 use structural_overrides::StructuralOverrideSource;

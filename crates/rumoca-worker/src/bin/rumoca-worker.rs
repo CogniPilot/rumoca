@@ -10,6 +10,7 @@ static GLOBAL: rumoca_allocator::ProcessAllocator = rumoca_allocator::ProcessAll
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufWriter, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Instant;
@@ -56,7 +57,7 @@ struct Args {
     /// Compiler worker-thread count. The parent daemon passes `--jobs 1` because
     /// it already parallelizes across worker processes.
     #[arg(long)]
-    jobs: Option<usize>,
+    jobs: Option<NonZeroUsize>,
     /// Maximum resident-plus-swap memory for this isolated worker; 0 disables
     /// enforcement explicitly.
     #[arg(long, default_value_t = MODEL_WORKER_MEMORY_LIMIT_MB_DEFAULT)]
@@ -1675,6 +1676,10 @@ fn run_worker_entry(args: Args) -> Result<(), String> {
     if let Some(cpu_core_id) = args.cpu_core_id {
         pin_current_thread_to_cpu_core(cpu_core_id)?;
     }
+    // After the pin, which the pool's threads inherit.
+    if let Some(jobs) = args.jobs {
+        rumoca_compile::parallelism::start_worker_pool(jobs).map_err(|error| error.to_string())?;
+    }
     match (args.request_json.as_ref(), args.source_root_path.as_ref()) {
         (Some(_), None) => run_worker(args),
         (None, Some(source_root_path)) => {
@@ -1694,9 +1699,6 @@ fn main() {
         });
         eprintln!("{error}");
         std::process::exit(error.exit_code());
-    }
-    if let Some(jobs) = args.jobs {
-        rumoca_compile::parallelism::set_compiler_parallelism(jobs);
     }
     let result = std::thread::Builder::new()
         .name("rumoca-worker-main".to_string())
