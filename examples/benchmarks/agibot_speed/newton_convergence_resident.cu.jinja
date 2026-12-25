@@ -58,25 +58,35 @@ extern "C" __global__ void sonic_newton_check_convergence(
     Tensor<float> decrement, Tensor<float> improvement, Tensor<float> alpha, Tensor<bool> done,
     Tensor<int> niter, Tensor<int> overflow, Tensor<int> remaining, Tensor<bool> finished)
 {
-    const size_t step = size_t(blockDim.x) * gridDim.x;
     for (size_t thread = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-         thread < dim.size; thread += step) {
+         thread < dim.size; thread += size_t(blockDim.x) * size_t(gridDim.x)) {
         const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
         if (at(done, world)) continue;
-        const int64_t previous = at(niter, world), limit = iterations;
-        int64_t next_iteration;
-        bool stop, limit_overflow;
+        // Warp increments once before testing convergence. Only unresolved
+        // worlds reload the count, including the overflow check at the limit.
+        atomicAdd(&at(niter, world), 1);
         const float &tol = at(tolerance, world % tolerance.shape[0]);
-        const void* in[] = {&at(inertia, world), &at(grad_dot, world), &at(decrement, world),
-                            &at(improvement, world), &at(alpha, world), &tol, &previous, &limit};
-        void* out[] = {&next_iteration, &stop, &limit_overflow};
-        if (RMC_NEWTON_CONVERGENCE_STOP(in, out, nullptr)) {
+        const float &scale = at(inertia, world);
+        const float &step_size = at(alpha, world);
+        const float &gain = at(improvement, world);
+        const float &norm = at(grad_dot, world);
+        const void* metrics_in[] = {&scale, &gain, &norm};
+        float metrics[3];
+        void* metrics_out[] = {metrics};
+        if (RMC_NEWTON_CONVERGENCE_METRICS(metrics_in, metrics_out, nullptr)) {
             at(niter, world) = -1;
             continue;
         }
-        at(niter, world) = int(next_iteration);
-        if (stop) {
-            if (limit_overflow) {
+        const float &progress = at(decrement, world);
+        const void* in[] = {metrics, &step_size, &tol, &progress};
+        bool converged;
+        void* out[] = {&converged};
+        if (RMC_NEWTON_CONVERGENCE_CONVERGED(in, out, nullptr)) {
+            at(niter, world) = -1;
+            continue;
+        }
+        if (converged || at(niter, world) == iterations) {
+            if (!converged && at(niter, world) == iterations) {
                 printf("solver iterations limit reached - please increase iterations beyond %u\n"
                        "To disable the print warning: m.opt.warn_overflow &= ~mjw.OverflowType.ITERATIONS "
                        "(or = 0 for all)\n", unsigned(iterations));

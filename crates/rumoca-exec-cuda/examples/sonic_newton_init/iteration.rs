@@ -109,7 +109,7 @@ impl Kernel {
 
 // Visit the matrix branch before the gradient branch in the same order as
 // graph capture. Atomic producers already publish to the final destination.
-fn append_publication<'a>(
+pub(crate) fn append_publication<'a>(
     branch: &mut Vec<CudaGraphSection<'_>>,
     publishers: &mut Vec<&'a Scatter>,
     scatter: Option<&'a Scatter>,

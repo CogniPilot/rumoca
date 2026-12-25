@@ -43,6 +43,7 @@ mod sonic_newton_init {
     pub(super) mod row_update;
     pub(super) mod scatter_capacity;
     pub(super) mod search;
+    pub(super) mod setup;
 }
 
 use hosted_policy_actor::learner;
@@ -58,7 +59,7 @@ use sonic_free_prefix::{
 use sonic_newton_init::{
     actuation, collision, contact_rows, convergence, cooperative_search, dynamics, euler,
     force_transpose, gradient, gradient_scatter, gradient_update, hessian, iteration, line, policy,
-    ray, rollout, row_update, scatter_capacity, search,
+    ray, rollout, row_update, scatter_capacity, search, setup,
 };
 use std::{error::Error, ffi::OsString, fs, path::Path};
 
@@ -684,7 +685,7 @@ impl<'a> Initialization<'a> {
         }
     }
 
-    fn sections(&self) -> Vec<CudaGraphSection<'_>> {
+    fn before_solver(&self) -> Vec<CudaGraphSection<'_>> {
         use CudaGraphSection::{Capture, Stages};
         let mut sections: Vec<_> = self.before.iter().map(|nodes| Stages(nodes)).collect();
         if let Some(update) = &self.update {
@@ -692,16 +693,17 @@ impl<'a> Initialization<'a> {
             sections.push(Stages(update));
         }
         sections.push(Stages(&self.forces));
-        sections.push(Stages(&self.initial));
         sections
     }
 
     fn graph<'d>(&self, source: &Source<'d>, live: &LiveSolver<'_>) -> Result<CudaGraph<'d>> {
+        let mut sections = self.before_solver();
+        sections.push(CudaGraphSection::Stages(&self.initial));
         // The contact scatter libraries and stage arguments outlive graph execution.
         unsafe {
             source
                 .device
-                .build_graph_with_capture(&self.sections(), |_, stream| {
+                .build_graph_with_capture(&sections, |_, stream| {
                     live.contacts
                         .ok_or("missing contact scatter")?
                         .publish(source, stream)
@@ -1195,6 +1197,9 @@ fn replay(capacities: scatter_capacity::Capacities, calibrate: bool) -> Result<(
     let trace = args.next().ok_or("missing Newton initialization trace")?;
     let device = resident_limits::driver()?;
     let source = Source::new(Path::new(&trace), &device, capacities, calibrate)?;
+    if !source.standalone && source.root.join("warp_solver.cubin").is_file() {
+        setup::compare(&source)?;
+    }
     let module = device.load_cubin(Path::new(&cubin))?;
     let routing = Routing::read(&source)?;
     let contacts = contact_rows::Layout::read(&source, &routing)?;

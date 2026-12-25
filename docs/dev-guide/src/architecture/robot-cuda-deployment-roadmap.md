@@ -283,11 +283,36 @@ SM86 with CUDA 13.4.92. Applying the minus sign to the gradient inside
 Modelica's explicit fused multiply-add reduced that to six bytes in
 three instructions. The load, fused operation and store still differ
 in register assignment or sign encoding. The audit matched the CUDA
-parameter layouts for 16 Newton entries. The initial audit found instruction
-differences in all 16. Reproducing Warp's tensor addressing in the force
-seed and the guarded scale quotient in the Modelica gradient update now
-matches those two SM86 instruction sections exactly (6,784 and 5,120 bytes).
-The other 14 entries still have differences.
+parameter layouts for all 20 audited Newton entries, including the four
+sparse setup kernels. Seven SM86 instruction sections match byte for byte.
+These are solver initialization, empty-world retirement, gradient
+initialization, the force seed, gradient update, mass ray and Jacobian ray.
+The ray matches cover the reference sparse traversal, including signed
+coordinates and row bounds. The optional packed gather is measured separately.
+
+Three more sections differ only in the constant-bank addresses used to
+call `vprintf`. The audit resolves the callee and format string in both
+cubins and still counts those bytes as differences. Warm start differs in
+one signed comparison instruction (`>= 1` versus `> 0`). Nine other
+sections, including force recovery, still have instruction differences.
+
+The live graph resets the Newton status on the device before evaluating
+the initial residual and mass product. It publishes the transposed force,
+retires worlds with no rows, initializes the gradient, then builds the
+Hessian and solves for the search direction. The initial mass product
+and subsequent ray products use the same generated sparse mass kernel.
+A separate setup probe compares 12,244 bytes with Warp across 24 worlds
+with zero, one or two rows. Applying the skip twice checks that a retired
+world cannot decrement the remaining count twice. This probe ends before
+the solve. The full AgiBot rollout still requires permanent friction rows.
+
+With 24 worlds, ordered row reservations and the reference sparse gathers,
+Nsight Systems recorded 96 consecutive setups across warmup and replay.
+All 14 principal kernels had the same launch order, grid and block
+dimensions as the pinned Warp setup, on one stream. This comparison
+excludes auxiliary scatter publication, copies and loop control.
+Both updates matched 334,080 physics and status values, 9,072 controller
+values and 2,880 policy and optimizer words per update.
 
 The deterministic row diagnostic uses Warp's 34-argument layout. The
 two-pass kernel reserves changed rows by world and thread ordinal with
@@ -1006,6 +1031,20 @@ in the same invocation.
 | Paired repeat with persistent fault checks | 9 | 59.888 | 54.094 | 57.720 | 1.0670× |
 | Paired with revised force recovery | 9 | 59.905 | 49.479 | 58.993 | 1.1923× |
 | Paired with parallel Newton branches | 9 | 59.404 | 49.598 | 58.095 | 1.1713× |
+| Paired with sparse Newton setup | 9 | 60.165 | 50.418 | 58.084 | 1.1521× |
+| Paired with warm-start branch hints | 9 | 59.051 | 57.516 | 58.147 | 1.0110× |
+| Replay of the last paired inputs | 51 | 59.030 | 49.565 | — | — |
+
+The two sparse setup trials differed in their warm-start branch hints.
+The atomic samples in the second trial ranged from 50.246 to 62.206 ms.
+The 51-sample repeat kept the hints and reused that trial's saved inputs.
+It measured 44,668 atomic versus 37,506 deterministic policy transitions/s.
+Atomic update times at the 10th and 90th percentiles were 48.397 and
+50.771 ms. The repeat did not retime Warp. The spread between paired
+trials precludes attributing a speed change to the hints alone.
+In the long replay's atomic warmup, contact counts agreed on all 8,856
+world steps, iteration counts differed on 75 and the maximum absolute
+difference over actor, critic and Adam values was 1.55 × 10⁻⁵.
 
 The parallel run measured 44,639 policy transitions/s for atomic Rumoca
 and 38,110 for default Warp. Relative to the deterministic capture, the

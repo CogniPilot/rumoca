@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in MuJoCo Warp order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
@@ -9,13 +10,21 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
   constant Integer massIndexRadix = 4294967296
     "Places the packed inertia address above the 32-bit vector coordinate";
 
+  function usePreviousAcceleration "Select the source before accessing the per-DOF buffers"
+    input Integer activeRows;
+    input Boolean warmStart, smoothComputed;
+    output Boolean previous;
+  algorithm
+    previous := not smoothComputed or (warmStart and activeRows > 0);
+  end usePreviousAcceleration;
+
   function initialAccelerationElement "Choose the warm or smooth acceleration for a single DOF"
     input Real smooth, previous;
     input Integer activeRows;
     input Boolean warmStart, smoothComputed;
     output Real acceleration;
   algorithm
-    acceleration := if not smoothComputed or (warmStart and activeRows > 0) then previous else smooth;
+    acceleration := if usePreviousAcceleration(activeRows, warmStart, smoothComputed) then previous else smooth;
   end initialAccelerationElement;
 
   function initialAcceleration "Choose the initial acceleration for non-discrete dynamics"
@@ -507,6 +516,25 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end for;
   end recoverForce;
 
+  function convergenceMetrics "Scaled criteria available before loading the Newton decrement"
+    input Real inertia, improvement, gradientSquared;
+    output Real values[3];
+  algorithm
+    values := {inertia*improvement, inertia*sqrt(gradientSquared), inertia*0.5};
+  end convergenceMetrics;
+
+  function convergedFromMetrics "Test the scaled criteria in the sparse solver's evaluation order"
+    input Real values[3];
+    input Real alpha, tolerance, decrement;
+    output Boolean done;
+  protected
+    Real modelImprovement;
+  algorithm
+    modelImprovement := values[3]*decrement;
+    done := (values[1] < tolerance and values[1] > 0)
+      or values[2] < tolerance or alpha == 0 or modelImprovement < tolerance;
+  end convergedFromMetrics;
+
   function converged "Check Warp's Newton stopping criteria after a line-search step"
     input Real inertia;
     input Real gradientSquared;
@@ -515,16 +543,9 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Real alpha;
     input Real tolerance;
     output Boolean done;
-  protected
-    Real scaledImprovement;
-    Real gradientNorm;
-    Real modelImprovement;
   algorithm
-    scaledImprovement := inertia*improvement;
-    gradientNorm := inertia*sqrt(gradientSquared);
-    modelImprovement := (inertia*0.5)*decrement;
-    done := alpha == 0 or (scaledImprovement > 0 and scaledImprovement < tolerance)
-      or gradientNorm < tolerance or modelImprovement < tolerance;
+    done := convergedFromMetrics(convergenceMetrics(inertia, improvement, gradientSquared),
+      alpha, tolerance, decrement);
   end converged;
 
 protected

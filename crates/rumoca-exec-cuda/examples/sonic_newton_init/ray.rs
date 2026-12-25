@@ -30,6 +30,26 @@ pub(crate) struct Replay {
 }
 
 impl Replay {
+    // The initial Ma product and each subsequent search direction use the
+    // same sparse gather. Before skip_empty, even zero-row worlds need Ma.
+    pub(crate) fn initial_mass(
+        &self,
+        source: &Source<'_>,
+        state: &crate::State,
+        done: CUdeviceptr,
+    ) -> Result<crate::iteration::Kernel> {
+        let mass = &self.candidate[0];
+        let mut arguments = mass.arguments.clone();
+        let vector = |ptr| contiguous(ptr, 4, &[world_count(), DOFS]);
+        arguments[4] = vector(state.acceleration);
+        arguments[5] = contiguous(done, 1, &[world_count()]);
+        arguments[6] = vector(state.mass_acceleration);
+        Ok(crate::iteration::Kernel::rebind(
+            stage(source, mass, DOFS, &[])?,
+            arguments,
+        ))
+    }
+
     pub(crate) fn iteration(
         &self,
         source: &Source<'_>,

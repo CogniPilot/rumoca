@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Sparse launch and gather ordering follow MuJoCo Warp 4.1.0.
 // Copyright 2025 The Newton Developers.
-// Tensor coordinates follow NVIDIA Warp 1.20.1.
+// Tensor coordinates and signed range iteration follow NVIDIA Warp 1.20.1.
+// SPDX-FileCopyrightText: Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES.
 // Copyright 2026 CogniPilot Foundation.
 #include "newton_ray_owners.cuh"
@@ -23,6 +24,22 @@ __device__ T& element(Tensor<T> const& tensor, Index... index) {
         const int coord = coordinates[axis];
         offset += size_t(coord < 0 ? coord + tensor.shape[axis] : coord) * size_t(tensor.strides[axis]);
     }
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+// Unpack each signed axis directly for the sparse ray launches, leaving
+// the inertia trace's loop-based indexing and packed gathers independent.
+template<typename T>
+__device__ size_t ray_offset(Tensor<T> const& tensor, int axis, int index) {
+    if (index < 0) index += tensor.shape[axis];
+    return index * size_t(tensor.strides[axis]);
+}
+
+template<typename T, typename... Index>
+__device__ T& ray_at(Tensor<T> const& tensor, Index... index) {
+    int axis = 0;
+    size_t offset = 0;
+    ((offset += ray_offset(tensor, axis++, index)), ...);
     return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
 }
 
@@ -94,16 +111,21 @@ extern "C" __global__ void sonic_newton_mass_ray(
     const size_t thread = physical_thread();
     if (thread >= dim.size) return;
     const size_t logical = first_two_coordinates(thread, dim);
-    const int world = logical / dim.shape[1], row = logical % dim.shape[1];
-    if (element(skip, world)) return;
-    const int start = element(row_start, row), end = element(row_start, row + 1);
+    const int row = logical % dim.shape[1], world = logical / dim.shape[1];
+    if (ray_at(skip, world)) return;
+    int bounds[2];
+    #pragma unroll
+    for (int i = 0; i < 2; ++i) bounds[i] = ray_at(row_start, row + i);
+    const int start = bounds[0], end = bounds[1];
     float value = 0.0f;
-    for (int i = start; i < end; ++i) {
-        const uint64_t entry = element(entries, i);
-        value = accumulate(element(mass, world, int(entry >> 32)),
-                           element(direction, world, int(entry)), value);
+    int cursor = start;
+    while (cursor < end) {
+        const int i = cursor++;
+        const uint64_t entry = ray_at(entries, i);
+        value = accumulate(ray_at(mass, world, int(entry >> 32)),
+                           ray_at(direction, world, int(entry)), value);
     }
-    element(product, world, row) = value;
+    ray_at(product, world, row) = value;
 #endif
 }
 
@@ -133,19 +155,24 @@ extern "C" __global__ void sonic_newton_jacobian_ray(
     const size_t thread = physical_thread();
     if (thread >= dim.size) return;
     const size_t logical = first_two_coordinates(thread, dim);
-    const int world = logical / dim.shape[1], slot = logical % dim.shape[1];
-    if (element(skip, world)) return;
-    const int rows = min(element(active, world), capacity);
-    for (int row = slot; row < rows; row += stride) {
-        const int start = element(offsets, world, row);
-        const int width = element(widths, world, row);
+    const int slot = logical % dim.shape[1], world = logical / dim.shape[1];
+    if (ray_at(skip, world)) return;
+    const int rows = min(ray_at(active, world), capacity);
+    int next = slot;
+    while (stride != 0 && (stride > 0 ? next < rows : next > rows)) {
+        const int row = next;
+        next += stride;
+        int cursor = 0;
+        const int width = ray_at(widths, world, row);
+        const int start = ray_at(offsets, world, row);
         float value = 0.0f;
-        for (int member = 0; member < width; ++member) {
+        while (cursor < width) {
+            const int member = cursor++;
             const int i = start + member;
-            const int col = element(columns, world, 0, i);
-            value = accumulate(element(jacobian, world, 0, i), element(direction, world, col), value);
+            const int col = ray_at(columns, world, 0, i);
+            value = accumulate(ray_at(jacobian, world, 0, i), ray_at(direction, world, col), value);
         }
-        element(product, world, row) = value;
+        ray_at(product, world, row) = value;
     }
 #endif
 }

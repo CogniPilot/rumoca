@@ -85,15 +85,15 @@ impl<'a> Deployment<'a> {
             cubin: None,
             references,
         };
-        if !args.standalone_rollout && references.is_empty() {
+        let standalone = args.standalone_rollout
+            || (deployment.program.stage == SETUP.stage
+                && args.native_rollout
+                && references.is_empty());
+        if !standalone && references.is_empty() {
             return Ok(deployment);
         }
         let program = &deployment.program;
-        let expected = if args.standalone_rollout {
-            0
-        } else {
-            program.entries.len()
-        };
+        let expected = if standalone { 0 } else { program.entries.len() };
         ensure!(
             references.len() == expected,
             "expected {expected} reference cubins for {}",
@@ -113,6 +113,10 @@ impl<'a> Deployment<'a> {
         }
         let mut flags = program.flags.to_vec();
         let mut replay = args.replay_stages.as_deref();
+        if program.stage == SETUP.stage {
+            // Earlier stage archives used flat acceleration and host-initialized masks.
+            replay = None;
+        }
         if program.stage == COOPERATIVE_SEARCH.stage && args.cache_search_panels {
             flags.push("-DRMC_CACHE_SEARCH_PANELS=1");
             replay = None;
@@ -154,8 +158,13 @@ impl<'a> Deployment<'a> {
         }
     }
 
-    fn stage(&self, trace: &Path, names: [&str; 3]) -> Result<()> {
+    fn stage<const N: usize>(&self, trace: &Path, names: [&str; N]) -> Result<()> {
         if let Some(generated) = &self.cubin {
+            ensure!(
+                self.references.is_empty() || N == self.references.len() + 1,
+                "missing reference filename for {}",
+                self.program.stage
+            );
             fs::copy(generated, trace.join(names[0]))?;
             for (path, name) in self.references.iter().zip(&names[1..]) {
                 fs::copy(path, trace.join(name))?;
@@ -164,6 +173,28 @@ impl<'a> Deployment<'a> {
         Ok(())
     }
 }
+
+const SETUP: Program = Program {
+    stage: "setup",
+    model: "Agibot089NewtonSetup",
+    source: "newton_setup",
+    artifact: "newton_setup.cubin",
+    flags: PRECISE_CUDA,
+    entries: &[
+        (
+            "_solve_init_dof__locals__kernel_dc58a153_cuda_kernel_forward",
+            "sonic_newton_warm_start",
+        ),
+        (
+            "_solve_init_efc_332d2fcc_cuda_kernel_forward",
+            "sonic_newton_initialize_solver",
+        ),
+        (
+            "_update_gradient_zero_grad_dot__locals__kernel_339ded4a_cuda_kernel_forward",
+            "sonic_newton_initialize_gradient",
+        ),
+    ],
+};
 
 const CONVERGENCE: Program = Program {
     stage: "convergence",
@@ -292,6 +323,7 @@ const RAY: Program = Program {
 };
 
 pub(super) struct Kernels<'a> {
+    setup: Deployment<'a>,
     convergence: Deployment<'a>,
     gradient_scatter: Deployment<'a>,
     force_transpose: Deployment<'a>,
@@ -307,7 +339,17 @@ impl<'a> Kernels<'a> {
         let deploy = |program, references: &'a [PathBuf]| {
             Deployment::build(root, args, output, program, references)
         };
+        let setup = deploy(SETUP, &args.reference_setup)?;
+        if let (Some(cubin), [_, solver, _]) = (&setup.cubin, setup.references) {
+            machine_code::compare_entry_layout(
+                solver,
+                "_solve_skip_empty_efc_c41bbb12_cuda_kernel_forward",
+                cubin,
+                "sonic_newton_skip_empty",
+            )?;
+        }
         Ok(Self {
+            setup,
             convergence: deploy(CONVERGENCE, &args.reference_convergence)?,
             gradient_scatter: if args.warp_gradient {
                 Deployment::warp_gradient(root, args, output)?
@@ -324,6 +366,15 @@ impl<'a> Kernels<'a> {
     }
 
     pub(super) fn stage(&self, trace: &Path) -> Result<()> {
+        self.setup.stage(
+            trace,
+            [
+                "newton_setup.cubin",
+                "warp_warm_start.cubin",
+                "warp_solver.cubin",
+                "warp_initialize_gradient.cubin",
+            ],
+        )?;
         self.gradient_scatter.stage(
             trace,
             [

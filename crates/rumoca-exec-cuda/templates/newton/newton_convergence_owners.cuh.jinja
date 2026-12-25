@@ -7,3 +7,9 @@
     ("RECOVER", ["real", "real", "real", "real", "boolean"], [[], [], [], [], []], "real", [], false),
 ] %}
 {%- set result_tuples = {"STOP": ["boolean", "boolean"]} %}
+{%- if not dense_factor|default(false) %}
+{%- set signatures = signatures + [
+    ("METRICS", ["real", "real", "real"], [[], [], []], "real", [3], false),
+    ("CONVERGED", ["real", "real", "real", "real"], [[3], [], [], []], "boolean", [], false),
+] %}
+{%- endif %}

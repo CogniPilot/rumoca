@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
+// Sparse setup order follows MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
 
 //! Advance the checked Newton graph from one state. The trajectory is read
 //! back only after all substeps, so no witness can correct an intermediate pose.
@@ -73,12 +75,34 @@ impl<'a> Step<'a> {
         reset.extend(self.transpose.reset_stages());
         reset.extend(self.scatter.reset_stages());
         reset.extend(self.matrix.scatter.reset_stages());
-        reset.push(clear(self.gradient.outputs()[2], world_count() * WORD));
         reset
     }
 
+    fn setup_fields(&self, active: CUdeviceptr) -> crate::setup::Fields {
+        let [done, _, iterations] = self.iteration.convergence.live_status();
+        let [constraint, _, norm] = self.gradient.outputs();
+        let [_, _, search_dot, decrement] = self.factor.outputs;
+        let [_, _, scale] = self.iteration.gradient.convergence_inputs();
+        crate::setup::Fields {
+            rows: active,
+            alpha: self.iteration.line.gradient_inputs().0,
+            prior: self.state.warmstart,
+            smooth: self.state.smooth_acceleration,
+            acceleration: self.state.acceleration,
+            constraint,
+            iterations,
+            search_dot,
+            done,
+            remaining: self.iteration.convergence.remaining_address(),
+            norm,
+            decrement,
+            scale,
+            unchanged: self.iteration.gradient.unchanged(),
+        }
+    }
+
     // Seed the same buffers used for every subsequent Newton iteration.
-    fn seed(&self, source: &Source<'_>) -> Result<Vec<CudaGraphStage<'static>>> {
+    fn seed(&self) -> Vec<CudaGraphStage<'static>> {
         let inputs = &self.iteration;
         let [_, _, _, _, acceleration, mass] = inputs.line.convergence_inputs();
         let [force, state] = inputs.rows.outputs();
@@ -113,67 +137,97 @@ impl<'a> Step<'a> {
         {
             stages.push(copy(from, to, world_count() * width * WORD));
         }
-        let [done, _, niter] = inputs.convergence.live_status();
-        let scale = source.upload(&vec![1_f32.to_le_bytes(); world_count()], 0)?;
-        let remaining = source.upload(&[worlds().to_le_bytes()], 0)?;
-        stages.extend([
-            copy(
-                scale,
-                inputs.gradient.convergence_inputs()[2],
-                world_count() * WORD,
-            ),
-            copy(remaining, inputs.convergence.remaining_address(), WORD),
-            clear(inputs.gradient.unchanged(), world_count()),
-            clear(done, world_count()),
-            clear(niter, world_count() * WORD),
-        ]);
-        Ok(stages)
+        stages
     }
 
     fn physics<'d>(
         &self,
         source: &Source<'d>,
         euler: &euler::Replay,
+        active: CUdeviceptr,
     ) -> Result<(CudaGraph<'d>, CUdeviceptr)> {
-        use CudaGraphSection::{Capture, Stages};
+        use CudaGraphSection::Stages;
         use CudaGraphStage::Kernel;
-        let probe = source.peak_probe(&self.matrix.scatter, &self.transpose.scatter, 0)?;
-        let mut gradient = vec![Kernel(self.scatter.stage(&[]))];
-        gradient.extend(probe.iter().map(iteration::Kernel::stage));
-        let search = [
-            Kernel(
-                self.factor
-                    .cooperative_stage()
-                    .ok_or("missing cooperative Cholesky")?,
-            ),
+        let fields = self.setup_fields(active);
+        let [warm, reset_status, skip, initialize] = fields.kernels(source)?;
+        let count = source.upload(&[worlds().to_le_bytes()], 0)?;
+        let [
+            _,
+            _,
+            jacobian,
+            force,
+            _,
+            _,
+            Kernel(seed_matrix),
+            Kernel(groups),
+        ] = self.initial.initial.as_slice()
+        else {
+            return Err("missing sparse Newton setup stages".into());
+        };
+        let mass = self
+            .iteration
+            .ray
+            .initial_mass(source, self.state, fields.done)?;
+        let [force_seed, transpose] = self.transpose.iteration(fields.done, [&[], &[]]);
+        let gradient = self.scatter.iteration(fields.done, &[]);
+
+        let factor = self
+            .factor
+            .cooperative_stage()
+            .ok_or("missing cooperative Cholesky")?;
+        let [seed_matrix, groups, factor] = fields.matrix_kernels(*seed_matrix, *groups, factor);
+
+        // Warp's sparse setup is serial up to the conditional loop. Publish
+        // each reduction before the next consumer reads its destination.
+        let head = [
+            warm.stage(),
             Kernel(self.iteration.ray.scale_stage(source)?),
+            reset_status.stage(),
+            jacobian.with_predecessors(&[]),
+            mass.stage(),
+            force.with_predecessors(&[]),
+            force_seed.stage(),
+            transpose.stage(),
         ];
-        let seed = self.seed(source)?;
+        let mid = [
+            copy(count, fields.remaining, WORD),
+            skip.stage(),
+            initialize.stage(),
+            gradient.stage(),
+        ];
+        let matrix = [seed_matrix.stage(), groups.stage()];
+        let probe = source.peak_probe(&self.matrix.scatter, &self.transpose.scatter, 0)?;
+        let peaks: Vec<_> = probe.iter().map(iteration::Kernel::stage).collect();
+        let search = [factor.stage()];
+        let seed = self.seed();
         let reset = self.reset();
         let mut setup = vec![Stages(&reset)];
-        setup.extend(self.initial.sections());
-        setup.extend([
-            Capture,
-            Stages(&gradient),
-            Capture,
-            Stages(&search),
-            Stages(&seed),
-        ]);
-        // A stock step captures setup, the conditional Newton loop and
-        // integration in one graph. Only the loop body may repeat.
+        setup.extend(self.initial.before_solver());
+        let mut publishers = Vec::new();
+        setup.extend(head.chunks(1).map(Stages));
+        iteration::append_publication(&mut setup, &mut publishers, Some(&self.transpose.scatter));
+        setup.extend(mid.chunks(1).map(Stages));
+        iteration::append_publication(&mut setup, &mut publishers, self.scatter.publication());
+        setup.extend(matrix.chunks(1).map(Stages));
+        if !peaks.is_empty() {
+            setup.push(Stages(&peaks));
+        }
+        iteration::append_publication(&mut setup, &mut publishers, Some(&self.matrix.scatter));
+        setup.extend([Stages(&search), Stages(&seed)]);
         let (graph, _, force) = self.iteration.graph(
             source,
             self.delta,
             Some(euler),
             &setup,
-            |ordinal, stream| match ordinal {
-                0 => self.contacts.publish(source, stream),
-                1 => self.transpose.publish(source, stream),
-                2 => {
-                    self.scatter.publish(source, stream)?;
-                    self.matrix.scatter.enqueue(source.device, stream)
+            |ordinal, stream| {
+                if ordinal == 0 {
+                    self.contacts.publish(source, stream)
+                } else {
+                    publishers
+                        .get(ordinal - 1)
+                        .ok_or("unexpected capture in Newton setup")?
+                        .enqueue(source.device, stream)
                 }
-                _ => Err("unexpected capture in Newton setup".into()),
             },
         )?;
         Ok((graph, force))
@@ -232,7 +286,7 @@ impl<'a> Step<'a> {
         let [_, _, _, _, acceleration, mass] = self.iteration.line.convergence_inputs();
         let euler = euler::Replay::prepare(source, self.state, acceleration, mass)?
             .ok_or("native rollout needs Euler integration")?;
-        let (physics, force) = self.physics(source, &euler)?;
+        let (physics, force) = self.physics(source, &euler, sparse.active_word)?;
         let mut history = self.history(source, routing, sparse, &euler, force)?;
         let batch = source.root.join("batch_ctrl.bin").is_file();
         let mut controller = None;

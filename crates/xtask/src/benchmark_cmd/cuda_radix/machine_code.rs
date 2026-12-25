@@ -1,6 +1,7 @@
 //! Compare parameter layouts and linked CUDA instruction sections.
 
 pub(super) mod convex;
+mod diagnostic;
 
 use anyhow::{Context, Result, bail, ensure};
 use object::elf::{EM_CUDA, ET_EXEC, SHF_EXECINSTR};
@@ -288,6 +289,16 @@ pub(super) fn compare_entry_layout(
             reference.bytes.len(),
             candidate.bytes.len()
         );
+        if differences.sm86_slots == Some(differences.bytes)
+            && let Some((calls, size)) = diagnostic::matching_relocations(
+                (&reference_artifact, reference.bytes),
+                (&candidate_artifact, candidate.bytes),
+            )
+        {
+            println!(
+                "{candidate_entry} SM86 differences are confined to constant bank 4 operands at {calls} diagnostic call site(s). Relocations resolve to external vprintf and the same {size}-byte format string."
+            );
+        }
     } else {
         println!(
             "{candidate_entry} instruction section matches ({} bytes)",

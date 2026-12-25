@@ -61,6 +61,10 @@ pub(crate) struct NewtonInitArgs {
     /// Pinned Warp deterministic grouped Hessian cubin for the launch ABI audit.
     #[arg(long, requires_all = ["resident_hessian", "reference_hessian_seed"])]
     reference_hessian_groups: Option<PathBuf>,
+    /// Audit sparse Newton setup, including the two entries in the shared solver module.
+    #[arg(long, value_names = ["DOF_CUBIN", "SOLVER_CUBIN", "GRADIENT_CUBIN"], num_args = 3,
+          requires = "check", conflicts_with = "standalone_rollout")]
+    reference_setup: Vec<PathBuf>,
     /// Compare the live mass and Jacobian ray products against these pinned Warp cubins.
     #[arg(long, value_names = ["MASS_CUBIN", "JACOBIAN_CUBIN"], num_args = 2, requires = "resident_hessian")]
     reference_ray: Vec<PathBuf>,

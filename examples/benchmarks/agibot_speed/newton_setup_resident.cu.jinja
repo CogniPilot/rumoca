@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+// Launch ordering and output ownership follow MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Tensor addressing follows NVIDIA Warp 1.20.1, builtin.h and array.h.
+// SPDX-FileCopyrightText: Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_setup_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::Launch1;
+using sonic_warp::Tensor;
+
+__device__ size_t physical_thread() {
+    return size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
+        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+}
+
+template<typename T>
+__device__ T& at(const Tensor<T>& tensor, int i) {
+    if (i < 0) i += tensor.shape[0];
+    const size_t offset = i * size_t(tensor.strides[0]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+template<typename T>
+__device__ T& at(const Tensor<T>& tensor, int i, int j) {
+    if (i < 0) i += tensor.shape[0];
+    if (j < 0) j += tensor.shape[1];
+    const size_t offset = i * size_t(tensor.strides[0]) + j * size_t(tensor.strides[1]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ bool use_previous(int64_t rows) {
+    const bool warm = true, computed = true;
+    const void* in[] = {&rows, &warm, &computed};
+    bool value;
+    void* out[] = {&value};
+    return !RMC_NEWTON_SETUP_PREVIOUS(in, out, nullptr) && value;
+}
+}
+
+extern "C" __global__ void sonic_newton_warm_start(
+    Launch dim, Tensor<int> rows, Tensor<float> prior, Tensor<float> smooth,
+    Tensor<float> acceleration, Tensor<float> constraint)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    const int axis = logical % dim.shape[1], world = logical / dim.shape[1];
+    if (use_previous(at(rows, world))) [[likely]] {
+        at(acceleration, world, axis) = at(prior, world, axis);
+    } else {
+        at(acceleration, world, axis) = at(smooth, world, axis);
+    }
+    if (at(rows, world) == 0) [[unlikely]] {
+        at(constraint, world, axis) = 0.0f;
+    }
+}
+
+extern "C" __global__ void sonic_newton_initialize_solver(
+    Launch1 dim, Tensor<int> iterations, Tensor<float> search_dot, Tensor<bool> done)
+{
+    for (size_t thread = size_t(blockDim.x) * blockIdx.x + threadIdx.x;
+         thread < dim.size; thread += size_t(blockDim.x) * gridDim.x) {
+        const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+        at(iterations, world) = 0;
+        at(done, world) = false;
+        at(search_dot, world) = 0.0f;
+    }
+}
+
+extern "C" __global__ void sonic_newton_skip_empty(
+    Launch1 dim, Tensor<int> rows, Tensor<bool> done, Tensor<int> remaining)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    const bool finished = at(done, world);
+    if (finished) return;
+    const int64_t active = at(rows, world);
+    const void* in[] = {&active, &finished};
+    bool retire;
+    void* out[] = {&retire};
+    if (RMC_NEWTON_SETUP_SKIP(in, out, nullptr) || !retire) return;
+    at(done, world) = true;
+    atomicSub(&at(remaining, 0), 1);
+}
+
+extern "C" __global__ void sonic_newton_initialize_gradient(
+    Launch1 dim, Tensor<int> /* changes */, Tensor<float> /* alpha */, Tensor<bool> done,
+    Tensor<float> norm, Tensor<float> decrement, Tensor<float> scale, Tensor<bool> unchanged)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    at(unchanged, world) = at(done, world);
+    if (at(done, world)) return;
+    const float zero = 0.0f;
+    const bool reset = true;
+    const void* in[] = {&zero, &zero, &zero, &zero, &reset};
+    float next_scale, next_norm, next_decrement;
+    void* out[] = {&next_scale, &next_norm, &next_decrement};
+    if (RMC_NEWTON_SETUP_RESET(in, out, nullptr)) next_scale = NAN;
+    at(norm, world) = next_norm;
+    at(decrement, world) = next_decrement;
+    at(scale, world) = next_scale;
+}

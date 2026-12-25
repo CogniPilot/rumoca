@@ -1910,6 +1910,15 @@ The named-entry audit checks the target and ELF ABI before reporting
 the first difference, total differing bytes and, on SM86, the number of
 changed 16-byte instruction slots. Counts include an unmatched tail.
 
+Pass `--reference-setup "$WARP_INIT_DOF_CUBIN" "$WARP_SOLVER_CUBIN" "$WARP_INIT_GRADIENT_CUBIN"`
+to audit the four generated sparse setup kernels. The solver cubin supplies
+both status initialization and empty-world retirement. The comparison
+executes a separate mixed batch with zero, one and two rows, repeats the
+retirement pass and checks the remaining count, masks, acceleration,
+constraint and gradient buffers against Warp. Standalone rollouts compile
+the Modelica setup even when reusing a stage archive. They do not load
+the three reference cubins.
+
 Pass `--reference-ray "$WARP_MASS_RAY_CUBIN" "$WARP_JACOBIAN_RAY_CUBIN"`
 with `--resident-hessian` to extend the device graph through `M * search`
 and `J * search`. Both generated kernels read the device search vector.

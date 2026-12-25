@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Launch and gating follow MuJoCo Warp 4.1.0, solver.py.
 // Copyright 2025 The Newton Developers.
+// Tensor access and deterministic publication follow NVIDIA Warp 1.20.1,
+// array.h, builtin.h and deterministic.h.
+// SPDX-FileCopyrightText: Copyright (c) 2022, 2026 NVIDIA CORPORATION & AFFILIATES.
 // Copyright 2026 CogniPilot Foundation.
 #include "newton_gradient_scatter_owners.cuh"
 #include "warp_launch_abi.cuh"
+#include <stdio.h>
 #ifdef RMC_WARP_GRADIENT
 #include "newton_binned_warp.cuh"
 
@@ -21,6 +25,7 @@ using sonic_warp::Launch;
 using sonic_warp::ScatterFloat;
 using sonic_warp::Tensor;
 
+#ifdef RMC_WARP_GRADIENT
 template<typename T>
 __device__ T& at(Tensor<T> const& tensor, int row) {
     return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + row * tensor.strides[0]);
@@ -31,12 +36,28 @@ __device__ T& at(Tensor<T> const& tensor, int row, int column) {
     const int offset = row * tensor.strides[0] + column * tensor.strides[1];
     return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
 }
+#else
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int row) {
+    if (row < 0) row += tensor.shape[0];
+    const size_t offset = row * size_t(tensor.strides[0]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int row, int column) {
+    if (row < 0) row += tensor.shape[0];
+    if (column < 0) column += tensor.shape[1];
+    const size_t offset = row * size_t(tensor.strides[0]) + column * size_t(tensor.strides[1]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+#endif
 
 template<bool stable>
 __device__ void emit(
     Launch dim, Tensor<float> smooth, Tensor<float> constraint, Tensor<float> mass,
     Tensor<int> changed, Tensor<bool> done, Tensor<float> gradient,
-    Tensor<float> norm, int phase, int* fault, ScatterFloat records)
+    Tensor<float> norm, int phase, int debug, int* fault, ScatterFloat records)
 {
 #ifdef RMC_WARP_GRADIENT
     constexpr int axes = 61;
@@ -68,25 +89,39 @@ __device__ void emit(
     const auto lane = size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
         + size_t(blockIdx.x * blockDim.x + threadIdx.x);
     if (lane >= dim.size) return;
-    const int world = lane / dim.shape[1], axis = lane % dim.shape[1];
-    if (at(done, world) || (stable && at(changed, world) == 0)) return;
+    const size_t logical = dim.lanes_per_coordinate > 1 ? lane / dim.lanes_per_coordinate : lane;
+    const int axis = logical % dim.shape[1], world = logical / dim.shape[1];
+    if (at(done, world)) return;
+    if (stable && at(changed, world) == 0) return;
 
-    float square;
-    auto& value = at(gradient, world, axis);
-    const void* in[] = {&at(smooth, world, axis), &at(constraint, world, axis), &at(mass, world, axis)};
+    const float inertia = at(mass, world, axis);
+    const float smooth_force = at(smooth, world, axis);
+    const float constraint_force = at(constraint, world, axis);
+    float value, square;
+    const void* in[] = {&smooth_force, &constraint_force, &inertia};
     void* out[] = {&value, &square};
     if (RMC_NEWTON_GRADIENT_SCATTER_CONTRIBUTION(in, out, nullptr)) {
         value = NAN;
         square = NAN;
     }
+    at(gradient, world, axis) = value;
     if (phase == 0) return;
+    if (records.count == nullptr) {
+        atomicAdd(&at(norm, world), square);
+        return;
+    }
+    const int destination = ((world < 0 ? world + norm.shape[0] : world) * norm.strides[0]) / int(sizeof(float));
     const int slot = atomicAdd(records.count, 1);
     if (slot < records.capacity) {
-        const int destination = (world * norm.strides[0]) / int(sizeof(float));
         records.keys[slot] = (int64_t(destination) << 32) | uint32_t(lane);
         records.values[slot] = square;
-    } else {
-        atomicCAS(fault, 0, 1);
+    } else if (fault != nullptr) {
+        const int previous = atomicCAS(fault, 0, 1);
+        if (debug && previous == 0) {
+            printf("Warp deterministic mode: too many atomic updates for the temporary capacity; "
+                   "capacity=%d array_offset=%d. Increase deterministic_max_records.\n",
+                   records.capacity, destination);
+        }
     }
 #endif
 }
@@ -96,9 +131,9 @@ __device__ void emit(
 extern "C" __global__ void NAME( \
     Launch dim, Tensor<float> smooth, Tensor<float> constraint, Tensor<float> mass, \
     Tensor<int> changed, Tensor<bool> done, Tensor<float> gradient, Tensor<float> norm, \
-    int phase, int, int* fault, ScatterFloat, ScatterFloat, ScatterFloat, ScatterFloat records) \
+    int phase, int debug, int* fault, ScatterFloat, ScatterFloat, ScatterFloat, ScatterFloat records) \
 { \
-    emit<STABLE>(dim, smooth, constraint, mass, changed, done, gradient, norm, phase, fault, records); \
+    emit<STABLE>(dim, smooth, constraint, mass, changed, done, gradient, norm, phase, debug, fault, records); \
 }
 
 #ifdef RMC_WARP_GRADIENT
