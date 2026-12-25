@@ -12,7 +12,6 @@
 //! primary basis and no trajectory.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use rumoca::Compiler;
 use rumoca_ir_solve::{
@@ -29,16 +28,6 @@ fn lowered(source: &str, model: &str) -> SolveModel {
         .unwrap()
         .model()
         .clone()
-}
-
-/// The Modelica Standard Library root the cohort resolves against, resolved
-/// relative to this crate. Returns `None` when the library artifact is absent,
-/// so the negative cohort assertions below are exercised wherever it is present
-/// and skipped where it is not fetched.
-fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    root.exists().then_some(root)
 }
 
 fn lowered_msl(root: &std::path::Path, model: &str) -> SolveModel {
@@ -515,9 +504,7 @@ fn a_redundant_loop_closure_issues_exchange_charts_not_mirrors() {
     // issues no first-integral mirrors; its alternates are the ranked single
     // exchanges of a reduced constraint group (SPEC_0040 STRUCT-T07
     // constraint-fold chart rows), each recorded in the coverage.
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let lowered = lowered_msl(
         &root,
         "Modelica.Mechanics.MultiBody.Examples.Constraints.PrismaticConstraint",
@@ -550,9 +537,7 @@ fn a_retained_definitional_model_carries_no_reduced_charts() {
     // integrals, which are retained and enforced by a min-norm manifold
     // projection rather than reduced to an independent basis. The reduce-path
     // chart enumeration never runs, so it issues no reconstruction charts.
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let lowered = lowered_msl(
         &root,
         "Modelica.Mechanics.MultiBody.Examples.Rotational3DEffects.GyroscopicEffects",
@@ -638,9 +623,7 @@ fn a_formal_derivative_state_coordinate_names_its_source_and_order() {
     // place of the declared `v_rel`: its generated state scalar is a formal
     // derivative of one source scalar, and the Solve metadata records exactly
     // that scalar and order, the same names the integrated basis reports.
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let model = "Modelica.Mechanics.Translational.Examples.Damper";
     let lowered = lowered_msl(&root, model);
     let metadata = lowered.visible_metadata();

@@ -44,6 +44,8 @@ pub(crate) struct NativeScratch {
 /// Offsets of `top` and `end` in [`NativeScratch`], read by generated code.
 const TOP_OFFSET: i32 = std::mem::offset_of!(NativeScratch, top) as i32;
 const END_OFFSET: i32 = std::mem::offset_of!(NativeScratch, end) as i32;
+/// Offset of `trial_fault`, read before a result is kept.
+const TRIAL_FAULT_OFFSET: i32 = std::mem::offset_of!(NativeScratch, trial_fault) as i32;
 
 /// Storage with no issued size grows to exactly what its first frame asks.
 impl Default for NativeScratch {
@@ -188,17 +190,30 @@ unsafe extern "C" fn record_trial_fault_native(scratch: *mut NativeScratch, code
 }
 
 /// Record `code` as this invocation's trial fault unless one is recorded
-/// already. Emitted only on a failed recording check, so the success path is
-/// unchanged.
-pub(super) fn record_trial_fault(builder: &mut FunctionBuilder<'_>, code: u64) {
+/// already, with the owner's part when the body takes it as an argument.
+/// Emitted only on a failed recording check, so the success path is unchanged.
+pub(super) fn record_trial_fault(
+    builder: &mut FunctionBuilder<'_>,
+    code: u64,
+    owner_part: Option<Value>,
+) {
     let arena = parameter(builder);
     let code = builder.ins().iconst(types::I64, code as i64);
+    let code = owner_part.map_or(code, |owner| builder.ins().bor(owner, code));
     let _ = host_call(
         builder,
         record_trial_fault_native as *const () as usize,
         &[arena, code],
         None,
     );
+}
+
+/// Whether this invocation has recorded a trial fault so far: nonzero when it has.
+pub(super) fn recorded_trial_fault(builder: &mut FunctionBuilder<'_>) -> Value {
+    let arena = parameter(builder);
+    builder
+        .ins()
+        .load(types::I64, MemFlags::new(), arena, TRIAL_FAULT_OFFSET)
 }
 
 unsafe extern "C" fn grow_native(scratch: *mut NativeScratch, cells: u64) -> *mut u64 {

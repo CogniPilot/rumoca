@@ -175,6 +175,58 @@ fn family_replication_allocates_instance_ids_in_scalar_order() {
     );
 }
 
+/// An inner modifier written in the element's class, `i(x = g)`, whose value
+/// differs per element only through equations, so the array is homogeneous and
+/// takes the replication path.
+const INNER_MODIFIER_ARRAY: &str = r"
+    model Inner
+        Real x;
+    end Inner;
+    model Outer
+        Real g;
+        Inner i(x = g);
+    end Outer;
+    model Top
+        Outer o[3];
+    equation
+        o[1].g = 1.0;
+        o[2].g = 2.0;
+        o[3].g = 3.0;
+    end Top;
+";
+
+#[test]
+fn a_replicated_element_resolves_its_inner_modifier_in_its_own_body() {
+    // `o[2].i.x = g` must read `o[2].g`. A copy derived from `o[1]` that kept
+    // the template's scope would read `o[1].g` with no error, so the scope of
+    // every copied binding must name the copy's own body.
+    let before = super::super::family_replication::REPLICATED_FAMILIES.get();
+    let compact = instantiate(INNER_MODIFIER_ARRAY, "Top", true);
+    assert_eq!(
+        super::super::family_replication::REPLICATED_FAMILIES.get(),
+        before + 1,
+        "the array must be derived from its template, or this test proves nothing"
+    );
+    let scalar = instantiate(INNER_MODIFIER_ARRAY, "Top", false);
+    assert_overlays_equivalent(&compact, &scalar);
+    for element in 1..=3 {
+        let path = format!("o[{element}].i.x");
+        let component = compact
+            .components
+            .values()
+            .find(|data| data.qualified_name.to_flat_string() == path)
+            .unwrap_or_else(|| panic!("{path} should be instantiated"));
+        assert_eq!(
+            component
+                .binding_source_scope
+                .as_ref()
+                .map(ast::QualifiedName::to_flat_string),
+            Some(format!("o[{element}]")),
+            "{path} must resolve `g` in its own element"
+        );
+    }
+}
+
 #[test]
 fn nested_component_array_replication_matches_scalar_expansion() {
     // Exercises reindexing at a non-zero subscript depth plus an inner array,

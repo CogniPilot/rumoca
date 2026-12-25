@@ -466,7 +466,10 @@ fn collect_scoped_record_aliases(
             continue;
         };
         let alias_name = instance_scope.join(target_qn).to_flat_string();
-        let target_scope = mod_value.source_scope.as_ref().unwrap_or(instance_scope);
+        let target_scope = mod_value
+            .written_scope()
+            .map(ast::ScopeView::path)
+            .unwrap_or(instance_scope);
         let target_name = target_scope
             .join(&ast::QualifiedName::from_dotted(&target_relative))
             .to_flat_string();

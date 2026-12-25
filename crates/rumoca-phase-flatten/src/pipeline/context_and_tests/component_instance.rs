@@ -51,7 +51,7 @@ fn modifier_binding_scope(
     if !instance_data.binding_from_modification {
         return Ok(None);
     }
-    let Some(scope) = instance_data.binding_source_scope.as_ref() else {
+    let Some(scope) = instance_data.binding_scope() else {
         return Ok(None);
     };
     scope_index
@@ -60,7 +60,10 @@ fn modifier_binding_scope(
         .ok_or_else(|| {
             FlattenError::missing_source_scope(
                 instance_data.qualified_name.to_flat_string(),
-                format!("modifier binding written in `{}`", scope.to_flat_string()),
+                format!(
+                    "modifier binding written in `{}`",
+                    scope.path().to_flat_string()
+                ),
                 source_span,
             )
         })
@@ -79,7 +82,7 @@ fn attribute_source_scope(
     attribute: &str,
     scope_index: &OverlayScopeIndex<'_>,
 ) -> Option<rumoca_core::InstanceId> {
-    let scope = instance_data.attribute_source_scopes.get(attribute)?;
+    let scope = instance_data.attribute_scope(attribute)?;
     scope_index.class_occurrence(scope)
 }
 

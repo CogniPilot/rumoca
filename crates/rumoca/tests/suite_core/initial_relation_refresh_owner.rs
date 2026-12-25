@@ -62,7 +62,7 @@ const ORDERS: [[&str; 5]; 2] = [
 #[cfg(feature = "msl-sim-tests")]
 #[test]
 fn initialization_converges_whatever_order_the_components_are_declared_in() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     for order in ORDERS {
         let compiled = Compiler::new()
             .model("Tank")

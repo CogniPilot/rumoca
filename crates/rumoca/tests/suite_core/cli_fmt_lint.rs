@@ -1,14 +1,8 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use tempfile::tempdir;
-
-fn formatter_stability_is_required() -> bool {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/formatter-stability-required")
-        .is_file()
-}
 
 fn write_model(path: &Path, source: &str) {
     fs::write(path, source).expect("write model file");
@@ -65,24 +59,6 @@ fn assert_dir_tree_bytes_equal(expected_root: &Path, actual_root: &Path) {
             actual_path.display()
         );
     }
-}
-
-fn cached_msl_root() -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let roots = std::env::current_dir()
-        .ok()
-        .into_iter()
-        .chain(manifest_dir.ancestors().map(Path::to_path_buf));
-    for root in roots {
-        let candidate = root
-            .join("target")
-            .join("msl")
-            .join("ModelicaStandardLibrary-4.1.0");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 #[test]
@@ -407,14 +383,7 @@ fn fmt_common_cli_options_control_rewrites() {
 
 #[test]
 fn fmt_msl_copy_has_no_drift_and_bad_file_is_rewritten() {
-    let Some(msl_root) = cached_msl_root() else {
-        let message = "cached MSL not found under target/msl; skipping MSL formatter drift test";
-        if formatter_stability_is_required() {
-            panic!("{message}");
-        }
-        eprintln!("{message}");
-        return;
-    };
+    let msl_root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let dir = tempdir().expect("tempdir");
     let copy_root = dir.path().join("msl-copy");
     copy_dir_recursive(&msl_root, &copy_root);

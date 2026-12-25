@@ -384,7 +384,7 @@ fn source_scoped_modifier_projections(
     });
     let mut projections = Vec::new();
     for (key, value) in candidates {
-        let Some(source_scope) = value.source_scope.as_ref() else {
+        let Some(source_scope) = value.written_scope().map(ast::ScopeView::path) else {
             continue;
         };
         let Some(source_components) = source_scope_components(scope.tree, ctx, source_scope)?

@@ -54,10 +54,7 @@ pub(crate) fn component_type_alias_packages(
         .filter(|component| component.type_reference_root_def_id.is_none())
         .filter_map(|component| {
             let type_class = component.type_def_id?;
-            let scope = component
-                .declaration_source_scope
-                .as_ref()?
-                .to_flat_string();
+            let scope = component.declaration_scope()?.path().to_flat_string();
             let type_path = rumoca_core::ComponentPath::from_flat_path(&component.type_name);
             let package = match type_path.len() {
                 0 => return None,

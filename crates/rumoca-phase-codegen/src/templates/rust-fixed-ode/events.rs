@@ -5,8 +5,8 @@
 // memories, pre lanes, discrete targets, clocks, time events), its row
 // functions (`eval_roots`, `discrete_values`, `guarded_values`,
 // `runtime_values`, `post_commit_values`) and the event iteration schedule the
-// compiler issued (`EVENT_PASS`, `RELATION_PASS`, `SETTLE_PASS`). Everything
-// below is the algorithm:
+// compiler issued (`EVENT_PASS`, `ADVANCED_EVENT_PASS`, `RELATION_PASS`,
+// `SETTLE_PASS`). Everything below is the algorithm:
 //
 //   Simulator::do_step_to(end)   (do_step(h) is do_step_to(time + h))
 //     loop until end:
@@ -147,6 +147,7 @@ pub enum EventStep {
     RuntimeAssignments,
     AlgebraicProjection,
     RelationRefresh,
+    FrozenRelationRefresh,
     RelationSettle,
 }
 
@@ -905,6 +906,35 @@ fn ev_relation_refresh(
     Ok(changed)
 }
 
+/// The later event pass's frozen refresh (ME-EVENT-006): release the
+/// overrides of the roots Solve IR lists in `FROZEN_REFRESH_ROOTS` that they
+/// now contradict, then encode the other listed roots. It decides nothing
+/// itself.
+fn ev_frozen_relation_refresh(
+    events: &mut EventMemory,
+    time: Scalar,
+    y: &State,
+    p: &mut Parameters,
+) -> Result<bool, SimError> {
+    if FROZEN_REFRESH_ROOTS.is_empty() {
+        return Ok(false);
+    }
+    let roots = ev_roots(time, y, p)?;
+    let mut changed = events.overrides.retain(|root, value| {
+        !FROZEN_REFRESH_ROOTS.contains(&root) || roots[root] == 0.0 || ev_memory_value(roots[root]) == value
+    });
+    for &root in FROZEN_REFRESH_ROOTS {
+        let Some(memory) = ROOT_MEMORY[root] else {
+            continue;
+        };
+        if events.overrides.contains(root) {
+            continue;
+        }
+        changed |= ev_write(&mut p[memory], ev_memory_value(ev_orient_root(roots[root], ROOT_ZERO[root])));
+    }
+    Ok(changed)
+}
+
 /// Refresh the algebraic coordinate; whether it changed.
 fn ev_projection(time: Scalar, y: &mut State, p: &Parameters) -> Result<bool, SimError> {
     let before = *y;
@@ -1262,21 +1292,28 @@ fn ev_mode_search(
     Ok(false)
 }
 
-/// One event pass (outer fixed point), as the schedule lists it.
+/// One event pass (outer fixed point), as the schedule lists it in `steps`.
 fn ev_pass(
+    steps: &[EventStep],
     events: &mut EventMemory,
     time: Scalar,
     y: &mut State,
     p: &mut Parameters,
     changed: &mut bool,
 ) -> Result<(), SimError> {
-    for step in EVENT_PASS {
+    for step in steps {
         let step_changed = match step {
             EventStep::RelationOverrides => ev_apply_overrides(events, p),
             EventStep::RuntimeAssignments => ev_runtime_assignments(time, y, p)?,
             EventStep::AlgebraicProjection => ev_projection(time, y, p)?,
             EventStep::RelationRefresh => {
                 ev_relation_refresh(events, time, y, p, false)? && {
+                    ev_runtime_assignments(time, y, p)?;
+                    true
+                }
+            }
+            EventStep::FrozenRelationRefresh => {
+                ev_frozen_relation_refresh(events, time, y, p)? && {
                     ev_runtime_assignments(time, y, p)?;
                     true
                 }
@@ -1308,8 +1345,14 @@ fn ev_iterate_passes(
     let mut history = EvHistory::new();
     for pass in 0..FIXED_POINT_CAP {
         events.pass = pass;
-        let mut changed = pass > 0 && ev_advance_lanes(y, p);
-        ev_pass(events, time, y, p, &mut changed)?;
+        // The first pass and every pass after `pre` advanced walk the steps
+        // the schedule issued for each (ME-EVENT-006).
+        let (mut changed, steps) = if pass == 0 {
+            (false, EVENT_PASS)
+        } else {
+            (ev_advance_lanes(y, p), ADVANCED_EVENT_PASS)
+        };
+        ev_pass(steps, events, time, y, p, &mut changed)?;
         changed |= ev_reinit(events, time, y, p)?;
         // Condition memories advance on the settled pass.
         changed |= ev_discrete_owners(events, time, y, p, true)?;

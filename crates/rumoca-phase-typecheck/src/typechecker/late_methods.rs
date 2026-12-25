@@ -197,9 +197,9 @@ impl TypeChecker {
 
     pub(crate) fn instance_binding_scope_name(data: &rumoca_ir_ast::InstanceData) -> String {
         if data.binding_from_modification
-            && let Some(scope) = data.binding_source_scope.as_ref()
+            && let Some(scope) = data.binding_scope()
         {
-            return scope.to_flat_string();
+            return scope.path().to_flat_string();
         }
         Self::enclosing_scope_name(&Self::instance_component_path(&data.qualified_name))
     }
@@ -208,9 +208,8 @@ impl TypeChecker {
         data: &rumoca_ir_ast::InstanceData,
         attribute: &str,
     ) -> String {
-        data.attribute_source_scopes
-            .get(attribute)
-            .map(rumoca_ir_ast::QualifiedName::to_flat_string)
+        data.attribute_scope(attribute)
+            .map(|scope| scope.path().to_flat_string())
             .unwrap_or_else(|| {
                 Self::enclosing_scope_name(&Self::instance_component_path(&data.qualified_name))
             })

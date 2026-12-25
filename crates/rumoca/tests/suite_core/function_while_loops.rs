@@ -357,10 +357,7 @@ end WhileBreak;
 
 #[test]
 fn msl_interpolation_searches_forward_and_backward() {
-    let Some(root) = super::native_linear_solve::msl_root() else {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let source = r#"
 model CheckedInterpolation
   Real backward;
@@ -413,10 +410,7 @@ end CheckedInterpolation;
 
 #[test]
 fn msl_shell_sort_constructs_both_runtime_directions() {
-    let Some(root) = super::native_linear_solve::msl_root() else {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let source = r#"
 model CheckedSort
   Real values[5] = {time, 2, -1, 2, -time};

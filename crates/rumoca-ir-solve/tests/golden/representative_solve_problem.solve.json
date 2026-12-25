@@ -1,5 +1,5 @@
 {
-  "schema_version": 105,
+  "schema_version": 106,
   "layout": {
     "bindings": {
       "x": {
@@ -441,6 +441,14 @@
           "AlgebraicProjection",
           "RuntimeAssignments",
           "RelationRefresh",
+          "RelationSettle"
+        ],
+        "advanced_event_pass": [
+          "RelationOverrides",
+          "RuntimeAssignments",
+          "AlgebraicProjection",
+          "RuntimeAssignments",
+          "FrozenRelationRefresh",
           "RelationSettle"
         ],
         "relation_pass": [

@@ -239,7 +239,7 @@ fn load_source_root_tolerant_hydrates_query_caches_from_persisted_summary() {
         "external::Lib",
         &docs,
     );
-    let summary_file = summary_dir.join(format!("{}.bin", cache_key));
+    let summary_file = summary_dir.entry_path(&cache_key);
     assert!(
         summary_file.is_file(),
         "semantic summary should be written alongside the source-root cache"
@@ -477,7 +477,7 @@ fn malformed_semantic_summary_cache_is_ignored() {
         "external::Lib",
         &docs,
     );
-    let summary_file = summary_dir.join(format!("{cache_key}.bin"));
+    let summary_file = summary_dir.entry_path(&cache_key);
     std::fs::write(&summary_file, b"not-a-semantic-summary").expect("write malformed summary");
 
     let mut second = Session::default();
@@ -745,7 +745,7 @@ fn workspace_source_root_semantic_summary_round_trips_through_generic_manifest_h
         )
         .expect("workspace source root should produce a semantic summary");
     assert!(
-        summary_dir.join(format!("{cache_key}.bin")).is_file(),
+        summary_dir.entry_path(&cache_key).is_file(),
         "workspace semantic summary should be written via the generic manifest path"
     );
 
@@ -862,6 +862,10 @@ fn mismatched_class_graph_fingerprint_ignores_persisted_semantic_summary() {
             .hydrate_source_root_semantic_summary_from_cache(Some(&summary_dir), "workspace::Lib"),
         "class-graph fingerprint mismatches must not hydrate a stale semantic summary"
     );
+    assert!(
+        !summary_dir.entry_path(&cache_key).exists(),
+        "a rejected summary is removed, so the next build of it can be published"
+    );
 }
 
 #[test]
@@ -896,10 +900,7 @@ fn partitioned_workspace_family_reuses_aggregate_cache_contract_after_reopen() {
 
     let summary_dir = resolve_semantic_summary_cache_dir_from_root(Some(&cache_root))
         .expect("summary cache dir should resolve");
-    let summary_files = std::fs::read_dir(&summary_dir)
-        .expect("summary cache dir should exist")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("summary cache dir entries should read");
+    let summary_files = summary_entry_files(summary_dir.path());
     assert_eq!(
         summary_files.len(),
         2,
@@ -1010,4 +1011,15 @@ fn warm_source_root_restore_keeps_namespace_completion_on_restored_aggregate_pat
         delta.source_set_package_membership_query_misses, 0,
         "warm restore should not rebuild source-set membership from raw summaries on first namespace query"
     );
+}
+
+/// The summary entries in a family directory, across its shards.
+fn summary_entry_files(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .expect("summary cache dir should exist")
+        .map(|shard| shard.expect("summary shard").path())
+        .flat_map(|shard| std::fs::read_dir(shard).expect("summary shard entries"))
+        .map(|entry| entry.expect("summary entry").path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
+        .collect()
 }

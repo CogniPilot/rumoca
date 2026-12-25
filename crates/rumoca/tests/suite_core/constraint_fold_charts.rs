@@ -3,7 +3,6 @@
 //! exchanges as alternate charts, with a coverage record of every exchange.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use rumoca::Compiler;
 use rumoca_ir_solve::{ChartCoordinate, ChartExchangeStatus, SolveModel};
@@ -21,12 +20,6 @@ fn lowered(source: &str, model: &str) -> SolveModel {
         .unwrap()
         .model()
         .clone()
-}
-
-fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    root.exists().then_some(root)
 }
 
 fn lowered_msl(root: &std::path::Path, model: &str) -> SolveModel {
@@ -179,9 +172,7 @@ end ForcedCircle;
 
 #[test]
 fn msl_universal_constraint_exchanges_its_middle_cardan_angle() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let model = lowered_msl(
         &root,
         "Modelica.Mechanics.MultiBody.Examples.Constraints.UniversalConstraint",
@@ -213,9 +204,7 @@ fn msl_universal_constraint_exchanges_its_middle_cardan_angle() {
 #[test]
 fn msl_fourbar1_issues_no_exchange() {
     // The loop's only integrated coordinate, `j1.phi`, is `StateSelect.always`.
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let model = lowered_msl(
         &root,
         "Modelica.Mechanics.MultiBody.Examples.Loops.Fourbar1",
@@ -381,9 +370,7 @@ fn an_undetermined_index_one_algebraic_keeps_its_typed_projection_failure() {
 
 #[test]
 fn msl_universal_constraint_keeps_the_constrained_body_on_the_joint() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let dae = Compiler::new()
         .model("Modelica.Mechanics.MultiBody.Examples.Constraints.UniversalConstraint")
         .source_root(root.to_str().expect("MSL root path is UTF-8"))
@@ -487,9 +474,7 @@ fn a_split_circle_alternate_travels_as_a_faithful_delta() {
 
 #[test]
 fn msl_universal_constraint_alternates_travel_as_faithful_deltas() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     assert_chart_deltas_are_faithful(&lowered_msl(
         &root,
         "Modelica.Mechanics.MultiBody.Examples.Constraints.UniversalConstraint",
@@ -500,9 +485,7 @@ fn msl_universal_constraint_alternates_travel_as_faithful_deltas() {
 /// every alternate, so each charted MSL model is lowered here under it.
 #[test]
 fn msl_revolute_and_prismatic_alternates_match_their_from_scratch_owners() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     for model in [
         "Modelica.Mechanics.MultiBody.Examples.Constraints.RevoluteConstraint",
         "Modelica.Mechanics.MultiBody.Examples.Constraints.PrismaticConstraint",

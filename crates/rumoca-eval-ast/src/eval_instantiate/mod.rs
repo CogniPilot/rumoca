@@ -235,8 +235,8 @@ fn eval_param_ref(
         if let Some(val) = expr_to_bool(&mod_value.value) {
             return Some(val);
         }
-        if let Some(source_scope) = mod_value.source_scope.as_ref() {
-            let scope_prefix = source_scope.to_flat_string();
+        if let Some(source_scope) = mod_value.written_scope() {
+            let scope_prefix = source_scope.path().to_flat_string();
             if let Some(val) = eval_scoped_string_condition_with_depth(
                 &mod_value.value,
                 ConditionEvalEnv {
@@ -671,9 +671,8 @@ fn lookup_exact_component_ref(
             return Some((
                 mod_value.value.clone(),
                 mod_value
-                    .source_scope
-                    .as_ref()
-                    .map(ast::QualifiedName::to_flat_string)
+                    .written_scope()
+                    .map(|scope| scope.path().to_flat_string())
                     .or_else(|| parent_dotted_scope(candidate)),
             ));
         }

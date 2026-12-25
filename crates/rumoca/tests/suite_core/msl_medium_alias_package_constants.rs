@@ -40,7 +40,7 @@ fn real_elements(expression: &Expression) -> Option<Vec<f64>> {
 
 #[test]
 fn every_medium_takes_moist_air_reference_composition_on_every_flatten() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let media = root.join("Modelica 4.1.0/Media/package.mo");
     for run in 0..RUNS {
         let flat = Compiler::new()
@@ -99,7 +99,7 @@ fn dae_meaning(dae: &rumoca_ir_dae::Dae) -> serde_json::Value {
 /// builds the DAE, and every run gives the same one.
 #[test]
 fn psychrometric_data_compiles_to_the_same_dae_on_every_run() {
-    let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let media = root.join("Modelica 4.1.0/Media/package.mo");
     let mut first = None;
     for run in 0..RUNS {

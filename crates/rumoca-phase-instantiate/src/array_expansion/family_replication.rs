@@ -231,6 +231,13 @@ fn path_is_under(path: &str, prefix: &str) -> bool {
             && path.as_bytes()[prefix.len()] == b'.')
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Arrays this thread derived from a template, so a test can prove its
+    /// model really took the replication path rather than the scalar fallback.
+    pub(super) static REPLICATED_FAMILIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Derive every remaining domain point from the already-instantiated template.
 pub(super) fn replicate_template(
     ctx: &mut InstantiateContext,
@@ -238,6 +245,8 @@ pub(super) fn replicate_template(
     before: &ReplicationWatermarks,
     request: &ReplicationRequest<'_>,
 ) -> InstantiateResult<()> {
+    #[cfg(test)]
+    REPLICATED_FAMILIES.set(REPLICATED_FAMILIES.get() + 1);
     let depth = request.subscript_depth();
     let segment = request.segment().to_string();
     // Rendered instance segments enclosing the array component. Reindexing is

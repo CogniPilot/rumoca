@@ -54,6 +54,7 @@ pub use modification_merge::{ClassifyNested, MergeRefusal, NestedArguments};
 mod nodes;
 mod operator_record;
 pub mod scope;
+mod scope_view;
 mod semantic_identity;
 mod source_identity;
 pub mod state_machines;
@@ -103,6 +104,7 @@ pub use instance::{
     ModificationValue, QualifiedName, RecordConstructorInput, RecordConstructorTable,
 };
 pub use scope::{Import as ScopeImport, InheritedMember, Scope, ScopeKind, ScopeTree};
+pub use scope_view::ScopeView;
 pub use state_machines::{State, StateMachine, StateMachineState, StateMachines, Transition};
 pub use types::{
     ArrayType, BuiltinType, ClassKind, ClassType as TypeClassType, EnumerationType, FunctionType,

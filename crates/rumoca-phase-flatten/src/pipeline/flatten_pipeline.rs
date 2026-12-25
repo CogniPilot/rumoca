@@ -50,9 +50,30 @@ impl<'a> OverlayScopeIndex<'a> {
     /// body — answers `None`, because no occurrence identity exists for it.
     pub(crate) fn class_occurrence(
         &self,
-        scope: &ast::QualifiedName,
+        scope: ast::ScopeView<'_>,
     ) -> Option<rumoca_core::InstanceId> {
-        self.classes.get(scope).map(|class| class.instance_id)
+        self.body(scope).map(|class| class.instance_id)
+    }
+
+    /// The class body Instantiate built at the scope's path. A lexical scope
+    /// is looked up by its class name the same way.
+    fn body(&self, scope: ast::ScopeView<'_>) -> Option<&'a ast::ClassInstanceData> {
+        self.classes.get(scope.path()).copied()
+    }
+
+    /// The name of the class whose scope `scope` is: the class its path names
+    /// if there is one, otherwise the lexical class of the body at the path.
+    fn class_name(
+        &self,
+        scope: ast::ScopeView<'_>,
+        class_index: &ast::ClassDefIndex<'_>,
+    ) -> Option<String> {
+        if scope.class_def(class_index).is_some() {
+            return Some(scope.path().to_flat_string());
+        }
+        self.body(scope)
+            .and_then(|class_data| class_data.source_scope.as_ref())
+            .map(ast::QualifiedName::to_flat_string)
     }
 }
 
@@ -118,8 +139,7 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         component_override_map,
     );
     let declaration_scope = instance
-        .declaration_source_scope
-        .as_ref()
+        .declaration_scope()
         .ok_or_else(|| missing_source_scope_error(instance, tree, "declaration"))?;
     let mut declaration = cached_import_map_for_instance_scope(
         declaration_scope,
@@ -161,7 +181,7 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         declaration: &declaration,
         binding_expr,
     })?;
-    if let Some(binding_scope) = instance.binding_source_scope.as_ref()
+    if let Some(binding_scope) = instance.binding_scope()
         && let Some(binding_expr) = binding_expr
     {
         augment_imports_for_expr(
@@ -184,10 +204,10 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         binding_expr,
     });
     let attribute_function_scopes = instance
-        .attribute_source_scopes
-        .iter()
+        .attribute_scopes()
         .filter_map(|(attr_name, scope)| {
-            semantic_function_scope_for_instance_scope(scope, class_index, scope_index)
+            scope_index
+                .class_name(scope, class_index)
                 .map(|function_scope| (attr_name.clone(), function_scope))
         })
         .collect();
@@ -196,14 +216,10 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         declaration,
         binding,
         attributes,
-        declaration_function_scope: semantic_function_scope_for_instance_scope(
-            declaration_scope,
-            class_index,
-            scope_index,
-        ),
-        binding_function_scope: instance.binding_source_scope.as_ref().and_then(|scope| {
-            semantic_function_scope_for_instance_scope(scope, class_index, scope_index)
-        }),
+        declaration_function_scope: scope_index.class_name(declaration_scope, class_index),
+        binding_function_scope: instance
+            .binding_scope()
+            .and_then(|scope| scope_index.class_name(scope, class_index)),
         attribute_function_scopes,
     })
 }
@@ -225,13 +241,9 @@ fn binding_import_context_for_instance(
     if !(request.instance.binding_from_modification && request.binding_expr.is_some()) {
         return Ok(Arc::clone(request.declaration));
     }
-    let binding_scope = request
-        .instance
-        .binding_source_scope
-        .as_ref()
-        .ok_or_else(|| {
-            missing_source_scope_error(request.instance, request.tree, "modifier binding")
-        })?;
+    let binding_scope = request.instance.binding_scope().ok_or_else(|| {
+        missing_source_scope_error(request.instance, request.tree, "modifier binding")
+    })?;
     let mut imports = cached_import_map_for_instance_scope(
         binding_scope,
         request.tree,
@@ -257,8 +269,7 @@ fn attribute_import_contexts_for_instance(
 ) -> rustc_hash::FxHashMap<String, Arc<qualify::ImportMap>> {
     request
         .instance
-        .attribute_source_scopes
-        .iter()
+        .attribute_scopes()
         .map(|(attr_name, scope)| {
             let mut imports = cached_import_map_for_instance_scope(
                 scope,
@@ -292,32 +303,6 @@ fn attribute_import_contexts_for_instance(
         .collect()
 }
 
-fn semantic_function_scope_for_instance_scope(
-    scope: &ast::QualifiedName,
-    class_index: &ast::ClassDefIndex<'_>,
-    scope_index: &OverlayScopeIndex<'_>,
-) -> Option<String> {
-    let scope_name = scope.to_flat_string();
-    if class_index.get_by_qualified_name(&scope_name).is_some() {
-        return Some(scope_name);
-    }
-    if let Some(class_data) = scope_index.classes.get(scope)
-        && let Some(source_scope) = class_data.source_scope.as_ref()
-    {
-        return Some(source_scope.to_flat_string());
-    }
-    let component = scope_index.components.get(scope)?;
-    component
-        .type_def_id
-        .and_then(|def_id| class_index.qualified_name(def_id).map(str::to_string))
-        .or_else(|| {
-            component
-                .declaration_source_scope
-                .as_ref()
-                .map(|s| s.to_flat_string())
-        })
-}
-
 struct OverrideImportData {
     package_names: Vec<String>,
 }
@@ -337,10 +322,13 @@ fn override_import_data_for_instance(
 }
 
 fn override_import_data_for_qualified_scope(
-    scope: &ast::QualifiedName,
+    scope: ast::ScopeView<'_>,
     component_override_map: &ComponentOverrideMap,
 ) -> OverrideImportData {
-    override_import_data_for_component_path(&scope.to_component_path(), component_override_map)
+    override_import_data_for_component_path(
+        &scope.path().to_component_path(),
+        component_override_map,
+    )
 }
 
 fn override_import_data_for_component_path(
@@ -450,7 +438,7 @@ fn missing_source_scope_error(
 }
 
 fn augment_imports_for_instance_exprs(
-    scope: &ast::QualifiedName,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     instance: &ast::InstanceData,
@@ -488,14 +476,14 @@ fn instance_attribute_expr<'a>(
 }
 
 fn augment_imports_for_expr(
-    scope: &ast::QualifiedName,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     expr: &ast::Expression,
     imports: &mut qualify::ImportMap,
     scope_index: &OverlayScopeIndex<'_>,
 ) {
-    let Some(class_name) = class_scope_name_for_scope(scope, tree, class_index, scope_index) else {
+    let Some(class_name) = scope_index.class_name(scope, class_index) else {
         return;
     };
     let Some(class_def) = class_index.get_by_qualified_name(&class_name) else {
@@ -505,32 +493,6 @@ fn augment_imports_for_expr(
         return;
     };
     collect_expr_first_segment_aliases(tree, class_index, scope_id, &class_name, expr, imports);
-}
-
-fn class_scope_name_for_scope(
-    scope: &ast::QualifiedName,
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    scope_index: &OverlayScopeIndex<'_>,
-) -> Option<String> {
-    let scope_name = scope.to_flat_string();
-    if class_index.get_by_qualified_name(&scope_name).is_some() {
-        return Some(scope_name);
-    }
-    if let Some(class_name) = scope_index
-        .classes
-        .get(scope)
-        .and_then(|class_data| class_data.source_scope.as_ref())
-        .map(ast::QualifiedName::to_flat_string)
-    {
-        return Some(class_name);
-    }
-    scope_index.components.get(scope).and_then(|component| {
-        component
-            .type_def_id
-            .and_then(|def_id| tree.def_map.get(&def_id).cloned())
-            .or_else(|| (!component.type_name.is_empty()).then(|| component.type_name.clone()))
-    })
 }
 
 fn collect_expr_first_segment_aliases(
@@ -643,32 +605,33 @@ fn class_has_referenced_member(
 }
 
 fn cached_import_map_for_instance_scope<'tree>(
-    scope: &ast::QualifiedName,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     cache: &mut ImportCaches,
     scope_index: &OverlayScopeIndex<'_>,
 ) -> Arc<qualify::ImportMap> {
-    if let Some(imports) = cache.instance.get(scope) {
+    if let Some(imports) = cache.instance.get(scope.path()) {
         return Arc::clone(imports);
     }
     let imports = import_map_for_instance_scope(scope, tree, class_index, cache, scope_index);
     let imports = Arc::new(imports);
-    cache.instance.insert(scope.clone(), Arc::clone(&imports));
+    cache
+        .instance
+        .insert(scope.path().clone(), Arc::clone(&imports));
     imports
 }
 
 fn import_map_for_instance_scope<'tree>(
-    scope: &ast::QualifiedName,
+    scope: ast::ScopeView<'_>,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     cache: &mut ImportCaches,
     scope_index: &OverlayScopeIndex<'_>,
 ) -> qualify::ImportMap {
-    let scope_name = scope.to_flat_string();
+    let scope_name = scope.path().to_flat_string();
     let mut imports = scope_index
-        .classes
-        .get(scope)
+        .body(scope)
         .map(|class_data| {
             let mut imports: qualify::ImportMap =
                 class_data.resolved_imports.iter().cloned().collect();
@@ -685,7 +648,7 @@ fn import_map_for_instance_scope<'tree>(
         })
         .unwrap_or_default();
     if class_index.get_by_qualified_name(&scope_name).is_some() {
-        qualify::collect_imports_for_source_scope(class_index, scope, &mut imports);
+        qualify::collect_imports_for_source_scope(class_index, scope.path(), &mut imports);
         collect_lexical_constant_aliases_for_scope(tree, class_index, scope, &[], &mut imports);
     }
     qualify::collect_lexical_package_aliases(class_index, &scope_name, &mut imports);
@@ -703,8 +666,9 @@ fn cached_source_import_map<'tree>(
     }
     let mut imports = qualify::ImportMap::default();
     qualify::collect_imports_for_source_scope(class_index, source_scope, &mut imports);
-    collect_lexical_constant_aliases_for_scope(tree, class_index, source_scope, &[], &mut imports);
-    if let Some(source_def_id) = source_scope_def_id(class_index, source_scope) {
+    let lexical = ast::ScopeView::Lexical(source_scope);
+    collect_lexical_constant_aliases_for_scope(tree, class_index, lexical, &[], &mut imports);
+    if let Some(source_def_id) = source_scope_def_id(class_index, lexical) {
         qualify::extend_imports_if_absent(
             &mut imports,
             &class_index.lexical_package_aliases(source_def_id),
@@ -718,7 +682,7 @@ fn cached_source_import_map<'tree>(
 fn extend_cached_lexical_constant_aliases<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    source_scope: &ast::QualifiedName,
+    source_scope: ast::ScopeView<'_>,
     active_packages: &[String],
     imports: &mut Arc<qualify::ImportMap>,
     cache: &mut rustc_hash::FxHashMap<(ast::QualifiedName, Vec<String>), Arc<qualify::ImportMap>>,
@@ -727,7 +691,7 @@ fn extend_cached_lexical_constant_aliases<'tree>(
     if active_packages.is_empty() {
         return;
     }
-    let key = (source_scope.clone(), active_packages.to_vec());
+    let key = (source_scope.path().clone(), active_packages.to_vec());
     let aliases = if let Some(aliases) = cache.get(&key) {
         Arc::clone(aliases)
     } else {
@@ -749,7 +713,7 @@ fn extend_cached_lexical_constant_aliases<'tree>(
 fn collect_lexical_constant_aliases_for_scope<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    source_scope: &ast::QualifiedName,
+    source_scope: ast::ScopeView<'_>,
     active_packages: &[String],
     imports: &mut qualify::ImportMap,
 ) {
@@ -766,9 +730,9 @@ fn collect_lexical_constant_aliases_for_scope<'tree>(
 
 fn source_scope_def_id(
     class_index: &ast::ClassDefIndex<'_>,
-    source_scope: &ast::QualifiedName,
+    source_scope: ast::ScopeView<'_>,
 ) -> Option<rumoca_core::DefId> {
-    class_index.def_id_by_qualified_name(&source_scope.to_flat_string())
+    class_index.def_id_by_qualified_name(&source_scope.path().to_flat_string())
 }
 
 pub(crate) fn process_component_instances_for_flatten(

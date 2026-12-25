@@ -320,62 +320,9 @@ fn format_is_stable_over_repo_example_models() {
     }
 }
 
-/// The vendored MSL checkout, when the `target/msl` cache has been populated.
-fn cached_msl_source_root() -> Option<PathBuf> {
-    let root =
-        crate_manifest_dir().join("../../target/msl/ModelicaStandardLibrary-4.1.0/Modelica 4.1.0");
-    root.is_dir().then_some(root)
-}
-
-/// Message used both when skipping the sweep and when refusing to skip it.
-const MSL_SWEEP_SKIP_MESSAGE: &str =
-    "cached MSL not found under target/msl; skipping MSL formatter stability sweep";
-const MSL_SWEEP_REQUIRED_MARKER: &str = "../../target/msl/formatter-stability-required";
-
-/// Fail closed when the cache is missing but the sweep was demanded.
-///
-/// CI writes a fixed marker beside the MSL cache before populating it, so a
-/// fetch failure must fail this 2500-file sweep instead of silently turning it
-/// into a no-op. Same contract as `fmt_msl_copy_has_no_drift_and_bad_file_is_rewritten` in
-/// `crates/rumoca/tests/cli_fmt_lint.rs`, expressed with `assert!` so the check
-/// carries no bare panic (review-scan panic-discipline).
-fn resolve_msl_sweep_root(cached_root: Option<PathBuf>, require_sweep: bool) -> Option<PathBuf> {
-    assert!(
-        cached_root.is_some() || !require_sweep,
-        "formatter stability marker is present: {MSL_SWEEP_SKIP_MESSAGE}"
-    );
-    cached_root
-}
-
-fn msl_sweep_is_required() -> bool {
-    crate_manifest_dir()
-        .join(MSL_SWEEP_REQUIRED_MARKER)
-        .is_file()
-}
-
-#[test]
-#[should_panic(expected = "formatter stability marker is present")]
-fn missing_msl_cache_fails_closed_when_the_sweep_is_required() {
-    let _ = resolve_msl_sweep_root(None, true);
-}
-
-#[test]
-fn missing_msl_cache_skips_only_when_the_sweep_is_not_required() {
-    assert!(resolve_msl_sweep_root(None, false).is_none());
-    let cached = PathBuf::from("target/msl");
-    assert_eq!(
-        resolve_msl_sweep_root(Some(cached.clone()), true),
-        Some(cached)
-    );
-}
-
 #[test]
 fn format_is_stable_over_cached_msl() {
-    let Some(root) = resolve_msl_sweep_root(cached_msl_source_root(), msl_sweep_is_required())
-    else {
-        eprintln!("{MSL_SWEEP_SKIP_MESSAGE}");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR")).join("Modelica 4.1.0");
     let mut files = Vec::new();
     collect_modelica_files(&root, &mut files);
     files.sort();

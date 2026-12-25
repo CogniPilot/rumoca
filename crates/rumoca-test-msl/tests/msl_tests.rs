@@ -488,6 +488,9 @@ struct MslModelResult {
     /// Relation settles kept on a coordinate surface (ME-EVENT-008).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relation_surface_settles: Option<u64>,
+    /// Compile requests the execution backend declined.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    native_declines: Vec<rumoca_sim::SimNativeDecline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sim_trace_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

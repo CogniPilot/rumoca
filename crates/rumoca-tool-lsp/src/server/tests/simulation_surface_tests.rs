@@ -445,10 +445,7 @@ fn compile_model_for_simulation_handles_real_examples_ball_with_msl_root() {
         // .vscode/settings.json source root `.../Modelica 4.1.0` (no
         // ModelicaServices sibling). Reported failure: "Ball failed in
         // Typecheck: undefined type: `ModelicaServices.Types.SolverMethod`".
-        let Some(msl_root) = cached_msl_source_root() else {
-            eprintln!("SKIP: MSL cache not present");
-            return;
-        };
+        let msl_root = msl_source_root();
         let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let focus = workspace.join("examples/models/Ball.mo");
         assert!(focus.is_file(), "repo Ball.mo expected");
@@ -497,10 +494,7 @@ fn compile_model_for_simulation_still_fails_models_that_use_broken_library_alias
         // Counterpart to the Ball test above: deferring unresolvable alias
         // targets must not weaken checking for models that actually USE the
         // alias — they keep failing in Typecheck with the missing target.
-        let Some(msl_root) = cached_msl_source_root() else {
-            eprintln!("SKIP: MSL cache not present");
-            return;
-        };
+        let msl_root = msl_source_root();
         let temp = new_temp_dir("compile-uses-broken-alias");
         let focus = temp.join("UsesClocked.mo");
         std::fs::write(

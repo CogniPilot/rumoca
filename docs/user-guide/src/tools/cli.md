@@ -106,7 +106,13 @@ rumoca cache prune           # remove oldest cache files until under a size limi
 ```
 
 Both accept `--root` (or the global `--cache-dir`) to operate on a
-non-default location.
+non-default location. Sizes are disk space: each entry's allocated blocks
+plus one block for its access marker.
+
+The cache also limits itself. Writes check its size at most once every 10
+minutes; once it holds more than 10 GiB, the following writes each trim one
+of its shards, removing the least recently used entries, until it is back
+near 8 GiB. No single write walks the whole cache.
 
 ## `rumoca completions`
 

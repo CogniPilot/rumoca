@@ -518,15 +518,28 @@ impl rumoca_solver::SolveExecutionBackend for CraneliftExecutionBackend {
         owners: &rumoca_ir_solve::ContinuousRefreshOwners,
         schedule: &rumoca_ir_solve::ExactRefreshAssignmentSchedule,
     ) -> Result<Rc<dyn rumoca_solver::CompiledSolveAssignmentSchedule>, String> {
-        let compiled = rumoca_exec_cranelift::compile_exact_assignment_schedule_with_pure_calls(
+        self.compile_assignment_schedules(source, owners, std::slice::from_ref(schedule))?
+            .pop()
+            .ok_or_else(|| "one assignment schedule compiled to no entry".to_string())
+    }
+
+    fn compile_assignment_schedules(
+        &self,
+        source: &rumoca_ir_solve::ComputeBlock,
+        owners: &rumoca_ir_solve::ContinuousRefreshOwners,
+        schedules: &[rumoca_ir_solve::ExactRefreshAssignmentSchedule],
+    ) -> Result<Vec<Rc<dyn rumoca_solver::CompiledSolveAssignmentSchedule>>, String> {
+        let compiled = rumoca_exec_cranelift::compile_exact_assignment_schedules_with_pure_calls(
             source,
             owners,
-            schedule,
+            schedules,
             &self.pure_calls,
-        );
-        compiled
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(compiled
+            .into_iter()
             .map(|compiled| Rc::new(CraneliftAssignmentSchedule(compiled)) as Rc<_>)
-            .map_err(|error| error.to_string())
+            .collect())
     }
 
     fn compile_issued_assignment_rows(

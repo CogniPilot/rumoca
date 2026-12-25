@@ -1399,6 +1399,27 @@ pub struct SolveEventPartition {
     pub delays: SolveDelayPartition,
 }
 
+impl SolveEventPartition {
+    /// The roots a [`EventPassStep::FrozenRelationRefresh`] encodes, in root
+    /// order: every root with relation memory whose refresh role is not
+    /// [`RootRelationRefreshRole::AlgebraicDependent`]. They read no projected
+    /// coordinate, so their side is exact under the current `pre` and
+    /// parameters (SPEC_0044 ME-EVENT-006). Executors walk this list; none
+    /// decides membership itself.
+    pub fn frozen_refresh_roots(&self) -> Vec<usize> {
+        self.root_relation_memory_targets
+            .iter()
+            .enumerate()
+            .filter(|(root, target)| {
+                target.is_some()
+                    && self.root_relation_refresh_roles.get(*root)
+                        != Some(&RootRelationRefreshRole::AlgebraicDependent)
+            })
+            .map(|(root, _)| root)
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum RootRelationRefreshRole {
     #[default]

@@ -7,16 +7,8 @@
 //! expression. Instantiating the derivative keeps it as the field of the
 //! rebuilt record value instead of failing the field projection.
 
-use std::path::PathBuf;
-
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
-
-fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    root.is_dir().then_some(root)
-}
 
 const SOURCE: &str = r#"
 model WaterDensityConstraint
@@ -31,10 +23,7 @@ end WaterDensityConstraint;
 
 #[test]
 fn a_supplied_derivative_reads_a_field_of_a_multi_statement_record_result() {
-    let Some(root) = msl_root() else {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let compiled = Compiler::new()
         .model("WaterDensityConstraint")
         .source_root(root.to_string_lossy().as_ref())

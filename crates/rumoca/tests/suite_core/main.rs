@@ -201,6 +201,7 @@ mod formal_stage_kernels;
 mod formal_state_candidates;
 mod forward_param_jacobian_test;
 mod forwarding_function_constraint;
+mod friction_mode_after_pre_advance;
 mod function_assertion_message_projection;
 mod function_assertion_scopes;
 mod function_branch_assertions;

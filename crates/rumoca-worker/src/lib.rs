@@ -923,6 +923,11 @@ pub struct WorkerModelResult {
     /// Relation settles kept on a coordinate surface (SPEC_0044 ME-EVENT-008),
     /// summed over roots; absent when none.
     pub relation_surface_settles: Option<u64>,
+    /// Compile requests the execution backend declined while this model was
+    /// prepared and simulated, each with its reason and count; the run took
+    /// another path for every one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_declines: Vec<rumoca_sim::SimNativeDecline>,
     pub ir_dae_file: Option<String>,
     pub ir_solve_file: Option<String>,
     pub ir_solve_error: Option<String>,
@@ -1097,6 +1102,7 @@ impl WorkerModelResult {
             sim_settings: None,
             shared_value_proof_failures: None,
             relation_surface_settles: None,
+            native_declines: Vec::new(),
             ir_dae_file: None,
             ir_solve_file: None,
             ir_solve_error: None,

@@ -7,22 +7,8 @@
 //! executes as the linear solve `dgesv` computes, reporting a singular matrix
 //! through `info`.
 
-use std::path::PathBuf;
-
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
-
-pub(super) fn msl_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    let available =
-        root.join("Complex.mo").is_file() && root.join("Modelica 4.1.0/package.mo").is_file();
-    assert!(
-        !cfg!(feature = "msl-sim-tests") || available,
-        "required MSL fixture is missing; run cargo xtask repo modelica-deps ensure"
-    );
-    available.then_some(root)
-}
 
 const SOURCE: &str = r#"
 model MatricesSolve
@@ -32,10 +18,7 @@ end MatricesSolve;
 
 #[test]
 fn matrices_solve_executes_its_lapack_linear_solve() {
-    let Some(root) = msl_root() else {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let compiled = Compiler::new()
         .model("MatricesSolve")
         .source_root(root.to_string_lossy().as_ref())

@@ -7,8 +7,6 @@
 //! initializing it gives its start value and the one algorithm section
 //! drawing from it updates, so each event draws exactly once.
 
-use std::path::PathBuf;
-
 use rumoca::Compiler;
 use rumoca_core::native_body::{ForeignStateCell, NativeBody, NativeScalar};
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
@@ -141,12 +139,7 @@ fn impure_draws_advance_the_library_state_once_per_event() {
 /// values OpenModelica's run of the MSL 4.1 C sources reports.
 #[test]
 fn msl_impure_random_reproduces_the_c_sources() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    if !root.is_dir() {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    }
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let model = "Modelica.Math.Random.Examples.GenerateRandomNumbers";
     let compiled = Compiler::new()
         .model(model)

@@ -582,14 +582,8 @@ fn write_test_source_root(root: &Path, package_name: &str) -> PathBuf {
     lib
 }
 
-fn cached_msl_source_root() -> Option<PathBuf> {
-    let cache_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("target/msl");
-    let root = cache_dir
-        .join("ModelicaStandardLibrary-4.1.0")
-        .join("Modelica 4.1.0");
-    root.is_dir().then_some(root)
+fn msl_source_root() -> PathBuf {
+    rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR")).join("Modelica 4.1.0")
 }
 
 #[test]
@@ -1063,12 +1057,7 @@ fn source_root_load_primitive_loads_source_roots() {
 #[test]
 fn msl_live_diagnostics_do_not_load_libraries_when_source_requires_them() {
     run_async_test(async {
-        let Some(msl_root) = cached_msl_source_root() else {
-            eprintln!(
-                "msl_live_diagnostics_do_not_load_libraries_when_source_requires_them: cached MSL not found under target/msl"
-            );
-            return;
-        };
+        let msl_root = msl_source_root();
         let temp = new_temp_dir("msl-live-diagnostics");
         let active_path = temp.join("active.mo");
         let active_uri = Url::from_file_path(&active_path).expect("file uri");

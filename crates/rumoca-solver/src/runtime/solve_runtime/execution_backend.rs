@@ -293,6 +293,21 @@ pub trait SolveExecutionBackend {
         Err("assignment schedules are not compiled by this backend".into())
     }
 
+    /// Compile every schedule of one model: one compiled schedule each, in the
+    /// order of `schedules`. A backend that can compile what they have in
+    /// common once overrides this.
+    fn compile_assignment_schedules(
+        &self,
+        source: &solve::ComputeBlock,
+        owners: &solve::ContinuousRefreshOwners,
+        schedules: &[solve::ExactRefreshAssignmentSchedule],
+    ) -> Result<Vec<Rc<dyn CompiledSolveAssignmentSchedule>>, String> {
+        schedules
+            .iter()
+            .map(|schedule| self.compile_assignment_schedule(source, owners, schedule))
+            .collect()
+    }
+
     /// Compile issued ordered assignment rows: each row's outputs commit to
     /// its slot targets before the next row runs, and seeded rows read their
     /// AD seed from the issued seed slots. A torn sweep's causal chain and a

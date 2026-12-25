@@ -11,6 +11,7 @@ use super::session_impl::{
 };
 use super::session_impl_source_root_loads::EmbeddedNumericsAccess;
 use super::*;
+use crate::cache_store::FamilyDir;
 use crate::instrumentation::{
     record_declaration_index_query_hit, record_declaration_index_query_miss,
     record_scope_query_hit, record_scope_query_miss,
@@ -440,7 +441,7 @@ impl Session {
 
     pub(crate) fn read_source_root_semantic_summary_from_cache(
         &self,
-        cache_dir: Option<&Path>,
+        cache_dir: Option<&FamilyDir>,
         source_set_key: &str,
     ) -> Option<SourceRootSemanticSummary> {
         let docs = self.source_root_parsed_documents(source_set_key)?;
@@ -451,7 +452,7 @@ impl Session {
 
     pub(crate) fn build_and_write_source_root_semantic_summary(
         &mut self,
-        cache_dir: Option<&Path>,
+        cache_dir: Option<&FamilyDir>,
         source_set_key: &str,
         source_root_path: &Path,
     ) -> Option<SourceRootSemanticSummary> {
@@ -474,7 +475,7 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn hydrate_source_root_semantic_summary_from_cache(
         &mut self,
-        cache_dir: Option<&Path>,
+        cache_dir: Option<&FamilyDir>,
         source_set_key: &str,
     ) -> bool {
         let Some(summary) =
@@ -496,7 +497,7 @@ impl Session {
         self.set_source_root_path(source_set_key, source_root_path);
         let summary_cache_dir = resolve_semantic_summary_cache_dir_from_root(cache_root);
         if let Some(summary) = self.read_source_root_semantic_summary_from_cache(
-            summary_cache_dir.as_deref(),
+            summary_cache_dir.as_ref(),
             source_set_key,
         ) {
             self.set_source_root_activity_running(
@@ -517,7 +518,7 @@ impl Session {
             SourceRootActivityKind::ColdIndexBuild,
         );
         let Some(summary) = self.build_and_write_source_root_semantic_summary(
-            summary_cache_dir.as_deref(),
+            summary_cache_dir.as_ref(),
             source_set_key,
             source_root_path,
         ) else {

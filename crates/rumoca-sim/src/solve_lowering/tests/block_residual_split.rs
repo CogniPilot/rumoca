@@ -11,7 +11,7 @@ use rumoca_ir_solve::{self as solve, BlockResidualSplit};
 use rumoca_solver::{block_residual_split_counts, reset_block_residual_split_counts};
 
 use super::super::entry::lower_dae_for_simulation;
-use super::tangent_jacobian::{LOOPS, affine_chain, compile_with_roots, msl_root};
+use super::tangent_jacobian::{LOOPS, affine_chain, compile_with_roots};
 use crate::{SimOptions, SimResult, simulate_dae};
 use rumoca_solver::SimExecutionPolicy;
 
@@ -283,9 +283,7 @@ fn a_failing_invariant_call_fails_as_the_unsplit_programs_do() {
 
 #[test]
 fn fourbar1_splits_are_exact() {
-    let Some(root) = msl_root() else {
-        return;
-    };
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let dae = compile_with_roots(
         "model SplitFourbar1\n  extends Modelica.Mechanics.MultiBody.Examples.Loops.Fourbar1;\nend SplitFourbar1;\n",
         "SplitFourbar1",

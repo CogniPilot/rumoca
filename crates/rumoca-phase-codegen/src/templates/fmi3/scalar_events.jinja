@@ -506,6 +506,46 @@ static {{ prefix }}Status rmc_relation_refresh(ModelInstance* m, bool algebraic_
     return {{ prefix }}OK;
 }
 
+/* ME-EVENT-006: the later event pass's frozen refresh encodes exactly the
+   roots Solve IR lists (frozen_refresh_roots); it decides nothing itself. */
+static const size_t rmc_frozen_refresh_roots[{{ [ev.frozen_refresh_roots|length, 1]|max }}] = { {% for root in ev.frozen_refresh_roots %}{{ root }},{% else %}0{% endfor %} };
+#define RMC_FROZEN_REFRESH_COUNT {{ ev.frozen_refresh_roots|length }}
+
+static bool rmc_frozen_refresh_listed(size_t root) {
+    for (size_t k = 0; k != RMC_FROZEN_REFRESH_COUNT; ++k) {
+        if (rmc_frozen_refresh_roots[k] == root) return true;
+    }
+    return false;
+}
+
+static {{ prefix }}Status rmc_frozen_relation_refresh(ModelInstance* m, bool* changed) {
+    double roots[{{ [nroots, 1]|max }}] = {0};
+    *changed = false;
+    if (RMC_FROZEN_REFRESH_COUNT == 0) return {{ prefix }}OK;
+    if (rmc_eval_roots(m, roots) != {{ prefix }}OK) return {{ prefix }}Error;
+    size_t kept = 0;
+    for (size_t k = 0; k < m->rmc_override_count; ++k) {
+        size_t root = m->rmc_override_root[k];
+        if (!rmc_frozen_refresh_listed(root) || roots[root] == 0.0 || rmc_memory_value(roots[root]) == m->rmc_override_value[k]) {
+            m->rmc_override_root[kept] = root;
+            m->rmc_override_value[kept] = m->rmc_override_value[k];
+            ++kept;
+        } else {
+            *changed = true;
+        }
+    }
+    m->rmc_override_count = kept;
+    for (size_t k = 0; k != RMC_FROZEN_REFRESH_COUNT; ++k) {
+        size_t root = rmc_frozen_refresh_roots[k];
+        long target = rmc_root_memory[root];
+        if (target < 0 || rmc_root_overridden(m, root)) continue;
+        double value = rmc_memory_value(rmc_orient_root(roots[root], rmc_root_zero[root]));
+        if (!*changed) *changed = memcmp(&m->p[target], &value, sizeof(double)) != 0;
+        m->p[target] = value;
+    }
+    return {{ prefix }}OK;
+}
+
 /* kernel.rs project_event_algebraics: refresh the algebraic coordinate and
    report a change beyond the instance tolerance. */
 static {{ prefix }}Status rmc_event_projection(ModelInstance* m, bool* changed) {
@@ -1035,10 +1075,8 @@ static {{ prefix }}Status rmc_relation_passes(ModelInstance* m, bool* changed_an
     return {{ prefix }}Error;
 }
 
-/* One event pass, as the schedule lists its steps. */
-static {{ prefix }}Status rmc_event_pass(ModelInstance* m, bool* changed) {
-    bool step = false;
-{%- for s in schedule.event_pass %}
+{%- macro event_pass_steps(steps) %}
+{%- for s in steps %}
 {%- if s == "RelationOverrides" %}
     *changed |= rmc_apply_overrides(m);
 {%- elif s == "RuntimeAssignments" %}
@@ -1053,11 +1091,29 @@ static {{ prefix }}Status rmc_event_pass(ModelInstance* m, bool* changed) {
     step = false;
     if (rmc_relation_refresh(m, false, &step) != {{ prefix }}OK) return {{ prefix }}Error;
     if (step && rmc_runtime_assignments(m, &step) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- elif s == "FrozenRelationRefresh" %}
+    /* ME-EVENT-006: after pre advanced, only relations that read no projected
+       coordinate are judged before the relation settle. */
+    step = false;
+    if (rmc_frozen_relation_refresh(m, &step) != {{ prefix }}OK) return {{ prefix }}Error;
+    if (step && rmc_runtime_assignments(m, &step) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif s == "RelationSettle" %}
     if (rmc_relation_settle(m, changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}{{ fail("unsupported-feature:fmi.c.event-step " ~ s) }}{% endif %}
     *changed |= step;
 {%- endfor %}
+{%- endmacro %}
+/* The first event pass, as the schedule lists its steps. */
+static {{ prefix }}Status rmc_event_pass(ModelInstance* m, bool* changed) {
+    bool step = false;
+{{- event_pass_steps(schedule.event_pass) }}
+    return {{ prefix }}OK;
+}
+
+/* Every later event pass, after pre advanced, as the schedule lists its steps. */
+static {{ prefix }}Status rmc_advanced_event_pass(ModelInstance* m, bool* changed) {
+    bool step = false;
+{{- event_pass_steps(schedule.advanced_event_pass) }}
     return {{ prefix }}OK;
 }
 
@@ -1096,7 +1152,10 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
     for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }} && !settled; ++pass) {
         m->rmc_pass = pass;
         bool changed = pass > 0 && rmc_advance_lanes(m);
-        if (rmc_event_pass(m, &changed) != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }
+        /* ME-EVENT-006: the first pass and every pass after pre advanced walk
+           the steps the schedule issued for each. */
+        {{ prefix }}Status pass_status = pass == 0 ? rmc_event_pass(m, &changed) : rmc_advanced_event_pass(m, &changed);
+        if (pass_status != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }
         /* relation_memory.rs: condition memories advance on the settled pass,
            before the next pass advances the pre lanes. */
         if (rmc_discrete_owners(m, &changed, true, false) != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }

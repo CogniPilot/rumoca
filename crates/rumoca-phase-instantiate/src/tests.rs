@@ -1672,3 +1672,64 @@ end P;
         "the scope's answers end with it"
     );
 }
+
+/// An attribute scope is not always a body Instantiate built. An attribute
+/// from a type definition, or from a modifier on an `extends` clause, records
+/// the lexical class it was written in; a component modifier records the body
+/// it was written in. A reader that looks a scope up as a class must keep
+/// finding the class for the first two.
+#[test]
+fn attribute_scopes_name_a_lexical_class_or_the_body_they_were_written_in() {
+    let source = r#"
+package P
+  constant Real lo = 0;
+  type T = Real(min = lo);
+  model Base
+    constant Real s0 = 1;
+    Real b(start = s0);
+  end Base;
+  model Inner
+    Real x;
+  end Inner;
+  model M
+    extends Base(b(start = s1));
+    constant Real s1 = 3;
+    T t;
+    Inner i(x(start = s1));
+  end M;
+end P;
+"#;
+    let file_name = "attribute_scopes.mo";
+    let parsed = rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
+    let mut tree = ast::ClassTree::from_parsed(parsed);
+    tree.source_map.add(file_name, source);
+    let resolved =
+        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve");
+    let instanced = instantiate(resolved, "P.M").expect("P.M should instantiate");
+    let attribute_scope = |path: &str, attribute: &str| {
+        let data = instanced
+            .overlay
+            .components
+            .iter()
+            .map(|(_, data)| data)
+            .find(|data| data.qualified_name.to_flat_string() == path)
+            .unwrap_or_else(|| panic!("{path} should be instantiated"));
+        data.attribute_scope(attribute)
+            .map(|scope| scope.path().to_flat_string())
+    };
+    assert_eq!(
+        attribute_scope("t", "min").as_deref(),
+        Some("P.T"),
+        "`min = lo` is written in the type definition, so it reads `P.lo` from `P.T`"
+    );
+    assert_eq!(
+        attribute_scope("b", "start").as_deref(),
+        Some("P.M"),
+        "`start = s1` is written on M's extends clause, so it reads `s1` from `P.M`"
+    );
+    assert_eq!(
+        attribute_scope("i.x", "start").as_deref(),
+        Some(""),
+        "`x(start = s1)` is written in the root body, so it reads `s1` from there"
+    );
+}

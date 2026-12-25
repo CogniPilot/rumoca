@@ -8,6 +8,7 @@ mod cuda_ode_ladder;
 mod cuda_ode_lane_kernels;
 mod cuda_ode_lane_target_renderer;
 mod cuda_ode_state_manifold;
+mod event_pass_refresh_lists;
 mod in_row_selected_regions;
 mod issue_818;
 mod jax_compact_stencils;

@@ -6,8 +6,6 @@
 //! operands exist only at translation, so their bodies execute there, and a
 //! constant bound to their result is the value the C source gives.
 
-use std::path::PathBuf;
-
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae};
 
@@ -151,12 +149,7 @@ end MslStrings;
 
 #[test]
 fn the_msl_string_functions_fold_at_translation() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/msl/ModelicaStandardLibrary-4.1.0");
-    if !root.is_dir() {
-        eprintln!("skipping: the MSL is not available");
-        return;
-    }
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
     let compiled = Compiler::new()
         .model("MslStrings")
         .source_root(root.to_string_lossy().as_ref())

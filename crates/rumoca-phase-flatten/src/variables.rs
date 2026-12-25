@@ -67,8 +67,8 @@ fn modification_binding_prefix(
     tree: &ast::ClassTree,
 ) -> Result<ast::QualifiedName, FlattenError> {
     instance
-        .binding_source_scope
-        .clone()
+        .binding_scope()
+        .map(|scope| scope.path().clone())
         .ok_or_else(|| missing_instance_source_scope_error(instance, tree, "modifier binding"))
 }
 
@@ -101,9 +101,8 @@ fn attribute_prefix(
     fallback: ast::QualifiedName,
 ) -> ast::QualifiedName {
     instance
-        .attribute_source_scopes
-        .get(attr_name)
-        .cloned()
+        .attribute_scope(attr_name)
+        .map(|scope| scope.path().clone())
         .unwrap_or(fallback)
 }
 
@@ -423,9 +422,8 @@ fn qualify_variable_attribute(
     let attr_prefix = attribute_prefix(ctx.instance, attr_name, ctx.prefix.clone());
     let source_scope = ctx
         .instance
-        .attribute_source_scopes
-        .get(attr_name)
-        .or(ctx.instance.declaration_source_scope.as_ref());
+        .attribute_scope(attr_name)
+        .or_else(|| ctx.instance.declaration_scope());
     let imports = imports_without_component_shadowing(
         ctx.imports.attribute_imports(attr_name),
         source_scope,
@@ -506,11 +504,10 @@ fn references_declaration_component(
     class_index: &ast::ClassDefIndex<'_>,
     expression: &ast::Expression,
 ) -> bool {
-    let Some(scope) = instance.declaration_source_scope.as_ref() else {
-        return false;
-    };
-    let scope = scope.to_flat_string();
-    let Some(class_def) = class_index.get_by_qualified_name(&scope) else {
+    let Some(class_def) = instance
+        .declaration_scope()
+        .and_then(|scope| scope.class_def(class_index))
+    else {
         return false;
     };
     let declarations = class_def
@@ -557,7 +554,7 @@ fn qualify_modification_binding(
     let mod_prefix = modification_binding_prefix(ctx.instance, ctx.tree)?;
     let imports = imports_without_component_shadowing(
         ctx.imports.binding_imports(),
-        ctx.instance.binding_source_scope.as_ref(),
+        ctx.instance.binding_scope(),
         ctx.class_index,
         expr,
     );
@@ -583,7 +580,7 @@ fn qualify_declaration_binding(
 ) -> Result<rumoca_core::Expression, FlattenError> {
     let imports = imports_without_component_shadowing(
         &ctx.imports.declaration,
-        ctx.instance.declaration_source_scope.as_ref(),
+        ctx.instance.declaration_scope(),
         ctx.class_index,
         expr,
     );
@@ -616,16 +613,12 @@ fn qualify_declaration_binding(
 /// aliases available for constructors and qualified constants.
 fn imports_without_component_shadowing(
     imports: &ImportMap,
-    source_scope: Option<&ast::QualifiedName>,
+    source_scope: Option<ast::ScopeView<'_>>,
     class_index: &ast::ClassDefIndex<'_>,
     expression: &ast::Expression,
 ) -> ImportMap {
     let mut filtered = imports.clone();
-    if let Some(class_def) = source_scope
-        .map(ast::QualifiedName::to_flat_string)
-        .as_deref()
-        .and_then(|scope| class_index.get_by_qualified_name(scope))
-    {
+    if let Some(class_def) = source_scope.and_then(|scope| scope.class_def(class_index)) {
         for component in class_def.components.keys() {
             filtered.remove(component);
         }

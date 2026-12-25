@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::cache_store::FamilyDir;
 use crate::instrumentation::record_source_root_cache_result;
 use crate::package_layout::{
     collect_source_root_source_files, validate_source_root_package_layout,
@@ -364,7 +365,8 @@ pub(crate) fn resolve_cache_root_dir() -> PathBuf {
 }
 
 fn resolve_source_root_cache_dir_from_override(override_dir: Option<PathBuf>) -> Option<PathBuf> {
-    resolve_cache_root_dir_from_override(override_dir).map(|root| root.join("source-roots"))
+    resolve_cache_root_dir_from_override(override_dir)
+        .map(|root| root.join(crate::cache_store::STORE_DIR))
 }
 
 pub fn resolve_source_root_cache_dir() -> Option<PathBuf> {
@@ -375,15 +377,15 @@ fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
-fn usable_cache_dir(cache_dir: Option<PathBuf>) -> Option<PathBuf> {
+fn usable_cache_dir(cache_dir: Option<FamilyDir>) -> Option<FamilyDir> {
     let cache_dir = cache_dir?;
-    fs::create_dir_all(&cache_dir).ok()?;
+    fs::create_dir_all(cache_dir.path()).ok()?;
     Some(cache_dir)
 }
 
 fn load_source_root_documents_from_artifact_cache(
     files: Vec<HashedSourceRootFile<Vec<u8>>>,
-    cache_dir: Option<&Path>,
+    cache_dir: Option<&FamilyDir>,
     write_misses: bool,
 ) -> Result<(Vec<ParsedSourceDocument>, bool)> {
     let docs = files
@@ -435,7 +437,7 @@ fn parse_source_root_with_artifacts(
     let load_started = Instant::now();
     let (docs, all_hits) = load_source_root_documents_from_artifact_cache(
         input_hash.files,
-        parsed_artifact_cache_dir.as_deref(),
+        parsed_artifact_cache_dir.as_ref(),
         write_misses,
     )
     .with_context(|| format!("parse source-root files under {}", path.display()))?;
@@ -465,10 +467,6 @@ fn parse_source_root_with_artifacts(
             files.len()
         },
     );
-    if cache_status == SourceRootCacheStatus::Miss && write_misses {
-        let prune_root = cache_dir.map(cache_prune_root_for_source_root_cache);
-        crate::cache::maybe_prune_cache_after_write(prune_root.as_deref());
-    }
     timing.total_ms = elapsed_ms(total_started);
     Ok(ParsedSourceRoot {
         documents: docs,
@@ -560,16 +558,6 @@ pub fn parse_source_root_with_string_escape_policy(
         timing,
         string_escape_warnings,
     })
-}
-
-fn cache_prune_root_for_source_root_cache(cache_dir: &Path) -> PathBuf {
-    if cache_dir.file_name().and_then(|name| name.to_str()) == Some("source-roots") {
-        return cache_dir
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| cache_dir.to_path_buf());
-    }
-    cache_dir.to_path_buf()
 }
 
 #[cfg(test)]
@@ -766,7 +754,7 @@ mod tests {
         assert!(path.is_absolute(), "cache dir must be absolute: {path:?}");
         assert_eq!(
             path.file_name().and_then(|name| name.to_str()),
-            Some("source-roots")
+            Some(crate::cache_store::STORE_DIR)
         );
     }
 
@@ -781,27 +769,13 @@ mod tests {
         );
         assert_eq!(
             path.file_name().and_then(|name| name.to_str()),
-            Some("source-roots")
+            Some(crate::cache_store::STORE_DIR)
         );
         assert_eq!(
             path.parent()
                 .and_then(|parent| parent.file_name())
                 .and_then(|name| name.to_str()),
             Some("custom-cache-root")
-        );
-    }
-
-    #[test]
-    fn cache_prune_root_uses_shared_cache_root_for_source_roots_subdir() {
-        let root = PathBuf::from("/tmp/rumoca-cache-root");
-        assert_eq!(
-            cache_prune_root_for_source_root_cache(&root.join("source-roots")),
-            root
-        );
-        let explicit_source_root_cache = PathBuf::from("/tmp/standalone-source-root-cache");
-        assert_eq!(
-            cache_prune_root_for_source_root_cache(&explicit_source_root_cache),
-            explicit_source_root_cache
         );
     }
 

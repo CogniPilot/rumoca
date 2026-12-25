@@ -21,6 +21,7 @@ mod plans;
 mod projection;
 mod range_assignment;
 mod schedule_identity;
+mod schedule_parts;
 mod shared_schedule;
 mod singleton_coverage;
 mod source_outputs;
@@ -68,6 +69,7 @@ pub use native_assignment::{
 };
 pub use output_stores::ScalarProgramOutputStores;
 use range_assignment::ExactAssignmentStore;
+pub use schedule_parts::{SchedulePart, ScheduleParts};
 pub use shared_schedule::SharedAssignmentSchedule;
 use singleton_coverage::exact_singleton_row_owners;
 pub use staged_execution::{

@@ -62,6 +62,7 @@
 //!   host re-derive it from rendered text.
 
 mod decline_log;
+pub use decline_log::take_native_declines;
 pub mod driver;
 pub mod fixed_step;
 pub(crate) mod instance;

@@ -916,13 +916,14 @@ const TEMPLATE_RUNTIME_GROUPS: &[TemplateRuntimeTestGroup] = &[
         test: TEMPLATE_RUNTIME_TEST,
         filters: &["codegen_example_regression::"],
     },
-    // The projected template schema pin lives in the backend runtime test but
-    // needs no external toolchain, so the render group runs it directly.
+    // The projected template schema pin and the refresh-list tests read what
+    // is rendered and need no external toolchain, so the render group runs them.
     TemplateRuntimeTestGroup {
         backend: TemplateRuntimeBackend::Render,
         test: TEMPLATE_RUNTIME_TEST,
         filters: &[
             "dae_template_context_",
+            "event_pass_refresh_lists::",
             "explicit_rhs_targets_reject_implicit_algebraic_models",
         ],
     },
