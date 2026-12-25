@@ -195,7 +195,6 @@ pub(super) fn projection_error_for_rows<M: ImplicitProjectionModel>(
     ))
 }
 
-/// A value projection that ran out of iterations, reported at its worst row.
 /// A projection that stopped at `point`, reported by its worst scaled row.
 /// An assertion confined to that row's reads and broken there leads the
 /// message: it names, in the model's words, why the row could not be solved.

@@ -89,3 +89,24 @@ fn a_solution_that_breaks_an_assertion_fails_once() {
         "a solution is not a stopping point: {error}"
     );
 }
+
+#[test]
+fn an_assertion_reading_outside_the_stopped_row_is_not_asked() {
+    // `z` comes from its own equation, which the failing `x` row does not
+    // read, and `z > 0.5` is broken there too. Only the assertion confined to
+    // the stopped row's reads may lead the error.
+    let source = format!(
+        "model OutsideRead\n{CHECKED}\n  Real x(start = 1);\n  Real y;\n  Real z(start = 0);\n\
+         equation\n  0 = homotopy(x*x + 1, x - 0.1);\n  y = checked(x);\n  z + sin(z) = 0.1;\n  \
+         assert(z > 0.5, \"z must exceed 0.5\");\nend OutsideRead;\n"
+    );
+    let error = simulate("OutsideRead", &source).expect_err("x*x + 1 = 0 has no real root");
+    assert!(
+        error.contains("x must exceed 0.5"),
+        "the row's own assertion leads: {error}"
+    );
+    assert!(
+        !error.contains("z must exceed 0.5"),
+        "an assertion reading outside the stopped row is not asked: {error}"
+    );
+}
