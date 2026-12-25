@@ -223,3 +223,49 @@ fn written_element(element: &SolveValueKind) -> f64 {
 fn unproven(value: &TypedValue) -> Vec<f64> {
     vec![f64::INFINITY; value.elements().len()]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state_selection::loop_closure_tests::pendulum;
+    use solve::{
+        SolveArithmeticProfile, SolveIntegerDomain, SolveRealFormat, SolveScalarType, SolveValue,
+        SolveValueType,
+    };
+
+    /// The trial time and the trial value of an input are chosen, so they are
+    /// what is written. What no level has solved for is not known at all.
+    #[test]
+    fn a_chosen_value_is_off_by_its_rounding_and_an_unsolved_one_by_anything() {
+        let arithmetic =
+            SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+        let typed = |scalar, value: SolveValue| {
+            TypedValue::construct(SolveValueType::scalar(scalar), vec![value.kind()]).unwrap()
+        };
+        let tenth = typed(
+            SolveScalarType::real(arithmetic),
+            SolveValue::real(arithmetic, 0.1),
+        );
+        let on = typed(SolveScalarType::Boolean, SolveValue::boolean(true));
+        let model = pendulum(true);
+        let formal = construct_formal_derivatives(&model).unwrap();
+        formal.inspect(|formal| {
+            let policy = dae::InputInitializationPolicy::default();
+            let point = TrialPoint::new(formal, &HashMap::new(), policy).unwrap();
+            let mut known = KnownErrors::default();
+            let time = dae::CoordinateView::Time;
+            let mut errors = |input, value| known.of_input(&point, formal, input, value);
+            assert_eq!(errors(time, &tenth), [rounding(0.1)]);
+            assert_eq!(errors(time, &on), [0.0]);
+            let programs = lower_state_selection_stages(formal).unwrap();
+            let unsolved = programs
+                .stages()
+                .iter()
+                .flat_map(|stage| stage.equations())
+                .flat_map(|equation| equation.inputs())
+                .find(|input| matches!(input, dae::CoordinateView::Algebraic(_)))
+                .unwrap();
+            assert_eq!(errors(*unsolved, &tenth), [f64::INFINITY]);
+        });
+    }
+}

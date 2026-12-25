@@ -9,7 +9,7 @@ use rumoca_phase_structural::prepare_for_solve;
 /// `der(x)=vx; der(y)=vy; der(vx)=-lambda*x; der(vy)=-lambda*y-g;` closed by
 /// `x*x+y*y=1` (a loop closure defining no state) when `closed`, or by `x=y`
 /// (a direct state definition) otherwise.
-fn pendulum(closed: bool) -> dae::Dae {
+pub(super) fn pendulum(closed: bool) -> dae::Dae {
     let text = "Real x, y, vx, vy, lambda; equation der(x)=vx; der(y)=vy; \
                 der(vx)=-lambda*x; der(vy)=-lambda*y-9.81; x*x+y*y=1;";
     let mut map = SourceMap::new();
