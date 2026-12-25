@@ -43,10 +43,16 @@ pub(crate) struct MicroduckCudaArgs {
     /// Use the native task, actor and PPO update from a MicroDuck hosted policy build.
     #[arg(long, requires = "walking_servo")]
     walking_policy_build: Option<PathBuf>,
+    /// Independent worlds per six-decision hosted walking rollout.
+    #[arg(long, default_value_t = 24, requires = "walking_policy_build", value_parser = clap::value_parser!(u32).range(1..=8192))]
+    walking_worlds: u32,
     /// Capture a fresh paired Warp reference in one new --walking-contact directory.
     #[arg(long, num_args = 2, value_names = ["PYTHON", "CHECKPOINT"],
         requires_all = ["walking_policy_build", "timing_samples"])]
     walking_reference: Vec<PathBuf>,
+    /// Use MJLab's step and forward graphs to avoid duplicating Warp scratch space.
+    #[arg(long, requires = "walking_reference")]
+    reuse_physics_graphs: bool,
     /// Also time Warp with its non-deterministic default reductions as a throughput-only comparison.
     #[arg(long, requires = "walking_reference")]
     default_warp_control: bool,
@@ -462,8 +468,12 @@ impl Benchmark {
         .arg(trace)
         .args(servo);
         if let Some(build) = &args.walking_policy_build {
-            run.arg(build)
-                .arg(args.timing_samples.unwrap_or(0).to_string());
+            run.env(
+                "RUMOCA_MICRODUCK_ROLLOUT_WORLDS",
+                args.walking_worlds.to_string(),
+            )
+            .arg(build)
+            .arg(args.timing_samples.unwrap_or(0).to_string());
         }
         checked(cuda_runtime(&mut run)?)
     }

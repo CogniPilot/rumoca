@@ -8,7 +8,6 @@ use crate::benchmark_cmd::cuda_radix::{median_ns, stage_policy_draws};
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path, process::Command};
 
-const WORLDS: usize = 24;
 const STEPS: usize = 6;
 const DECIMATION: usize = 4;
 const JOINTS: usize = 15;
@@ -55,7 +54,7 @@ pub(super) fn prepare(
             .timing_samples
             .context("missing walking timing count")?;
         fs::create_dir(trace)?;
-        stage_policy_draws(trace, JOINTS)?;
+        stage_policy_draws(trace, JOINTS, args.walking_worlds as usize)?;
         let previous = env::var_os("PYTHONPATH").unwrap_or_default();
         let paths = std::iter::once(benchmark.training.with_file_name("agibot_speed"))
             .chain(env::split_paths(&previous));
@@ -66,7 +65,7 @@ pub(super) fn prepare(
                 .arg(checkpoint)
                 .arg(trace)
                 .arg("--worlds")
-                .arg(WORLDS.to_string())
+                .arg(args.walking_worlds.to_string())
                 .arg("--steps")
                 .arg(STEPS.to_string())
                 .args(["--seed", "17", "--policy-build"])
@@ -78,12 +77,17 @@ pub(super) fn prepare(
                 .arg("--timing-samples")
                 .arg(samples.to_string())
                 .args(
+                    args.reuse_physics_graphs
+                        .then_some("--reuse-physics-graphs"),
+                )
+                .args(
                     args.default_warp_control
                         .then_some("--default-warp-control"),
                 ),
         )?)?;
         median_ns(&fs::read(trace.join("warp_ns.bin"))?, samples)?;
     }
+    world_count(trace, args.walking_worlds)?;
     let epochs = epoch_count(trace)?;
     if let Some(expected) = args.ppo_epochs {
         ensure!(epochs == expected, "wrong epoch count in walking trace");
@@ -101,6 +105,33 @@ pub(super) fn prepare(
     Ok(())
 }
 
+fn world_count(trace: &Path, requested: u32) -> Result<usize> {
+    // Each hosted rollout records a reset flag on every physics tick and
+    // a reward at every decision. These fields also exist in legacy captures.
+    let reset = fs::read(trace.join("reset.bin"))?;
+    let (flags, tail) = reset.as_chunks::<4>();
+    let worlds = flags
+        .iter()
+        .take_while(|&&flag| i32::from_le_bytes(flag) == 1)
+        .count();
+    ensure!(
+        worlds == requested as usize,
+        "walking trace has {worlds} worlds, expected {requested}"
+    );
+    ensure!(
+        tail.is_empty()
+            && flags.len() == STEPS * DECIMATION * worlds
+            && flags[worlds..].iter().all(|&flag| flag == [0; 4]),
+        "expected {STEPS} walking decisions without intermediate resets"
+    );
+    ensure!(
+        fs::metadata(trace.join("policy_reward.bin"))?.len()
+            == (STEPS * worlds * size_of::<f64>()) as u64,
+        "walking reward count does not match {worlds} worlds"
+    );
+    Ok(worlds)
+}
+
 fn epoch_count(trace: &Path) -> Result<u32> {
     let raw = fs::read(trace.join("ppo_epochs.bin"))?;
     let encoded = raw
@@ -112,11 +143,12 @@ fn epoch_count(trace: &Path) -> Result<u32> {
 }
 
 pub(super) fn report(trace: &Path, count: u32, args: &MicroduckCudaArgs) -> Result<()> {
+    let worlds = world_count(trace, args.walking_worlds)?;
     let native = median_ns(&fs::read(trace.join("native_ns.bin"))?, count)?;
     let epochs = epoch_count(trace)?;
-    let rate = |ns: f64| (WORLDS * STEPS) as f64 * 1e9 / ns;
+    let rate = |ns: f64| (worlds * STEPS) as f64 * 1e9 / ns;
     println!(
-        "MicroDuck hosted training, {WORLDS} worlds × {STEPS} decisions × {DECIMATION} physics ticks, {epochs} full-batch PPO epochs, {count} samples"
+        "MicroDuck hosted training, {worlds} worlds × {STEPS} decisions × {DECIMATION} physics ticks, {epochs} full-batch PPO epochs, {count} samples"
     );
     let show = |name: &str, ns: f64| {
         println!(
@@ -141,4 +173,79 @@ pub(super) fn report(trace: &Path, count: u32, args: &MicroduckCudaArgs) -> Resu
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::{Parser, error::ErrorKind};
+
+    #[derive(Debug, Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: MicroduckCudaArgs,
+    }
+
+    #[test]
+    fn walking_worlds_is_bounded_and_specific_to_hosted_rollouts() {
+        let base = [
+            "microduck",
+            "compiler",
+            "msl",
+            "out",
+            "--walking-contact",
+            "trace",
+        ];
+        let policy = [
+            "--walking-servo-cubin",
+            "servo",
+            "--walking-policy-build",
+            "policy",
+        ];
+        let parse = |flags: &[&str]| Cli::try_parse_from(base.iter().chain(flags));
+        assert_eq!(parse(&[]).unwrap().args.walking_worlds, 24);
+        assert_eq!(parse(&policy).unwrap().args.walking_worlds, 24);
+        assert_eq!(
+            parse(&["--walking-worlds", "320"]).unwrap_err().kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+        let paired = |worlds: &str| {
+            let mut flags = policy.to_vec();
+            flags.extend([
+                "--walking-worlds",
+                worlds,
+                "--walking-reference",
+                "python",
+                "checkpoint",
+                "--timing-samples",
+                "3",
+            ]);
+            parse(&flags)
+        };
+        for worlds in [1, 24, 320, 8192] {
+            let options = paired(&worlds.to_string()).unwrap().args;
+            assert_eq!(options.walking_worlds, worlds);
+            assert_eq!(options.timing_samples, Some(3));
+        }
+        assert!(paired("0").is_err());
+        assert!(paired("8193").is_err());
+    }
+
+    #[test]
+    fn walking_trace_count_matches_physics_and_policy_samples() -> Result<()> {
+        let trace = tempfile::tempdir()?;
+        let dir = trace.path();
+        for worlds in [1_usize, 24, 320] {
+            let mut flags = vec![[0; 4]; STEPS * DECIMATION * worlds];
+            flags[..worlds].fill(1_i32.to_le_bytes());
+            fs::write(dir.join("reset.bin"), flags.as_flattened())?;
+            let rewards = vec![0; STEPS * worlds * size_of::<f64>()];
+            fs::write(dir.join("policy_reward.bin"), &rewards)?;
+            assert_eq!(world_count(dir, worlds as u32)?, worlds);
+            assert!(world_count(dir, worlds as u32 + 1).is_err());
+            fs::write(dir.join("policy_reward.bin"), &rewards[1..])?;
+            assert!(world_count(dir, worlds as u32).is_err());
+        }
+        Ok(())
+    }
 }

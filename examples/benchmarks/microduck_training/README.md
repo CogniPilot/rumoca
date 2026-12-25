@@ -320,7 +320,7 @@ actor, delayed targets, BAM servos, reward and PPO update. The actor takes
 shared 29-action layout are zero. Both use the same initial weights and
 noise. The task requests 0.25 m/s forward with no turns or lateral motion.
 
-Each sample runs 24 worlds for six decisions, with four Euler ticks per
+Each sample runs 24 worlds by default for six decisions, with four Euler ticks per
 decision, five intermediate force refreshes and five full-batch PPO epochs.
 The flat task uses a 5 ms timestep, pyramidal friction, up to ten Newton
 iterations and up to twenty line-search iterations. The replay uses the
@@ -340,11 +340,32 @@ path checks the deterministic Warp 4.1 (`ALL`) trace bitwise. Optional
 `--default-warp-control` additionally times Warp with `NONE`, which can
 follow different trajectories. That rate is a throughput control only.
 
+For the largest supported batch, add
+`--walking-worlds 8192 --reuse-physics-graphs --default-warp-control`
+to the `microduck-cuda` command. The runner accepts 1 through 8,192 worlds
+and checks the batch size against the physics and policy traces. Each
+sample now contains 49,152 policy transitions and 196,608 physics steps.
+Allow about 3.3 GiB for the verification trace. The native checker reads
+the Jacobian and constraint rows in windows of up to 4,096 samples.
+
+The ordinary Warp capture keeps 13 distinct tick graphs and five forward
+passes. Their deterministic workspaces can exhaust a 24 GiB GPU.
+`--reuse-physics-graphs` uses MJLab's existing step and forward graphs and
+captures the policy work separately. Warp then submits 60 graphs, including
+one PPO update. Switching to default reductions recaptures the physics
+graphs. The native runner still submits 25 graphs. Both perform the same
+24 physics steps, five force refreshes, six decisions and five PPO epochs.
+Graph submission time is included.
+
 For a separate launch audit, run the paired test with `--timing-samples 1`
 under `nsys profile --cuda-graph-trace=node --trace=cuda`. Export the trace
 to SQLite and run `sqlite3 -readonly trace.sqlite < crates/rumoca-exec-cuda/examples/common/hosted_launch_audit.sql`.
-The 24-world fixture has 25 graph submissions, 217 line searches and five
-Adam updates per arm. Collect throughput without the profiler.
+The original 24-world fixture has 25 graph submissions, 217 line searches
+and five Adam updates per arm. With `--reuse-physics-graphs`, expect 60
+submissions for Warp and 25 for Rumoca, with zero phase errors and zero
+off-device copies on both sides. The audit selects the last timed interval
+per process. Omit `--default-warp-control` when auditing deterministic
+Warp. Collect throughput without the profiler.
 
 ## Watch a run
 

@@ -135,7 +135,12 @@ def capture(args, env, policy):
 
     def append(name, values):
         with (args.output / f"{name}.bin").open("ab") as stream:
-            values.tofile(stream)
+            # The applied force planes can contain hundreds of MiB of zeros.
+            # Only skip bitwise zeros so signed zeros survive exact replay.
+            if values.nbytes >= 4096 and values.flags.c_contiguous and not values.view(np.uint8).any():
+                stream.truncate(stream.tell() + values.nbytes)
+            else:
+                values.tofile(stream)
 
     reset = np.ones(args.worlds, dtype=bool)
     servo = {}
@@ -166,7 +171,10 @@ def capture(args, env, policy):
         if data.nefc.numpy().max() > 64:
             raise ValueError("exceeded walking constraint capacity")
         for name in ("J", "D", "vel", "aref", "frictionloss", "force"):
-            append(f"efc_{name}", getattr(data.efc, name).numpy()[:, :64])
+            # Pack the validated rows before copying to the host. The dense
+            # Jacobian's full capacity exceeds 1 GiB at 8192 worlds.
+            rows = getattr(data.efc, name)[:, :64]
+            append(f"efc_{name}", rows.contiguous().numpy())
         for name in CONTACT:
             append(f"contact_{name}", getattr(data.contact, name).numpy()[:count])
 
@@ -194,11 +202,13 @@ def main():
     parser.add_argument("--ppo-epochs", type=int)
     parser.add_argument("--timing-samples", type=int)
     parser.add_argument("--default-warp-control", action="store_true")
+    parser.add_argument("--reuse-physics-graphs", action="store_true",
+                        help="Reuse Mjlab's deterministic step and forward graphs across decisions.")
     args = parser.parse_args()
-    if args.policy_build and ((args.worlds, args.steps) != (24, 6) or not args.servo_cubin
+    if args.policy_build and (not 1 <= args.worlds <= 8192 or args.steps != 6 or not args.servo_cubin
                               or (args.ppo_epochs or 0) < 1 or (args.timing_samples or 0) < 1):
-        parser.error("the hosted comparison requires 24 worlds, 6 decisions, a servo cubin, epochs and samples")
-    if not args.policy_build and (args.default_warp_control or args.servo_cubin
+        parser.error("the hosted comparison requires 1–8192 worlds, 6 decisions, a servo cubin, epochs and samples")
+    if not args.policy_build and (args.reuse_physics_graphs or args.default_warp_control or args.servo_cubin
                                   or args.ppo_epochs is not None or args.timing_samples is not None):
         parser.error("select --policy-build to run the hosted comparison")
     check_gpu_versions()

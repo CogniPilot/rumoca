@@ -99,6 +99,7 @@ pub(super) fn compare(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Re
         n * 21,
         n * 17
     );
+    drop(spatial);
     let smooth = read(driver, batch.smooth, n * 219)?;
     for (key, width, offset) in [
         ("M", 156, 0),
@@ -149,44 +150,82 @@ pub(super) fn rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Resul
     ])
 }
 
-pub(super) fn compare_rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
-    let n = batch.samples;
-    let rows = read(driver, batch.rows, n * 64 * 28)?;
-    let counts = trace.ints("nefc", n)?;
+const ROWS: usize = 64;
+const STRIDE: usize = 28;
+
+fn active_rows(start: usize, counts: &[i32], rows: &[f32]) -> Result<Vec<usize>> {
     let mut active = Vec::new();
     for (index, &count) in counts.iter().enumerate() {
-        let first = index * 64;
+        let first = index * ROWS;
         let count = usize::try_from(count)?;
-        let group = &rows[first * 28..(first + 64) * 28];
-        let actual = group.chunks_exact(28).take_while(|r| r[26] > 0.).count();
-        if count != actual || group[actual * 28..].chunks_exact(28).any(|r| r[26] != 0.) {
+        let group = &rows[first * STRIDE..(first + ROWS) * STRIDE];
+        let actual = group
+            .chunks_exact(STRIDE)
+            .take_while(|r| r[26] > 0.)
+            .count();
+        if count != actual
+            || group[actual * STRIDE..]
+                .chunks_exact(STRIDE)
+                .any(|r| r[26] != 0.)
+        {
+            let index = start + index;
             return Err(
                 format!("sample {index} expected {count} active rows, got {actual}").into(),
             );
         }
         active.extend(first..first + count);
     }
-    for (key, width, offset) in [
-        ("efc_J", 24, 0),
-        ("efc_vel", 1, 24),
-        ("efc_aref", 1, 25),
-        ("efc_D", 1, 26),
-        ("efc_frictionloss", 1, 27),
-    ] {
-        let expected = trace.reals(key, n * 64 * width)?;
-        for &index in &active {
-            let pos = index * 28 + offset;
-            same(
+    Ok(active)
+}
+
+#[test]
+fn window_rows_use_local_offsets_and_global_sample_ids() {
+    let mut rows = vec![0.0; 2 * ROWS * STRIDE];
+    rows[26] = 1.0;
+    rows[ROWS * STRIDE + 26] = 2.0;
+    assert_eq!(active_rows(4096, &[1, 1], &rows).unwrap(), [0, ROWS]);
+    rows[(ROWS + 2) * STRIDE + 26] = 3.0;
+    let err = active_rows(4096, &[1, 1], &rows).unwrap_err();
+    assert!(err.to_string().contains("sample 4097"));
+}
+
+pub(super) fn compare_rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<()> {
+    // At 8192 worlds the Jacobian and native table each exceed 1 GiB.
+    // Read matching windows after the run, keeping absolute diagnostic indices.
+    const WINDOW: usize = 4096;
+    let counts = trace.ints("nefc", batch.samples)?;
+    let mut total = 0;
+    for (chunk, counts) in counts.chunks(WINDOW).enumerate() {
+        let start = chunk * WINDOW;
+        let first = start * ROWS;
+        let end = first + counts.len() * ROWS;
+        let address = batch.rows + (first * STRIDE * size_of::<f32>()) as u64;
+        let rows = read(driver, address, (end - first) * STRIDE)?;
+        let active = active_rows(start, counts, &rows)?;
+        total += active.len();
+        for (key, width, offset) in [
+            ("efc_J", 24, 0),
+            ("efc_vel", 1, 24),
+            ("efc_aref", 1, 25),
+            ("efc_D", 1, 26),
+            ("efc_frictionloss", 1, 27),
+        ] {
+            let expected = trace.real_range(
                 key,
-                index,
-                &expected[index * width..index * width + width],
-                &rows[pos..pos + width],
+                batch.samples * ROWS * width,
+                first * width..end * width,
             )?;
+            for &index in &active {
+                let pos = index * STRIDE + offset;
+                same(
+                    key,
+                    first + index,
+                    &expected[index * width..index * width + width],
+                    &rows[pos..pos + width],
+                )?;
+            }
         }
     }
-    println!(
-        "{} dense friction, limit and pyramidal contact rows matched bitwise",
-        active.len()
-    );
+    println!("{total} dense friction, limit and pyramidal contact rows matched bitwise");
     Ok(())
 }

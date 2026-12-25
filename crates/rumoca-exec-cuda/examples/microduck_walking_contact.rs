@@ -27,10 +27,24 @@ mod verify;
 use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CudaDriver, CudaGraphStage, CudaKernelArgument as Arg, CudaKernelStage,
 };
-use std::{error::Error, fs, path::Path};
+use std::{
+    error::Error,
+    fs,
+    io::{Read, Seek, SeekFrom},
+    ops::Range,
+    path::Path,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const WORLDS: u32 = 24;
+// PPO uses the same specialization as the policy ports. Recorded-control
+// replays continue to infer their width from the reset history.
+const WORLDS: u32 = match option_env!("RUMOCA_MICRODUCK_ROLLOUT_WORLDS") {
+    None => 24,
+    Some(value) => match u32::from_str_radix(value, 10) {
+        Ok(worlds @ 1..=8192) => worlds,
+        _ => panic!("invalid MicroDuck rollout world count"),
+    },
+};
 const GEOMS: usize = 73;
 const BODIES: usize = 18;
 const JOINTS: usize = 16;
@@ -68,7 +82,10 @@ impl Trace<'_> {
     }
 
     fn floats(&self, name: &str) -> Result<Vec<f32>> {
-        let bytes = self.words(name)?;
+        Self::decode(name, &self.words(name)?)
+    }
+
+    fn decode(name: &str, bytes: &[u8]) -> Result<Vec<f32>> {
         let values: Vec<_> = bytes
             .as_chunks::<4>()
             .0
@@ -82,11 +99,22 @@ impl Trace<'_> {
     }
 
     fn reals(&self, name: &str, len: usize) -> Result<Vec<f32>> {
-        let values = self.floats(name)?;
-        if values.len() != len {
-            return Err(format!("{name}: expected {len} floats, found {}", values.len()).into());
+        self.real_range(name, len, 0..len)
+    }
+
+    fn real_range(&self, name: &str, len: usize, range: Range<usize>) -> Result<Vec<f32>> {
+        let mut file = fs::File::open(self.0.join(format!("{name}.bin")))?;
+        let bytes = file.metadata()?.len();
+        if bytes != (len * 4) as u64 || range.start > range.end || range.end > len {
+            return Err(format!(
+                "{name}: expected {len} floats for {range:?}, found {bytes} bytes"
+            )
+            .into());
         }
-        Ok(values)
+        file.seek(SeekFrom::Start((range.start * 4) as u64))?;
+        let mut data = vec![0u8; range.len() * 4];
+        file.read_exact(&mut data)?;
+        Self::decode(name, &data)
     }
 
     fn soles(&self) -> Result<[i32; FEET]> {

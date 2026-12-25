@@ -30,9 +30,27 @@ pub(super) fn validate(episodes: &Episodes) -> Result<()> {
         || episodes.reset.len() != SAMPLES
         || episodes.reset[WORLDS..].iter().any(|&reset| reset != 0)
     {
-        return Err("the MicroDuck policy requires 24 worlds × 6 decisions with no resets".into());
+        return Err(format!(
+            "the MicroDuck policy requires {WORLDS} worlds × {DECISIONS} decisions with no resets, found {} worlds over {} samples",
+            episodes.worlds,
+            episodes.reset.len()
+        ).into());
     }
     Ok(())
+}
+
+#[test]
+fn training_accepts_only_the_specialized_live_batch() {
+    let reset = |worlds: usize| {
+        let mut flags = vec![0; worlds * DECISIONS * TICKS];
+        flags[..worlds].fill(1);
+        flags
+    };
+    let mut flags = reset(WORLDS);
+    assert!(validate(&Episodes::new(flags.clone()).unwrap()).is_ok());
+    assert!(validate(&Episodes::new(reset(WORLDS + 1)).unwrap()).is_err());
+    flags[WORLDS * TICKS] = 1;
+    assert!(validate(&Episodes::new(flags).unwrap()).is_err());
 }
 
 fn port(base: CUdeviceptr, index: usize) -> CUdeviceptr {
@@ -327,9 +345,13 @@ fn check_final(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Result<()
         ("next_qvel", 21, VELOCITY),
         ("next_qacc_warmstart", 21, 21),
     ] {
-        let expected = trace.reals(name, SAMPLES * width)?;
+        let expected = trace.real_range(
+            name,
+            SAMPLES * width,
+            (SAMPLES - WORLDS) * width..SAMPLES * width,
+        )?;
         for (lane, row) in advanced.chunks_exact(ADVANCE).enumerate() {
-            let index = (SAMPLES - WORLDS + lane) * width;
+            let index = lane * width;
             verify::same(
                 name,
                 lane,

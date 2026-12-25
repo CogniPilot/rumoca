@@ -1,7 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 CogniPilot Foundation.
--- Nsight Systems SQLite export, --cuda-graph-trace=node, deterministic pair only.
+-- Nsight Systems SQLite export, --cuda-graph-trace=node.
 -- Select the last graph-bearing interval between synchronizations in each process.
+-- With --default-warp-control the last Warp interval uses NONE. Omit that
+-- option to audit the deterministic ALL sample used for bitwise comparison.
 CREATE TEMP VIEW hosted_submissions AS
 WITH api AS (
   SELECT globalTid >> 24 AS pid, correlationId AS launch, start, end,
@@ -46,21 +48,57 @@ FROM bounds JOIN CUPTI_ACTIVITY_KIND_MEMCPY
   ON globalPid >> 24 = pid AND start BETWEEN begin_ns AND end_ns
 GROUP BY pid, correlationId;
 
+-- A standalone servo graph identifies --reuse-physics-graphs even if the
+-- trace is missing a submission. Warp's forward graph does no integration.
 CREATE TEMP VIEW hosted_phases AS
-WITH sequence AS (
-  SELECT *, ordinal % 56 AS position FROM hosted_submissions
+WITH evidence AS (
+  SELECT pid, launch, ordinal, walking, arm, count(entry) AS entries,
+         sum(entry = 'MicroDuckServo') AS servo, sum(entry = 'MicroDuckGearboxRows') AS gearbox,
+         sum(entry = 'microduck_observe') AS observe, sum(entry = 'microduck_target') AS target,
+         sum(entry = 'hosted_policy_actor') AS actor, sum(entry = 'microduck_reward') AS reward,
+         sum(entry GLOB '_kinematics_branch_*') AS kinematics,
+         sum(entry GLOB '_next_time_*') AS advance,
+         max(entry IN ('hosted_policy_predict', 'hosted_policy_predict_worlds')) AS learner,
+         max(entry = 'sonic_policy_scatter_motor') AS scatter,
+         max(entry = 'sonic_policy_gather_state') AS gather,
+         max(entry = 'MicroDuckBranches') OR
+           (max(entry = 'Agibot089ResidentKinematics') AND max(entry = 'sonic_newton_continue')) AS native_step,
+         copies, off_device
+  FROM hosted_submissions JOIN hosted_runs USING (pid) LEFT JOIN hosted_kernels USING (pid, launch)
+  LEFT JOIN hosted_copies USING (pid, launch)
+  GROUP BY pid, launch, ordinal
+), sequence AS (
+  SELECT *, ordinal % 56 AS position,
+         walking AND arm = 'Warp' AND max(servo AND NOT kinematics) OVER (PARTITION BY pid) AS shared
+  FROM evidence
 )
-SELECT pid, launch, ordinal,
-  CASE WHEN max(entry IN ('hosted_policy_predict', 'hosted_policy_predict_worlds')) THEN 'update'
-       WHEN max(entry = 'hosted_policy_actor') THEN 'decision'
-       WHEN max(entry = 'sonic_policy_scatter_motor') THEN 'held'
-       WHEN max(entry = 'sonic_policy_gather_state') THEN 'transition'
-       WHEN max(entry = 'MicroDuckBranches') THEN 'physics'
-       WHEN max(entry GLOB '_kinematics_branch_*') THEN 'physics'
-       WHEN max(entry = 'Agibot089ResidentKinematics') AND max(entry = 'sonic_newton_continue') THEN 'physics'
-       WHEN count(entry) = 0 AND copies = 6 AND off_device = 0 THEN 'reset'
+SELECT pid, launch, ordinal, shared,
+  CASE WHEN learner THEN 'update'
+       WHEN shared THEN CASE
+         WHEN observe = 1 AND actor = 1 AND target = 1 AND servo = 1
+              AND gearbox = (ordinal > 1) AND entries = 4 + gearbox THEN 'decision'
+         WHEN servo = 1 AND gearbox = 1 AND entries = 2 THEN 'held'
+         WHEN reward = 1 AND entries = 1 THEN 'reward'
+         WHEN kinematics = 1 AND advance = 1 THEN 'physics'
+         WHEN kinematics = 1 AND advance = 0 THEN 'forward'
+         ELSE 'other' END
+       WHEN actor THEN 'decision'
+       WHEN scatter THEN 'held'
+       WHEN gather THEN 'transition'
+       WHEN native_step OR kinematics THEN 'physics'
+       WHEN entries = 0 AND copies = 6 AND off_device = 0 THEN 'reset'
        ELSE 'other' END AS phase,
-  CASE WHEN walking AND ordinal = 25 THEN 'update'
+  -- Each shared decision has four servo/step pairs, a reward, then
+  -- either the next forward refresh or the single final PPO graph.
+  CASE WHEN shared THEN CASE
+         WHEN ordinal > 60 THEN 'extra'
+         WHEN ordinal = 60 THEN 'update'
+         WHEN ordinal % 10 = 0 THEN 'forward'
+         WHEN ordinal % 10 = 1 THEN 'decision'
+         WHEN ordinal % 10 = 9 THEN 'reward'
+         WHEN ordinal % 2 = 1 THEN 'held'
+         ELSE 'physics' END
+       WHEN walking AND ordinal = 25 THEN 'update'
        WHEN walking AND ordinal > 25 THEN 'extra'
        WHEN walking AND ordinal % 4 = 1 THEN 'decision'
        WHEN walking THEN 'physics'
@@ -70,17 +108,20 @@ SELECT pid, launch, ordinal,
        WHEN position % 9 = 0 THEN 'transition'
        WHEN position % 9 IN (3, 5, 7) THEN 'held'
        ELSE 'physics' END AS expected
-FROM sequence JOIN hosted_runs USING (pid) LEFT JOIN hosted_kernels USING (pid, launch)
-LEFT JOIN hosted_copies USING (pid, launch)
-GROUP BY pid, launch, ordinal;
+FROM sequence;
 
-SELECT arm, count(*) AS submissions, sum(phase != expected) AS wrong_phase,
+SELECT arm, count(*) AS submissions,
+       sum(phase != expected) +
+         max(0, CASE WHEN shared THEN 60 WHEN walking THEN 25 ELSE 0 END - count(*)) AS wrong_phase,
        sum(phase = 'decision') AS decisions, sum(phase = 'held') AS held,
        sum(phase = 'physics') AS physics, sum(phase = 'transition') AS transitions,
        sum(phase = 'update') AS updates, sum(phase = 'reset') AS resets,
        epochs, kernels,
+       (SELECT count(*) FROM hosted_kernels k WHERE k.pid = hosted_phases.pid
+        AND k.entry = 'sonic_newton_scatter_peaks') AS calibration_probes,
        (SELECT coalesce(sum(off_device), 0) FROM hosted_copies c
-        WHERE c.pid = hosted_phases.pid) AS off_device
+        WHERE c.pid = hosted_phases.pid) AS off_device,
+       sum(phase = 'forward') AS forward_graphs, sum(phase = 'reward') AS reward_graphs
 FROM hosted_phases JOIN hosted_runs USING (pid) GROUP BY pid ORDER BY arm;
 
 -- Gradient reductions may use different schedules even when both arms

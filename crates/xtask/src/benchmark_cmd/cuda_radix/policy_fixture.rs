@@ -40,8 +40,8 @@ fn policy_draws(live: usize, worlds: usize) -> (Vec<[u8; 8]>, impl FnMut() -> Ve
     (weights, noise)
 }
 
-pub(crate) fn stage_policy_draws(output: &Path, live: usize) -> Result<()> {
-    stage_policy_updates(output, live, DEFAULT_WORLDS, 1)
+pub(crate) fn stage_policy_draws(output: &Path, live: usize, worlds: usize) -> Result<()> {
+    stage_policy_updates(output, live, worlds, 1)
 }
 
 pub(super) fn stage_policy_updates(
@@ -105,7 +105,7 @@ mod tests {
         let single = tempfile::tempdir()?;
         let multi = tempfile::tempdir()?;
         let replay = tempfile::tempdir()?;
-        stage_policy_draws(single.path(), ACTIONS)?;
+        stage_policy_draws(single.path(), ACTIONS, DEFAULT_WORLDS)?;
         stage_policy_updates(multi.path(), ACTIONS, DEFAULT_WORLDS, 3)?;
         stage_policy_updates(replay.path(), ACTIONS, DEFAULT_WORLDS, 2)?;
         for name in ["policy_weights.bin", "policy_noise.bin"] {
@@ -134,7 +134,7 @@ mod tests {
         let reduced = tempfile::tempdir()?;
         let baseline = tempfile::tempdir()?;
         stage_policy_updates(reduced.path(), ACTIONS, 5, 2)?;
-        stage_policy_draws(baseline.path(), ACTIONS)?;
+        stage_policy_draws(baseline.path(), ACTIONS, DEFAULT_WORLDS)?;
         let noise = fs::read(reduced.path().join("policy_noise.bin"))?;
         let next = fs::read(reduced.path().join("update_1/policy_noise.bin"))?;
         let original = fs::read(baseline.path().join("policy_noise.bin"))?;
