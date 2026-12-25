@@ -118,6 +118,98 @@ fn each_generated_state_scalar_names_the_source_scalar_it_equals() {
     }
 }
 
+/// The solver nominal of each generated state scalar, keyed by the source
+/// scalar and formal order it integrates.
+fn state_nominals(model: &SolveModel) -> BTreeMap<String, f64> {
+    model
+        .visible_metadata()
+        .iter()
+        .filter(|meta| meta.is_state)
+        .zip(&model.solver_nominals)
+        .map(|(meta, nominal)| {
+            let source = meta.state_coordinate.as_ref().expect("a generated state");
+            (source.source_name(), *nominal)
+        })
+        .collect()
+}
+
+#[test]
+fn each_generated_state_scalar_keeps_the_nominal_of_its_source() {
+    // One element states a nominal and the other does not, so neither the
+    // default nor the stated value may spread to its neighbour.
+    let source = TANK.replace("start = 290", "start = 290, nominal = 1e-4");
+    assert_eq!(
+        state_nominals(&lowered(&source, "PreferredTank")),
+        BTreeMap::from([("T".to_string(), 1e-4), ("level".to_string(), 1.0)])
+    );
+    assert_eq!(
+        state_nominals(&lowered(TANK, "PreferredTank")),
+        BTreeMap::from([("T".to_string(), 1.0), ("level".to_string(), 1.0)])
+    );
+}
+
+/// Two pairs of rigidly coupled masses. The declared rates may not be states,
+/// so the selection integrates the formal derivatives of `x`.
+const COUPLED: &str = r#"
+model Coupled
+  parameter Real scale[2] = {1e-3, 1e-2};
+  Real x[2](each stateSelect = StateSelect.prefer, nominal = scale);
+  Real y[2];
+  Real v[2](each stateSelect = StateSelect.never);
+  Real w[2](each stateSelect = StateSelect.never);
+  Real f[2];
+equation
+  y = 2*x;
+  der(x) = v;
+  der(y) = w;
+  der(v) = f - x;
+  der(w) = {1, 1} - f;
+end Coupled;
+"#;
+
+#[test]
+fn a_formal_derivative_does_not_take_the_nominal_of_its_variable() {
+    let nominals = state_nominals(&lowered(COUPLED, "Coupled"));
+    assert_eq!(
+        nominals,
+        BTreeMap::from([
+            ("x[1]".to_string(), 1e-3),
+            ("x[2]".to_string(), 1e-2),
+            ("der(x[1])".to_string(), 1.0),
+            ("der(x[2])".to_string(), 1.0),
+        ])
+    );
+}
+
+/// The differentiated pair is `y`, `w`; its preferred equivalents `x` and the
+/// rate `v` of `x` are declared, each array with one nominal for all elements.
+const OSCILLATOR: &str = r#"
+model Oscillator
+  Real x[2](each stateSelect = StateSelect.prefer, each nominal = 1e-3);
+  Real v[2](each stateSelect = StateSelect.prefer, each nominal = 50);
+  Real y[2](start = {1, 2}, each fixed = true);
+  Real w[2](each start = 0, each fixed = true);
+equation
+  y = 2*x;
+  w = 2*v;
+  der(y) = w;
+  der(w) = -y;
+end Oscillator;
+"#;
+
+#[test]
+fn a_declared_rate_keeps_its_own_nominal_and_one_value_scales_a_whole_array() {
+    assert_eq!(
+        state_nominals(&lowered(OSCILLATOR, "Oscillator")),
+        BTreeMap::from([
+            ("x[1]".to_string(), 1e-3),
+            ("x[2]".to_string(), 1e-3),
+            ("v[1]".to_string(), 50.0),
+            ("v[2]".to_string(), 50.0),
+        ])
+    );
+}
+
 /// The source scalar name and formal order of each scalar of the generated
 /// state, in state scalar order, of the candidate `select` proposes.
 fn candidate_map(

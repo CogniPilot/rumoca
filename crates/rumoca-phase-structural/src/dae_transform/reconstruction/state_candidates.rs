@@ -85,13 +85,7 @@ fn append_projection<'target>(
     let Some(first) = selected.first() else {
         return Ok(None);
     };
-    let first = source
-        .variable(
-            source
-                .variable_id(first.value as usize)
-                .expect("selected source value"),
-        )
-        .expect("selected source declaration");
+    let first = selected_declaration(source, *first);
     let at = dae::DaeProvenance::generated(
         dae::DaeGeneration::IndexReduction,
         first.declaration().span(),
@@ -113,6 +107,7 @@ fn append_projection<'target>(
         }
         expressions.at(at).array(values)
     })?;
+    let nominal = project_nominals(source, target, source_expressions, selected, at)?;
     let state = target.variables(|variables| {
         variables.state(
             state_name(source),
@@ -122,6 +117,7 @@ fn append_projection<'target>(
                 start: Some(start),
                 fixed: Some(vec![false]),
                 start_confidence,
+                nominal,
                 origin: dae::VariableOrigin::Generated,
                 ..Default::default()
             },
@@ -210,13 +206,7 @@ fn project_start<'target>(
     at: dae::DaeProvenance,
 ) -> Result<(dae::ExprId<'target>, Option<rumoca_core::StartConfidence>), dae::DaeConstructionError>
 {
-    let declaration = source
-        .variable(
-            source
-                .variable_id(coordinate.value as usize)
-                .expect("selected source value"),
-        )
-        .expect("selected source declaration");
+    let declaration = selected_declaration(source, coordinate);
     let Some(start) = declaration.start() else {
         let zero = target.at(at).literal(dae::DaeLiteral::Real(0.0))?;
         return Ok((zero, None));
@@ -233,6 +223,63 @@ fn project_start<'target>(
         value,
         declaration.start_confidence(coordinate.scalar as usize),
     ))
+}
+
+/// The nominal of each selected coordinate (MLS 3.7 §4.9.6), which scales
+/// the solver's error control for the state element that integrates it.
+///
+/// Each element reads the nominal of the variable that is its own coordinate.
+/// A declared rate has its own; a generated formal derivative declares none
+/// and never takes that of the variable it differentiates, whose nominal says
+/// nothing about the size of its rate. Without a nominal the scale is one. The
+/// other attributes stay on the source declarations, which remain in the model
+/// with their own bounds, units and `fixed` starts.
+fn project_nominals<'target>(
+    source: dae::DaeView<'_>,
+    target: &mut dae::DaeConstruction<'target>,
+    source_expressions: &[dae::ExprId<'target>],
+    selected: &[SelectedCoordinate],
+    at: dae::DaeProvenance,
+) -> Result<Option<dae::ExprId<'target>>, dae::DaeConstructionError> {
+    let nominals = selected
+        .iter()
+        .map(|coordinate| selected_declaration(source, *coordinate).nominal())
+        .collect::<Vec<_>>();
+    if nominals.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    target.expressions(|expressions| {
+        let mut values = Vec::with_capacity(selected.len());
+        for (coordinate, nominal) in selected.iter().zip(nominals) {
+            values.push(match nominal {
+                Some(nominal) => project_value(
+                    expressions,
+                    source_expressions[nominal.index() as usize],
+                    source
+                        .expression(nominal)
+                        .expect("source nominal")
+                        .value_type(),
+                    coordinate.scalar,
+                    at,
+                )?,
+                None => expressions.at(at).literal(dae::DaeLiteral::Real(1.0))?,
+            });
+        }
+        expressions.at(at).array(values).map(Some)
+    })
+}
+
+fn selected_declaration<'source>(
+    source: dae::DaeView<'source>,
+    coordinate: SelectedCoordinate,
+) -> dae::VariableView<'source> {
+    source
+        .variable(
+            source
+                .variable_id(coordinate.value as usize)
+                .expect("selected source value"),
+        )
+        .expect("selected source declaration")
 }
 
 fn project_value<'target>(
