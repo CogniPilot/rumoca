@@ -515,3 +515,14 @@ fn select_gradient_dependency(
                 && if_false.gradient_parameter_only),
     }
 }
+
+impl super::PreparedScalarProgramBlock {
+    /// The solver-Y intervals program `program` reads, nested regions
+    /// included, sorted and merged; `None` for a program the block lacks.
+    pub fn program_y_input_ranges(&self, program: usize) -> Option<Vec<std::ops::Range<usize>>> {
+        self.block
+            .programs()
+            .get(program)
+            .map(|ops| row_y_input_ranges(ops))
+    }
+}

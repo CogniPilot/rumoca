@@ -42,6 +42,15 @@ impl<'source> ProgramAnalysis<'source> {
         self.source.requirements()
     }
 
+    /// The solver-Y intervals the program producing output `output` reads.
+    pub(in crate::runtime::solve_runtime) fn output_y_input_ranges(
+        &self,
+        output: usize,
+    ) -> Option<Vec<std::ops::Range<usize>>> {
+        let (program, _) = self.source.block().output_position(output)?;
+        self.source.program_y_input_ranges(program)
+    }
+
     pub(in crate::runtime::solve_runtime) fn row_reads_y(&self, row: usize, index: usize) -> bool {
         self.source.row_reads_y(row, index)
     }

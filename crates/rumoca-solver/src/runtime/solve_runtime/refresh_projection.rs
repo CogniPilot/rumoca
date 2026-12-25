@@ -331,6 +331,25 @@ impl<'a> ProjectionJacobian<'a> {
 }
 
 impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
+    fn assertion_broken_on_row(
+        &self,
+        row_idx: usize,
+        point: (&[f64], &[f64], f64),
+    ) -> Option<String> {
+        let reads = self
+            .runtime
+            .scalar
+            .implicit_scalar_rhs
+            .source()
+            .output_y_input_ranges(row_idx)?;
+        // Asked only on a failure already being reported: an assertion that
+        // cannot be read here adds nothing to that report.
+        self.runtime
+            .assertion_broken_within(&reads, point)
+            .ok()
+            .flatten()
+    }
+
     fn linked_kernel(
         &self,
         request: crate::runtime::projection::KernelRequest<'_>,

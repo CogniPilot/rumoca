@@ -1346,14 +1346,18 @@ impl ScalarExecutionView<'_> {
         clocks_tick
     }
 
-    pub fn eval_event_actions(
-        &self,
+    /// Every event action's condition at one point, before any action runs or
+    /// reports: the values, the parameter view they were read with, and the
+    /// event observations that view used.
+    fn event_action_values<'v>(
+        &'v self,
         y: &[f64],
-        p: &[f64],
+        p: &'v [f64],
         event_pre_p: &[f64],
         t: f64,
         row_filter: EventUpdateRowFilter,
-    ) -> Result<EventActionOutcome, RuntimeSolveError> {
+        selected: &dyn Fn(usize) -> bool,
+    ) -> Result<EventActionValues<'v>, RuntimeSolveError> {
         let events = &self.model.problem.events;
         // A clock ticks in the passes that run its rows: a pass settling only
         // unowned rows (the initialization instant before a phase-zero tick,
@@ -1370,7 +1374,7 @@ impl ScalarExecutionView<'_> {
         let mut active_rows = self.scalar.event_action_active_row_indices.borrow_mut();
         active_rows.clear();
         for (row, action) in events.actions.iter().enumerate() {
-            if self.scalar.event_transaction_coverage.event_actions[row] {
+            if self.scalar.event_transaction_coverage.event_actions[row] || !selected(row) {
                 continue;
             }
             let active = match action.clock_owner {
@@ -1395,6 +1399,79 @@ impl ScalarExecutionView<'_> {
             context,
         )?;
         self.project_event_transaction_action_values(t, row_filter, &mut values)?;
+        Ok(EventActionValues {
+            values,
+            action_p,
+            observations,
+        })
+    }
+
+    /// The message of the first error-level assertion broken at `(y, p, t)`
+    /// among those that read no solver coordinate outside `reads`, read
+    /// without running or reporting any action.
+    ///
+    /// A solve that stops leaves every coordinate it did not reach at its
+    /// seed. An assertion confined to the coordinates of the row the solve
+    /// stopped on reads exactly the values that row was evaluated with, so
+    /// its verdict belongs to that point; any other assertion could be
+    /// reading a seed, and is not asked.
+    pub(crate) fn assertion_broken_within(
+        &self,
+        reads: &[std::ops::Range<usize>],
+        (y, p, t): (&[f64], &[f64], f64),
+    ) -> Result<Option<String>, RuntimeSolveError> {
+        let actions = &self.model.problem.events.actions;
+        let conditions = &self.scalar.event_action_conditions;
+        let confined = |action: usize| {
+            matches!(actions[action].kind, solve::SolveEventActionKind::Assert)
+                && actions[action].clock_owner.is_none()
+                && conditions
+                    .block()
+                    .output_position(action)
+                    .and_then(|(program, _)| conditions.program_y_input_ranges(program))
+                    .is_some_and(|ranges| ranges_within(&ranges, reads))
+        };
+        let EventActionValues {
+            values,
+            action_p,
+            observations,
+        } = self.event_action_values(y, p, p, t, EventUpdateRowFilter::UnownedOnly, &confined)?;
+        let context = RowEvalContext {
+            event_observations: Some(&observations),
+            ..self.row_eval_context()
+        };
+        for (action, value) in values.iter().enumerate() {
+            if *value > 0.5 && confined(action) {
+                return self
+                    .event_action_message(
+                        &actions[action],
+                        RowEvalPoint { y, p: &action_p, t },
+                        context,
+                    )
+                    .map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn eval_event_actions(
+        &self,
+        y: &[f64],
+        p: &[f64],
+        event_pre_p: &[f64],
+        t: f64,
+        row_filter: EventUpdateRowFilter,
+    ) -> Result<EventActionOutcome, RuntimeSolveError> {
+        let events = &self.model.problem.events;
+        let EventActionValues {
+            values,
+            action_p,
+            observations,
+        } = self.event_action_values(y, p, event_pre_p, t, row_filter, &|_| true)?;
+        let context = RowEvalContext {
+            event_observations: Some(&observations),
+            ..self.row_eval_context()
+        };
         let mut request = solve_eval::EventActionRequest::Continue;
         for (value, action) in values.iter().zip(&events.actions) {
             if *value <= 0.5 {
@@ -1889,6 +1966,24 @@ fn mode_sides(mode: usize, count: usize) -> Vec<f64> {
         sides.push(if mode >> bit & 1 == 1 { 1.0 } else { 0.0 });
     }
     sides
+}
+
+/// Every event action's condition at one point, with the parameter view and
+/// event observations they were read with.
+struct EventActionValues<'v> {
+    values: Vec<f64>,
+    action_p: std::borrow::Cow<'v, [f64]>,
+    observations: solve_eval::CheckedEventObservationContext<'v>,
+}
+
+/// Whether every interval of `ranges` lies inside one interval of `reads`,
+/// both sorted and merged as `row_y_input_ranges` returns them.
+fn ranges_within(ranges: &[std::ops::Range<usize>], reads: &[std::ops::Range<usize>]) -> bool {
+    ranges.iter().all(|range| {
+        reads
+            .iter()
+            .any(|read| read.start <= range.start && range.end <= read.end)
+    })
 }
 
 #[cfg(test)]
