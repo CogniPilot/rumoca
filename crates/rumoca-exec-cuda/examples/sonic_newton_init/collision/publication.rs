@@ -187,7 +187,7 @@ impl Scratch {
                         0,
                     ),
                     evaluate,
-                    &[2, 3, predecessor],
+                    &[2, predecessor],
                 )?,
                 Kernel::bind(
                     source,

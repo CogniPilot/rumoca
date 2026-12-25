@@ -431,6 +431,29 @@ fn standalone_rollout_excludes_reference_kernels() {
 }
 
 #[test]
+fn atomic_scatter_needs_a_separate_checked_ppo_timing() -> anyhow::Result<()> {
+    let mut cli = ROLLOUT.to_vec();
+    cli.push("--compare-atomic-scatter");
+    assert!(Cli::try_parse_from(&cli).is_err());
+    cli.extend([
+        "--warp-gradient",
+        "--direct-scatter",
+        "--fused-scatter",
+        "--policy-build",
+        "policy",
+        "--ppo-epochs",
+        "5",
+        "--rollout-samples",
+        "9",
+    ]);
+    assert!(Cli::try_parse_from(&cli)?.options.compare_atomic_scatter);
+    cli.extend(["--training-updates", "2"]);
+    let flags = Cli::try_parse_from(cli)?.options;
+    assert!(super::rollout_batch::validate(&flags).is_err());
+    Ok(())
+}
+
+#[test]
 fn unordered_warp_control_is_additional_to_paired_training() {
     let mut cli = ROLLOUT.to_vec();
     cli.retain(|x| !matches!(*x, "--trace" | "capture.npz"));
@@ -445,6 +468,16 @@ fn unordered_warp_control_is_additional_to_paired_training() {
     ]);
     assert!(Cli::try_parse_from(&cli).is_err());
     cli.extend(["--ppo-epochs", "5"]);
-    let flags = Cli::try_parse_from(cli).unwrap().options;
+    let flags = Cli::try_parse_from(&cli).unwrap().options;
     assert!(flags.compare_warp_default && flags.ppo_epochs == Some(5));
+    assert!(!flags.compare_warp_ordered);
+    cli.push("--compare-warp-ordered");
+    assert!(
+        Cli::try_parse_from(&cli)
+            .unwrap()
+            .options
+            .compare_warp_ordered
+    );
+    cli.retain(|&x| x != "--compare-warp-default");
+    assert!(Cli::try_parse_from(cli).is_err());
 }

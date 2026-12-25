@@ -28,6 +28,10 @@ pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
     }
     if args.training_updates > 1 {
         ensure!(
+            !args.compare_atomic_scatter,
+            "atomic scatter comparison requires a single PPO update"
+        );
+        ensure!(
             args.ppo_epochs.is_some(),
             "multiple --training-updates require --ppo-epochs"
         );
@@ -109,6 +113,9 @@ pub(super) fn reference(
     if args.compare_warp_default {
         command.arg("--time-default");
     }
+    if args.compare_warp_ordered {
+        command.arg("--time-ordered");
+    }
     if let Some(build) = &args.policy_build {
         stage_policy_updates(
             output,
@@ -160,6 +167,15 @@ pub(super) fn stage(
         fs::write(target.join("rollout_samples.bin"), samples.to_le_bytes())?;
         if !args.compare_warp.is_empty() {
             write_field(zip, target, "warp_ns", Format::U64, &[samples as usize])?;
+            if args.compare_warp_ordered {
+                write_field(
+                    zip,
+                    target,
+                    "warp_ordered_ns",
+                    Format::U64,
+                    &[samples as usize],
+                )?;
+            }
             if args.compare_warp_default {
                 write_field(
                     zip,
@@ -435,6 +451,22 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
     if args.policy_build.is_some() && args.compare_warp.is_empty() {
         println!("Rumoca {transitions:.2} policy transitions/s");
     }
+    if args.compare_atomic_scatter {
+        let atomic = median_ns(&fs::read(target.join("atomic_ns.bin"))?, samples)?;
+        println!(
+            "Rumoca atomic scatter (throughput only): {:.3} ms, {:.2} policy transitions/s, vs deterministic {:.4}×",
+            atomic / 1e6,
+            rates(worlds, updates, atomic).1,
+            native / atomic
+        );
+        if args.compare_warp_default {
+            let default = median_ns(&fs::read(target.join("warp_default_ns.bin"))?, samples)?;
+            println!(
+                "Rumoca atomic scatter / default Warp throughput {:.4}×",
+                default / atomic
+            );
+        }
+    }
     if !args.compare_warp.is_empty() {
         let reference = median_ns(&fs::read(target.join("warp_ns.bin"))?, samples)?;
         let (ref_steps, ref_transitions) = rates(worlds, updates, reference);
@@ -450,6 +482,16 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
         }
         if args.compare_warp_default {
             let default = median_ns(&fs::read(target.join("warp_default_ns.bin"))?, samples)?;
+            if args.compare_warp_ordered {
+                let ordered = median_ns(&fs::read(target.join("warp_ordered_ns.bin"))?, samples)?;
+                println!(
+                    "Warp CONTACTS | CONSTRAINT only: {:.3} ms, {:.2} policy transitions/s, throughput vs ALL {:.4}×, vs NONE {:.4}×",
+                    ordered / 1e6,
+                    rates(worlds, updates, ordered).1,
+                    reference / ordered,
+                    default / ordered,
+                );
+            }
             println!(
                 "Warp default (unordered reductions, throughput only): {:.3} ms, {:.2} policy transitions/s, Rumoca/Warp default {:.4}×",
                 default / 1e6,

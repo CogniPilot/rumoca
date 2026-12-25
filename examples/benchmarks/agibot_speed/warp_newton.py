@@ -61,14 +61,18 @@ def batch_values(data, worlds, step):
         raise RuntimeError(f"Warp overflow {overflow[lane]} at substep {step}, world {lane}")
     for name in ("ctrl", "ne", "nf", "nl", "nefc", *STATE_OUTPUTS):
         result[f"batch_{name}"] = getattr(data, name)[:worlds].numpy()
+    result["batch_contact_count"] = contact_counts(data, worlds)
+    return result
+
+
+def contact_counts(data, worlds):
     count = int(data.nacon.numpy()[0])
     if not 0 <= count <= data.naconmax:
         raise RuntimeError("Invalid contact count in rollout")
     ids = data.contact.worldid.numpy()[:count]
     if np.any(ids < 0) or np.any(ids >= data.nworld):
         raise RuntimeError("Invalid contact world in rollout")
-    result["batch_contact_count"] = np.bincount(ids, minlength=worlds)[:worlds].astype("<i4")
-    return result
+    return np.bincount(ids, minlength=worlds)[:worlds].astype("<i4")
 
 
 def gradient_values(phase, gradient, squared, width, worlds):
@@ -443,15 +447,20 @@ def capture_audit_step(engine, data, gradient_width):
     return capture.graph, (acceleration, gradients)
 
 
-def audit_step(data, policy, expected, step, *, stock_default=False, temporaries=None):
+def audit_step(data, policy, expected, step, *, throughput_only=False, temporaries=None, workload=None):
     frames = attachment_frames(data, data.nworld)
     if policy and policy.status.numpy().any():
         raise RuntimeError(f"Stock Warp policy failed at substep {step}")
-    if stock_default:
+    if throughput_only:
         if (data.overflow.numpy().any() or not np.isfinite(data.qpos.numpy()).all()
                 or not np.isfinite(data.qvel.numpy()).all()
+                or not np.isfinite(data.qacc.numpy()).all()
                 or not np.array_equal(data.time.numpy(), expected["batch_euler_output_time"][step])):
-            raise RuntimeError(f"Invalid default Warp training state at substep {step}")
+            raise RuntimeError(f"Invalid Warp training control state at substep {step}")
+        if workload is not None:
+            workload["solver_niter"].append(data.solver_niter.numpy())
+            workload["contact_count"].append(contact_counts(data, data.nworld))
+            workload["nefc"].append(data.nefc.numpy())
         return
     values = batch_values(data, data.nworld, step)
     values.update({f"batch_{name}": value for name, value in frames.items()})
@@ -471,23 +480,25 @@ def audit_step(data, policy, expected, step, *, stock_default=False, temporaries
 
 
 def time_reference(model, initial, trace, samples, policy_factory=None, update_factory=None,
-                   *, worlds, stock_default=False, training_updates=1):
+                   *, worlds, mode=DeterminismType.ALL, training_updates=1):
     """Time uninstrumented stock Warp graph submissions after checking every world."""
-    if training_updates > 1 and (stock_default or not update_factory):
+    throughput_only = mode != DeterminismType.ALL
+    label = "Default" if mode == DeterminismType.NONE else "CONTACTS | CONSTRAINT"
+    if training_updates > 1 and (throughput_only or not update_factory):
         raise ValueError("Multiple updates require a deterministic PPO comparison")
     with wp.ScopedDevice("cuda:0"):
         engine, data = gpu_data(model, initial, worlds)
         if data.nworld != worlds or trace["batch_ctrl"].shape != (STEPS, *data.ctrl.shape):
             raise ValueError("Expected one actuator vector per step and training world")
-        if stock_default:
+        if throughput_only:
             if engine.opt.deterministic != DeterminismType.NONE:
                 raise RuntimeError("Unexpected MuJoCo Warp 4.1 determinism default")
             # Warm the separate non-deterministic kernels outside capture and timing.
+            engine.opt.deterministic = mode
             mjw.step(engine, data)
             wp.synchronize()
             engine, data = gpu_data(model, initial, worlds)
-        else:
-            engine.opt.deterministic = DeterminismType.ALL
+        engine.opt.deterministic = mode
         reset = [(getattr(data, key), wp.clone(getattr(data, key))) for key in ROLLOUT_STATE]
         controls = [wp.array(row, device=data.ctrl.device) for row in trace["batch_ctrl"]]
         policy = policy_factory(data) if policy_factory else None
@@ -520,6 +531,7 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
                 references.append({name: np.empty_like(value) for name, value in trace.items()
                                    if name.startswith("batch_")})
 
+        workload = defaultdict(list) if throughput_only else None
         elapsed = []
         for sample in range(samples + 1):
             for dst, src in reset:
@@ -544,29 +556,37 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
                     if policy and step % 4 == 3:
                         wp.capture_launch(transitions[step // 4])
                     if not sample:
-                        audit_step(data, policy, references[index], step, stock_default=stock_default,
-                                   temporaries=temporaries if record else None)
+                        audit_step(data, policy, references[index], step, throughput_only=throughput_only,
+                                   temporaries=temporaries if record else None, workload=workload)
                 if update is not None:
                     wp.capture_launch(update)
+                    if not sample:
+                        history = {"policy_noise": trace["policy_noise"]} if throughput_only else references[index]
+                        learner.check_history(history)
                     if not sample and training_updates > 1:
-                        learner.check_history(references[index])
                         learner.check(references[index])
             wp.synchronize()
             duration = perf_counter_ns() - start
             if learner:
-                # Default Warp uses unordered atomic sums. Keep its numerical
+                # Throughput controls use unordered atomic sums. Keep their numerical
                 # results out of the exact deterministic comparison archive.
-                learner.check({} if stock_default else references[-1])
-                if stock_default and (learner.done.numpy().any() or
+                learner.check({} if throughput_only else references[-1])
+                if throughput_only and (learner.done.numpy().any() or
                                       np.array_equal(policy.w.numpy(), learner.old.numpy())):
-                    raise RuntimeError("Unexpected terminal state or unchanged default Warp policy")
+                    raise RuntimeError("Unexpected terminal state or unchanged Warp control policy")
             if sample:
-                audit_step(data, policy, references[-1], STEPS - 1, stock_default=stock_default)
+                audit_step(data, policy, references[-1], STEPS - 1, throughput_only=throughput_only)
                 elapsed.append(duration)
-                if stock_default:
-                    print(f"Default Warp sample {sample}: {duration / 1e6:.6f} ms, throughput only")
+                if throughput_only:
+                    print(f"{label} Warp sample {sample}: {duration / 1e6:.6f} ms, throughput only")
                 else:
                     print(f"Warp rollout sample {sample}: {duration / 1e6:.6f} ms, final state verified")
+        if throughput_only:
+            for name, rows in workload.items():
+                actual, expected = np.stack(rows), trace[f"batch_{name}"]
+                changed = np.count_nonzero(actual != expected)
+                print(f"Warp warmup {name} totals, {label} {actual.sum()}, deterministic {expected.sum()}, "
+                      f"different in {changed}/{expected.size} world-steps")
         for index, episode in enumerate(references[1:], 1):
             trace.update({f"update_{index}_{key}": value for key, value in episode.items()
                           if key != "ppo_epochs"})
@@ -603,6 +623,8 @@ def main():
                         help="Consecutive PPO updates per sample, each with a fresh 24-step rollout.")
     parser.add_argument("--time-default", action="store_true",
                         help="Also measure stock Warp with its default unordered reductions.")
+    parser.add_argument("--time-ordered", action="store_true",
+                        help="Also keep Warp contact and constraint order with ordinary atomics.")
     args = parser.parse_args()
     if args.worlds < 1:
         parser.error("--worlds must be positive")
@@ -629,6 +651,8 @@ def main():
         parser.error("The final PPO epoch exceeds the Adam iteration range")
     if args.time_default and not args.ppo_epochs:
         parser.error("Default Warp throughput requires a paired PPO update")
+    if args.time_ordered and not args.time_default:
+        parser.error("--time-ordered requires --time-default")
     check_gpu_versions()
     model = load(args.xml.resolve())
     initial = self_contact_state(model) if args.scene == "self-contact" else start_state(model, args.scene)
@@ -656,10 +680,14 @@ def main():
         trace["warp_ns"] = time_reference(model, initial, trace, args.timing_samples,
                                           policy_factory, update_factory, worlds=args.worlds,
                                           training_updates=args.training_updates)
+        if args.time_ordered:
+            trace["warp_ordered_ns"] = time_reference(
+                model, initial, trace, args.timing_samples, policy_factory, update_factory,
+                worlds=args.worlds, mode=DeterminismType.CONTACTS | DeterminismType.CONSTRAINT)
         if args.time_default:
             trace["warp_default_ns"] = time_reference(model, initial, trace, args.timing_samples,
                                                       policy_factory, update_factory, worlds=args.worlds,
-                                                      stock_default=True)
+                                                      mode=DeterminismType.NONE)
     with args.output.open("xb") as archive:
         np.savez_compressed(archive, **trace, **options)
     print(json.dumps({

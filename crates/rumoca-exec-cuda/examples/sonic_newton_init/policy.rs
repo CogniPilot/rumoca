@@ -377,6 +377,22 @@ impl<'device> Controller<'device> {
         self.transitions[index].enqueue(record)
     }
 
+    pub(crate) fn check_atomic(&self, source: &Source<'_>) -> Result<()> {
+        self.check(source)?;
+        if self.pending.get().is_some() {
+            return Err("missing final policy transition".into());
+        }
+        let expected = source.words::<8>("policy_noise", noise_cells())?;
+        let mut noise = vec![[0; 8]; expected.len()];
+        source
+            .device
+            .copy_bytes_d2h(noise.as_flattened_mut(), self.noise)?;
+        if noise != expected {
+            return Err("atomic rollout used different policy noise".into());
+        }
+        self.history.check_atomic(source)
+    }
+
     pub(crate) fn check(&self, source: &Source<'_>) -> Result<()> {
         let mut status = vec![[0; WORD]; world_count() * REFRESHES];
         source

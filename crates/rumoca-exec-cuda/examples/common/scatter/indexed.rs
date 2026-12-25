@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! List construction inside the producer, followed by one publication kernel.
+//! Indexed lists or unordered atomic accumulation directly in the producer.
 
 use super::initialize;
 use crate::Result;
@@ -12,6 +12,10 @@ const BLOCK: u32 = 128;
 
 pub(super) struct Indexed {
     producer: [u64; 4],
+    publication: Option<Publication>,
+}
+
+struct Publication {
     destination: CUdeviceptr,
     publish: CUfunction,
     blocks: u32,
@@ -39,10 +43,36 @@ impl Indexed {
         let count = initialize(device, 3, 4, 0)?;
         Ok(Self {
             producer: [nodes, heads, count, packed],
-            destination,
-            publish,
-            blocks: (active as u32).div_ceil(BLOCK).min(resident),
+            publication: Some(Publication {
+                destination,
+                publish,
+                blocks: (active as u32).div_ceil(BLOCK).min(resident),
+            }),
         })
+    }
+
+    pub(super) fn atomic(
+        device: &CudaDriver,
+        module: CUmodule,
+        records: usize,
+        destination: CUdeviceptr,
+        destinations: usize,
+    ) -> Result<Self> {
+        if device.optional_global_u32(module, "RumocaIndexedScatterAtomicVersion")? != Some(1) {
+            return Err("producer does not support atomic indexed scatter version 1".into());
+        }
+        let packed = atomic_layout(records, destination, destinations)?;
+        // Keep the normal reset and sticky invalid flag. No list storage or
+        // publication is needed when each producer adds directly to the seed.
+        let count = initialize(device, 3, 4, 0)?;
+        Ok(Self {
+            producer: [destination, 0, count, packed],
+            publication: None,
+        })
+    }
+
+    pub(super) fn is_atomic(&self) -> bool {
+        self.publication.is_none()
     }
 
     pub(super) fn producer(&self) -> [u64; 4] {
@@ -59,8 +89,11 @@ impl Indexed {
     }
 
     pub(super) fn enqueue(&self, device: &CudaDriver, stream: CUstream) -> Result<()> {
+        let Some(publication) = &self.publication else {
+            return Ok(());
+        };
         let mut descriptor = self.producer;
-        let mut out = self.destination;
+        let mut out = publication.destination;
         let mut args = [
             ptr::from_mut(&mut descriptor).cast(),
             ptr::from_mut(&mut out).cast(),
@@ -70,8 +103,8 @@ impl Indexed {
             // allocations and the destination until synchronization.
             unsafe {
                 device.enqueue_kernel(
-                    self.publish,
-                    [self.blocks, 1, 1],
+                    publication.publish,
+                    [publication.blocks, 1, 1],
                     [BLOCK, 1, 1],
                     stream,
                     &mut args,
@@ -81,6 +114,14 @@ impl Indexed {
         })?;
         Ok(())
     }
+}
+
+fn atomic_layout(records: usize, destination: CUdeviceptr, destinations: usize) -> Result<u64> {
+    if destination == 0 || !destination.is_multiple_of(8) {
+        return Err("atomic scatter needs an aligned destination in the node field".into());
+    }
+    // Keep the validated destination extent. A zero low word selects atomics.
+    Ok(pack_layout(records, destinations)? & !u64::from(u32::MAX))
 }
 
 fn pack_layout(records: usize, destinations: usize) -> Result<u64> {
@@ -94,7 +135,16 @@ fn pack_layout(records: usize, destinations: usize) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::pack_layout;
+    use super::{atomic_layout, pack_layout};
+
+    #[test]
+    fn atomic_layout_uses_zero_capacity_and_checked_output_extent() {
+        assert_eq!(atomic_layout(513, 8, 61).unwrap(), 61_u64 << 32);
+        assert!(atomic_layout(1, 0, 1).is_err());
+        assert!(atomic_layout(1, 4, 1).is_err());
+        assert!(atomic_layout(1, 8, 0).is_err());
+        assert!(atomic_layout(1, 8, i32::MAX as usize + 1).is_err());
+    }
 
     #[test]
     fn indexed_layout_keeps_signed_slot_and_destination_limits() {

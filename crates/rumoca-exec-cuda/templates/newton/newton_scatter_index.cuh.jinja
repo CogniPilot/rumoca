@@ -19,8 +19,18 @@ struct RumocaIndexedScatter {
     __device__ void append(unsigned target, float value, int* fault) const {
         if (target >= destinations || !isfinite(value)) {
             atomicExch(count + 2, 1);
+#ifdef RMC_ATOMIC_SCATTER_BENCHMARK
+            // No publication kernel forwards the sticky flag in atomic mode.
+            if (capacity == 0) atomicCAS(fault, 0, 4);
+#endif
             return;
         }
+#ifdef RMC_ATOMIC_SCATTER_BENCHMARK
+        if (capacity == 0) {
+            atomicAdd(reinterpret_cast<float*>(nodes) + target, value);
+            return;
+        }
+#endif
         const int slot = atomicAdd(count, 1);
         if (static_cast<unsigned>(slot) >= static_cast<unsigned>(capacity)) {
             atomicCAS(fault, 0, 1);
@@ -34,4 +44,7 @@ struct RumocaIndexedScatter {
 static_assert(sizeof(RumocaIndexedScatter) == 32);
 extern "C" {
 __device__ __constant__ unsigned RumocaIndexedScatterBytes = sizeof(RumocaIndexedScatter);
+#ifdef RMC_ATOMIC_SCATTER_BENCHMARK
+__device__ __constant__ unsigned RumocaIndexedScatterAtomicVersion = 1u;
+#endif
 }

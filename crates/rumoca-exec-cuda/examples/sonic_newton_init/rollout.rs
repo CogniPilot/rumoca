@@ -14,6 +14,7 @@ use crate::{
 };
 
 use crate::learner::{self, clear, copy, enqueue};
+mod atomic;
 pub(crate) mod transitions;
 
 pub(crate) const STEPS: usize = 24;
@@ -112,7 +113,7 @@ impl<'a> Step<'a> {
         {
             stages.push(copy(from, to, world_count() * width * WORD));
         }
-        let [done, overflow, niter] = inputs.convergence.live_status();
+        let [done, _, niter] = inputs.convergence.live_status();
         let scale = source.upload(&vec![1_f32.to_le_bytes(); world_count()], 0)?;
         let remaining = source.upload(&[worlds().to_le_bytes()], 0)?;
         stages.extend([
@@ -124,7 +125,6 @@ impl<'a> Step<'a> {
             copy(remaining, inputs.convergence.remaining_address(), WORD),
             clear(inputs.gradient.unchanged(), world_count()),
             clear(done, world_count()),
-            clear(overflow, world_count() * WORD),
             clear(niter, world_count() * WORD),
         ]);
         Ok(stages)
@@ -204,6 +204,11 @@ impl<'a> Step<'a> {
         let mut resets = Vec::new();
         for index in 0..updates {
             let mut nodes = stages.clone();
+            if index == 0 {
+                // Solver overflow bits must survive every tick and episode of a sample.
+                let [_, flags, _] = self.iteration.convergence.live_status();
+                nodes.push(clear(flags, world_count() * WORD));
+            }
             if let Some(actor) = controller {
                 let root = learner::episode_path(source.root, index);
                 nodes.push(actor.reset_noise(&Source {
@@ -307,6 +312,9 @@ impl<'a> Step<'a> {
             replay.run(index, true)?;
             source.device.synchronize()?;
             self.check_faults(source)?;
+            if source.atomic_scatter {
+                return atomic::audit(source, replay, history, true);
+            }
             check_history(&episode, history, batch)?;
             if let Some(actor) = &replay.controller {
                 actor.check(&episode)?;
@@ -375,28 +383,45 @@ impl<'a> Step<'a> {
             let elapsed = start.elapsed();
             let seconds = elapsed.as_secs_f64();
             self.check_faults(source)?;
-            if let Some(actor) = &replay.controller {
-                actor.check(source)?;
-            }
-            if let Some(learner) = &replay.learner {
-                learner.check_at(updates - 1, false)?;
-            }
-            for field in history {
-                field.check_final(&last)?;
-            }
+            Self::check_sample(source, replay, history, &last)?;
             measurements.push(u64::try_from(elapsed.as_nanos())?.to_le_bytes());
+            let status = if source.atomic_scatter {
+                "atomic throughput control"
+            } else {
+                "final state verified"
+            };
             println!(
-                "Standalone rollout sample {sample}: {} worlds, {updates} × {STEPS} substeps, {:.6} ms, {:.2} world-steps/s, final state verified",
+                "Standalone rollout sample {sample}: {} worlds, {updates} × {STEPS} substeps, {:.6} ms, {:.2} world-steps/s, {status}",
                 world_count(),
                 seconds * 1000.0,
                 (world_count() * STEPS * updates) as f64 / seconds
             );
         }
-        std::fs::write(
-            source.root.join("native_ns.bin"),
-            measurements.as_flattened(),
-        )?;
+        let file = if source.atomic_scatter {
+            "atomic_ns.bin"
+        } else {
+            "native_ns.bin"
+        };
+        std::fs::write(source.root.join(file), measurements.as_flattened())?;
         Ok(())
+    }
+
+    fn check_sample(
+        source: &Source<'_>,
+        replay: &Replay<'_>,
+        history: &[Field],
+        last: &Source<'_>,
+    ) -> Result<()> {
+        if source.atomic_scatter {
+            return atomic::audit(source, replay, history, false);
+        }
+        if let Some(actor) = &replay.controller {
+            actor.check(source)?;
+        }
+        if let Some(learner) = &replay.learner {
+            learner.check_at(replay.resets.len() - 1, false)?;
+        }
+        history.iter().try_for_each(|field| field.check_final(last))
     }
 
     fn history(
@@ -409,7 +434,7 @@ impl<'a> Step<'a> {
     ) -> Result<Vec<Field>> {
         let [time, overflow, step_acceleration, status] = euler.rollout_fields();
         let pose = self.state.pose.ok_or("missing pose")?;
-        let [_, _, niter] = self.iteration.convergence.live_status();
+        let [_, solver_flags, niter] = self.iteration.convergence.live_status();
         let acceleration = self.iteration.line.convergence_inputs()[4];
         let count = self
             .geometry
@@ -430,6 +455,7 @@ impl<'a> Step<'a> {
         for (name, ptr, width) in [
             ("status_collision", self.geometry.status(), 1),
             ("status_constraints", self.contacts.status(), 1),
+            ("status_solver", solver_flags, 1),
             ("status_euler", status, 1),
             ("contact_count", count, 1),
             ("ne", routing.counts.equalities, 1),

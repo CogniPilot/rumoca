@@ -956,6 +956,59 @@ Repeating with one record per world for each scatter buffer triggered
 an initial Hessian overflow. The replay restarted with full capacity
 and passed the same two updates.
 
+#### Unordered accumulation on the RTX 3090
+
+The [AgiBot comparison](../../../../examples/benchmarks/agibot_speed/README.md#measuring-the-optimized-deterministic-deployment)
+adds `--compare-atomic-scatter` to the fused, cached, packed-support
+deployment. This is a throughput experiment. The exact deployment runs
+first and must still pass. Both Rumoca processes use the same generated
+producers. The additional process deposits contributions directly into
+the initialized Hessian and generalized force using FP32 atomic adds.
+It skips the corresponding list publication kernels. The gradient norm
+still uses a binned sum and contact and constraint ordering stay fixed.
+The [reduction discussion](hybrid-expression-graphs.md#4-separate-reduction-semantics-from-synchronization)
+explains why this also changes a dependency on the initial matrix.
+
+Each sample includes collection, collision, integration and five
+full-batch linear PPO epochs with Adam. All arms restart from the same
+state, policy, optimizer and exploration draws. One update advances 369
+worlds by six decisions with four physics ticks per decision. Throughput
+counts 2,214 transitions per synchronized update. Each row reports a
+median in milliseconds. Only paired rows time stock MuJoCo Warp 4.1.0
+in the same invocation.
+
+| Trial | Samples | Rumoca deterministic | Rumoca atomic | Warp default | Atomic / default throughput |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Archived inputs | 11 | 62.118 | 56.483 | — | — |
+| Paired | 9 | 66.548 | 50.824 | 58.727 | 1.1555× |
+| Paired repeat with persistent fault checks | 9 | 59.888 | 54.094 | 57.720 | 1.0670× |
+
+The repeat retained collision and Newton errors across all ticks of
+each sample. The deterministic warmup checked 5,136,480 Newton and
+status words, 139,482 controller values and 2,880 learner words.
+Atomic Rumoca measured 40,929 transitions/s, deterministic Rumoca
+36,969 and default Warp 38,357. Stock Warp took 64.168 ms with only
+`CONTACTS | CONSTRAINT` enabled and 8,658.736 ms with `ALL`.
+The intermediate control retains canonical contact and constraint
+order. Its other reduction implementations can differ from Rumoca's.
+Each arm ran separately, so clock variation can affect the ratios.
+
+The first paired warmup found 72 different iteration counts in 8,856
+world-steps, with identical contact counts. The largest absolute
+difference across actor, critic and Adam state was 3.37 × 10⁻⁵.
+In the repeat, 66 iteration counts and one contact count differed.
+The maximum absolute changes were 3.44 × 10⁻⁶ for generalized position,
+3.24 × 10⁻⁴ for velocity, 14.59 for acceleration and 1.42 × 10⁻⁵ for the
+learner state. Recomputing PPO in Rust from each atomic warmup's own
+transitions gave a maximum weight error of 3.47 × 10⁻¹⁸ in both.
+Agreement on the learner calculation does not establish trajectory
+equivalence.
+
+MicroDuck's dense solver assigns each transpose and Hessian output to
+one writer. There is no equivalent unordered scatter to time there.
+These results do not measure a complete MJLab session, a default
+RSL-RL network or learning across successive updates.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

@@ -67,7 +67,8 @@ pub(crate) struct Replay {
     frame: Kernel,
     attachments: Option<attachments::Attachments>,
     kernels: Vec<Kernel>,
-    clear: [CUdeviceptr; 3],
+    counts: [CUdeviceptr; 2],
+    status: CUdeviceptr,
     queue: [CUdeviceptr; 3],
     geom: [CUdeviceptr; 2],
     contacts: ContactGeometry,
@@ -92,10 +93,12 @@ impl Replay {
         let expected = source
             .reference(|| read_counts(source, "contact_count", ROWS))?
             .unwrap_or_default();
+        // Only counts reset per tick. Preserve any collision failure until
+        // the host checks the completed graph, including unrecorded steps.
         let clear = [
             buffers["ncollision"],
             source.output(world_count())?,
-            source.output(world_count())?,
+            source.upload(&vec![[0; 4]; world_count()], 0)?,
         ];
         let publication = publication::Scratch::prepare(source, buffers)?;
         if source.standalone && publication.is_none() {
@@ -127,7 +130,7 @@ impl Replay {
                         0,
                     ),
                     capsule_arguments(buffers, clear, slots, contacts),
-                    &[1, 2, 3],
+                    &[1, 2],
                 )?);
             }
         }
@@ -135,7 +138,8 @@ impl Replay {
             frame,
             attachments: attachments::prepare(source, buffers)?,
             kernels,
-            clear,
+            counts: [clear[0], clear[1]],
+            status: clear[2],
             queue: [
                 buffers["collision_pair"],
                 buffers["collision_pairid"],
@@ -168,9 +172,9 @@ impl Replay {
 
     pub(crate) fn stages(&self) -> Vec<CudaGraphStage<'_>> {
         let clear = self
-            .clear
+            .counts
             .into_iter()
-            .zip([1, world_count(), world_count()])
+            .zip([1, world_count()])
             .map(|(destination, words)| CudaGraphStage::Fill {
                 destination,
                 byte: 0,
@@ -188,7 +192,7 @@ impl Replay {
     }
 
     pub(crate) fn status(&self) -> CUdeviceptr {
-        self.clear[2]
+        self.status
     }
 
     pub(crate) fn compare(&self, source: &Source<'_>) -> Result<usize> {
@@ -203,8 +207,8 @@ impl Replay {
             frames += compare(source, name, address, width, |_| width)?;
         }
         let candidates = self.compare_queue(source)?;
-        let generated = read_words(source, self.clear[1], world_count())?;
-        let status = read_words(source, self.clear[2], world_count())?;
+        let generated = read_words(source, self.counts[1], world_count())?;
+        let status = read_words(source, self.status, world_count())?;
         if generated != self.expected || status.iter().any(|&value| value != 0) {
             return Err(format!("native collision detection differed: generated {generated:?}, expected {:?}, status {status:?}", self.expected).into());
         }
@@ -231,7 +235,7 @@ impl Replay {
     }
 
     fn compare_queue(&self, source: &Source<'_>) -> Result<usize> {
-        let count = read_words(source, self.clear[0], 1)?[0] as usize;
+        let count = read_words(source, self.counts[0], 1)?[0] as usize;
         let counts = read_counts(source, "broadphase_count", PAIRS)?;
         let total = counts.iter().map(|&value| value as usize).sum::<usize>();
         if count != total || count > contact_capacity() {

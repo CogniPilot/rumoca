@@ -201,6 +201,9 @@ impl Replay {
     pub(crate) fn check_fault(&self, source: &Source<'_>) -> Result<()> {
         let mut flag = [0; 4];
         source.device.copy_bytes_d2h(&mut flag, self.fault)?;
+        if i32::from_le_bytes(flag) == 4 {
+            return Err("invalid destination or nonfinite force contribution".into());
+        }
         if flag != [0; 4] {
             return Err(crate::scatter_capacity::Overflow("force transpose").into());
         }

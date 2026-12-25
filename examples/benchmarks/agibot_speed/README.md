@@ -3373,6 +3373,14 @@ Multiple updates require the deterministic comparison with PPO enabled.
 
 * Add `--compare-warp-default` to time Warp's unordered reductions separately.
   Only the deterministic ALL reference supplies the bitwise comparison.
+* Add `--compare-warp-ordered` alongside `--compare-warp-default` to time a
+  third Warp graph with `CONTACTS | CONSTRAINT`. This retains canonical
+  contact and row sorting while disabling Warp's ATOMICS option. Both
+  throughput controls check finite states, clocks, policy noise and learner
+  updates. The untimed warmup reports changes in solver iterations, contact
+  counts and constraint counts by world and step. The paired captures
+  include `warp_ordered_ns` for the intermediate setting. Keep `--training-updates`
+  at one for these controls. Neither control changes the Rumoca graph.
 * For native-only replay, replace both `--compare-warp` and
   `--compare-implicitfast` with `--trace "$BUILD/paired/reference.npz"`.
   Use a fresh output path. With unchanged sources and toolchain,
@@ -3520,10 +3528,35 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
   index and a binary32 value. The publisher keeps the same binned sum.
   The ABI marker must match the selected producer layout. Other direct
   scatters retain the separate indexing pass.
+* `--compare-atomic-scatter` requires `--fused-scatter`, `--rollout-samples`,
+  `--ppo-epochs` and a single training update. It first runs the checked
+  deterministic deployment. A second process uses the same generated
+  contributions and replaces the initial and incremental Hessian and
+  force transpose lists with in-place FP32 atomic additions. The initial
+  Hessian producer now waits for its seed. Contacts, constraint ordering,
+  gradient norm, controller and PPO kernels retain their original schedules.
+  MicroDuck uses dense, single-writer Hessian and transpose kernels, so this
+  option applies only to the AgiBot benchmark.
 * `--cache-search-panels` rebuilds the cooperative Cholesky stage with
   six upper panels in shared memory. Both layouts retain the ordered
   Modelica operations. This trades 7,504 for 9,408 shared bytes per block
   on the measured RTX 3090 build.
+
+For a separate comparison of reduction order, run the same command
+with a fresh build directory, omit `--estimate-time` and add
+`--fused-scatter --cache-search-panels --compare-atomic-scatter --compare-warp-ordered`.
+Keep `--compare-warp-default`. The output lists timings for deterministic
+and atomic Rumoca, deterministic Warp, Warp with contact and constraint
+sorting, and default Warp. Timings go to separate files. `atomic_ns.bin`
+contains elapsed nanoseconds per update, like `native_ns.bin`.
+
+Unordered additions can change the trajectory, iteration counts and
+learned parameters. The atomic warmup reads every tick, reports drift
+from the deterministic capture and independently recomputes PPO in Rust
+using the observed transitions. After each timed sample, the host checks
+the clock, fault flags, final state, controller history, finite learner
+state and changes to the actor and critic. The atomic run never supplies
+reference values or replaces a failed deterministic run.
 
 New convex cubins advertise a family queue. A clear launch and an index
 launch precede evaluation. Warps process compact groups of like pairs and

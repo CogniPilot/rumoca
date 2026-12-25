@@ -13,7 +13,7 @@ use crate::{
 };
 
 const LANES: u32 = 64;
-pub(super) const BROADPHASE: usize = 4;
+pub(super) const BROADPHASE: usize = 3;
 pub(super) const FAMILIES: &[(i32, i32)] = &geometry::FAMILIES;
 
 pub(super) fn active_words() -> usize {

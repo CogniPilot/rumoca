@@ -225,6 +225,9 @@ fn launch(
 }
 
 fn main() -> Result<()> {
+    if resident_limits::config().atomic_scatter {
+        return Err("the convex contact replay has no Newton scatter".into());
+    }
     let args = resident_limits::args().collect::<Vec<_>>();
     let [cubin, root] = args.as_slice() else {
         return Err("expected a convex GJK cubin and staged capture path".into());

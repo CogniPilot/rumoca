@@ -8,7 +8,7 @@ mod indexed;
 
 use crate::Result;
 use libloading::Library;
-use rumoca_exec_cuda::{CUdeviceptr, CUstream, CudaDriver, CudaGraphStage};
+use rumoca_exec_cuda::{CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraphStage};
 use std::{ffi::c_void, path::Path};
 
 #[repr(C)]
@@ -230,13 +230,29 @@ impl Scatter {
 
     pub(crate) fn indexed(
         device: &CudaDriver,
-        module: rumoca_exec_cuda::CUmodule,
+        module: CUmodule,
         records: usize,
         destination: CUdeviceptr,
         destinations: usize,
     ) -> Result<Self> {
         let indexed = indexed::Indexed::new(device, module, records, destination, destinations)?;
         Ok(Self(Method::Indexed(indexed)))
+    }
+
+    /// Unordered benchmark only. The seed must finish before the producer starts.
+    pub(crate) fn atomic(
+        device: &CudaDriver,
+        module: CUmodule,
+        records: usize,
+        destination: CUdeviceptr,
+        destinations: usize,
+    ) -> Result<Self> {
+        let indexed = indexed::Indexed::atomic(device, module, records, destination, destinations)?;
+        Ok(Self(Method::Indexed(indexed)))
+    }
+
+    pub(crate) fn is_atomic(&self) -> bool {
+        matches!(&self.0, Method::Indexed(indexed) if indexed.is_atomic())
     }
 
     pub(crate) fn new(
@@ -253,7 +269,7 @@ impl Scatter {
 
     pub(crate) fn direct(
         device: &CudaDriver,
-        module: rumoca_exec_cuda::CUmodule,
+        module: CUmodule,
         records: usize,
         destination: CUdeviceptr,
         destinations: usize,

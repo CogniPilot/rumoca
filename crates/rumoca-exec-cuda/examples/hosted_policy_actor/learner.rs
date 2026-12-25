@@ -393,6 +393,104 @@ impl<'d> Learner<'d> {
         enqueue([&self.episode(index)?.graph])
     }
 
+    /// Check one complete PPO update after synchronization. The deterministic
+    /// reference measures drift because the atomic rollout can change the inputs.
+    #[allow(
+        dead_code,
+        reason = "Only AgiBot runs the atomic comparison with this shared learner"
+    )]
+    pub(crate) fn check_atomic_update(&self, report: bool) -> Result<()> {
+        let [episode] = self.schedule.as_slice() else {
+            return Err("atomic comparison requires one PPO update".into());
+        };
+        let source = &episode.source;
+        let b = &self.buffers;
+        let read = |name: &str, ptr, count| -> Result<Vec<f64>> {
+            let values = source.read(ptr, count)?;
+            if let Some(i) = values.iter().position(|v| !v.is_finite()) {
+                return Err(format!("nonfinite atomic PPO {name}[{i}]").into());
+            }
+            Ok(values)
+        };
+        let samples = transitions();
+        let noise = read("noise", episode.noise, samples * ACTIONS)?;
+        let draws = source.words::<8>("policy_noise", noise.len())?;
+        if !noise
+            .iter()
+            .zip(draws)
+            .all(|(&v, raw)| v == f64::from_le_bytes(raw) / SIGMA)
+        {
+            return Err("atomic PPO used different standardized noise".into());
+        }
+        read("prediction", b.prediction, samples * (ACTIONS + 2))?;
+        read("advantage", b.advantage, samples * 2)?;
+        read("slopes", b.slopes, samples * (ACTIONS + 1))?;
+        read("gradient", b.gradient, PARAMETERS)?;
+        if read("divisor", b.divisor, 1)?[0] < samples as f64 {
+            return Err("invalid atomic PPO gradient divisor".into());
+        }
+        let behavior = read("behavior", b.old, PARAMETERS)?;
+        if behavior != read("initial", b.initial, PARAMETERS)? {
+            return Err("atomic PPO changed the frozen behavior weights".into());
+        }
+        let weights = read("weights", b.weights, PARAMETERS)?;
+        let first = read("first", b.first, PARAMETERS)?;
+        let second = read("second", b.second, PARAMETERS)?;
+        let critic = ACTIONS * FEATURES;
+        if weights[..critic] == behavior[..critic] || weights[critic..] == behavior[critic..] {
+            return Err("atomic PPO must change both actor and critic".into());
+        }
+        if second.iter().any(|&v| v < 0.) {
+            return Err("negative atomic PPO second moment".into());
+        }
+        if !report {
+            return Ok(());
+        }
+        // Recompute PPO from this warmup's captured transitions before comparing
+        // its result to the separately simulated deterministic rollout.
+        ppo_check::verify(
+            ppo_check::Rollout {
+                observations: &source.read(b.observations, samples * FEATURES)?,
+                rewards: &source.read(b.rewards, samples)?,
+                noise: &noise,
+                behavior: &behavior,
+            },
+            None,
+            ppo_check::Update {
+                weights: &weights,
+                first: &first,
+                second: &second,
+            },
+            episode.first_step,
+            self.epochs,
+        )?;
+        let mut different = 0;
+        let mut worst = 0.0_f64;
+        for (name, actual) in [
+            ("ppo_weights", weights),
+            ("ppo_first", first),
+            ("ppo_second", second),
+        ] {
+            let expected = source.words::<8>(name, PARAMETERS)?;
+            if expected.iter().any(|&v| !f64::from_le_bytes(v).is_finite()) {
+                return Err(format!("nonfinite deterministic {name}").into());
+            }
+            for (got, reference) in actual
+                .into_iter()
+                .zip(expected.into_iter().map(f64::from_le_bytes))
+            {
+                different += usize::from(got != reference);
+                worst = worst.max((got - reference).abs());
+            }
+        }
+        println!(
+            "Atomic PPO warmup, {} epochs, {different}/{} actor, critic and Adam values differ from deterministic, max abs {worst:e}",
+            self.epochs,
+            3 * PARAMETERS
+        );
+        Ok(())
+    }
+
     pub(crate) fn check_at(&self, index: usize, verify: bool) -> Result<()> {
         let episode = self.episode(index)?;
         let source = &episode.source;

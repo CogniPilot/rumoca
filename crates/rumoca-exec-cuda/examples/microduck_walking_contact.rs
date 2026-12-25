@@ -327,6 +327,11 @@ fn kernel<'a>(
 }
 
 fn main() -> Result<()> {
+    if resident_limits::config().atomic_scatter {
+        return Err(
+            "MicroDuck uses dense Hessian and transpose kernels without indexed scatter".into(),
+        );
+    }
     let args: Vec<_> = resident_limits::args().collect();
     if !matches!(args.len(), 2 | 3 | 5) {
         return Err("usage: microduck_walking_contact CUBIN TRACE_DIRECTORY [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());

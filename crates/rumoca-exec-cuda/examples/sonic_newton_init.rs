@@ -92,6 +92,7 @@ struct Source<'a> {
     root: &'a Path,
     device: &'a CudaDriver,
     standalone: bool,
+    atomic_scatter: bool,
     capacities: scatter_capacity::Capacities,
     peaks: Option<CUdeviceptr>,
     direct_scatter: Option<CUmodule>,
@@ -105,11 +106,25 @@ impl<'a> Source<'a> {
         calibrate: bool,
     ) -> Result<Self> {
         let standalone = root.join("standalone_rollout").try_exists()?;
+        let atomic_scatter = resident_limits::config().atomic_scatter;
+        if atomic_scatter
+            && !(standalone
+                && root.join("fused_scatter").is_file()
+                && root.join("direct_scatter").is_file()
+                && root.join("native_ns.bin").is_file()
+                && root.join("policy_update.cubin").is_file())
+        {
+            return Err("atomic scatter needs a completed deterministic fused PPO replay".into());
+        }
         let direct_scatter = if root.join("direct_scatter").try_exists()? {
             if !standalone || !root.join("warp_gradient").try_exists()? {
                 return Err("direct scatter requires a standalone warp gradient deployment".into());
             }
-            println!("Using direct binned scatter for scalar contributions");
+            if atomic_scatter {
+                println!("Timing FP32 atomics for the Hessian and generalized force only");
+            } else {
+                println!("Using direct binned scatter for scalar contributions");
+            }
             Some(device.load_cubin(&root.join("gradient_scatter.cubin"))?)
         } else {
             None
@@ -118,6 +133,7 @@ impl<'a> Source<'a> {
             root,
             device,
             standalone,
+            atomic_scatter,
             capacities,
             peaks: None,
             direct_scatter,
@@ -724,7 +740,16 @@ fn prepare_initial_stages<'a>(
         stages.extend(gradient.stages(source, module)?);
     }
     if let Some(hessian) = &hessian {
+        let seed = stages.len();
         stages.extend(hessian.stages(source)?);
+        if hessian.scatter.is_atomic() {
+            // The deterministic producer writes separate records. An atomic
+            // producer updates the seed in place and must wait for its stores.
+            if seed != 6 || stages.len() != 8 {
+                return Err("unexpected atomic Hessian seed and producer graph".into());
+            }
+            stages[seed + 1].predecessors = &[6];
+        }
     }
     if let (None, Some(search)) = (&hessian, live.search) {
         stages.extend(search.clock_stages(source)?);

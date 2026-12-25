@@ -18,6 +18,31 @@ struct Port {
 }
 
 impl Port {
+    fn check_atomic(&self, source: &Source<'_>) -> Result<()> {
+        let mut values = vec![0.0_f64; DECISIONS * world_count() * self.width];
+        source.device.copy_d2h(&mut values, self.output)?;
+        for (sample, row) in values.chunks_exact(self.width).enumerate() {
+            // VelocityTask starts each observation with the bias and fixed command.
+            // Its velocity score is at most one before subtracting penalties.
+            let valid = match self.name {
+                "policy_observation" => row.starts_with(&[1., 0.25, 0., 0.]),
+                "policy_reward" => row[0] <= 1.,
+                "policy_terminal" => row[0] == 0.,
+                _ => true,
+            };
+            if !valid || row.iter().any(|x| !x.is_finite()) {
+                return Err(format!(
+                    "invalid atomic {} at decision {}, world {}",
+                    self.name,
+                    sample / world_count(),
+                    sample % world_count()
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     fn stages<'a>(
         &self,
         decision: usize,
@@ -160,6 +185,12 @@ impl History {
         kernels: Vec<CudaGraphStage<'_>>,
     ) -> Result<Graph<'d>> {
         Graph::with_history(source, kernels, decision, &self.ports[2..])
+    }
+
+    pub(crate) fn check_atomic(&self, source: &Source<'_>) -> Result<()> {
+        self.ports
+            .iter()
+            .try_for_each(|port| port.check_atomic(source))
     }
 
     pub(super) fn check(&self, source: &Source<'_>) -> Result<()> {

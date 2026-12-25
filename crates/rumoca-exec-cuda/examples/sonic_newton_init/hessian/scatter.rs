@@ -27,6 +27,9 @@ impl Scatter {
             return Err("scatter producer layout does not match the requested deployment".into());
         }
         if indexed {
+            if source.atomic_scatter {
+                return Self::atomic(source.device, producer, records, destination, destinations);
+            }
             let module = source
                 .direct_scatter
                 .ok_or("indexed scatter needs a direct publisher")?;

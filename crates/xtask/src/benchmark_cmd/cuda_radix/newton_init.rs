@@ -141,6 +141,9 @@ pub(crate) struct NewtonInitArgs {
     /// Index finite contributions inside the Hessian and force producers.
     #[arg(long, requires = "direct_scatter")]
     fused_scatter: bool,
+    /// After exact replay, separately time ordinary FP32 atomics for Hessian and transpose.
+    #[arg(long, requires_all = ["fused_scatter", "ppo_epochs", "rollout_samples"])]
+    compare_atomic_scatter: bool,
     /// Use CUDA warps to pack plane contacts, assemble connect rows, and allocate contact rows.
     #[arg(long, requires = "standalone_rollout")]
     warp_contact_pack: bool,
@@ -182,6 +185,9 @@ pub(crate) struct NewtonInitArgs {
     /// Also time stock Warp with unordered reductions as a separate throughput control.
     #[arg(long, requires_all = ["compare_warp", "ppo_epochs"])]
     compare_warp_default: bool,
+    /// Also time stock Warp retaining contact and constraint order with ordinary atomics.
+    #[arg(long, requires = "compare_warp_default")]
+    compare_warp_ordered: bool,
     /// Check native GJK, EPA and convex contact manifolds against Warp.
     #[arg(long, requires = "check")]
     live_convex_gjk: bool,
@@ -260,7 +266,7 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
             collision.as_ref(),
         )?;
         println!("Verifying {}", trace.display());
-        let replay = |calibrate: bool| -> Result<()> {
+        let replay = |extra: Option<&str>| -> Result<()> {
             let mut run = Command::new("cargo");
             run.current_dir(root).args([
                 "run",
@@ -274,9 +280,7 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
                 "--",
             ]);
             args.replay.append(&mut run, args.rollout_worlds);
-            if calibrate {
-                run.arg("--calibrate-scatter");
-            }
+            run.args(extra);
             run.arg(&cubin).arg(&path);
             search.append(&mut run);
             if let Some(hessian) = &hessian {
@@ -297,9 +301,12 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
         };
         // Separate processes keep conditional graph node IDs unambiguous in Nsight.
         if args.fit_scatter {
-            replay(true)?;
+            replay(Some("--calibrate-scatter"))?;
         }
-        replay(false)?;
+        replay(None)?;
+        if args.compare_atomic_scatter {
+            replay(Some("--atomic-scatter"))?;
+        }
         if let Some(samples) = args.rollout_samples {
             rollout_batch::report(&path, samples, args)?;
         }
@@ -393,6 +400,9 @@ fn build_scatter_producer(
         replay = None;
         headers.push("newton_scatter_index.cuh");
         flags.push("-DRMC_FUSED_SCATTER=1");
+        if args.compare_atomic_scatter {
+            flags.push("-DRMC_ATOMIC_SCATTER_BENCHMARK=1");
+        }
         format!("{source}_indexed.cubin")
     } else {
         format!("{source}.cubin")

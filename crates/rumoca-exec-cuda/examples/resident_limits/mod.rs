@@ -36,6 +36,9 @@ pub(crate) struct Config {
     /// Record capacity requirements before the timed process.
     #[arg(long)]
     pub(crate) calibrate_scatter: bool,
+    /// AgiBot throughput control with ordinary Hessian and force atomics.
+    #[arg(long, conflicts_with = "calibrate_scatter")]
+    pub(crate) atomic_scatter: bool,
     /// Ordered paths and stage selectors supplied by cargo xtask.
     #[arg(value_name = "REPLAY")]
     replay: Vec<OsString>,
