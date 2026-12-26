@@ -70,7 +70,7 @@ def test_guide_python_fences():
     matplotlib.use("Agg")
     text = GUIDE.read_text(encoding="utf-8")
     fences = re.findall(r"```python\n(.*?)\n```", text, flags=re.DOTALL)
-    assert len(fences) == 10, "update the guide inventory when its contexts change"
+    assert len(fences) == 11, "update the guide inventory when its contexts change"
     namespace = {"__name__": "rumoca_python_guide"}
     with TemporaryDirectory(prefix="rumoca-python-guide-") as temporary:
         workspace = Path(temporary)
@@ -93,7 +93,7 @@ def test_guide_python_fences():
                     assert_decay(run.result, "x", 0.5, 2.0)
                     assert Path("results.csv").is_file()
                     assert all(Path(path).is_file() for path in run.output_paths)
-                if index == 4:
+                if index == 5:
                     assert_decay(namespace["r"], "x", 0.1, 10.0)
             assert_live_exports(namespace)
             assert namespace["array_model"].states["x"].dims == [2]
@@ -110,7 +110,7 @@ def test_guide_python_fences():
             assert namespace["invalid"] and all(
                 isinstance(item, rm.Diagnostic) for item in namespace["invalid"]
             )
-    print("guide_test: 10 exact Python fences, analytic traces, metadata, JAX/CasADi AD, files OK")
+    print("guide_test: 11 exact Python fences, analytic traces, metadata, JAX/CasADi AD, files OK")
 
 
 def test_guide_notebook_cell():

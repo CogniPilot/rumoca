@@ -93,21 +93,23 @@ suggests the closest match.
 
 ## Call a Modelica library from Python
 
-Load a package directory or a `package.mo` file with `Session.load_library`. Tab completion lists the public packages, functions, and model classes after loading. Use `help()` or `inspect.signature()` to see the declared function arguments.
+Load a package directory or a `package.mo` file with `Session.load_library`. Tab completion lists the public packages, functions, and model classes after loading. Use `help()` or `inspect.signature()` to see the declared function arguments. You can also pass the source directly to `Session.loads_library`.
 
 ```python
-import numpy as np
-import rumoca
-
-session = rumoca.Session()
-msl = session.load_library("/path/to/Modelica/package.mo")
-solve = msl.Math.Matrices.solve
-A = np.array([[2.0, -1.0], [0.0, 3.0]])
-b = np.array([3.0, 1.0])
-x = solve(A, b)
+library = session.loads_library("""
+package Flight
+  function scalePitch
+    input Real command;
+    output Real scaled;
+  algorithm
+    scaled := 0.5 * command;
+  end scalePitch;
+end Flight;
+""")
+assert library.scalePitch(0.8) == 0.4
 ```
 
-`Session.loads_library(source)` accepts inline Modelica. In an IPython notebook, `%%modelica library --name flight` compiles calls against the package declared in the cell and binds its namespace to `flight`. A model class in the namespace is a constructor. For example, `flight.Examples.Servo(timeConstant=0.5)` returns a compiled `Model`.
+In an IPython notebook, `%%modelica library --name flight` compiles calls against the package declared in the cell and binds its namespace to `flight`. A model class in the namespace is a constructor. For example, `flight.Examples.Servo(timeConstant=0.5)` returns a compiled `Model`.
 
 The library interface currently supports pure functions with numeric and Boolean scalars and arrays. NumPy is used for arrays. Each Modelica external function needs a supported implementation in the selected Rumoca runtime. The Python binding reuses the compiled function wrapper for repeated `Real` inputs of the same shape.
 

@@ -64,7 +64,7 @@ fn user_guide_inline_models_compile_as_authored() {
     let examples = inline_examples();
     assert_eq!(
         examples.len(),
-        19,
+        20,
         "new inline models need runtime expectations"
     );
     let mut failures = Vec::new();

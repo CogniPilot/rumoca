@@ -11,6 +11,9 @@ if (!destination || !/^release-full-web(?:-rayon)?$/.test(wasmDirectory ?? "") |
     throw new Error("Usage: node packages/playground/labs/f16/build.mjs DESTINATION WASM_DIRECTORY PYODIDE_WHEEL");
 }
 const output = resolve(destination);
+const python = process.env.RUMOCA_LAB_PYTHON || "python3";
+await checkGuideCells();
+
 const msl = resolve(process.env.RUMOCA_LAB_MSL || join(
     root, "target/msl/ModelicaStandardLibrary-4.1.0/Modelica 4.1.0",
 ));
@@ -56,7 +59,7 @@ try {
     ].join("\n"));
     await copyFile(join(here, "Bode.mo"), join(libraries, "F16Frequency.mo"));
     await stageMslSolve(libraries);
-    execFileSync(process.env.RUMOCA_LAB_PYTHON || "python3", [
+    execFileSync(python, [
         join(here, "package-library-sources.py"), join(assets, "library-sources"),
         join(root, "modelica/Rumoca"), msl,
     ], { stdio: "inherit" });
@@ -72,6 +75,24 @@ await Promise.all([
     writeLabLink(join(output, "jupyterlite/notebooks"), "../" + notebook),
     writeLabLink(join(output, "jupyterlite/tree"), "../lab/"),
 ]);
+
+async function checkGuideCells() {
+    const guide = join(root, "docs/user-guide/src/simulation/f16-control-design.md");
+    const page = await readFile(guide, "utf8");
+    for (const [, language, input] of page.matchAll(/^\x60{3}(python|sh|julia)\n([\s\S]*?)^\x60{3}/gm)) {
+        if (language === "sh") execFileSync("bash", ["-n"], { input });
+        if (language === "python") {
+            execFileSync(python, ["-c",
+                "import ast, sys; compile(sys.stdin.read(), sys.argv[1], 'exec', ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)",
+                guide], { input });
+        }
+        if (language === "julia") {
+            for (const field of ["A", "B", "states", "inputs"]) {
+                if (!input.includes("lin." + field)) throw new Error("Missing linearization field " + field);
+            }
+        }
+    }
+}
 
 async function writeLabLink(folder, url) {
     await mkdir(folder, { recursive: true });

@@ -1,6 +1,11 @@
 {
   "schema": 3,
   "profiles": {
+    "f16-control-lab": {
+      "classification": "control-lab",
+      "owner": "f16-control-lab",
+      "scope": "Site build checks shell and Python syntax and Julia input fields. External Julia and OpenModelica runs require local installations."
+    },
     "project-template-bash": {
       "classification": "project-template",
       "owner": "cli-context",
@@ -177,7 +182,14 @@
     {"page": "simulation/cartpole.md", "language": "bash", "source_sha256": "649e3fbb5fe407780eefc2bce3c19225e3c20a1a8919d0bfb83287d0a03e5047", "profile": "executable-rl-command-bash", "source_line_count": 2},
     {"page": "simulation/cartpole.md", "language": "python", "source_sha256": "62eeb11bf4e56e3e886918b934373bf2a6dacbc56c767e29aeba11438a1d0633", "profile": "executable-rl-context-python", "source_line_count": 2},
     {"page": "simulation/cartpole.md", "language": "python", "source_sha256": "e91225b648a9a5ae2bc45995b3e9590e364030a3cc371b251c935209ac6cbb51", "profile": "executable-rl-context-python", "source_line_count": 1},
-    {"page": "simulation/ecs-worlds.md", "language": "bash", "source_sha256": "d80ad57c92047ba15d914a5c4205efad73e489cf17cd28c97173a63e9cc66524", "profile": "project-template-bash", "source_line_count": 3},
+    {"page": "simulation/ecs-worlds.md", "language": "bash", "source_sha256": "59d40a9f9fbd0af6d23664efc407e5c5230a19d4ccde89c4165870a36d836d86", "profile": "project-template-bash", "source_line_count": 3},
+    {"page": "simulation/f16-control-design.md", "language": "python", "source_sha256": "42384b79d81de53deb8898c403f085cafe2b9a5016188c2041e6027a1afa7764", "profile": "f16-control-lab", "source_line_count": 8},
+    {"page": "simulation/f16-control-design.md", "language": "js", "source_sha256": "69ed8f6e4406aba0f17a5922e2bccb1ddda51c04626fb97825c595c1439c09ad", "profile": "executable-visualizer-js", "source_line_count": 9},
+    {"page": "simulation/f16-control-design.md", "language": "sh", "source_sha256": "578da538e76de4458eb24cd8f68a57f09128dde4d2502c29dd5bdfb4495e5d8f", "profile": "f16-control-lab", "source_line_count": 6},
+    {"page": "simulation/f16-control-design.md", "language": "sh", "source_sha256": "cb4b493882182430bf5be9b9f8c6bd78c2db91c19edf3806150c1cd9bba7b8ed", "profile": "f16-control-lab", "source_line_count": 28},
+    {"page": "simulation/f16-control-design.md", "language": "python", "source_sha256": "b78a69197de896760bd8d9246b8191cd1e3e7b202452d7948d664ea032c9c3b3", "profile": "f16-control-lab", "source_line_count": 9},
+    {"page": "simulation/f16-control-design.md", "language": "python", "source_sha256": "b1416e2dd1a16710d17fe8b749d05924cc6b3e84d7f6a72f383dccb9832c57e8", "profile": "f16-control-lab", "source_line_count": 52},
+    {"page": "simulation/f16-control-design.md", "language": "julia", "source_sha256": "eb6806ccb3af8986ff217baa1d62e6d3c9e9e577006f4776ec9f23315cfd5d7b", "profile": "f16-control-lab", "source_line_count": 13},
     {"page": "simulation/inspect.md", "language": "bash", "source_sha256": "0cc19194a61d3c0e061198d89bf921896d35182ea0739dce55b7fcd296b53cf7", "profile": "project-template-bash", "source_line_count": 2},
     {"page": "simulation/inspect.md", "language": "bash", "source_sha256": "c87f863f2fce12ccc32b803bc7432ee897b7b3f23fdf74b678f8f5fdb0806e40", "profile": "project-template-bash", "source_line_count": 1},
     {"page": "simulation/inspect.md", "language": "xml", "source_sha256": "c7e68f979f0b2d0ceaba041ec3908f5d75cb64e26133702fe48ad41355933a50", "profile": "explanatory-output-xml", "source_line_count": 4},
@@ -241,6 +253,7 @@
     {"page": "tools/python.md", "language": "python", "source_sha256": "a1a8f45ccc6ec984a8793ba7124889c5c99752aff4b2c642530981bf63092c1d", "profile": "executable-context-python", "source_line_count": 3},
     {"page": "tools/python.md", "language": "python", "source_sha256": "713c2c4cd0f10599c306d25d8a0a4a2308eb86484d22adb56a77d0e702934b56", "profile": "executable-context-python", "source_line_count": 6},
     {"page": "tools/python.md", "language": "python", "source_sha256": "237af8456bcb458695570515f29408edc6357212ec95ed6e4a1c6f5295f0d0aa", "profile": "executable-context-python", "source_line_count": 5},
+    {"page": "tools/python.md", "language": "python", "source_sha256": "f88222f009a56a17cfa1677f39c91ebac57574069047894414105d276c872048", "profile": "executable-context-python", "source_line_count": 11},
     {"page": "tools/python.md", "language": "python", "source_sha256": "c1bc014ac160b4e63dde3e7fe77a4eafcf1f7a2a270c0d724eeb06aa0d09323c", "profile": "executable-context-python", "source_line_count": 3},
     {"page": "tools/python.md", "language": "python", "source_sha256": "bbc79a3a2c2bf13a858a41994ae3b92ac33986216c39384dcf5aeeb43ac09881", "profile": "executable-context-python", "source_line_count": 13},
     {"page": "tools/python.md", "language": "python", "source_sha256": "1193da9e5fe3ecdf8051fdb7e6d35a65e25874e7da7f3de8d20ff9cba5cd89b7", "profile": "executable-context-python", "source_line_count": 2},
