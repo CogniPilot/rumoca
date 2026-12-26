@@ -1,0 +1,10 @@
+{
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+  {{ var.binding.Literal.value.String | tojson }}: {
+    "row": {{ flat.variables[name[:-2] ~ "row"].binding.Literal.value.Integer }},
+    {%- for field in ["label", "key", "activeLabel", "role", "section", "href"] %}
+    "{{ field }}": {{ flat.variables[name[:-2] ~ field].binding.Literal.value.String | tojson }}{% if not loop.last %},{% endif %}
+    {%- endfor %}
+  }{% if not loop.last %},{% endif %}
+{%- endfor %}
+}

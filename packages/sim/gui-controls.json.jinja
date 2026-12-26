@@ -1,0 +1,26 @@
+{%- macro scalar(binding) -%}
+  {%- if binding.Unary is defined and binding.Unary.op == "Minus" -%}
+    -{{ scalar(binding.Unary.rhs) }}
+  {%- else -%}
+    {%- for kind, value in binding.Literal.value | items -%}{{ value | tojson }}{%- endfor -%}
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro record(prefix, fields) -%}
+  {
+  {%- for field in fields %}
+    "{{ field }}": {{ scalar(flat.variables[prefix ~ field].binding) }}{% if not loop.last %},{% endif %}
+  {%- endfor %}
+  }
+{%- endmacro -%}
+{
+  "controls": [
+  {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+  {{ record(name[:-2], ["id", "label", "activeLabel", "gesture", "key", "negativeKey", "alternate", "negativeAlternate", "latch", "requiresInput", "inhibitedBy", "displayUnit", "gain", "limit", "neutral", "optional", "parked"]) }}{% if not loop.last %},{% endif %}
+  {%- endfor %}
+  ],
+  "readouts": [
+  {%- for name, var in flat.variables | items if name[-11:] == ".outputName" %}
+  {{ record(name[:-10], ["outputName", "label", "displayUnit", "factor", "precision", "respawnDelay"]) }}{% if not loop.last %},{% endif %}
+  {%- endfor %}
+  ]
+}

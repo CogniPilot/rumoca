@@ -1,7 +1,7 @@
 import {cp,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Asset} from '../../modelica/packs/RumPakStd/Entities/Pedestrian/Resources/Source/gltf-source.mjs';
+import {Asset} from '../../modelica/packs/RumPakStd/Entities/Actor/Resources/Source/gltf-source.mjs';
 import {BoxGeometry,BufferAttribute,BufferGeometry,CatmullRomCurve3,Color,ConeGeometry,Vector3} from './viewer/vendor/three.module.mjs';
 import {palmGeometry} from '../../modelica/packs/RumPakStd/Worlds/CoastalDrive/palms.mjs';
 import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
@@ -238,5 +238,5 @@ for(const name of ['asset-pack-catalog.mjs','audio-system.mjs','model-audio.mjs'
   await cp(join(viewer,name),join(out,name));
 }
 for(const name of ['city-interiors.mjs','city-tree-wind.mjs']) {
-  await cp(join(content,'Entities/Pedestrian/Resources/Preview',name),join(out,name));
+  await cp(join(content,'Entities/Actor/Resources/Preview',name),join(out,name));
 }

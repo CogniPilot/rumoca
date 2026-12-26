@@ -1,3 +1,4 @@
+import {bevyModule} from './bevy-module.mjs';
 // The card, its accessible controls and instrument layout are shared by both HUDs.
 // Paint the same title and telemetry with Bevy in the bounds reserved by the host.
 import {guardedFrame, showPageError} from './frame-errors.mjs';
@@ -5,8 +6,7 @@ import {guardedFrame, showPageError} from './frame-errors.mjs';
 let backend;
 async function loadHud(header) {
   const url = new URL('./assets/bevy-hud/bevy_hud.js', import.meta.url);
-  const api = await import(url.href);
-  await api.default();
+  const api = await bevyModule(url);
   if (!api.set_hud_labels) throw Error('Rebuild the Bevy HUD for this viewer.');
   const panel = document.createElement('div');
   panel.id = 'bevyHud';
@@ -93,7 +93,7 @@ export function mountBrowserBevyHud({select, address, signal}) {
     restore();
     if (!chosen()) return;
     try {
-      if (!navigator.gpu) throw Error('WebGPU is unavailable');
+      if (!backend && !await navigator.gpu?.requestAdapter()) throw Error('WebGPU is unavailable');
       backend ??= loadHud(header).catch(error => { backend = undefined; throw error; });
       hud = await backend;
       if (!chosen()) return;

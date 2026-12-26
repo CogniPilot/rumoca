@@ -1,5 +1,9 @@
+import {catalogSites,placementAddress,placementCatalog,suggested} from './catalog-placements.mjs';
+import {sessionAt,sessionIndex} from './session-index.mjs';
+import {rendererMenu,setRenderer} from './renderer-choice.mjs';
+import {renderLauncher} from './gui-launcher.mjs';
 import {emptyScenario, readScenario, simWorlds, writeScenario} from './scenario.mjs';
-import {hasEmptyDrive, noEntity, pageWorld, stagedCoastalWorld} from './worlds.mjs';
+import {hasEmptyDrive, hasPurdueFlight, noEntity, pageWorld, stagedCoastalWorld} from './worlds.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('vehiclePicker');
@@ -16,19 +20,26 @@ async function loadWorlds() {
   const response = await fetch('../library/catalog.json', {signal: AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error('The model catalog could not be loaded.');
   const catalog = await response.json();
-  const worlds = await simWorlds(catalog, async entry => {
-    const source = await fetch(new URL('../library/' + entry.source, location.href));
-    if (!source.ok) throw new Error('The catalog’s ' + entry.name + ' model could not be loaded.');
-    return source.text();
-  });
+  const worlds = simWorlds(catalog);
   const coastal = await stagedCoastalWorld();
-  if (coastal) {
-    const {id,name,model,entities,labels}=coastal;
-    worlds.push({id,name,model,bindings:new Map(Object.entries(entities)
-      .map(([key,value])=>[key,'RumPakStd.Entities.'+value+'.System'])),labels:new Map(Object.entries(labels))});
-  }
   const empty=worlds.find(candidate=>candidate.id==='empty');
-  return [...worlds.filter(candidate=>candidate!==empty), emptyScenario(await hasEmptyDrive() ? empty : undefined)];
+  const [emptyDrive, purdue] = await Promise.all([hasEmptyDrive(), hasPurdueFlight()]);
+  const available = worlds.filter(candidate => candidate !== empty && (candidate.id!=='coastal-drive' || coastal) && (candidate.id !== 'purdue-airport' || purdue));
+  const adapters = new Set();
+  if (document.body.dataset.agibotWalking === 'true') adapters.add('agibot');
+  const results = placementCatalog(catalog, [...available, emptyScenario(emptyDrive ? empty : undefined)], adapters);
+  const sessions = await sessionIndex(AbortSignal.timeout(5000));
+  if (sessions) for (const world of results) {
+    for (const choice of world.choices?.values() ?? []) {
+      if (choice.live) continue;
+      choice.sessions = new Map();
+      for (const point of world.points) {
+        const entry = sessionAt(sessions,world.entry,choice.entity,point);
+        if (entry) choice.sessions.set(point.id,entry);
+      }
+    }
+  }
+  return results;
 }
 
 function change(select, value) {
@@ -58,18 +69,53 @@ function field(label, control) {
 for (const option of world.options) option.hidden = option.disabled = !option.selected;
 
 dialog.classList.add('sim-setup');
-$('vehiclePickerTitle').textContent = 'Rumoca Sim';
-dialog.querySelector('.mode-switch').before(
-  Object.assign(document.createElement('p'), {className: 'sim-mode-label', textContent: 'Mode'}),
-);
 $('entryChoice').hidden = true;
-systemLabel.textContent = 'Compatible entity';
+const renderer = rendererMenu(document.createElement('select'), new URL(location.href));
+renderer.id = 'entryRenderer';
+const controls = {
+  renderer,
+  solo: $('pickSolo'), multiplayer: fleet, world, entity: vehicles, spawn, start: launch,
+  training: $('entryModelTraining'),
+};
+const selectorRows = new Map();
+function selectionRow(row) {
+  if (!selectorRows.has(row)) {
+    const group = document.createElement('div');
+    group.className = 'sim-selection';
+    advanced.before(group);
+    selectorRows.set(row, group);
+  }
+  return selectorRows.get(row);
+}
 
-const selection = document.createElement('div');
-selection.className = 'sim-selection';
-selection.append(field(worldLabel, world), field(systemLabel, vehicles));
-advanced.before(selection);
-advanced.querySelector('summary').textContent = 'Advanced';
+renderLauncher({
+  title({label}) { $('vehiclePickerTitle').textContent = label; },
+  label({label}) {
+    dialog.querySelector('.mode-switch').before(
+      Object.assign(document.createElement('p'), {className: 'sim-mode-label', textContent: label}));
+  },
+  choice({id, label}) { controls[id].textContent = label; },
+  selector({id, row, label}) {
+    const control = controls[id];
+    const caption = id === 'world' ? worldLabel : id === 'entity' ? systemLabel
+      : control.labels[0] ?? Object.assign(document.createElement('label'), {htmlFor: control.id});
+    caption.textContent = label;
+    const content = id === 'spawn' ? $('entrySpawnFields') : field(caption, control);
+    selectionRow(row).append(content);
+  },
+  directory({label}) { $('fleetBrowser').querySelector('legend').textContent = label; },
+  disclosure({label}) { advanced.querySelector('summary').textContent = label; },
+  primary({id, label, key}) {
+    controls[id].textContent = label;
+    controls[id].setAttribute('aria-keyshortcuts', key);
+  },
+  link({id, label, href}) {
+    const link = controls[id];
+    link.textContent = label;
+    link.dataset.href = href;
+    launch.after(link);
+  },
+});
 browser.querySelector('legend').textContent = 'Servers';
 browser.querySelector('[value="any"]').parentElement.lastChild.textContent = 'First available';
 const sortLabel = sort.parentElement;
@@ -135,41 +181,68 @@ function initialize(worlds) {
   }
   const desired = worlds.some(candidate => candidate.id === initial) ? initial : 'empty';
   world.value = desired;
-  const here = pageWorld();
-  let own;
-
-  function setAvailableSystems() {
-    if (!dialog.open) return;
-    const {id, bindings, labels} = selected();
-    // This page's markup lists the systems of its own world only: another
-    // world's are listed from the table, and this world's are put back.
-    if (id === here) {
-      if (own && vehicles.options[0] !== own[0]) vehicles.replaceChildren(...own);
-    } else if (!vehicles.options.length || ![...vehicles.options].every(option => bindings.has(option.value))) {
-      own ??= [...vehicles.options];
-      vehicles.replaceChildren(...[...bindings.keys()].map(system => new Option(labels.get(system), system)));
-    }
-    for (const option of vehicles.options) option.disabled = !bindings.has(option.value);
-    if (!bindings.has(vehicles.value)) change(vehicles, bindings.keys().next().value);
-    download.disabled=vehicles.value===noEntity;
+  const initialOptions=new Map([...vehicles.options].map(o=>[o.value,o]));
+  const current=()=>selected()?.choices?.get(vehicles.value);
+  let listed;
+  function presentSystems(reorder=false) {
+    if (!selected()) return;
+    const {id,bindings,labels,choices,points=[]}=selected();
+    if (!reorder && listed===id) return;
+    const previous=vehicles.value;
+    const point=points.find(p=>p.id===spawn.value)??points[0];
+    const options=choices??new Map([...labels].map(([id,label])=>[id,{label,live:true}]));
+    const ranked=[...options].map(([key,{label,entity,live,solo,sessions}])=>{
+      const ready=live || sessions?.has(point?.id);
+      const match=entity && suggested(entity,point);
+      const option=(id===pageWorld() && initialOptions.get(key))||new Option(label,key);
+      option.hidden=option.disabled=false;
+      if (!live || solo) option.dataset.solo = 'true';
+      if(points.length && (!live || id!=='ocean'))catalogSites.set(option,points);
+      else catalogSites.delete(option);
+      option.textContent=label+(!ready?' (preview)':'');
+      option.style.color=match?'#94e2d3':!ready?'#c1c8d0':'';
+      return {option,order:match?0:ready?1:2};
+    });
+    ranked.sort((a,b)=>a.order-b.order);
+    vehicles.replaceChildren(...ranked.map(({option})=>option));
+    listed=id;
+    if(options.has(previous) && (reorder || (options.get(previous).live && previous!==noEntity)))vehicles.value=previous;
+    if(id==='empty' && !reorder)vehicles.value=noEntity;
+    if(!reorder)vehicles.dispatchEvent(new Event('change',{bubbles:true}));
+    download.disabled=!bindings.get(vehicles.value);
   }
-
-  // The viewer replaces the system options when the world changes, so follow
-  // the list itself as well as the dialog.
-  const observer = new MutationObserver(setAvailableSystems);
-  observer.observe(dialog, {attributes: true, attributeFilter: ['open']});
-  observer.observe(vehicles, {childList: true});
-  world.addEventListener('change', setAvailableSystems);
+  const refresh=()=>presentSystems();
+  new MutationObserver(refresh).observe(dialog,{attributes:true,attributeFilter:['open']});
+  world.addEventListener('change',refresh);
+  spawn.addEventListener('change',() => { presentSystems(true); describeSelection(); });
   change(world, desired);
-  dialog.querySelector('form').addEventListener('submit', event => {
-    if (selected().bindings.has(vehicles.value)) return;
+  form.addEventListener('submit', event => {
+    const choice=current();
+    if(choice?.live || (!choice && selected().bindings.has(vehicles.value)))return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    $('fleetLaunchStatus').textContent = 'Choose a compatible entity before launching.';
-  }, {capture: true});
+    if(!choice)return;
+    const url=placementAddress(location.href,selected().entry,choice.entity,spawn.value);
+    if(choice.entity?.preview?.wardrobeScene != null) url.searchParams.set('edit','actor');
+    setRenderer(url,renderer.value);
+    location.assign(url);
+  },{capture:true});
 
   load.disabled = false;
-  vehicles.addEventListener('change', () => { download.disabled = vehicles.value === noEntity; });
+  function describeSelection() {
+    download.disabled = !selected().bindings.get(vehicles.value);
+    const choice = current();
+    if (!choice || choice.live || !choice.entity) status.textContent = '';
+    else if (choice.sessions?.has(spawn.value)) {
+      status.textContent = choice.sessions.get(spawn.value).panel
+        ? 'Interactive Modelica session.' : 'Live Modelica simulation. No manual controls.';
+    }
+    else if (choice.missing?.length) status.textContent = 'Preview only. Missing ' + choice.missing.join(', ') + '.';
+    else status.textContent = download.disabled ? 'Preview only. No connected controller.'
+      : 'Preview only. You can download the Modelica scenario.';
+  }
+  vehicles.addEventListener('change', describeSelection);
+  describeSelection();
   load.addEventListener('click', () => file.click());
   download.addEventListener('click', () => {
     try {

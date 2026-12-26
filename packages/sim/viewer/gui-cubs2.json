@@ -1,0 +1,106 @@
+{
+  "controls": [
+  {
+    "id": "throttle",
+    "label": "Throttle",
+    "activeLabel": "",
+    "gesture": "ramp",
+    "key": "KeyW",
+    "negativeKey": "KeyS",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 0.4,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  },
+  {
+    "id": "roll",
+    "label": "Roll right or left",
+    "activeLabel": "",
+    "gesture": "axis",
+    "key": "ArrowRight",
+    "negativeKey": "ArrowLeft",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  },
+  {
+    "id": "pitch",
+    "label": "Pitch up or down",
+    "activeLabel": "",
+    "gesture": "axis",
+    "key": "ArrowDown",
+    "negativeKey": "ArrowUp",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  },
+  {
+    "id": "yaw",
+    "label": "Turn left or right",
+    "activeLabel": "",
+    "gesture": "axis",
+    "key": "KeyA",
+    "negativeKey": "KeyD",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  }
+  ],
+  "readouts": [
+  {
+    "outputName": "airspeed",
+    "label": "Airspeed",
+    "displayUnit": "m/s",
+    "factor": 1,
+    "precision": 1,
+    "respawnDelay": 0
+  },
+  {
+    "outputName": "height",
+    "label": "Height",
+    "displayUnit": "m",
+    "factor": 1,
+    "precision": 1,
+    "respawnDelay": 0
+  },
+  {
+    "outputName": "throttle",
+    "label": "Throttle",
+    "displayUnit": "%",
+    "factor": 100,
+    "precision": 0,
+    "respawnDelay": 0
+  }
+  ]
+}

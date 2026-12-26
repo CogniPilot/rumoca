@@ -1,3 +1,7 @@
+import {carryRenderer} from './renderer-choice.mjs';
+import hosts from './world-hosts.json' with {type:'json'};
+import {worldOrigin} from './geo-origin.mjs';
+
 // The worlds this viewer presents. Each has the library model it stands for,
 // the page that presents it, the module that states its multiplayer protocol
 // id, and the library system behind each system the page offers. A world may
@@ -8,64 +12,15 @@
 // A world whose own model holds its vessel names that vessel instead of
 // entities: its page offers no choice of system, and it has no multiplayer
 // rooms.
-export const worlds = Object.freeze({
-  ocean: {
-    model: 'RumPakStd.Worlds.Ocean.World',
-    page: './ocean.html',
-    protocol: './fleet-protocol.mjs',
-    picker: './ocean-picker.mjs',
-    entities: {
-      hobie: 'Hobie16',
-      sloop: 'PilothouseSloop',
-      diver: 'ScubaDiver',
-      motorboat: 'SeaRaySundancer320',
-      whaler: 'BostonWhaler190',
-      drone: 'Rdd2',
-      sub: 'Piccard',
-      whale: 'Humpback',
-      shark: 'GreatWhite',
-      manta: 'MantaRay',
-      gull: 'HerringGull',
-      microduck: 'Microduck',
-    },
-  },
-  city: {
-    model: 'RumPakStd.Worlds.City.World',
-    page: './city.html',
-    protocol: './worlds/city/protocol.mjs',
-    previewOnly: ['agibot'],
-    entities: {
-      defender: 'Defender110',
-      agibot: 'AgibotA3Ultra',
-    },
-  },
-  indianapolis: {
-    model: 'RumPakCities.Worlds.Indianapolis.World',
-    previousModel: 'RumPakStd.Worlds.Indianapolis.World',
-    page: './indianapolis.html',
-    entities: {defender: 'Defender110'},
-    solo: true,
-  },
-  empty: {
-    model: 'RumPakStd.Worlds.Empty.World',
-    page: './empty.html',
-    emptyPage: './',
-    entities: {defender: 'Defender110'},
-    solo: true,
-  },
-  'coastal-drive': {
-    model: 'RumPakStd.Worlds.CoastalDrive.World',
-    page: './coastal-drive/index.html',
-    manifest: './coastal-drive/pack.json',
-    entities: {'defender-110': 'Defender110'},
-    solo: true,
-  },
-  basin: {
-    model: 'RumPakStd.Worlds.IihrWaveBasin.World',
-    page: './onrt.html',
-    vessel: 'ONR Tumblehome',
-  },
-});
+const origins = {
+  ocean: {...worldOrigin, name: 'Ocean World'},
+  indianapolis: {latitude: 39.7684, longitude: -86.1581, name: 'Indianapolis',
+    timeZone: 'America/Indiana/Indianapolis', timeZoneLabel: 'World local time (Indianapolis)'},
+  'purdue-airport': {latitude: 40.412875, longitude: -86.939363, name: 'Purdue Airport',
+    timeZone: 'America/Indiana/Indianapolis', timeZoneLabel: 'World local time (Purdue Airport)'},
+};
+export const worlds = Object.freeze(Object.fromEntries(Object.entries(hosts).map(([id, host]) =>
+  [id, origins[id] ? {...host, geographic: origins[id]} : host])));
 
 // The one system the setup page lists for a world that holds its vessel.
 export const heldVessel = 'vessel';
@@ -137,6 +92,13 @@ export function hasEmptyDrive() {
   return emptyDrive ??= read('./runtime/empty/manifest.json').then(()=>true).catch(()=>false);
 }
 
+let purdueFlight;
+export function hasPurdueFlight() {
+  return purdueFlight ??= fetch(new URL('./runtime/purdue-airport/manifest.json', root), {
+    method: 'HEAD', signal: AbortSignal.timeout(3000),
+  }).then(response => response.ok).catch(() => false);
+}
+
 function withRooms(world, table) {
   if (!worldRooms(world, table)) throw new Error('This world has no multiplayer rooms.');
   return world;
@@ -175,6 +137,7 @@ export function launchAddress(world, system, spawnPoint, room, here = globalThis
   if (room) withRooms(world, table);
   const address = new URL(isEmpty ? entry.emptyPage : entry.page, new URL('./', here));
   if (pagePath(here) === pagePath(address)) return null;
+  carryRenderer(new URL(here), address);
   if (isEmpty || entry.vessel) {
     for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
     return address.href;

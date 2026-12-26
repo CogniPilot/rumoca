@@ -6,6 +6,7 @@
  "edited": {
   "performance-hud.mjs": "include bow spray in frame timings and show the longest draw stages",
   "fleet-menu.mjs": "shared world and entity selection, scoped multiplayer, and launch of Empty World with no entity",
+  "fleet.mjs": "validate replicated Ocean sky modes against the shared presentation settings",
   "drone.mjs": "assemble the metric RDD2 airframe at its authored rotor pivots and register the position lights",
   "boardwalk-contact.mjs": "convert cocktail contacts, loose pieces and spill motion to the larger glass scale",
   "microduck-cocktail.mjs": "share the one-foot cocktail scale with the contact worker",
@@ -56,7 +57,7 @@
   "microduck-play.mjs": "send beach access geometry and sampled wind to the worker",
   "microduck-worker.mjs": "resolve sampled wind in the active equipment frame",
   "sub-lamp.mjs": "depth-limited underwater sunlight scattering",
-  "waterline.mjs": "shared short wave displacement and camera port clipping",
+  "waterline.mjs": "shared short wave displacement, camera near-plane waterline, and submersible port clipping",
   "diver-training-view.mjs": "show an error over the diver view when a frame fails and stop drawing it",
   "onrt-propeller.mjs": "show an error on the page when a frame fails or the flow field does not load, and stop drawing",
   "training-replay.mjs": "show an error over the replay when a frame fails and stop playing it",

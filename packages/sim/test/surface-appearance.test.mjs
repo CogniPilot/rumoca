@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {MeshStandardMaterial, Texture} from '../viewer/vendor/three.module.mjs';
+import {MeshStandardMaterial, RepeatWrapping, Texture} from '../viewer/vendor/three.module.mjs';
+import {modelicaTextureAddress} from '../viewer/modelica-textures.mjs';
 import {applySurfaceAppearance} from '../viewer/surface-appearance.mjs';
+
+test('Modelica samples the sail texture edge without wrapping across the cloth', () => {
+  const cloth = new Texture();
+  assert.deepEqual(modelicaTextureAddress(cloth), ['clamp-to-edge', 'clamp-to-edge']);
+  cloth.wrapS = RepeatWrapping;
+  assert.deepEqual(modelicaTextureAddress(cloth), ['repeat', 'clamp-to-edge']);
+});
 
 test('Hobie sail prints share the model declaration across renderer adapters', async () => {
   const file = new URL('../../../modelica/packs/RumPakStd/Entities/Hobie16/Resources/Visualization/sail-appearance.json', import.meta.url);

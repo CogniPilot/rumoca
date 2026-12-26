@@ -28,7 +28,7 @@ export function telemetryAudio(definitions, clipUrl, transform, read) {
 
 export function mountAudioEffects(signal, radio) {
   const audio = createAudioSystem();
-  let context, bus, muted = radio?.muted ?? false;
+  let context, bus, effects, ducked = false, muted = radio?.muted ?? false;
   function applyVolume() {
     if (bus) bus.gain.setTargetAtTime(muted || document.hidden ? 0 : .7, context.currentTime, .02);
   }
@@ -46,7 +46,9 @@ export function mountAudioEffects(signal, radio) {
       bus = context.createGain();
       bus.gain.value = .7;
       bus.connect(context.destination);
-      audio.setOutput(context, bus);
+      effects = context.createGain();
+      effects.connect(bus);
+      audio.setOutput(context, effects, bus);
     }
     if (context.state !== 'running') void context.resume().catch(() => {});
   }
@@ -57,11 +59,20 @@ export function mountAudioEffects(signal, radio) {
   }
   signal.addEventListener('abort', () => {
     audio.dispose();
+    if (ducked) radio?.setPriorityAudio(false);
     if (context?.state !== 'closed') void context?.close().catch(() => {});
   }, {once: true});
   return {
     attach: component => audio.attach(component, signal),
     setMuted,
-    update: (camera, running) => audio.update(camera, {active: running && !muted && !document.hidden}),
+    update(camera, running) {
+      const active = running && !muted && !document.hidden;
+      audio.update(camera, {active});
+      const priority = active && audio.priorityPlaying;
+      if (priority === ducked) return;
+      ducked = priority;
+      effects.gain.setTargetAtTime(ducked ? .20 : 1, context.currentTime, ducked ? .035 : .22);
+      radio?.setPriorityAudio(ducked);
+    },
   };
 }

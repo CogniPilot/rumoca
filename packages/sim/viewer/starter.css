@@ -1,3 +1,4 @@
+@import url('./performance-timeline.css');
 :root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
@@ -7,6 +8,7 @@
 body { margin: 0; }
 main { height: 100dvh; position: relative; }
 canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+canvas[hidden], .renderer-status[hidden] { display: none; }
 canvas:active { cursor: grabbing; }
 canvas:focus-visible { outline: 2px solid #8dd3c6; outline-offset: -3px; }
 .toolbar, .camera {
@@ -19,7 +21,11 @@ canvas:focus-visible { outline: 2px solid #8dd3c6; outline-offset: -3px; }
   gap: .75rem;
   pointer-events: none;
 }
-.toolbar { top: 1.25rem; }
+.toolbar { top: 1.25rem; flex-wrap: wrap; justify-content: flex-end; }
+.toolbar .heading { margin-right: auto; }
+.renderer-choice { pointer-events: auto; }
+.renderer-status { position: absolute; inset: auto 12px 84px; margin: auto; width: fit-content;
+  max-width: calc(100% - 24px); padding: .65rem; background: #172326; border-radius: .5rem; }
 .camera { bottom: 1.25rem; flex-wrap: wrap; justify-content: flex-start; }
 .heading, .camera p, #viewStatus {
   padding: .75rem 1rem;
@@ -31,7 +37,7 @@ canvas:focus-visible { outline: 2px solid #8dd3c6; outline-offset: -3px; }
 h1 { margin: .2rem 0 0; font-size: 1.35rem; font-weight: 600; }
 .camera p { margin: 0; }
 .camera .vehicle-light-control { pointer-events: auto; background: #172326; border-radius: .5rem; padding: .65rem; }
-a, button {
+a, button, select {
   pointer-events: auto;
   font: inherit;
   color: inherit;
@@ -48,7 +54,174 @@ a:focus-visible, button:focus-visible { outline: 2px solid #8dd3c6; outline-offs
 body[data-core-only] #worldPicker { display: none; }
 @media (max-width: 700px) {
   .toolbar { left: .65rem; right: .65rem; top: .65rem; }
+  .renderer-choice { order: 1; display: flex; align-items: center; gap: .5rem; }
+  .renderer-choice[hidden] { display: none; }
   .camera { left: .65rem; bottom: .65rem; }
   .camera p { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   main:has(.scene-panels details[open]) .camera { visibility: hidden; }
+}
+
+.session-controls {
+  position: absolute;
+  bottom: calc(100% + .5rem);
+  width: min(26rem, 100%);
+  max-height: min(60dvh, 32rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: .65rem;
+  background: #102b35f5;
+  border: 1px solid #426777;
+  padding: .3rem .8rem;
+  box-sizing: border-box;
+  pointer-events: auto;
+  user-select: none;
+}
+.session-controls > div {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .25rem 0;
+  font-size: .875rem;
+}
+.session-controls > div + div { border-top: 1px solid #294751; }
+.session-controls span { flex: 1; }
+.session-controls button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: .35rem .5rem;
+  touch-action: none;
+  color: #caf4ed;
+  background: #193d47;
+}
+.session-controls button.held, .camera button[aria-expanded=true] { background: #97dbce; color: #122a31; }
+@media (max-height: 520px), (max-width: 700px) {
+  .toolbar {
+    inset: max(.5rem, env(safe-area-inset-top)) max(.65rem, env(safe-area-inset-right)) auto max(.65rem, env(safe-area-inset-left));
+    gap: .4rem;
+    font-size: .84rem;
+  }
+  .heading { min-width: 0; padding: .55rem .7rem; }
+  .heading div { display: none; }
+  .heading h1 { font-size: 1rem; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar a, .toolbar select { padding: .5rem; min-height: 2.75rem; box-sizing: border-box; }
+  .toolbar a { display: grid; place-items: center; }
+  .camera:has(.session-controls) {
+    gap: .35rem;
+    inset: auto max(.65rem, env(safe-area-inset-right)) max(.65rem, env(safe-area-inset-bottom)) max(.65rem, env(safe-area-inset-left));
+  }
+  .camera:has(.session-controls) > button { padding: .5rem; min-height: 2.75rem; font-size: .84rem; }
+  .camera:has(.session-controls) > p {
+    flex: 1;
+    position: static;
+    width: auto;
+    height: auto;
+    max-height: 3.4rem;
+    overflow: auto;
+    clip-path: none;
+    font-size: .78rem;
+    padding: .45rem .6rem;
+    pointer-events: auto;
+  }
+  .session-controls { width: min(22rem, 100%); max-height: min(56dvh, calc(100dvh - 9rem)); }
+  main:has(.session-controls) .scene-panels { top: calc(max(.5rem, env(safe-area-inset-top)) + 3.2rem); right: max(.65rem, env(safe-area-inset-right)); bottom: auto; }
+  .scene-panels > details > summary { font-size: .82rem; padding: .65rem; }
+}
+@media (max-width: 700px) {
+  .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .toolbar .heading { margin: 0; }
+  .renderer-choice { grid-column: 1 / -1; padding-left: .55rem; background: #172326; border-radius: .5rem; }
+  .renderer-choice select { flex: 1; min-width: 0; }
+  .camera:has(.session-controls) > p { flex-basis: 100%; }
+  .camera:has(.session-controls) > button { flex: 1 1 0; padding-inline: .25rem; }
+  main:has(.session-controls) .scene-panels {
+    top: calc(max(.5rem, env(safe-area-inset-top)) + 6.3rem);
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-start;
+  }
+  main:has(.session-controls) .scene-panels:has(details[open]) { flex-direction: column; align-items: flex-end; }
+  .session-controls { width: 100%; max-height: min(32dvh, calc(100dvh - 18rem)); min-height: min(6rem, 25dvh); }
+}
+@media (max-height: 520px) {
+  .toolbar { display: flex; flex-wrap: nowrap; }
+  .toolbar .heading { margin-right: auto; }
+  .renderer-choice { order: 0; font-size: 0; gap: 0; padding: 0; }
+  .renderer-choice select { font-size: .84rem; max-width: 28vw; }
+  .camera:has(.session-controls) > p { flex: 1; }
+  .camera:has(.session-controls) > button { flex: 0 1 auto; }
+  .session-controls { width: min(21rem, 48vw); max-height: calc(100dvh - 9.5rem); }
+  main:has(.session-controls) .scene-panels { top: calc(max(.5rem, env(safe-area-inset-top)) + 3.2rem); flex-direction: column; align-items: flex-end; }
+}
+
+main:has(.session-dock) {
+  --session-card: #0e2b38f2;
+  --accent: #99e7d9;
+}
+main:has(.session-dock) .heading, .session-tabs, .session-drawer, .hud-panel {
+  color: #effafb;
+  border: 1px solid #426b79;
+  border-left: 3px solid #f5a941;
+  border-radius: .45rem;
+  background: var(--session-card);
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+main:has(.session-dock) .heading {
+  position: relative;
+  width: min(25.25rem, 100%);
+  padding: .75rem;
+}
+main:has(.session-dock) .heading > div { display: none; }
+main:has(.session-dock) .heading h1 { margin: 0 6rem 0 0; font-size: 1.2rem; }
+main:has(.session-dock) #worldPicker { display: none; }
+.heading #cameraHelp, .session-stats {
+  display: block; margin: .55rem 0 0;
+  color: var(--accent);
+  font: .89rem/1.45 ui-monospace,monospace;
+  white-space: pre-line;
+}
+.heading .session-action { position: absolute; top: .4rem; right: .6rem; font-size: .84rem; padding: .45rem; }
+.heading .session-stats { color: #b8cfd4; }
+.heading.compact :is(#cameraHelp,.session-stats), .session-stats[hidden] { display: none; }
+.camera.session-dock { width: min(27rem, 100% - 2.5rem); }
+.session-dock .session-tabs { display: flex; gap: .2rem; width: 100%; padding: .3rem; }
+.session-tabs button { flex: 1 1 auto; min-height: 2.6rem; padding: .45rem; font-size: .92rem; border: 0; background: transparent; }
+.session-tabs button:hover, .session-dock button[aria-expanded=true], .session-action[aria-pressed=true] {
+  background: #225363;
+  color: var(--accent);
+}
+.session-drawer {
+  position: absolute; bottom: calc(100% + .4rem); width: 100%;
+  padding: .8rem; overflow: auto; overscroll-behavior: contain;
+  max-height: calc(100dvh - 10rem);
+}
+.session-title { color: var(--accent); font-size: 1.05rem; line-height: 2.5rem; }
+.session-drawer [data-action=close] { float: right; }
+.session-section:not([hidden]) { display: grid; gap: .4rem; clear: both; padding-top: .45rem; }
+.session-section button, .session-section a { text-align: center; min-height: 2.6rem; box-sizing: border-box; }
+.session-section [aria-pressed]::after { content: "   Off"; white-space: pre; }
+.session-section [aria-pressed=true]::after { content: "   On"; }
+.session-section .renderer-choice:not([hidden]) { display: flex; align-items: center; justify-content: space-between; }
+.session-drawer .session-controls {
+  position: static; clear: both; width: 100%; max-height: none; min-height: 0;
+  padding: .35rem 0 0; border: 0; background: transparent;
+}
+.session-drawer .session-controls .session-hint {
+  position: static; width: auto; height: auto; clip-path: none; padding: .3rem 0; background: transparent; border: none;
+}
+@media (max-width: 700px), (max-height: 520px) {
+  .camera.session-dock { width: min(26rem, 100% - 1.4rem); }
+  .session-tabs button { min-height: 2.75rem; font-size: clamp(.75rem,3.3vw,.9rem); padding: .25rem; }
+  .session-drawer { max-height: calc(100dvh - 5.5rem); }
+  main:has(.session-dock) .heading { width: min(25.25rem, 100%); }
+  main:has(.session-dock) .heading h1 { font-size: 1rem; }
+  .heading #cameraHelp, .heading .session-stats { font-size: .75rem; }
+  main:has(.session-dock) .scene-panels { top: 9rem; }
+  main:has(.session-drawer:not([hidden])) .scene-panels { visibility: hidden; }
+  main:has(.session-drawer:not([hidden])) .heading { visibility: hidden; }
+}
+@media (max-height: 520px) and (min-width: 621px) {
+  .camera.session-dock { width: 49vw; }
+  main:has(.session-dock) .scene-panels { top: .65rem; }
+  main:has(.session-dock) .heading { max-width: 52vw; }
 }

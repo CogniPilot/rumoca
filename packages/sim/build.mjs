@@ -9,7 +9,10 @@ import {contentOf, describeSite, libraryMusic, librarySounds, stagedPack, starte
 const {positionals: [sitePath], values} = parseArgs({
   allowPositionals: true,
   options: {ocean: {type: 'string'}, generated: {type: 'string'}, runtime: {type: 'string'}, microduck: {type: 'string'},
-    pack: {type: 'string', multiple: true, default: []}, 'core-only': {type: 'boolean'}},
+    sessions: {type: 'string'}, 'session-player': {type: 'string'},
+    'bevy-hud': {type: 'string'},
+    'planet-shaders': {type: 'string'},
+    pack: {type: 'string', multiple: true, default: []}, 'actor-studio': {type: 'string'}, 'core-only': {type: 'boolean'}},
 });
 if (sitePath && values['core-only']) {
   const sim = join(resolve(sitePath), 'sim');
@@ -25,10 +28,11 @@ if (sitePath && values['core-only']) {
   process.exit(0);
 }
 if (!sitePath || !values.ocean || !values.generated || !values.runtime || !values.microduck) {
-  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --core-only, or specify --ocean, --generated, --runtime, --microduck and optional --pack WORLD=STAGED_FOLDER');
+  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --core-only, or specify --ocean, --generated, --runtime, --microduck and optional --pack WORLD=STAGED_FOLDER or --actor-studio DIRECTORY');
 }
 const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime, microduck: values.microduck,
-  packs: values.pack.map(stagedPack), gzipped: true});
+  sessions: values.sessions, sessionPlayer: values['session-player'],
+  actorStudio: values['actor-studio'], planetShaders: values['planet-shaders'], bevyHud: values['bevy-hud'], packs: values.pack.map(stagedPack), gzipped: true});
 const out = join(resolve(sitePath), 'sim');
 
 // /sim plays these from the library beside it. Each must be there, and be the recording Ocean Web has.

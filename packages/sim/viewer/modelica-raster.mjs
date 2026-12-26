@@ -4,7 +4,8 @@ import {loadWaterOptics} from './modelica-water-optics.mjs';
 import {BackSide, Color, FrontSide, Frustum, Matrix3, Matrix4, SRGBColorSpace, Vector3} from './vendor/three.module.mjs';
 import {modelicaDiagnostics} from './modelica-diagnostics.mjs';
 import {modelicaMeshBuffers} from './modelica-mesh-buffers.mjs';
-import {modelicaColorTextures} from './modelica-textures.mjs';
+import {presentedGeometry} from './presented-geometry.mjs';
+import {modelicaColorTextures, modelicaTextureAddress, modelicaTextureSamplers} from './modelica-textures.mjs';
 import {modelicaShadows, shadowEntries} from './modelica-shadows.mjs';
 import {modelicaReflections} from './modelica-reflections.mjs';
 import {modelicaWaterTarget} from './modelica-water-target.mjs';
@@ -25,6 +26,7 @@ struct Frame {
     beacon_origin: vec4<f32>,
     beacon_axis: vec4<f32>,
     rain: vec4<f32>,
+    moonlight: vec4<f32>,
 };
 struct Lamp {
     position_and_power: vec4<f32>,
@@ -234,7 +236,8 @@ fn local_lighting(point: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let fraction = select(clamp(submerged / max(0.0001, water_segment), 0.0, 1.0), 1.0, depth > 0.0 && eye_depth > 0.0);
     let water_path = fraction * distance(p, frame.eye_and_depth.xyz);
     let daylight = mix(0.15, 1.0, smoothstep(-0.10, 0.08, frame.sun_and_tide.z));
-    let water_light = daylight * exp(-0.045 * frame.eye_and_depth.w);
+    let lunar_fill = mix(0.3 + 0.7 * frame.moonlight.x, 1.0, smoothstep(-0.10, 0.08, frame.sun_and_tide.z));
+    let water_light = daylight * lunar_fill * exp(-0.045 * frame.eye_and_depth.w);
     var lamp_light = 0.0;
     for (var i = 0u; i < 2u; i++) {
         let lamp = frame.lamps[i];
@@ -253,10 +256,11 @@ fn local_lighting(point: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let indoor_lights = local_lighting(p, shading_normal);
     let local = max(max(indoor_lights.r, indoor_lights.g), indoor_lights.b);
     let sun_amount = frame.day_lighting.w;
-    let moon = (1.0 - sun_amount) * max(0.0, -facing) * 0.048;
+    let moon = frame.moonlight.x * (1.0 - sun_amount) * max(0.0, -facing) * 0.048;
     let direct = 0.64 * max(0.0, facing);
     let ambient = 0.48 + 0.18 * normal_up;
-    let day_color = ambient * mix(vec3<f32>(0.026, 0.035, 0.056), vec3<f32>(1.0), sun_amount) +
+    let night = vec3<f32>(0.026, 0.035, 0.056) * (0.13 + 0.87 * frame.moonlight.x);
+    let day_color = ambient * mix(night, vec3<f32>(1.0), sun_amount) +
         direct * sun_amount * frame.day_lighting.rgb + vec3<f32>(0.51, 0.68, 1.0) * moon;
     let gain = (day_color + indoor_lights + vec3<f32>(object.emission + lamp_light)) /
         (ambient + direct + object.emission + lamp_light + local);
@@ -302,15 +306,16 @@ struct RainVertex {
 
 @vertex fn rain_vertex(@location(0) seed: vec3<f32>, @builtin(vertex_index) index: u32) -> RainVertex {
     let span = vec3<f32>(28.0, 28.0, 18.0);
-    let speed = 9.0 + 4.0 * seed.x;
+    let snow = frame.moonlight.y;
+    let speed = mix(9.0 + 4.0 * seed.x, 0.7 + 0.65 * seed.x, snow);
     let eye = frame.eye_and_depth.xyz;
     let drift = vec3<f32>(frame.rain.zw, -frame.optics.x * speed);
     let volume = seed + (drift - eye) / span + 0.5;
     var point = eye + (fract(volume) - 0.5) * span;
-    point += f32(index & 1u) * vec3<f32>(-frame.rain.xy, speed) * 0.017;
+    point += f32(index & 1u) * mix(vec3<f32>(-frame.rain.xy, speed) * 0.017, vec3<f32>(0.045, 0.0, 0.055), snow);
     var clip = frame.view_projection * vec4<f32>(point, 1.0);
     clip.z = 0.5 * (clip.z + clip.w);
-    let opacity = (0.23 + 0.16 * seed.y) * (1.0 - smoothstep(10.0, 14.0, distance(point, eye))) *
+    let opacity = frame.moonlight.z * (0.23 + 0.16 * seed.y + 0.21 * snow) * (1.0 - smoothstep(10.0, 14.0, distance(point, eye))) *
         smoothstep(0.0, 0.12, point.z - frame.sun_and_tide.w);
     return RainVertex(clip, opacity);
 }
@@ -453,7 +458,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     beamPipeline, rainPipeline, drawSpray] =
     await Promise.all([surfacePipeline, blendedPipeline, shadowPipeline, environmentPipeline,
       capture, captureBlended, lightBeam, precipitation, ocean && modelicaSpray(device, format, sampleCount)]);
-  const projection = new Matrix4(), normal = new Matrix3(), frame = new Float32Array(128);
+  const projection = new Matrix4(), normal = new Matrix3(), frame = new Float32Array(132);
   const frustum = new Frustum();
   const position = new Vector3(), direction = new Vector3();
   frame.set(up, 16);
@@ -478,8 +483,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
   let data, objectBuffer, frameBindings, shadowFrameBindings, reflectedBindings, transmittedBindings;
   const colorTexture = modelicaColorTextures(device);
   const reliefTexture = modelicaColorTextures(device, 'rgba8unorm');
-  const sampler = device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-    maxAnisotropy: 8, addressModeU: 'repeat', addressModeV: 'repeat'});
+  const textureSampler = modelicaTextureSamplers(device);
   let depth, depthView, multisampled, multisampledView, target, diagnostics, ratio = Math.min(devicePixelRatio, 1.5);
 
   function resizePixels(width, height) {
@@ -505,12 +509,15 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     const {terrainTextures, surfaceAppearance} = material.userData;
     const {print} = surfaceAppearance ?? {};
     const sand = terrainTextures?.ready.value;
-    const color = colorTexture(sand ? terrainTextures.sand : material.map);
+    const map = sand ? terrainTextures.sand : material.map;
+    const color = colorTexture(map);
+    const sampler = textureSampler(...modelicaTextureAddress(map));
     const relief = reliefTexture(sand ? terrainTextures.height : material.bumpMap);
     const ink = colorTexture(print?.map);
     const normal = reliefTexture(material.normalMap);
     let cached = materialBindings.get(material);
-    if (cached?.color === color && cached.relief === relief && cached.ink === ink && cached.normal === normal) return cached.bind;
+    if (cached?.color === color && cached.relief === relief && cached.ink === ink &&
+        cached.normal === normal && cached.sampler === sampler) return cached.bind;
     const bind = device.createBindGroup({layout: textureLayout, entries: [
       {binding: 0, resource: color},
       {binding: 1, resource: sampler},
@@ -518,7 +525,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       {binding: 3, resource: ink},
       {binding: 4, resource: normal},
     ]});
-    materialBindings.set(material, {color, relief, ink, normal, bind});
+    materialBindings.set(material, {color, relief, ink, normal, sampler, bind});
     return bind;
   }
 
@@ -547,13 +554,15 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     }
   }
 
+  const meshGeometry = presentedGeometry();
   function collectMesh(object) {
-    const {geometry, material} = object;
-    if (!object.isMesh || !geometry?.getAttribute('position')?.count) return;
+    const {material} = object;
+    if (!object.isMesh || !object.geometry?.getAttribute('position')?.count) return;
     const visible = !object.frustumCulled || frustum.intersectsObject(object);
     const casts = shadows.intersects(object);
     const reflects = reflections?.intersects(object);
     if (!visible && !casts && !reflects) return;
+    const geometry = meshGeometry(object);
     const buffers = meshBuffers(geometry);
     const addDraw = (material, start, count) => {
       if (!material?.visible || material.isShaderMaterial || count < 3) return;
@@ -665,7 +674,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       } else frame[at + 11] = -1;
     }
   }
-  function render(scene, camera, {tide, sun, waves, bed, eyeHeight = 0, waveTime = 0, lights = [], sunLight, clouds, beacon, rain, breakers, shafts, water, reflectionScale = 0, refractionScale = 0} = {}) {
+  function render(scene, camera, {yUp, tide, sun, waves, bed, eyeHeight = 0, waveTime = 0, lights = [], sunLight, clouds, beacon, rain, breakers, shafts, water, moonlight = 1, reflectionScale = 0, refractionScale = 0} = {}) {
     if (!depth) setSize(canvas.clientWidth, canvas.clientHeight);
     camera.updateMatrixWorld();
     view.copy(camera.matrixWorldInverse);
@@ -675,18 +684,20 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     const refraction = transmission?.resize(Math.max(1, Math.round(512 * refractionScale)),
       Math.max(1, Math.round(320 * refractionScale)));
     environment?.update(projection, camera, {tide, sun, waves, bed, eyeHeight, waveTime, clouds,
-      reflection, refraction, refractionEnabled: refractionScale > 0, breakers, shafts, water});
+      reflection, refraction, refractionEnabled: refractionScale > 0, breakers, shafts, water, moonlight});
     scene.background?.getRGB?.(background, SRGBColorSpace);
-    if (sun) sun.toArray(frame, 20);
+    if (sun && yUp) frame.set([sun.x, sun.z, -sun.y], 20);
+    else if (sun) sun.toArray(frame, 20);
     if (tide !== undefined) frame[23] = tide;
     frame.set(camera.matrixWorld.elements.slice(12, 15), 24);
     frame[27] = Math.max(0, -eyeHeight);
     frame[44] = waveTime;
     frame[123] = clouds?.storm ? 0 : shafts ?? 0;
+    frame[128] = moonlight;
     if (sunLight) {
-      const altitude = Math.min(1, Math.max(0, (frame[22] + .04) / .66));
+      const altitude = Math.min(1, Math.max(0, ((sun?.z ?? frame[22]) + .04) / .66));
       const daylight = altitude * altitude * (3 - 2 * altitude);
-      const dusk = daylight * (1 - Math.min(1, Math.max(0, (frame[22] - .045) / .35)));
+      const dusk = daylight * (1 - Math.min(1, Math.max(0, ((sun?.z ?? frame[22]) - .045) / .35)));
       frame.set([1 + .18 * dusk, 1 - .20 * dusk, 1 - .42 * dusk,
         daylight * (clouds?.storm ? .52 : 1)], 64);
     }
@@ -711,7 +722,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     sprayMeshes.length = 0;
     scene.traverseVisible(object => {
       if (!camera.layers.test(object.layers)) return;
-      if (ocean && (object.isPointLight || object.isSpotLight) && object.intensity > 0 && !lights.includes(object)) {
+      if ((ocean || yUp) && (object.isPointLight || object.isSpotLight) && object.intensity > 0 && !lights.includes(object)) {
         object.getWorldPosition(lampPosition);
         const distance = lampPosition.distanceTo(camera.position);
         if (distance < (object.distance || 24) + 8) localLights.push({light: object, distance});
@@ -734,6 +745,8 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     }
     if (rainSeeds) {
       rain.material.uniforms.rainWind.value.toArray(frame, 124);
+      frame[129] = rain.material.uniforms.precipitationSnow?.value ?? 0;
+      frame[130] = rain.material.uniforms.precipitationGain?.value ?? 1;
       clouds.travel.toArray(frame, 126);
     }
     device.queue.writeBuffer(frameBuffer, 0, frame);
@@ -743,6 +756,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     if (instanceCount) device.queue.writeBuffer(objectBuffer, 0, data, 0, instanceCount * objectFloats);
 
     const commands = device.createCommandEncoder();
+    environment?.prepare(commands);
     if (frame[45] > 0) {
       const pass = shadows.begin(commands);
       pass.setPipeline(shadowDepthPipeline);
@@ -762,7 +776,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     }
     if (refractionScale > 0) {
       transmittedFrame.set(frame);
-      transmittedFrame[47] = eyeHeight < 0 ? 1 : -1;
+      transmittedFrame[47] = Math.abs(eyeHeight) < camera.near ? 0 : eyeHeight < 0 ? 1 : -1;
       device.queue.writeBuffer(transmittedBuffer, 0, transmittedFrame);
       const pass = transmission.begin(commands, true);
       pass.setPipeline(capturePipeline);

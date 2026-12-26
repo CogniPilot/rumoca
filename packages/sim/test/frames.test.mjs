@@ -12,7 +12,7 @@ const close = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-12, `${what}: ${a} 
 const sameRotation = (a, b, what) => close(Math.abs(a.dot(b)), 1, what);
 
 test('the shared ENU replay matches the Bevy scene', async () => {
-  const fixture = new URL('../../../examples/bevy-world/tests/render-replay.json', import.meta.url);
+  const fixture = new URL('../../../crates/rumsim-bevy/tests/render-replay.json', import.meta.url);
   const layout = renderedLayout([
     {name: 'render.id', dimensions: [1]}, {name: 'render.pose', dimensions: [1, 7]},
     {name: 'render.meshId', dimensions: [1]},

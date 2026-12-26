@@ -3,50 +3,86 @@ import {mountModelExplorer} from './model-explorer.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from './scene-camera.mjs';
 import {guardedFrame} from './frame-errors.mjs';
 
-// A software renderer drops a line that has an end behind the camera, as every
-// line across the whole ground has. In pieces, only those by the camera go.
-function splitLines(geometry, pieces) {
-  for (const [name, {array}] of Object.entries(geometry.attributes)) {
-    const split = new Float32Array(array.length * pieces);
-    for (let i = 0; i < split.length; i++) {
-      const line = Math.floor(i / (6 * pieces)) * 6, end = Math.floor(i / 3) % (2 * pieces);
-      const along = Math.ceil(end / 2) / pieces, axis = i % 3;
-      split[i] = array[line + axis] * (1 - along) + array[line + 3 + axis] * along;
-    }
-    geometry.setAttribute(name, new T.BufferAttribute(split, 3));
-  }
+import {missingServices} from './scenario.mjs';
+import {groundGrid} from './ground-grid.mjs';
+
+async function emptyViewport(canvas, signal, redraw) {
+  if (document.body.hasAttribute('data-core-only')) return;
+  const {createBrowserViewport} = await import('./browser-viewport.mjs');
+  const {carryRenderer} = await import('./renderer-choice.mjs');
+  const menu = document.getElementById('sceneRenderer');
+  const picker = document.getElementById('worldPicker');
+  const address = new URL(location.href);
+  const viewport = createBrowserViewport(canvas, menu, address, signal);
+  menu.addEventListener('change', () => {
+    picker.href = carryRenderer(address, new URL(picker.href)).href;
+    redraw();
+  }, {signal});
+  return viewport;
 }
 
 export async function openEmptyWorld(canvas, reset) {
   const views = await emptyWorldCameraViews();
   const renderer = new T.WebGLRenderer({canvas, antialias: true});
   const scene = new T.Scene();
+  const lighting = {sun: new T.Vector3(0.4, -0.3, 0.8).normalize(), yUp: true};
   scene.background = new T.Color(0x667d84);
   scene.fog = new T.Fog(scene.background, 35, 260);
-  const ground = new T.Mesh(new T.PlaneGeometry(1024, 1024), new T.MeshBasicMaterial({color: 0x2d4347}));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -.015;
-  scene.add(ground);
   let grid;
   let spacing = 1;
   function sizeGrid(value) {
-    if (grid) { scene.remove(grid); grid.dispose(); }
+    grid?.dispose();
     spacing = value;
     const divisions = 2 * Math.floor(256 / spacing);
-    grid = new T.GridHelper(spacing * divisions, divisions, 0x8bb9b5, 0x445d60);
-    splitLines(grid.geometry, 64);
+    grid = groundGrid({size: 1024, color: '#2d4347',
+      grid: {size: spacing * divisions, spacing, center: '#8bb9b5', color: '#445d60'}}, T.MeshBasicMaterial);
     scene.add(grid);
   }
-  sizeGrid(spacing);
-
   const camera = new T.PerspectiveCamera(48, 1, .05, 700);
   const lifetime = new AbortController();
   const {signal} = lifetime;
+  const params = new URLSearchParams(location.search);
+  const placement = params.has('placement')
+    ? await (await import('./catalog-view.mjs')).catalogPlacement(scene, params, signal)
+    : undefined;
+  const worldLabel = placement?.world.name ?? 'Empty World';
+  if (!placement || placement.grid) sizeGrid(spacing);
+  if (placement) {
+    camera.far = 6000;
+    const {world, entity, point, worldId, entityMeshes, worldMeshes} = placement;
+    const title = entity ? entity.name + ' · ' + worldLabel : worldLabel;
+    document.title = document.querySelector('h1').textContent = title;
+    const picker = document.getElementById('worldPicker');
+    const url = new URL(picker.href);
+    url.searchParams.delete('placement');
+    url.searchParams.delete('entity');
+    url.searchParams.set('choose', worldId);
+    picker.href = url.href;
+    const help = document.getElementById('cameraHelp');
+    const missing = missingServices(world, entity);
+    placement.systemStatus = !entity ? 'Free camera' : missing?.length ? 'Missing ' + missing.join(', ')
+      : missing ? 'Modelica scenario available' : 'No connected controller';
+    help.textContent = point.label + ' · Scene preview · ' + placement.systemStatus + ' · ' + help.textContent;
+    canvas.setAttribute('aria-label', title + ' camera');
+    Object.assign(canvas.dataset, {world: world.id, entity: entity?.id ?? '', entityMeshes, worldMeshes});
+  }
   let frame, actors, last, elapsed = 0, time = 0, reverse = false;
+  const viewport = await emptyViewport(canvas, signal, redraw);
+  const coast = placement?.world.preview;
+  let surface;
+  if (coast?.ground === 'water' || Number.isFinite(coast?.waterHeight)) {
+    const {boundedOcean} = await import('./ocean-surface.mjs');
+    surface = boundedOcean(T, scene, renderer, [5,8,4], {wind: 10 * 1852 / 3600}, signal);
+    surface.apply(scene);
+  }
   const keys = new Set(), driverKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight']);
   const commands = new Float64Array(5);
   let lightMode = () => 'auto';
-  const cameraPane = mountSceneCamera(canvas, camera, {world: {label: 'Empty World', views}, signal, redraw});
+  const cameraPane = mountSceneCamera(canvas, camera, {world: {label: worldLabel, views}, signal, redraw});
+
+  const hud = placement && (await import('./session-hud.mjs')).sessionHud({
+    canvas,signal,camera:cameraPane,gl:renderer.getContext(),redraw,placement
+  });
 
   function stepActors(now) {
     if (!actors?.count) return;
@@ -77,8 +113,25 @@ export async function openEmptyWorld(canvas, reset) {
     }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    cameraPane.draw();
-    renderer.render(scene, camera);
+    const capture = hud?.begin();
+    const hidden = cameraPane.draw();
+    if (hidden) hidden.visible = false;
+    if (surface && !viewport?.selected) {
+      surface.draw(camera, Number(canvas.dataset.time ?? now * .001));
+      if (!canvas.dataset.session) redraw();
+    }
+    if (viewport?.selected) {
+      viewport.draw(scene, camera, lighting);
+      if (!viewport.presented) redraw();
+    }
+    if (!viewport?.presented) renderer.render(scene, camera);
+    if (hidden) hidden.visible = true;
+    if (hud) {
+      const elapsed = Number(canvas.dataset.time ?? 0);
+      capture?.end(elapsed);
+      hud.draw(now,elapsed);
+      if (capture) redraw();
+    }
     canvas.dataset.ready = 'true';
   }
 
@@ -97,7 +150,7 @@ export async function openEmptyWorld(canvas, reset) {
   addEventListener('keyup', event => keys.delete(event.code), {signal});
   addEventListener('blur', () => keys.clear(), {signal});
 
-  const add = document.body.hasAttribute('data-core-only') ? undefined : {
+  const add = placement || document.body.hasAttribute('data-core-only') ? undefined : {
     async list() {
       const {spawnChoices} = await import('./spawned-models.mjs');
       return spawnChoices('empty', new URL('./spawn-pack.json', import.meta.url));
@@ -122,13 +175,52 @@ export async function openEmptyWorld(canvas, reset) {
   function focusWorld() {
     actors?.deselect();
   }
-  mountModelExplorer(document.querySelector("main"), [
-    {label: "Empty World", focus: focusWorld, properties: [{label: "Entities", read: () => actors?.count ?? 0}]},
-    {label: "Ground grid", depth: 1, focus: () => { focusWorld(); cameraPane.resetWorld(); }, properties: [
+  const entries = [{label: worldLabel, focus: focusWorld, camera: placement, properties: [
+    {label: 'Entities', read: () => placement?.entity ? 1 : actors?.count ?? 0}
+  ]}];
+  if (placement?.entity) entries.push({
+    label: placement.entity.name, depth: 1, camera: placement, properties: [
+      {label: 'Spawn point', read: () => placement.point.label},
+      {label: 'System', read: () => placement.systemStatus},
+    ],
+  });
+  if (grid) entries.push(
+    {label: "Ground grid", camera: placement, depth: 1, focus: () => { focusWorld(); cameraPane.resetWorld(); }, properties: [
       {label: "Grid spacing (m)", read: () => spacing, range: {min: 1, max: 8, step: 1},
         write: value => { sizeGrid(value); redraw(); }},
     ]},
-  ], {open: true, add, camera: cameraPane});
+  );
+  mountModelExplorer(document.querySelector("main"), entries, {open: !placement, add, camera: cameraPane});
+  if (placement) cameraPane.select(placement.entity?.name ?? worldLabel, placement);
+
+  if (placement?.wardrobe && document.body.hasAttribute('data-actor-studio')) {
+    const button = Object.assign(document.createElement('button'), {type:'button', textContent:'Edit character'});
+    reset.before(button);
+    let edit;
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const {editWorldActor} = await import('./actor-studio/world-actor.mjs');
+        edit ??= await editWorldActor(placement.wardrobe, signal, redraw);
+        edit();
+      } catch (error) {
+        if (!signal.aborted) document.getElementById('cameraHelp').textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }, {signal});
+    if (params.get('edit') === 'actor') button.click();
+  }
+
+  if (placement?.entity && document.body.hasAttribute('data-sessions')) {
+    import('./placement-session.mjs').then(m => m.openSession(placement,canvas,signal,redraw,hud))
+      .catch(error => {
+        if (signal.aborted) return;
+        canvas.dataset.session = 'failed';
+        placement.systemStatus = error.message;
+        document.getElementById('cameraHelp').textContent = error.message;
+      });
+  }
 
   const observer = new ResizeObserver(redraw);
   observer.observe(canvas);
@@ -137,9 +229,7 @@ export async function openEmptyWorld(canvas, reset) {
     lifetime.abort();
     observer.disconnect();
     if (frame !== undefined) cancelAnimationFrame(frame);
-    grid.dispose();
-    ground.geometry.dispose();
-    ground.material.dispose();
+    grid?.dispose();
     renderer.dispose();
   }, {signal});
   redraw();

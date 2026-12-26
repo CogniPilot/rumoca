@@ -7,15 +7,19 @@ export function waterCamera(T,renderer,water){
  const thumbnailAbove=new T.WebGLRenderTarget(1,1),thumbnailBelow=new T.WebGLRenderTarget(1,1);
  const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,0,1);
  const u={...water.U,air:{value:above.texture},sea:{value:below.texture},
-   positionEye:{value:new T.Vector3()},forward:{value:new T.Vector3()},right:{value:new T.Vector3()},up:{value:new T.Vector3()},aspect:{value:1},slope:{value:.5}};
+   positionEye:{value:new T.Vector3()},forward:{value:new T.Vector3()},right:{value:new T.Vector3()},up:{value:new T.Vector3()},
+   aspect:{value:1},slope:{value:.5},nearPlane:{value:.2}};
  const m=new T.ShaderMaterial({uniforms:u,depthTest:false,depthWrite:false,
  vertexShader:'varying vec2 p;void main(){p=uv;gl_Position=vec4(position.xy,0.,1.);}',
- fragmentShader:`varying vec2 p;uniform sampler2D air,sea;uniform vec3 positionEye,forward,right,up;uniform float aspect,slope;uniform vec4 cameraPort;
+ fragmentShader:`varying vec2 p;uniform sampler2D air,sea;uniform vec3 positionEye,forward,right,up;uniform float aspect,slope,nearPlane;uniform vec4 cameraPort;
  ${oceanHeightGLSL}
  ${water.shortWaves}
  void main(){vec2 uv=2.*p-1.;vec3 d=normalize(forward+slope*(up*uv.y+right*uv.x*aspect));
- vec3 offset=positionEye-cameraPort.xyz;float along=dot(d,offset);
- float travel=-along+sqrt(max(0.,along*along+cameraPort.w*cameraPort.w-dot(offset,offset)));
+ float travel=nearPlane/max(.001,dot(d,forward));
+ if(cameraPort.w>0.) {
+   vec3 offset=positionEye-cameraPort.xyz;float along=dot(d,offset);
+   travel=-along+sqrt(max(0.,along*along+cameraPort.w*cameraPort.w-dot(offset,offset)));
+ }
  vec3 port=positionEye+d*travel;
  float h=port.z-heightAt(port.xy)-shortWaveHeight(port.xy);float edge=exp(-abs(h)*380.);
  float aa=max(.0018,fwidth(h));
@@ -52,14 +56,15 @@ export function waterCamera(T,renderer,water){
    airTarget.setSize(size.x,size.y);seaTarget.setSize(size.x,size.y);
    u.air.value=airTarget.texture;u.sea.value=seaTarget.texture;
    eye.updateMatrixWorld();eye.getWorldDirection(u.forward.value);u.right.value.setFromMatrixColumn(eye.matrixWorld,0);u.up.value.setFromMatrixColumn(eye.matrixWorld,1);
-   u.positionEye.value.copy(eye.position);u.slope.value=Math.tan(T.MathUtils.degToRad(eye.fov/2));u.aspect.value=eye.aspect;
+   u.positionEye.value.copy(eye.position);u.slope.value=Math.tan(T.MathUtils.degToRad(eye.fov/2))/eye.zoom;
+   u.aspect.value=eye.aspect;u.nearPlane.value=eye.near;
    const background=world.background,airFog=world.fog,dome=water.dome.visible,under=water.U.under.value;
    try{
-     // Clip the same port from both passes so a crest between the eye and
-     // the glass cannot cover the opposite half of the split view.
+     // Clip both passes at the real submersible port when one is present.
+     // Ordinary cameras classify the same near plane that the scene renders.
      const port=water.U.cameraPort.value;
      if(physicalPort)port.copy(physicalPort);
-     else port.set(eye.position.x,eye.position.y,eye.position.z,.34);
+     else port.w=0;
      setMedium(world,false,null);
      renderer.setRenderTarget(airTarget);renderer.render(world,eye);
      setMedium(world,true,fog);

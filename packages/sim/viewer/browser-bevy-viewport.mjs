@@ -1,18 +1,14 @@
+import {bevyModule} from './bevy-module.mjs';
 import {Color, Frustum, Matrix3, Matrix4, MirroredRepeatWrapping, Quaternion, RepeatWrapping, Sphere, StaticDrawUsage, Vector3} from './vendor/three.module.mjs';
 
 const bundle = new URL('./assets/bevy-hud/bevy_scene.js', import.meta.url);
 let backend;
 
-export async function bevyViewportAvailable(signal) {
-  if (document.body.dataset.bevyHud !== 'true') return false;
-  const response = await fetch(bundle, {method: 'HEAD', signal});
-  return response.ok;
-}
-
 async function loadBackend(base) {
-  if (!navigator.gpu) throw Error('The Bevy renderer needs WebGPU.');
-  const api = await import(bundle.href);
-  await api.default();
+  if (!await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'})) {
+    throw Error('The Bevy renderer needs a WebGPU adapter.');
+  }
+  const api = await bevyModule(bundle);
   const canvas = document.createElement('canvas');
   canvas.id = 'bevyViewport';
   canvas.setAttribute('aria-hidden', 'true');
@@ -277,7 +273,7 @@ function bevyScene(api) {
   }
 
   return {
-    render(scene, camera, {sun, sunLight, tide, seaState = 0.45} = {}) {
+    render(scene, camera, {yUp, sun, sunLight, tide, seaState = 0.45, moonlight = 1} = {}) {
       camera.updateMatrixWorld();
       scene.updateWorldMatrix(true, true);
       frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -287,12 +283,14 @@ function bevyScene(api) {
       position.toArray(cameraFrame, 0);
       rotation.toArray(cameraFrame, 3);
       cameraFrame.set([camera.fov * Math.PI / 180, camera.near, camera.far], 7);
-      (sun ?? sunDefault).toArray(cameraFrame, 10);
+      if (yUp && sun) cameraFrame.set([sun.x, sun.z, -sun.y], 10);
+      else (sun ?? sunDefault).toArray(cameraFrame, 10);
       cameraFrame[13] = sunLight?.intensity ?? 2.2;
       (sunLight?.color ?? sunColor).toArray(cameraFrame, 14);
       const sky = Math.max(0, Math.min(1, ((sun ?? sunDefault).z + .12) / .5));
-      cameraFrame.set([Number(Boolean(sunLight?.castShadow)), 45 + 360 * sky, .075 + .48 * sky, .12 + .56 * sky,
-        .23 + .63 * sky, tide ?? Number.NaN, seaState], 17);
+      const nightSky = .3 + .7 * moonlight;
+      cameraFrame.set([Number(Boolean(sunLight?.castShadow)), 45 + 360 * sky, .075 * nightSky + .48 * sky,
+        .12 * nightSky + .56 * sky, .23 * nightSky + .63 * sky, tide ?? Number.NaN, seaState], 17);
       api.scene_frame(cameraFrame, rows.subarray(0, used));
     },
   };

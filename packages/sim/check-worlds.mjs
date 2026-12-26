@@ -9,6 +9,7 @@ const sim = new URL('./viewer/', import.meta.url).href;
 // A page presents the world whose page it is, and no other page presents one.
 assert.equal(pageWorld(sim, table), 'empty');
 assert.equal(pageWorld(sim + 'empty.html', table), 'empty');
+assert.equal(pageWorld(sim + 'purdue-airport.html?system=f16', table), 'purdue-airport');
 assert.equal(pageWorld(sim + 'ocean.html?menu=1#top', table), 'ocean');
 assert.equal(pageWorld(sim + 'worlds/quarry/', table), 'quarry');
 assert.equal(pageWorld(sim + 'worlds/quarry/index.html', table), 'quarry');
@@ -25,7 +26,7 @@ assert.throws(() => worldChannel(undefined, 'regatta', table), /does not present
 assert.throws(() => worldChannel('tunnel', 'regatta', table), /does not present a world/);
 assert.throws(() => worldChannel('toString', 'regatta', table), /does not present a world/);
 // A world that holds its vessel has no rooms.
-assert.deepEqual(Object.keys(table).filter(world => !worldRooms(world, table)), ['indianapolis', 'empty', 'coastal-drive', 'basin']);
+assert.deepEqual(Object.keys(table).filter(world => !worldRooms(world, table)), ['indianapolis', 'purdue-airport', 'empty', 'coastal-drive', 'basin']);
 assert.throws(() => worldChannel('basin', 'regatta', table), /no multiplayer rooms/);
 assert.throws(() => worldChannel('ocean', '', table), /needs a name/);
 

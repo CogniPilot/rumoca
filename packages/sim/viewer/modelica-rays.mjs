@@ -1,6 +1,9 @@
 import {loadWaterOptics} from './modelica-water-optics.mjs';
-import {layerStride, rayTextures} from './modelica-ray-textures.mjs';
-import {createRayScene, rayObjectBounds, rayTriangleHierarchy, triangleWidth} from './modelica-ray-scene.mjs';
+import {clampLayerOffset, layerStride, rayTextures} from './modelica-ray-textures.mjs';
+import {createRayScene, rayObjectBounds, rayTriangleHierarchy, refitRayHierarchy, triangleWidth} from './modelica-ray-scene.mjs';
+import {rayWaterBindings, rayWaterShader} from './modelica-ray-water.mjs';
+import {rayCaustics} from './modelica-ray-caustics.mjs';
+import {rayCoverageTile, rayCoverageTiles} from './modelica-ray-sampling.mjs';
 
 const settings = (name, source) => ['X', 'Y', 'Z'].map((axis, i) =>
   'p[rumoca_p_' + name + axis.toLowerCase() + '] = ' + source + '[' + i + '];').join('\n');
@@ -11,8 +14,8 @@ struct Camera {
     inverseProjection: mat4x4<f32>,
     sunAndTide: vec4<f32>,
     countAndTime: vec4<f32>,
-    swell: vec4<f32>,
     optics: vec4<f32>,
+    coverage: vec4<f32>,
 };
 struct Node {
     lowAndChild: vec4<f32>,
@@ -31,6 +34,7 @@ struct SceneObject {
     inverseWorld: mat4x4<f32>,
     ranges: vec4<f32>,
     printRegion: vec4<f32>,
+    instanceTint: vec4<f32>,
 };
 struct Ray {
     origin: vec3<f32>,
@@ -56,24 +60,39 @@ struct Hit {
 @group(0) @binding(6) var<storage, read> objects: array<SceneObject>;
 @group(0) @binding(7) var wideLayers: texture_2d_array<f32>;
 @group(0) @binding(8) var tallLayers: texture_2d_array<f32>;
+@group(0) @binding(9) var<storage, read> coverageTiles: array<u32>;
+@group(0) @binding(10) var clamped_image_sampler: sampler;
 
 const layerStride = ${layerStride}u;
+const clampLayerOffset = ${clampLayerOffset}u;
+
+fn map_sample_with(uv: vec2<f32>, id: u32, filtering: sampler) -> vec4<f32> {
+    let index = i32(id % layerStride);
+    switch (id / layerStride) {
+        case 1u: { return textureSampleLevel(wideLayers, filtering, uv, index, 0.0); }
+        case 2u: { return textureSampleLevel(tallLayers, filtering, uv, index, 0.0); }
+        default: { return textureSampleLevel(layers, filtering, uv, index, 0.0); }
+    }
+}
 
 fn map_sample(uv: vec2<f32>, encoded: f32) -> vec4<f32> {
     let id = u32(encoded);
-    let index = i32(id % layerStride);
-    switch (id / layerStride) {
-        case 1u: { return textureSampleLevel(wideLayers, imageSampler, uv, index, 0.0); }
-        case 2u: { return textureSampleLevel(tallLayers, imageSampler, uv, index, 0.0); }
-        default: { return textureSampleLevel(layers, imageSampler, uv, index, 0.0); }
+    if (id >= clampLayerOffset) {
+        return map_sample_with(uv, id - clampLayerOffset, clamped_image_sampler);
     }
+    return map_sample_with(uv, id, imageSampler);
+}
+
+fn world_sun() -> vec3<f32> {
+    let s = camera.sunAndTide.xyz;
+    return select(s, vec3<f32>(s.x, s.z, -s.y), camera.optics.w > 0.5);
 }
 
 fn triangle_hit(ray: Ray, triangle: Triangle, world: mat4x4<f32>) -> vec4<f32> {
     let a = (world * vec4<f32>(triangle.a.xyz, 1.0)).xyz;
     let bWorld = (world * vec4<f32>(triangle.b.xyz, 1.0)).xyz;
     let cWorld = (world * vec4<f32>(triangle.c.xyz, 1.0)).xyz;
-    let sun = camera.sunAndTide.xyz;
+    let sun = world_sun();
     var p: array<f32, rumoca_p_count>;
     ${settings('o', 'ray.origin')}
     ${settings('d', 'ray.direction')}
@@ -161,11 +180,9 @@ fn trace(ray: Ray, near: f32, limit: f32, anyHit: bool) -> Hit {
     return hit;
 }
 
-fn sky(direction: vec3<f32>) -> vec3<f32> {
-    let day = smoothstep(-0.12, 0.10, camera.sunAndTide.z);
-    let height = pow(max(0.0, direction.z), 0.55);
-    return mix(vec3<f32>(0.04, 0.06, 0.11),
-        mix(vec3<f32>(0.53, 0.65, 0.76), vec3<f32>(0.14, 0.34, 0.58), height), day);
+fn sky(direction: vec3<f32>, footprint: f32) -> vec3<f32> {
+    let color = cloudy_sky(direction, footprint);
+    return pow(max(vec3<f32>(0.0), color), vec3<f32>(2.2));
 }
 
 fn surface_print(ray: Ray, hit: Hit, surface: Triangle) -> vec4<f32> {
@@ -194,9 +211,9 @@ fn texture_gradient(displacement: vec3<f32>, direction: vec3<f32>, surface: Tria
     return weightB * (surface.uvAB.zw - surface.uvAB.xy) + weightC * (surface.uvC.xy - surface.uvAB.xy);
 }
 
-fn filtered_map(ray: Ray, hit: Hit, surface: Triangle, footprint: Footprint) -> vec4<f32> {
-    let id = u32(surface.b.w);
-    if (id < layerStride) { return map_sample(hit.uv, surface.b.w); }
+fn filtered_map_with(ray: Ray, hit: Hit, surface: Triangle, footprint: Footprint,
+    id: u32, filtering: sampler) -> vec4<f32> {
+    if (id < layerStride) { return map_sample_with(hit.uv, id, filtering); }
     let inverse = objects[hit.objectIndex].inverseWorld;
     let direction = (inverse * vec4<f32>(ray.direction, 0.0)).xyz;
     let delta = footprint.origin + hit.distance * footprint.direction;
@@ -204,42 +221,96 @@ fn filtered_map(ray: Ray, hit: Hit, surface: Triangle, footprint: Footprint) -> 
     let dy = texture_gradient((inverse * vec4<f32>(delta[1], 0.0)).xyz, direction, surface);
     let index = i32(id % layerStride);
     if (id < 2u * layerStride) {
-        return textureSampleGrad(wideLayers, imageSampler, hit.uv, index, dx, dy);
+        return textureSampleGrad(wideLayers, filtering, hit.uv, index, dx, dy);
     }
-    return textureSampleGrad(tallLayers, imageSampler, hit.uv, index, dx, dy);
+    return textureSampleGrad(tallLayers, filtering, hit.uv, index, dx, dy);
 }
 
-fn shade_surface(ray: Ray, hit: Hit, shadows: bool, footprint: Footprint) -> vec4<f32> {
+fn filtered_map(ray: Ray, hit: Hit, surface: Triangle, footprint: Footprint) -> vec4<f32> {
+    let id = u32(surface.b.w);
+    if (id >= clampLayerOffset) {
+        return filtered_map_with(ray, hit, surface, footprint, id - clampLayerOffset, clamped_image_sampler);
+    }
+    return filtered_map_with(ray, hit, surface, footprint, id, imageSampler);
+}
+
+fn shade_surface(ray: Ray, hit: Hit, shadows: bool, submerged: bool, footprint: Footprint) -> vec4<f32> {
     let surface = triangles[hit.triangle];
     let material = surface.material;
     let base = filtered_map(ray, hit, surface, footprint);
     let ink = surface_print(ray, hit, surface);
-    let color = mix(material.rgb * base.rgb, ink.rgb, ink.a);
-    let sun = camera.sunAndTide.xyz;
-    var sunlight = hit.diffuse * smoothstep(-0.10, 0.12, sun.z);
-    if (shadows && sunlight > 0.0) {
+    let color = mix(material.rgb * base.rgb * objects[hit.objectIndex].instanceTint.rgb, ink.rgb, ink.a);
+    let sun = world_sun();
+    var sunlight = hit.diffuse * smoothstep(-0.10, 0.12, camera.sunAndTide.z);
+    if (shadows && !submerged && sunlight > 0.0) {
         let point = ray.origin + ray.direction * (hit.distance - 0.003);
         if (trace(Ray(point, sun), 0.0, 500.0, true).triangle != 0xFFFFFFFFu) { sunlight = 0.0; }
     }
-    let day = smoothstep(-0.13, 0.11, sun.z);
-    let ambient = mix(vec3<f32>(0.045, 0.061, 0.088), vec3<f32>(0.32), day);
+    let day = smoothstep(-0.13, 0.11, camera.sunAndTide.z);
+    let ambient = mix(vec3<f32>(0.012, 0.017, 0.028) * (0.13 + 0.87 * water_camera.moonlight),
+        vec3<f32>(0.32), day);
     let alpha = select(1.0, base.a * surface.uvC.w, surface.uvC.w >= 0.0);
+    if (submerged) {
+        let point = ray.origin + ray.direction * hit.distance;
+        let transform = objects[hit.objectIndex].world;
+        let b = (transform * vec4<f32>(surface.b.xyz - surface.a.xyz, 0.0)).xyz;
+        let c = (transform * vec4<f32>(surface.c.xyz - surface.a.xyz, 0.0)).xyz;
+        let outward = normalize(cross(b, c));
+        let normal = select(outward, -outward, dot(outward, ray.direction) > 0.0);
+        let depth = max(0.0, camera.sunAndTide.w - point.z);
+        let illumination = mix(0.012 + 0.028 * water_camera.moonlight, 1.0, day);
+        let direct = solar_irradiance(point, normal);
+        // The directional ray bundle supplies the direct term. Surface supplies ambient and attenuation.
+        return vec4<f32>(water_color(color * illumination, point, normal, 0.55 * direct, hit.distance, depth), alpha);
+    }
     return vec4<f32>(color * (ambient + 0.68 * sunlight + material.a), alpha);
 }
 
-fn shade_layers(ray: Ray, first: Hit, limit: f32, shadows: bool, footprint: Footprint) -> vec4<f32> {
+fn shade_layers(ray: Ray, first: Hit, limit: f32, shadows: bool, submerged: bool, footprint: Footprint) -> vec4<f32> {
     var hit = first;
     var color = vec3<f32>(0.0);
     var transmittance = 1.0;
     for (var layer = 0u; layer < 8u; layer++) {
         if (hit.triangle == 0xFFFFFFFFu || hit.distance >= limit) { break; }
-        let sample = shade_surface(ray, hit, shadows, footprint);
+        let sample = shade_surface(ray, hit, shadows, submerged, footprint);
         color += transmittance * sample.a * sample.rgb;
         transmittance *= 1.0 - sample.a;
         if (transmittance <= 0.004) { break; }
         hit = trace(ray, hit.distance + max(1e-5, 2e-6 * hit.distance), limit, false);
     }
     return vec4<f32>(color, transmittance);
+}
+
+fn through_water(ray: Ray, hit: Hit, optical: array<f32, environment_y_count>, footprint: Footprint) -> vec3<f32> {
+    let distance = optical[environment_y_distance];
+    let seesSurface = distance > 0.0 && distance < 1200.0;
+    let viewLimit = select(1200.0, distance, seesSurface);
+    let foreground = shade_layers(ray, hit, viewLimit, true, true, footprint);
+    var background = vec3<f32>(0.0);
+    if (seesSurface && foreground.a > 0.004) {
+        let normal = normalize(vec3<f32>(-optical[environment_y_slopeEast], -optical[environment_y_slopeNorth], 1.0));
+        let point = ray.origin + distance * ray.direction;
+        let incoming = optical[environment_y_incidentCos];
+        let outgoing = optical[environment_y_refractedCos];
+        let transmitted = optical[environment_y_transmission];
+        if (transmitted > 0.004) {
+            let air = Ray(point + 0.006 * normal,
+                normalize(1.333 * ray.direction + (outgoing - 1.333 * incoming) * normal));
+            let beyond = trace(air, 0.0, 700.0, false);
+            let scene = shade_layers(air, beyond, 700.0, false, false, footprint);
+            if (scene.a > 0.004) {
+                let cone = max(length(footprint.direction[0]), length(footprint.direction[1]));
+                background = transmitted * (scene.rgb + scene.a * sky(air.direction, cone));
+            } else {
+                background = transmitted * scene.rgb;
+            }
+        }
+    }
+    let waterColor = water_color(background, ray.origin + min(34.0, viewLimit) * ray.direction,
+        vec3<f32>(0.0), 0.0, viewLimit, 0.0);
+    let shafts = water_sun_beam(ray.origin, ray.direction, min(viewLimit, hit.distance),
+        camera.sunAndTide.xyz, camera.sunAndTide.w, water_camera.wave_time, u32(water_camera.reflection_enabled.z));
+    return foreground.rgb + foreground.a * waterColor + shafts;
 }
 
 struct Pixel {
@@ -250,31 +321,44 @@ struct Pixel {
     let screen = array(vec2<f32>(-1.0,-1.0), vec2<f32>(3.0,-1.0), vec2<f32>(-1.0,3.0))[i];
     return Pixel(vec4<f32>(screen, 0.0, 1.0), screen);
 }
-@fragment fn pixel(in: Pixel) -> @location(0) vec4<f32> {
-    let cameraRay = normalize((camera.inverseProjection * vec4<f32>(in.screen, 1.0, 1.0)).xyz);
-    let ray = Ray(camera.world[3].xyz, normalize((camera.world * vec4<f32>(cameraRay, 0.0)).xyz));
-    let dx = dpdx(ray.direction);
-    let dy = dpdy(ray.direction);
-    let footprint = Footprint(mat2x3<f32>(), mat2x3<f32>(dx, dy));
+fn camera_direction(screen: vec2<f32>) -> vec3<f32> {
+    return normalize((camera.inverseProjection * vec4<f32>(screen, 1.0, 1.0)).xyz);
+}
+fn ray_pixel(cameraRay: vec3<f32>, footprint: Footprint) -> vec3<f32> {
+    let direction = normalize((camera.world * vec4<f32>(cameraRay, 0.0)).xyz);
+    if (camera.optics.w > 0.5) {
+        let landRay = Ray(camera.world[3].xyz, direction);
+        let near = camera.optics.z / max(0.001, -cameraRay.z);
+        let first = trace(landRay, near, 20000.0, false);
+        let land = shade_layers(landRay, first, 20000.0, true, false, footprint);
+        let cone = max(length(footprint.direction[0]), length(footprint.direction[1]));
+        let horizon = sky(vec3<f32>(direction.x, -direction.z, direction.y), cone);
+        return land.rgb + land.a * horizon;
+    }
+    let start = water_ray_origin(camera.world[3].xyz, direction, camera.optics.z / max(0.001, -cameraRay.z));
+    let ray = Ray(start.xyz, direction);
+    let dx = footprint.direction[0];
+    let dy = footprint.direction[1];
     let hit = trace(ray, 0.0, 1200.0, false);
-    let tide = camera.sunAndTide.w;
-    let waterDepth = (tide - ray.origin.z) / min(-1e-7, ray.direction.z);
+    let water = sample_water(ray.origin, ray.direction, start.w);
+    let optical = ocean_sample(ray.origin, ray.direction, water, start.w);
+    if (start.w > 0.0) {
+        return through_water(ray, hit, optical, footprint);
+    }
+    let waterDepth = optical[environment_y_distance];
     let seesWater = ray.direction.z < -1e-7 && waterDepth > 0.0 && waterDepth < 1200.0;
     let viewLimit = select(1200.0, waterDepth, seesWater);
-    let foreground = shade_layers(ray, hit, viewLimit, true, footprint);
-    var background = sky(ray.direction);
-    if (seesWater && foreground.a > 0.004) {
+    let foreground = shade_layers(ray, hit, viewLimit, true, false, footprint);
+    if (foreground.a <= 0.004) { return foreground.rgb; }
+    let cone = max(length(dx), length(dy));
+    var background = vec3<f32>(0.0);
+    if (seesWater) {
         let point = ray.origin + waterDepth * ray.direction;
-        let phase = camera.countAndTime.y;
-        let detail = 1.0 - smoothstep(25.0, 100.0, waterDepth);
-        let normal = normalize(vec3<f32>(detail * 0.023 * sin(1.8 * point.x + phase),
-            detail * 0.026 * cos(1.4 * point.y - 1.2 * phase), 1.0));
+        let normal = normalize(vec3<f32>(-water.geometry.yz, 1.0));
         let reflected = reflect(ray.direction, normal);
-        let swellPhase = camera.swell.y + dot(point.xy - camera.optics.xy, camera.swell.zw);
-        let swellSlope = abs(camera.swell.x * cos(swellPhase)) * length(camera.swell.zw);
-        let weights = water_optics(camera.optics.z, swellSlope, dot(-ray.direction, normal));
-        let sceneWeight = weights.y * camera.optics.w;
-        var reflection = sky(reflected);
+        let weights = water_optics(camera.optics.x, length(water.geometry.yz), dot(-ray.direction, normal));
+        let sceneWeight = weights.y * camera.optics.y;
+        var reflection = sky(reflected, cone);
         if (reflected.z > 0.0 && sceneWeight > 0.004) {
             let secondary = Ray(point + vec3<f32>(0.0,0.0,0.006), reflected);
             let mirror = trace(secondary, 0.0, 300.0, false);
@@ -283,40 +367,75 @@ struct Pixel {
                 let waterDy = waterDepth * (dy - ray.direction * (dy.z / ray.direction.z));
                 let mirrorFootprint = Footprint(mat2x3<f32>(waterDx, waterDy),
                     mat2x3<f32>(reflect(dx, normal), reflect(dy, normal)));
-                let seen = shade_layers(secondary, mirror, 300.0, false, mirrorFootprint);
+                let seen = shade_layers(secondary, mirror, 300.0, false, false, mirrorFootprint);
                 reflection = mix(reflection, seen.rgb + seen.a * reflection, sceneWeight);
             }
         }
         let fresnel = weights.x;
-        var bed = hit;
-        if (hit.distance < waterDepth) { bed = trace(ray, waterDepth, 1200.0, false); }
-        let bedDepth = max(0.0, ray.direction.z * (waterDepth - bed.distance));
-        let shallows = 1.0 - smoothstep(0.25, 4.0, bedDepth);
-        let body = mix(vec3<f32>(0.015, 0.095, 0.17), vec3<f32>(0.075, 0.27, 0.27), shallows);
+        let shallows = optical[environment_y_shallows];
+        let day = optical[environment_y_daylight];
+        let body = mix(vec3<f32>(0.015, 0.095, 0.17), vec3<f32>(0.075, 0.27, 0.27), shallows)
+            * (day * day) * mix(0.13 + 0.87 * water_camera.moonlight, 1.0,
+                smoothstep(-0.12, 0.1, camera.sunAndTide.z));
         background = mix(body, reflection, fresnel);
+        if (water_camera.wave_modes.w > 0.0) {
+            background = mix(background, vec3<f32>(0.62, 0.73, 0.76) * day * day, optical[environment_y_foam]);
+        }
+    } else {
+        background = sky(ray.direction, cone);
     }
-    let color = foreground.rgb + foreground.a * background;
-    return vec4<f32>(pow(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0/2.2)), 1.0);
+    return foreground.rgb + foreground.a * background;
+}
+
+@fragment fn pixel(in: Pixel) -> @location(0) vec4<f32> {
+    let ray = camera_direction(in.screen);
+    let world = normalize((camera.world * vec4<f32>(ray, 0.0)).xyz);
+    let footprint = Footprint(mat2x3<f32>(), mat2x3<f32>(dpdx(world), dpdy(world)));
+    let tile = vec2<u32>(in.clip.xy) / ${rayCoverageTile}u;
+    let covered = coverageTiles[tile.y * u32(camera.coverage.z) + tile.x] != 0u;
+    let samples = select(1u, 4u, covered);
+    // Rotating these positions gives four distinct samples along either screen axis.
+    let offsets = array(vec2<f32>(-0.375, -0.125), vec2<f32>(0.125, -0.375),
+        vec2<f32>(0.375, 0.125), vec2<f32>(-0.125, 0.375));
+    var color = vec3<f32>(0.0);
+    for (var i = 0u; i < samples; i++) {
+        let sample = select(ray, camera_direction(in.screen + offsets[i] * camera.coverage.xy), covered);
+        color += ray_pixel(sample, footprint);
+    }
+    return vec4<f32>(pow(clamp(color / f32(samples), vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0/2.2)), 1.0);
 }
 `;
 
-const objectWidth = 40;
+const objectWidth = 44;
+const neutralInstanceTint = [1, 1, 1];
 
-function packedObjects(objects, order) {
-  const packed = new Float32Array(order.length * objectWidth);
-  for (let i = 0; i < order.length; i++) {
-    const {mesh, chunk, printLayer, printRegion} = objects[order[i]];
-    const world = mesh.matrixWorld;
-    const at = i * objectWidth;
-    packed.set(world.elements, at);
-    packed.set(world.clone().invert().elements, at + 16);
-    packed[at + 32] = chunk.nodeOffset / 8;
-    packed[at + 33] = chunk.triangleOffset / triangleWidth;
-    packed[at + 34] = chunk.hierarchy.nodes.length / 8;
-    packed[at + 35] = printLayer;
-    if (printRegion) packed.set(printRegion, at + 36);
-  }
-  return packed;
+function createRayObjectBuffer() {
+  let packed, previous, layout;
+  return (objects, order) => {
+    if (layout !== order) {
+      packed = new Float32Array(order.length * objectWidth);
+      previous = new Array(order.length);
+      layout = order;
+    }
+    for (let i = 0; i < order.length; i++) {
+      const object = objects[order[i]];
+      const {mesh, chunk, printLayer, printRegion, world = mesh.matrixWorld, inverseWorld,
+        instanceTint = neutralInstanceTint} = object;
+      const at = i * objectWidth;
+      const node = chunk.nodeOffset / 8, triangle = chunk.triangleOffset / triangleWidth;
+      if (previous[i] === object && packed[at + 32] === node && packed[at + 33] === triangle) continue;
+      packed.set(world.elements, at);
+      packed.set((inverseWorld ?? world.clone().invert()).elements, at + 16);
+      packed[at + 32] = node;
+      packed[at + 33] = triangle;
+      packed[at + 34] = chunk.hierarchy.nodes.length / 8;
+      packed[at + 35] = printLayer;
+      if (printRegion) packed.set(printRegion, at + 36);
+      packed.set(instanceTint, at + 40);
+      previous[i] = object.world && !printLayer ? object : undefined;
+    }
+    return packed;
+  };
 }
 
 function packTriangles(chunk, packed) {
@@ -331,7 +450,7 @@ function packTriangles(chunk, packed) {
 function createRayGeometryBuffers(update, write) {
   let layout, triangles = new Float32Array(0), nodes = new Float32Array(0);
   return objects => {
-    const chunks = objects.map(({chunk}) => chunk);
+    const chunks = [...new Set(objects.map(({chunk}) => chunk))];
     const shifted = layout?.length !== chunks.length || layout.some((chunk, i) => chunk !== chunks[i]);
     if (shifted) {
       let trianglesUsed = 0, nodesUsed = 0;
@@ -361,13 +480,33 @@ function createRayGeometryBuffers(update, write) {
   };
 }
 
-export async function createModelicaRayViewport(canvas, signal) {
-  const [adapter, response, waterOptics] = await Promise.all([
+function sceneHierarchy() {
+  let hierarchy, layout, refits = 0;
+  return objects => {
+    const bounds = rayObjectBounds(objects);
+    // A changed roster needs new leaf indices. Periodically regroup moving
+    // objects so their bounds can rejoin nearby static geometry.
+    if (layout?.length !== objects.length || refits >= 120 ||
+        objects.some(({mesh, chunk}, index) => mesh !== layout[index].mesh || chunk !== layout[index].chunk)) {
+      hierarchy = rayTriangleHierarchy(bounds, 1);
+      layout = objects;
+      refits = 0;
+    } else {
+      refitRayHierarchy(hierarchy, bounds);
+      refits++;
+    }
+    return hierarchy;
+  };
+}
+
+export async function createModelicaRayViewport(canvas, signal, {ocean = true} = {}) {
+  const [adapter, response, waterOptics, waterShader] = await Promise.all([
     navigator.gpu?.requestAdapter({powerPreference: 'high-performance'}),
     fetch(new URL('./assets/modelica-render/ray-triangle.wgsl', import.meta.url), {signal}),
     loadWaterOptics(signal),
+    rayWaterShader(signal),
   ]);
-  if (!adapter || !response.ok) throw new Error('Ocean ray tracing needs WebGPU and the Modelica ray shader.');
+  if (!adapter || !response.ok) throw new Error('Ray tracing needs WebGPU and the Modelica ray shader.');
   const device = await adapter.requestDevice();
   if (signal.aborted) {
     device.destroy();
@@ -376,7 +515,9 @@ export async function createModelicaRayViewport(canvas, signal) {
   signal.addEventListener('abort', () => device.destroy(), {once: true});
   const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
   context.configure({device, format, alphaMode: 'premultiplied'});
-  const module = device.createShaderModule({label: 'Modelica Ocean ray tracing', code: await response.text() + waterOptics + shader});
+  const module = device.createShaderModule({
+    label: 'Modelica Ocean ray tracing', code: await response.text() + waterOptics + waterShader + rayCaustics + shader,
+  });
   const pipeline = await device.createRenderPipelineAsync({
     layout: 'auto',
     vertex: {module, entryPoint: 'fullscreen'},
@@ -386,7 +527,12 @@ export async function createModelicaRayViewport(canvas, signal) {
   const uniform = device.createBuffer({size: frame.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
   const buffers = [uniform, null, null, null, null, null, null];
   const textures = rayTextures(device);
-  const sceneCache = createRayScene(340000, textures.layer);
+  const waterBindings = await rayWaterBindings(device, pipeline);
+  const storageLimit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
+  // Buffers grow by powers of two. Use the largest size that can still be bound.
+  const triangleLimit = Math.floor(2 ** Math.floor(Math.log2(storageLimit)) /
+    (triangleWidth * Float32Array.BYTES_PER_ELEMENT));
+  const sceneCache = createRayScene(triangleLimit, textures.layer, Math.min(600000, Math.floor(.65 * triangleLimit)));
   let bindings, presented = false, pending = 0;
   function update(bufferIndex, values) {
     const minimum = bufferIndex === 6 ? objectWidth : bufferIndex === 2 ? triangleWidth : 8;
@@ -403,6 +549,9 @@ export async function createModelicaRayViewport(canvas, signal) {
     device.queue.writeBuffer(buffers[bufferIndex], offset * Float32Array.BYTES_PER_ELEMENT, values);
   }
   const uploadGeometry = createRayGeometryBuffers(update, write);
+  const buildHierarchy = sceneHierarchy();
+  const packedObjects = createRayObjectBuffer();
+  const coverage = rayCoverageTiles();
   return {
     lost: device.lost,
     get presented() { return presented; },
@@ -415,35 +564,40 @@ export async function createModelicaRayViewport(canvas, signal) {
         canvas.height = h;
       }
     },
-    render(scene, camera, {sun, tide = 0, simulationTime = 0, water} = {}) {
+    render(scene, camera, oceanFrame = {}) {
       if (pending >= 2) return;
+      const {sun, tide = 0, simulationTime = 0, water} = oceanFrame;
       camera.updateMatrixWorld();
       const {objects: capture, count} = sceneCache.capture(scene, camera);
       uploadGeometry(capture);
-      const top = rayTriangleHierarchy(rayObjectBounds(capture), 1);
+      const top = buildHierarchy(capture);
       update(3, top.nodes);
       update(6, packedObjects(capture, top.order));
+      update(9, coverage(capture, camera, canvas.width, canvas.height));
       frame[36] = count;
       frame[38] = top.nodes.length / 8;
       bindings ??= device.createBindGroup({layout: pipeline.getBindGroupLayout(0),
-        entries: [...[0, 1, 2, 3, 6].map(binding => ({binding, resource: {buffer: buffers[binding]}})),
+        entries: [...[0, 1, 2, 3, 6, 9].map(binding => ({binding, resource: {buffer: buffers[binding]}})),
           ...textures.bindings]});
       frame.set(camera.matrixWorld.elements, 0);
       frame.set(camera.projectionMatrixInverse.elements, 16);
       if (sun) sun.toArray(frame, 32);
       frame[35] = tide;
       frame[37] = simulationTime;
-      water?.swell.toArray(frame, 40);
-      water?.center.toArray(frame, 44);
-      frame[46] = water?.wind ?? 0;
-      frame[47] = Number(water?.reflections ?? true);
+      frame[40] = water?.wind ?? oceanFrame.waves?.wind ?? 0;
+      frame[41] = Number(water?.reflections ?? true);
+      frame[42] = camera.near;
+      frame[43] = Number(!ocean);
+      frame.set([2 / canvas.width, 2 / canvas.height, Math.ceil(canvas.width / rayCoverageTile)], 44);
       device.queue.writeBuffer(uniform, 0, frame);
       const encoder = device.createCommandEncoder();
+      const waterGroup = waterBindings(encoder, camera.position, oceanFrame);
       const pass = encoder.beginRenderPass({colorAttachments: [{
         view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
       }]});
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, bindings);
+      pass.setBindGroup(1, waterGroup);
       pass.draw(3);
       pass.end();
       device.queue.submit([encoder.finish()]);

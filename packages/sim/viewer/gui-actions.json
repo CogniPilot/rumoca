@@ -1,0 +1,173 @@
+{
+  "controls": {
+    "row": 1,
+    "label": "Controls",
+    "key": "KeyH",
+    "activeLabel": "",
+    "role": "tab",
+    "section": "",
+    "href": ""
+  },
+  "instruments": {
+    "row": 2,
+    "label": "Instruments",
+    "key": "",
+    "activeLabel": "",
+    "role": "tab",
+    "section": "",
+    "href": ""
+  },
+  "settings": {
+    "row": 3,
+    "label": "Settings",
+    "key": "",
+    "activeLabel": "",
+    "role": "tab",
+    "section": "",
+    "href": ""
+  },
+  "menu": {
+    "row": 4,
+    "label": "Menu",
+    "key": "",
+    "activeLabel": "",
+    "role": "tab",
+    "section": "",
+    "href": ""
+  },
+  "minimize": {
+    "row": 1,
+    "label": "Collapse",
+    "key": "",
+    "activeLabel": "Expand",
+    "role": "toggle",
+    "section": "header",
+    "href": ""
+  },
+  "close": {
+    "row": 2,
+    "label": "Close",
+    "key": "",
+    "activeLabel": "",
+    "role": "button",
+    "section": "header",
+    "href": ""
+  },
+  "telemetry": {
+    "row": 1,
+    "label": "Detailed telemetry",
+    "key": "",
+    "activeLabel": "",
+    "role": "toggle",
+    "section": "instruments",
+    "href": ""
+  },
+  "stats": {
+    "row": 2,
+    "label": "Frame rate and simulation speed",
+    "key": "",
+    "activeLabel": "",
+    "role": "toggle",
+    "section": "instruments",
+    "href": ""
+  },
+  "timeline": {
+    "row": 3,
+    "label": "Performance timeline",
+    "key": "",
+    "activeLabel": "",
+    "role": "toggle",
+    "section": "instruments",
+    "href": ""
+  },
+  "freeze": {
+    "row": 1,
+    "label": "Freeze",
+    "key": "",
+    "activeLabel": "Resume",
+    "role": "toggle",
+    "section": "timeline",
+    "href": ""
+  },
+  "clear": {
+    "row": 2,
+    "label": "Clear",
+    "key": "",
+    "activeLabel": "",
+    "role": "button",
+    "section": "timeline",
+    "href": ""
+  },
+  "renderer": {
+    "row": 1,
+    "label": "Renderer",
+    "key": "F6",
+    "activeLabel": "",
+    "role": "selector",
+    "section": "settings",
+    "href": ""
+  },
+  "cycleCamera": {
+    "row": 2,
+    "label": "Switch camera",
+    "key": "KeyV",
+    "activeLabel": "",
+    "role": "button",
+    "section": "settings",
+    "href": ""
+  },
+  "resetCamera": {
+    "row": 3,
+    "label": "Reset camera",
+    "key": "",
+    "activeLabel": "",
+    "role": "button",
+    "section": "settings",
+    "href": ""
+  },
+  "defaults": {
+    "row": 4,
+    "label": "Restore defaults",
+    "key": "",
+    "activeLabel": "",
+    "role": "button",
+    "section": "settings",
+    "href": ""
+  },
+  "pause": {
+    "row": 1,
+    "label": "Pause",
+    "key": "KeyP",
+    "activeLabel": "Resume",
+    "role": "toggle",
+    "section": "menu",
+    "href": ""
+  },
+  "respawn": {
+    "row": 2,
+    "label": "Respawn",
+    "key": "Home",
+    "activeLabel": "",
+    "role": "button",
+    "section": "menu",
+    "href": ""
+  },
+  "training": {
+    "row": 3,
+    "label": "Training",
+    "key": "",
+    "activeLabel": "",
+    "role": "link",
+    "section": "menu",
+    "href": "ocean.html?menu=1\u0026training=choose"
+  },
+  "mainMenu": {
+    "row": 4,
+    "label": "Main menu",
+    "key": "Escape",
+    "activeLabel": "",
+    "role": "button",
+    "section": "menu",
+    "href": ""
+  }
+}

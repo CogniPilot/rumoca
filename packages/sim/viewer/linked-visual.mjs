@@ -5,11 +5,13 @@ import {vehicleLamps} from './vehicle-lights.mjs';
 // Modelica's body and link frames use +X forward in the Three.js scene.
 // The source asset uses -Z forward with Y up. Keep the import correction
 // inside the posed node so subsequent simulation poses do not overwrite it.
+export const glbForward = -Math.PI / 2;
+
 function part(template, center) {
   const exportNode = template.clone(true);
   if (center) exportNode.position.set(0, 0, 0);
   const posed = new Group();
-  posed.rotation.y = -Math.PI / 2;
+  posed.rotation.y = glbForward;
   posed.add(exportNode);
   return posed;
 }
@@ -42,7 +44,7 @@ function namedNode(root, name) {
 
 // An authored cable mesh runs from y=0 to y=1 in its local frame. Its end
 // targets can live anywhere in the asset, including on Rendered links.
-function bindCables(body, cables) {
+export function bindCables(body, cables) {
   const bindings = cables.map(([mesh,start,end]) =>
     [namedNode(body,mesh),namedNode(body,start),namedNode(body,end)]);
   const tip = new Vector3(), direction = new Vector3(), up = new Vector3(0,1,0);

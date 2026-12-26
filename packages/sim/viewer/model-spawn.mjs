@@ -2,8 +2,13 @@
 const spawnCue=new URL('./assets/audio/magic-smite.mp3',import.meta.url);
 const scanDuration=900;
 const scenes=new WeakMap();
+const spawnedModels=new WeakSet();
 const revealed=new WeakSet();
 const originalMaterials=new WeakMap();
+
+export function isSpawnedModel(root){
+  return spawnedModels.has(root);
+}
 
 export function addSpawnedModel(scene,root,{replaces}={}){
   // A multiplayer ghost can be cloned from a model midway through its reveal.
@@ -20,6 +25,7 @@ export function addSpawnedModel(scene,root,{replaces}={}){
     // Refining an existing model's mesh keeps its reveal state.
     if(replaces&&revealed.has(replaces))revealed.add(root);
   }
+  spawnedModels.add(root);
   scene.add(root);
   if(!revealed.has(root))scenes.get(scene)?.set(root,{roots:[root],cue:spawnCue});
   return root;

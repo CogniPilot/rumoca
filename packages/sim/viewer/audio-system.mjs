@@ -11,7 +11,7 @@ async function decode(context, clip) {
 export function createAudioSystem({load = decode, warn = console.warn} = {}) {
   const emitters = new Map();
   const clips = new Map();
-  let context, output, nextUpdate = 0;
+  let context, output, priorityOutput, nextUpdate = 0;
 
   function stop(voice) {
     if (!voice) return;
@@ -47,7 +47,8 @@ export function createAudioSystem({load = decode, warn = console.warn} = {}) {
     level.gain.value = 0;
     filter.type = 'bandpass';
     filter.Q.value = .65;
-    source.connect(filter).connect(level).connect(pan).connect(output);
+    const destination = emitter.settings.priority ? priorityOutput : output;
+    source.connect(filter).connect(level).connect(pan).connect(destination);
     const voice = {source, level, pan, filter, nodes: [source, filter, level, pan], lastActive: now};
     source.onended = () => {
       for (const node of voice.nodes) node.disconnect();
@@ -119,10 +120,17 @@ export function createAudioSystem({load = decode, warn = console.warn} = {}) {
       signal?.addEventListener('abort', remove, {once: true});
       return remove;
     },
-    setOutput(audioContext, bus) {
+    setOutput(audioContext, bus, priorityBus = bus) {
       if (context && context !== audioContext) throw Error('Audio context already set');
       context = audioContext;
       output = bus;
+      priorityOutput = priorityBus;
+    },
+    get priorityPlaying() {
+      for (const [emitter, state] of emitters) {
+        if (emitter.settings.priority && state.voice) return true;
+      }
+      return false;
     },
     update(listener, {active = true, wet = 0} = {}) {
       if (!context || context.state !== 'running' || context.currentTime < nextUpdate || !emitters.size) return;

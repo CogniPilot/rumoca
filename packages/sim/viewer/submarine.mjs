@@ -10,7 +10,7 @@ import {vehicleShell} from './vehicle-assets.mjs';
 import {imagingSonar} from './imaging-sonar.mjs';
 import {sonarMap} from './sonar-map.mjs';
 
-// Four 22.5-degree bottom-track beams in the order published by Wreck.Perception.
+// Four 22.5-degree bottom-track beams in the order published by RumPakStd.Entities.Piccard.Perception.
 export function dopplerDisplay(T,vehicle){
   const group=new T.Group();
   group.name='Piccard DVL beams and returns';group.visible=false;

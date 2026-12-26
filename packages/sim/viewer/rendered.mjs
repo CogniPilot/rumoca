@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.mjs';
-import {poseToScene} from './frames.mjs';
+import {poseToScene, placeChild} from './frames.mjs';
 import {renderedEntity} from './render-system.mjs';
 
 export {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from './render-system.mjs';
@@ -79,8 +79,7 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x
         node.visible = k < active.length;
         if (!node.visible) return;
         poseToScene(active[k], linkPose);
-        node.position.copy(node.parent.worldToLocal(linkPose.position));
-        node.quaternion.copy(node.parent.getWorldQuaternion(inverse).invert().multiply(linkPose.quaternion));
+        placeChild(node,linkPose,inverse);
       });
       mounted?.update();
     }

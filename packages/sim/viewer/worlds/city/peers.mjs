@@ -2,6 +2,7 @@ import {namedRoomChannel, namedRoomId, observeDirectory, privateRoom, publicChan
 import {fleetNetwork, fleetSignaling, fleetTurnLoader, loadHostFleetNetwork, multiplayerUnavailable} from '../../fleet-network.mjs';
 import {joinFleetRoom} from '../../fleet-room.mjs';
 import {PeerTimeline} from '../../fleet-timeline.mjs';
+import settings from '../../fleet-defaults.json' with {type:'json'};
 import {fleetProtocol} from './protocol.mjs';
 
 // Other players in City. A page joins the room its address names, sends its
@@ -15,7 +16,29 @@ import {fleetProtocol} from './protocol.mjs';
 export function renderFrame(maxLinks) {
   return Object.freeze({length: 1 + 7 + 1 + 7 * maxLinks + 1, id: 0, pose: 1, nLinks: 8, links: 9, stamp: 9 + 7 * maxLinks, maxLinks});
 }
-const sendPeriod = 100;
+const sendPeriod = settings.rendered.periodMs;
+
+// Trystero delivers binary actions as bytes. A same-browser channel preserves the typed array.
+export function readRenderFrame(data, frame) {
+  let values;
+  if (data instanceof Float32Array) values = data;
+  else if (data instanceof Uint8Array && data.byteLength === 4 * frame.length) {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    values = Float32Array.from({length: frame.length}, (_, i) => view.getFloat32(4 * i, true));
+  } else if (Array.isArray(data) && data.length === frame.length && data.every(Number.isFinite)) {
+    values = Float32Array.from(data);
+  }
+  if (values?.length !== frame.length || !values.every(Number.isFinite)) return;
+  const count = values[frame.nLinks], id = values[frame.id];
+  if (!Number.isInteger(count) || count < 0 || count > frame.maxLinks ||
+      !Number.isInteger(id) || id < 0 || values[frame.stamp] < 0) return;
+  for (let i = -1; i < count; i++) {
+    const offset = (i < 0 ? frame.pose : frame.links + i * 7) + 3;
+    const norm = Math.hypot(...values.subarray(offset, offset + 4));
+    if (norm < .5 || norm > 1.5) return;
+  }
+  return values;
+}
 
 // The room an address asks for: its name, public fleet number and, for a
 // named server, the name shown in the server list.
@@ -41,7 +64,7 @@ export async function joinCity({room, fleet, name}, {password, onChange, host = 
   const network = fleetNetwork();
   const transport = await fleetSignaling(network);
   const config = {
-    appId: 'rumoca-sim',
+    appId: settings.rendered.appId,
     relayConfig: {urls: network.signaling === 'torrent' ? network.torrentTrackers : network.discoveryRelays},
     rtcConfig: {iceServers: network.stunServers.map(urls => ({urls}))},
   };
@@ -59,7 +82,7 @@ export async function joinCity({room, fleet, name}, {password, onChange, host = 
   };
 
   // Players agree on the protocol id before any pose is accepted.
-  const hello = joined.makeAction('city-hello'), poses = joined.makeAction('city-pose', {latest: true});
+  const hello = joined.makeAction(settings.rendered.hello), poses = joined.makeAction(settings.rendered.pose, {latest: true});
   hello.onMessage = (id, {peerId}) => {
     if (id === fleetProtocol) {
       if (!peers.has(peerId)) peers.set(peerId, new PeerTimeline(frame.stamp, sendPeriod));
@@ -71,8 +94,8 @@ export async function joinCity({room, fleet, name}, {password, onChange, host = 
   };
   poses.onMessage = (data, {peerId}) => {
     const timeline = peers.get(peerId);
-    const values = data instanceof Float32Array ? data : Float32Array.from(data ?? []);
-    if (timeline && values.length === frame.length && values.every(Number.isFinite)) timeline.receive(values, performance.now());
+    const values = timeline && readRenderFrame(data, frame);
+    if (values) timeline.receive(values, performance.now());
   };
   joined.onPeerJoin = id => { void hello.send(fleetProtocol, {target: id}); };
   joined.onPeerLeave = id => { peers.delete(id); refused.delete(id); report(); };

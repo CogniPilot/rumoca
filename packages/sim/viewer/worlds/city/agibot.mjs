@@ -3,14 +3,22 @@ import {openAgibotPreview} from '../../agibot-preview.mjs';
 import {mountAudioEffects} from '../../model-audio.mjs';
 import {acceptsSceneKey, actionForKey, addCameraOptions, cycleCameraOption} from '../../presentation-system.mjs';
 import {cameraSystem, modelCameraComponents} from '../../camera-system.mjs';
+import {frameMeter} from '../../world-hud.mjs';
 import {trainingCameraDrag} from '../../training-camera.mjs';
 import {guardedFrame, showPageError} from '../../frame-errors.mjs';
 
-function citySupport(city) {
+function citySupport(city, surfaces) {
   const walkable = [];
   city.traverse(node => {
-    if (node.isMesh && /^(Central junction|Street approach|Block \d+ paving)/.test(node.name)) walkable.push(node);
+    if (!node.isMesh) return;
+    for (let owner = node; owner; owner = owner.parent) {
+      if (surfaces.includes(owner.userData.name ?? owner.name)) {
+        walkable.push(node);
+        break;
+      }
+    }
   });
+  if (!walkable.length) throw Error('The scene has no walking surfaces.');
   city.updateMatrixWorld(true);
   const ray = new T.Raycaster(), origin = new T.Vector3(), down = new T.Vector3(0, -1, 0), hits = [];
   return (east, north, up, slope) => {
@@ -22,14 +30,15 @@ function citySupport(city) {
   };
 }
 
-export async function walkCity({scene, city, renderer, camera, canvas, menu, status, paused, musicRadio, mountActions}) {
+export async function walkCity({point, surfaces, scene, city, renderer, camera, beginTiming, canvas, menu, status, paused, musicRadio, mountActions}) {
   const lifetime = new AbortController(), {signal} = lifetime;
   addEventListener('pagehide', () => lifetime.abort(), {once: true});
   const enu = new T.Group();
   enu.rotation.x = -Math.PI / 2;
   scene.add(enu);
-  const robot = await openAgibotPreview(T, enu, [0, 0, 0], signal, {
-    walking: true, heightAt: citySupport(city), report: message => { status.textContent = message; },
+  const robot = await openAgibotPreview(T, enu, point?.positionENU ?? [0, 0, 0], signal, {
+    heading: Math.PI / 2 - (point?.heading ?? Math.PI / 2),
+    walking: true, heightAt: citySupport(city, surfaces ?? []), report: message => { status.textContent = message; },
   });
   mountActions(robot.actions);
   addCameraOptions(menu, robot.views, new URL(location.href).searchParams.get('view'), {exclusive: true, signal});
@@ -57,8 +66,10 @@ export async function walkCity({scene, city, renderer, camera, canvas, menu, sta
   const audio = mountAudioEffects(signal, musicRadio);
   audio.attach(robot.audio);
   let width = 0, height = 0;
-  const draw = guardedFrame(() => {
+  const measure = frameMeter();
+  const draw = guardedFrame(now => {
     if (signal.aborted) return;
+    const timing = beginTiming?.();
     const running = !paused();
     robot.setPaused(!running);
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -79,6 +90,10 @@ export async function walkCity({scene, city, renderer, camera, canvas, menu, sta
     }
     audio.update(camera, running);
     renderer.render(scene, camera);
+    timing?.mark('scene');
+    const time = robot.clock();
+    timing?.end(time);
+    measure(now, time);
     requestAnimationFrame(draw);
   }, error => {
     lifetime.abort();

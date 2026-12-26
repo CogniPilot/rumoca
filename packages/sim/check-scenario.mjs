@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {emptyScenario, readScenario, simWorlds, writeScenario} from './viewer/scenario.mjs';
+import {placementCatalog} from './viewer/catalog-placements.mjs';
+import {adapterFor, emptyScenario, readScenario, simWorlds, writeScenario} from './viewer/scenario.mjs';
 import {heldVessel, noEntity, worlds as presented} from './viewer/worlds.mjs';
 
 const [viewerPath, libraryPath] = process.argv.slice(2);
@@ -12,29 +13,27 @@ if (!viewerPath || !libraryPath) {
 const library = resolve(libraryPath);
 const {vehicleCatalog} = await import(pathToFileURL(join(resolve(viewerPath), 'viewer/vehicle-catalog.mjs')));
 const catalog = JSON.parse(await readFile(join(library, 'catalog.json'), 'utf8'));
-const read = [];
-const readSource = entry => {
-  read.push(entry.model);
-  return readFile(join(library, entry.source), 'utf8');
-};
-
 // Preview-only robots require a local runner and cannot be instantiated from a saved Scenario.
 for (const [id, world] of Object.entries(presented).filter(([id]) => id === 'ocean')) {
-  assert.deepEqual(Object.keys(world.entities).sort(),
+  assert.deepEqual(Object.keys(world.entities).filter(key => !world.previewOnly?.includes(key)).sort(),
     Object.values(vehicleCatalog).filter(vehicle => vehicle.world === id && !vehicle.previewOnly).map(vehicle => vehicle.id).sort(),
     id + ' lists the systems the viewer presents in it');
 }
 
 // The built library and the world table.
-const worlds = await simWorlds(catalog, readSource);
-assert.deepEqual(read, worlds.map(world => world.model), 'only launchable worlds are read');
+const worlds = simWorlds(catalog);
 const ocean = worlds.find(world => world.id === 'ocean');
 assert.ok(ocean, 'Ocean is launchable');
 assert.equal(ocean.model, 'RumPakStd.Worlds.Ocean.World');
-assert.deepEqual([...ocean.bindings.keys()].sort(), Object.keys(presented.ocean.entities).sort(),
+assert.deepEqual([...ocean.bindings.keys()].sort(), Object.keys(presented.ocean.entities).filter(key => !presented.ocean.previewOnly?.includes(key)).sort(),
   'every Ocean system of the viewer has a catalog system');
 const city = worlds.find(world => world.id === 'city');
 assert.ok(city, 'City is launchable');
+const street = writeScenario(city, 'defender', false, 'street');
+assert.match(street,/system\(spawn\(positionENU=\{0,-4,0\},heading=0\)\)/);
+assert.throws(() => writeScenario(city,'defender',false,'sea'),/spawn point/);
+assert.throws(() => readScenario(street.replace('0,-4,0','0,-7,0'),worlds),/coordinates/);
+assert.equal(readScenario(street.replace(/,\s*system\(spawn.*?\)\)/,''),worlds).spawnPoint,'street');
 assert.deepEqual([...city.bindings], [['defender', 'RumPakStd.Entities.Defender110.System']]);
 assert.deepEqual([...city.labels], [['defender', 'Defender 110']]);
 const indianapolis = worlds.find(world => world.id === 'indianapolis');
@@ -62,42 +61,69 @@ assert.throws(() => writeScenario(basin, heldVessel, false, ''), /holds its own 
 for (const world of worlds.filter(world => world !== basin)) {
   for (const system of world.bindings.keys()) {
     for (const multiplayer of [false, true]) {
-      const text = writeScenario(world, system, multiplayer, 'harbor-1');
-      assert.deepEqual(readScenario(text, worlds), {world: world.id, system, multiplayer, spawnPoint: 'harbor-1'});
+      for (const spawnPoint of ['',...world.points.map(point => point.id)]) {
+        const text = writeScenario(world, system, multiplayer, spawnPoint);
+        assert.deepEqual(readScenario(text, worlds), {world: world.id, system, multiplayer, spawnPoint});
+      }
     }
   }
 }
-const listed = new Set(worlds.map(world => world.model));
-for (const entry of catalog.filter(candidate => candidate.kind === 'Worlds')) {
-  if (!listed.has(entry.model)) console.log('Not launchable in this viewer: ' + entry.name);
+function checkExports(hosts) {
+  const all = placementCatalog(catalog, hosts);
+  assert.equal(all.length, catalog.filter(entry => entry.kind === 'Worlds').length);
+  const entities = catalog.filter(item => item.kind === 'Entities');
+  let count = 0;
+  for (const world of all) {
+    const choices = new Map([...world.choices].map(([key, choice]) => [choice.entity, key]));
+    for (const entity of entities) {
+      const system = choices.get(entity);
+      assert.ok(system, world.id + ' lists ' + entity.name);
+      const adapter = adapterFor(world.entry, entity);
+      assert.equal(world.bindings.get(system), adapter);
+      if (!adapter) continue;
+      for (const {id:spawnPoint} of world.points) {
+        for (const multiplayer of [false,true]) {
+          const text = writeScenario(world, system, multiplayer, spawnPoint);
+          assert.ok(text.includes('redeclare model Environment = ' + (world.entry.environment ?? world.model) + ','));
+          assert.deepEqual(readScenario(text,all),{world:world.id,system,multiplayer,spawnPoint});
+        }
+        count++;
+      }
+    }
+  }
+  return count;
 }
+const nativeExports = checkExports(simWorlds(catalog));
+assert.equal(checkExports([]), nativeExports);
+console.log(nativeExports + ' compatible placements saved and reopened with or without host adapters.');
 
-// A world is listed as soon as the catalog and the world table both have it.
-const quarry = {id: 'Worlds.Quarry.World', kind: 'Worlds', name: 'Quarry', model: 'RumPakStd.Worlds.Quarry.World', variants: []};
-const quarryContract = 'model World extends Rumoca.Simulation.Robotics.EarthWorld; end World;';
-const withQuarry = [...catalog, quarry];
-const quarryTable = systems => ({...presented, quarry: {model: quarry.model, page: './worlds/quarry/', entities: systems}});
-const drone = {drone: 'Rdd2'};
-const withQuarrySource = source => entry => entry === quarry ? source : readSource(entry);
-const quarryWorld = async (source, systems = drone, list = withQuarry) =>
-  (await simWorlds(list, withQuarrySource(source), quarryTable(systems))).find(world => world.id === 'quarry');
-assert.deepEqual([...(await quarryWorld(quarryContract)).bindings], [['drone', 'RumPakStd.Entities.Rdd2.System']]);
-assert.equal(await quarryWorld(quarryContract, {}), undefined, 'a world without a system is not listed');
-assert.equal(await quarryWorld('model World end World;'), undefined, 'a world without the environment contract is not listed');
-assert.equal(await quarryWorld(quarryContract, {tram: 'Rail.Tram'}), undefined, 'a system without a catalog system is not bound');
-assert.equal(await quarryWorld(quarryContract, drone, catalog), undefined, 'a world the catalog does not have is not listed');
-// A world that holds its vessel is listed without a system, and still needs the contract and the catalog.
-const holding = async (source, list = withQuarry) => (await simWorlds(list, withQuarrySource(source),
-  {...presented, quarry: {model: quarry.model, page: './quarry.html', vessel: 'Dumper'}})).find(world => world.id === 'quarry');
-assert.deepEqual([...(await holding(quarryContract)).labels], [[heldVessel, 'Dumper']]);
-assert.equal(await holding('model World end World;'), undefined, 'a holding world without the environment contract is not listed');
-assert.equal(await holding(quarryContract, catalog), undefined, 'a holding world the catalog does not have is not listed');
+// An indirect EarthWorld subclass can be checked without loading any source in the browser.
+const quarry = {id:'Worlds.Quarry.World', key:'Quarry', kind:'Worlds', name:'Quarry',
+  model:'RumPakStd.Worlds.Quarry.World', variants:[]};
+const quarryTable = entities => ({...presented, quarry:{model:quarry.model, page:'./quarry/', entities}});
+const drone = {drone:'Rdd2'};
+const standalone = 'RumPakStd.Entities.Rdd2.Standalone';
+const checked = {...quarry, systems:{[standalone]:[]}};
+const withQuarry = [...catalog, checked];
+const query = (list, table) => simWorlds(list, table).find(world => world.id === 'quarry');
+const quarryWorld = query(withQuarry, quarryTable(drone));
+assert.deepEqual([...quarryWorld.bindings], [['drone', standalone]]);
+assert.equal(query(withQuarry, quarryTable({})), undefined, 'missing entity');
+assert.equal(query(catalog, quarryTable(drone)), undefined, 'missing world');
+assert.equal(query([...catalog,quarry], quarryTable(drone)), undefined, 'unchecked world');
+assert.equal(query(withQuarry, quarryTable({tram:'Tram'})), undefined, 'unchecked system');
+assert.equal(query([...catalog,{...quarry,systems:{[standalone]:['air field']}}], quarryTable(drone)),
+  undefined, 'missing world service');
+const holding = {quarry:{model:quarry.model, page:'./quarry/', vessel:'Dumper'}};
+assert.deepEqual([...query(withQuarry, holding).labels], [[heldVessel,'Dumper']]);
+assert.equal(query([...catalog,quarry],holding), undefined, 'unchecked holding world');
+assert.equal(query(catalog,holding), undefined, 'missing holding world');
 
-// Scenario files name their world and are refused when they do not fit.
-const both = await simWorlds(withQuarry, withQuarrySource(quarryContract), quarryTable(drone));
+const both = simWorlds(withQuarry, quarryTable(drone));
 const quarryText = writeScenario(both.find(world => world.id === 'quarry'), 'drone', true, '');
 assert.match(quarryText, /redeclare model Environment = RumPakStd\.Worlds\.Quarry\.World,/);
 assert.deepEqual(readScenario(quarryText, both), {world: 'quarry', system: 'drone', multiplayer: true, spawnPoint: ''});
+assert.equal(readScenario(quarryText.replace('.Standalone','.System'),both).system,'drone');
 assert.throws(() => readScenario(quarryText, worlds), /world is unavailable/);
 assert.throws(() => readScenario(quarryText.replace('Rdd2', 'Hobie16'), both), /entity is unavailable in this world/);
 assert.throws(() => readScenario(quarryText.replaceAll('RumocaSimScenario', 'OceanScenario'), both), /saved from Rumoca Sim/);

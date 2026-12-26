@@ -16,7 +16,8 @@ vec4 skyRadiance(vec3 d){
  float h=1.-exp(-3.6*pow(max(d.z,0.),.83));
  vec3 horizon=mix(vec3(.022,.041,.077),mix(vec3(.56,.72,.86),vec3(1.,.46,.21),dusk),day);
  vec3 zenith=mix(vec3(.002,.006,.025),vec3(.038,.181,.438),day);
- vec3 c=mix(horizon,zenith,h);
+ float ambient=mix(.13,1.,max(day,length(moonDir)));
+ vec3 c=ambient*mix(horizon,zenith,h);
  float sd=max(dot(d,sunDir),0.),md=max(dot(d,moonDir),0.);
  c+=day*vec3(1.,.82,.62)*(.36*pow(sd,18.)+.86*pow(sd,160.)+2.5*pow(sd,1400.));
  c+=vec3(.72,.81,1.)*smoothstep(.99989,.99996,md)*smoothstep(0.,.025,moonDir.z)
@@ -24,7 +25,7 @@ vec4 skyRadiance(vec3 d){
  c+=vec3(.6,.76,.96)*step(.9986,hash(floor(d.xy/(.7+abs(d.z))*650.)))*(1.-day)*smoothstep(.05,.3,d.z);
  vec2 field=d.xy/max(.045,d.z)*1.45+-cloudTravel*.001;
  float clouds=smoothstep(.51-.14*storm,.72-.18*storm,cloud(field))*smoothstep(.025,.22,d.z);
- vec3 vapor=mix(vec3(.028,.04,.065),mix(vec3(.87,.91,.92),vec3(1.,.71,.48),dusk),day);
+ vec3 vapor=ambient*mix(vec3(.028,.04,.065),mix(vec3(.87,.91,.92),vec3(1.,.71,.48),dusk),day);
  vec3 fair=mix(c,vapor,clouds*.81);
  if(storm<.001)return oceanDetail<.5?vec4(fair,1.-clouds*.81):fairWeather(d,c,vapor,day);
  // Trace a curved layer. Finite grazing paths leave a misty horizon.
@@ -54,7 +55,7 @@ vec4 skyRadiance(vec3 d){
  float bolt=exp(-abs(atan(sin(az-line),cos(az-line)))*500.)*smoothstep(.004,.025,d.z)*(1.-smoothstep(.18,.24,d.z));
  float arc=atan(sin(az-strike),cos(az-strike));
  base+=blink*(vec3(.72,.76,.95)*exp(-5.*arc*arc-8.*pow(d.z-.22,2.))*shelf+vec3(2.8,2.7,2.5)*bolt);
- return vec4(mix(fair,base*(.45+.55*day),storm),(1.-clouds*.81)*(1.-storm));
+ return vec4(mix(fair,base*ambient*(.45+.55*day),storm),(1.-clouds*.81)*(1.-storm));
 }
 `;
 

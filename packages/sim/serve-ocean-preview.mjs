@@ -7,18 +7,19 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {validWalkingSupport} from './viewer/agibot-contact.mjs';
+import {serveGfsWeather} from './gfs-weather.mjs';
 import {cityPage, oceanRuntimeWorker, published, stagedPacks, starterPage, withVersion} from './site.mjs';
 
-const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
+const {positionals: [inputPath, previewPath], values: {port, staged, 'agibot-runner': agibotRunner,
   'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader,
   'modelica-vertex-shader': modelicaVertexShader, 'modelica-ray-shader': modelicaRayShader, 'modelica-water-optics': modelicaWaterOptics, 'bevy-hud': bevyHudPath}} = parseArgs({
   allowPositionals: true,
-  options: {port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'},
+  options: {staged: {type: 'boolean'}, port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'},
     'modelica-shader': {type: 'string'}, 'modelica-ocean-shader': {type: 'string'},
     'modelica-vertex-shader': {type: 'string'}, 'modelica-ray-shader': {type: 'string'}, 'modelica-water-optics': {type: 'string'},
     'bevy-hud': {type: 'string'}},
 });
-if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE] [--modelica-ocean-shader FILE] [--modelica-vertex-shader FILE] [--modelica-ray-shader FILE] [--modelica-water-optics FILE] [--bevy-hud DIRECTORY]');
+if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS_OR_SITE PREVIEW_DATA [--staged] [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE] [--modelica-ocean-shader FILE] [--modelica-vertex-shader FILE] [--modelica-ray-shader FILE] [--modelica-water-optics FILE] [--bevy-hud DIRECTORY]');
 
 const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
@@ -70,6 +71,8 @@ async function entry(path) {
     return {file: waterOpticsFile, size: waterOpticsInfo.size};
   if (path === '/sim/assets/modelica-render/ray-triangle.wgsl' && rayShaderInfo)
     return {file: rayShaderFile, size: rayShaderInfo.size};
+  if (/^\/sim\/assets\/modelica-render\/(?:(?:caustics|sky|planet-ray|planet-air)\.wgsl|weather\.wasm)$/.test(path))
+    return fileIn(preview, path.slice('/sim/assets/'.length));
   if (path === '/sim/assets/modelica-render/surface.wgsl' && shaderInfo)
     return {file: shaderFile, size: shaderInfo.size};
   if (path.startsWith('/sim/agibot-preview/')) {
@@ -92,6 +95,7 @@ async function entry(path) {
   if (!path.startsWith('/sim/')) return null;
   const relative = path.slice('/sim/'.length) || 'index.html';
   if (relative === 'spawn-pack.json') return fileIn(content, relative);
+  if (relative.startsWith('actor-studio/')) return fileIn(preview, relative);
   if (!published(relative)) return null;
   const rollerPath = 'microduck/rollers/';
   if (relative.startsWith(rollerPath)) {
@@ -154,6 +158,32 @@ async function walkAgibot(request, response, command) {
   walkingProcess.stdin.write([command, ...support, 'wind', ...wind].join(' ') + '\n');
 }
 
+function assetHeaders(asset) {
+  return {'Content-Type': mime[extname(asset.file)] ?? 'application/octet-stream',
+    'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
+    'Cache-Control': 'no-store'};
+}
+
+async function serveStaged(path, request, response) {
+  const relative = path.slice(1) + (path.endsWith('/') ? 'index.html' : '');
+  const asset = await fileIn(input, relative);
+  if (!asset) return response.writeHead(404).end('Preview resource unavailable');
+  const headers = assetHeaders(asset);
+  if (agibotRunner && ['sim/city.html', 'sim/ocean.html'].includes(relative)) {
+    const page = await readFile(asset.file, 'utf8');
+    response.writeHead(200, headers);
+    return response.end(request.method === 'HEAD' ? undefined :
+      page.replace('<body', '<body data-agibot-walking="true"'));
+  }
+  return sendFile(asset, headers, request, response);
+}
+
+function sendFile(asset, headers, request, response) {
+  response.writeHead(200, {...headers, 'Content-Length': asset.size});
+  if (request.method === 'HEAD') response.end();
+  else createReadStream(asset.file).pipe(response);
+}
+
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
@@ -161,13 +191,18 @@ const server = createServer(async (request, response) => {
     if (path === '/sim/agibot-preview/walk') return await walkAgibot(request, response, url.searchParams.get('command'));
     if (path === '/' || path === '/sim') return response.writeHead(302, {Location: '/sim/' + url.search}).end();
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
+    if (path === '/sim/weather/gfs') return await serveGfsWeather(request, response, url);
+    if (staged) return await serveStaged(path, request, response);
     const gui = bevyHud ? ' data-bevy-hud="true"' : '';
     const renderer = shaderFile ? ' data-modelica-renderer="true"' : '';
-    if (/^\/sim\/(city|empty|indianapolis)\.html$/.test(path)) {
+    if (/^\/sim\/(city|empty|indianapolis|purdue-airport)\.html$/.test(path)) {
       const world = path.slice('/sim/'.length, -'.html'.length);
       const walking = world === 'city' && agibotRunner ? ' data-agibot-walking="true"' : '';
       const empty = world === 'empty' && vertexShaderFile ? ' data-modelica-empty="true"' : '';
-      const page = (await cityPage(viewer, world)).replace(`<body data-world="${world}">`, `<body data-world="${world}"${walking}${renderer}${gui}${empty}>`);
+      const ray = world === 'purdue-airport' && shaderFile && oceanShaderFile && waterOpticsFile && rayShaderFile &&
+        await fileIn(preview, 'modelica-render/sky.wgsl') && await fileIn(preview, 'modelica-render/caustics.wgsl')
+        ? ' data-modelica-ray="true"' : '';
+      const page = (await cityPage(viewer, world)).replace(`<body data-world="${world}">`, `<body data-world="${world}"${walking}${renderer}${gui}${empty}${ray}>`);
       response.writeHead(200, {'Content-Type': mime['.html'], 'Cache-Control':'no-store',
         'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'});
       return response.end(request.method === 'HEAD' ? undefined : withVersion(world + '.html', page, version));
@@ -179,18 +214,17 @@ const server = createServer(async (request, response) => {
     }
     if (path === '/sim/' || path === '/sim/index.html') {
       response.writeHead(200, {'Content-Type':mime['.html'], 'Cache-Control':'no-store'});
-      return response.end(request.method === 'HEAD' ? undefined : withVersion('index.html', await starterPage(), version));
+      return response.end(request.method === 'HEAD' ? undefined : withVersion('index.html', await starterPage({actorStudio:await fileIn(preview, 'actor-studio/world-actor.mjs')}), version));
     }
     const asset = await entry(path === '/sim/ocean.html' ? '/sim/index.html' : path);
     if (!asset) return response.writeHead(404).end('Preview resource unavailable');
-    const ext = extname(asset.file);
-    const headers = {'Content-Type': mime[ext] ?? 'application/octet-stream',
-      'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
-      'Cache-Control': 'no-store'};
+    const headers = assetHeaders(asset);
     if (path === '/sim/ocean.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const oceanRenderer = shaderFile && oceanShaderFile && waterOpticsFile ? ' data-modelica-ocean="true"' : '';
-      const ray = oceanRenderer && rayShaderFile ? ' data-modelica-ray="true"' : '';
+      const sky = await fileIn(preview, 'modelica-render/sky.wgsl');
+      const oceanRenderer = shaderFile && oceanShaderFile && waterOpticsFile && sky ? ' data-modelica-ocean="true"' : '';
+      const caustics = rayShaderFile && await fileIn(preview, 'modelica-render/caustics.wgsl');
+      const ray = oceanRenderer && rayShaderFile && caustics ? ' data-modelica-ray="true"' : '';
       const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}${gui}${oceanRenderer}${ray}>`);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('ocean.html', page, version));
     }
@@ -199,9 +233,7 @@ const server = createServer(async (request, response) => {
       const worker = withVersion(relative, await readFile(asset.file, 'utf8'), version);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : worker);
     }
-    response.writeHead(200, {...headers, 'Content-Length': asset.size});
-    if (request.method === 'HEAD') response.end();
-    else createReadStream(asset.file).pipe(response);
+    sendFile(asset, headers, request, response);
   } catch (error) {
     if (!response.headersSent) response.writeHead(500).end(error.message);
     else response.destroy(error);

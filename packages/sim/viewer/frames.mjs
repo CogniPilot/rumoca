@@ -53,3 +53,9 @@ export function linkToScene(links, k, object) {
   return poseToScene({r: [links[row], links[row + 1], links[row + 2]],
     q: [links[row + 3], links[row + 4], links[row + 5], links[row + 6]]}, object);
 }
+
+/** Move a nested render link to an absolute scene pose. */
+export function placeChild(node, pose, inverse) {
+  node.position.copy(node.parent.worldToLocal(pose.position));
+  node.quaternion.copy(node.parent.getWorldQuaternion(inverse).invert().multiply(pose.quaternion));
+}

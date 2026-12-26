@@ -1,3 +1,4 @@
+import guiActions from './gui-actions.json' with {type:'json'};
 import * as T from './vendor/three.module.mjs';
 import {cameraSystem, modelCameraComponents} from './camera-system.mjs';
 import {acceptsSceneKey, addCameraOptions, bindCameraViews, cycleCameraOption} from './presentation-system.mjs';
@@ -17,7 +18,7 @@ export async function emptyWorldCameraViews() {
 }
 
 // Presets use ENU coordinates in the world or in the selected entity's frame.
-function cameraScope({body, views: declarations}, camera) {
+function cameraScope({body, views: declarations, initialView}, camera) {
   const root = new T.Group();
   root.rotation.x = -Math.PI / 2;
   body?.add(root);
@@ -25,12 +26,12 @@ function cameraScope({body, views: declarations}, camera) {
   const declared = bindCameraViews(declarations ?? [], anchors);
   const views = declared.size ? declared : bindCameraViews([fallback], anchors);
   return {
-    body, views, selected: views.keys().next().value,
+    body, views, selected: views.has(initialView) ? initialView : views.keys().next().value,
     rig: cameraSystem(T, camera, id => modelCameraComponents(views.get(id))),
   };
 }
 
-export function mountSceneCamera(canvas, camera, {world, signal, redraw}) {
+export function mountSceneCamera(canvas, camera, {world, signal, redraw, arrowNavigation = true}) {
   const panel = document.createElement('details');
   panel.className = 'scene-camera';
   const summary = document.createElement('summary');
@@ -97,6 +98,7 @@ export function mountSceneCamera(canvas, camera, {world, signal, redraw}) {
     redraw();
   }, {passive: false, signal});
   canvas.addEventListener('keydown', event => {
+    if (!arrowNavigation) return;
     const dx = Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft');
     const dy = Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp');
     if (!scope || (!dx && !dy)) return;
@@ -106,17 +108,21 @@ export function mountSceneCamera(canvas, camera, {world, signal, redraw}) {
     redraw();
   }, {signal});
   addEventListener('keydown', event => {
-    if (scope && acceptsSceneKey(event) && event.code === 'KeyV' && !event.repeat) cycle(event.shiftKey ? -1 : 1);
+    if (scope && acceptsSceneKey(event) && event.code === guiActions.cycleCamera.key && !event.repeat) cycle(event.shiftKey ? -1 : 1);
   }, {signal});
 
-  return {panel, select, reset, resetWorld() { select(world.label); reset(); }, draw() {
+  return {panel, select, cycle, reset, resetWorld() { select(world.label); reset(); }, draw() {
     if (!scope) return;
     const {rig, selected, views} = scope;
     const view = views.get(selected);
     const {mount} = rig.select(selected);
-    rig.projection(view.fovDegrees, view.near ?? defaultNear);
+    // Keep the subject framed on the narrower axis when turning a phone.
+    const fit = scope.body && view.mode === 'orbit' && camera.aspect < 1;
+    const fov = fit ? Math.min(100, 360 / Math.PI * Math.atan(
+      Math.tan(view.fovDegrees * Math.PI / 360) / camera.aspect)) : view.fovDegrees;
+    rig.projection(fov, view.near ?? defaultNear);
     rig.place(view);
     rig.apply(view.orbit?.distance ?? mount.range, 0, false);
-    return view.mode === 'firstPerson' ? scope.body : undefined;
+    return view.mode === 'firstPerson' && !view.showBody ? scope.body : undefined;
   }};
 }

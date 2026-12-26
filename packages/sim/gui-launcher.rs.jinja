@@ -1,0 +1,26 @@
+// Generated from Rumoca.GUI.Launcher by Rumoca.
+use super::{Binding, Role, Widget};
+use crate::renderer::RenderMode;
+
+pub(super) const RENDERERS: &[(RenderMode, &str)] = &[
+{%- for name, var in flat.variables | items if name[-6:] == ".value" %}
+{%- if flat.variables[name[:-5] ~ "native"].binding.Literal.value.Boolean %}
+    (RenderMode::{{ name[:-6] | capitalize }}, {{ flat.variables[name[:-5] ~ "label"].binding.Literal.value.String | tojson }}),
+{%- endif %}
+{%- endfor %}
+];
+
+pub(super) const LAUNCHER: &[Widget] = &[
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+{%- set prefix = name[:-2] %}
+    Widget {
+        binding: Binding::{{ var.binding.Literal.value.String | capitalize }},
+        role: Role::{{ flat.variables[prefix ~ "role"].binding.Literal.value.String | capitalize }},
+        row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+        label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | tojson }},
+        active: {{ flat.variables[prefix ~ "activeLabel"].binding.Literal.value.String | tojson }},
+        key: {{ flat.variables[prefix ~ "key"].binding.Literal.value.String | tojson }},
+        href: {{ flat.variables[prefix ~ "href"].binding.Literal.value.String | tojson | replace("\\u0026", "&") }},
+    },
+{%- endfor %}
+];

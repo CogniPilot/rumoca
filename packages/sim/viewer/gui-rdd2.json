@@ -1,0 +1,141 @@
+{
+  "controls": [
+  {
+    "id": "arm",
+    "label": "Arm or disarm",
+    "activeLabel": "Armed (E)",
+    "gesture": "toggle",
+    "key": "KeyE",
+    "negativeKey": "",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  },
+  {
+    "id": "forward",
+    "label": "Forward or back",
+    "activeLabel": "",
+    "gesture": "axis",
+    "key": "KeyW",
+    "negativeKey": "KeyS",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "arm",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  },
+  {
+    "id": "right",
+    "label": "Right or left",
+    "activeLabel": "",
+    "gesture": "axis",
+    "key": "KeyD",
+    "negativeKey": "KeyA",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "arm",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  },
+  {
+    "id": "climb",
+    "label": "Climb or descend",
+    "activeLabel": "",
+    "gesture": "axis",
+    "key": "ArrowUp",
+    "negativeKey": "ArrowDown",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "arm",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  },
+  {
+    "id": "yaw",
+    "label": "Turn left or right",
+    "activeLabel": "",
+    "gesture": "axis",
+    "key": "ArrowLeft",
+    "negativeKey": "ArrowRight",
+    "alternate": "",
+    "negativeAlternate": "",
+    "latch": "",
+    "requiresInput": "arm",
+    "inhibitedBy": "",
+    "displayUnit": "1",
+    "gain": 1,
+    "limit": 1,
+    "neutral": 0,
+    "optional": false,
+    "parked": false
+  }
+  ],
+  "readouts": [
+  {
+    "outputName": "arm",
+    "label": "",
+    "displayUnit": "",
+    "factor": 1,
+    "precision": 0,
+    "respawnDelay": 0
+  },
+  {
+    "outputName": "height",
+    "label": "Height",
+    "displayUnit": "m",
+    "factor": 1,
+    "precision": 1,
+    "respawnDelay": 0
+  },
+  {
+    "outputName": "speed",
+    "label": "Speed",
+    "displayUnit": "m/s",
+    "factor": 1,
+    "precision": 1,
+    "respawnDelay": 0
+  },
+  {
+    "outputName": "thrust",
+    "label": "Thrust",
+    "displayUnit": "N",
+    "factor": 1,
+    "precision": 1,
+    "respawnDelay": 0
+  },
+  {
+    "outputName": "impactTime",
+    "label": "",
+    "displayUnit": "",
+    "factor": 1,
+    "precision": 0,
+    "respawnDelay": 1
+  }
+  ]
+}

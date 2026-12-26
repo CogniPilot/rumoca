@@ -1,11 +1,10 @@
+import settings from './fleet-defaults.json' with {type:'json'};
 import {mpLog} from './fleet-debug.mjs';
 const settingKey='ocean-web-network-v1';
-export const defaultDiscoveryRelays=Object.freeze([
-  'wss://relay.primal.net','wss://relay.ditto.pub','wss://relay.nostr.net','wss://yabu.me/v2'
-]);
+export const defaultDiscoveryRelays=Object.freeze(settings.discoveryRelays);
 const defaults={
   signaling:'nostr',discoveryRelays:defaultDiscoveryRelays,torrentTrackers:[],
-  stunServers:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478'],
+  stunServers:settings.stunServers,
   turnProviders:[],allowRelayFallback:true,useLegacyServices:false
 };
 export const fleetNetworkChanges=new EventTarget();

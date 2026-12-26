@@ -268,6 +268,8 @@ function islandScrub(T,land,boardwalk){
   geometry.setIndex(indices);geometry.computeVertexNormals();geometry.computeBoundingSphere();
   const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({vertexColors:true,roughness:.79,side:T.DoubleSide}));
   mesh.name='Coastal scrub';
+  // The tiled leaf canopy carries the shrub silhouette. This mesh adds stems and grass blades.
+  mesh.userData.sceneryDetail=true;
   land.add(mesh);
   const canopy=scrubCanopy(T,land,tiles);
   return {

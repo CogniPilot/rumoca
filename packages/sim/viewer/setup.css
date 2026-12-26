@@ -124,7 +124,22 @@
 .sim-setup #serverTable :is(th, td):nth-child(2) { white-space: nowrap; }
 #vehiclePicker.sim-setup .sim-network { display: none; }
 #vehiclePicker.sim-setup:has(#pickFleet[aria-pressed=true]) .sim-network { display: block; }
-.sim-setup #entryModelTraining { display: none; }
+#vehiclePicker.sim-setup #entryModelTraining {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  margin-top: 10px;
+  color: #a0e7d9;
+  border: 1px solid #426773;
+  border-radius: 8px;
+  background: #071d27;
+}
+.sim-setup .sim-selection:has(> #entrySpawnFields) { margin-top: 14px; }
+.sim-setup #entrySpawnFields, .sim-setup .sim-field { min-width: 0; }
+.sim-setup #entrySpawnFields[hidden] + .sim-field { grid-column: 1 / -1; }
+.sim-setup #entrySpawnFields > label { display: block; margin: 0 0 6px; }
+.sim-setup .entry-spawn-row:has(> #entryMapOpen[hidden]) { grid-template-columns: 1fr; }
+#vehiclePicker.sim-setup .entry-spawn-row:has(> #entryMapOpen[hidden]) select { border-radius: 8px; }
 .sim-setup .entry-spawn-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

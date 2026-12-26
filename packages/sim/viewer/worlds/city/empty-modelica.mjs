@@ -1,3 +1,5 @@
+import {ground} from '../../ground-buffers.mjs';
+import {frameMeter, localTimeline} from '../../world-hud.mjs';
 import {renderPrefix, renderedEntity, renderedLayout} from '../../render-system.mjs';
 import {meshParts, readModelicaGlb} from '../../modelica-gltf.mjs';
 import {openModelicaViewport} from '../../modelica-viewport.mjs';
@@ -8,41 +10,12 @@ import {guardedFrame, showPageError} from '../../frame-errors.mjs';
 
 const $ = id => document.getElementById(id);
 const step = .02;
-const identity = [0, 0, 0, 1, 0, 0, 0];
 const bindings = ['drive', 'brake', 'steering', 'boost', 'reverseRequest'];
 
 async function fetchAsset(address, read) {
   const response = await fetch(address);
   if (!response.ok) throw new Error('Could not load ' + new URL(address).pathname);
   return response[read]();
-}
-
-function ground({size, color, grid}) {
-  function mesh(color, positions, triangles) {
-    const normal = new Float32Array(positions.length);
-    for (let i = 2; i < normal.length; i += 3) normal[i] = 1;
-    return {slot: -1, local: identity, parent: identity, normal,
-      color: [...color.slice(1).match(/../g).map(hex => (parseInt(hex, 16) / 255) ** 2.2), 1],
-      position: new Float32Array(positions), triangle: new Uint32Array(triangles)};
-  }
-  const r = size / 2, z = -.012;
-  const parts = [mesh(color, [-r, -r, z, r, -r, z, r, r, z, -r, r, z], [0, 1, 2, 0, 2, 3])];
-  if (grid?.size > 0 && grid.spacing > 0) {
-    const radius = grid.size / 2, lines = Math.min(500, Math.floor(radius / grid.spacing));
-    const position = [], triangle = [];
-    function line(a, b, c, d) {
-      const index = position.length / 3, top = z + .001;
-      position.push(a, b, top, c, b, top, c, d, top, a, d, top);
-      triangle.push(index, index + 1, index + 2, index, index + 2, index + 3);
-    }
-    for (let i = -lines; i <= lines; i++) {
-      const p = i * grid.spacing, width = .012;
-      line(-radius, p - width, radius, p + width);
-      line(p - width, -radius, p + width, radius);
-    }
-    parts.push(mesh(grid.color, position, triangle));
-  }
-  return parts;
 }
 
 function driver(signal) {
@@ -91,6 +64,7 @@ async function run() {
     fetchAsset(new URL('../../assets/modelica-render/viewport-vertex.wgsl', import.meta.url), 'text'),
   ]);
   const hud = mountHud('defender', name);
+  const beginTiming = localTimeline(hud,name);
   const canvas = $('view');
   const readout = $('readout');
   const layout = renderedLayout(index.variables, renderPrefix(index.variables));
@@ -109,31 +83,30 @@ async function run() {
   $('sceneRenderer').value = 'modelica';
   const view = orbit(canvas, hud.signal);
   const commands = driver(hud.signal);
-  let previous = performance.now(), owed = 0, frames = 0, simulated = 0, since = previous;
+  const measure = frameMeter();
+  let previous = performance.now(), owed = 0;
   function draw(now) {
     if (hud.signal.aborted) return;
+    const timing = beginTiming();
     owed = hud.paused ? 0 : Math.min(.10, owed + (now - previous) / 1000);
     previous = now;
     if (owed >= step) session.write_bound(write, commands());
     while (owed >= step) {
       session.step(step);
       owed -= step;
-      simulated += step;
     }
     const values = session.read_bound(read);
+    const inlineMs = timing && performance.now()-timing.startMs;
+    timing?.mark('simulation and inputs');
     const root = renderedEntity(layout, values, 0);
     const rows = [root, ...root.links].map(({r, q}) => [...r, ...q]);
-    if (viewport.draw(rows[0], root.meshId === 1 ? rows : [], view)) frames++;
+    const rendered = viewport.draw(rows[0], root.meshId === 1 ? rows : [], view);
     readout.textContent = (values[layout.names.length] * 3.6).toFixed(1) + ' km/h';
-    if (now - since > 500) {
-      const elapsed = (now - since) / 1000;
-      $('runStats').textContent = (frames / elapsed).toFixed(0) + ' FPS · ' +
-        (simulated / elapsed).toFixed(2) + '× real time';
-      since = now;
-      frames = simulated = 0;
-    }
+    measure(now, session.time(), rendered);
     document.body.dataset.renderer = 'modelica-webgpu';
     $('startupScreen').hidden = true;
+    timing?.mark('scene');
+    timing?.end(session.time(),inlineMs);
     requestAnimationFrame(next);
   }
   const next = guardedFrame(draw);

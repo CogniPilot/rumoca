@@ -1,3 +1,5 @@
+import actions from './gui-actions.json' with {type:'json'};
+
 const panelNames={
   subSensors:'Imaging sonar',subOptical:'Optical camera',cruiserSonarPanel:'Imaging sonar and chart',
   cruiserCameras:'Underwater cameras',fishFinder:'Fish finder',racePanel:'Race clock and results',
@@ -167,6 +169,12 @@ export function harborHud(signal,role){
     settings:[byId('settings'),byId('setup')],
     menu:[byId('hudMore'),byId('hudActions')]
   };
+  for(const [id,[tab]] of Object.entries(pages)){
+    const label=actions[id].label;
+    if(tab.childElementCount===0)tab.textContent=label;
+    tab.setAttribute('aria-label',label);
+  }
+  closeButton.textContent=actions.close.label;
   const motion=matchMedia('(prefers-reduced-motion:no-preference)');
   let selected=null,exitAnimation;
   const secondaryPage=page=>page==='instruments'||page==='settings';
@@ -300,7 +308,18 @@ export function harborHud(signal,role){
     placeShortcuts();header();instruments();
     try{localStorage.setItem(key,JSON.stringify(preferences));}catch{}
   },{signal});
-  return {enabled,save,openPanel,get activePanel(){return selected;},get compact(){return compact;},
+  function section(page, title, ...nodes) {
+    if (!Object.hasOwn(pages,page)) throw new Error('Unknown HUD page '+page);
+    const panel=document.createElement('section');
+    panel.className='control-fields';
+    const heading=document.createElement('h3');
+    heading.textContent=title;
+    panel.append(heading,...nodes);
+    pages[page][1].append(panel);
+    signal.addEventListener('abort',()=>panel.remove(),{once:true});
+    return panel;
+  }
+  return {enabled,save,openPanel,section,get activePanel(){return selected;},get compact(){return compact;},
     setSailing(active){
       if(sailing===active)return;
       sailing=active;

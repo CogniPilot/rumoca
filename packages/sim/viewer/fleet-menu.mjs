@@ -1,4 +1,7 @@
-import {hasEmptyDrive,launchAddress,modelDisplayName,noEntity,pageWorld,stagedCoastalWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
+import {catalogSites} from './catalog-placements.mjs';
+import {setRenderer} from './renderer-choice.mjs';
+import {launcher} from './gui-launcher.mjs';
+import {hasEmptyDrive,hasPurdueFlight,launchAddress,modelDisplayName,noEntity,pageWorld,stagedCoastalWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
 import {createNamedRoom,namedRoomChannel,namedRoomId,observeDirectory,privateRoom,publicRoom,validFleetRoom} from './fleet-directory.mjs';
 import {optionalFleetSeat} from './fleet-seat.mjs';
 import {fleetNetworkChanges,legacyFleetService,multiplayerUnavailable} from './fleet-network.mjs';
@@ -14,11 +17,12 @@ export async function chooseVehicle(url){
   const hasSetup=Boolean($('scenario-status'));
   const singlePlayerWorlds = [];
   if (!hasSetup) {
-    const [available, coastal] = await Promise.all([hasEmptyDrive(), stagedCoastalWorld()]);
+    const [available, coastal, purdue] = await Promise.all([hasEmptyDrive(), stagedCoastalWorld(), hasPurdueFlight()]);
     const labels = {[noEntity]: 'None'};
     if (available) labels.defender = await modelDisplayName('Entities.' + worlds.empty.entities.defender + '.Plant').catch(() => 'Defender 110');
     singlePlayerWorlds.push({id: 'empty', name: 'Empty World', labels});
     if (coastal) singlePlayerWorlds.push(coastal);
+    if (purdue) singlePlayerWorlds.push({id: 'purdue-airport', name: 'Purdue University Airport', labels: {f16: 'F-16'}});
   }
   for(const entry of singlePlayerWorlds){
     if(![...world.options].some(option=>option.value===entry.id))world.add(new Option(entry.name,entry.id));
@@ -36,14 +40,15 @@ export async function chooseVehicle(url){
     else if(singlePlayerSelection)vehicles.replaceChildren(...localVehicles);
     singlePlayerSelection = Boolean(entry);
   }
-  const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value)&&!vehicles.selectedOptions[0]?.dataset.solo,
+  const protocol=()=>protocols[world.value],rooms=()=>Object.hasOwn(worlds,world.value)&&worldRooms(world.value)&&!vehicles.selectedOptions[0]?.dataset.solo,
     elsewhere=()=>pageWorld()!==world.value;
   const spawn=$('entrySpawn'),mapButton=$('entryMapOpen'),mapDialog=$('entryMap');
   const canvas=$('entryMapCanvas'),mapChoice=$('entryMapChoice');
   const mapLifetime=new AbortController();
   let map,observer,mapped=[];
   function listSpawns(){
-    const points=pickers[world.value].spawnPoints?.(vehicles.value,multi)??[],previous=spawn.value;
+    const points=catalogSites.get(vehicles.selectedOptions[0])??pickers[world.value]?.spawnPoints?.(vehicles.value,multi)??[];
+    const previous=spawn.value;
     mapped=points.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y));
     const options=points.map(p=>new Option(p.label,p.id));
     spawn.replaceChildren(...options);
@@ -123,8 +128,9 @@ export async function chooseVehicle(url){
     if(multi){
       launch.textContent=host?'Host server':differentVersion?'Different version':full?'Fleet full':choice()==='invite'?'Join this fleet':'Join fleet';
       if(count!==undefined)launch.textContent+=' · '+count+'/10';
-    }else launch.textContent='Start simulation';
-    const chooseSpawn=mapped.length>0;
+    }else launch.textContent=vehicles.value==='actor'?launcher.start.activeLabel:launcher.start.label;
+    const chooseSpawn=spawn.options.length>0;
+    mapButton.hidden=!mapped.length;
     $('entrySpawnFields').hidden=!chooseSpawn;
     spawn.disabled=mapButton.disabled=busy||!chooseSpawn;
     vehicles.disabled=busy;
@@ -213,8 +219,10 @@ export async function chooseVehicle(url){
     event.preventDefault();
     if(busy||launch.disabled)return;
     const vehicle=vehicles.value;
+    const renderer=$('entryRenderer');
+    if(renderer)setRenderer(url,renderer.value);
     if(!multi){
-      const destination=launchAddress(world.value,vehicle,spawn.value);
+      const destination=launchAddress(world.value,vehicle,spawn.value,null,url.href);
       if(destination){location.assign(destination);return;}
       dialog.close();finish({world:world.value,vehicle,spawnPoint:spawn.value});return;
     }
@@ -229,7 +237,7 @@ export async function chooseVehicle(url){
       Object.assign(target,{room:id,fleet:1,exact:true,named:{id,name,host:true}});
     }
     if(elsewhere()){
-      location.assign(launchAddress(world.value,vehicle,spawnPoint,{room:target.room,fleet:target.fleet,name:target.named?.name,host:target.named?.host}));
+      location.assign(launchAddress(world.value,vehicle,spawnPoint,{room:target.room,fleet:target.fleet,name:target.named?.name,host:target.named?.host},url.href));
       return;
     }
     if(privateRoom(target.room)&&!password.value){status.textContent='Enter the server password.';password.focus();return;}
@@ -250,6 +258,11 @@ export async function chooseVehicle(url){
   switchVehicles();
   mode(invited||url.searchParams.get('menu')==='fleet');
   dialog.showModal();
+  if(url.searchParams.get('training')==='choose'){
+    url.searchParams.delete('training');
+    history.replaceState(history.state,'',url);
+    $('entryModelTraining').click();
+  }
   // Enter joins straight from an invitation.
   if(multi&&invited&&validInvite)launch.focus();
   const result=await chosen;

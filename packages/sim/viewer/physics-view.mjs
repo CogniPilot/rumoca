@@ -9,8 +9,6 @@ import {forEachGridEdge,surfaceGridColor} from './physics-geometry.mjs';
 export const cruiserInspectionFields=['stripEast','stripNorth','stripZ','stripForce','stripVolume'];
 export const hullInspectionFields=['stationGeometry','beamFraction','halfSpacing','sectionVolume','sectionWater'];
 export const refinedHullInspectionFields=['hydroStationGeometry','hydroSectionVolume'];
-export const battenInspectionFields=[1,2].flatMap(sail=>
-  ['battenCount','battenLuff','battenLeech','mesh'].map(name=>`cloth[${sail}].${name}`));
 
 export function sampleAirflow(model,position,ambient,{rotors,sailPeers,sailNpcs,sailSource,catamaran}={}){
   const dimensions=rotors?[7,7,7]:[7,5,5];

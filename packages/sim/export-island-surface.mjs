@@ -28,11 +28,18 @@ await withBuiltinLibrary(async source => {
   }
 
   try {
-    const {values: [east, north, width, height, dx, dy]} = await ask({command: 'values',
-      names: ['centerEast', 'centerNorth', 'width', 'height', 'stepEast', 'stepNorth']});
+    const {values: [east, north, width, height, dx, dy, boulderCount]} = await ask({command: 'values',
+      names: ['centerEast', 'centerNorth', 'width', 'height', 'stepEast', 'stepNorth', 'boulderCount']});
     const columns = width / dx, rows = height / dy;
     if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns <= 0 || rows <= 0)
       throw new Error('Island surface dimensions must match the Modelica grid.');
+    if (!Number.isInteger(boulderCount) || boulderCount <= 0) throw new Error('Missing Modelica boulder placements.');
+    const boulderNames = Array.from({length: boulderCount}, (_, row) =>
+      Array.from({length: 13}, (_, column) => `boulders[${row + 1},${column + 1}]`)).flat();
+    const {values: boulderValues} = await ask({command: 'values', names: boulderNames});
+    if (boulderValues.length !== boulderNames.length || !boulderValues.every(Number.isFinite))
+      throw new Error('Incomplete Modelica boulder placements.');
+    const boulders = Array.from({length: boulderCount}, (_, row) => boulderValues.slice(row * 13, (row + 1) * 13));
     const samples = [];
     for (let row = 0; row <= rows; row++) {
       const y = row * dy - height / 2;
@@ -54,7 +61,9 @@ await withBuiltinLibrary(async source => {
     if (start < 0 || finish <= start) throw new Error('Missing island survey markers.');
     const header = `center:[${east},${north}],width:${width},height:${height},columns:${columns},rows:${rows}`;
     const data = samples.map(row => '  ' + JSON.stringify(row)).join(',\n');
-    await writeFile(path, text.slice(0, start) + `${begin}\nconst islandSurvey={${header},samples:[\n${data}\n]};\n` + text.slice(finish));
+    const rocks = boulders.map(row => '  ' + JSON.stringify(row)).join(',\n');
+    await writeFile(path, text.slice(0, start) + `${begin}\nconst islandSurvey={${header},samples:[\n${data}\n]};\n`
+      + `const islandBoulders=[\n${rocks}\n];\n` + text.slice(finish));
     console.log(`Baked ${(columns + 1) * (rows + 1)} Modelica island samples.`);
   } finally {
     child.stdin.end(JSON.stringify({command: 'close'}) + '\n');

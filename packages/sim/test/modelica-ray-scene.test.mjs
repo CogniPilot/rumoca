@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createRayScene, rayObjectBounds, rayTriangleHierarchy} from '../viewer/modelica-ray-scene.mjs';
+import {addSpawnedModel} from '../viewer/model-spawn.mjs';
+import {rayCoverageTiles} from '../viewer/modelica-ray-sampling.mjs';
+import {createRayScene, rayObjectBounds, rayTriangleHierarchy, triangleWidth} from '../viewer/modelica-ray-scene.mjs';
 import * as T from '../viewer/vendor/three.module.mjs';
 
 function triangle() {
@@ -56,6 +58,31 @@ test('ray scene refits deformed meshes and respects visibility and the triangle 
   assert.equal(cache.capture(scene, camera).objects[0].chunk, original);
 });
 
+test('ray scene admits four late-spawned models even when scenery fills its budget', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  const cache = createRayScene(8, () => 0, 4);
+  for (let i = 0; i < 8; i++) {
+    const mesh = triangle();
+    mesh.position.x = i + 1;
+    scene.add(mesh);
+  }
+  const scenery = cache.capture(scene, camera).objects.map(({mesh}) => mesh);
+  assert.equal(scenery.length, 4);
+  const racers = Array.from({length: 4}, (_, index) => {
+    const root = new T.Group(), hull = triangle(), wire = triangle();
+    root.position.x = 20 + index;
+    addSpawnedModel(scene, root);
+    wire.userData.spawnWire = true;
+    hull.add(wire);
+    root.add(hull);
+    return hull;
+  });
+  const captured = cache.capture(scene, camera);
+  assert.equal(captured.count, 8);
+  assert.deepEqual(captured.objects.map(({mesh}) => mesh), [...racers, ...scenery]);
+  assert.equal(cache.capture(scene, camera).objects[0].chunk, captured.objects[0].chunk);
+});
+
 test('ray scene keeps transparent decals and model-owned surface prints separate', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera();
   const mesh = triangle();
@@ -82,4 +109,99 @@ test('ray scene keeps transparent decals and model-owned surface prints separate
   const [translucent] = cache.capture(scene, camera).objects;
   assert.equal(translucent.chunk.data[23], .25);
   assert(translucent.chunk.changed);
+});
+
+test('dense scenery details leave budget for world silhouettes', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  const stones = triangle(), palm = triangle(), canopy = triangle();
+  stones.userData.sceneryDetail = true;
+  palm.position.x = 10;
+  canopy.position.x = 12;
+  scene.add(stones, palm, canopy);
+  const cache = createRayScene(3, () => 0, 2);
+  assert.deepEqual(cache.capture(scene, camera).objects.map(({mesh}) => mesh), [palm, canopy]);
+});
+
+test('skinned geometry uses the animated pose and refits the ray hierarchy', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  const {geometry, material} = triangle();
+  geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(new Uint16Array(12), 4));
+  geometry.setAttribute('skinWeight', new T.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
+  const skin = new T.SkinnedMesh(geometry, material);
+  const bone = new T.Bone();
+  skin.add(bone);
+  scene.add(skin);
+  skin.bind(new T.Skeleton([bone]));
+  bone.scale.setScalar(.01);
+  const view = createRayScene(1, () => 0);
+  const [{chunk}] = view.capture(scene, camera).objects;
+  assert(Math.abs(chunk.hierarchy.nodes[4] - .01) < 1e-7);
+  assert.equal(geometry.getAttribute('position').getX(1), 1);
+  bone.position.x = 2;
+  const next = view.capture(scene, camera).objects[0].chunk;
+  assert.equal(next, chunk);
+  assert(next.changed);
+  assert(Math.abs(next.hierarchy.nodes[4] - 2.01) < 1e-7);
+});
+
+test('static instances share their ray geometry budget while retaining placement and tint', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  const geometry = new T.BoxGeometry(2, 2, 2, 2, 2, 2);
+  const triangles = geometry.getIndex().count / 3;
+  const rock = new T.InstancedMesh(geometry, new T.MeshBasicMaterial(), 3);
+  for (let i = 0; i < rock.count; i++) {
+    rock.setMatrixAt(i, new T.Matrix4().makeTranslation(5 * i, i, -i));
+    rock.setColorAt(i, new T.Color(i / 2, .5, .75));
+  }
+  scene.add(rock);
+  const {objects, count} = createRayScene(triangles, () => 0).capture(scene, camera);
+  assert.equal(count, triangles);
+  assert.equal(objects.length, 3);
+  assert(objects.every(object => object.chunk === objects[0].chunk));
+  assert.deepEqual(objects[2].instanceTint, [1, .5, .75]);
+  const bounds = rayObjectBounds(objects);
+  assert(Math.abs(bounds[48] - 9) < .0001);
+  assert(Math.abs(bounds[52] - 11) < .0001);
+  const cache = createRayScene(triangles, () => 0);
+  const first = cache.capture(scene, camera).objects;
+  assert.equal(cache.capture(scene, camera).objects[2], first[2]);
+  assert.deepEqual(rayObjectBounds(cache.capture(scene, camera).objects), rayObjectBounds(first));
+  assert.equal(rayObjectBounds(first)[58], -2);
+  geometry.getAttribute('position').setX(0, 2);
+  geometry.getAttribute('position').needsUpdate = true;
+  cache.capture(scene, camera);
+  const moved = rayObjectBounds(cache.capture(scene, camera).objects);
+  assert(moved[52] > 11.9);
+});
+
+test('thin drawable coverage follows the projected path and clips behind the camera', () => {
+  const camera = new T.PerspectiveCamera(90, 1, .1, 20);
+  camera.updateMatrixWorld();
+  const mesh = triangle();
+  mesh.userData.coveragePath = new Float32Array([-.5, 0, -1, .5, 0, -1]);
+  const sampleTiles = rayCoverageTiles();
+  const tiles = sampleTiles([{mesh}], camera, 64, 64);
+  assert.equal(tiles[3 * 8 + 4], 1);
+  assert.equal(tiles[4 * 8 + 4], 1);
+  assert.equal(tiles[2 * 8 + 4], 0);
+  mesh.position.z = 2;
+  mesh.updateMatrixWorld();
+  assert(sampleTiles([{mesh}], camera, 64, 64).every(value => value === 0));
+});
+
+test('nearby dense details leave room for distant shared instances', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  const material = new T.MeshBasicMaterial();
+  const detailed = new T.Mesh(new T.BoxGeometry(2, 2, 2, 4, 4, 4), material);
+  const geometry = new T.BoxGeometry(2, 2, 2, 2, 2, 2);
+  const stones = new T.InstancedMesh(geometry, material, 100);
+  stones.userData.sceneryDetail = true;
+  stones.position.x = 50;
+  scene.add(detailed, stones);
+  const faces = geometry.getIndex().count / 3;
+  const sceneryBudget = faces + 12;
+  const {objects, count} = createRayScene(2 * sceneryBudget, () => 0, sceneryBudget).capture(scene, camera);
+  assert.equal(count, sceneryBudget);
+  assert.equal(objects.filter(({mesh}) => mesh === stones).length, 100);
+  assert.equal(objects.find(({mesh}) => mesh === detailed).chunk.data.length, 12 * triangleWidth);
 });

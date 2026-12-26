@@ -16,14 +16,15 @@ export async function stationVane(mesh,east,north,sampleWind,signal) {
 /** Turns `mesh` with the vane model `sim` in the wind that `sampleWind` gives as east, north and up. */
 export function vaneMotion(sim,mesh,sampleWind) {
   const inputs=sim.bind_inputs('["windEast","windNorth"]'),heading=sim.bind_outputs('["tailAngle"]');
-  const wind=new Float64Array(2);
+  const wind = new Float64Array(2);
   let last;
   return time=>{
     const elapsed=time-(last??time);
     last=time;
     if (elapsed<=0) return;
-    const [windEast,windNorth]=sampleWind();
-    wind[0]=windEast;wind[1]=windNorth;
+    const sample = sampleWind(east,north);
+    wind[0] = sample[0];
+    wind[1] = sample[1];
     sim.write_bound(inputs,wind);
     // During a clock resync only the current wind sample is known.
     let remaining=Math.min(elapsed,1);

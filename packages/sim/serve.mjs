@@ -6,6 +6,7 @@ import {parseArgs} from 'node:util';
 import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
 import {contentOf, describeSite, siteRootFiles, stagedPack} from './site.mjs';
+import {serveGfsWeather} from './gfs-weather.mjs';
 
 const {positionals, values} = parseArgs({
   allowPositionals: true,
@@ -17,6 +18,10 @@ const {positionals, values} = parseArgs({
     runtime: {type: 'string'},
     // The library MicroDuck's roller runtime, published as /sim/microduck/rollers/.
     microduck: {type: 'string'},
+    sessions: {type: 'string'}, 'session-player': {type: 'string'},
+    'bevy-hud': {type: 'string'},
+    'planet-shaders': {type: 'string'},
+    'actor-studio': {type: 'string'},
     // A staged world pack, WORLD=FOLDER, published as /sim/WORLD/ (site.mjs).
     pack: {type: 'string', multiple: true, default: []},
   },
@@ -25,7 +30,7 @@ const [viewerPath, libraryPath, pagesPath] = positionals;
 const {host, cert, key} = values;
 const tls = cert && key ? {cert: await readFile(cert), key: await readFile(key)} : undefined;
 if (!viewerPath || !libraryPath || !pagesPath || !values.runtime || !values.microduck || !cert || !key) {
-  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD [--pack WORLD=STAGED_FOLDER]... [--host ADDRESS] --cert FILE --key FILE');
+  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD [--pack WORLD=STAGED_FOLDER]... [--actor-studio DIRECTORY] [--host ADDRESS] --cert FILE --key FILE');
 }
 
 const library = resolve(libraryPath);
@@ -33,7 +38,8 @@ const playground = fileURLToPath(new URL('../playground/', import.meta.url));
 await stat(join(library, 'catalog.json'));
 // What /sim holds, shared with the static build (site.mjs).
 const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime, microduck: values.microduck,
-  packs: values.pack.map(stagedPack)});
+  sessions: values.sessions, sessionPlayer: values['session-player'],
+  actorStudio: values['actor-studio'], planetShaders: values['planet-shaders'], bevyHud: values['bevy-hud'], packs: values.pack.map(stagedPack)});
 
 const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -59,6 +65,7 @@ async function handle(request, response) {
     return;
   }
   const url = new URL(request.url, 'https://localhost');
+  if (url.pathname === '/sim/weather/gfs') return await serveGfsWeather(request, response, url);
   if (url.pathname === '/' || url.pathname === '/sim' || url.pathname === '/library') {
     response.writeHead(302, {Location: (url.pathname.startsWith('/library') ? '/library/' : '/sim/') + url.search}).end();
     return;

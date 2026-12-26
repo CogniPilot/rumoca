@@ -131,6 +131,13 @@ body[data-gui=bevy] > header [data-bevy-label]{opacity:0}
 #bevyHud{position:absolute;inset:0;pointer-events:none;overflow:hidden;opacity:0}
 body[data-gui=bevy] #bevyHud{opacity:1}
 #bevyHudCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;outline:0}
+#planetView{pointer-events:none}
+.planet-credit{position:fixed;inset:10px auto auto 50%;transform:translateX(-50%);padding:4px 7px;background:#081f2c;color:white;pointer-events:none}
+.planet-world-markers{position:fixed;inset:0;pointer-events:none}
+.planet-world-marker{position:absolute;width:20px;height:20px;padding:0;border:2px solid white;border-radius:50%;background:#0d485a;box-shadow:0 0 0 1px #081f2c;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer}
+.planet-world-marker::before{content:"";position:absolute;inset:4px;border-radius:50%;background:white}
+.planet-map-name{display:none;position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);background:#081f2c;padding:4px 8px;white-space:nowrap}
+.planet-world-marker:hover .planet-map-name,.planet-world-marker:focus-visible .planet-map-name{display:block}
 .renderer-status{position:fixed;z-index:2;top:50%;left:50%;transform:translate(-50%,-50%);padding:12px 16px;max-width:calc(100% - 36px)}
 .control-select{display:grid;min-width:0;gap:4px;color:#d4e9e8}
 .control-select select,.control-select input{min-width:0;width:100%}
@@ -193,7 +200,18 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 #startupScreen h2{margin:0;font:normal clamp(26px,6vw,38px) Georgia,serif}
 #startupScreen .startup-brand{display:grid;justify-items:center;gap:14px;margin:14px 0 22px;color:#b7e8de}
 #startupScreen .startup-brand img{display:block;width:128px;height:128px}
-#startupScreen progress{display:block;width:min(72vw,248px);height:8px;margin:18px auto 0;accent-color:#91d8ca}
+#startupMeter{display:flex;align-items:center;gap:12px;width:min(80vw,320px);margin:18px auto 0;color:#fff}
+#startupProgress{display:block;flex:1;min-width:0;height:20px;appearance:none;border:2px solid #fff;background:#07131a;overflow:hidden}
+#startupProgress::-webkit-progress-bar{background:#07131a}
+#startupProgress::-webkit-progress-value{background:#fff}
+#startupProgress::-moz-progress-bar{background:#fff}
+#startupPercent{min-width:4ch;font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+@media(forced-colors:active){
+  #startupProgress{forced-color-adjust:none;border-color:CanvasText;background:Canvas}
+  #startupProgress::-webkit-progress-bar{background:Canvas}
+  #startupProgress::-webkit-progress-value{background:CanvasText}
+  #startupProgress::-moz-progress-bar{background:CanvasText}
+}
 #startupScreen button{margin-top:16px}
 
 .trainingHead{display:flex;align-items:center;justify-content:space-between;gap:12px}.trainingHead h2{font:24px Georgia,serif;margin:0}
@@ -308,12 +326,14 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 #seaReport .selected{color:#ffca76;font-weight:bold}
 </style><link rel="stylesheet" href="harbor-hud.css?v=47b0c91b988ee2da"><link rel="stylesheet" href="harbor-aux.css"><link rel="stylesheet" href="performance-timeline.css"><link rel="stylesheet" href="music-radio.css"><script type="importmap">{"imports":{"./harbor-hud.mjs":"./harbor-hud.mjs?v=019f3590171ef166"}}</script></head><body><section id="startupScreen" aria-labelledby="startupTitle">
   <div><h2 id="startupTitle">Rumoca Sim</h2><div class="startup-brand"><img crossorigin="anonymous" src="https://cognipilot.com/brand/assets/rumoca/rumoca-logo-color-dark.svg?v=ac5137ca86f2" alt="" width="128" height="128" referrerpolicy="no-referrer"><span>Powered by Rumoca</span></div><p id="startupStatus" role="status">Loading model and scene</p>
-    <progress id="startupProgress" max="1" value="0" aria-label="Loading simulator"></progress>
+    <div id="startupMeter"><progress id="startupProgress" max="1" value="0" aria-label="Loading simulator"></progress>
+      <span id="startupPercent" aria-hidden="true">0%</span></div>
     <button id="startupRetry" type="button" hidden>Reload simulator</button>
   </div>
 </section>
 <p id="fleetProtocolWarning" role="alert" hidden></p>
 <canvas id="view" tabindex="0" aria-label="Interactive ocean simulation"></canvas>
+<canvas id="planetView" aria-label="Earth from orbit" hidden></canvas>
 <div id="fleetNameplates" aria-hidden="true" hidden></div>
 <output id="loadProbe" hidden style="position:fixed;z-index:5;pointer-events:none;padding:.35em .6em;color:white;background:#092935;border-radius:.3em"></output>
 <output id="stallWarning" role="status" hidden></output>
@@ -498,17 +518,19 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 
 </div>
 <div id="setup" class="control-settings" aria-label="Settings" hidden>
-<details class="control-pane"><summary>Environment</summary>
+<details id="environmentSettings" class="control-pane"><summary>Environment</summary>
 <div class="control-fields">
-<div class="control-grid">
+<div class="weather-controls"></div>
+<label class="control-check"><input id="showPlanetClouds" type="checkbox" checked><span>Show orbital clouds</span></label>
+<div data-ocean-environment class="control-grid">
 <div class="control-slider"><div class="control-label"><label for="wind">Wind speed</label><output id="windOut" for="wind">10.0 kn</output></div>
 <input type="range" id="wind" min="0" max="12.86" step=".01" value="5.14" aria-valuetext="10.0 kn" aria-describedby="windScale"><div class="control-scale" id="windScale"><span>Calm</span><span>25.0 kn</span></div></div>
 <label class="control-select"><span>Wave preset</span><select id="seaState"><option value="0" selected>Calm</option><option value=".45">Swell</option><option value="1.1">Steep swell</option><option value="1.5">Long swell</option></select></label>
-<label class="control-select"><span>Time of day</span><select id="sky"><option>Day</option><option>Sunset</option><option>Moonlit</option><option>Cycle</option></select></label>
+<label class="control-select"><span>Time of day</span><select id="sky"><option>Day</option><option>Sunset</option><option>Moonlit</option><option value="Night">Night (no moon)</option><option>Cycle</option><option value="Clock">Simulation clock</option></select></label>
 </div>
-<details id="seaReport"><summary>Sea state · sampling waves</summary>
+<details data-ocean-environment id="seaReport"><summary>Sea state · sampling waves</summary>
 <span></span><dl></dl>WMO codes by wave height. Estimated significant height combines wind waves and swell and excludes boat wakes.</details>
-<div class="control-row">
+<div data-ocean-environment class="control-row">
 <label class="control-check"><input id="storm" type="checkbox"><span>Rain and storm</span></label>
 </div>
 </div></details>
@@ -549,8 +571,8 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 <details class="control-pane"><summary>Graphics &amp; performance</summary>
 <div class="control-fields">
 <div class="control-grid">
-<label class="control-select" id="rendererControl" hidden><span>Renderer</span><select id="sceneRenderer"><option value="three">Three.js</option><option value="modelica">Modelica (WebGPU)</option></select></label>
-<label class="control-select" hidden><span>Rendering method</span><select id="sceneRenderingMethod"><option value="raster">Rasterization</option><option value="ray">Ray tracing (preview)</option></select></label>
+<label class="control-select" id="rendererControl" hidden><span>Renderer</span><select id="sceneRenderer"><option value="three">Three.js</option><option value="modelica">Modelica (raster)</option></select></label>
+<label class="control-select" hidden><span>Rendering method</span><select id="sceneRenderingMethod"><option value="raster">Rasterization</option><option value="ray">Ray tracing</option></select></label>
 <label class="control-select" id="guiControl" hidden><span>HUD</span><select id="guiManager"><option value="html">Browser</option><option value="bevy">Bevy</option></select></label>
 <label class="control-select"><span>Graphics quality</span><select id="quality" aria-describedby="qualityDescription"><option value="low">Low</option><option value="balanced">Medium</option><option value="high">High</option></select></label>
 <label class="control-select"><span>Offline simulation speed</span><select id="simulationSpeed"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="10">10×</option><option value="16">16×</option><option value="20">20×</option></select></label>
@@ -641,7 +663,7 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 <p id="flightKeys" hidden>RDD2 · W/S forward/back · A/D yaw · Q/E strafe · R/F climb/descend · Z flight mode · X lights · Shift+C arm/disarm</p>
 <p id="sailKeys" data-boat>A/D steer · W eases the sheets · S hauls them in.</p>
 <p>Hold Shift for faster vehicle control or Ctrl for finer control. P pauses or resumes the simulation, V cycles cameras, M opens the map, and Enter opens room chat. Hold Tab in the game view or use the person icon in the top card to show nameplates.</p>
-<p>All cameras · Drag to look or orbit, right-drag to pan, scroll to zoom. On touchscreens, drag with two fingers to pan or pinch to zoom. Press Home to reset the selected view. Numpad 8/2 flies forward/back, 4/6 left/right, 9/3 up/down. Hold Shift to fly faster.</p>
+<p>All cameras · Drag to look or orbit, right-drag to pan, scroll to zoom. Scroll out from a vehicle orbit to reach space. On touchscreens, drag with two fingers to pan or pinch to zoom. Press Home to reset the selected view. In Free camera, the arrow keys move forward, back and sideways. Numpad 8/2 flies forward/back, 4/6 left/right, 9/3 up/down. Hold Shift to fly faster.</p>
 <button type="button" id="closeKeyboardHelp">Close shortcuts</button>
 </div></details>
 </div>
@@ -877,6 +899,7 @@ body[data-gui=bevy] #bevyHud{opacity:1}
   function offerReload(){
     const status=document.getElementById('startupStatus'),retry=document.getElementById('startupRetry');
     if(status)status.textContent='Could not load · Reload';
+    document.getElementById('startupMeter').hidden=true;
     if(retry){retry.hidden=false;retry.onclick=()=>{write(null);location.reload();};}
   }
   addEventListener('load',()=>{if(!failed)write(null);});
