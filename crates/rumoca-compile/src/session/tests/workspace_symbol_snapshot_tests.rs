@@ -327,6 +327,26 @@ fn workspace_symbol_snapshot_prewarm_survives_detached_document_revisions() {
         "promoted source-set caches should avoid the source-set rebuild snapshot after detached edits"
     );
 
+    let revision = session.revision();
+    assert!(session.begin_source_root_read_prewarm(revision));
+    // Only the full snapshot sees library namespaces at this revision.
+    let expected = session
+        .snapshot()
+        .namespace_index_query("Modelica.")
+        .unwrap();
+    assert!(!expected.is_empty());
+    assert!(
+        snapshot
+            .namespace_index_query("Modelica.")
+            .unwrap()
+            .is_empty()
+    );
+    session.finish_source_root_read_prewarm(revision);
+    assert_eq!(
+        session.namespace_index_query("Modelica.").unwrap(),
+        expected
+    );
+
     let symbols = snapshot.workspace_symbol_query("Resistor");
     assert!(
         symbols.iter().any(|symbol| symbol.name == "Resistor"),

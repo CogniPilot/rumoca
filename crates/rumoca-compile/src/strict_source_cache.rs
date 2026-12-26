@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 use crate::cache::record_cache_file_access;
 use crate::cache_store::{CacheFamily, FamilyDir, discard_cache_entry, publish_cache_entry};
 use crate::parsed_artifact_cache::{
-    parse_file_from_hashed_source, persist_selected_artifact,
+    cache_entry_digest, parse_file_from_hashed_source, persist_selected_artifact,
     resolve_parsed_artifact_cache_dir_from_root,
 };
 use crate::session::{Session, SourceRootKind};
@@ -22,7 +22,7 @@ use crate::source_root_cache::{
     source_root_cache_compiler_version,
 };
 
-const SCHEMA: u32 = 2;
+const SCHEMA: u32 = 3;
 const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The files and fully qualified definitions retained by strict compilation.
@@ -126,7 +126,7 @@ impl StrictSourceCache {
             .split_at_checked(blake3::OUT_LEN)
             .context("missing selection digest")?;
         ensure!(
-            digest == blake3::hash(payload).as_bytes(),
+            digest == cache_entry_digest(&self.key, payload).as_bytes(),
             "invalid selection digest"
         );
         let selection: StrictSourceSelection = bincode::options()
@@ -177,7 +177,7 @@ impl StrictSourceCache {
             .serialize(selection)?;
         self.persist_selected_files(selection, session)?;
         publish_cache_entry(&self.selections, &self.key, |writer| {
-            writer.write_all(blake3::hash(&payload).as_bytes())?;
+            writer.write_all(cache_entry_digest(&self.key, &payload).as_bytes())?;
             writer.write_all(&payload)?;
             Ok(())
         })?;
@@ -215,6 +215,39 @@ impl StrictSourceCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn valid_selection_under_another_input_key_is_rejected() {
+        let temp = tempfile::tempdir().unwrap();
+        let selections = CacheFamily::StrictSourceClosures.dir(temp.path());
+        let cache = |key: &str| StrictSourceCache {
+            root: temp.path().to_owned(),
+            selections: selections.clone(),
+            key: key.to_owned(),
+            entry: selections.entry_path(key),
+            library_files: HashMap::new(),
+        };
+        let original = cache("original");
+        let other = cache("other");
+        let selection = StrictSourceSelection {
+            files: IndexSet::from(["M.mo".to_owned()]),
+            definitions: IndexSet::from(["M".to_owned()]),
+        };
+        let local = [("M.mo".to_owned(), "model M end M;".to_owned())];
+        original
+            .publish(&original, &selection, &Session::default())
+            .unwrap();
+        let bytes = std::fs::read(&original.entry).unwrap();
+        publish_cache_entry(&selections, &other.key, |writer| {
+            writer.write_all(&bytes)?;
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(other.restore(&mut Session::default(), &local).is_err());
+        assert!(!other.entry.exists());
+        assert!(original.restore(&mut Session::default(), &local).is_ok());
+    }
 
     /// The compile that follows a failed restore publishes under the same
     /// key, and a publish keeps an entry that is already there.

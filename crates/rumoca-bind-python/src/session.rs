@@ -3,9 +3,7 @@
 
 use pyo3::prelude::*;
 use pyo3::types::PyType;
-use rumoca_compile::compile::{
-    ParsedSourceDocument, Session as CompileSession, SessionConfig, SourceRootKind,
-};
+use rumoca_compile::compile::{ParsedSourceDocument, SessionConfig, SourceRootKind};
 use rumoca_compile::source_roots::{parse_source_root_with_cache, source_root_source_set_key};
 use std::path::Path;
 
@@ -13,8 +11,9 @@ use crate::diagnostics::Diagnostic;
 use crate::error::{ApiError, ApiResult};
 use crate::model::{Model, RecompileContext, SimConfig};
 use crate::{
-    PyRuntimeStringError, compile_source_in_session, project_configured_source_roots,
-    refresh_effective_source_root_paths, resolve_source_root_paths,
+    CompileSession, PyRuntimeStringError, Source, compile_source_in_session,
+    project_configured_source_roots, refresh_effective_source_root_paths,
+    resolve_source_root_paths,
 };
 
 /// A reusable compiler session that retains loaded source roots and caches
@@ -44,7 +43,7 @@ impl Session {
 
     fn sync(&mut self) {
         refresh_effective_source_root_paths(
-            &mut self.session,
+            &mut self.session.compiler,
             &self.source_root_paths,
             &mut self.effective_source_root_paths,
         );
@@ -60,7 +59,7 @@ impl Session {
             &mut self.session,
             &source,
             model,
-            path,
+            Source::File(path),
             &self.effective_source_root_paths,
         )
         .map_err(compile_err)?;
@@ -103,7 +102,7 @@ impl Session {
             crate::library::collect(document.definition(), &mut catalog);
         }
         let root = root.to_string_lossy().into_owned();
-        self.session.replace_in_memory_source_set(
+        self.session.compiler.replace_in_memory_source_set(
             &source_root_source_set_key(&root),
             SourceRootKind::External,
             documents,
@@ -253,6 +252,7 @@ impl Session {
         let filename = format!("rumoca-python-library-{name}.mo");
         slf.borrow_mut(py)
             .session
+            .compiler
             .update_document(&filename, source);
         python_library(py, slf, &name, catalog)
     }
@@ -278,7 +278,7 @@ impl Session {
             &mut self.session,
             source,
             model,
-            filename,
+            Source::Inline(filename),
             &self.effective_source_root_paths,
         )
         .map_err(compile_err)?;
@@ -367,7 +367,7 @@ mod tests {
         for numerics in [false, true] {
             let session = Session::build(Vec::new(), numerics);
             assert_eq!(session.numerics, numerics);
-            assert_eq!(session.session.user_numerics(), numerics);
+            assert_eq!(session.session.compiler.user_numerics(), numerics);
         }
     }
 }

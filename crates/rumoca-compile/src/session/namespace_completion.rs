@@ -16,22 +16,6 @@ pub(crate) struct NamespaceCompletionCache {
     namespace_fingerprints: OnceLock<IndexMap<String, Fingerprint>>,
 }
 
-impl Clone for NamespaceCompletionCache {
-    fn clone(&self) -> Self {
-        let namespace_fingerprints = OnceLock::new();
-        if let Some(fingerprints) = self.namespace_fingerprints.get() {
-            let _ = namespace_fingerprints.set(fingerprints.clone());
-        }
-        Self {
-            class_names: self.class_names.clone(),
-            namespace_edges: self.namespace_edges.clone(),
-            node_fingerprints: self.node_fingerprints.clone(),
-            children_by_prefix: self.children_by_prefix.clone(),
-            namespace_fingerprints,
-        }
-    }
-}
-
 impl NamespaceCompletionCache {
     pub(crate) fn aggregate_fingerprint(&self) -> Fingerprint {
         self.namespace_fingerprints()

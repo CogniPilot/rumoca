@@ -5,6 +5,7 @@ use super::file_summary::{
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PackageDefEntry {
@@ -20,7 +21,7 @@ struct PackageDefNode {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PackageDefMap {
-    nodes: IndexMap<String, PackageDefNode>,
+    nodes: Arc<IndexMap<String, PackageDefNode>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,20 +161,21 @@ impl PackageDefMap {
     }
 
     fn insert_declared_class(&mut self, qualified_name: String, entry: PackageDefEntry) {
-        self.nodes.entry(String::new()).or_default();
+        let nodes = Arc::make_mut(&mut self.nodes);
+        nodes.entry(String::new()).or_default();
         let segments = rumoca_core::split_path_with_indices(&qualified_name);
         for index in 0..segments.len() {
             let parent = segments[..index].join(".");
             let current = segments[..=index].join(".");
-            self.nodes
+            nodes
                 .entry(parent)
                 .or_default()
                 .children
                 .insert(current.clone());
-            self.nodes.entry(current).or_default();
+            nodes.entry(current).or_default();
         }
         drop(segments);
-        self.nodes
+        nodes
             .entry(qualified_name)
             .or_default()
             .declared_class

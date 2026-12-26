@@ -308,7 +308,24 @@ fn completion_timing_summary_reports_warm_source_root_namespace_cache_reuse() {
             context: None,
         };
 
-        assert_two_completion_calls_contain_label(server, request, "A").await;
+        for warm in [false, true] {
+            let _indexing = if warm {
+                Some(server.work_lanes.indexing.lock().await)
+            } else {
+                None
+            };
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                server.completion(request()),
+            )
+            .await
+            .expect("a warm namespace completion must not queue behind background indexing")
+            .expect("completion request");
+            let Some(CompletionResponse::Array(items)) = response else {
+                panic!("expected array completion response");
+            };
+            assert!(items.iter().any(|item| item.label == "A"));
+        }
         assert!(
             server
                 .session

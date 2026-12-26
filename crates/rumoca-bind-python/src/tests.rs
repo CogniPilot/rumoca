@@ -101,12 +101,12 @@ fn solver_listing_omits_solvers_that_cannot_run() {
 }
 
 fn compile_fixed_wing_outer_loop() -> HighLevelCompilationResult {
-    let mut session = Session::new(SessionConfig::default());
+    let mut session = CompileSession::new(SessionConfig::default());
     let (result, model_name) = compile_source_in_session(
         &mut session,
         FIXED_WING_OUTER_LOOP_SOURCE,
         Some("FixedWingOuterLoop"),
-        "FixedWingOuterLoop.mo",
+        Source::Inline("FixedWingOuterLoop.mo"),
         &[],
     )
     .expect("FixedWingOuterLoop fixture should compile through the Python binding session path");

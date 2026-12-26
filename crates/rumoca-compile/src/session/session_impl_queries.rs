@@ -228,7 +228,10 @@ impl Session {
             .map(|doc| doc.navigation_fingerprint())
     }
 
-    fn summary_signature_for_uris(&self, uris: &[String]) -> SummarySignature {
+    fn summary_signature_for_uris<'a>(
+        &self,
+        uris: impl Iterator<Item = &'a String>,
+    ) -> SummarySignature {
         let mut signature = SummarySignature::new();
         for uri in uris {
             let Some(file_id) = self.file_id_for_uri(uri) else {
@@ -254,7 +257,7 @@ impl Session {
             .values()
             .find(|record| record.id == source_set_id)?;
         Some(SourceSetQuerySignature::Summary(
-            self.summary_signature_for_uris(&record.uris.iter().cloned().collect::<Vec<_>>()),
+            self.summary_signature_for_uris(record.uris.iter()),
         ))
     }
 
@@ -546,16 +549,24 @@ impl Session {
         };
 
         let hydrated = self.hydrate_source_set_ast_state(&uris, summary);
-        let package_def_map = summary.package_def_map(|uri| self.file_id_for_uri(uri));
+        let mut package_def_map = summary.package_def_map(|uri| self.file_id_for_uri(uri));
+        // The persisted map only contains attached files. Include the current
+        // live overlays before publishing it under the combined signature.
+        let (detached, live_uris) = self.detached_source_root_summary_signature(source_set_key);
+        for uri in live_uris {
+            if let Some(live) = self.interface_file_summary(&uri) {
+                package_def_map.extend_from_summary(&live);
+            }
+        }
         let mut namespace_cache = NamespaceCompletionCache::default();
         namespace_cache.extend_from_package_def_map(&package_def_map);
         let namespace_cache = namespace_cache.finalize();
-        let signature = self
-            .source_set_class_graph_signature(source_set_id)
-            .unwrap_or(SourceSetClassGraphSignature {
-                source_set: SourceSetQuerySignature::Summary(hydrated.summary_signature),
-                detached: SummarySignature::new(),
-            });
+        let signature = SourceSetClassGraphSignature {
+            source_set: self
+                .source_set_query_signature(source_set_id)
+                .unwrap_or(SourceSetQuerySignature::Summary(hydrated.summary_signature)),
+            detached,
+        };
 
         self.query_state
             .ast
@@ -576,7 +587,7 @@ impl Session {
                 source_set_id,
                 SourceSetNamespaceQueryCache {
                     signature,
-                    cache: namespace_cache,
+                    cache: Arc::new(namespace_cache),
                 },
             );
         if let Some(signature) = self.source_set_query_signature(source_set_id) {
