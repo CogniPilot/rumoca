@@ -1293,17 +1293,22 @@ fn cuda_ode_typed_function_arrays_stay_off_the_stack() {
         kernel.content.contains("_typed_workspace_attach"),
         "the typed function uses the workspace"
     );
-    let bytes = kernel
+    let (stride, size) = kernel
         .content
-        .split("_TYPED_WORKSPACE_BYTES ((size_t)")
-        .nth(1)
-        .and_then(|rest| rest.split(')').next())
+        .lines()
+        .filter_map(|line| line.strip_prefix("#define ")?.split_once(" ((size_t)"))
+        .find(|(name, _)| name.ends_with("_TYPED_WORKSPACE_BYTES"))
+        .expect("the lane's workspace stride");
+    let bytes = size
+        .strip_suffix(')')
         .and_then(|bytes| bytes.parse::<usize>().ok())
         .expect("the lane's workspace bytes");
     assert_eq!(bytes % 8, 0, "{bytes}");
     assert!(bytes >= 40_000 * 8, "{bytes}");
     assert!(
-        kernel.content.contains(&format!("* {bytes}u")),
+        kernel
+            .content
+            .contains(&format!("_typed_workspace + lane_index * {stride} }};")),
         "the lane stride is the issued lane bytes"
     );
     // `x` is 40000 cells: no device function declares it as a local array.
