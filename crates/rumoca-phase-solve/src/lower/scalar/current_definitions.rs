@@ -146,11 +146,12 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 }
                 ActiveDefinition::Current(id, None) => name(id),
                 ActiveDefinition::Derivative(state, n) => {
-                    let state = self
+                    let label = self
                         .view
                         .variable(state.into())
-                        .expect("derivative state resolves");
-                    format!("der({}) (element {})", state.name(), n + 1)
+                        .map(|var| var.name().to_string())
+                        .unwrap_or_else(|| format!("state {}", state.index()));
+                    format!("der({label}) (element {})", n + 1)
                 }
             })
             .collect::<Vec<_>>();

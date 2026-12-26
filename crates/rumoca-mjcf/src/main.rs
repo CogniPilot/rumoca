@@ -271,19 +271,20 @@ impl<'a> Tree<'a> {
     }
 }
 
-fn identifier(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 fn modelica(name: &str, profile: &Profile, data: &Value, digest: &str) -> Result<String> {
-    ensure!(identifier(name), "invalid Modelica package name");
+    ensure!(
+        rumoca_core::is_plain_identifier(name),
+        "invalid Modelica package name"
+    );
     ensure!(
         profile.source.is_some() || profile.models.is_empty(),
         "model bindings require a source package"
     );
     let base = profile.source.as_deref().unwrap_or("Rumoca.MultiBodyLie");
-    ensure!(base.split('.').all(identifier), "invalid source package");
+    ensure!(
+        rumoca_core::is_plain_class_path(base),
+        "invalid source package"
+    );
     let geometry = if profile.source.is_some() {
         "Geometry"
     } else {
@@ -305,7 +306,10 @@ fn modelica(name: &str, profile: &Profile, data: &Value, digest: &str) -> Result
         bindings.join(",\n      ")
     );
     for model in &profile.models {
-        ensure!(identifier(model), "invalid model name");
+        ensure!(
+            rumoca_core::is_plain_identifier(model),
+            "invalid model name"
+        );
         text.push_str(&format!(
             "  model {model}\n    extends {base}.{model}(rig=Data());\n  end {model};\n"
         ));

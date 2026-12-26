@@ -414,6 +414,24 @@ pub fn parent_scope(path: &str) -> Option<&str> {
     find_last_top_level_dot(path).map(|dot_idx| &path[..dot_idx])
 }
 
+/// Lexical form of a plain identifier in generated Modelica source.
+/// Parsing still determines whether a word is reserved in context.
+pub fn is_plain_identifier(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// A nonempty path of plain identifiers, as accepted by source generators.
+pub fn is_plain_class_path(mut path: &str) -> bool {
+    while let Some((head, rest)) = split_first_top_level(path) {
+        if !is_plain_identifier(head) {
+            return false;
+        }
+        path = rest;
+    }
+    is_plain_identifier(path)
+}
+
 /// Split `path` at the first top-level `.`.
 pub fn split_first_top_level(path: &str) -> Option<(&str, &str)> {
     find_first_top_level_dot(path).map(|dot_idx| (&path[..dot_idx], &path[dot_idx + 1..]))
@@ -1443,6 +1461,17 @@ mod path_utils_tests {
         assert!(normalized.contains("plug"));
         assert!(normalized.contains("frame_a"));
         assert_eq!(normalized.len(), 2);
+    }
+
+    #[test]
+    fn generated_source_paths_have_only_plain_identifiers() {
+        assert!(is_plain_class_path("RumPakStd.Entities._Rdd2"));
+        assert!(is_plain_class_path("One"));
+        for path in [
+            "", ".", "A.", ".B", "A..B", "A.2B", "A[1]", "A(a=3)", "a; b", "A.'B'",
+        ] {
+            assert!(!is_plain_class_path(path), "{path}");
+        }
     }
 
     #[test]

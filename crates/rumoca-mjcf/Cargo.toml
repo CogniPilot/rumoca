@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
+rumoca-core = { path = "../rumoca-core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 glam = "0.33"
