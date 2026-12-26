@@ -545,6 +545,21 @@ fn builtin_shape(
         return shape;
     }
     match function {
+        BuiltinFunction::Initial if arguments.is_empty() => Ok(Vec::new()),
+        BuiltinFunction::Edge | BuiltinFunction::Change if arguments.len() == 1 => {
+            // The history-operator certificate independently proves the
+            // selected reference, role and primitive type (MLS §3.7.5).
+            let shape = expression_shape(&arguments[0], values, function_result)?;
+            if shape.is_empty() {
+                Ok(shape)
+            } else {
+                Err(ToDaeError::unsupported_flat(
+                    "function shape proof",
+                    format!("{} requires a scalar argument", function.name()),
+                    span,
+                ))
+            }
+        }
         BuiltinFunction::Vector => vector_shape(arguments, values, function_result, span),
         BuiltinFunction::Transpose => transpose_shape(arguments, values, function_result, span),
         BuiltinFunction::Diagonal => diagonal_shape(arguments, values, function_result, span),
