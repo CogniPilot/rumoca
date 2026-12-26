@@ -343,8 +343,13 @@ fn completion_timing_summary_reports_warm_source_root_namespace_cache_reuse() {
         "expected cold and warm completion timings"
     );
 
-    let cold = &entries[0];
-    let warm = &entries[1];
+    assert_namespace_cache_reuse(&entries[0], &entries[1]);
+}
+
+fn assert_namespace_cache_reuse(
+    cold: &LoggedCompletionTimingSummary,
+    warm: &LoggedCompletionTimingSummary,
+) {
     assert_eq!(cold.semantic_layer, "package_def_map");
     assert_eq!(warm.semantic_layer, "package_def_map");
     assert!(

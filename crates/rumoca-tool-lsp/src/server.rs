@@ -1376,8 +1376,7 @@ impl LanguageServer for ModelicaLanguageServer {
             .as_ref()
             .map(|doc| doc.content.clone())
             .unwrap_or_default();
-        let has_namespace_prefix = extract_namespace_completion_prefix(&source, pos).is_some();
-        if has_namespace_prefix {
+        if extract_namespace_completion_prefix(&source, pos).is_some() {
             self.wait_for_source_root_read_prewarm_if_pending().await;
         }
         let stats_before = session_cache_stats();
@@ -1397,7 +1396,7 @@ impl LanguageServer for ModelicaLanguageServer {
         };
         if !preparation.request_was_stale {
             request_token = self.refresh_analysis_request_revision(request_token).await;
-            let snapshot = if has_namespace_prefix {
+            let snapshot = if preparation.completion_prefix.is_some() {
                 self.session_snapshot().await
             } else if let Some(snapshot) = self.document_lightweight_snapshot(&uri_path).await {
                 snapshot
