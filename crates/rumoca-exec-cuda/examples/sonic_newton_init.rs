@@ -2,19 +2,23 @@
 
 #![allow(unsafe_code)]
 
+#[path = "common"]
 mod common {
     pub(super) mod scatter;
 }
 mod estimate;
 mod mjlab_learner;
+#[path = "hosted_policy_actor"]
 mod hosted_policy_actor {
     pub(super) mod learner;
 }
 mod resident_limits;
+#[path = "sonic_convex_gjk"]
 mod sonic_convex_gjk {
     pub(super) mod geometry;
     pub(super) mod launch;
 }
+#[path = "sonic_free_prefix"]
 mod sonic_free_prefix {
     pub(super) mod inertia_abi;
     pub(super) mod policy_bridge {

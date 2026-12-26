@@ -7,6 +7,26 @@ The source was `fixtures/mjlab/g1_train.mjb`, SHA-256
 MuJoCo 3.17.0 was used to read the binary and check the conversion offline.
 The Modelica data are self-contained.
 
+## Run ten steps
+
+From the repository root, set `MSL_ROOT` to the directory containing
+Modelica Standard Library 4.1.0. Use the Rumoca CLI built from this checkout.
+
+```sh
+rumoca sim modelica/Rumoca/package.mo \
+  --source-root modelica --source-root modelica/packs --source-root "$MSL_ROOT" \
+  --model RumPakStd.Entities.UnitreeG1.Plant --solver rk-like \
+  --t-end 0.05 --dt 0.005 -o g1.csv
+```
+
+The plant starts at `home` with its 29 position targets held fixed.
+Inspect `position[3]` for pelvis height, `contacts` for the number of
+loaded points, and `gap` for minimum clearance before the last step.
+The plant applies compliant normal forces and regularized sliding friction.
+It stores joint travel limits as data without enforcing stop constraints.
+The short test checks contact activation. A standing or walking controller
+would need to supply time-varying targets.
+
 ## Coordinates and inertia
 
 Body 1 is the free pelvis. The world is represented by parent 0. Hinge

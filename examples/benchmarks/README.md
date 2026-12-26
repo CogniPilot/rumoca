@@ -2,6 +2,9 @@
 
 This directory contains reproducible comparison scripts for the example models.
 
+See [robot training and physics comparisons](robot-comparisons.md) for
+the MuJoCo Warp and NablaEngine baselines, timing rules and remaining checks.
+
 ## Benchmark commands and environments
 
 Use a Cargo xtask command to run repository benchmarks and report timings and

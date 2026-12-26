@@ -196,18 +196,24 @@ pub(super) fn report(trace: &Path, count: u32, args: &MicroduckCudaArgs) -> Resu
         );
     };
     show("Rumoca deterministic reductions", native);
-    if args.compare_nondeterministic {
+    let atomic = if args.compare_nondeterministic {
         let atomic = median_ns(&fs::read(trace.join("atomic_ns.bin"))?, count)?;
         show("Rumoca nondeterministic reductions", atomic);
         println!(
             "Rumoca nondeterministic / deterministic throughput {:.4}×",
             native / atomic
         );
-    }
+        Some(atomic)
+    } else {
+        None
+    };
     if !args.walking_reference.is_empty() {
         let warp = median_ns(&fs::read(trace.join("warp_ns.bin"))?, count)?;
         show("MuJoCo Warp deterministic ALL", warp);
-        println!("Rumoca/Warp training throughput {:.4}×", warp / native);
+        println!(
+            "Rumoca deterministic / Warp ALL training throughput {:.4}×",
+            warp / native
+        );
     }
     if args.default_warp_control {
         let warp = median_ns(&fs::read(trace.join("warp_default_ns.bin"))?, count)?;
@@ -216,9 +222,15 @@ pub(super) fn report(trace: &Path, count: u32, args: &MicroduckCudaArgs) -> Resu
             warp,
         );
         println!(
-            "Rumoca/default Warp throughput {:.4}× (no parity assertion)",
+            "Rumoca deterministic / default Warp throughput {:.4}× (no parity assertion)",
             warp / native
         );
+        if let Some(atomic) = atomic {
+            println!(
+                "Rumoca nondeterministic / default Warp throughput {:.4}× (no parity assertion)",
+                warp / atomic
+            );
+        }
     }
     Ok(())
 }

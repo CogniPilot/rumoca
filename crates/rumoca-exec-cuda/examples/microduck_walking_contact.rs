@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 
 mod estimate;
+#[path = "hosted_policy_actor"]
 mod hosted_policy_actor {
     pub(super) mod learner;
 }

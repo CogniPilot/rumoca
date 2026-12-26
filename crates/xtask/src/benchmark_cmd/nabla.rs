@@ -24,7 +24,7 @@ pub(crate) struct Args {
     /// Interpreter in the corresponding upstream environment.
     #[arg(long)]
     python: PathBuf,
-    /// Validate an existing result in OUTPUT without running either Python program.
+    /// Validate an existing result in OUTPUT without running an upstream program.
     #[arg(long)]
     report_only: bool,
     #[command(subcommand)]
@@ -35,6 +35,8 @@ pub(crate) struct Args {
 enum Benchmark {
     /// 4096-world G1 forward and adjoint timings on both paper corpora.
     Engine,
+    /// Native MuJoCo Warp 3.17.0 forward timings at the paper's procedure capacity.
+    Warp,
     /// Short first-order tracking run with 64-step windows, including optimizer updates.
     Mimic {
         #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u32).range(1..))]
@@ -46,7 +48,7 @@ enum Benchmark {
 
 fn invoke(args: &Args) -> Result<()> {
     let (rev, paths) = match args.benchmark {
-        Benchmark::Engine => (
+        Benchmark::Engine | Benchmark::Warp => (
             ENGINE,
             &["scripts/paper_bench", "fixtures", "benchmarks/data", "src"][..],
         ),
@@ -83,6 +85,19 @@ fn invoke(args: &Args) -> Result<()> {
             ])
             .arg(output.join("engine.json"));
         }
+        Benchmark::Warp => {
+            fs::create_dir_all(&output)?;
+            cmd.env_remove("PAPER_BENCH_QUICK")
+                .args([
+                    "scripts/paper_bench/mjw_native.py",
+                    "--corpora",
+                    "mf_s0,mf_s1",
+                    "--capacity",
+                    "procedure",
+                    "--out",
+                ])
+                .arg(output.join("warp.json"));
+        }
         Benchmark::Mimic { worlds, updates } => {
             cmd.args([
                 "-m",
@@ -105,6 +120,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     }
     match args.benchmark {
         Benchmark::Engine => report_engine(&args.output),
+        Benchmark::Warp => report_warp(&args.output),
         Benchmark::Mimic { worlds, updates } => {
             let done =
                 fs::read_to_string(args.output.join("DONE")).context("training did not finish")?;
@@ -121,6 +137,68 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn report_warp(output: &Path) -> Result<()> {
+    let data: serde_json::Value = serde_json::from_slice(&fs::read(output.join("warp.json"))?)?;
+    let packages = &data["env"]["packages"];
+    ensure!(
+        data["part"] == "mjw_native"
+            && data["env"]["quick"] == false
+            && packages["mujoco"] == "3.17.0"
+            && packages["mujoco-warp"] == "3.17.0"
+            && matches!(
+                packages["warp-lang"].as_str(),
+                Some("1.18.0" | "1.18.0+cu12")
+            )
+            && data["nworld"] == 4096
+            && data["iterations"] == 10
+            && data["substeps"] == 4
+            && data["procedure_capacity"]["source"] == "benchmarks/data/mjw_capacity.json"
+            && data["errors"].as_object().is_some_and(|e| e.is_empty()),
+        "unexpected G1 Warp versions, settings or errors"
+    );
+    for name in ["mf_s0", "mf_s1"] {
+        let key = format!("{name}/procedure/nw4096");
+        let ms = warp_forward(&data["cells"][&key], name)
+            .with_context(|| format!("invalid Warp cell {key}"))?;
+        println!(
+            "{key}: forward {ms} ms, {:.1} control steps/s",
+            4_096_000. / ms
+        );
+    }
+    Ok(())
+}
+
+fn warp_forward(cell: &serde_json::Value, name: &str) -> Result<f64> {
+    let stats = &cell["stats_last_substep"];
+    let timing = &cell["graph_ctrlstep"];
+    // As in the paper, hitting a solver or line-search iteration limit is allowed.
+    // MuJoCo Warp 3.17.0 OverflowType.ITERATIONS and LS_ITERATIONS.
+    const ITERATION_LIMITS: u64 = (1 << 9) | (1 << 10);
+    ensure!(
+        cell["corpus"]["name"] == name
+            && cell["corpus"]["states"] == 4096
+            && cell["corpus"]["tiled"] == false
+            && cell["capacity"] == "procedure"
+            && cell["nconmax"] == 24
+            && cell["njmax"] == 128
+            && cell["naconmax"] == 94687
+            && cell.get("skipped").is_none()
+            && stats["finite_worlds"] == 4096
+            && stats["capacity_overflow_worlds"] == 0
+            && stats["capacity_overflow"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+            && stats["overflow_bits_or"]
+                .as_u64()
+                .is_some_and(|bits| bits & !ITERATION_LIMITS == 0),
+        "unexpected corpus, capacity, overflow or nonfinite velocities"
+    );
+    timing["ms"]["median"]
+        .as_f64()
+        .filter(|ms| *ms > 0. && timing["kept_rounds"] == 5)
+        .context("missing five-round forward timing")
 }
 
 fn report_engine(output: &Path) -> Result<()> {
@@ -212,7 +290,25 @@ fn training_rate(log: &str, worlds: u32, updates: u32) -> Result<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::training_rate;
+    use super::{training_rate, warp_forward};
+    use serde_json::json;
+
+    #[test]
+    fn warp_allows_iteration_limits_but_rejects_overflow_or_missing_worlds() {
+        let mut cell = json!({
+            "corpus": {"name": "mf_s0", "states": 4096, "tiled": false},
+            "capacity": "procedure", "nconmax": 24, "njmax": 128, "naconmax": 94687,
+            "stats_last_substep": {"finite_worlds": 4096, "capacity_overflow_worlds": 0,
+                "capacity_overflow": [], "overflow_bits_or": 1536},
+            "graph_ctrlstep": {"ms": {"median": 2.0}, "kept_rounds": 5}
+        });
+        assert_eq!(warp_forward(&cell, "mf_s0").unwrap(), 2.);
+        cell["stats_last_substep"]["overflow_bits_or"] = json!(1537);
+        assert!(warp_forward(&cell, "mf_s0").is_err());
+        cell["stats_last_substep"]["overflow_bits_or"] = json!(0);
+        cell["stats_last_substep"]["finite_worlds"] = json!(4095);
+        assert!(warp_forward(&cell, "mf_s0").is_err());
+    }
 
     fn log() -> String {
         [5., 8., 8.2, 8.5]
