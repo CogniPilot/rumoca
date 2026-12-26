@@ -647,20 +647,39 @@ end Honored;";
     assert_eq!(unhonored.unwrap(), []);
 }
 
+#[test]
+fn smooth_unary_constraints_allow_the_preferred_state() {
+    for function in ["atan", "tanh"] {
+        let source = format!(
+            "model Preferred
+  Real p(stateSelect = StateSelect.prefer, start = 1);
+  Real U;
+equation
+  U = 4*p + {function}(p);
+  der(U) = -U;
+end Preferred;"
+        );
+        assert_eq!(integrated(&source, "Preferred"), ["p"], "{function}");
+        let model = dae(&source, "Preferred");
+        let requests = rumoca_phase_solve::withheld_state_preferences(&model).unwrap();
+        assert!(requests.is_empty(), "{function}: {requests:?}");
+    }
+}
+
 /// A preferred value behind an operation the differentiation rules refuse is
 /// a request that is withheld: the differentiated value stays the state, and
 /// the selection records which declaration was not selected and why.
 #[test]
 fn a_preferred_value_behind_a_refused_derivative_is_recorded_as_withheld() {
-    let source = "model ThroughTanh
+    let source = "model ThroughSinh
   Real p(stateSelect = StateSelect.prefer, start = 1);
   Real U;
 equation
-  U = 4*p + tanh(p);
+  U = 4*p + sinh(p);
   der(U) = -U;
-end ThroughTanh;";
-    assert_eq!(integrated(source, "ThroughTanh"), ["U"]);
-    let (request, message) = withheld(source, "ThroughTanh");
+end ThroughSinh;";
+    assert_eq!(integrated(source, "ThroughSinh"), ["U"]);
+    let (request, message) = withheld(source, "ThroughSinh");
     assert_eq!(request.variable, "p");
     assert!(matches!(
         request.cause,
@@ -671,10 +690,10 @@ end ThroughTanh;";
     ));
     assert_eq!(
         message,
-        "`p` (ThroughTanh.mo:2:3) is not selected: selecting it needs the time derivative of \
-         `tanh(p)` (ThroughTanh.mo:5:13), which has no differentiation rule"
+        "`p` (ThroughSinh.mo:2:3) is not selected: selecting it needs the time derivative of \
+         `sinh(p)` (ThroughSinh.mo:5:13), which has no differentiation rule"
     );
-    let model = dae(source, "ThroughTanh");
+    let model = dae(source, "ThroughSinh");
     let lowered =
         rumoca_phase_solve::lower_solve_model(&model, &std::collections::HashMap::new(), |_| {})
             .unwrap_or_else(|error| panic!("the reducer basis lowers: {error:?}"));
