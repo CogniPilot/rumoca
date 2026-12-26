@@ -35,7 +35,7 @@ export function bindMicroduck(model,{terrain,rollers,motionPolicy,tensor,variabl
     obstacleNames.flatMap(name=>scalarNames(name,dimensions(name))):[];
   let bind,actionBinding,observe,commands,poses,ground,direct,holdPosition,homes,clockStart,stepIndex,priorMotion='walk';
   let windBinding,obstacleBinding,obstacleValues,tofBinding,environment,gripOffset,neckRead,waterProbeInputs,waterProbeOutputs;
-  const tofValues=new Float64Array(129);
+  const windValues=new Float64Array(3),tofValues=new Float64Array(129);
   const inputs=new Float64Array(controlNames.length);
   const directInputs=new Float64Array(17);
   const observationValues=new Float32Array(61);
@@ -153,7 +153,9 @@ export function bindMicroduck(model,{terrain,rollers,motionPolicy,tensor,variabl
   return {frame,get needsGroundInputs(){return ground!==undefined;},
     get hasWaterProbe(){return waterProbeInputs!==undefined;},
     setWind(values){
-      if(windBinding!==undefined)model.write_bound(windBinding,values);
+      if(windBinding===undefined)return;
+      windValues.set(values);
+      model.write_bound(windBinding,windValues);
     },
     setWaterSnapshot(snapshot,offset){
       const values=new Float64Array([1,snapshot.tide,...snapshot.swell,...offset,
