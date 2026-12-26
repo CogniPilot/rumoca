@@ -1161,7 +1161,7 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
             ProjectionFallback::JacobianDeclined,
         );
         if !residual_converged
-            && nudge_singular_zero_seed(y, block, &jacobian.as_dense(), &variable_scales)
+            && nudge_singular_zero_seed(y, &block.y_indices, &jacobian.as_dense(), &variable_scales)
         {
             return Ok(ProjectionBlockUpdate {
                 changed: true,
@@ -1200,7 +1200,7 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
     // regular iterate instead of reporting a false non-convergence.
     if !update.changed
         && !residual_converged
-        && nudge_singular_zero_seed(y, block, &jacobian.as_dense(), &variable_scales)
+        && nudge_singular_zero_seed(y, &block.y_indices, &jacobian.as_dense(), &variable_scales)
     {
         return Ok(ProjectionBlockUpdate {
             changed: true,
@@ -1229,18 +1229,18 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
 /// non-stalled block is left unchanged. Returns whether any unknown moved.
 fn nudge_singular_zero_seed(
     y: &mut [f64],
-    block: &solve::AlgebraicProjectionBlock,
+    y_indices: &[usize],
     jacobian: &DMatrix<f64>,
     variable_scales: &[f64],
 ) -> bool {
-    if jacobian.ncols() != block.y_indices.len() {
+    if jacobian.ncols() != y_indices.len() {
         return false;
     }
     let vanished_row = jacobian
         .row_iter()
         .any(|row| row.iter().all(|entry| *entry == 0.0));
     let mut nudged = false;
-    for (column, y_index) in block.y_indices.iter().copied().enumerate() {
+    for (column, y_index) in y_indices.iter().copied().enumerate() {
         let Some(slot) = y.get_mut(y_index) else {
             continue;
         };

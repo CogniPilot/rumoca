@@ -146,7 +146,7 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
             TornStep::Advanced(next, scales, base) => {
                 previous_trial_base = Some(base);
                 residual = next;
-                step_scales = Some(scales);
+                step_scales = scales;
             }
             TornStep::Decline => {
                 snapshot.restore(tearing, y);
@@ -184,9 +184,9 @@ enum TornStep {
     /// tolerance; `y` holds the point of the undamped correction, applied as a
     /// dense block applies its converged correction (`converged_correction`).
     Corrected,
-    /// An exact Newton step was accepted; carries its residual, row scales and the
-    /// pre-sweep causal values for the next certification.
-    Advanced(Vec<f64>, Vec<f64>, TornValues),
+    /// A new trial point and its pre-sweep causal values. Only an exact
+    /// Newton step supplies row scales for the next convergence check.
+    Advanced(Vec<f64>, Option<Vec<f64>>, TornValues),
     /// The torn solve cannot proceed; the caller falls back to the dense solve.
     Decline,
 }
@@ -232,6 +232,12 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
     let row_scales =
         jacobian_row_scales(&jacobian.residual, variable_scales, variable_scales, None);
     let converged = scaled_residual_converged(residual, &row_scales, tol);
+    if jacobian.vanished {
+        if converged {
+            return Ok(TornStep::Decline);
+        }
+        return sweep_singular_seed(model, (y, p, t), tearing, &jacobian, variable_scales, base);
+    }
     let delta = scaled_newton_delta(ScaledNewtonSystem {
         revision: None,
         jacobian: &jacobian.residual,
@@ -280,9 +286,34 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         });
     }
     match line_search(model, y, p, t, tearing, step)? {
-        Some(next) => Ok(TornStep::Advanced(next, row_scales, base)),
+        Some(next) => Ok(TornStep::Advanced(next, Some(row_scales), base)),
         None => Ok(TornStep::Decline),
     }
+}
+
+/// A zero slope can appear only after eliminating causal copies. Sweep
+/// the displaced seed and require fresh scales before checking convergence.
+fn sweep_singular_seed(
+    model: &dyn ImplicitProjectionModel,
+    (y, p, t): (&mut [f64], &[f64], f64),
+    tearing: &solve::BlockTearing,
+    jacobian: &ReducedJacobian,
+    variable_scales: &[f64],
+    base: TornValues,
+) -> Result<TornStep, RuntimeSolveError> {
+    if !super::nudge_singular_zero_seed(
+        y,
+        &tearing.tear_y_indices,
+        &jacobian.residual.as_dense(),
+        variable_scales,
+    ) {
+        return Ok(TornStep::Decline);
+    }
+    let mut next = Vec::with_capacity(tearing.residual_rows.len());
+    if model.torn_block_sweep(tearing, y, p, t, &mut next)? && all_finite(&next) {
+        return Ok(TornStep::Advanced(next, None, base));
+    }
+    Ok(TornStep::Decline)
 }
 
 /// Per-row torn sweep: back-substitute every causal step in order, then
@@ -355,6 +386,7 @@ fn all_finite(values: &[f64]) -> bool {
 }
 
 struct ReducedJacobian {
+    vanished: bool,
     residual: super::BlockJacobian,
     recovered: DMatrix<f64>,
 }
@@ -362,8 +394,8 @@ struct ReducedJacobian {
 /// The reduced residual's Jacobian with respect to the tear variables and the
 /// causal unknowns' sensitivities at the swept point `y`, from the block's
 /// tangent plan. A model that evaluates no plan takes the same tangents one
-/// direction at a time through its row JVPs. A singular point or a vanished
-/// row or column declines the torn solve.
+/// direction at a time through its row JVPs. A singular causal step
+/// declines the torn solve.
 fn reduced_jacobian<M: ImplicitProjectionModel>(
     model: &M,
     (y, p, t): (&[f64], &[f64], f64),
@@ -442,10 +474,8 @@ fn model_torn_tangent(
     }))
 }
 
-/// The reduced Jacobian of a tangent plan, when every entry is finite and no
-/// row or column vanishes. A vanished row or column (a slope that is exactly
-/// zero at a symmetric start, such as a squared norm at the origin) leaves the
-/// Newton system singular, and the block declines to its dense solve.
+/// Require a finite tangent of the certified shape. Report a vanished
+/// row or column so a singular zero seed can be handled in tear space.
 fn tangent_reduced_jacobian(
     mut exact: rumoca_eval_solve::TornTangentJacobian,
     (rows, columns): (usize, usize),
@@ -476,7 +506,8 @@ fn tangent_reduced_jacobian(
         || residual
             .column_iter()
             .any(|column| column.iter().all(|value| *value == 0.0));
-    (!vanished).then(|| ReducedJacobian {
+    Some(ReducedJacobian {
+        vanished,
         residual: super::BlockJacobian::dense(residual),
         recovered: DMatrix::from_vec(recovered_rows, columns, exact.recovered),
     })
