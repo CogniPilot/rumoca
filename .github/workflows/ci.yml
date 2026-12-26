@@ -1134,6 +1134,8 @@ jobs:
           nix develop .#${{ matrix.nix_shell }} --command bash <<'EOF'
           set -euo pipefail
           cargo build -p rumoca
+          cargo sim-gui --check
+          node --test packages/sim/test/session-matrix.test.mjs
           rumoca="$PWD/target/debug/rumoca"
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
           export JCO_TRANSPILE="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"

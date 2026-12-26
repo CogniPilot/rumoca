@@ -6,6 +6,8 @@ Build one interactive simulation viewer. **Rumoca Sim** opens a prepared scenari
 
 A contributor should be able to add a vehicle instrument by changing a Modelica pack, run it in Lab, and send someone a simulation they can open without installing Lab. Someone controlling the same model from a notebook should be able to open just the viewport and instrument.
 
+See [Add a vehicle readout](entity-controls.md) for a working example, panel generation and a native versus Wasm check.
+
 ## What users open
 
 | Use case | What loads | Who advances simulated time |

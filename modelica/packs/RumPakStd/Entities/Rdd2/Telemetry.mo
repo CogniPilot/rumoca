@@ -11,12 +11,12 @@ model Telemetry "Estimated flight battery voltage and base-station received sign
   parameter Real frequency(unit="Hz") = 2.4e9;
   input Real position[3] "Aircraft position from the launch point, ENU metres";
   input Real rotorFraction[4] "Rotor speeds relative to rated maximum";
+  output Real stateOfCharge(unit="1", min=0, max=1) "Remaining fraction of the flight battery";
   output Real batteryVoltage(unit="V");
   output Real baseStationRssi "Received power at the launch point in dBm";
 protected
   Real charge(start=1, fixed=true);
   Real current(unit="A");
-  Real stateOfCharge;
   Real range(unit="m");
 equation
   current = avionicsCurrent + maxMotorCurrent/4 * sum(min(1, abs(rotorFraction[i]))^3 for i in 1:4);

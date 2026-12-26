@@ -309,6 +309,23 @@ mod tests {
     }
 
     #[test]
+    fn rdd2_shows_battery_fraction_as_percent() {
+        let panel =
+            Panel::from_json(include_bytes!("../../../packages/sim/viewer/gui-rdd2.json")).unwrap();
+        let outputs = panel.outputs(true, 0).bind(None).unwrap();
+        let mut values = vec![0.; outputs.len()];
+        let index = |name| outputs.iter().position(|id| id == name).unwrap();
+        values[index("impactTime")] = -1.;
+        for (fraction, text) in [(1., "100.0%"), (0.625, "62.5%"), (0., "0.0%")] {
+            values[index("stateOfCharge")] = fraction;
+            let frame = panel.sample(&values).unwrap();
+            let (status, respawn) = panel.message(frame.readouts, 0.);
+            assert!(status.contains(&format!("Battery {text}")), "{status}");
+            assert!(!respawn);
+        }
+    }
+
+    #[test]
     fn scenario_toggle_is_restored_on_respawn() {
         let mut panel =
             Panel::from_json(include_bytes!("../../../packages/sim/viewer/gui-rdd2.json")).unwrap();

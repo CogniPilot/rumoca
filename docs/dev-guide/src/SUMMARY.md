@@ -15,6 +15,7 @@
 
 - [Simulation Runtime](./runtime/simulation-runtime.md)
 - [Simulation System Composition Review](./runtime/system-composition-review.md)
+- [Add a vehicle readout](./runtime/entity-controls.md)
 - [Rumoca Sim, Rumoca Lab and the Modelica GUI](./runtime/gui-overlay-proposal.md)
 - [Simulation Pack Roadmap](./runtime/simulation-pack-roadmap.md)
 - [Indianapolis Visual and Driving Roadmap](./runtime/indianapolis-roadmap.md)

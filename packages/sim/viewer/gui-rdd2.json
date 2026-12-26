@@ -130,6 +130,14 @@
     "respawnDelay": 0
   },
   {
+    "outputName": "stateOfCharge",
+    "label": "Battery",
+    "displayUnit": "%",
+    "factor": 100,
+    "precision": 1,
+    "respawnDelay": 0
+  },
+  {
     "outputName": "impactTime",
     "label": "",
     "displayUnit": "",

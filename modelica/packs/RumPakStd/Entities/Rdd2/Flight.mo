@@ -16,8 +16,11 @@ model Flight "Pilot the RDD2 with the onboard manual trajectory and rate control
     (if waterPresent then max(waterLevel,system.terrain[1]) else system.terrain[1]);
   output Real speed(unit="m/s")=sqrt(sum(system.navigation.velocityWorldEnu_m_s.^2));
   output Real thrust(unit="N")=system.plant.thrustCoefficient_N_s2*sum(system.plant.motorOmega_rad_s.^2);
+  output Real stateOfCharge(unit="1",min=0,max=1)=telemetry.stateOfCharge "Remaining fraction of the flight battery";
   discrete output Real impactTime(unit="s",start=-1,fixed=true);
 protected
+  Telemetry telemetry(position=system.navigation.positionWorldEnu_m-positionENU,
+    rotorFraction=system.plant.motorOmega_rad_s/system.plant.omegaMax);
   Boolean armed=arm>0.5;
   Real stick[3]={right,forward,yaw};
   Real collective=0.5*(climb+1);

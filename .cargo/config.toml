@@ -19,3 +19,4 @@ xtask = "run --package xtask --bin xtask --"
 # release binary instead. Args after `rumoca` go straight to the binary, so
 # build flags like `--release` cannot be passed through this alias.
 rumoca = "run --package rumoca --bin rumoca --"
+sim-gui = "run --package rumoca --example sim_gui --"

@@ -4,6 +4,8 @@ Updated 2026-12-26. Checked items have a repeatable check or a confirmed result.
 
 ## Crate migration roadmap
 
+**Current priority** — unify the native and browser interfaces through Modelica. Keep the simulation API headless and let View, Lab and the optional Bevy adapter use the same declarations.
+
 Rumoca Sim is the standalone player shipped by `rumoca-view`. The existing `rumoca-sim` library keeps its name and public execution API. Rumoca Lab embeds the same player. See [package responsibilities](docs/dev-guide/src/runtime/gui-overlay-proposal.md#ownership-and-dependency-direction).
 
 | Rust crate | Starting point | Completion check |
@@ -36,6 +38,8 @@ The authoring API stays in Modelica. `Rumoca.GUI` supplies the interface, `Rumoc
 - [ ] **8. Qualify releases.** Test Linux, macOS, Windows, browser and mobile. Measure cold start, bundle size, memory, idle work, input latency, dropped frames and p50/p95/p99 frame times. Check 60 FPS and 10× simulation speed separately and together on named hardware.
 
 ### Verification log
+
+- 2026-12-26. A [fresh checkout exercise](docs/dev-guide/src/runtime/entity-controls.md) added the RDD2 battery readout with no renderer edits. The Ocean launch matched in native and Wasm at five sample times and after reset. The session checker now fails on strings thrown by Wasm.
 
 - 2026-12-26. The display options prototype runs with three themes, text sizing and a frame counter. Chromium ran the F-16 JupyterLite notebook through all 14 code cells and seven plots. The notebook uses its existing viewer. Integration with the shared viewer is still open.
 

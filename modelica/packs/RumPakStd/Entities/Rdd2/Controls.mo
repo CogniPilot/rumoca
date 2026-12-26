@@ -11,5 +11,6 @@ model Controls "Manual RDD2 flight"
   parameter Readout height(outputName="height", label="Height", displayUnit="m", precision=1);
   parameter Readout speed(outputName="speed", label="Speed", displayUnit="m/s", precision=1);
   parameter Readout thrust(outputName="thrust", label="Thrust", displayUnit="N", precision=1);
+  parameter Readout battery(outputName="stateOfCharge", label="Battery", factor=100, displayUnit="%", precision=1);
   parameter Readout waterContact(outputName="impactTime", label="", respawnDelay=1);
 end Controls;
