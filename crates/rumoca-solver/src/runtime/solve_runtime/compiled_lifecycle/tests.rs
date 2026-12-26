@@ -373,3 +373,44 @@ fn a_reported_warning_switches_the_block_to_selected_action_calls() {
         "only the pending program"
     );
 }
+
+#[test]
+fn guarded_family_binds_exactly_the_independent_prefix_and_retains_single_entries() {
+    use super::super::guarded_assignments::frozen_event_entry_tests::reads_parameter;
+    let (_, backend) = fixture(FamilyMode::ActionBlock);
+    let mut model = solve::SolveModel::default();
+    model.problem.discrete.guarded_assignments = vec![
+        reads_parameter(0, 2),
+        reads_parameter(1, 3),
+        reads_parameter(2, 4),
+    ];
+    let discrete = &model.problem.discrete;
+    let prepared = discrete
+        .guarded_assignments
+        .iter()
+        .map(PreparedGuardedAssignmentProgram::new)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let code = guarded::GuardedPrograms::prepare(
+        discrete,
+        &PreparedEventTransactionCoverage::new(&model),
+        &prepared,
+        &backend,
+    )
+    .unwrap();
+    let point = RowEvalPoint {
+        y: &[],
+        p: &[2.0, -3.0, 17.0, 0.0, 0.0],
+        t: 0.0,
+    };
+    let (end, values) = code.together(0, point, &[]).unwrap().unwrap();
+    assert_eq!(end, 2);
+    assert_eq!(values, [2.0, -3.0]);
+    assert!(code.together(1, point, &[]).unwrap().is_none());
+    assert!(code.together(2, point, &[]).unwrap().is_none());
+    let mut single = Vec::new();
+    code.one(1, point, &[], &mut single).unwrap();
+    assert_eq!(single, [-3.0]);
+    code.one(2, point, &[], &mut single).unwrap();
+    assert_eq!(single, [17.0]);
+}

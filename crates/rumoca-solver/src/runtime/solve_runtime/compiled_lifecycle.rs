@@ -3,6 +3,7 @@
 use super::*;
 
 mod condition_batches;
+mod guarded;
 mod root_batches;
 #[cfg(test)]
 mod tests;
@@ -322,7 +323,7 @@ pub(super) struct CompiledLifecycle {
     dynamic_deadlines: CompiledPrograms,
     runtime_assignments: CompiledPrograms,
     post_commit_assignments: CompiledPrograms,
-    pub(super) guarded: Box<[Rc<dyn CompiledSolveExpression>]>,
+    pub(super) guarded: guarded::GuardedPrograms,
     pub(super) settle: condition_batches::SettleBatches,
     pub(super) condition_memory: Option<condition_batches::DiscreteBatch>,
 }
@@ -346,28 +347,7 @@ impl CompiledLifecycle {
         let model = source.model();
         let discrete = &model.problem.discrete;
         let compile = |label, block| CompiledPrograms::new(label, block, backend);
-        let guarded = guarded
-            .iter()
-            .enumerate()
-            .map(|(index, prepared)| {
-                let block = solve::ScalarProgramBlock::with_program_spans(
-                    vec![prepared.program().to_vec()],
-                    vec![prepared.span()],
-                )
-                .map_err(|error| EvalSolveError::InvalidRow {
-                    message: error.to_string(),
-                    span: Some(prepared.span()),
-                })?;
-                backend.compile_expression(&block).map_err(|message| {
-                    EvalSolveError::CompiledExecution {
-                        message: format!(
-                            "required guarded assignment {index} could not be lowered: {message}"
-                        ),
-                        span: Some(prepared.span()),
-                    }
-                })
-            })
-            .collect::<Result<Box<[_]>, _>>()?;
+        let guarded = guarded::GuardedPrograms::prepare(discrete, coverage, guarded, backend)?;
         let roots = Rc::new(CompiledPrograms::event(
             source,
             solve::RetainedAssertionSource::RootConditions,
