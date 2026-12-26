@@ -588,7 +588,7 @@ fn validate_tensor_target_reads(
     expected_subscripts: &[Subscript],
 ) -> Result<(), ToDaeError> {
     struct CurrentTargetRead<'target> {
-        calls: &'target flat::Model,
+        calls: rumoca_core::CallResultWalk<'target>,
         targets: &'target HashSet<VarName>,
         available: &'target HashSet<VarName>,
         expected_subscripts: &'target [Subscript],
@@ -597,7 +597,7 @@ fn validate_tensor_target_reads(
 
     impl rumoca_core::ExpressionVisitor for CurrentTargetRead<'_> {
         fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
-            if let Some(call) = rumoca_core::CallResultTable::call_result(self.calls, id) {
+            if let Some(call) = self.calls.first_visit(id) {
                 self.visit_expression(call);
             }
         }
@@ -623,8 +623,7 @@ fn validate_tensor_target_reads(
     }
 
     let mut proof = CurrentTargetRead {
-        calls: flat,
-
+        calls: rumoca_core::CallResultWalk::new(flat),
         targets,
         available,
         expected_subscripts,
