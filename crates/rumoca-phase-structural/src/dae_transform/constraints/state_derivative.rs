@@ -105,9 +105,12 @@ impl<'dae> StateDerivativeWalk<'_, 'dae> {
             }
             dae::ExpressionOperation::Literal(_)
             | dae::ExpressionOperation::Range(_)
-            | dae::ExpressionOperation::Coordinate(
-                dae::CoordinateView::Parameter(_) | dae::CoordinateView::Time,
-            ) => true,
+            | dae::ExpressionOperation::Coordinate(dae::CoordinateView::Time) => true,
+            dae::ExpressionOperation::Coordinate(value)
+                if super::super::differentiation::held_between_events(value) =>
+            {
+                true
+            }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(
                 parameter,
             )) => context

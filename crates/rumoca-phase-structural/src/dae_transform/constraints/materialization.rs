@@ -499,13 +499,12 @@ fn materialize_algebraic<'dae>(
         })
 }
 
-/// A coordinate whose value the parameters or the environment give: no state
+/// A coordinate whose value the parameters, event stores, or environment give: no state
 /// enters the materialized value through it.
 const fn is_known(coordinate: dae::CoordinateView<'_>) -> bool {
-    matches!(
-        coordinate,
-        dae::CoordinateView::Parameter(_)
-            | dae::CoordinateView::Time
-            | dae::CoordinateView::Input(_)
-    )
+    super::super::differentiation::held_between_events(coordinate)
+        || matches!(
+            coordinate,
+            dae::CoordinateView::Time | dae::CoordinateView::Input(_)
+        )
 }

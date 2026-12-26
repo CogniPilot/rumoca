@@ -1627,7 +1627,8 @@ fn is_differentiable_coordinate<'dae>(
     visited: &mut VisitMarks,
 ) -> bool {
     match coordinate {
-        dae::CoordinateView::Parameter(_) | dae::CoordinateView::Time => true,
+        value if super::differentiation::held_between_events(value) => true,
+        dae::CoordinateView::Time => true,
         dae::CoordinateView::Input(input) => facts.input_derivative(input.index(), 1).is_some(),
         dae::CoordinateView::State(state) => state != demoted,
         dae::CoordinateView::Algebraic(algebraic) => {

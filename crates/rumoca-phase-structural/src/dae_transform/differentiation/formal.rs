@@ -22,9 +22,9 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             {
                 return Ok(None);
             }
-            dae::CoordinateView::Parameter(_)
-            | dae::CoordinateView::Time
-            | dae::CoordinateView::FunctionParameter(_) => return Ok(None),
+            dae::CoordinateView::Time | dae::CoordinateView::FunctionParameter(_) => {
+                return Ok(None);
+            }
             _ => return Err(unsupported("formal derivative coordinate", 0, provenance)),
         };
         let derivative = self.variables[variable as usize]

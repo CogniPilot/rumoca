@@ -28,6 +28,18 @@ use super::equalities::{DerivativeAnchors, EqualityAnchor, EqualitySign, is_time
 use super::expressions::ExpressionRebuilder;
 use super::variables::TargetVariable;
 
+/// MLS Appendix B.1b holds a discrete Real and its left limit between
+/// events. Neither is a time-invariant coefficient: a rebuilt value must
+/// still read its own coordinate after an event.
+pub(super) const fn held_between_events(coordinate: dae::CoordinateView<'_>) -> bool {
+    matches!(
+        coordinate,
+        dae::CoordinateView::Parameter(_)
+            | dae::CoordinateView::DiscreteReal(_)
+            | dae::CoordinateView::PreDiscreteReal(_)
+    )
+}
+
 impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 'storage, 'target> {
     /// Differentiate only under the certificate collected for this exact
     /// residual from the finalized source DAE.
@@ -322,13 +334,15 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         order: u8,
         provenance: dae::DaeProvenance,
     ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
+        if held_between_events(coordinate) {
+            return Ok(Derivative::Zero);
+        }
         if self.formal_products.is_some()
             && let Some(derivative) = self.formal_coordinate(coordinate, order, provenance)?
         {
             return Ok(derivative);
         }
         match coordinate {
-            dae::CoordinateView::Parameter(_) => Ok(Derivative::Zero),
             dae::CoordinateView::Input(input) => {
                 let derivative = self
                     .facts
@@ -664,8 +678,8 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         provenance: dae::DaeProvenance,
     ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
         match coordinate {
-            dae::CoordinateView::Parameter(_)
-            | dae::CoordinateView::Time
+            value if held_between_events(value) => self.rebuild(source_id),
+            dae::CoordinateView::Time
             | dae::CoordinateView::Input(_)
             | dae::CoordinateView::State(_) => self.rebuild(source_id),
             dae::CoordinateView::FunctionParameter(parameter) => {

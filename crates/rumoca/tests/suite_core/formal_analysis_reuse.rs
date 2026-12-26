@@ -105,3 +105,30 @@ end Branch;
         });
     }
 }
+
+#[test]
+fn pulse_slope_is_held_during_continuous_differentiation() {
+    for factor in ["slope", "pre(slope)"] {
+        let source = format!(
+            r#"
+model Pulse
+  discrete Real slope(start=1, fixed=true);
+  Real x;
+  Real v;
+equation
+  der(x) = v;
+  x = if time < 1 then time else 1 + (time - 1) * {factor};
+  when time >= 1 then
+    slope = 2;
+  end when;
+end Pulse;
+"#
+        );
+        let compiled = Compiler::new()
+            .model("Pulse")
+            .compile_str(&source, "Pulse.mo")
+            .unwrap();
+        let formal = construct_formal_derivatives(&compiled.dae).unwrap();
+        formal.inspect(|system| assert_eq!(system.formal_dimension(), 0));
+    }
+}
