@@ -3,7 +3,7 @@
 //! Unknown inputs stay symbolic. Array projections select existing source
 //! elements; they never instantiate tensor coordinates or a function body.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use rumoca_core::{IntegerBinaryOperator, eval_integer_binary};
 use rumoca_ir_dae as dae;
@@ -15,14 +15,14 @@ type VisitKey = (u32, Vec<u32>, Vec<usize>);
 enum Purpose<'points, 'dae> {
     Branch,
     DomainPoint(&'points [(dae::DomainId<'dae>, Vec<i64>)]),
-    // The declaration still executes the entire call. A proof may look
+    // The owner still executes the entire call. A proof may look
     // through an assigned result without discharging the call's effects.
-    RetainedBinding { remaining: usize },
+    RetainedBinding,
 }
 
 struct ScalarSelection<'points, 'dae> {
     view: dae::DaeView<'dae>,
-    active: BTreeSet<VisitKey>,
+    visited: BTreeMap<VisitKey, Option<dae::DaeLiteral>>,
     purpose: Purpose<'points, 'dae>,
 }
 
@@ -48,7 +48,7 @@ fn is_zero(value: Option<dae::DaeLiteral>) -> bool {
 }
 
 impl<'dae> FunctionCallContext<'dae> {
-    /// A scalar field of a retained, fixed declaration has value zero
+    /// A scalar field of a retained declaration has value zero
     /// wherever its Modelica call succeeds. This never licenses eliminating
     /// the declaration or replacing any call in an executed expression.
     pub(crate) fn retained_field_is_zero(
@@ -66,8 +66,8 @@ impl<'dae> FunctionCallContext<'dae> {
         // A large or cyclic value graph can always keep the original edge.
         let mut selection = ScalarSelection {
             view,
-            active: BTreeSet::new(),
-            purpose: Purpose::RetainedBinding { remaining: 256 },
+            visited: BTreeMap::new(),
+            purpose: Purpose::RetainedBinding,
         };
         is_zero(selection.resolve(binding, &Self::default(), &[]))
     }
@@ -87,7 +87,7 @@ impl<'dae> FunctionCallContext<'dae> {
         let context = self.scoped_to_expression(view, expression);
         ScalarSelection {
             view,
-            active: BTreeSet::new(),
+            visited: BTreeMap::new(),
             purpose: Purpose::Branch,
         }
         .branch(operands, &context)
@@ -106,7 +106,7 @@ impl<'dae> FunctionCallContext<'dae> {
         }
         match (ScalarSelection {
             view,
-            active: BTreeSet::new(),
+            visited: BTreeMap::new(),
             purpose: Purpose::DomainPoint(domain_points),
         })
         .resolve(expression, &Self::default(), &[])?
@@ -123,17 +123,16 @@ impl<'dae> ScalarSelection<'_, 'dae> {
         operands: dae::ExpressionOperands<'dae>,
         context: &FunctionCallContext<'dae>,
     ) -> Option<dae::ExprId<'dae>> {
-        for ordinal in (0..operands.len().checked_sub(1)?).step_by(2) {
-            let dae::DaeLiteral::Boolean(condition) =
-                self.resolve(operands.get(ordinal)?, context, &[])?
-            else {
+        let choice = operands.conditional()?;
+        for (guard, selected) in choice.branches() {
+            let dae::DaeLiteral::Boolean(condition) = self.resolve(guard, context, &[])? else {
                 return None;
             };
             if condition {
-                return operands.get(ordinal + 1);
+                return Some(selected);
             }
         }
-        operands.get(operands.len() - 1)
+        Some(choice.fallback())
     }
 
     fn resolve(
@@ -142,24 +141,27 @@ impl<'dae> ScalarSelection<'_, 'dae> {
         context: &FunctionCallContext<'dae>,
         indices: &[usize],
     ) -> Option<dae::DaeLiteral> {
-        if let Purpose::RetainedBinding { remaining } = &mut self.purpose {
-            *remaining = remaining.checked_sub(1)?;
-        }
         let context = context.scoped_to_expression(self.view, expression);
         let key = (
             expression.index(),
-            context
-                .frames
-                .iter()
-                .map(|frame| frame.call.index())
-                .collect(),
+            context.call_path().map(|call| call.index()).collect(),
             indices.to_vec(),
         );
-        if !self.active.insert(key.clone()) {
+        if let Some(value) = self.visited.get(&key) {
+            return value.clone();
+        }
+        // Retained proofs can join many paths. Bound the number of distinct
+        // source projections, including active expressions marked unknown.
+        if self.retained() && self.visited.len() >= 256 {
             return None;
         }
+        self.visited.insert(key.clone(), None);
         let value = self.resolve_operation(expression, &context, indices);
-        self.active.remove(&key);
+        if self.retained() {
+            self.visited.insert(key, value.clone());
+        } else {
+            self.visited.remove(&key);
+        }
         value
     }
 
@@ -216,6 +218,18 @@ impl<'dae> ScalarSelection<'_, 'dae> {
             {
                 self.resolve(definition.rhs(), context, indices)
             }
+            dae::ExpressionOperation::FunctionConditionalOutput {
+                conditional, value, ..
+            } if self.retained() => self.assigned(conditional, value, context, indices),
+            dae::ExpressionOperation::Conditional(operands) if self.retained() => {
+                let choice = operands.conditional()?;
+                self.consensus(
+                    choice.branches(),
+                    choice.fallback(),
+                    context,
+                    |this, expr| this.resolve(expr, context, indices),
+                )
+            }
             dae::ExpressionOperation::Conditional(operands) => {
                 let branch = self.branch(operands, context)?;
                 self.resolve(branch, context, indices)
@@ -254,12 +268,64 @@ impl<'dae> ScalarSelection<'_, 'dae> {
     }
 
     fn retained(&self) -> bool {
-        matches!(self.purpose, Purpose::RetainedBinding { .. })
+        matches!(self.purpose, Purpose::RetainedBinding)
     }
 
-    // Only signs, literal comparisons and an annihilating scalar factor
-    // contribute to a retained-field proof. In particular, a rounded result
-    // of a calculation is never evidence for a structurally zero edge.
+    // An unknown guard makes both its branch and the remainder reachable.
+    // A proven true guard ends the choice, including after unknown guards.
+    fn consensus<T>(
+        &mut self,
+        branches: impl Iterator<Item = (dae::ExprId<'dae>, T)>,
+        fallback: T,
+        context: &FunctionCallContext<'dae>,
+        project: impl Fn(&mut Self, T) -> Option<dae::DaeLiteral>,
+    ) -> Option<dae::DaeLiteral> {
+        let mut common = None;
+        let choices = branches.map(|(guard, branch)| (Some(guard), branch));
+        for (guard, branch) in choices.chain([(None, fallback)]) {
+            let last = match guard.map(|id| self.resolve(id, context, &[])) {
+                Some(Some(dae::DaeLiteral::Boolean(false))) => continue,
+                Some(Some(dae::DaeLiteral::Boolean(true))) | None => true,
+                _ => false,
+            };
+            let value = project(self, branch)?;
+            if common.as_ref().is_some_and(|previous| previous != &value) {
+                return None;
+            }
+            if last {
+                return Some(value);
+            }
+            common = Some(value);
+        }
+        None
+    }
+
+    fn assigned(
+        &mut self,
+        conditional: dae::FunctionConditionalId<'dae>,
+        value: dae::FunctionValueId<'dae>,
+        context: &FunctionCallContext<'dae>,
+        indices: &[usize],
+    ) -> Option<dae::DaeLiteral> {
+        let choice = self.view.function_conditional(conditional)?;
+        self.consensus(
+            choice.conditions().zip(choice.branches()),
+            choice.fallback(),
+            context,
+            |this, branch| match branch.outgoing(value)? {
+                dae::FunctionAssignedState::Unassigned => None,
+                dae::FunctionAssignedState::Assigned(id) => {
+                    this.resolve(this.view.function_definition(id)?.rhs(), context, indices)
+                }
+                dae::FunctionAssignedState::Conditional { owner, value } => {
+                    this.assigned(owner, value, context, indices)
+                }
+            },
+        )
+    }
+
+    // A retained owner still executes every operand, including divisions.
+    // Rounded arithmetic can never prove a structurally zero edge.
     fn retained_binary(
         &mut self,
         operator: dae::BinaryOperator,
@@ -277,7 +343,17 @@ impl<'dae> ScalarSelection<'_, 'dae> {
             Op::Multiply | Op::ElementwiseMultiply => (is_zero(self.resolve(lhs, context, &[]))
                 || is_zero(self.resolve(rhs, context, &[])))
             .then_some(dae::DaeLiteral::Real(0.0)),
-            Op::Equal
+            Op::Divide | Op::ElementwiseDivide => {
+                is_zero(self.resolve(lhs, context, &[])).then_some(dae::DaeLiteral::Real(0.0))
+            }
+            Op::Add | Op::ElementwiseAdd | Op::Subtract | Op::ElementwiseSubtract => {
+                (is_zero(self.resolve(lhs, context, &[]))
+                    && is_zero(self.resolve(rhs, context, &[])))
+                .then_some(dae::DaeLiteral::Real(0.0))
+            }
+            Op::And
+            | Op::Or
+            | Op::Equal
             | Op::NotEqual
             | Op::Less
             | Op::LessEqual

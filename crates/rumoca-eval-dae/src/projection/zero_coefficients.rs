@@ -138,6 +138,9 @@ impl<'dae> ZeroCoefficients<'dae> {
                         self.prove(view, value, scalar, Reach::OwnerValue, active)
                     })
             }
+            dae::ExpressionOperation::Field { .. } if reach == Reach::OwnerValue => {
+                crate::FunctionCallContext::retained_field_is_zero(view, expression)
+            }
             dae::ExpressionOperation::Binary { operator, lhs, rhs }
                 if reach == Reach::OwnerValue && scalar_operands(view, node, lhs, rhs) =>
             {

@@ -130,6 +130,49 @@ equation
   a.factor * j = time - y;
   der(y) = j;
 end TunableCoefficient;
+
+record Switched
+  Real factor;
+  Real mark;
+end Switched;
+
+function makeSwitched
+  input Real gate;
+  input Real n;
+  input Real fallback;
+  output Switched s;
+protected
+  Real u;
+  Real mark;
+algorithm
+  if gate > 0.0 then
+    u := 0.0 * n;
+    assert(n > 1, "active arm");
+    mark := gate;
+  else
+    if gate < -1 then
+      u := fallback;
+      mark := gate + 1;
+    else
+      u := 0.0 / n;
+      mark := gate;
+    end if;
+  end if;
+  s.factor := u + (if gate > -2 then 0.0 else 0.0 * n);
+  s.mark := mark;
+  assert(n >= 0, "negative length");
+end makeSwitched;
+
+model RetainedSwitch
+  parameter Real n = 4;
+  Switched a = makeSwitched(time - 0.05, n, 0.0);
+  Real x;
+  Real i;
+equation
+  a.factor * der(x) = time - x;
+  i = a.mark;
+end RetainedSwitch;
+
 "#;
 
 fn returned_coefficient(model: &str, length: f64) -> Result<Vec<(String, f64)>, String> {
@@ -178,4 +221,15 @@ fn a_tunable_parent_of_a_returned_field_keeps_its_derivative() {
         (actual - (1.0 - (-0.1_f64).exp())).abs() < 1e-6,
         "j={actual}"
     );
+}
+
+#[test]
+fn continuous_returned_field_requires_agreement_of_all_reachable_assignments() {
+    let values = returned_coefficient("RetainedSwitch", 4.0).unwrap();
+    for (name, expected) in [("x", 0.1), ("i", 0.05), ("a.factor", 0.0)] {
+        let (_, actual) = values.iter().find(|(key, _)| key == name).unwrap();
+        assert!((actual - expected).abs() < 1e-9, "{name}={actual}");
+    }
+    let error = returned_coefficient("RetainedSwitch", 1.0).unwrap_err();
+    assert!(error.contains("active arm"), "{error}");
 }
