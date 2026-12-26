@@ -80,3 +80,7 @@ packages/sim/node_modules
 packages/asset-site/node_modules
 packages/asset-site/dist
 packages/asset-site/dist.manifest.json
+
+# Local notebook builds and products cached by the compiler
+.jupyterlite.doit.db*
+.rumoca-products/

@@ -1,4 +1,5 @@
 import {fleetProtocol} from './fleet-protocol.mjs';
+import {oceanSkyModes} from './ocean-lighting.mjs';
 import {duckChoirRadio} from './microduck-chorale.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {fleetLifts,seatRider} from './stern-lift.mjs';
@@ -238,7 +239,7 @@ export function fleet(T,scene,roomName,status,weather,crew,laps,onImagingHit,cha
     wind:v=>Number.isFinite(v)&&v>=0&&v<=12.86,
     bearing:v=>Number.isFinite(v)&&Math.abs(v)<=Math.PI*2,
     sea:v=>['0','.45','1.1','1.5'].includes(v),
-    sky:v=>['Day','Sunset','Moonlit','Cycle'].includes(v),
+    sky:v=>oceanSkyModes.includes(v),
     storm:v=>typeof v==='boolean'
   };
   function changeWeather(key,value){

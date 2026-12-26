@@ -203,8 +203,11 @@ impl Runner {
             &input.to_le_bytes()
         );
         let result = self.memory.data(&self.store)[..self.p]
-            .chunks_exact(8)
-            .map(|bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(u64::from_le_bytes)
             .collect();
         if status != 0 {
             assert_eq!(&self.memory.data(&self.store)[..self.p], vec![0xa5; self.p]);

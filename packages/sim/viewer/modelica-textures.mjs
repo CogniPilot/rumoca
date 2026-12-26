@@ -1,3 +1,27 @@
+import {ClampToEdgeWrapping, MirroredRepeatWrapping, RepeatWrapping} from './vendor/three.module.mjs';
+
+const addressModes = new Map([
+  [ClampToEdgeWrapping, 'clamp-to-edge'],
+  [RepeatWrapping, 'repeat'],
+  [MirroredRepeatWrapping, 'mirror-repeat'],
+]);
+
+export function modelicaTextureSamplers(device) {
+  const samplers = new Map();
+  return (addressModeU, addressModeV) => {
+    const key = addressModeU + '/' + addressModeV;
+    if (!samplers.has(key)) {
+      samplers.set(key, device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+        maxAnisotropy: 8, addressModeU, addressModeV}));
+    }
+    return samplers.get(key);
+  };
+}
+
+export function modelicaTextureAddress(map) {
+  return [addressModes.get(map?.wrapS) ?? 'repeat', addressModes.get(map?.wrapT) ?? 'repeat'];
+}
+
 // Average adjacent texels once when uploading a color texture. The sRGB
 // attachment encodes the linear average for the next level to sample.
 const mipmap = `

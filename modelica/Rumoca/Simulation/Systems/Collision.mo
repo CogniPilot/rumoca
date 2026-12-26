@@ -1,5 +1,25 @@
 within Rumoca.Simulation.Systems;
-model Collision "Pairwise sphere contacts among every Collidable entity"
+model Collision "World contact service for fixed scenery and moving frames"
+  import Kind = Rumoca.Collision.ShapeKind;
+  parameter Integer nBoxes(min=0)=0;
+  parameter Real boxes[nBoxes,7]=zeros(nBoxes,7) "Fixed box centers, half extents and yaw in ENU";
+  parameter Integer boxEntity[nBoxes](each min=0)={i for i in 1:nBoxes};
+  parameter Integer boxShape[nBoxes](each min=1)=fill(1,nBoxes);
+  Robotics.FixedBatch fixed "StaticShapes assembled alongside the world's obstacle boxes";
+  extends RigidContacts(
+    nStatic=nBoxes+fixed.n,staticKind=cat(1,fill(Kind.Box,nBoxes),fixed.kind),
+    staticR=cat(1,boxes[:,1:3],fixed.r),staticSize=cat(1,boxes[:,4:6],fixed.size),
+    staticT=cat(1,{worldToBox(boxes[i,7]) for i in 1:nBoxes},fixed.T),
+    staticEntity=cat(1,boxEntity,fixed.entity),staticShape=cat(1,boxShape,fixed.shape),
+    staticMaterial=cat(1,fill(1,nBoxes),fixed.material),staticGroup=cat(1,fill(1,nBoxes),fixed.group));
+
+  function worldToBox "ENU axes to box axes"
+    input Real yaw(unit="rad");
+    output Real rotation[3,3];
+  algorithm
+    rotation:=[cos(yaw),sin(yaw),0; -sin(yaw),cos(yaw),0; 0,0,1];
+  end worldToBox;
+
   parameter Integer nEntities(min=0)=0;
   Robotics.CollidableSlot bodies[nEntities](each maxContacts=max(nEntities - 1, 0))
     "Row k of entity i is its contact with entity k, skipping itself";

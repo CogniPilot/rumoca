@@ -102,7 +102,7 @@ pub struct CompiledRetainedEventWasm {
     scratch: RefCell<Vec<u64>>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     runtime: crate::WasmKernelRuntime,
-    #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+    #[cfg(host_engine)]
     runtime: crate::host_runtime::HostKernelRuntime,
 }
 
@@ -110,7 +110,7 @@ impl CompiledRetainedEventWasm {
     pub fn compile(source: solve::RetainedEventProgram) -> Result<Self, WasmCompileError> {
         if !cfg!(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         )) {
             return Err(WasmCompileError::Input(
                 "event programs have no admitted engine on this target".into(),
@@ -128,7 +128,7 @@ impl CompiledRetainedEventWasm {
         } = EmittedRetainedEventWasm::emit(source)?;
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let runtime = crate::WasmKernelRuntime::new_named(artifact.module_bytes(), "eval_private")?;
-        #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+        #[cfg(host_engine)]
         let runtime = crate::host_runtime::HostKernelRuntime::new_named(
             artifact.module_bytes(),
             "eval_private",
@@ -148,10 +148,7 @@ impl CompiledRetainedEventWasm {
             source_key,
             invocations,
             scratch,
-            #[cfg(any(
-                all(target_arch = "wasm32", target_os = "unknown"),
-                all(feature = "host-engine", not(target_arch = "wasm32"))
-            ))]
+            #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
             runtime,
         })
     }
@@ -202,18 +199,16 @@ impl CompiledRetainedEventWasm {
         time: f64,
         scratch: &mut [u64],
     ) -> Result<u32, WasmCompileError> {
-        #[cfg(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
-        ))]
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            self.runtime.call_private(y, p, time, scratch)
+        }
+        #[cfg(host_engine)]
         {
             self.runtime
                 .call_native(&mut y.to_vec(), p, time, scratch, &mut [])
         }
-        #[cfg(not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
-        )))]
+        #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         {
             let _ = (y, p, time, scratch);
             Err(WasmCompileError::Input(

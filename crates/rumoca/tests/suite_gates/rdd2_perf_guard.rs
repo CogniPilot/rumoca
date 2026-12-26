@@ -221,7 +221,7 @@ fn cpu_totals() -> Option<(u64, u64)> {
 fn busy_fraction(before: (u64, u64), after: (u64, u64)) -> Option<f64> {
     let idle_delta = after.0.checked_sub(before.0)?;
     let total_delta = after.1.checked_sub(before.1)?;
-    (total_delta > 0).then(|| 1.0 - (idle_delta as f64 / total_delta as f64))
+    (total_delta > 0).then_some(1.0 - (idle_delta as f64 / total_delta as f64))
 }
 
 #[test]

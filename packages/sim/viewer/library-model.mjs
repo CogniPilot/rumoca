@@ -10,13 +10,25 @@ export function libraryModel(address) {
 }
 
 // The bytes of a model at address: a library model's from its x.glb.gz.
-export async function modelBytes(address, {signal} = {}) {
+export async function modelBytes(address, {signal, onProgress} = {}) {
   const url = new URL(address);
   if (libraryModel(url)) url.pathname += '.gz';
   const response = await fetch(url, {signal});
   if (!response.ok) throw Error(`The model ${address} could not be loaded (${response.status}).`);
   if (!libraryModel(address)) return response.arrayBuffer();
-  return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  let stream = response.body;
+  const total = Number(response.headers.get('content-length'));
+  if (onProgress && total > 0) {
+    let received = 0;
+    stream = stream.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        received += chunk.byteLength;
+        onProgress(Math.min(1, received / total));
+        controller.enqueue(chunk);
+      },
+    }));
+  }
+  return new Response(stream.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
 // The parsed model at address, with loader (a GLTFLoader) or a new one.

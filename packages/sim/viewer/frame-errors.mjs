@@ -13,7 +13,7 @@ export function showPageError(error, {title = 'The simulator stopped', part = fa
   if (screen) {
     byId('startupTitle').textContent = title;
     byId('startupStatus').textContent = message;
-    byId('startupProgress').hidden = true;
+    (byId('startupMeter') ?? byId('startupProgress')).hidden = true;
     screen.hidden = false;
     offerReload(byId('startupRetry'));
     return;

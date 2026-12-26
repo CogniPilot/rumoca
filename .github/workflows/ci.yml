@@ -629,6 +629,19 @@ jobs:
           # writers' objects must fit the 10 GB cache beside its other entries.
           writes: ${{ matrix.part == 'test' || (matrix.part == 'lint' && matrix.os == 'windows-2025') }}
 
+      - name: Verify Modelica GUI layouts
+        if: matrix.part == 'test'
+        run: cargo xtask verify gui
+
+      - name: Upload Modelica GUI previews
+        if: matrix.part == 'test' && !cancelled()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gui-layout-${{ matrix.os }}
+          path: target/gui-layout/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Cache MSL
         uses: actions/cache@v5
         continue-on-error: true
@@ -1134,6 +1147,8 @@ jobs:
           nix develop .#${{ matrix.nix_shell }} --command bash <<'EOF'
           set -euo pipefail
           cargo build -p rumoca
+          cargo sim-gui --check
+          node --test packages/sim/test/session-matrix.test.mjs
           rumoca="$PWD/target/debug/rumoca"
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
           export JCO_TRANSPILE="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
@@ -3274,6 +3289,12 @@ jobs:
           node packages/sim/check-indianapolis-crossing.mjs "$work/city-runtime/indianapolis" \
             modelica/packs/RumPakCities/Worlds/Indianapolis/Resources/Visualization/districts.json
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
+            -m "RumPakStd.Worlds.PurdueAirport.Flight" --target fmi-ls-wasm -o "$work/purdue-airport"
+          fmu="$work/purdue-airport/RumPakStd_Worlds_PurdueAirport_Flight.fmu"
+          node packages/sim/check-fmu-compliance.mjs "$fmu"
+          node packages/sim/build-runtime.mjs "$fmu" "$work/city-runtime/purdue-airport" \
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+          target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
           node packages/sim/check-fmu-compliance.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
@@ -3286,6 +3307,8 @@ jobs:
           node packages/sim/build-runtime.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu" "$work/city-runtime/hobie-on-land" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library" --render-ast "$work/hobie-render.ast.json"
           node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
+          node packages/sim/build-planet-shaders.mjs target/release/rumoca "$library" "$work/modelica-render"
+          node packages/sim/build-weather-runtime.mjs target/release/rumoca "$library" "$CC_wasm32_wasip2" "$work/modelica-render/weather.wasm"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
@@ -3316,7 +3339,8 @@ jobs:
           node packages/sim/check-unpack.mjs
           node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
           node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated" \
-            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers"
+            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers" \
+            --planet-shaders "$RUNNER_TEMP/sim-runtime/modelica-render"
           EOS
 
       - name: Pack the library, runtimes, /sim inputs and compiler
@@ -3459,7 +3483,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca|asset-site)/|modelica/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca|asset-site)/|crates/rumoca-bind-(python|wasm)/|modelica/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
             echo "assemble=true" >> "$GITHUB_OUTPUT"
           else
             echo "assemble=false" >> "$GITHUB_OUTPUT"
@@ -3564,6 +3588,49 @@ jobs:
 
           echo "=== GitHub Pages content ==="
           find gh-pages -type f
+          EOF
+
+      - name: Set up Python for the F-16 browser lab
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/playground/labs/f16/build.mjs') != ''
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - name: Build the F-16 browser lab
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/playground/labs/f16/build.mjs') != ''
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/rumoca-lab-venv"
+          export PATH="$RUNNER_TEMP/rumoca-lab-venv/bin:$PATH"
+          python -m pip install 'jupyterlite-core==0.9.0' \
+            'jupyterlite-pyodide-kernel==0.9.0' 'jupyter-server==2.17.0' 'pyodide-build==0.39.1'
+          rustup target add wasm32-unknown-emscripten
+          pyodide xbuildenv install --path "$RUNNER_TEMP/pyodide-xbuild" 314.0.8
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rumoca-pyodide-target"
+          export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+          pyodide build crates/rumoca-bind-python --xbuildenv-path "$RUNNER_TEMP/pyodide-xbuild" \
+            --outdir "$RUNNER_TEMP/rumoca-pyodide-wheels"
+          wheels=("$RUNNER_TEMP"/rumoca-pyodide-wheels/rumoca-*-cp314-cp314-pyemscripten_2026_0_wasm32.whl)
+          test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
+          .github/scripts/ensure-msl-release-zip.sh
+          pkg_name=release-full-web
+          if [[ ! -d "gh-pages/pkg/$pkg_name" ]]; then
+            pkg_name=release-full-web-rayon
+          fi
+          nix develop .#docs --command bash -c '
+            export PATH="$RUNNER_TEMP/rumoca-lab-venv/bin:$PATH"
+            node packages/playground/labs/f16/build.mjs gh-pages/labs/f16 "$1" "$2" \
+              --python "$RUNNER_TEMP/rumoca-lab-venv/bin/python"
+            node packages/sim/site-size.mjs gh-pages
+          ' bash "$pkg_name" "${wheels[0]}"
+          cat > gh-pages/user-guide/python-build.html <<EOF
+          <!doctype html>
+          <html lang="en"><meta charset="utf-8"><title>Matching Rumoca Python build</title>
+          <h1>Matching Rumoca Python build</h1>
+          <p>Source revision <code>$CI_SOURCE_SHA</code>.</p>
+          <p><a href="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts">Python wheel artifacts for this guide build</a></p>
+          <p>Choose the wheel for your operating system and architecture.</p>
+          </html>
           EOF
 
       # Before the site is uploaded: every ocean world opens from /sim's own module, in

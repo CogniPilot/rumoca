@@ -1,4 +1,6 @@
 {
+  "name": "Manta Ray",
+  "preview": {"scene":"MantaRay.glb","distance":11,"height":0,"lift":0.45},
   "tags": [
     "Marine animal"
   ]

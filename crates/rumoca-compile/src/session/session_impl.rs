@@ -709,29 +709,39 @@ impl Session {
         )
     }
 
+    pub(in crate::session) fn qualified_target_name<'a>(
+        &mut self,
+        name: &'a str,
+    ) -> std::borrow::Cow<'a, str> {
+        if !rumoca_core::has_top_level_dot(name)
+            && let Some(key) = self.model_key_query(name)
+        {
+            return key.qualified_name().into();
+        }
+        name.into()
+    }
+
     fn select_strict_model_closure(
         &mut self,
         tree: &ast::ClassTree,
         model_name: &str,
     ) -> ReachableModelClosure {
+        let name = self.qualified_target_name(model_name);
         if self
             .query_state
             .resolved
             .dependency_fingerprints
             .strict_compile_recovery
-            .is_some()
+            .as_ref()
+            .is_some_and(|cache| cache.covers(&name))
         {
             return self.reachable_model_closure_query(
                 tree,
                 ResolveBuildMode::StrictCompileRecovery,
-                model_name,
+                &name,
             );
         }
-        let qualified_name = (!rumoca_core::has_top_level_dot(model_name))
-            .then(|| self.model_key_query(model_name))
-            .flatten()
-            .map(|key| key.qualified_name());
-        select_model_closure(tree, qualified_name.as_deref().unwrap_or(model_name))
+        select_model_closure(tree, &name)
     }
 
     fn resolve_strict_target_from_tree(
@@ -1237,13 +1247,46 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<rumoca_ir_flat::Model, Box<StrictCompileFailure>> {
+        let name = self.qualified_target_name(model_name);
+        self.strict_flat_query(&name, |session, tree, mode| {
+            session.flat_model_query_impl(tree, mode, &name, false)
+        })
+    }
+
+    /// Inspect the typed occurrences that feed a strict Flat compile. The view
+    /// and Flat share a resolution and a single instantiation. Consume the
+    /// inspection only on success, since flattening can still reject the model.
+    pub fn compile_flat_inspected(
+        &mut self,
+        model_name: &str,
+        inspect: impl FnOnce(ComponentClasses<'_>),
+    ) -> std::result::Result<flat::Model, Box<StrictCompileFailure>> {
+        let name = self.qualified_target_name(model_name);
+        self.strict_flat_query(&name, |session, tree, mode| {
+            let typed = session.typed_model_query_impl(tree, mode, &name, false);
+            if let TypedModelOutcome::Success(overlay) = &typed {
+                inspect(ComponentClasses::new(tree, overlay));
+            }
+            let (outcome, warnings) = session.flatten_typed_model(tree, mode, &name, typed, false);
+            session
+                .connector_quantity_warnings_by_model
+                .insert(name.to_string(), warnings);
+            outcome
+        })
+    }
+
+    fn strict_flat_query(
+        &mut self,
+        model_name: &str,
+        query: impl FnOnce(&mut Self, &ast::ClassTree, ResolveBuildMode) -> FlatModelOutcome,
+    ) -> std::result::Result<flat::Model, Box<StrictCompileFailure>> {
         self.clear_policy_warnings(model_name);
         let target = self
             .resolve_strict_compilation_target(model_name)
             .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
         self.retain_strict_target_proof(model_name, &target);
         let tree = target.resolved.inner();
-        let outcome = self.flat_model_query_impl(tree, target.query_mode, model_name, false);
+        let outcome = query(self, tree, target.query_mode);
         let failed = match flat_artifact_or_failure(outcome) {
             Ok(artifact) => return Ok(artifact.flat),
             Err(failure) => dae_phase_result_from_dae(tree, model_name, failure),
@@ -1332,8 +1375,9 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<StrictCompilation, Box<StrictCompileReport>> {
-        let target = self.strict_target_with_report(model_name)?;
-        self.compile_strict_target_once(model_name, target)
+        let name = self.qualified_target_name(model_name);
+        let target = self.strict_target_with_report(&name)?;
+        self.compile_strict_target_once(&name, target)
     }
 
     /// Check strict-recovery compilation for the requested model and return coarse timing
@@ -1342,23 +1386,24 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> Result<StrictCheckTiming, String> {
+        let name = self.qualified_target_name(model_name);
         let total_started = maybe_start_timer();
 
         let build_resolved_started = maybe_start_timer();
         let target = self
-            .resolve_strict_target(model_name)
+            .resolve_strict_target(&name)
             .and_then(|target| {
                 admit_root(
                     &target.closure.compile_target,
-                    model_name,
+                    &name,
                     &target.resolved.inner().source_map,
                 )
-                .map_err(|failure| with_parse_causes(failure, &self.documents, model_name))?;
+                .map_err(|failure| with_parse_causes(failure, &self.documents, &name))?;
                 Ok(target)
             })
             .map_err(|failure| {
-                let requested = requested_missing_result_message(model_name, &failure.failures);
-                format_strict_failure_summary(model_name, requested, &failure.failures, 8)
+                let requested = requested_missing_result_message(&name, &failure.failures);
+                format_strict_failure_summary(&name, requested, &failure.failures, 8)
             })?;
         let target_resolution_ms = maybe_elapsed_duration(build_resolved_started)
             .map(|d| d.as_millis() as u64)
@@ -1368,19 +1413,15 @@ impl Session {
         let mut failures = Vec::new();
 
         let dae_query_started = maybe_start_timer();
-        let requested_result = self.dae_phase_result_query(tree, target.query_mode, model_name);
+        let requested_result = self.dae_phase_result_query(tree, target.query_mode, &name);
         let dae_phase_query_ms = maybe_elapsed_duration(dae_query_started)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let requested = dae_phase_result_requested_message(model_name, &requested_result);
-        failures.extend(dae_phase_result_to_failures(
-            tree,
-            model_name,
-            &requested_result,
-        ));
+        let requested = dae_phase_result_requested_message(&name, &requested_result);
+        failures.extend(dae_phase_result_to_failures(tree, &name, &requested_result));
         if !failures.is_empty() {
             return Err(format_strict_failure_summary(
-                model_name, requested, &failures, 8,
+                &name, requested, &failures, 8,
             ));
         }
 
@@ -1436,11 +1477,12 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<Box<DaeCompilationResult>, Box<StrictCompileFailure>> {
-        self.clear_policy_warnings(model_name);
+        let name = self.qualified_target_name(model_name);
+        self.clear_policy_warnings(&name);
         let target = self
-            .resolve_strict_compilation_target(model_name)
-            .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
-        self.compile_strict_target_dae(model_name, target)
+            .resolve_strict_compilation_target(&name)
+            .map_err(|failure| Box::new(strict_pre_phase_failure(&name, failure)))?;
+        self.compile_strict_target_dae(&name, target)
     }
 
     /// Read the selection recorded by the normal strict resolver.
@@ -1448,8 +1490,8 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> Option<StrictSourceSelection> {
-        self.cached_save_resolution_proof(model_name)?
-            .source_selection
+        let name = self.qualified_target_name(model_name);
+        self.cached_save_resolution_proof(&name)?.source_selection
     }
 
     /// Compile a selection restored by the native source cache using the same
@@ -1460,8 +1502,9 @@ impl Session {
         model_name: &str,
         selection: StrictSourceSelection,
     ) -> Option<Box<DaeCompilationResult>> {
-        let target = self.admit_source_selection(model_name, selection)?;
-        self.compile_strict_target_dae(model_name, target).ok()
+        let name = self.qualified_target_name(model_name);
+        let target = self.admit_source_selection(&name, selection)?;
+        self.compile_strict_target_dae(&name, target).ok()
     }
 
     /// Compile a restored source selection while retaining the admitted
@@ -1471,8 +1514,9 @@ impl Session {
         model_name: &str,
         selection: StrictSourceSelection,
     ) -> Option<StrictCompilation> {
-        let target = self.admit_source_selection(model_name, selection)?;
-        self.compile_strict_target_once(model_name, target).ok()
+        let name = self.qualified_target_name(model_name);
+        let target = self.admit_source_selection(&name, selection)?;
+        self.compile_strict_target_once(&name, target).ok()
     }
 
     fn admit_source_selection(
@@ -1568,8 +1612,9 @@ impl Session {
         model_name: &str,
         use_compile_cache: bool,
     ) -> std::result::Result<(StrictCompileReport, ResolvedTree), Box<StrictCompileReport>> {
-        let target = self.strict_target_with_report(model_name)?;
-        Ok(self.compile_admitted_strict_target(model_name, target, use_compile_cache))
+        let name = self.qualified_target_name(model_name);
+        let target = self.strict_target_with_report(&name)?;
+        Ok(self.compile_admitted_strict_target(&name, target, use_compile_cache))
     }
 
     fn strict_target_with_report(
@@ -1683,11 +1728,13 @@ impl Session {
         mode: ResolveBuildMode,
         model_name: &str,
     ) -> Fingerprint {
+        let name = self.qualified_target_name(model_name);
         self.query_state
             .resolved
             .dependency_fingerprints
             .get_or_insert_with(mode, || DependencyFingerprintCache::from_tree(tree))
-            .model_fingerprint(model_name)
+            .for_target(tree, &name)
+            .model_fingerprint(&name)
     }
 
     fn compile_models_with_cache(
@@ -1709,15 +1756,14 @@ impl Session {
             return vec![(name, result)];
         }
 
-        let dep_cache = self
-            .query_state
-            .resolved
-            .dependency_fingerprints
-            .get_or_insert_with(mode, || DependencyFingerprintCache::from_tree(tree));
-
         let models_with_fingerprints: Vec<(String, Fingerprint)> = model_names
             .iter()
-            .map(|name| (name.clone(), dep_cache.model_fingerprint(name)))
+            .map(|name| {
+                (
+                    name.clone(),
+                    self.model_dependency_fingerprint(tree, mode, name),
+                )
+            })
             .collect();
 
         let misses: Vec<(String, Fingerprint)> = models_with_fingerprints

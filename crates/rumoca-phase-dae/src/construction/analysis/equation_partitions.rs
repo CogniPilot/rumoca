@@ -140,7 +140,6 @@ pub(in crate::construction) fn equation_partition<'flat>(
     let Expression::Binary {
         op: OpBinary::Sub,
         lhs,
-        rhs: _,
         ..
     } = &equation.residual
     else {

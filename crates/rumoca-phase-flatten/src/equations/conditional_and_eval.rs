@@ -138,38 +138,30 @@ pub(super) struct ConditionalEquationContext<'a> {
     pub(super) def_map: Option<&'a crate::ResolveDefMap>,
 }
 
+pub(super) fn conditional_row_width(
+    branches: &[(ast::Expression, Vec<SimpleEquation>)],
+    otherwise: &[SimpleEquation],
+    index: usize,
+    context: &ConditionalEquationContext<'_>,
+) -> Option<usize> {
+    let width = |eq: &SimpleEquation| {
+        infer_simple_equation_scalar_count(&eq.lhs, &eq.rhs, context.prefix, context.ctx)
+    };
+    let count = width(&otherwise[index]);
+    branches
+        .iter()
+        .all(|(_, equations)| width(&equations[index]) == count)
+        .then_some(count)
+}
+
 pub(super) fn create_conditional_equation_from_simple(
     expanded_branches: &[(ast::Expression, Vec<SimpleEquation>)],
     else_simple_eqs: &[SimpleEquation],
     eq_idx: usize,
+    scalar_count: usize,
     context: &ConditionalEquationContext<'_>,
 ) -> Result<FlattenedEquations, FlattenError> {
     let first = &expanded_branches[0].1[eq_idx];
-    let scalar_count =
-        infer_simple_equation_scalar_count(&first.lhs, &first.rhs, context.prefix, context.ctx);
-    let counts_match = expanded_branches.iter().all(|(_, equations)| {
-        let equation = &equations[eq_idx];
-        infer_simple_equation_scalar_count(
-            &equation.lhs,
-            &equation.rhs,
-            context.prefix,
-            context.ctx,
-        ) == scalar_count
-    }) && {
-        let equation = &else_simple_eqs[eq_idx];
-        infer_simple_equation_scalar_count(
-            &equation.lhs,
-            &equation.rhs,
-            context.prefix,
-            context.ctx,
-        ) == scalar_count
-    };
-    if !counts_match {
-        return Err(FlattenError::unsupported_equation(
-            "dynamic if-equation branches have different scalar row counts",
-            context.span,
-        ));
-    }
     if scalar_count == 0 {
         return Ok(FlattenedEquations::default());
     }
@@ -511,8 +503,18 @@ pub(crate) fn try_eval_integer_with_ctx(
         } => token.text.parse().ok(),
 
         ast::Expression::ComponentReference(cr) => {
-            // Look up in parameter values with parent scope resolution
-            let val = lookup_parameter_in_scope(ctx, cr, prefix);
+            // MLS §5.3. A fixed package constant in an inherited equation
+            // belongs to its declaration even when the instance path differs.
+            let val = ctx
+                .declared_constants
+                .constant_id(cr)
+                .and_then(|_| {
+                    rumoca_eval_ast::eval::eval_integer_of_declared_constants(
+                        expr,
+                        &ctx.declared_constants,
+                    )
+                })
+                .or_else(|| lookup_parameter_in_scope(ctx, cr, prefix));
             #[cfg(feature = "tracing")]
             if val.is_none() {
                 let qualified_name = build_qualified_name(prefix, cr);

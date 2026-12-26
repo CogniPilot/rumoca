@@ -89,11 +89,11 @@ fn outer_parameter_modified_at_inner_disables_the_false_arm() {
     let disabled = disabled_paths(&overlay);
 
     assert!(
-        disabled.contains(&"rotor.simple".to_string()),
+        disabled.iter().any(|name| name == "rotor.simple"),
         "settings.use3D = true must disable `simple`; disabled = {disabled:?}"
     );
     assert!(
-        !disabled.contains(&"rotor.fancy".to_string()),
+        !disabled.iter().any(|name| name == "rotor.fancy"),
         "settings.use3D = true must keep `fancy`; disabled = {disabled:?}"
     );
     assert!(
@@ -113,11 +113,11 @@ fn outer_parameter_declaration_default_disables_the_other_arm() {
     let disabled = disabled_paths(&overlay);
 
     assert!(
-        disabled.contains(&"rotor.fancy".to_string()),
+        disabled.iter().any(|name| name == "rotor.fancy"),
         "default use3D = false must disable `fancy`; disabled = {disabled:?}"
     );
     assert!(
-        !disabled.contains(&"rotor.simple".to_string()),
+        !disabled.iter().any(|name| name == "rotor.simple"),
         "default use3D = false must keep `simple`; disabled = {disabled:?}"
     );
     assert!(
@@ -187,7 +187,7 @@ fn inner_modification_propagates_to_derived_real_parameters() {
     let disabled = disabled_paths(&overlay);
     let paths = component_paths(&overlay);
     assert!(
-        disabled.contains(&"body.sphere".to_string()),
+        disabled.iter().any(|name| name == "body.sphere"),
         "nominalLength = 0 must disable `sphere`; disabled = {disabled:?}"
     );
     assert!(
@@ -267,13 +267,16 @@ fn unmatched_outer_synthesizes_default_inner_and_decides_the_conditional() {
     let overlay = instantiate(BODY_WITHOUT_INNER_WORLD, "Standalone");
 
     assert!(
-        overlay.synthesized_inners.contains(&"world".to_string()),
+        overlay
+            .synthesized_inners
+            .iter()
+            .any(|name| name == "world"),
         "MLS §5.4 must synthesize a default inner `world`; synthesized = {:?}",
         overlay.synthesized_inners
     );
     let disabled = disabled_paths(&overlay);
     assert!(
-        !disabled.contains(&"body.sphere".to_string()),
+        !disabled.iter().any(|name| name == "body.sphere"),
         "the synthesized world's enableAnimation = true keeps `sphere`; disabled = {disabled:?}"
     );
     assert!(

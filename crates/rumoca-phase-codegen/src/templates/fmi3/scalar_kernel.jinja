@@ -729,6 +729,7 @@ static inline bool rmc_message_convert(RmcMessage* msg, int source, double value
 {%- endif %}
 {%- if rows.programs|length > 0 %}
 static {{ prefix }}Status rmc_message_rows(ModelInstance* m, double* rows) {
+    (void)m;
 {%- for program in rows.programs %}
     {
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;

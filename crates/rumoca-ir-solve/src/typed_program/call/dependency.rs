@@ -14,33 +14,6 @@ mod regions;
 mod substitution;
 pub(in crate::typed_program) mod value_projection;
 
-/// The followed work of derivations on this thread, for tests of the budgets.
-#[cfg(test)]
-pub(in crate::typed_program::call) mod followed_work {
-    use super::regions;
-
-    pub(in crate::typed_program::call) const PASS_BUDGET: usize = regions::FOLLOWED_PASS_BUDGET;
-    pub(in crate::typed_program::call) const WORK_BUDGET: usize = regions::FOLLOWED_WORK_BUDGET;
-
-    /// Forget every derivation so far.
-    pub(in crate::typed_program::call) fn reset() {
-        regions::FOLLOWED.with(|followed| {
-            followed.set((regions::FollowedWork::NONE, regions::FollowedWork::NONE))
-        });
-    }
-
-    /// A derivation starts: its followed work is counted from nothing.
-    pub(super) fn start() {
-        regions::FOLLOWED
-            .with(|followed| followed.set((regions::FollowedWork::NONE, followed.get().1)));
-    }
-
-    /// The followed work of the derivation charged the most since [`reset`].
-    pub(in crate::typed_program::call) fn most() -> regions::FollowedWork {
-        regions::FOLLOWED.with(|followed| followed.get().1)
-    }
-}
-
 use super::{SolveOperation, SolveProgramConstructionError, SolvePureCallTableView, TypedProgram};
 use crate::{SolvePureCallOwnerId, SolveRegisterId, SolveValueKind, SolveValueType};
 use accumulator::Dependencies;
@@ -822,5 +795,32 @@ fn derive_fold_state_dependencies(
             }
         }
         registers[destination.index()] = dependencies.finish();
+    }
+}
+
+/// The followed work of derivations on this thread, for tests of the budgets.
+#[cfg(test)]
+pub(in crate::typed_program::call) mod followed_work {
+    use super::regions;
+
+    pub(in crate::typed_program::call) const PASS_BUDGET: usize = regions::FOLLOWED_PASS_BUDGET;
+    pub(in crate::typed_program::call) const WORK_BUDGET: usize = regions::FOLLOWED_WORK_BUDGET;
+
+    /// Forget every derivation so far.
+    pub(in crate::typed_program::call) fn reset() {
+        regions::FOLLOWED.with(|followed| {
+            followed.set((regions::FollowedWork::NONE, regions::FollowedWork::NONE))
+        });
+    }
+
+    /// A derivation starts: its followed work is counted from nothing.
+    pub(super) fn start() {
+        regions::FOLLOWED
+            .with(|followed| followed.set((regions::FollowedWork::NONE, followed.get().1)));
+    }
+
+    /// The followed work of the derivation charged the most since [`reset`].
+    pub(in crate::typed_program::call) fn most() -> regions::FollowedWork {
+        regions::FOLLOWED.with(|followed| followed.get().1)
     }
 }

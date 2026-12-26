@@ -365,6 +365,7 @@ impl Session {
         model_name: &str,
     ) -> Fingerprint {
         let started = maybe_start_timer();
+        let name = self.qualified_target_name(model_name);
         let fingerprint = self
             .query_state
             .flat
@@ -372,7 +373,8 @@ impl Session {
             .dependency_fingerprints_by_mode
             .entry(mode)
             .or_insert_with(|| DependencyFingerprintCache::from_tree(tree))
-            .model_fingerprint(model_name);
+            .for_target(tree, &name)
+            .model_fingerprint(&name);
         let _ = maybe_elapsed_duration(started);
         fingerprint
     }

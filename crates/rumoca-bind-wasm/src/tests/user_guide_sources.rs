@@ -147,6 +147,21 @@ fn included_modelica_lines(page_dir: &Path, spec: &str, at: &str) -> Vec<String>
     let text = std::fs::read_to_string(repository_root().join(&repository_path))
         .unwrap_or_else(|error| panic!("{at}: {path}: {error}"));
     let lines: Vec<_> = text.lines().collect();
+    if let [anchor] = bounds.as_slice()
+        && anchor.starts_with(char::is_alphabetic)
+    {
+        let marker = |prefix: &str| {
+            let comment = format!("// {prefix}: {anchor}");
+            lines
+                .iter()
+                .position(|line| line.trim() == comment)
+                .unwrap_or_else(|| panic!("{at}: missing {comment}"))
+        };
+        return lines[marker("ANCHOR") + 1..marker("ANCHOR_END")]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+    }
     let (first, last) = include_line_range(&bounds, lines.len(), &format!("{at}: {path}"));
     lines[first - 1..last]
         .iter()
@@ -238,28 +253,8 @@ pub(super) fn guide_fences() -> Vec<GuideFence> {
 }
 
 #[test]
-fn user_guide_fence_inventory_preserves_every_embedded_source() {
+fn user_guide_scenarios_match_browser_roster() {
     let fences = guide_fences();
-    assert_eq!(
-        fences.len(),
-        59,
-        "review changes to embedded examples explicitly"
-    );
-    assert_eq!(
-        fences.iter().filter(|f| f.model_name().is_some()).count(),
-        23
-    );
-    assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 13);
-    let contexts: std::collections::BTreeSet<_> = fences
-        .iter()
-        .filter(|fence| fence.has_flag("fragment"))
-        .map(|fence| fence.fragment_context().expect("fragment context"))
-        .collect();
-    assert_eq!(
-        contexts.len(),
-        13,
-        "each exact fragment needs its own context"
-    );
     let scenarios: Vec<_> = fences
         .iter()
         .filter_map(GuideFence::scenario_path)
@@ -303,6 +298,31 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
             path.display()
         );
     }
+}
+
+#[test]
+fn user_guide_fence_inventory_preserves_every_embedded_source() {
+    let fences = guide_fences();
+    assert_eq!(
+        fences.len(),
+        61,
+        "review changes to embedded examples explicitly"
+    );
+    assert_eq!(
+        fences.iter().filter(|f| f.model_name().is_some()).count(),
+        24
+    );
+    assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 13);
+    let contexts: std::collections::BTreeSet<_> = fences
+        .iter()
+        .filter(|fence| fence.has_flag("fragment"))
+        .map(|fence| fence.fragment_context().expect("fragment context"))
+        .collect();
+    assert_eq!(
+        contexts.len(),
+        13,
+        "each exact fragment needs its own context"
+    );
     for fence in fences {
         let classified = if fence.has_flag("fragment") {
             matches!(
@@ -323,6 +343,11 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
                         | "agibot-walk"
                 )
             )
+        } else if fence.source.trim() == "{{#include F16MSLSweep.mo}}" {
+            let file = fence.page.with_file_name("F16MSLSweep.mo");
+            let sweep = std::fs::read_to_string(file).expect("companion sweep model");
+            sweep.contains("partial model F16MSLSweep")
+                && sweep.trim_end().ends_with("end F16MSLSweep;")
         } else {
             fence.model_name().is_some()
                 || fence.scenario_path().is_some()

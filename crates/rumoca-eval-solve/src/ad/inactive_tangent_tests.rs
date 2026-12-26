@@ -129,7 +129,13 @@ fn inactive_tangent_storage_and_broadcast_products_remain_compact() {
             )
             .unwrap();
             let expected = if active { [6.0, 10.0] } else { [4.0, 0.0] };
-            assert!(output.chunks_exact(2).all(|pair| pair == expected));
+            assert!(
+                output
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|pair| *pair == expected)
+            );
         }
     }
 }

@@ -16,3 +16,10 @@ jettySites
 jettySurface
 staticLoad
 meshObstacleLoad
+SharkContact
+swimmerContact
+portLiftWaterLoad
+peerHullLoad
+SurveyRoute
+WreckSolids
+SurveyRays

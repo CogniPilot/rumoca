@@ -12,6 +12,7 @@ protected
   Integer n = size(sourceR, 1);
   Real lowerReal, lowerImaginary, upperReal, upperImaginary;
   Real turnedReal, turnedImaginary;
+  Real phaseCosine, phaseSine, oppositeCosine, oppositeSine;
   Integer halfSpan, span, stride, lower, upper, phase, oppositePhase;
 algorithm
   a := {sourceR[order[j]] for j in 1:n};
@@ -20,24 +21,28 @@ algorithm
   while halfSpan < n loop
     span := 2*halfSpan;
     stride := div(n, span);
-    for group in 0:stride - 1 loop
-      for offset in 0:halfSpan - 1 loop
+    for offset in 0:halfSpan - 1 loop
+      phase := 1 + offset*stride;
+      oppositePhase := phase + halfSpan*stride;
+      phaseCosine := cosine[phase];
+      phaseSine := sine[phase];
+      oppositeCosine := cosine[oppositePhase];
+      oppositeSine := sine[oppositePhase];
+      for group in 0:stride - 1 loop
         lower := 1 + span*group + offset;
         upper := lower + halfSpan;
-        phase := 1 + offset*stride;
-        oppositePhase := phase + halfSpan*stride;
         lowerReal := a[lower];
         lowerImaginary := b[lower];
         upperReal := a[upper];
         upperImaginary := b[upper];
         if separateOppositeRoot then
-          a[lower] := lowerReal + upperReal*cosine[phase] - upperImaginary*sine[phase];
-          b[lower] := lowerImaginary + upperReal*sine[phase] + upperImaginary*cosine[phase];
-          a[upper] := lowerReal + upperReal*cosine[oppositePhase] - upperImaginary*sine[oppositePhase];
-          b[upper] := lowerImaginary + upperReal*sine[oppositePhase] + upperImaginary*cosine[oppositePhase];
+          a[lower] := lowerReal + upperReal*phaseCosine - upperImaginary*phaseSine;
+          b[lower] := lowerImaginary + upperReal*phaseSine + upperImaginary*phaseCosine;
+          a[upper] := lowerReal + upperReal*oppositeCosine - upperImaginary*oppositeSine;
+          b[upper] := lowerImaginary + upperReal*oppositeSine + upperImaginary*oppositeCosine;
         else
-          turnedReal := cosine[phase]*upperReal - sine[phase]*upperImaginary;
-          turnedImaginary := sine[phase]*upperReal + cosine[phase]*upperImaginary;
+          turnedReal := phaseCosine*upperReal - phaseSine*upperImaginary;
+          turnedImaginary := phaseSine*upperReal + phaseCosine*upperImaginary;
           a[upper] := lowerReal - turnedReal;
           b[upper] := lowerImaginary - turnedImaginary;
           a[lower] := lowerReal + turnedReal;

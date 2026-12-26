@@ -77,8 +77,8 @@ impl CompiledSolveExpression for WasmExpression {
         self.memory
             .read(&*store, 24, &mut bytes)
             .map_err(|e| e.to_string())?;
-        for (value, bytes) in out.iter_mut().zip(bytes.chunks_exact(8)) {
-            *value = f64::from_le_bytes(bytes.try_into().unwrap());
+        for (value, &bytes) in out.iter_mut().zip(bytes.as_chunks::<8>().0) {
+            *value = f64::from_le_bytes(bytes);
         }
         Ok(())
     }

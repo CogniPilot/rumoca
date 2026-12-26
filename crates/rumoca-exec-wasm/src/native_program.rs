@@ -87,7 +87,7 @@ impl CompiledNativeCallProgramWasm {
 #[cfg(any(
     test,
     all(target_arch = "wasm32", target_os = "unknown"),
-    all(feature = "host-engine", not(target_arch = "wasm32")),
+    host_engine,
     all(
         feature = "fixed-native-guest-receiver",
         target_arch = "wasm32",

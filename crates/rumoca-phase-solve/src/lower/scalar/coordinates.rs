@@ -509,8 +509,8 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             .ok_or_else(escaped)?
             .definition(state, scalar)
             .ok_or_else(escaped)?;
-        let key = (state.index(), scalar);
-        if self.active_derivatives.contains(&key) {
+        let key = ActiveDefinition::Derivative(state, scalar);
+        if self.active_definitions.contains(&key) {
             return Err(LowerError::non_computable(
                 "state derivative definitions are mutually recursive",
                 span,
@@ -555,7 +555,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 .clone()
                 .filter(|_| self.node(definition.expression).binder_domain().is_some()),
         });
-        self.active_derivatives.push(key);
+        self.active_definitions.push(key);
         let pushed_point = definition.domain_point.clone();
         if let Some(point) = pushed_point {
             self.domain_points.push(point);
@@ -564,7 +564,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if definition.domain_point.is_some() {
             self.domain_points.pop();
         }
-        self.active_derivatives.pop();
+        self.active_definitions.pop();
         self.leave_context();
         value
     }

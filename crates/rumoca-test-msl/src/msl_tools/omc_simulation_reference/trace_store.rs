@@ -322,8 +322,8 @@ impl TraceStore {
             let buffer = &mut bytes[..(take * 8) as usize];
             read_exact_at(&self.spill, buffer, (segment.offset + done) * 8)
                 .context("failed to read the trace spill")?;
-            values.extend(buffer.chunks_exact(8).map(|raw| {
-                let bits = u64::from_le_bytes(raw.try_into().expect("8-byte chunk"));
+            values.extend(buffer.as_chunks::<8>().0.iter().map(|&raw| {
+                let bits = u64::from_le_bytes(raw);
                 (bits != MISSING_BITS).then(|| f64::from_bits(bits))
             }));
             done += take;

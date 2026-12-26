@@ -154,9 +154,7 @@ impl StateMachineState {
         self.active_state = initial_state;
         self.next_state = initial_state;
         self.active_reset = true;
-        for flag in &mut self.active_reset_states {
-            *flag = true;
-        }
+        self.active_reset_states.fill(true);
         self.in_final_state = false;
     }
 }

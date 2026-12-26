@@ -171,6 +171,10 @@ fn retained_event_host_correlates_original_action_and_exact_integer_capture() {
     .unwrap();
     assert_eq!(out, [0.0]);
     assert_eq!(messages, ["authored warning"]);
+    let record = &code.invocations[0];
+    let start = record.scratch as usize / 8;
+    let end = start + record.scratch_bytes as usize / 8;
+    let retained_warning = code.scratch.borrow()[start..end].to_vec();
     let mut calls = 0;
     code.call(&[1.0, 1.0], &[], 0.0, &mut out, |_, _, _, _| {
         calls += 1;
@@ -182,6 +186,9 @@ fn retained_event_host_correlates_original_action_and_exact_integer_capture() {
         calls, 0,
         "a passing invocation must not replay the earlier warning"
     );
+    let scratch = code.scratch.borrow();
+    assert_eq!(scratch[record.status as usize / 8], u64::MAX);
+    assert_eq!(&scratch[start..end], retained_warning.as_slice());
 }
 
 #[test]

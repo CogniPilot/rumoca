@@ -15,12 +15,17 @@ pub(super) struct ComponentAttrsAndBinding {
 
 pub(super) fn extract_component_attrs_and_binding(
     comp: &ast::Component,
-    mod_env: &ast::ModificationEnvironment,
+    type_info: &TypeInfo<'_>,
     eval_ctx: &InstantiateEvalCtx<'_>,
     imports: &[(String, String)],
 ) -> InstantiateResult<ComponentAttrsAndBinding> {
-    // Pass component name so mod_env can be checked for outer modifications.
-    let mut attrs = extract_attributes(comp, mod_env, &comp.name, eval_ctx, imports)?;
+    let mod_env = eval_ctx.mod_env;
+    // MLS §4.8, §7.2. On a composite these are member modifications, e.g. fixed(n=3).
+    let mut attrs = if type_info.is_primitive {
+        extract_attributes(comp, mod_env, &comp.name, eval_ctx, imports)?
+    } else {
+        ExtractedAttributes::default()
+    };
     if matches!(comp.causality, rumoca_core::Causality::Input(_)) && !attrs.start_is_explicit {
         attrs.start = None;
         attrs.start_source = StartSource::Unwritten;

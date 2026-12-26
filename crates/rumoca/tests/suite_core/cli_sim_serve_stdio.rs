@@ -41,14 +41,19 @@ impl Served {
         let dir = tempdir().unwrap();
         let file = dir.path().join(format!("{model}.mo"));
         std::fs::write(&file, source).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rumoca"))
-            .arg("sim")
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rumoca"));
+        cmd.arg("sim")
             .arg("--serve-stdio")
             .arg(&file)
             .args(["-m", model])
             .args(options)
             .arg("--cache-dir")
-            .arg(dir.path().join("cache"))
+            .arg(dir.path().join("cache"));
+        Self::with_command(dir, &mut cmd)
+    }
+
+    fn with_command(dir: TempDir, cmd: &mut Command) -> Self {
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -225,6 +230,102 @@ fn an_external_proportional_controller_closes_the_loop() {
     );
     assert_eq!(served.call(json!({"command": "close"}))["event"], "closed");
     drop(served.stdin.take());
+    assert!(wait_for_exit(&mut served.child).unwrap().success());
+}
+
+#[test]
+fn prepared_batch_keeps_instance_defaults_and_fails_before_publication() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("Targets.mo");
+    std::fs::write(
+        &file,
+        r#"
+        model Base
+            parameter Real y0=1;
+            Real y(start=y0,fixed=true);
+        equation
+            der(y) = -y;
+        end Base;
+        model Other extends Base(y0=3); end Other;
+    "#,
+    )
+    .unwrap();
+    let mut builder = Command::new(env!("CARGO_BIN_EXE_rumoca"));
+    builder.current_dir(dir.path()).args([
+        "sim",
+        "prepare",
+        "Targets.mo",
+        "-m",
+        "Base",
+        "-o",
+        "base.rumsim",
+        "--also",
+        "Other=other.rumsim",
+    ]);
+    let base = dir.path().join("base.rumsim");
+    let other = dir.path().join("other.rumsim");
+    let mut failure = Command::new(builder.get_program());
+    let rejected = failure
+        .current_dir(dir.path())
+        .args(builder.get_args())
+        .args(["--also", "Missing=missing.rumsim"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(!base.exists() && !other.exists());
+    let ok = builder.output().unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    for (image, expected) in [(base, 1.), (other, 3.)] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rumoca"));
+        let mut served = Served::with_command(
+            tempdir().unwrap(),
+            command.args(["sim", "serve"]).arg(image),
+        );
+        assert_eq!(served.y(), expected);
+        assert_eq!(served.call(json!({"command":"close"}))["event"], "closed");
+    }
+}
+
+#[test]
+fn prepared_plant_uses_the_live_protocol_without_source() {
+    let dir = tempdir().unwrap();
+    let model = dir.path().join("Plant.mo");
+    let image = dir.path().join("Plant.rumsim");
+    std::fs::write(&model, PLANT.replace("Real u;", "Real u = 0;")).unwrap();
+    let mut builder = Command::new(env!("CARGO_BIN_EXE_rumoca"));
+    builder
+        .args(["sim", "prepare"])
+        .arg(&model)
+        .args(["-m", "Plant", "-o"])
+        .arg(&image);
+    let output = builder.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let original = std::fs::read(&image).unwrap();
+    assert!(!builder.output().unwrap().status.success());
+    assert_eq!(std::fs::read(&image).unwrap(), original);
+    std::fs::remove_file(model).unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rumoca"));
+    let mut served = Served::with_command(dir, command.args(["sim", "serve"]).arg(&image));
+    assert_eq!(served.y(), 0.);
+    assert_eq!(
+        served.call(json!({"command":"set_inputs", "inputs":[["u",1.0]]}))["event"],
+        "ok"
+    );
+    assert_eq!(
+        served.call(json!({"command":"step", "dt":0.1}))["time"],
+        0.1
+    );
+    assert!((served.y() - 2. * (1. - (-0.2_f64).exp())).abs() < 1e-5);
+    assert_eq!(served.call(json!({"command":"close"}))["event"], "closed");
     assert!(wait_for_exit(&mut served.child).unwrap().success());
 }
 

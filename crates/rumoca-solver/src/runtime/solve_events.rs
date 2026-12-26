@@ -166,10 +166,18 @@ pub(crate) fn event_action_params<'a>(
         })?;
         set_event_action_parameter(&mut action_p, index, previous)?;
     }
-    for (index, value) in clock_activation_values(model, &action_p, tick_time) {
-        set_event_action_parameter(&mut action_p, index, value)?;
+    event_clock_parameters(model, action_p, tick_time)
+}
+
+pub(super) fn event_clock_parameters<'a>(
+    model: &solve::SolveModel,
+    mut params: Cow<'a, [f64]>,
+    tick_time: Option<f64>,
+) -> Result<Cow<'a, [f64]>, RuntimeSolveError> {
+    for (index, value) in clock_activation_values(model, &params, tick_time) {
+        set_event_action_parameter(&mut params, index, value)?;
     }
-    Ok(action_p)
+    Ok(params)
 }
 
 fn set_event_action_parameter(
@@ -364,6 +372,17 @@ mod tests {
         let initializing = [0.0, 1.0, 1.0];
         let on_initial = event_action_params(&model, &initializing, &[0.0], Some(0.1)).unwrap();
         assert_eq!(&*on_initial, &[0.0, 0.0, 1.0]);
+
+        let signed_zero = [-0.0, -0.0, 0.0];
+        let quiet =
+            event_clock_parameters(&model, Cow::Borrowed(&signed_zero), Some(0.05)).unwrap();
+        assert!(matches!(quiet, Cow::Owned(_)));
+        assert_eq!(quiet[0].to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(quiet[1].to_bits(), 0.0_f64.to_bits());
+        assert_eq!(signed_zero[1].to_bits(), (-0.0_f64).to_bits());
+        let quiet_again =
+            event_clock_parameters(&model, Cow::Borrowed(&quiet), Some(0.05)).unwrap();
+        assert!(matches!(quiet_again, Cow::Borrowed(_)));
     }
 
     #[test]

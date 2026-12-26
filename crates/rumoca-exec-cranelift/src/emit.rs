@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod assignment_schedule;
 mod call_batch;
+mod conditional_outlining;
 mod expansion;
 mod host_runtime;
 mod input_validation;
@@ -1001,25 +1002,6 @@ fn residual_program_cost(program: &[LinearOp]) -> usize {
     })
 }
 
-/// A nested inline conditional can read a parent capture frame or result cache.
-fn conditional_regions_are_closed(program: &rumoca_ir_solve::FunctionConditionalProgram) -> bool {
-    fn closed(ops: &[LinearOp]) -> bool {
-        ops.iter().all(|op| match op {
-            LinearOp::FunctionConditional { .. } => false,
-            LinearOp::FunctionFold { program, .. }
-            | LinearOp::GuardedFunctionFold { program, .. }
-            | LinearOp::StoreOutputFunctionFold { program, .. } => program.regions().all(closed),
-            _ => true,
-        })
-    }
-
-    program
-        .arms
-        .iter()
-        .all(|arm| closed(&arm.condition) && closed(&arm.result))
-        && closed(&program.fallback)
-}
-
 pub(crate) fn compile_jacobian_rows(
     rows: &[Vec<LinearOp>],
 ) -> Result<CompiledJacobianRows, CompileError> {
@@ -1864,54 +1846,6 @@ impl CraneliftEmitter {
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
         Ok(func_id)
-    }
-
-    fn prepare_row_conditionals<'a>(
-        &mut self,
-        rows: impl Iterator<Item = &'a [LinearOp]> + Clone,
-        kind: RowKind,
-    ) -> Result<bool, CompileError> {
-        // Outlined operation addresses are only valid for this borrowed row group.
-        self.conditional_functions.outlined.clear();
-        for row in rows.clone() {
-            self.ensure_fold_programs(row, kind)?;
-            self.ensure_conditional_programs(row, kind)?;
-        }
-
-        // Bound repeated expansion of closed unowned conditional bodies in
-        // native row groups. Their source operation counts omit native work.
-        const MAX_INLINE_CLOSED_CONDITIONALS: usize = 7;
-        let eligible = rows.flatten().filter_map(|op| {
-            let LinearOp::FunctionConditional { program, .. } = op else {
-                return None;
-            };
-            (program.owner.is_none() && conditional_regions_are_closed(program))
-                .then_some((op, program))
-        });
-        if eligible
-            .clone()
-            .take(MAX_INLINE_CLOSED_CONDITIONALS + 1)
-            .count()
-            <= MAX_INLINE_CLOSED_CONDITIONALS
-        {
-            return Ok(false);
-        }
-        for (op, program) in eligible {
-            let key = (std::ptr::from_ref(op) as usize, kind.has_seed());
-            if self.conditional_functions.outlined.contains_key(&key) {
-                continue;
-            }
-            let id = NEXT_OUTLINED_CONDITIONAL_ID.fetch_add(1, Ordering::Relaxed);
-            let role = if kind.has_seed() {
-                "directional"
-            } else {
-                "residual"
-            };
-            let name = format!("rumoca_{role}_conditional_{id}");
-            let function = self.compile_conditional_helper(program, kind, &name)?;
-            self.conditional_functions.outlined.insert(key, function);
-        }
-        Ok(true)
     }
 
     fn compile_residual_program(

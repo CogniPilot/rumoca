@@ -1,4 +1,4 @@
-// Fitted convex pieces in body metres. Use the same nested rotation about each anatomical joint as Wreck.skinFrames.
+// Fitted convex pieces in body metres. Use the same nested rotation about each anatomical joint as Rumoca.Marine.Wildlife.skinFrames.
 import {pieces,pivots} from './shark-contact-data.mjs';
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const sub=(a,b)=>a.map((v,i)=>v-b[i]);

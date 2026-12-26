@@ -25,6 +25,50 @@ fn session() -> Session {
     session
 }
 
+#[test]
+fn a_unique_short_name_keeps_its_qualified_result_across_compile_modes() {
+    let mut session = session();
+    for cached in [false, true] {
+        if cached {
+            session.build_resolved().expect("PD resolves");
+        }
+        let report = session.compile_model_strict_reachable_with_recovery("M");
+        assert!(report.requested_succeeded(), "{report:?}");
+        assert_eq!(report.requested_model, "PD.M");
+        let report = session.compile_model_strict_reachable_uncached_with_recovery("M");
+        assert!(report.requested_succeeded(), "{report:?}");
+        assert!(session.compile_model_strict_once("M").is_ok());
+        assert!(
+            session
+                .compile_model_dae_strict_reachable_uncached_with_recovery("M")
+                .is_ok()
+        );
+        assert!(
+            session
+                .compile_model_flat_strict_reachable_uncached_with_recovery("M")
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+fn a_cached_short_name_stops_resolving_when_a_second_package_adds_the_model() {
+    let mut session = session();
+    assert!(session.compile_model_strict_once("M").is_ok());
+    session
+        .add_document(
+            "Other.mo",
+            "package Other model M Real x=2; end M; end Other;",
+        )
+        .expect("the second source parses");
+    assert!(session.compile_model_strict_once("M").is_err());
+    for name in ["PD.M", "Other.M"] {
+        let report = session.compile_model_strict_reachable_with_recovery(name);
+        assert!(report.requested_succeeded(), "{report:?}");
+        assert_eq!(report.requested_model, name);
+    }
+}
+
 fn assert_refusal(context: &str, failures: &[ModelFailureDiagnostic]) {
     let failure = failures
         .first()

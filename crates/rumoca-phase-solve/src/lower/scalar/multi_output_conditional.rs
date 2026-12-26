@@ -81,7 +81,9 @@ pub(in crate::lower) fn is_multi_output_conditional<'dae>(
         return false;
     };
     let values = arms
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| pair[1])
         .chain(std::iter::once(fallback));
     let mut projects_call = false;

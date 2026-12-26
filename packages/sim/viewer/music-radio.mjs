@@ -29,6 +29,7 @@ export function createMusicRadio(media){
   const muteKey='ocean_web.audioMuted';
   let track=tracks[Math.floor(Math.random()*tracks.length)],order=tracks;
   let volume=100,shuffled=false,selected=false,open=false,muted=false,revision=0;
+  let priorityAudio=false;
   let context,gain,render,effects,measure;
   try{
     const preference=localStorage.getItem(volumeKey);
@@ -66,7 +67,7 @@ export function createMusicRadio(media){
       if(!context){
         const output=new AudioContext();
         const level=output.createGain();
-        level.gain.value=muted?0:volume/100;
+        level.gain.value=outputVolume();
         try{output.createMediaElementSource(media).connect(level).connect(output.destination);}
         catch(error){void output.close().catch(()=>{});throw error;}
         context=output;
@@ -90,7 +91,8 @@ export function createMusicRadio(media){
   media.addEventListener('ended',()=>skip(1));
   document.addEventListener('visibilitychange',()=>{if(selected)void applyPlayback();});
 
-  function applyVolume(){gain?.gain.setTargetAtTime(muted?0:volume/100,context.currentTime,.025);}
+  function outputVolume(){return muted ? 0 : volume/100*(priorityAudio ? .16 : 1);}
+  function applyVolume(ramp=.025){gain?.gain.setTargetAtTime(outputVolume(),context.currentTime,ramp);}
   function connectEffects(listener,signal){
     effects=listener;
     listener(muted);
@@ -173,7 +175,10 @@ export function createMusicRadio(media){
     render=draw;
     draw();
   }
-  return {mount,connectEffects,spectrum(){
+  return {mount,connectEffects,setPriorityAudio(value){
+    priorityAudio=value;
+    applyVolume(value ? .035 : .22);
+  },spectrum(){
     if(!context||context.state!=='running'||!selected||muted||media.paused||volume<=0)return;
     measure??=radioSpectrum(context,gain);return {...measure(),source:track.file};
   },get muted(){return muted;},

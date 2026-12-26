@@ -4,7 +4,7 @@ import {addSpawnedModel} from './model-spawn.mjs';
 import {createProfiledWorker} from './worker-profile.mjs';
 import {deckTwist} from './deck-traffic.mjs';
 import {sailboatMesh,observeBoat,sailingRigFields} from './board/boat.mjs';
-import {readSailPanels,sailPanelFields} from './board/sail-battens.mjs';
+import {readSailPanels,sailOutputs} from './board/sail-battens.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
 import {loadVehicleShell,vehicleShell} from './vehicle-assets.mjs';
 import {cabinCruiser} from './motorboat.mjs';
@@ -203,7 +203,7 @@ export function vesselTraffic(T,scene,surface,windAt,race,room,onError,onFinish,
             const geometry={mastRotation:cat&&model.has('mastRotation')?model.get('mastRotation'):undefined,
               rig:cat?model.getMany(sailingRigFields):null,
               forestay:cat&&model.has('forestayPath')?model.get('forestayPath'):null,
-              cloth:panels?model.getMany(sailPanelFields.map(fields=>fields[3])):null};
+              cloth:panels?model.getMany(sailOutputs(model).vertices):null};
             const [axisX,axisZ,trim]=model.getMany(['axisX','axisZ','trim']);
             const axes=axisX.map((x,i)=>new T.Vector3(x,0,axisZ[i]).normalize());
             return {state:observeBoat(model),foilX:model.get('foilX')[0],panels,geometry,axes,trim,

@@ -17,7 +17,7 @@ pub(in crate::retained_native_program) struct NativeStorage {
     pub(in crate::retained_native_program) y: Vec<f64>,
     #[cfg(any(
         all(target_arch = "wasm32", target_os = "unknown"),
-        all(feature = "host-engine", not(target_arch = "wasm32")),
+        host_engine,
         all(
             feature = "fixed-native-guest-receiver",
             target_arch = "wasm32",
@@ -31,7 +31,7 @@ pub(in crate::retained_native_program) struct NativeStorage {
     pub(in crate::retained_native_program) lanes: Vec<u64>,
     #[cfg(any(
         all(target_arch = "wasm32", target_os = "unknown"),
-        all(feature = "host-engine", not(target_arch = "wasm32")),
+        host_engine,
         all(
             feature = "fixed-native-guest-receiver",
             target_arch = "wasm32",
@@ -65,7 +65,7 @@ impl NativeStorage {
             y: try_copy(y)?,
             #[cfg(any(
                 all(target_arch = "wasm32", target_os = "unknown"),
-                all(feature = "host-engine", not(target_arch = "wasm32")),
+                host_engine,
                 all(
                     feature = "fixed-native-guest-receiver",
                     target_arch = "wasm32",
@@ -79,7 +79,7 @@ impl NativeStorage {
             lanes: try_filled(bytes.div_ceil(8), 0)?,
             #[cfg(any(
                 all(target_arch = "wasm32", target_os = "unknown"),
-                all(feature = "host-engine", not(target_arch = "wasm32")),
+                host_engine,
                 all(
                     feature = "fixed-native-guest-receiver",
                     target_arch = "wasm32",

@@ -1,5 +1,23 @@
 // Cache ray geometry in mesh space. Each frame has a separate hierarchy over world-space object bounds.
+import {isSpawnedModel} from './model-spawn.mjs';
+import {presentedGeometry} from './presented-geometry.mjs';
+import {Matrix4, StaticDrawUsage} from './vendor/three.module.mjs';
+
 export const triangleWidth = 24;
+
+function sharesInstanceGeometry(mesh, faces) {
+  return mesh.isInstancedMesh && mesh.count > 1 && faces >= 32 &&
+    mesh.instanceMatrix.usage === StaticDrawUsage;
+}
+
+function sceneryPriority(mesh) {
+  if (!mesh.userData.sceneryDetail) return 1;
+  const {geometry} = mesh;
+  const vertices = geometry.getIndex()?.count ?? geometry.getAttribute('position').count;
+  const faces = Math.min(geometry.drawRange.count, vertices - geometry.drawRange.start) / 3;
+  // Admit repeated details before nearby meshes that would consume the remaining budget.
+  return sharesInstanceGeometry(mesh, faces) ? 2 : 0;
+}
 
 function point(matrix, at, x, y, z) {
   return [
@@ -11,9 +29,16 @@ function point(matrix, at, x, y, z) {
 
 function visibleMeshes(scene, camera, ordering) {
   scene.updateWorldMatrix(true, true);
-  const meshes = [];
+  const meshes = [], priorities = new Map();
+  const modelParts = new WeakSet();
   scene.traverseVisible(object => {
-    if (object.isMesh && camera.layers.test(object.layers) && object.geometry.getAttribute('position')) meshes.push(object);
+    if (isSpawnedModel(object) || modelParts.has(object.parent)) modelParts.add(object);
+    // The raster reveal's temporary wireframe shell is not another surface.
+    if (object.isMesh && !object.userData.spawnWire && camera.layers.test(object.layers) &&
+        object.geometry.getAttribute('position')) {
+      meshes.push(object);
+      priorities.set(object, modelParts.has(object) ? 3 : sceneryPriority(object));
+    }
   });
   // Draw from the camera outward when the preview's triangle budget is full.
   const eye = camera.matrixWorld.elements;
@@ -24,8 +49,10 @@ function visibleMeshes(scene, camera, ordering) {
   const unseen = meshes.filter(mesh => !ordering.ranks.has(mesh));
   unseen.sort((a, b) => distance(a) - distance(b));
   for (const mesh of unseen) ordering.ranks.set(mesh, ordering.next++);
-  // Keep the same triangle offsets while objects move so the BVH can be refit.
-  return meshes.sort((a, b) => ordering.ranks.get(a) - ordering.ranks.get(b));
+  // Admit the world silhouettes before dense detail batches can consume the scenery budget.
+  meshes.sort((a, b) => priorities.get(b) - priorities.get(a) ||
+    ordering.ranks.get(a) - ordering.ranks.get(b));
+  return {meshes, modelParts};
 }
 
 function writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity) {
@@ -33,7 +60,7 @@ function writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff
   let at = span.first * triangleWidth;
   const stop = span.last * triangleWidth;
   for (let instance = 0; instance < span.instances && at < stop; instance++) {
-    const instanceColor = mesh.instanceColor;
+    const instanceColor = span.expandInstances ? mesh.instanceColor : undefined;
     const instanceTint = instanceColor ? [
       instanceColor.getX(instance), instanceColor.getY(instance), instanceColor.getZ(instance),
     ] : [1, 1, 1];
@@ -43,7 +70,7 @@ function writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff
         const offset = face + vertex;
         const i = index ? index.getX(offset) : offset;
         const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
-        const [east, north, up] = mesh.isInstancedMesh ?
+        const [east, north, up] = span.expandInstances ?
           point(mesh.instanceMatrix.array, 16 * instance, x, y, z) : [x, y, z];
         const to = at + 4 * vertex, coord = at + 16 + 2 * vertex;
         data[to] = east;
@@ -72,15 +99,16 @@ function writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff
   }
 }
 
-function spanRevision(mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity) {
-  const tracked = [...Object.values(attributes), mesh.instanceMatrix, mesh.instanceColor];
+function spanRevision(mesh, attributes, span, sand, layer, tint, alphaCutoff, blendOpacity) {
+  const tracked = Object.values(attributes);
+  if (span.expandInstances) tracked.push(mesh.instanceMatrix, mesh.instanceColor);
   return [...tracked.flatMap(attribute => [attribute, attribute?.version ?? attribute?.data?.version]),
-    sand, layer, alphaCutoff, blendOpacity, ...tint];
+    span.expandInstances, sand, layer, alphaCutoff, blendOpacity, ...tint];
 }
 
 function updateChunk(chunk, mesh, attributes, span, sand, layer, tint, alphaCutoff, blendOpacity) {
   const count = span.last;
-  const revision = spanRevision(mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity);
+  const revision = spanRevision(mesh, attributes, span, sand, layer, tint, alphaCutoff, blendOpacity);
   if (chunk?.start !== span.start || chunk.end !== span.end || chunk.data.length !== count * triangleWidth) {
     const data = new Float32Array(count * triangleWidth);
     writeFaces(data, span, mesh, attributes, sand, layer, tint, alphaCutoff, blendOpacity);
@@ -95,32 +123,62 @@ function updateChunk(chunk, mesh, attributes, span, sand, layer, tint, alphaCuto
   return chunk;
 }
 
-export function createRayScene(limit, textureLayer) {
+function instancePlacements() {
+  const cache = new WeakMap(), local = new Matrix4();
+  return mesh => {
+    const matrixVersion = mesh.instanceMatrix.version, colorVersion = mesh.instanceColor?.version;
+    const previous = cache.get(mesh);
+    if (previous?.placements.length === mesh.count && previous.matrixVersion === matrixVersion &&
+        previous.colorVersion === colorVersion && previous.origin.equals(mesh.matrixWorld)) return previous.placements;
+    const placements = [];
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, local);
+      const world = new Matrix4().multiplyMatrices(mesh.matrixWorld, local);
+      const color = mesh.instanceColor;
+      const instanceTint = color ? [color.getX(i), color.getY(i), color.getZ(i)] : [1, 1, 1];
+      placements.push({world, inverseWorld: world.clone().invert(), instanceTint});
+    }
+    cache.set(mesh, {placements, matrixVersion, colorVersion, origin: mesh.matrixWorld.clone()});
+    return placements;
+  };
+}
+
+export function createRayScene(limit, textureLayer, sceneryLimit = limit) {
   const ordering = {ranks: new WeakMap(), next: 0};
   const cache = new WeakMap();
+  const sharedObjects = new WeakMap();
+  const meshGeometry = presentedGeometry({normals: false});
+  const placementsOf = instancePlacements();
   return {
     capture(scene, camera) {
       const objects = [];
-      let count = 0;
-      for (const mesh of visibleMeshes(scene, camera, ordering)) {
-        if (count === limit) break;
+      let count = 0, sceneryCount = 0;
+      const {meshes, modelParts} = visibleMeshes(scene, camera, ordering);
+      for (const mesh of meshes) {
+        const model = modelParts.has(mesh);
+        const available = model ? limit - count : Math.min(limit - count, sceneryLimit - sceneryCount);
+        if (available <= 0) break;
         const {geometry, material} = mesh;
-        const positions = geometry.getAttribute('position'), index = geometry.getIndex();
+        const index = geometry.getIndex(), source = geometry.getAttribute('position');
         const uv = geometry.getAttribute('uv');
         const first = geometry.drawRange.start;
-        const last = Math.min(first + geometry.drawRange.count, index?.count ?? positions.count);
+        const last = Math.min(first + geometry.drawRange.count, index?.count ?? source.count);
         const groups = Array.isArray(material) ? geometry.groups : [{start: first, count: last - first, materialIndex: 0}];
         const instances = mesh.isInstancedMesh ? mesh.count : 1;
         let chunks = cache.get(mesh);
         if (!chunks) cache.set(mesh, chunks = []);
-        for (let i = 0; i < groups.length && count < limit; i++) {
+        let remaining = available;
+        let positions;
+        for (let i = 0; i < groups.length && remaining > 0; i++) {
           const group = groups[i];
           const surface = Array.isArray(material) ? material[group.materialIndex] : material;
           if (!surface?.visible || surface.isShaderMaterial || surface.opacity < .1) continue;
           const start = Math.max(first, group.start);
           const faces = Math.max(0, Math.floor((Math.min(last, group.start + group.count) - start) / 3));
-          const included = Math.min(limit - count, faces * instances);
+          const shared = faces <= remaining && sharesInstanceGeometry(mesh, faces);
+          const included = Math.min(remaining, shared ? faces : faces * instances);
           if (!included) continue;
+          positions ??= meshGeometry(mesh).getAttribute('position');
           const terrain = surface.userData?.terrainTextures;
           const sand = Boolean(terrain?.ready?.value);
           const layer = textureLayer(sand ? terrain.sand : uv && surface.map);
@@ -133,24 +191,45 @@ export function createRayScene(limit, textureLayer) {
           const tint = [color?.r ?? .5, color?.g ?? .5, color?.b ?? .5,
             (surface.emissiveIntensity ?? 0) * (surface.emissive?.getHex() ? 1 : 0)];
           const attributes = {positions, index, uv, colors: surface.vertexColors ? geometry.getAttribute('color') : undefined};
-          const span = {start, end: start + 3 * faces, instances, first: 0, last: included};
+          const span = {start, end: start + 3 * faces, instances: shared ? 1 : instances,
+            expandInstances: mesh.isInstancedMesh && !shared, first: 0, last: included};
           const chunk = chunks[i] = updateChunk(chunks[i], mesh, attributes, span, sand, layer, tint, alphaCutoff, blendOpacity);
-          objects.push({chunk, mesh, printLayer, printRegion: printLayer ? print.uv : undefined});
-          count += included;
+          const object = {chunk, mesh, printLayer, printRegion: printLayer ? print.uv : undefined};
+          if (shared) {
+            const placements = placementsOf(mesh);
+            let saved = sharedObjects.get(chunk);
+            if (saved?.placements !== placements || saved.printLayer !== printLayer || saved.printRegion !== object.printRegion) {
+              saved = {placements, printLayer, printRegion: object.printRegion,
+                objects: placements.map(placement => ({...object, ...placement}))};
+              sharedObjects.set(chunk, saved);
+            }
+            for (const placement of saved.objects) objects.push(placement);
+          } else objects.push(object);
+          remaining -= included;
         }
+        count += available - remaining;
+        if (!model) sceneryCount += available - remaining;
       }
       return {objects, count};
     },
   };
 }
 
+const sharedObjectBounds = new WeakMap();
+
 // Transform the eight corners of each local root with interval arithmetic.
 export function rayObjectBounds(objects) {
   const bounds = new Float32Array(objects.length * triangleWidth);
   for (let i = 0; i < objects.length; i++) {
-    const {chunk, mesh} = objects[i];
-    const local = chunk.hierarchy.nodes, matrix = mesh.matrixWorld.elements;
+    const object = objects[i];
     const at = i * triangleWidth;
+    const {chunk, mesh, world = mesh.matrixWorld} = object;
+    const saved = object.world && sharedObjectBounds.get(object);
+    if (saved?.revision === chunk.revision) {
+      bounds.set(saved.bounds, at);
+      continue;
+    }
+    const local = chunk.hierarchy.nodes, matrix = world.elements;
     for (let axis = 0; axis < 3; axis++) {
       let low = matrix[12 + axis], high = low;
       for (let component = 0; component < 3; component++) {
@@ -164,6 +243,7 @@ export function rayObjectBounds(objects) {
       bounds[at + 4 + axis] = high + padding;
       bounds[at + 8 + axis] = (low + high) * .5;
     }
+    if (object.world) sharedObjectBounds.set(object, {revision: chunk.revision, bounds: bounds.slice(at, at + 11)});
   }
   return bounds;
 }
@@ -217,7 +297,7 @@ export function rayTriangleHierarchy(triangles, leafSize = 8) {
   return {nodes: new Float32Array(nodes), order};
 }
 
-function refitRayHierarchy({nodes, order}, triangles) {
+export function refitRayHierarchy({nodes, order}, triangles) {
   // Children appear after their parents in the packed tree.
   for (let at = nodes.length - 8; at >= 0; at -= 8) {
     const first = nodes[at + 3], count = nodes[at + 7];

@@ -20,13 +20,13 @@ model KeeperWalk "Velocity-controlled walker in the two-storey keeper's quarters
   inner Rumoca.Simulation.Robotics.UniformWorld world(floorHeight=deck,nObstacles=13,obstacles=walls);
   parameter Real startXY[2]={39,41.2};
   input Real velocityENU[2](each unit="m/s")=zeros(2);
-  RumPakStd.Entities.Pedestrian.Walker keeper(appearance=appearance,startXY=startXY,id=1,velocityENU=velocityENU,supportHeight=floorHeight);
+  RumPakStd.Entities.Actor.Walker keeper(appearance=appearance,startXY=startXY,id=1,velocityENU=velocityENU,supportHeight=floorHeight);
   discrete Boolean upstairs(start=false,fixed=true);
   Real floorHeight;
-  input RumPakStd.Entities.Pedestrian.Appearance appearance;
+  input RumPakStd.Entities.Actor.Appearance appearance;
   output Integer look[12]=keeper.look;
-  output RumPakStd.Entities.Pedestrian.AnimationState animation=keeper.animation;
-  Rumoca.Simulation.Systems.Render render(nEntities=1,maxLinks=RumPakStd.Entities.Pedestrian.linkCount);
+  output RumPakStd.Entities.Actor.AnimationState animation=keeper.animation;
+  Rumoca.Simulation.Systems.Render render(nEntities=1,maxLinks=RumPakStd.Entities.Actor.linkCount);
 protected
   Boolean onFlight;
 equation

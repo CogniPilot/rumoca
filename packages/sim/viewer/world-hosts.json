@@ -1,0 +1,76 @@
+{
+  "ocean": {
+    "model": "RumPakStd.Worlds.Ocean.World",
+    "page": "./ocean.html",
+    "protocol": "./fleet-protocol.mjs",
+    "picker": "./ocean-picker.mjs",
+    "previewOnly": ["agibot"],
+    "entities": {
+      "hobie": "Hobie16",
+      "sloop": "PilothouseSloop",
+      "diver": "ScubaDiver",
+      "motorboat": "SeaRaySundancer320",
+      "whaler": "BostonWhaler190",
+      "drone": "Rdd2",
+      "sub": "Piccard",
+      "whale": "Humpback",
+      "shark": "GreatWhite",
+      "manta": "MantaRay",
+      "gull": "HerringGull",
+      "microduck": "Microduck",
+      "agibot": "AgibotA3Ultra"
+    }
+  },
+  "city": {
+    "model": "RumPakStd.Worlds.City.World",
+    "page": "./city.html",
+    "protocol": "./worlds/city/protocol.mjs",
+    "previewOnly": [
+      "agibot"
+    ],
+    "entities": {
+      "defender": "Defender110",
+      "agibot": "AgibotA3Ultra"
+    }
+  },
+  "indianapolis": {
+    "model": "RumPakCities.Worlds.Indianapolis.World",
+    "previousModel": "RumPakStd.Worlds.Indianapolis.World",
+    "page": "./indianapolis.html",
+    "entities": {
+      "defender": "Defender110"
+    },
+    "solo": true
+  },
+  "purdue-airport": {
+    "model": "RumPakStd.Worlds.PurdueAirport.World",
+    "page": "./purdue-airport.html",
+    "entities": {
+      "f16": "F16"
+    },
+    "solo": true
+  },
+  "empty": {
+    "model": "RumPakStd.Worlds.Empty.World",
+    "page": "./empty.html",
+    "emptyPage": "./",
+    "entities": {
+      "defender": "Defender110"
+    },
+    "solo": true
+  },
+  "coastal-drive": {
+    "model": "RumPakStd.Worlds.CoastalDrive.World",
+    "page": "./coastal-drive/index.html",
+    "manifest": "./coastal-drive/pack.json",
+    "entities": {
+      "defender-110": "Defender110"
+    },
+    "solo": true
+  },
+  "basin": {
+    "model": "RumPakStd.Worlds.IihrWaveBasin.World",
+    "page": "./onrt.html",
+    "vessel": "ONR Tumblehome"
+  }
+}

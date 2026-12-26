@@ -10,6 +10,11 @@ from __future__ import annotations
 from os import PathLike
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping, Sequence, TypedDict
+from ._library import (
+    ModelicaClass as ModelicaClass,
+    ModelicaFunction as ModelicaFunction,
+    ModelicaLibrary as ModelicaLibrary,
+)
 
 from ._magic import (
     load_ipython_extension as load_ipython_extension,
@@ -34,10 +39,15 @@ def format(src: str, *, filename: str | None = ...) -> str: ...
 def version() -> str: ...
 def targets() -> list[Target]: ...
 def solvers() -> list[SolverInfo]: ...
+async def fetch_library(
+    name: str, *, cache_dir: str | Path | None = ..., base_url: str | None = ...
+) -> str: ...
 
 # ── session ─────────────────────────────────────────────────────────────────
 class Session:
     roots: list[str]
+    def load_library(self, path: Pathish) -> ModelicaLibrary: ...
+    def loads_library(self, source: str) -> ModelicaLibrary: ...
     def __init__(
         self,
         roots: Sequence[str] | None = ...,
@@ -108,6 +118,9 @@ class Model:
         t: float = ...,
         mode: Literal["forward", "adjoint", "reverse"] = ...,
     ) -> GradientResult: ...
+    def linearize(
+        self, *, at: Mapping[str, float] | None = ..., t: float = ...
+    ) -> Linearization: ...
     def __repr__(self) -> str: ...
     def _repr_html_(self) -> str: ...
 
@@ -223,6 +236,19 @@ class ScenarioResult:
     codegen: CodegenResult | None
     def to_dict(self) -> dict[str, Any]: ...
     def __repr__(self) -> str: ...
+
+class Linearization:
+    model: str
+    t: float
+    states: list[str]
+    inputs: list[str]
+    outputs: list[str]
+    state_values: list[float]
+    input_values: list[float]
+    A: list[list[float]]
+    B: list[list[float]]
+    C: list[list[float]]
+    D: list[list[float]]
 
 class GradientResult:
     model: str

@@ -113,11 +113,11 @@ impl DenseStageMatrix {
         }
         let weighed = self.raised_values();
         let whole = largest_column(&weighed);
-        for column in 0..columns {
+        for (column, share) in self.shares.iter_mut().enumerate() {
             let size = weighed.column(column).norm();
             let own = size.max(units.column(column).norm());
             if is_low(size, whole) && own < whole {
-                self.shares[column] = (own / whole).log2().ceil().exp2();
+                *share = (own / whole).log2().ceil().exp2();
             }
         }
         Ok(())

@@ -1,4 +1,4 @@
-import {LoadingManager, TextureLoader} from '../../vendor/three.module.mjs';
+import {Box3, Frustum, LoadingManager, Matrix4, TextureLoader, Vector3} from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {modelBytes} from '../../library-model.mjs';
 import {streamTiles} from '../../world-tile-streaming.mjs';
@@ -45,7 +45,10 @@ function sharedTileLoader(signal) {
 
 export function mountDistricts(scene, map, assetUrl, signal, sceneChanged, prepareTile) {
   const loader = sharedTileLoader(signal);
+  const streaming = map.streaming;
   const tiles = streamTiles(map.tiles, {
+    near: streaming?.near,
+    far: streaming?.far,
     async load(tile, level, signal) {
       const address = assetUrl(tile[level]);
       const {scene: tileScene} = await loader.parseAsync(await modelBytes(address, {signal}), new URL('.', address).href);
@@ -73,8 +76,26 @@ export function mountDistricts(scene, map, assetUrl, signal, sceneChanged, prepa
     },
   });
   signal.addEventListener('abort', () => tiles.close(), {once: true});
+  const frustum = new Frustum();
+  const projection = new Matrix4();
+  const bounds = streaming?.frustum && new Map(map.tiles.map(tile => [tile.id, new Box3(
+    new Vector3(tile.minX - 100, -100, tile.minZ - 100),
+    new Vector3(tile.maxX + 100, 240, tile.maxZ + 100),
+  )]));
   return {
     ...tiles,
+    update(x, z, cameraX, cameraZ, lookahead, camera) {
+      if (!bounds) {
+        tiles.update(x,z,cameraX,cameraZ,lookahead);
+        return;
+      }
+      camera.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      tiles.update(x,z,cameraX,cameraZ,lookahead,{
+        high: camera.position.y > streaming.height,
+        visible: tile => frustum.intersectsBox(bounds.get(tile.id)),
+      });
+    },
     obstacles(east, north, capacity) {
       return districtObstacles(map, east, north, capacity);
     },
@@ -86,7 +107,7 @@ export function districtObstacles(map, east, north, capacity) {
   const z = -north;
   for (const tile of map.tiles) {
     if (east < tile.minX - 120 || east > tile.maxX + 120 || z < tile.minZ - 120 || z > tile.maxZ + 120) continue;
-    for (const box of tile.obstacles) {
+    for (const box of tile.obstacles ?? []) {
       const distance = Math.hypot(east - box[0], north - box[1]) - Math.hypot(box[3], box[4]);
       if (distance < 24) nearby.push({box, distance});
     }

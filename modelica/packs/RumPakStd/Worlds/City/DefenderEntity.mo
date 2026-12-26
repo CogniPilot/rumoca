@@ -8,5 +8,5 @@ protected
     brake=commanded.u[2],
     steering=commanded.u[3]);
 equation
-  connect(defender.system.rendered, rendered);
+  connect(defender.rendered, rendered);
 end DefenderEntity;

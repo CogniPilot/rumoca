@@ -166,6 +166,43 @@ impl WasmCompiledModel {
         self.solve.as_ref().err().cloned()
     }
 
+    /// State-space matrices and named coordinates at the supplied operating point.
+    pub fn linearize_json(
+        &self,
+        point_json: &str,
+        time: f64,
+        parameter_overrides_json: &str,
+    ) -> Result<String, WasmError> {
+        if !time.is_finite() {
+            return Err(WasmError::new("Linearization time must be finite"));
+        }
+        let point: BTreeMap<String, f64> = serde_json::from_str(point_json)
+            .map_err(|error| WasmError::new(format!("Invalid operating point: {error}")))?;
+        let point: Vec<_> = point.into_iter().collect();
+        let options = rumoca_sim::SimOptions {
+            param_overrides: crate::simulation_api::parse_parameter_overrides(
+                parameter_overrides_json,
+            )?,
+            ..rumoca_sim::SimOptions::default()
+        };
+        let result = rumoca_sim::linearization_for_dae(&self.compiled.dae, &options, &point, time)
+            .map_err(|error| WasmError::new(error.to_string()))?;
+        Ok(serde_json::json!({
+            "model": self.model_name,
+            "t": result.t,
+            "states": result.states,
+            "inputs": result.inputs,
+            "outputs": result.outputs,
+            "state_values": result.state_values,
+            "input_values": result.input_values,
+            "A": result.a,
+            "B": result.b,
+            "C": result.c,
+            "D": result.d,
+        })
+        .to_string())
+    }
+
     /// Render from retained artifacts, without compilation or lowering.
     pub fn render_target(
         &self,

@@ -425,7 +425,11 @@ fn function_spread(operator: SolveUnaryOperator, x: f64, error: f64, result: f64
         SolveUnaryOperator::Log | SolveUnaryOperator::Log10 => {
             // The exact argument is at least this.
             let least = (x - error) * (1.0 - f64::EPSILON);
-            (least > 0.0).then(|| error / least)
+            if least > 0.0 {
+                Some(error / least)
+            } else {
+                None
+            }
         }
         SolveUnaryOperator::Asin => Some(arcsine_spread(x, error)),
         _ => None,

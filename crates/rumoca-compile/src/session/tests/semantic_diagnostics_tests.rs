@@ -191,6 +191,38 @@ fn strict_dae_compile_retains_its_resolution_for_save_diagnostics() {
 }
 
 #[test]
+fn standalone_function_dimensions_can_depend_on_the_arguments() {
+    let mut session = Session::default();
+    session
+        .add_document(
+            "Solve.mo",
+            r#"
+        function Solve
+          input Real A[:, size(A, 1)];
+          input Real b[size(A, 1)];
+          output Real x[size(A, 1)];
+        protected
+          Integer n = size(A, 1);
+          Real scratch[n];
+        algorithm
+          scratch := b;
+          x := scratch;
+        end Solve;
+        "#,
+        )
+        .unwrap();
+    let result = session.compile_model_diagnostics("Solve");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.code.as_deref() != Some("ET004")),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn body_semantic_diagnostics_use_distinct_cache_from_model_stage() {
     let source = r#"function F
   input Real x;

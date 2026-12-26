@@ -153,7 +153,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let mut live = Vec::new();
         let mut fallback_value = fallback;
         let selector = ScalarSelector::from_points(self.view, &self.domain_points);
-        for pair in arm_ids.chunks_exact(2) {
+        for pair in arm_ids.as_chunks::<2>().0 {
             let (condition, value) = (pair[0], pair[1]);
             match selector.translation_guard(condition)? {
                 Some(false) => {}
@@ -306,6 +306,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 branch_guards
                     .iter()
                     .map(|&(condition, expected)| ActivationGuard {
+                        definition_depth: self.active_definitions.len(),
                         condition: ActivationCondition::Expression(condition),
                         register: None,
                         expected,
@@ -315,11 +316,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         compiler.fold_guard_base = compiler.activation_path.len();
         compiler.active_clock = self.active_clock;
         compiler.sampled_source = self.sampled_source;
-        compiler.inherit_current_definitions(self);
-        compiler.derivative_definitions = self.derivative_definitions;
-        compiler.affine_derivative_systems = self.affine_derivative_systems;
-        compiler.active_derivatives = self.active_derivatives.clone();
-        compiler.derivative_seeds = self.derivative_seeds.clone();
+        compiler.inherit_definitions(self);
         compiler.parameter_substitutions = self.parameter_substitutions;
         compiler.active_parameters = self.active_parameters.clone();
         compiler.active_call_assertions = self.active_call_assertions.clone();

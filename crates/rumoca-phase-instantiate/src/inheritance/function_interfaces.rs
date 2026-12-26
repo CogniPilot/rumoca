@@ -145,7 +145,7 @@ fn apply_alias_modifiers(
         ..Default::default()
     };
     apply_value_modifications(&mut content, values, span).ok()?;
-    merge_nested_extends_modifications(&mut content, extend);
+    merge_nested_extends_modifications(tree, &mut content, extend).ok()?;
     interface.members = content.components;
     Some(())
 }

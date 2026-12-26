@@ -62,7 +62,7 @@
 //! | `min(l, r)` / `max(l, r)` | the operand the comparison `l <= r` / `l >= r` selects; ties select `l`, and a NaN operand selects `r` |
 //! | `if` / `noEvent` / `smooth` | the branch the primal condition selects |
 //! | `sqrt(x)` | `0.5 / sqrt(x)` when finite, else `0` (so `x <= 0` gives `0`) |
-//! | `asin(x)` / `acos(x)` | `±1 / sqrt(1 - x²)` when finite, else `0` (so `|x| >= 1` gives `0`) |
+//! | `asin(x)` / `acos(x)` | `±1 / sqrt(1 - x²)` when finite, else `0` (so `abs(x) >= 1` gives `0`) |
 //! | `log(x)` / `log10(x)` | `1 / x` / `1 / (x ln 10)` when finite, else `0` (so `x = 0` and a subnormal `x` give `0`) |
 //! | `tan(x)` | `1 / cos²(x)`, finite for every finite `x`; NaN at a non-finite `x` |
 //! | `tanh(x)` | `1 / cosh²(x)`, which reaches `0` when `cosh` overflows |

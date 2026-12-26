@@ -88,6 +88,8 @@ mod session_cache;
 mod work_counts_tests;
 #[cfg(feature = "precompiled-runtime")]
 pub use precompiled_runtime::{export_precompiled_runtime, load_precompiled_runtime};
+#[cfg(feature = "session-image")]
+mod session_image;
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
 mod session_protocol;
 pub mod sim_trace_compare;

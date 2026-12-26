@@ -36,10 +36,10 @@
         };
         rumocaVersion = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
 
-        # Pin the EXACT toolchain from rust-toolchain.toml (nightly-2026-02-27 +
+        # Pin the EXACT toolchain from rust-toolchain.toml (nightly-2026-12-25 +
         # rust-src + wasm32) via fenix, so the Nix build and CI use the same
         # rustc the developers pin. The sha256 is discovered on first build.
-        rustChannelSha256 = "sha256-5twI9QsrPl0ryOZ4POGYAivSeI08jgmWnv0wVvzbjcE=";
+        rustChannelSha256 = "sha256-vEtRs3CtAnDRTOzX4LabwjI8y1lYSXo2FUD0Yr2Ifrs=";
         rustToolchain = fenix.packages.${system}.fromToolchainFile {
           file = ./rust-toolchain.toml;
           sha256 = rustChannelSha256;
@@ -389,14 +389,16 @@
                 --bin rumoca-sim-worker \
                 --bin rumoca-msl-tools \
                 --bin rumoca-msl-profile \
-                --test msl_tests
+                --test msl_tests --message-format=json-render-diagnostics > msl-artifacts.jsonl
             '';
             nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.autoPatchelfHook ];
             buildInputs = commonArgs.buildInputs ++ [ pkgs.stdenv.cc.cc.lib ];
             installPhaseCommand = ''
               mkdir -p $out/bin
-              bin=$(find target/release/deps -maxdepth 1 -type f \
-                -name 'msl_tests-*' ! -name '*.d' -perm -u+x | head -1)
+              bin=$(${pkgs.jq}/bin/jq -er '
+                select(.reason == "compiler-artifact" and .target.name == "msl_tests" and
+                       (.target.kind | index("test")) and .executable != null)
+                | .executable' msl-artifacts.jsonl)
               test -n "$bin" || { echo "msl_tests test binary not found"; exit 1; }
               cp "$bin" $out/bin/msl_tests
               cp target/release/rumoca-worker $out/bin/rumoca-worker
@@ -449,6 +451,7 @@
               pkgs.wasm-tools
               pkgs.libxml2
               wasiCc
+              pkgs.llvmPackages.lld
             ]
             ++ extraPackages
           )).overrideAttrs
@@ -465,10 +468,18 @@
           pkgs.nodejs_22
           pkgs.wasm-pack
         ];
-        pythonShell = templateRuntimeShell [
-          ciPython
-          pkgs.maturin
-        ];
+        pythonShell =
+          (templateRuntimeShell [
+            ciPython
+            pkgs.maturin
+          ]).overrideAttrs
+            (
+              _:
+              pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+                # Dr.Jit loads LLVM dynamically for the Sionna RT CPU reference.
+                DRJIT_LIBLLVM_PATH = "${pkgs.llvmPackages_18.llvm.lib}/lib/libLLVM.so";
+              }
+            );
         juliaShell = templateRuntimeShell (pkgs.lib.optionals pkgs.stdenv.isLinux [ ciJulia ]);
         modelicaShell = templateRuntimeShell (pkgs.lib.optionals pkgs.stdenv.isLinux [ openModelicaCli ]);
         # The FMI job's Python is a venv holding only FMPy (installed by pip), so the

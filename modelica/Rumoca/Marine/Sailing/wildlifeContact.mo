@@ -13,7 +13,7 @@ protected
   Real armE,armN,best,nx,ny,mag,speedNormal,lever,force;
   Real frames[7,3,4],frame[3,3],hit[4],normal[3],lx,ly,lz,penetration,width;
 algorithm
-  wrench:=Rumoca.Marine.Wreck.mantaVesselLoad(traffic,articulation,boat,velocity,hullLength,halfWidth,spacing,draft);
+  wrench:=Rumoca.Marine.Wildlife.mantaVesselLoad(traffic,articulation,boat,velocity,hullLength,halfWidth,spacing,draft);
   for k in 1:10 loop
     a:=traffic[k,:];
     if k<=2 and a[1]<.5 and animals[min(2,k),1]>.5 then
@@ -23,8 +23,8 @@ algorithm
     dx:=boat[1]-a[2];dy:=boat[2]-a[3];dz:=boat[3]-a[4];
     if a[1]>.5 and a[1]<2.5 and dx*dx+dy*dy<(hullLength*.5+6.5)^2 and abs(dz)<6+draft then
       c:=cos(a[5]);s:=sin(a[5]);cp:=cos(a[6]);sp:=sin(a[6]);cr:=cos(a[9]);sr:=sin(a[9]);
-      frame:=Rumoca.Marine.Wreck.SwimmerCollision.worldFrame(a[5],a[6],a[9]);
-      frames:=Rumoca.Marine.Wreck.SwimmerCollision.skinFrames(a[1]<1.5,articulation[k,:],articulation[k,4]);
+      frame:=Rumoca.Marine.Wildlife.SwimmerCollision.worldFrame(a[5],a[6],a[9]);
+      frames:=Rumoca.Marine.Wildlife.SwimmerCollision.skinFrames(a[1]<1.5,articulation[k,:],articulation[k,4]);
       best:=0;nx:=0;ny:=0;armE:=0;armN:=0;
       for h in 1:(if spacing>0 then 2 else 1) loop
         across:=(3-2*h)*spacing;
@@ -37,7 +37,7 @@ algorithm
           lx:=along*cp+ez*sp;up:=-along*sp+ez*cp;
           ly:=side*cr+up*sr;lz:=-side*sr+up*cr;
           width:=halfWidth*(.45+.55*sin(3.14159265*j/10));
-          hit:=Rumoca.Marine.Wreck.SwimmerCollision.skinContact(a[1]<1.5,{lx,ly,lz},max(width,draft*.5),frames);
+          hit:=Rumoca.Marine.Wildlife.SwimmerCollision.skinContact(a[1]<1.5,{lx,ly,lz},max(width,draft*.5),frames);
           if hit[4]<0 then
             normal:=transpose(frame)*hit[1:3];
             mag:=sqrt(normal[1]^2+normal[2]^2);

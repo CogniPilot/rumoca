@@ -22,7 +22,7 @@ const bound = Number(process.env.SIM_SMOKE_TIMEOUT_MS ?? 60000);
 const engines = (process.env.SIM_SMOKE_BROWSERS ?? 'chromium,firefox').split(',');
 // These archive entries use separate viewers or contain no world worker.
 const oceanWorlds = generatedRoots.filter(root => !['microduck', 'electrode', 'network-config.json'].includes(root));
-const defaultWorlds = [...oceanWorlds, 'city'];
+const defaultWorlds = [...oceanWorlds, 'city', 'purdue-airport'];
 if (process.env.SIM_SMOKE_CITIES === '1') defaultWorlds.push('indianapolis');
 const worlds = (process.env.SIM_SMOKE_WORLDS ?? defaultWorlds.join(',')).split(',');
 const launch = {chromium: () => chromium.launch(), firefox: () => firefox.launch()};
@@ -69,7 +69,7 @@ async function visit(context, page, label) {
       const started = performance.now();
       const raceCourse = world.startsWith('race-');
       const mode = raceCourse ? world.slice(5) : world;
-      const opening = ['city', 'indianapolis'].includes(mode)
+      const opening = ['city', 'indianapolis', 'purdue-airport'].includes(mode)
         ? import(new URL('worlds/city/runtime.mjs', location.href).href).then(async city => {
           const {session} = await city.openRuntime(mode);
           try {

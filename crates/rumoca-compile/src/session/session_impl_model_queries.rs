@@ -57,7 +57,8 @@ impl Session {
             .query_state
             .resolved
             .dependency_fingerprints
-            .get_or_insert_with(mode, || DependencyFingerprintCache::from_tree(tree));
+            .get_or_insert_with(mode, || DependencyFingerprintCache::from_tree(tree))
+            .for_target(tree, model_name);
         ReachabilityPlanner::new(dep_cache.class_dependencies()).model_closure(tree, model_name)
     }
 
@@ -391,7 +392,7 @@ impl Session {
 
     /// Flatten a typed model on the session path, with its reachable closure
     /// computed inside the phase.
-    fn flatten_typed_model(
+    pub(super) fn flatten_typed_model(
         &mut self,
         tree: &ast::ClassTree,
         mode: ResolveBuildMode,

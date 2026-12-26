@@ -241,8 +241,11 @@ fn read(memory: Memory, store: &Store<()>, offset: usize, count: usize) -> Vec<f
     let mut bytes = vec![0; count * 8];
     memory.read(store, offset, &mut bytes).unwrap();
     bytes
-        .chunks_exact(8)
-        .map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(f64::from_le_bytes)
         .collect()
 }
 

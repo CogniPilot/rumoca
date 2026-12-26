@@ -11,6 +11,10 @@ const base = pathToFileURL(resolve(process.argv[2]) + '/');
 const fetch = async url => new Response(await readFile(new URL(url)));
 const entry = await (await fetch(new URL('manifest.json', base))).json();
 const index = await loadFmuIndex(new URL(entry.index, base).href, entry.sha256, {fetch});
+for (const [name, dimensions] of [['islandStructures', [320, 13]], ['islandTrunks', [40, 7]]]) {
+  const input = index.variables.find(variable => variable.name === name && variable.causality === 'input');
+  assert.deepEqual(input?.dimensions, dimensions, 'Compiled island collider input ' + name);
+}
 const vector = (name, size) => Array.from({length: size}, (_, i) => 'drone.' + name + '[' + (i + 1) + ']');
 const outputs = [...vector('position', 3), ...vector('deckWrench', 12), 'drone.onCarrier'];
 

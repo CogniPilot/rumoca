@@ -149,8 +149,11 @@ impl CallExecution {
             .read(&self.store, self.p, &mut unchanged)
             .unwrap();
         assert_eq!(bytes, unchanged);
-        y.chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+        y.as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect()
     }
 }
@@ -188,8 +191,11 @@ impl CallExecution {
         let mut y = vec![0; self.y * 8];
         self.memory.read(&self.store, 0, &mut y).unwrap();
         let y = y
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect();
         (status, y)
     }
@@ -199,8 +205,11 @@ impl CallExecution {
         let mut bytes = vec![0; count * 8];
         self.memory.read(&self.store, self.p, &mut bytes).unwrap();
         bytes
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect()
     }
 }

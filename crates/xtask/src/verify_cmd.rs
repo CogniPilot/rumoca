@@ -16,6 +16,7 @@ mod parity_comparator;
 mod parity_sweep;
 #[cfg(test)]
 mod parity_sweep_tests;
+mod rf_reference;
 mod template_runtime_groups;
 #[cfg(test)]
 mod template_runtime_tests;
@@ -593,6 +594,8 @@ pub(crate) enum VerifyCommand {
     EstimatorSources { destination: std::path::PathBuf },
     /// Record source, capture, and result provenance for a native estimator comparison.
     EstimatorManifest(crate::benchmark_cmd::manifest::Args),
+    /// Benchmark the Modelica DE440s reader against Ephemerides.jl.
+    EphemerisBenchmark(crate::benchmark_cmd::ephemeris::Args),
     /// Screen reference implementations and confirm paired neural-network timings.
     NeuralBenchmark {
         config: std::path::PathBuf,
@@ -602,6 +605,10 @@ pub(crate) enum VerifyCommand {
     MicroduckCuda(crate::benchmark_cmd::microduck_cuda::MicroduckCudaArgs),
     /// Run the pinned MicroDuck CPU replay and compare it against MuJoCo.
     MicroduckCpu(crate::benchmark_cmd::microduck_cpu::Args),
+    /// Report the archived paired MicroDuck CPU timings.
+    MicroduckCpuHistory,
+    /// Verify the retained renderer-free Hobie physics and shore replays.
+    HobieReplay(crate::benchmark_cmd::hobie_replay::Args),
     /// Compile and compare the pinned AgiBot free and collision physics steps.
     AgibotSpeed(crate::benchmark_cmd::agibot_speed::Args),
     #[command(flatten)]
@@ -616,10 +623,16 @@ pub(crate) enum VerifyCommand {
     Clippy,
     /// Required bounded proofs under the repository-pinned Kani toolchain
     Kani(VerifyKaniArgs),
+    /// Exercise the Modelica GUI at desktop, tablet and phone sizes without a display
+    Gui,
     /// Workspace tests that mirror the main test matrix
     Workspace(test_cmd::WorkspaceArgs),
     /// Environment-dependent example template runtime checks
     TemplateRuntimes(VerifyTemplateRuntimeArgs),
+    /// Compare the Modelica RF scene trace with the pinned Sionna RT reference.
+    RfReference { trace: PathBuf },
+    /// Run a benchmark adapter requiring an upstream Python API.
+    PythonReference(crate::benchmark_cmd::python_reference::PythonReferenceArgs),
     /// Fetch example Modelica library caches and compile example models
     Examples,
     /// Real VS Code extension-host MSL smoke check
@@ -837,8 +850,13 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
             crate::benchmark_cmd::neural::run(&config, &output)
         }
         VerifyCommand::EstimatorManifest(args) => crate::benchmark_cmd::manifest::run(root, &args),
+        VerifyCommand::EphemerisBenchmark(args) => {
+            crate::benchmark_cmd::ephemeris::run(root, &args)
+        }
         VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
         VerifyCommand::MicroduckCpu(args) => crate::benchmark_cmd::microduck_cpu::run(root, &args),
+        VerifyCommand::MicroduckCpuHistory => crate::benchmark_cmd::microduck_cpu::historical(root),
+        VerifyCommand::HobieReplay(args) => crate::benchmark_cmd::hobie_replay::run(&args),
         VerifyCommand::AgibotSpeed(args) => crate::benchmark_cmd::agibot_speed::run(root, &args),
         VerifyCommand::Cuda(command) => command.run(root),
         VerifyCommand::MicroduckSpeedGate(args) => {
@@ -847,8 +865,13 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::Lint => run_lint_job(root),
         VerifyCommand::Clippy => test_cmd::run_workspace_clippy(root),
         VerifyCommand::Kani(args) => kani::run(root, &args),
+        VerifyCommand::Gui => test_cmd::run_gui_tests(root),
         VerifyCommand::Workspace(args) => args.run(root),
         VerifyCommand::TemplateRuntimes(args) => run_template_runtime_checks(root, args),
+        VerifyCommand::RfReference { trace } => rf_reference::run(root, &trace),
+        VerifyCommand::PythonReference(args) => {
+            crate::benchmark_cmd::python_reference::run(root, &args)
+        }
         VerifyCommand::Examples => run_examples_smoke(root),
         VerifyCommand::VscodeMsl(args) => run_vscode_editor_msl_smoke(root, args.install_prereqs),
         VerifyCommand::LspMslCompletionTimings(args) => run_lsp_msl_completion_timings(root, args),

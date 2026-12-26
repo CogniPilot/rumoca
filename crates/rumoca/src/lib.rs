@@ -70,6 +70,7 @@ pub(crate) mod target_manifest;
 #[cfg(feature = "scheduled-sim")]
 pub(crate) mod targets_cmd;
 
+pub use compiler::scene::{SceneContract, SceneManifest, SceneParticipant};
 pub use compiler::{CompilationResult, Compiler, DaeCompilationResult, TemplateIr};
 pub use error::CompilerError;
 // In-memory twin of `compile --target`; public so template-target CI renders

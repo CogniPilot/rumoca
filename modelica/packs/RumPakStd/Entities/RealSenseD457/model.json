@@ -1,0 +1,10 @@
+{
+  "preview": {"distance":0.25,"height":0,"lift":0.015},
+  "name": "RealSense D457",
+  "tags": [
+    "Sensor",
+    "Camera",
+    "Depth",
+    "RGB-D"
+  ]
+}

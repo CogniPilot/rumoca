@@ -1,12 +1,12 @@
 //! Controls execute the issued WASM, not a model of its effect instructions.
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 mod carried_values;
 mod fixtures;
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 mod host_preparation;
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 mod value_form;
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 mod value_rows;
 mod zero_result_flow;
 use super::*;
@@ -97,8 +97,11 @@ fn pack(cells: &[u64]) -> Vec<u8> {
 }
 fn unpack(bytes: &[u8]) -> Vec<u64> {
     bytes
-        .chunks_exact(8)
-        .map(|cell| u64::from_le_bytes(cell.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(u64::from_le_bytes)
         .collect()
 }
 

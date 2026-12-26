@@ -16,7 +16,7 @@ if (!document.body.hasAttribute('data-core-only') && directOcean.some(key => add
     await openEmptyWorld(document.getElementById('view'), document.getElementById('resetView'));
   } catch (error) {
     const status = document.getElementById('viewStatus');
-    status.textContent = 'The Empty World needs WebGL 2. ' + error.message;
+    status.textContent = 'Unable to open scene. ' + error.message;
     status.hidden = false;
   }
 }

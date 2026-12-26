@@ -291,13 +291,15 @@ fn check_stage_outputs(
         input.read_exact(&mut expected)?;
         driver.copy_bytes_d2h(&mut actual, buffers[field])?;
         let different = expected
-            .chunks_exact(WORD)
-            .zip(actual.chunks_exact(WORD))
+            .as_chunks::<WORD>()
+            .0
+            .iter()
+            .zip(actual.as_chunks::<WORD>().0)
             .enumerate()
             .find(|(_, (a, b))| a != b);
         if let Some((index, (a, b))) = different {
-            let expected = f32::from_le_bytes(a.try_into()?);
-            let actual = f32::from_le_bytes(b.try_into()?);
+            let expected = f32::from_le_bytes(*a);
+            let actual = f32::from_le_bytes(*b);
             return Err(format!(
                 "{field} step {step} world {} cell {}: expected {expected:?} ({:#010x}), got {actual:?} ({:#010x})",
                 index / cells, index % cells, expected.to_bits(), actual.to_bits()

@@ -231,10 +231,10 @@ fn assert_gate_refuses_first(result: &CompilationResult, model: &str, feature: &
 #[cfg(feature = "fmu-packaging")]
 #[test]
 fn native_and_prepared_packages_refuse_per_file_modes_before_writes() {
-    let result = compile_undelayed_target_demo();
+    let result = prepared_package_tests::decay();
     for target in ["fmi3", "fmi-ls-wasm"] {
         let (bundle, mut manifest, identity, renderer) =
-            resolve_packaged_context(&result, "FmiUndelayedDecay", target).unwrap();
+            resolve_packaged_context(&result, "Decay", target).unwrap();
         manifest.files[0].mode = Some("644".into());
         let error = prepare_manifest_package(
             &result,
@@ -249,7 +249,7 @@ fn native_and_prepared_packages_refuse_per_file_modes_before_writes() {
         let work = tempfile::tempdir().unwrap();
         let error = compile_manifest_package(
             &result,
-            &renderer,
+            renderer,
             &bundle,
             &manifest,
             work.path(),

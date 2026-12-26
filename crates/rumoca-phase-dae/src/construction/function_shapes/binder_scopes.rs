@@ -182,6 +182,8 @@ mod tests {
         model.bind_scalar_value(name("z"), EvalValue::Integer(2));
         model.insert(name("k"), vec![3]);
         model.bind_slice_binder(name("m"), 1, 5);
+        model.shapes.inherit_for_children();
+        model.dimension_extents.inherit_for_children();
         model
     }
 

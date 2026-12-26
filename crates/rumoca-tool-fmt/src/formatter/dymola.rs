@@ -429,7 +429,7 @@ fn line_continues(line: &str, state: &DymolaFormatState) -> bool {
     }
 
     let lower = trimmed.to_ascii_lowercase();
-    if is_section_keyword(&lower)
+    !(is_section_keyword(&lower)
         || is_class_open_keyword(&lower)
         || is_dedent_keyword(&lower)
         || is_statement_branch(&lower, state)
@@ -440,12 +440,7 @@ fn line_continues(line: &str, state: &DymolaFormatState) -> bool {
         || lower.starts_with("/*")
         || lower.starts_with('*')
         || lower.ends_with("*/")
-        || lower.starts_with("//")
-    {
-        return false;
-    }
-
-    true
+        || lower.starts_with("//"))
 }
 
 fn is_dedent_keyword(lower: &str) -> bool {

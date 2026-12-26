@@ -24,10 +24,9 @@ pub(crate) struct Context {
     /// rewritten to equal values, so the copy taken per round stays exact.
     pub(crate) call_results: rumoca_ir_flat::CallResults,
     pub(crate) declared_dimensions: std::sync::Arc<rumoca_eval_ast::eval::DeclaredDimensions>,
-    /// Constant declarations by declaration identity, indexed on first use.
-    pub(crate) declared_constants: std::cell::OnceCell<rumoca_ir_ast::DeclaredConstants>,
-    /// Evaluated parameter and constant values by kind, including array
-    /// dimensions; every read and write goes through this one owner.
+    /// Fixed constants shared with the class index, keyed by declaration identity.
+    pub(crate) declared_constants: rumoca_ir_ast::DeclaredConstants,
+    /// Evaluated parameter and constant values by kind, including array dimensions.
     pub(crate) values: super::ParameterInventory,
     /// The directory of each loaded top-level package, against which a
     /// foreign file reader resolves MLS §13.5 URIs (SPEC_0040 FLAT-C06).

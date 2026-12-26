@@ -1,5 +1,8 @@
 {
+  "sessionModel": "Flight",
+  "preview": {"asset":"rdd2.glb","distance":2,"lift":0.3,"height":0},
   "name": "RDD2",
+  "scenarioAdapters": ["Standalone"],
   "tags": [
     "Multirotor"
   ]

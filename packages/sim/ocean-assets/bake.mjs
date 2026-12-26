@@ -64,13 +64,13 @@ function transformedPrimitive(data, matrix, shade, reverse) {
 function compactGeometry(geometry, simplified) {
   const [remap, length] = MeshoptSimplifier.compactMesh(simplified);
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    const values = new Float32Array(length * attribute.itemSize);
+    const values = new attribute.array.constructor(length * attribute.itemSize);
     for (let i = 0; i < remap.length; i++) {
       if (remap[i] >= length) continue;
       const offset = i * attribute.itemSize;
       values.set(attribute.array.subarray(offset,offset+attribute.itemSize),remap[i]*attribute.itemSize);
     }
-    geometry.setAttribute(name,new T.BufferAttribute(values,attribute.itemSize));
+    geometry.setAttribute(name,new T.BufferAttribute(values,attribute.itemSize,attribute.normalized));
   }
   geometry.setIndex(new T.BufferAttribute(simplified,1));
 }
@@ -117,12 +117,18 @@ function primitive(mesh, start, count, material) {
     if (!original.has(vertex)) original.set(vertex, original.size);
     indices.push(original.get(vertex));
   }
+  const pose = mesh.isSkinnedMesh || mesh.morphTargetInfluences?.some(Boolean);
+  const point = new T.Vector3();
   for (const name of ['position','normal','uv','color']) {
     if (name === 'color' && !material.vertexColors) continue;
     const attribute = source.getAttribute(name);
     if (!attribute) continue;
     const points = new Float32Array(original.size * attribute.itemSize);
     for (const [vertex, output] of original) {
+      if (pose && name === 'position') {
+        mesh.getVertexPosition(vertex, point).toArray(points, output * 3);
+        continue;
+      }
       for (let k = 0; k < attribute.itemSize; k++) {
         points[output * attribute.itemSize + k] = attribute.getComponent(vertex, k);
       }
@@ -130,12 +136,13 @@ function primitive(mesh, start, count, material) {
     geometry.setAttribute(name, new T.BufferAttribute(points, attribute.itemSize));
   }
   geometry.setIndex(indices);
+  if (pose) geometry.computeVertexNormals();
   return mergeVertices(geometry,0.00001);
 }
 
-function appendMesh(mesh, basis, buckets, cache) {
-  if (!mesh.isMesh || mesh.isSkinnedMesh || !mesh.geometry.getAttribute('position')) return;
-  if (mesh.morphTargetInfluences?.some(Boolean)) return;
+function appendMesh(mesh, basis, buckets, cache, samplePose) {
+  if (!mesh.isMesh || !mesh.geometry.getAttribute('position')) return;
+  if (!samplePose && (mesh.isSkinnedMesh || mesh.morphTargetInfluences?.some(Boolean))) return;
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   const groups = materials.length === 1 ? [{materialIndex: 0, start: 0, count: Infinity}] : mesh.geometry.groups;
   const matrix = new T.Matrix4(), instance = new T.Matrix4();
@@ -165,7 +172,23 @@ function appendMesh(mesh, basis, buckets, cache) {
   }
 }
 
-function bakedScene(roots, origin) {
+// STL imports duplicate the vertices of every facet. Weld the pose before
+// reducing it, leaving the original animated rig and its normals untouched.
+function compactPose(source, material) {
+  if (!material.map) source.deleteAttribute('uv');
+  source.deleteAttribute('normal');
+  const geometry = mergeVertices(source, 0.00002);
+  const positions = geometry.getAttribute('position').array;
+  const target = Math.max(120, Math.floor(geometry.index.count / 45) * 3);
+  const [indices] = MeshoptSimplifier.simplify(
+    Uint32Array.from(geometry.index.array), positions, 3, target, 0.0025
+  );
+  compactGeometry(geometry, indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function bakedScene(roots, origin, samplePose) {
   const scene = new T.Scene(), buckets = new Map(), cache = new Map();
   const frame = basis.clone();
   if (origin) {
@@ -175,12 +198,13 @@ function bakedScene(roots, origin) {
   for (const root of roots) {
     if (!root) continue;
     root.updateWorldMatrix(true, true);
-    root.traverseVisible(mesh => appendMesh(mesh, frame, buckets, cache));
+    root.traverseVisible(mesh => appendMesh(mesh, frame, buckets, cache, samplePose));
   }
   for (const {material, shadows, pieces} of buckets.values()) {
     const combined = mergeGeometries(pieces);
     if (!combined) throw Error('Inconsistent baked attributes for ' + material.name);
-    const geometry = mergeVertices(combined,0.00001);
+    const geometry = samplePose && combined.index.count > 9000
+      ? compactPose(combined, material) : mergeVertices(combined,0.00001);
     const mesh=new T.Mesh(geometry, material);
     mesh.name=shadows?'Harbor surface':'Harbor surface without shadow';
     scene.add(mesh);
@@ -189,10 +213,10 @@ function bakedScene(roots, origin) {
   return scene;
 }
 
-export async function sceneGlb(sources) {
+export async function sceneGlb(sources, maxTextureSize = 1024) {
   await MeshoptSimplifier.ready;
-  const scenes = sources.map(({roots,origin})=>bakedScene(roots,origin));
+  const scenes = sources.map(({roots,origin,samplePose})=>bakedScene(roots,origin,samplePose));
   const meshes = scenes.flatMap(scene=>scene.children);
-  const bytes = await new GLTFExporter().parseAsync(scenes, {binary: true, maxTextureSize: 1024});
+  const bytes = await new GLTFExporter().parseAsync(scenes, {binary: true, maxTextureSize});
   return {bytes, meshes: meshes.length, triangles: meshes.reduce((total,mesh)=>total+mesh.geometry.index.count/3,0)};
 }

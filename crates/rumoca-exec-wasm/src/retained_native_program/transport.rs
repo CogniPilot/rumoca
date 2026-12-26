@@ -31,6 +31,19 @@ pub enum NativeTypedInputBatch<'values> {
 }
 
 impl NativeTypedInputBatch<'_> {
+    /// FMI Int64 also carries enumeration ordinals. Validate the original declaration
+    /// before any member of a request is written.
+    pub fn ordinals_valid(self, variable: &rumoca_ir_solve::fmi::FmiVariable) -> bool {
+        let Some(declaration) = variable.enumeration() else {
+            return variable.value_kind() != rumoca_ir_solve::SolveVariableValueKind::Enumeration;
+        };
+        match self {
+            Self::Integer(values) => values.iter().all(|&v| declaration.contains_ordinal(v)),
+            Self::IntegerRepeat { value, .. } => declaration.contains_ordinal(value),
+            Self::Boolean(_) | Self::BooleanRepeat { .. } => false,
+        }
+    }
+
     fn len(self) -> usize {
         match self {
             Self::Integer(values) => values.len(),
@@ -376,6 +389,7 @@ impl NativeTransport {
                     run.value_kind,
                     SolveVariableValueKind::Real
                         | SolveVariableValueKind::Integer
+                        | SolveVariableValueKind::Enumeration
                         | SolveVariableValueKind::Boolean
                 )
             {

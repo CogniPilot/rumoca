@@ -2,7 +2,7 @@
 within Rumoca.Simulation.Robotics;
 package SurfaceContactQuery "Evaluate scene witnesses from a supplied articulated pose"
   partial function Query "Contact data at the pose used by the dynamics solve"
-    input Rumoca.MultiBodyLie.Geometry.ConvexColliders geometry;
+    input Rumoca.Collision.ConvexPairs.ColliderData geometry;
     input Real position[:,3];
     input Real rotation[size(position,1),3,3];
     input Real externalPoint[:,3];

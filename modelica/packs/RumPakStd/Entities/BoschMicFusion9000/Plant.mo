@@ -5,7 +5,7 @@ model Plant "Upright PTZ pose and full-frame visible and thermal intrinsics"
   input Real opticalZoom(unit="1", min=1, max=30) "Actual visible focal length divided by its wide-end value";
   input Real position[3](each unit="m")=zeros(3);
   input Real mountToWorld[3,3]=identity(3) "Upright mount basis, x forward, y left, z up";
-  parameter Integer visibleFrameRate(min=1,max=60,unit="Hz")=30;
+  parameter Integer visibleFrameRate(min=1,max=60)=30 "Frames per second";
   output Real visibleK[4](each unit="1") "Visible fx, fy, cx, cy in native pixels";
   output Real thermalK[4](each unit="1") "Thermal fx, fy, cx, cy in native pixels";
   CameraExposure visible(frameRate=visibleFrameRate,width=MIC.visibleSize[1],height=MIC.visibleSize[2]);

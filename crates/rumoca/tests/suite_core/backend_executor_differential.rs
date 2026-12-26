@@ -550,6 +550,26 @@ end TensorIndexing;
 "#;
 
 #[test]
+fn empty_concat_segments_have_no_register_reads() {
+    let source = r#"
+model EmptySegments
+  parameter Real noRows[0,2] = zeros(0,2);
+  parameter Real noColumns[2,0] = zeros(2,0);
+  Real x[2](start = {0.5, -0.25}, each fixed = true);
+  Real rows[2,2];
+  Real columns[2,4];
+equation
+  rows = cat(1, noRows, [x, {1.0 + time, 2.0 - time}]);
+  columns = cat(2, rows, noColumns, -rows, noColumns);
+  der(x) = {columns[1, 2] - x[1], columns[2, 4] - x[2]};
+end EmptySegments;
+"#;
+    let report = differential(source, "EmptySegments");
+    report.require_agreement();
+    report.require_compared_opcode("TensorConcatenate");
+}
+
+#[test]
 fn concat_axes_agree_between_executors() {
     let report = differential(CONCAT_AXES, "ConcatAxes");
     report.require_agreement();

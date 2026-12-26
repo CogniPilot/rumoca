@@ -1,0 +1,362 @@
+use super::{Action, Catalog, Panel, Picker, Screen, lobby};
+use bevy::{picking::hover::Hovered, prelude::*};
+
+pub const BASE: Color = Color::srgb_u8(7, 29, 39);
+pub(super) const CARD: Color = Color::srgb_u8(14, 43, 56);
+pub(super) const FIELD: Color = Color::srgb_u8(21, 59, 73);
+pub(super) const EDGE: Color = Color::srgb_u8(66, 107, 121);
+pub(super) const MINT: Color = Color::srgb_u8(156, 229, 217);
+pub(super) const TEXT: Color = Color::srgb_u8(239, 250, 251);
+pub(super) const MUTED: Color = Color::srgb_u8(184, 207, 212);
+pub(super) const SELECT: Color = Color::srgb_u8(34, 83, 99);
+
+#[derive(Component)]
+pub struct Tint(pub(super) Color);
+
+pub fn hover(mut buttons: Query<(&Hovered, &Tint, &mut BackgroundColor), Changed<Hovered>>) {
+    for (i, base, mut color) in &mut buttons {
+        color.0 = if !i.0 {
+            base.0
+        } else {
+            base.0.mix(&Color::WHITE, 0.15)
+        };
+    }
+}
+pub(super) fn label(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+    (
+        Text::new(text.into()),
+        TextFont::from_font_size(size),
+        TextColor(color),
+    )
+}
+pub(super) fn row() -> Node {
+    Node {
+        width: percent(100),
+        column_gap: px(12),
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+pub(super) fn button(
+    parent: &mut ChildSpawnerCommands,
+    name: &str,
+    action: Action,
+    bg: Color,
+    fg: Color,
+    height: f32,
+) {
+    parent
+        .spawn((
+            Hovered::default(),
+            Tint(bg),
+            Node {
+                height: px(height),
+                flex_grow: 1.,
+                flex_basis: px(0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(8)),
+                ..default()
+            },
+            BackgroundColor(bg),
+            BorderColor::all(if bg == MINT || bg == SELECT {
+                MINT
+            } else {
+                EDGE
+            }),
+        ))
+        .observe(
+            move |ev: On<PointerClick>, mut state: ResMut<Picker>, catalog: Res<Catalog>| {
+                if ev.button == PointerButton::Primary {
+                    state.apply(action, &catalog);
+                }
+            },
+        )
+        .with_child(label(name, if height > 39. { 16. } else { 14. }, fg));
+}
+pub(super) fn full(
+    p: &mut ChildSpawnerCommands,
+    name: &str,
+    a: Action,
+    bg: Color,
+    fg: Color,
+    h: f32,
+) {
+    p.spawn(row())
+        .with_children(|r| button(r, name, a, bg, fg, h));
+}
+pub(super) fn selector(row: &mut ChildSpawnerCommands, title: &str, value: &str, screen: Screen) {
+    row.spawn(Node {
+        flex_grow: 1.,
+        flex_basis: px(0),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(7),
+        ..default()
+    })
+    .with_children(|field| {
+        field.spawn(label(title, 15., TEXT));
+        full(
+            field,
+            &format!("{value}    >"),
+            Action::Open(screen),
+            FIELD,
+            TEXT,
+            44.,
+        );
+    });
+}
+fn list(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
+    let world = &c.worlds[s.world];
+    let point = &world.spawn_points[s.point];
+    if s.screen == Screen::Entities {
+        p.spawn(label(
+            format!("Choose entity   |   {}", point.label),
+            24.,
+            TEXT,
+        ));
+        let (best, rest): (Vec<_>, Vec<_>) = c
+            .entities
+            .iter()
+            .enumerate()
+            .partition(|(_, item)| point.suggest.iter().any(|rule| rule.matches(&item.tags)));
+        for (title, items, fg) in [
+            ("Suggested here", best, MINT),
+            (
+                if point.suggest.is_empty() {
+                    "All entities"
+                } else {
+                    "Other entities"
+                },
+                rest,
+                MUTED,
+            ),
+        ] {
+            if items.is_empty() {
+                continue;
+            }
+            p.spawn(label(title, 16., fg));
+            for group in items.chunks(3) {
+                p.spawn(row()).with_children(|r| {
+                    for &(index, item) in group {
+                        button(
+                            r,
+                            &item.name,
+                            Action::Entity(index),
+                            if s.entity == index { SELECT } else { FIELD },
+                            fg,
+                            35.,
+                        );
+                    }
+                });
+            }
+        }
+    } else {
+        let points = s.screen == Screen::Spawns;
+        p.spawn(label(
+            if points {
+                "Choose spawn point"
+            } else {
+                "Choose world"
+            },
+            26.,
+            TEXT,
+        ));
+        let count = if points {
+            world.spawn_points.len()
+        } else {
+            c.worlds.len()
+        };
+        for first in (0..count).step_by(2) {
+            p.spawn(row()).with_children(|r| {
+                for i in first..(first + 2).min(count) {
+                    let (name, a, chosen) = if points {
+                        (&world.spawn_points[i].label, Action::Point(i), i == s.point)
+                    } else {
+                        (&c.worlds[i].name, Action::World(i), i == s.world)
+                    };
+                    button(
+                        r,
+                        name,
+                        a,
+                        if chosen { SELECT } else { FIELD },
+                        if chosen { MINT } else { TEXT },
+                        44.,
+                    );
+                }
+            });
+        }
+    }
+    full(p, "Back", Action::Back, BASE, TEXT, 38.);
+}
+fn editor(p: &mut ChildSpawnerCommands, s: &Picker) {
+    p.spawn(label("Create character", 26., TEXT));
+    for (field, name, a) in [
+        ("Outfit", ["T-shirt", "Hoodie"][s.shirt], Action::Shirt),
+        (
+            "Color",
+            ["Teal", "Ochre", "Burgundy", "Slate", "Olive"][s.color],
+            Action::Color,
+        ),
+        (
+            "Hair",
+            [
+                "Short", "Cropped", "Long", "Ponytail", "Bob", "Afro", "Shaved",
+            ][s.hair],
+            Action::Hair,
+        ),
+        ("Skin", ["Medium", "Dark", "Light"][s.skin], Action::Skin),
+    ] {
+        p.spawn(label(field, 14., MUTED));
+        full(p, &format!("{name}   >"), a, FIELD, TEXT, 39.);
+    }
+    full(p, "Spawn actor", Action::Start, MINT, BASE, 44.);
+    full(p, "Back", Action::Back, BASE, TEXT, 36.);
+}
+#[derive(Component)]
+pub struct Status;
+pub(super) fn heading(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
+    let item = &c.entities[s.entity];
+    use rumoca_bevy::hud::Id;
+    p.spawn(row()).with_children(|r| {
+        r.spawn(Node {
+            flex_grow: 3.,
+            ..default()
+        })
+        .with_child(label(&item.name, 20., TEXT));
+        let id = Id::Minimize;
+        button(
+            r,
+            &id.caption(s.overlay.compact),
+            Action::Hud(id),
+            FIELD,
+            MINT,
+            30.,
+        );
+    });
+    if s.overlay.compact {
+        return;
+    }
+    p.spawn(label(
+        format!(
+            "{}   |   {}",
+            c.worlds[s.world].name, c.worlds[s.world].spawn_points[s.point].label
+        ),
+        14.,
+        MUTED,
+    ));
+    let rig = item.rig.is_some();
+    let status;
+    let hint = if item.files.is_empty() && item.id != "none" && !rig {
+        "3D asset unavailable"
+    } else if rig {
+        "Loading articulation"
+    } else if item.id == "none" {
+        "WASD move"
+    } else {
+        use super::binding::Binding;
+        match c.worlds[s.world].bindings.get(&item.id) {
+            Some(Binding::Missing(services)) => {
+                status = format!("Scene preview   |   Missing {}", services.join(", "));
+                &status
+            }
+            Some(_) => "Starting Modelica",
+            None => "Scene preview   |   No connected controller",
+        }
+    };
+    p.spawn((label(hint, 14., MINT), Status));
+    if s.fleet.is_some() {
+        p.spawn((label("Connecting to relays", 14., MINT), lobby::Connection));
+    }
+    super::instruments::readouts(p, s);
+}
+pub fn refresh(
+    mut commands: Commands,
+    s: Res<Picker>,
+    c: Res<Catalog>,
+    browser: Res<lobby::Browser>,
+    runtime: Res<super::live::Runtime>,
+    mut previous: Local<Option<(bool, usize)>>,
+    windows: Query<&Window>,
+    old: Query<Entity, With<Panel>>,
+) {
+    let controls = runtime.controls();
+    let ready = controls.is_some();
+    let size = windows
+        .iter()
+        .next()
+        .map_or(6, |w| ((w.height() - 236.) / 48.).clamp(2., 9.) as usize);
+    let layout = Some((ready, size));
+    if !s.is_changed()
+        && *previous == layout
+        && !(s.screen == Screen::Rooms && browser.is_changed())
+    {
+        return;
+    }
+    *previous = layout;
+    for id in &old {
+        commands.entity(id).despawn();
+    }
+    let run = s.screen == Screen::Running;
+    let editor_open = s.screen == Screen::Editor;
+    let list_open = matches!(s.screen, Screen::Worlds | Screen::Entities | Screen::Spawns);
+    commands
+        .spawn((
+            Panel,
+            Node {
+                width: percent(100),
+                height: percent(100),
+                padding: UiRect::all(px(16)),
+                align_items: if run {
+                    AlignItems::FlexStart
+                } else {
+                    AlignItems::Center
+                },
+                justify_content: if run || editor_open {
+                    JustifyContent::FlexStart
+                } else {
+                    JustifyContent::Center
+                },
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            if run {
+                super::overlay::render(root, &s, &c, controls, size);
+                return;
+            }
+            root.spawn((
+                Node {
+                    width: px(if editor_open {
+                        346
+                    } else if list_open {
+                        770
+                    } else {
+                        640
+                    }),
+                    max_width: percent(100),
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(px(if run {
+                        16
+                    } else if list_open {
+                        24
+                    } else {
+                        35
+                    })),
+                    row_gap: px(if run || list_open { 9 } else { 14 }),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(if run { 9 } else { 20 })),
+                    ..default()
+                },
+                BackgroundColor(CARD),
+                BorderColor::all(EDGE),
+            ))
+            .with_children(|p| match s.screen {
+                Screen::Rooms => lobby::list(p, &s, &c, &browser),
+                Screen::Menu => super::menu::render(p, &s, &c),
+                Screen::Running => unreachable!(),
+                Screen::Editor => editor(p, &s),
+                _ => list(p, &s, &c),
+            });
+        });
+}

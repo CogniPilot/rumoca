@@ -8,9 +8,20 @@ import {createAudioSystem} from '../viewer/audio-system.mjs';
 import {telemetryAudio} from '../viewer/model-audio.mjs';
 import {mirrorView} from '../viewer/planar-mirrors.mjs';
 import {mountDaylight} from '../viewer/worlds/city/daylight.mjs';
+import {oceanLighting, oceanSkyModes} from '../viewer/ocean-lighting.mjs';
 
 const presentation = JSON.parse(await readFile(new URL(
   '../../../modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
+
+test('Ocean Night keeps ambient light and removes moonlight', () => {
+  const moonlit = oceanLighting('Moonlit', 0), night = oceanLighting('Night', 0);
+  assert(oceanSkyModes.includes('Night'));
+  assert.deepEqual(night.sun, moonlit.sun);
+  assert.equal(night.moonlight, 0);
+  assert.equal(moonlit.moonlight, 1);
+  assert.equal(night.key, 0);
+  assert(night.fill > 0 && night.fill < moonlit.fill);
+});
 
 test('one AgiBot camera definition works with both world bases', () => {
   const ocean = new THREE.Group();

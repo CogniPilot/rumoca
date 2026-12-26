@@ -18,5 +18,7 @@ model World "Farm"
   end ground;
 equation
   data=windENU;
-  annotation(Documentation(info="<html><p>This dry agricultural scene shares the McAllister Park ENU datum and bare-earth survey. Buildings, trees and crops are scenery. The terrain output gives ground elevation.</p></html>"));
+  annotation(Documentation(info="<html><p>This dry agricultural scene shares the McAllister Park ENU datum and bare-earth survey. Buildings, trees and crops are scenery. The terrain output gives ground elevation.</p>
+    <p>Use terrain for wheel contact and windENU for the uniform air field. A host adding a building mesh must also supply its solid to the collision system if it should block a vehicle.</p>
+    <p>Example pairing for <a href=\"modelica://Rumoca.Simulation.Robotics.Scenario\">Scenario</a> in the <a href=\"modelica://RumPakStd.Worlds\">worlds guide</a> uses <a href=\"modelica://RumPakStd.Entities.Defender110.System\">Defender110.System</a> as PlatformType.</p></html>"));
 end World;

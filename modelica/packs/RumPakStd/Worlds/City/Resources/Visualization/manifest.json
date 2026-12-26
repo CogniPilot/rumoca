@@ -1,5 +1,6 @@
 {
   "scene": "City.glb",
+  "supportSurfaces": ["Central junction", "Street approach", "Block 1 paving", "Block 2 paving", "Block 3 paving", "Block 4 paving"],
   "streetlights": false,
   "signals": "signal-cycle.json",
   "signalOutputs": [

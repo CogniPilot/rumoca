@@ -556,3 +556,85 @@ fn extends_modifications_of_inherited_components_and_attributes_stay_legal() {
         .expect("d.x is visible");
     assert_eq!(value.to_bits(), 6.0_f64.to_bits());
 }
+
+#[test]
+fn nested_extends_preserves_other_bindings_across_redeclaration() {
+    let compiled = compile_redeclaration(
+        r#"
+model Motor
+  input Real command;
+  input Real pump;
+  output Real speed = command;
+end Motor;
+model Idle
+end Idle;
+model Powered
+  extends Idle;
+  Motor plant(command = 0, pump = 0);
+end Powered;
+partial model Placement
+  replaceable model System = Idle;
+  System system;
+end Placement;
+partial model Helm
+  extends Placement(system(plant(command = command)));
+  input Real command = 0;
+  output Real velocity = system.plant.speed;
+end Helm;
+model Redecl
+  extends Helm(redeclare model System = Powered, system(plant(pump = pump)));
+  input Real pump = 0;
+end Redecl;
+"#,
+    )
+    .expect("compile the modified system");
+    let mut session = SimulationSession::new(&compiled.dae, SimOptions::default()).unwrap();
+    session
+        .set_inputs(&[("command", 1.0), ("pump", 0.6)])
+        .unwrap();
+    session.advance_to(0.1).unwrap();
+    assert_eq!(session.get("velocity").unwrap(), Some(1.0));
+    assert_eq!(session.get("system.plant.pump").unwrap(), Some(0.6));
+}
+
+const NESTED_BINDINGS: &str = r#"
+model Motor
+  Real speed = 0;
+  Real pump = 0;
+end Motor;
+model Boat
+  Motor motor;
+end Boat;
+model Scene
+  Boat boat;
+end Scene;
+model Helm
+  extends Scene(boat(motor(final speed = 2, pump = 3)));
+end Helm;
+model Redecl
+  extends Helm(boat(motor(pump = 4)));
+  output Real total = boat.motor.speed + boat.motor.pump;
+end Redecl;
+"#;
+
+#[test]
+fn nested_extends_overrides_only_the_selected_non_final_member() {
+    let compiled = compile_redeclaration(NESTED_BINDINGS).unwrap();
+    let mut session = SimulationSession::new(&compiled.dae, SimOptions::default()).unwrap();
+    session.advance_to(0.1).unwrap();
+    assert_eq!(session.get("total").unwrap(), Some(6.0));
+}
+
+#[test]
+fn nested_extends_rejects_overriding_a_final_member() {
+    let source = NESTED_BINDINGS.replace("pump = 4", "speed = 4");
+    let Err(CompilerError::CompileDiagnosticsError { failures, .. }) =
+        compile_redeclaration(&source)
+    else {
+        panic!("changing a final member must fail during instantiation");
+    };
+    assert!(
+        failures.iter().any(|row| row.error.contains("final")),
+        "{failures:?}"
+    );
+}

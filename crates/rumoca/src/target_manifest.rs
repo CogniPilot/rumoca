@@ -180,7 +180,7 @@ pub fn compile_packaged_target(
     record.invalidate()?;
     publish_recorded_package(
         result,
-        &renderer,
+        renderer,
         &bundle,
         &manifest,
         &output,
@@ -219,6 +219,8 @@ fn prepare_manifest_package(
     validate_manifest_package_policy(manifest)?;
     let artifact = match renderer {
         #[cfg(feature = "fmi")]
+        ManifestRenderer::NativeFmi(target) => target.artifact.clone(),
+        #[cfg(feature = "fmi")]
         ManifestRenderer::Fmi { artifact, .. } => artifact.clone(),
         ManifestRenderer::AlgorithmCode { artifact, .. } => artifact.clone(),
         _ => crate::packaging::ArtifactSession::new(&manifest.files)?,
@@ -229,10 +231,20 @@ fn prepare_manifest_package(
             .unwrap_or(std::borrow::Cow::Borrowed(template));
         renderer.render_with_artifact(result, source.as_ref(), model_identifier, context)
     };
-    let rendered = crate::packaging::render_web_with_session(&manifest.files, render, &artifact)?;
+    prepare_rendered_package(bundle, manifest, &artifact, render)
+}
+
+#[cfg(feature = "fmu-packaging")]
+pub(crate) fn prepare_rendered_package(
+    bundle: &TargetBundle,
+    manifest: &TargetManifest,
+    artifact: &crate::packaging::ArtifactSession,
+    render: impl Fn(&str, &crate::packaging::ArtifactRenderContext<'_>) -> Result<String>,
+) -> Result<crate::packaging::PreparedTargetPackage> {
+    let rendered = crate::packaging::render_web_with_session(&manifest.files, &render, artifact)?;
     let checksums = std::collections::BTreeMap::new();
     let context = crate::packaging::ArtifactRenderContext {
-        session: &artifact,
+        session: artifact,
         checksums: &checksums,
     };
     let assets = manifest
@@ -813,7 +825,7 @@ fn compile_manifest_source(
         {
             publish_recorded_package(
                 source.compiled()?,
-                &renderer,
+                renderer,
                 bundle,
                 manifest,
                 &out_dir,
@@ -857,7 +869,7 @@ fn compile_manifest_source(
 #[cfg(feature = "fmu-packaging")]
 fn publish_recorded_package(
     result: &CompilationResult,
-    renderer: &ManifestRenderer,
+    renderer: ManifestRenderer,
     bundle: &TargetBundle,
     manifest: &TargetManifest,
     out_dir: &Path,
@@ -881,7 +893,7 @@ fn publish_recorded_package(
 #[cfg(feature = "fmu-packaging")]
 fn compile_manifest_package(
     result: &CompilationResult,
-    renderer: &ManifestRenderer,
+    renderer: ManifestRenderer,
     bundle: &TargetBundle,
     manifest: &TargetManifest,
     out_dir: &Path,
@@ -896,9 +908,12 @@ fn compile_manifest_package(
         #[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
         {
             let prepared =
-                prepare_manifest_package(result, bundle, manifest, model_identifier, renderer)?;
+                prepare_manifest_package(result, bundle, manifest, model_identifier, &renderer)?;
             let (root, package) = prepared.destination(out_dir)?;
             require_package_destination_absent(out_dir, &root, &package)?;
+            if let ManifestRenderer::NativeFmi(target) = renderer {
+                return target.publish(prepared, out_dir);
+            }
             return crate::component_delivery::deliver(prepared, out_dir);
         }
         #[cfg(not(all(not(target_arch = "wasm32"), feature = "component-build")))]
@@ -1117,6 +1132,8 @@ enum ManifestRenderer {
         renderer: rumoca_phase_codegen::SolveTemplateRenderer,
         artifact: crate::packaging::ArtifactSession,
     },
+    #[cfg(feature = "fmi")]
+    NativeFmi(Box<native::NativeTarget>),
     /// A checked Algorithm Code package plus immutable artifact facts.
     AlgorithmCode {
         renderer: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer,
@@ -1171,6 +1188,11 @@ fn resolve_manifest_renderer(
             let Some(component) = validated.fmi_component else {
                 bail!("FMI target renderer requires the component its capability gate checked");
             };
+            if native::declared(manifest) {
+                return native::NativeTarget::resolve(component, result, manifest)
+                    .map(Box::new)
+                    .map(ManifestRenderer::NativeFmi);
+            }
             // Deployment coverage and C execution admission retain the same
             // correlated kernel before any template receives its inventory.
             let deployment = component
@@ -1240,6 +1262,11 @@ impl ManifestRenderer {
                 .render_with_name(template, model_identifier)
                 .map_err(Into::into),
             #[cfg(feature = "fmi")]
+            Self::NativeFmi(target) => target
+                .renderer
+                .render_with_name_and_artifact(template, model_identifier, &target.artifact)
+                .map_err(Into::into),
+            #[cfg(feature = "fmi")]
             Self::Fmi { renderer, artifact } => renderer
                 .render_with_name_and_artifact(template, model_identifier, artifact)
                 .map_err(Into::into),
@@ -1269,6 +1296,11 @@ impl ManifestRenderer {
         artifact: &crate::packaging::ArtifactRenderContext<'_>,
     ) -> Result<String> {
         match self {
+            #[cfg(feature = "fmi")]
+            Self::NativeFmi(target) => target
+                .renderer
+                .render_with_name_and_artifact(template, model_identifier, artifact)
+                .map_err(Into::into),
             #[cfg(feature = "fmi")]
             Self::Fmi { renderer, .. } => renderer
                 .render_with_name_and_artifact(template, model_identifier, artifact)
@@ -1334,6 +1366,8 @@ fn render_target_completion_message(
 
 mod capability_gate;
 mod lane_validation;
+#[cfg(feature = "fmi")]
+mod native;
 
 #[cfg(all(test, feature = "scheduled-sim"))]
 use capability_gate::validate_target_requirements;
@@ -1349,22 +1383,19 @@ mod deployment_admission_tests {
     use super::*;
 
     #[test]
-    fn fmi_ls_wasm_deployment_publishes_string_access() {
+    fn fmi_ls_wasm_refuses_unimplemented_string_access() {
         let source = r#"model PublishedString parameter String label = "sensor"; output Real y; equation y = 1; end PublishedString;"#;
         let result = crate::Compiler::new()
             .model("PublishedString")
             .compile_str(source, "PublishedString.mo")
             .unwrap();
-        let prepared = prepare_packaged_target(&result, "PublishedString", "fmi-ls-wasm")
-            .expect("the WIT deployment admits String access");
-        let request = prepared.build_request("component").unwrap();
-        let file = |path: &str| {
-            String::from_utf8(request.files()[Path::new(path)].clone()).expect("UTF-8 build input")
-        };
-        assert!(file("modelDescription.xml").contains("<String name=\"label\""));
-        let adapter = file("src/lib.rs");
-        assert!(adapter.contains("_fmi3GetString\""));
-        assert!(adapter.contains("_fmi3SetString\""));
+        let error = prepare_packaged_target(&result, "PublishedString", "fmi-ls-wasm")
+            .err()
+            .expect("the fixed runtime cannot expose String getters");
+        assert!(
+            format!("{error:#}").contains("unsupported-feature:fmi-variable-access-string"),
+            "{error:#}"
+        );
     }
 }
 

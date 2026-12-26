@@ -296,7 +296,7 @@ fn compile_part(
     if output_count != Some(targets.len()) {
         return Err(CompileError::Input(format!(
             "assignment schedule has {} outputs but {} targets",
-            output_count.map_or(usize::MAX, |count| count),
+            output_count.unwrap_or(usize::MAX),
             targets.len()
         )));
     }

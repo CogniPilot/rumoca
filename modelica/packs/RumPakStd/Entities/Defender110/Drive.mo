@@ -1,8 +1,9 @@
 within RumPakStd.Entities.Defender110;
 model Drive "Defender110 driven through simulation inputs in a chosen world"
-  extends Rumoca.Simulation.Robotics.Scenario(
+  extends Rumoca.Simulation.Robotics.InteractiveScenario(heading=0,
     redeclare model PlatformType = System(drive=drive,brake=brake,steering=steering,boost=boost,
       reverseRequest=reverseRequest,final nBodies=nBodies,bodies=bodies,bodyId=bodyId));
+  Rumoca.Simulation.Core.RenderedPort rendered(final maxLinks=system.rendered.maxLinks);
   parameter Integer nBodies(min=0)=0 "Other vehicles this one can be told of";
   input Real bodies[nBodies,8]=zeros(nBodies,8) "Other vehicles' body rows; a row of zero extent is no vehicle";
   parameter Real bodyId=0 "A number no other vehicle in the scenario has";
@@ -27,5 +28,7 @@ model Drive "Defender110 driven through simulation inputs in a chosen world"
   output Real engineStarts=system.engineStarts "Engine start event count";
   output Real suspensionBottomOuts=system.suspensionBottomOuts "Suspension impact event count";
   output Real body[8]=system.body "This vehicle's body row, to hand to the other vehicles";
+equation
+  connect(system.rendered,rendered);
   annotation(Documentation(info="<html><p>Redeclare Environment to place the vehicle in a world; the default is level ground. A simulation host sets the driver inputs each step and reads the outputs to draw the vehicle.</p></html>"));
 end Drive;

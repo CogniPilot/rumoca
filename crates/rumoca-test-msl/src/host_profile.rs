@@ -30,7 +30,7 @@ pub fn runner_cpu_model() -> Option<String> {
 /// The cost ratio of a subnormal run over a normal one, when both were timed.
 pub fn cost_ratio(normal_seconds: f64, subnormal_seconds: f64) -> Option<f64> {
     (normal_seconds > 0.0 && subnormal_seconds.is_finite() && subnormal_seconds > 0.0)
-        .then(|| subnormal_seconds / normal_seconds)
+        .then_some(subnormal_seconds / normal_seconds)
 }
 
 const LANES: usize = 1024;

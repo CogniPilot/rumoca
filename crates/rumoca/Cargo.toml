@@ -56,7 +56,7 @@ process-control = ["rumoca-sim/process-control"]
 native-allocator = ["dep:rumoca-allocator"]
 fmi = ["rumoca-sim/fmi"]
 fmu-packaging = ["dep:zip", "dep:rumoca-exec-wasm", "fmi"]
-component-build = ["fmu-packaging", "rumoca-exec-wasm/component-build"]
+component-build = ["native-fmi-ls-build", "rumoca-exec-wasm/component-build"]
 native-fmi-ls-build = ["fmu-packaging", "rumoca-sim/native-fmi-ls-build"]
 examples-smoke-tests = []
 msl-sim-tests = []
@@ -91,7 +91,7 @@ rumoca-ir-galec = { workspace = true }
 rumoca-phase-codegen = { workspace = true }
 rumoca-phase-galec = { workspace = true }
 rumoca-phase-resolve = { workspace = true }
-rumoca-sim = { workspace = true, default-features = false, features = ["native-solvers"] }
+rumoca-sim = { workspace = true, default-features = false, features = ["native-solvers","session-image"] }
 rumoca-tool-fmt = { workspace = true }
 rumoca-tool-lint = { workspace = true }
 # Binary-only global allocator; gated behind `native-allocator` (see [features]).

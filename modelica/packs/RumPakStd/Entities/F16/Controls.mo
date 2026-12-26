@@ -1,0 +1,28 @@
+within RumPakStd.Entities.F16;
+model Controls "Command and readout bindings for a F16 session"
+  import Rumoca.GUI.Control;
+  import Rumoca.GUI.Readout;
+  parameter Control throttle(id="throttle", label="Throttle", gesture="ramp", key="KeyW", negativeKey="KeyS", gain=0.25, inhibitedBy="engineCutoffCommand");
+  parameter Control roll(id="aileronCommand", label="Bank left or right", gesture="axis", key="ArrowLeft", negativeKey="ArrowRight", displayUnit="deg", gain=10);
+  parameter Control pitch(id="elevatorCommand", label="Pitch down or up", gesture="axis", key="ArrowUp", negativeKey="ArrowDown", displayUnit="deg", gain=8, neutral=-0.7588);
+  parameter Control yaw(id="rudderCommand", label="Rudder left or right", gesture="axis", key="KeyA", negativeKey="KeyD", displayUnit="deg", gain=8);
+  parameter Control alternateFlaps(id="flapCommand", label="Alternate flaps", activeLabel="Alternate flaps (F)", key="KeyF");
+  parameter Control gear(id="gearCommand", label="Landing gear", activeLabel="Gear down (G)", key="KeyG", neutral=1);
+  parameter Control canopy(id="canopyCommand", label="Canopy", key="KeyC");
+  parameter Control brakes(id="brakeCommand", label="Wheel brakes", activeLabel="Brakes (B)", gesture="hold", key="Space", latch="KeyB", parked=true);
+  parameter Control speedBrakes(id="speedBrakeCommand", label="Speed brakes", activeLabel="Speed brakes", gesture="hold", key="Space");
+  parameter Control stability(id="sasCommand", label="Stability augmentation", key="KeyX", neutral=1);
+  parameter Control hold(id="autopilotCommand", label="Heading and altitude hold", key="KeyK", requiresInput="sasCommand");
+  parameter Control tower(id="towerRequest", optional=true, label="Contact Lafayette Tower", gesture="count", key="KeyT");
+  parameter Control lights(id="exteriorLightCommand", label="Exterior lights", key="KeyL", neutral=1);
+  parameter Control engine(id="engineCutoffCommand", label="Start or stop engine", activeLabel="Engine off (E)", key="KeyE", parked=true);
+  parameter Control pitchTrim(id="elevatorTrim", label="Pitch trim", gesture="trim", key="ArrowUp", negativeKey="ArrowDown", displayUnit="deg", gain=0.1, limit=5);
+  parameter Control rollTrim(id="aileronTrim", label="Roll trim", gesture="trim", key="ArrowLeft", negativeKey="ArrowRight", displayUnit="deg", gain=0.1, limit=5);
+  parameter Control yawTrim(id="rudderTrim", label="Yaw trim", gesture="trim", key="KeyA", negativeKey="KeyD", displayUnit="deg", gain=0.1, limit=5);
+  parameter Readout speed(outputName="airspeed", label="Airspeed", factor=1.94384449244, displayUnit="KTAS");
+  parameter Readout altitude(outputName="altitudeMSL", label="Altitude", factor=3.280839895, displayUnit="ft MSL");
+  parameter Readout flaps(outputName="flapExtension", label="Flaps", factor=20, displayUnit="deg");
+  parameter Readout lef(outputName="leadingEdgeAngle", label="LEF", factor=57.295779513, displayUnit="deg");
+  parameter Readout undercarriage(outputName="landingGearExtension", label="Gear", factor=100, displayUnit="%");
+  parameter Readout crash(outputName="crashTime", label="", respawnDelay=3);
+end Controls;

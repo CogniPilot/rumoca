@@ -1,0 +1,13 @@
+.jp-LauncherCard [data-icon="rumoca:modelica-file"] {
+    background-color: #555b63;
+    border-radius: 4px;
+    box-sizing: border-box;
+    padding: 4px;
+}
+
+.jp-DirListing [data-icon="rumoca:modelica-file"] {
+    background-color: #555b63;
+    border-radius: 3px;
+    box-sizing: border-box;
+    padding: 1px;
+}

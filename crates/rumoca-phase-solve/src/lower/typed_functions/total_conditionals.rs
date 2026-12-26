@@ -38,7 +38,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .ok_or(solve::SolveProgramConstructionError::InvalidRegion { provenance })?;
         let otherwise = self.expression(*otherwise)?;
         let mut selected = self.coerce_value(otherwise, value_type, provenance)?;
-        for branch in branches.chunks_exact(2).rev() {
+        for branch in branches.as_chunks::<2>().0.iter().rev() {
             let condition = self.expression(branch[0])?.only_register(provenance)?;
             let value = self.expression(branch[1])?;
             let value = self.coerce_value(value, value_type, provenance)?;

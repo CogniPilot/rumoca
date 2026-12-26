@@ -167,7 +167,9 @@ fn lane_source(variable: &FmiVariable) -> Option<LaneSource> {
     if source.value_kind() == kind && !source.is_missing() {
         return matches!(
             source,
-            SolveDeclarationStart::Integer(_) | SolveDeclarationStart::Boolean(_)
+            SolveDeclarationStart::Integer(_)
+                | SolveDeclarationStart::Enumeration(_)
+                | SolveDeclarationStart::Boolean(_)
         )
         .then(|| LaneSource::Declared(source.clone()));
     }
@@ -185,7 +187,9 @@ fn visit_batches(
         if !rumoca_ir_solve::fmi::reads_input_lanes(variable)
             || !matches!(
                 variable.value_kind(),
-                SolveVariableValueKind::Integer | SolveVariableValueKind::Boolean
+                SolveVariableValueKind::Integer
+                    | SolveVariableValueKind::Enumeration
+                    | SolveVariableValueKind::Boolean
             )
         {
             continue;
@@ -206,15 +210,21 @@ fn visit_batches(
         {
             return Err(NativeTransportError::BufferShape);
         }
-        match source {
-            LaneSource::Declared(SolveDeclarationStart::Integer(values)) => {
-                visit_runs(storage.base(), &values, &mut visit)?
+        let mut checked = |base: usize, batch: NativeTypedInputBatch<'_>| {
+            if !batch.ordinals_valid(variable) {
+                return Err(NativeTransportError::InexactParameter { p_index: base });
             }
+            visit(base, batch)
+        };
+        match source {
+            LaneSource::Declared(
+                SolveDeclarationStart::Integer(values) | SolveDeclarationStart::Enumeration(values),
+            ) => visit_runs(storage.base(), &values, &mut checked)?,
             LaneSource::Declared(SolveDeclarationStart::Boolean(values)) => {
-                visit_runs(storage.base(), &values, &mut visit)?
+                visit_runs(storage.base(), &values, &mut checked)?
             }
             LaneSource::Declared(_) => return Err(NativeTransportError::BufferShape),
-            LaneSource::Evaluated(kind) => visit_evaluated(storage, kind, p, &mut visit)?,
+            LaneSource::Evaluated(kind) => visit_evaluated(storage, kind, p, &mut checked)?,
         }
     }
     Ok(())
@@ -234,7 +244,10 @@ fn visit_evaluated(
     let inexact = |offset: usize| NativeTransportError::InexactParameter {
         p_index: storage.base() + offset,
     };
-    if kind == SolveVariableValueKind::Integer {
+    if matches!(
+        kind,
+        SolveVariableValueKind::Integer | SolveVariableValueKind::Enumeration
+    ) {
         let values = cells
             .iter()
             .enumerate()

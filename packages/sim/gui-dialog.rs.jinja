@@ -1,0 +1,73 @@
+{%- macro text(prefix, field) -%}
+    {{ flat.variables[prefix ~ field].binding.Literal.value.String | pprint }}
+{%- endmacro -%}
+// Generated from Rumoca.GUI.DisplayOptions by cargo sim-gui.
+use super::{Action, Dialog, Field, Kind, OptionLabel, Theme, rgb};
+{%- for name, var in flat.variables | items if name[-5:] == ".role" and var.binding.Literal.value.String == "dialog" %}
+{%- set prefix = name[:-4] %}
+
+pub const DIALOG: Dialog = Dialog {
+    label: {{ text(prefix, "label") }},
+    {%- for field, rust in [
+        ["width","width"],
+        ["inset","inset"],
+        ["gap","gap"],
+        ["fontSize","font_size"],
+        ["target","target"],
+        ["margin","margin"],
+        ["compactWidth","compact_width"],
+        ["compactHeight","compact_height"],
+        ["compactInset","compact_inset"],
+        ["compactGap","compact_gap"],
+        ["inlineWidth","inline_width"],
+        ["inlineLabelWidth","inline_label_width"],
+        ["swatchHeight","swatch_height"],
+        ["actionWidth","action_width"]
+    ] %}
+    {{ rust }}: {{ flat.variables[prefix ~ field].binding.Literal.value.Integer }}.0,
+    {%- endfor %}
+};
+{%- endfor %}
+
+pub const THEMES: &[Theme] = &[
+    {%- for name, var in flat.variables | items if name[-7:] == ".canvas" %}
+    {%- set prefix = name[:-6] %}
+    Theme {
+        value: {{ text(prefix, "value") }},
+        label: {{ text(prefix, "label") }},
+        {%- for field in ["canvas", "panel", "field", "line", "text", "muted", "accent", "onAccent", "highlight"] %}
+        {{ "on_accent" if field == "onAccent" else field }}: rgb(0x{{ flat.variables[prefix ~ field].binding.Literal.value.String[1:] }}),
+        {%- endfor %}
+    },
+    {%- endfor %}
+];
+
+pub(super) const FIELDS: &[Field] = &[
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {%- set prefix = name[:-2] %}
+    {%- set id = var.binding.Literal.value.String %}
+    {%- set role = flat.variables[prefix ~ "role"].binding.Literal.value.String %}
+    {%- if role != "dialog" %}
+    Field {
+        row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+        label: {{ text(prefix, "label") }},
+        key: {{ text(prefix, "key") }},
+        initial: {{ text(prefix, "initialValue") }},
+        {%- if role in ["submit", "cancel", "reset"] %}
+        kind: Kind::Action(Action::{{ role | capitalize }}),
+        {%- elif role == "selector" and id != "theme" %}
+        kind: Kind::{{ id | capitalize }}(&[
+            {%- for opt, value in flat.variables | items if opt[-6:] == ".owner" and value.binding.Literal.value.String == id %}
+            OptionLabel {
+                value: {{ text(opt[:-5], "value") }},
+                label: {{ text(opt[:-5], "label") }},
+            },
+            {%- endfor %}
+        ]),
+        {%- else %}
+        kind: Kind::{{ id | capitalize }},
+        {%- endif %}
+    },
+    {%- endif %}
+    {%- endfor %}
+];

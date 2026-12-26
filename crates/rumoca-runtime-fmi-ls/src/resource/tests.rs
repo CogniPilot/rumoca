@@ -8,6 +8,8 @@ use rumoca_solver::fmi_me::{MeModelSource, MeOutputCursor};
 const PLANT: &str = r#"
 model Plant
   input Real gain = 2;
+  type Setting = enumeration(slow, fast);
+  input Setting setting = Setting.fast;
   input Integer count = 3;
   input Boolean enabled = true;
   output Real y;
@@ -19,6 +21,7 @@ end Plant;
 struct Fixture {
     resource: FmiLsResource,
     gain: u32,
+    setting: u32,
     count: u32,
     enabled: u32,
 }
@@ -56,6 +59,7 @@ fn fixture() -> Fixture {
     Fixture {
         resource: FmiLsResource::from_retained(retained),
         gain,
+        setting: reference(variables, "setting"),
         count,
         enabled,
     }
@@ -120,6 +124,50 @@ fn typed_values_round_trip_before_initialization_and_count_by_kind() {
     );
     assert!(f.resource.set_boolean(&[f.gain], &[true]).is_err());
     assert_eq!(f.resource.diagnostics_since(0).0.len(), 0);
+}
+
+#[test]
+fn enumeration_ordinals_share_integer_access_without_partial_writes() {
+    let mut f = fixture();
+    let references = [f.count, f.setting];
+    let mut values = [0; 2];
+    f.resource
+        .get_native_integer(&references, &mut values)
+        .unwrap();
+    assert_eq!(values, [3, 2]);
+    f.resource.set_native_integer(&references, &[7, 1]).unwrap();
+    f.resource
+        .enter_initialization_mode(&config(0.0, 1.0))
+        .unwrap();
+    for active in [false, true] {
+        if active {
+            f.resource.complete_initialization().unwrap();
+        }
+        assert_eq!(
+            f.resource
+                .value_count(&references, SolveVariableValueKind::Integer)
+                .unwrap(),
+            2
+        );
+        for bad in [i64::MIN, 0, 3, i64::MAX] {
+            assert!(
+                f.resource
+                    .set_native_integer(&references, &[9, bad])
+                    .is_err()
+            );
+            f.resource
+                .get_native_integer(&references, &mut values)
+                .unwrap();
+            assert_eq!(values, [7, 1]);
+        }
+    }
+    f.resource
+        .set_native_integer(&references, &[-5, 2])
+        .unwrap();
+    f.resource
+        .get_native_integer(&references, &mut values)
+        .unwrap();
+    assert_eq!(values, [-5, 2]);
 }
 
 #[test]

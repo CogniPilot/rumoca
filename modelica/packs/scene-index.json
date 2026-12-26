@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "variants": [
+    "RumPakStd.Entities.Actor.Walker",
+    "RumPakStd.Entities.BoschMicFusion9000.System",
+    "RumPakStd.Entities.BostonWhaler190.System",
+    "RumPakStd.Entities.Cubs2.Kinematic",
+    "RumPakStd.Entities.Cubs2.System",
+    "RumPakStd.Entities.Defender110.System",
+    "RumPakStd.Entities.F16.System",
+    "RumPakStd.Entities.GreatWhite.System",
+    "RumPakStd.Entities.HerringGull.System",
+    "RumPakStd.Entities.Hobie16.Grounded",
+    "RumPakStd.Entities.Hobie16.System",
+    "RumPakStd.Entities.Humpback.System",
+    "RumPakStd.Entities.LivoxMid360.System",
+    "RumPakStd.Entities.MantaRay.System",
+    "RumPakStd.Entities.Microduck.System",
+    "RumPakStd.Entities.Piccard.System",
+    "RumPakStd.Entities.PilothouseSloop.System",
+    "RumPakStd.Entities.Rdd2.Standalone",
+    "RumPakStd.Entities.RealSenseD415.System",
+    "RumPakStd.Entities.RealSenseD435.System",
+    "RumPakStd.Entities.RealSenseD457.System",
+    "RumPakStd.Entities.ScubaDiver.System",
+    "RumPakStd.Entities.SeaRaySundancer320.System"
+  ],
+  "worlds": {
+    "RumPakCities.Worlds.Indianapolis.World": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field"
+      ]
+    },
+    "RumPakStd.Worlds.AucklandTwistedWindTunnel.TestSection": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field"
+      ]
+    },
+    "RumPakStd.Worlds.City.World": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field"
+      ]
+    },
+    "RumPakStd.Worlds.CoastalDrive.World": {},
+    "RumPakStd.Worlds.Empty.World": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field"
+      ]
+    },
+    "RumPakStd.Worlds.Farm.World": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field"
+      ]
+    },
+    "RumPakStd.Worlds.IihrWaveBasin.Basin": {},
+    "RumPakStd.Worlds.McAllisterPark.World": {},
+    "RumPakStd.Worlds.Ocean.World": {},
+    "RumPakStd.Worlds.PurdueAirport.World": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field",
+        "water surface"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field",
+        "water surface"
+      ]
+    }
+  }
+}

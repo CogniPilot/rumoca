@@ -310,12 +310,13 @@ fn merge_nested_redeclarations(
         // them, carries the values the selection evaluates.
         let normalized = resolved_argument(resolved, &target).unwrap_or(argument);
         crate::inheritance::insert_nested_modification(
+            tree,
             &mut merged,
             "",
             normalized,
             flag(each_flags),
             flag(final_flags),
-        );
+        )?;
         crate::inheritance::preserve_nested_source_argument(
             &mut merged,
             argument,

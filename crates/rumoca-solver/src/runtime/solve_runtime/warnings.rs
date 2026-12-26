@@ -14,9 +14,14 @@
 //! SPEC_0008 `WX002`) is reported through the same log at every settled
 //! event that activates it.
 
+use std::borrow::Cow;
+
 use super::native_specialization::ProgramSelection;
 use super::*;
-use crate::{MODEL_MESSAGE_CODE, SimDiagnostic, WARNING_ASSERTION_CODE};
+use crate::{
+    MODEL_MESSAGE_CODE, SimDiagnostic, WARNING_ASSERTION_CODE,
+    runtime::solve_events::event_clock_parameters,
+};
 
 /// Which unclocked error-level assertions one observation checks.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -247,8 +252,7 @@ impl ScalarExecutionView<'_> {
         if observed.rows.is_empty() {
             return Ok(EventActionOutcome::Continue);
         }
-        let mut action_p = copy_runtime_values(p, "warning observation parameters")?;
-        write_clock_activation_params(&self.model, &mut action_p, t);
+        let action_p = event_clock_parameters(&self.model, Cow::Borrowed(p), Some(t))?;
         let mut values = vec![0.0; events.actions.len()];
         let observations = self.event_observations();
         let context = RowEvalContext {

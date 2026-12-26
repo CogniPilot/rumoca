@@ -461,7 +461,7 @@ mod avx2 {
             return;
         }
         for (tile, cells) in packed.chunks_exact_mut(inner * MR).enumerate() {
-            for (k, lanes) in cells.chunks_exact_mut(MR).enumerate() {
+            for (k, lanes) in cells.as_chunks_mut::<MR>().0.iter_mut().enumerate() {
                 let row = tile * MR;
                 lanes
                     .iter_mut()
@@ -474,7 +474,7 @@ mod avx2 {
     /// The `inner × NR` column panel of the right operand starting at
     /// column `j`, row-major.
     fn pack_panel(panel: &mut [f64], j: usize, rhs: impl Fn(usize, usize) -> f64) {
-        for (k, row) in panel.chunks_exact_mut(NR).enumerate() {
+        for (k, row) in panel.as_chunks_mut::<NR>().0.iter_mut().enumerate() {
             row.iter_mut()
                 .enumerate()
                 .for_each(|(column, cell)| *cell = rhs(k, j + column));

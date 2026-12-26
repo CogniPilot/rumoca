@@ -1,5 +1,19 @@
 within Rumoca.Marine.Sailing;
 model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
+  record SailConditions "Loads and support geometry common to any sail grid"
+    Real shroudFoot[2,3],shroudMid[2,3],shroudHead[3],wireK[2];
+    Real air[3],water[3],omega[3],gravity[3],waterPlane[4];
+  end SailConditions;
+
+  model RiggedSail "A membrane on its own mesh in a shared rig"
+    input SailConditions conditions;
+    extends SailMembrane(
+      shroudFoot=conditions.shroudFoot,shroudMid=conditions.shroudMid,
+      shroudHead=conditions.shroudHead,wireK=conditions.wireK,
+      air=conditions.air,water=conditions.water,omega=conditions.omega,
+      gravity=conditions.gravity,waterPlane=conditions.waterPlane);
+  end RiggedSail;
+
   function jibMastPlane = Rumoca.Marine.Sailing.jibMastPlane;
 
   function sailLatticeCells "Native deformed panels and incident flow in level heading axes"
@@ -424,7 +438,7 @@ model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
   final parameter Real launchSwellK=Rumoca.Marine.Environment.SpectralSea.swellWaveNumber(launchSeaState);
   final parameter Real launchSwellA=Rumoca.Marine.Environment.SpectralSea.swellHeight(launchSeaState);
   final parameter Real launchSwellPhase=launchSwellK*(launchEast*cos(swellBearing)+launchNorth*sin(swellBearing));
-  final parameter Real launchSwellOmega=sqrt(Wreck.g*launchSwellK*tanh(launchSwellK*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth));
+  final parameter Real launchSwellOmega=sqrt(Modelica.Constants.g_n*launchSwellK*tanh(launchSwellK*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth));
   final parameter Real launchSwellSlope=launchSwellA*launchSwellK*cos(launchSwellPhase);
   input Real swellAmplitude,reachTrial,deckManual,mainCarInput,jibCarInput,jibTrimInput;
   Real mainCar(start=0,fixed=true) "Position of the aft traveler car, positive to port [m]";
@@ -554,7 +568,7 @@ public
     forestayAdjusterPin(stayAnchors[3,:],tang,forestayCordAnchor,.20,forestaySpan+.055-.20,
       stayEA,zeros(3),zeros(3)) else zeros(3);
   final parameter Real mastBaseFraction=(footZ[1]-mastStep[3])/spans[1];
-  Real jibStation[cloth[2].rows];
+  Real jibStation[jibSail.rows];
   input Real jibHalyardInput=.55 "Halyard adjustment from eased zero to hauled one";
   Real halyardSetting(start=.55,fixed=not useRigidStays);
   output Real stayPath[3,3,3],stayTension[3],stayStiffness[3];
@@ -586,13 +600,13 @@ public
   input Real seaClockOffset=0 "Seconds added to local time for incident sea phase";
   parameter Real swellBearing=Rumoca.Marine.Environment.SpectralSea.swellBearing;
   input Real swellK=Rumoca.Marine.Environment.SpectralSea.swellK;
-  input Real swellOmega=sqrt(Wreck.g*Rumoca.Marine.Environment.SpectralSea.swellK*
+  input Real swellOmega=sqrt(Modelica.Constants.g_n*Rumoca.Marine.Environment.SpectralSea.swellK*
     tanh(Rumoca.Marine.Environment.SpectralSea.swellK*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth));
   final parameter Real swellPresetAmplitudes[4]={Rumoca.Marine.Environment.SpectralSea.swellHeight(0),Rumoca.Marine.Environment.SpectralSea.swellHeight(.45),
     Rumoca.Marine.Environment.SpectralSea.swellHeight(1.10),Rumoca.Marine.Environment.SpectralSea.swellHeight(Rumoca.Marine.Environment.SpectralSea.longSwellPreset)};
   final parameter Real swellPresetWaveNumbers[4]={Rumoca.Marine.Environment.SpectralSea.swellK,Rumoca.Marine.Environment.SpectralSea.swellK,
     Rumoca.Marine.Environment.SpectralSea.swellK,Rumoca.Marine.Environment.SpectralSea.swellWaveNumber(Rumoca.Marine.Environment.SpectralSea.longSwellPreset)};
-  final parameter Real swellPresetFrequencies[4]={sqrt(Wreck.g*swellPresetWaveNumbers[i]*tanh(swellPresetWaveNumbers[i]*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth)) for i in 1:4};
+  final parameter Real swellPresetFrequencies[4]={sqrt(Modelica.Constants.g_n*swellPresetWaveNumbers[i]*tanh(swellPresetWaveNumbers[i]*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth)) for i in 1:4};
   output Real swellForce[2] "Incident swell pressure force in level forward/port axes [N]";
   Real hullSwellForce[2,2];
   Real swellPhase,swellLocal[2],waterDamping,waterVertical;
@@ -673,14 +687,25 @@ public
     axisZ[2]={cos(mainMastRake),1/sqrt(1+jibLuffSlope^2)};
   output Real sheetRotation[2,3,3] "Sail frame to hull frame";
   Real jibStayLocal[3,3](each unit="m"),forestayLoadBody[3,3](each unit="N");
-  SailMembrane cloth[2](hasForestay={false,catamaran},forestay={zeros(3,3),jibStayLocal},each attachedAirflow=catamaran,each recordPressure=recordPanelPressure,telltaleCount={if catamaran then 3 else 2,2},
-    battenEI={{3.2,19.2},{1.6,3.0}},telltaleRows={if catamaran then {3,5,9} else {2,3,5},{2,4,5}},cutAngle={footCut,jibFootCut},footInTrack={catamaran,false},each mastSupport=stayFraction,hasShrouds={true,false},battenCount={if catamaran then 8 else 0,if catamaran then 4 else 0},span=spans,foot=feet,rake={spans[1]*mainMastSlope,spans[2]*jibLuffSlope});
+  SailConditions conditions[2];
+  RiggedSail mainSail(conditions=conditions[1],
+    attachedAirflow=catamaran,recordPressure=recordPanelPressure,sailVortexLattice=activeSailAerodynamics,
+    telltaleCount=if catamaran then 3 else 2,telltaleRows=if catamaran then {3,5,9} else {2,3,5},
+    battenEI={3.2,19.2},battenCount=if catamaran then 8 else 0,cutAngle=footCut,
+    hasShrouds=true,footInTrack=catamaran,mastSupport=stayFraction,
+    span=spans[1],foot=feet[1],rake=spans[1]*mainMastSlope);
+  RiggedSail jibSail(conditions=conditions[2],
+    attachedAirflow=catamaran,recordPressure=recordPanelPressure,sailVortexLattice=activeSailAerodynamics,
+    battenEI={1.6,3.0},battenCount=if catamaran then 4 else 0,cutAngle=jibFootCut,
+    hasForestay=catamaran,forestay=jibStayLocal,mastSupport=stayFraction,
+    span=spans[2],foot=feet[2],rake=spans[2]*jibLuffSlope);
+  Real sailFluidForce[2,3],sailFluidMoment[2,3];
   input Real sailVortexLattice=0 "Aerodynamics: 0 panel, 1 steady vortex lattice, 2 convected unsteady lattice";
   input Real recordPanelPressure=0 "Enable sampled panel pressure difference for visualization";
   parameter Real vortexLatticeStep(min=.01,unit="s")=.05 "Refresh period of the sail lattice";
   parameter Integer vortexWakeRows(min=1)=12 "Number of convected wake rows retained by the unsteady method";
-  final parameter Integer mainLatticePanels=cloth[1].latticePanels;
-  final parameter Integer sailLatticePanels=mainLatticePanels+cloth[2].latticePanels;
+  final parameter Integer mainLatticePanels=mainSail.latticePanels;
+  final parameter Integer sailLatticePanels=mainLatticePanels+jibSail.latticePanels;
   discrete output Real sailCirculation[sailLatticePanels](each start=0,each fixed=true)
     "Bound vortex strength for each native main and jib cell, m2/s";
   discrete Real sailBoundForce[sailLatticePanels,3](each start=0,each fixed=true);
@@ -943,7 +968,7 @@ public
       // Froude-Krylov surge from the near-surface horizontal pressure gradient.
       // Each shallow wetted section integrates -grad(rho*g*wave elevation).
       if hasSwell and stationVolume>0 then
-        swellForce:=swellForce-Wreck.rho*Wreck.g*stationVolume*amp*cos(stationPhase)*kDir;
+        swellForce:=swellForce-Rumoca.Marine.Environment.seaDensity*Modelica.Constants.g_n*stationVolume*amp*cos(stationPhase)*kDir;
       end if;
     end for;
   end hullHydrostatics;
@@ -1674,19 +1699,19 @@ equation
   else
     der(mastTip)=mastTipRate;
     (mastModalMass+.25*rigWaterMass[1])*der(mastTipRate)=(if catamaran then
-        (sheetRotation[1,1,:]+mainMastSlope*sheetRotation[1,3,:])*cloth[1].mastLoad
+        (sheetRotation[1,1,:]+mainMastSlope*sheetRotation[1,3,:])*mainSail.mastLoad
         -leechLoad*(leechDirection[1]+mainMastSlope*leechDirection[3])
         -downhaulTension*luffTrackOffset*mastHeadSlope else 0)
       -mastLoadedStiffness*mastTip-2*mastDampingRatio*sqrt(mastModalMass*mastLoadedStiffness)*mastTipRate;
   end if;
-  mainMomentBody=sheetRotation[1,:,:]*cloth[1].fluidMoment;
+  mainMomentBody=sheetRotation[1,:,:]*mainSail.fluidMoment;
   for point in 1:3 loop
     jibStayLocal[point,:]=transpose(sheetRotation[2,:,:])*(forestayPath[point,:]-stayAnchors[3,:]);
-    forestayLoadBody[point,:]=sheetRotation[2,:,:]*cloth[2].forestayReaction[point,:];
+    forestayLoadBody[point,:]=sheetRotation[2,:,:]*jibSail.forestayReaction[point,:];
   end for;
-  jibWireLoad=sheetRotation[2,:,:]*(.5*cloth[2].fluidForce+cloth[2].forestayLuffLoad);
+  jibWireLoad=sheetRotation[2,:,:]*(.5*jibSail.fluidForce+jibSail.forestayLuffLoad);
   for wire in 1:2 loop
-    contactBody[wire,:]=sheetRotation[1,:,:]*{0,cloth[1].wireReaction[wire],0};
+    contactBody[wire,:]=sheetRotation[1,:,:]*{0,mainSail.wireReaction[wire],0};
   end for;
   if useRigidStays then
     halyardSetting=.55;
@@ -1724,7 +1749,6 @@ equation
         transpose(pre(rotation))*{pre(awx),pre(awy),-pre(vertical)},pre(halyardSetting),pre(rigGravityMoment),forestayCordAnchor,catamaran,pre(forestayLoadBody));
     end when;
   end if;
-  jibStation=cloth[2].rowLuff*spans[2]/(tang[3]-stayAnchors[3,3]);
   // Lower-mast curvature vanishes at the head. The leech load uses this
   // endpoint to calculate the bow, so evaluate the endpoint independently.
   mastHead={footX[1]-spans[1]*mainMastSlope,0,footZ[1]+spans[1]}
@@ -1737,16 +1761,17 @@ equation
     {mastHead},
     {mastHead+(podZ-footZ[1]-spans[1])*
       ({-mainMastSlope,0,1}+{tangLean[1],tangLean[2],0}/(tang[3]-(if useRigidMast then mastStep[3] else footZ[1]))+mastTip*mastHeadSlope*{1,0,mainMastSlope})});
-  for row in 1:cloth[2].rows loop
-    cloth[2].luffShift[row,:]=if catamaran and not useRigidStays then transpose(sheetRotation[2,:,:])*(
+  for row in 1:jibSail.rows loop
+    jibStation[row]=jibSail.rowLuff[row]*spans[2]/(tang[3]-stayAnchors[3,3]);
+    jibSail.luffShift[row,:]=if catamaran and not useRigidStays then transpose(sheetRotation[2,:,:])*(
       (if jibStation[row]<=.5 then (1-2*jibStation[row])*stayPath[3,1,:]+2*jibStation[row]*stayPath[3,2,:]
        else (2-2*jibStation[row])*stayPath[3,2,:]+(2*jibStation[row]-1)*stayPath[3,3,:])
         -((1-jibStation[row])*stayAnchors[3,:]+jibStation[row]*tang)) else zeros(3);
   end for;
-  for row in 1:cloth[1].rows loop
-    cloth[1].luffShift[row,:]=if catamaran then transpose(sheetRotation[1,:,:])*(
-      mastDeflection(cloth[1].rowLuff[row],stayFraction,mastTip,mainMastSlope,tangLean,lowerMastBow,useRigidMast,mastBaseFraction)
-      +gooseneckOffset*(1-cloth[1].rowLuff[row])+mastTrackOffset*cloth[1].rowLuff[row]) else zeros(3);
+  for row in 1:mainSail.rows loop
+    mainSail.luffShift[row,:]=if catamaran then transpose(sheetRotation[1,:,:])*(
+      mastDeflection(mainSail.rowLuff[row],stayFraction,mastTip,mainMastSlope,tangLean,lowerMastBow,useRigidMast,mastBaseFraction)
+      +gooseneckOffset*(1-mainSail.rowLuff[row])+mastTrackOffset*mainSail.rowLuff[row]) else zeros(3);
   end for;
   // A luffing jib can rest on either side of the mast. Carry the previous
   // side through the centreline until the new sheet angle clears the spar.
@@ -1756,10 +1781,10 @@ equation
     jibContactSide=1;
   end when;
   der(jibContactAngle)=if catamaran then max(-5,min(5,10*(jibContactSide*Modelica.Constants.pi/2-jibContactAngle))) else 0;
-  cloth[1].mastPlane=zeros(4);
-  cloth[2].mastPlane=if catamaran then jibMastPlane(mastStations,sheetRotation[2,:,:],{footX[2],0,footZ[2]},.065,jibContactAngle) else zeros(4);
-  cloth[1].mastOffset=zeros(3);
-  cloth[2].mastOffset=zeros(3);
+  mainSail.mastPlane=zeros(4);
+  jibSail.mastPlane=if catamaran then jibMastPlane(mastStations,sheetRotation[2,:,:],{footX[2],0,footZ[2]},.065,jibContactAngle) else zeros(4);
+  mainSail.mastOffset=zeros(3);
+  jibSail.mastOffset=zeros(3);
   mainTension=lineTension[1];jibTension=sum(lineTension[2:3]);
   sheetLift=cross(attachment[1,:]-gooseneckOffset,sheetForce[1,:])*sheetRotation[1,:,2];
   vangLength=sqrt(vangAttachment^2+vangDrop^2+2*vangAttachment*vangDrop*sin(boomElevation));
@@ -1772,7 +1797,7 @@ equation
   downhaulTension=luffRigidity*tackDrop/spans[1];
   der(mainClewOffset)=if catamaran then (outhaulTravel*(max(0,min(1,outhaulInput))-.65)-mainClewOffset)/.22 else 0;
   clewArm=feet[1]+mainClewOffset;
-  clewTorque=clewArm*(sin(boomElevation)*cloth[1].clewForce[1]+cos(boomElevation)*cloth[1].clewForce[3]);
+  clewTorque=clewArm*(sin(boomElevation)*mainSail.clewForce[1]+cos(boomElevation)*mainSail.clewForce[3]);
   if useFixedSheets then
     boomElevation=.04;
     boomLiftRate=0;
@@ -1781,12 +1806,12 @@ equation
     der(boomLiftRate)=(clewTorque+leechLift-vangTension*vangArm+sheetLift-(if catamaran then 26 else .95)*cos(boomElevation)-(if catamaran then 90 else 3)*boomLiftRate
       +900*max(0,(if catamaran then -.25 else -.035)-boomElevation)-900*max(0,boomElevation-.65))/((if catamaran then 11 else .28)+hingeWaterInertia[1]);
   end if;
-  cloth[1].leechTension=leechLoad;
-  cloth[2].leechTension=0;
-  cloth[1].boomElevation=boomElevation;
-  cloth[2].boomElevation=0;
-  cloth[1].clewOffset=mainClewOffset;
-  cloth[2].clewOffset=0;
+  mainSail.leechTension=leechLoad;
+  jibSail.leechTension=0;
+  mainSail.boomElevation=boomElevation;
+  jibSail.boomElevation=0;
+  mainSail.clewOffset=mainClewOffset;
+  jibSail.clewOffset=0;
   // Centre the blades while flow dies. A measured sternway threshold
   // reverses the helm; the separate ahead threshold avoids switching at zero.
   helmTarget=if manualHelm>.5 then (if learnedSailing>.5 then guardedRudder else .54*rudderInput)
@@ -1812,16 +1837,21 @@ equation
     shroudTail[side,:]=if catamaran then streamerDirection(tailFluid[side,:],-rotation[3,:],
       1.225+(1025-1.225)*tailImmersion[side]) else zeros(3);
   end for;
-  hingeLoad[1]=cross(cloth[1].vertex[4,:],cloth[1].clewForce)*{axisX[1],0,axisZ[1]};
-  hingeLoad[2]=cross(cloth[2].vertex[4,:],cloth[2].clewForce)*{axisX[2],0,axisZ[2]};
-  sailVertex[1,:,:]=cloth[1].legacyVertex;
-  sailVertex[2,:,:]=cloth[2].legacyVertex;
+  hingeLoad[1]=cross(mainSail.vertex[4,:],mainSail.clewForce)*{axisX[1],0,axisZ[1]};
+  hingeLoad[2]=cross(jibSail.vertex[4,:],jibSail.clewForce)*{axisX[2],0,axisZ[2]};
+  sailVertex={mainSail.legacyVertex,jibSail.legacyVertex};
+  wettedArea={mainSail.wetArea,jibSail.wetArea};
+  leechSpeed={mainSail.leechSpeed,jibSail.leechSpeed};
+  sailTail={mainSail.faceTail,jibSail.faceTail};
+  sailLuff={mainSail.luffLevel,jibSail.luffLevel};
+  sailFluidForce={mainSail.fluidForce,jibSail.fluidForce};
+  sailFluidMoment={mainSail.fluidMoment,jibSail.fluidMoment};
   when sample(0,vortexLatticeStep) then
     if sailVortexLattice>.5 then
       (sailBoundForce,sailBoundFlow,sailCirculation,sailWake,sailWakeStrength,activeVortexWakeRows,activeSailAerodynamics)=solveSailLattice(
-        pre(cloth[1].vertex),pre(cloth[2].vertex),pre(cloth[1].velocity),pre(cloth[2].velocity),
-        pre(rig),pre(origin),pre(cloth[1].air),pre(cloth[2].air),pre(cloth[1].omega),pre(cloth[2].omega),time,
-        pre(cloth[1].waterPlane),pre(cloth[2].waterPlane),sailVortexLattice>1.5,
+        pre(mainSail.vertex),pre(jibSail.vertex),pre(mainSail.velocity),pre(jibSail.velocity),
+        pre(rig),pre(origin),pre(mainSail.air),pre(jibSail.air),pre(mainSail.omega),pre(jibSail.omega),time,
+        pre(mainSail.waterPlane),pre(jibSail.waterPlane),sailVortexLattice>1.5,
         {pre(east),pre(north),pre(heave)},pre(heading),{.5*(pre(rigWind[1,1])+pre(rigWind[2,1])),.5*(pre(rigWind[1,2])+pre(rigWind[2,2])),0},
         vortexLatticeStep,chordNeighbor,trailingPanel,pre(activeVortexWakeRows),pre(sailCirculation),pre(sailWake),pre(sailWakeStrength));
     else
@@ -1834,24 +1864,23 @@ equation
       activeSailAerodynamics=0;
     end if;
   end when;
-  cloth[1].latticeForce=sailBoundForce[1:mainLatticePanels,:];
-  cloth[2].latticeForce=sailBoundForce[mainLatticePanels+1:sailLatticePanels,:];
-  cloth[1].latticeFlow=sailBoundFlow[1:mainLatticePanels,:];
-  cloth[2].latticeFlow=sailBoundFlow[mainLatticePanels+1:sailLatticePanels,:];
+  mainSail.latticeForce=sailBoundForce[1:mainLatticePanels,:];
+  jibSail.latticeForce=sailBoundForce[mainLatticePanels+1:sailLatticePanels,:];
+  mainSail.latticeFlow=sailBoundFlow[1:mainLatticePanels,:];
+  jibSail.latticeFlow=sailBoundFlow[mainLatticePanels+1:sailLatticePanels,:];
   // The bare wind is the exact empty-shadow result. Avoid assembling both
   // traffic tables and entering the Gaussian wake solver at every DAE stage.
   sailShadowCount=noEvent(sum({if traffic[k,1]>.5 and traffic[k,9]<1.5 then 1.0 else 0.0 for k in 1:4})
     +sum({if sceneTraffic[k,1]>.5 and sceneTraffic[k,9]<1.5 then 1.0 else 0.0 for k in 1:6}));
   for m in 1:2 loop
-    cloth[m].sailVortexLattice=activeSailAerodynamics;
     tipLocal[m,:]=if m==1 then {-bailFromGooseneck*cos(boomElevation)-mainBailDrop*sin(boomElevation),0,
       bailFromGooseneck*sin(boomElevation)-mainBailDrop*cos(boomElevation)}
-      elseif catamaran then cloth[2].vertex[4,:] else {-attachRadius[m],0,0};
+      elseif catamaran then jibSail.vertex[4,:] else {-attachRadius[m],0,0};
     attachment[m,:]=sheetRotation[m,:,:]*tipLocal[m,:]+(if m==1 then gooseneckOffset else zeros(3));
     tipVel[m,:]=cross(trimRate[m]*{axisX[m],0,axisZ[m]},sheetRotation[m,:,:]*tipLocal[m,:])+
       (if m==1 then sheetRotation[m,:,:]*cross({0,boomLiftRate,0},tipLocal[m,:])+
         der(tackDrop)*{mainMastSlope,0,-1}+mastRotationRate*cross({axisX[1],0,axisZ[1]},mastTrackOffset)
-        elseif catamaran then sheetRotation[m,:,:]*cloth[2].velocity[4,:] else zeros(3));
+        elseif catamaran then sheetRotation[m,:,:]*jibSail.velocity[4,:] else zeros(3));
     rigWaterMass[m]=1025*.04*wettedArea[m];
     hingeWaterInertia[m]=rigWaterMass[m]*feet[m]^2/6;
     if useFixedSheets then
@@ -1873,32 +1902,28 @@ equation
     rig[m,:,:]=rotation*sheetRotation[m,:,:];
     origin[m,:]=rotation*{footX[m],0,footZ[m]};
     for side in 1:2 loop
-      cloth[m].shroudFoot[side,:]=transpose(sheetRotation[m,:,:])*
+      conditions[m].shroudFoot[side,:]=transpose(sheetRotation[m,:,:])*
         ((if catamaran then stayAnchors[side,:] else {-.05,(3-2*side)*.31,.09})-{footX[m],0,footZ[m]});
     end for;
-    cloth[m].wireK=if catamaran and not useRigidStays then stayStiffness[1:2] else {1e8,1e8};
+    conditions[m].wireK=if catamaran and not useRigidStays then stayStiffness[1:2] else {1e8,1e8};
     for side in 1:2 loop
-      cloth[m].shroudMid[side,:]=if catamaran then transpose(sheetRotation[m,:,:])*
-        (stayPath[side,2,:]-{footX[m],0,footZ[m]}) else (cloth[m].shroudHead+cloth[m].shroudFoot[side,:])/2;
+      conditions[m].shroudMid[side,:]=if catamaran then transpose(sheetRotation[m,:,:])*
+        (stayPath[side,2,:]-{footX[m],0,footZ[m]}) else (conditions[m].shroudHead+conditions[m].shroudFoot[side,:])/2;
     end for;
-    cloth[m].shroudHead=if catamaran then transpose(sheetRotation[m,:,:])*(stayPath[1,3,:]-{footX[m],0,footZ[m]}) else transpose(sheetRotation[m,:,:])*{
+    conditions[m].shroudHead=if catamaran then transpose(sheetRotation[m,:,:])*(stayPath[1,3,:]-{footX[m],0,footZ[m]}) else transpose(sheetRotation[m,:,:])*{
       (if catamaran then .44 else .12)-footX[m],0,
       (if catamaran then 5.85 else 2.78)-footZ[m]};
     rigWind[m,:]=if noEvent(sailShadowCount>0) then shadowWind(east+cos(heading)*(origin[m,1]-.25*feet[m])-sin(heading)*origin[m,2],
       north+sin(heading)*(origin[m,1]-.25*feet[m])+cos(heading)*origin[m,2],
       heave+origin[m,3],rotation[3,3]*spans[m],windEast,windNorth,cat(1,traffic,sceneTraffic)) else {windEast,windNorth};
-    cloth[m].air=transpose(rig[m,:,:])*({(rigWind[m,1]-ve)*cos(heading)+(rigWind[m,2]-vn)*sin(heading),
+    conditions[m].air=transpose(rig[m,:,:])*({(rigWind[m,1]-ve)*cos(heading)+(rigWind[m,2]-vn)*sin(heading),
       -(rigWind[m,1]-ve)*sin(heading)+(rigWind[m,2]-vn)*cos(heading),-vertical}-cross(spin,origin[m,:]));
-    cloth[m].water=transpose(rig[m,:,:])*(waterRelative-cross(spin,origin[m,:]));
-    cloth[m].omega=transpose(rig[m,:,:])*spin+der(trim[m])*{axisX[m],0,axisZ[m]};
-    cloth[m].gravity=transpose(rig[m,:,:])*{0,0,-9.80665};
-    cloth[m].waterPlane=cat(1,transpose(rig[m,:,:])*surfaceNormal,{waveHeight-heave+surfaceNormal*origin[m,:]+swellAmplitude*sin(swellPhase+swellLocal*origin[m,1:2])});
-    wettedArea[m]=cloth[m].wetArea;
-    leechSpeed[m]=cloth[m].leechSpeed;
-    sailTail[m,:,:]=cloth[m].faceTail;
-    sailLuff[m]=cloth[m].luffLevel;
-    rigForce[m,:]=rig[m,:,:]*cloth[m].fluidForce;
-    rigMoment[m,:]=rig[m,:,:]*cloth[m].fluidMoment+cross(origin[m,:],rigForce[m,:]);
+    conditions[m].water=transpose(rig[m,:,:])*(waterRelative-cross(spin,origin[m,:]));
+    conditions[m].omega=transpose(rig[m,:,:])*spin+der(trim[m])*{axisX[m],0,axisZ[m]};
+    conditions[m].gravity=transpose(rig[m,:,:])*{0,0,-9.80665};
+    conditions[m].waterPlane=cat(1,transpose(rig[m,:,:])*surfaceNormal,{waveHeight-heave+surfaceNormal*origin[m,:]+swellAmplitude*sin(swellPhase+swellLocal*origin[m,1:2])});
+    rigForce[m,:]=rig[m,:,:]*sailFluidForce[m,:];
+    rigMoment[m,:]=rig[m,:,:]*sailFluidMoment[m,:]+cross(origin[m,:],rigForce[m,:]);
     sailForward[m]=rigForce[m,1];sailPort[m]=rigForce[m,2];
   end for;
   rigWaterInertia=sum(rigWaterMass[m]*(footZ[m]^2+2*footZ[m]*spans[m]/3+spans[m]^2/6) for m in 1:2);
@@ -1937,7 +1962,7 @@ equation
   rigCollision=if catamaran then rigCapsules(mastStations,cat(1,stayPath[1:2,:,:],{forestayPath}),rudder) else zeros(19,7);
   rigContactCapsules=if catamaran then Rumoca.Marine.Sailing.RigContact.appendRig(rigCollision,mainGooseneck,
     sheetRotation[1,:,:],boomElevation,feet[1]+boomTailOverhang) else zeros(28,7);
-  rigContactVertices=if catamaran then Rumoca.Marine.Sailing.RigContact.sailVertices(cloth[1].planVertex,cloth[2].planVertex,
+  rigContactVertices=if catamaran then Rumoca.Marine.Sailing.RigContact.sailVertices(mainSail.planVertex,jibSail.planVertex,
     sheetRotation,[footX[1],0,footZ[1];footX[2],0,footZ[2]]) else zeros(64,3);
   rigContactRates={vertical,rollRate,pitchRate};
   sandShoreWrench=contacts.sandShoreWrench;

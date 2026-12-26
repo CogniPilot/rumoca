@@ -254,6 +254,19 @@ impl DependencyFingerprintCache {
         cache
     }
 
+    pub(super) fn covers(&self, name: &str) -> bool {
+        self.class_deps.contains_key(name)
+    }
+
+    // Strict recovery resolves a subset of the session for each requested root.
+    // A missing root in that subset says nothing about its dependencies.
+    pub(super) fn for_target(&mut self, tree: &ast::ClassTree, name: &str) -> &mut Self {
+        if !self.covers(name) && tree.name_map.contains_key(name) {
+            *self = Self::from_tree(tree);
+        }
+        self
+    }
+
     pub(crate) fn model_fingerprint(&mut self, model_name: &str) -> Fingerprint {
         let mut visiting = IndexSet::new();
         self.model_fingerprint_recursive(model_name, &mut visiting)

@@ -123,8 +123,11 @@ impl Runner {
     }
     fn bits(&self, arg: usize, count: usize) -> Vec<u64> {
         self.memory.data(&self.store)[self.at[arg]..self.at[arg] + count * 8]
-            .chunks_exact(8)
-            .map(|n| u64::from_le_bytes(n.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(u64::from_le_bytes)
             .collect()
     }
     fn record(&self, offset: usize) -> u32 {

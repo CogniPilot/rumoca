@@ -78,7 +78,9 @@ fn lookup(
         .and_then(|index| metadata.variables().get(index as usize))
         .filter(|variable| variable.value_reference_fmi3() == reference)
         .ok_or_else(|| contract(format!("value reference {reference} is undeclared")))?;
-    if variable.value_kind() != kind {
+    let enum_int64 = kind == SolveVariableValueKind::Integer
+        && variable.value_kind() == SolveVariableValueKind::Enumeration;
+    if variable.value_kind() != kind && !enum_int64 {
         return Err(contract(format!(
             "value reference {reference} has a different FMI type"
         )));

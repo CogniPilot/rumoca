@@ -463,6 +463,17 @@ try {
   }
 
 
+  if ((await stat(join(root, 'labs/f16/index.html')).catch(() => null))?.isFile()) {
+    const {checkFlightLab} = await import('../playground/labs/f16/check.mjs');
+    const page = await browser.newPage();
+    try {
+      const count = await checkFlightLab(page, origin + prefix + 'labs/f16/');
+      started.push(count + ' notebook cells on the published Pyodide wheel');
+    } finally {
+      await page.close();
+    }
+  }
+
   // The radio's recordings are published once, by the library, at the address the radio asks for.
   const radio = await (await fetch(origin + prefix + 'sim/music-radio.mjs')).text();
   assert.match(radio, /'\.\.\/library\/audio\/Music\/'/);

@@ -1189,6 +1189,97 @@ fn conn_006_outer_outer_connect_rejected() {
 // node
 // =============================================================================
 
+const FRAME_WORLD: &str = r#"
+        package Test
+          record Rotation
+            Real angle;
+            function equalityConstraint
+              input Rotation r1;
+              input Rotation r2;
+              output Real residue[1];
+            algorithm
+              residue := {r1.angle - r2.angle};
+            end equalityConstraint;
+          end Rotation;
+          connector Frame
+            Rotation R;
+            flow Real t;
+          end Frame;
+          model World
+            Frame ground;
+          equation
+            Connections.root(ground.R);
+            ground.R.angle = 0;
+          end World;
+"#;
+
+#[test]
+fn conn_013_direct_outer_branch_and_root_query_share_the_same_owner() {
+    let source = format!(
+        r#"{FRAME_WORLD}
+          model Link
+            outer World world;
+            Frame tip;
+          equation
+            Connections.branch(world.ground.R, tip.R);
+            if Connections.rooted(world.ground.R) then
+              tip.R.angle = world.ground.R.angle;
+            end if;
+          end Link;
+        end Test;
+        model M
+          inner Test.World world;
+          Test.Link link;
+        end M;
+        "#
+    );
+    expect_balanced(&source, "M");
+}
+
+#[test]
+fn conn_013_outer_frame_connects_each_array_branch_to_the_inner_root() {
+    let result = expect_success(
+        &format!(
+            r#"{FRAME_WORLD}
+          model Link
+            Frame a, b;
+          equation
+            Connections.branch(a.R,b.R);
+            a.R.angle = b.R.angle;
+            a.t + b.t = 0;
+          end Link;
+          model Assembly
+            outer World world;
+            Link link;
+          equation
+            connect(world.ground,link.a);
+          end Assembly;
+        end Test;
+        model M
+          inner Test.World world;
+          Test.Assembly support[2];
+        end M;
+        "#
+        ),
+        "M",
+    );
+    let mut edges = result.flat.optional_edges;
+    edges.sort();
+    assert_eq!(
+        edges,
+        [
+            (
+                "world.ground.R".to_string(),
+                "support[1].link.a.R".to_string()
+            ),
+            (
+                "world.ground.R".to_string(),
+                "support[2].link.a.R".to_string()
+            ),
+        ]
+    );
+}
+
 #[test]
 fn conn_013_branch_without_root_rejected() {
     expect_failure_in_phase_with_code(

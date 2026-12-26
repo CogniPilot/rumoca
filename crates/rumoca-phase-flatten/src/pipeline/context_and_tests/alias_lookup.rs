@@ -52,7 +52,7 @@ impl Context {
             .to_flat_string()
     }
 
-    fn resolve_alias_once_path(
+    pub(crate) fn resolve_alias_once_path(
         &self,
         path: &rumoca_core::ComponentPath,
     ) -> rumoca_core::ComponentPath {

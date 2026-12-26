@@ -3,7 +3,10 @@
 
 use pyo3::prelude::*;
 use pyo3::types::PyType;
-use rumoca_compile::compile::{Session as CompileSession, SessionConfig};
+use rumoca_compile::compile::{
+    ParsedSourceDocument, Session as CompileSession, SessionConfig, SourceRootKind,
+};
+use rumoca_compile::source_roots::{parse_source_root_with_cache, source_root_source_set_key};
 use std::path::Path;
 
 use crate::diagnostics::Diagnostic;
@@ -72,6 +75,45 @@ impl Session {
             },
         ))
     }
+
+    fn library_catalog(&mut self, path: &Path) -> ApiResult<(String, crate::library::Catalog)> {
+        let path = path
+            .canonicalize()
+            .map_err(|error| ApiError::Compile(format!("{}: {error}", path.display())))?;
+        let entry = if path.is_dir() {
+            path.join("package.mo")
+        } else {
+            path.clone()
+        };
+        let text = std::fs::read_to_string(&entry)
+            .map_err(|error| ApiError::Compile(format!("{}: {error}", entry.display())))?;
+        let entry = ParsedSourceDocument::parse(entry.to_string_lossy(), text)
+            .map_err(|error| ApiError::Compile(format!("{error:#}")))?;
+        let name = crate::library::package_name(entry.definition())?;
+        let root = if path.is_file() && path.file_name().is_some_and(|name| name == "package.mo") {
+            path.parent().unwrap_or(&path)
+        } else {
+            &path
+        };
+        let documents = parse_source_root_with_cache(root)
+            .map_err(|error| ApiError::Compile(format!("{error:#}")))?
+            .documents;
+        let mut catalog = crate::library::Catalog::new();
+        for document in &documents {
+            crate::library::collect(document.definition(), &mut catalog);
+        }
+        let root = root.to_string_lossy().into_owned();
+        self.session.replace_in_memory_source_set(
+            &source_root_source_set_key(&root),
+            SourceRootKind::External,
+            documents,
+            None,
+        );
+        if !self.source_root_paths.contains(&root) {
+            self.source_root_paths.push(root);
+        }
+        Ok((name, catalog))
+    }
 }
 
 #[pymethods]
@@ -102,7 +144,7 @@ impl Session {
         path: &Bound<'_, PyAny>,
         numerics: bool,
     ) -> ApiResult<(Session, Model, SimConfig)> {
-        let path = crate::scenario::path_string(path)?;
+        let path = crate::path_string(path)?;
         let scenario_path = Path::new(&path);
         let text = std::fs::read_to_string(scenario_path)
             .map_err(|e| ApiError::Compile(format!("Failed to read {path}: {e}")))?;
@@ -142,13 +184,14 @@ impl Session {
     /// surface as the native CLI, reusing this session's source roots and
     /// compiler cache.
     #[pyo3(signature = (path, *, overrides=None))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn run_scenario(
         &mut self,
         path: &Bound<'_, PyAny>,
         overrides: Option<&Bound<'_, pyo3::types::PyDict>>,
     ) -> ApiResult<crate::scenario::ScenarioResult> {
         self.sync();
-        let path = crate::scenario::path_string(path)?;
+        let path = crate::path_string(path)?;
         crate::scenario::run_scenario_in_session(
             &mut self.session,
             &self.effective_source_root_paths,
@@ -160,6 +203,7 @@ impl Session {
     /// Compile a model file with this session and write a codegen target to a
     /// directory. This is the build-system-friendly API for CMake/Nix steps.
     #[pyo3(signature = (path, model, target, output, *, roots=None))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn codegen_file(
         &mut self,
         path: &Bound<'_, PyAny>,
@@ -169,8 +213,8 @@ impl Session {
         roots: Option<Vec<String>>,
     ) -> ApiResult<Vec<String>> {
         self.sync();
-        let path = crate::scenario::path_string(path)?;
-        let output = crate::scenario::path_string(output)?;
+        let path = crate::path_string(path)?;
+        let output = crate::path_string(output)?;
         crate::scenario::codegen_file_in_session(
             &mut self.session,
             &self.effective_source_root_paths,
@@ -188,10 +232,35 @@ impl Session {
         self.source_root_paths.clone()
     }
 
+    /// Load a package directory or a Modelica package file.
+    fn load_library(
+        slf: Py<Self>,
+        py: Python<'_>,
+        path: &Bound<'_, PyAny>,
+    ) -> ApiResult<Py<PyAny>> {
+        let path = crate::path_string(path)?;
+        let (name, catalog) = slf.borrow_mut(py).library_catalog(Path::new(&path))?;
+        python_library(py, slf, &name, catalog)
+    }
+
+    /// Load a Modelica package from inline source.
+    fn loads_library(slf: Py<Self>, py: Python<'_>, source: &str) -> ApiResult<Py<PyAny>> {
+        let entry = ParsedSourceDocument::parse("library.mo", source)
+            .map_err(|error| ApiError::Compile(format!("{error:#}")))?;
+        let name = crate::library::package_name(entry.definition())?;
+        let mut catalog = crate::library::Catalog::new();
+        crate::library::collect(entry.definition(), &mut catalog);
+        let filename = format!("rumoca-python-library-{name}.mo");
+        slf.borrow_mut(py)
+            .session
+            .update_document(&filename, source);
+        python_library(py, slf, &name, catalog)
+    }
+
     /// Compile a model from a file and return a [`Model`].
     #[pyo3(signature = (path, *, model=None))]
     fn load(&mut self, path: &Bound<'_, PyAny>, model: Option<&str>) -> ApiResult<Model> {
-        let path = crate::scenario::path_string(path)?;
+        let path = crate::path_string(path)?;
         self.load_file(&path, model)
     }
 
@@ -237,6 +306,22 @@ impl Session {
     }
 }
 
+fn python_library(
+    py: Python<'_>,
+    session: Py<Session>,
+    name: &str,
+    catalog: crate::library::Catalog,
+) -> ApiResult<Py<PyAny>> {
+    let constructor = py.import("rumoca._library")?.getattr("_native_library")?;
+    Ok(constructor
+        .call1((
+            session,
+            name,
+            serde_json::Value::Object(catalog).to_string(),
+        ))?
+        .unbind())
+}
+
 /// Map an internal compile error to a typed [`ApiError::Compile`].
 fn compile_err(err: PyRuntimeStringError) -> ApiError {
     ApiError::Compile(err.0)
@@ -250,8 +335,8 @@ pub fn validate(
     path: &Bound<'_, PyAny>,
     model: Option<&str>,
 ) -> std::result::Result<Vec<Diagnostic>, PyRuntimeStringError> {
-    let path = crate::scenario::path_string(path)
-        .map_err(|error| PyRuntimeStringError(format!("{error}")))?;
+    let path =
+        crate::path_string(path).map_err(|error| PyRuntimeStringError(format!("{error}")))?;
     let source = std::fs::read_to_string(&path)
         .map_err(|e| PyRuntimeStringError(format!("Failed to read {path}: {e}")))?;
     let _ = model;

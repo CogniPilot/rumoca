@@ -1,0 +1,61 @@
+[workspace]
+
+[package]
+name = "rumoca-view"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+license = "Apache-2.0"
+description = "Rumoca Sim player and shared Modelica interfaces for native and web hosts"
+default-run = "rumoca-sim"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "rumoca-sim"
+path = "src/main.rs"
+required-features = ["window"]
+
+[features]
+default = ["gpu"]
+window = [
+    "dep:egui", "dep:egui-winit", "dep:hdrshot-egui-backend", "dep:winit",
+    "dep:softbuffer", "dep:bytemuck", "dep:image", "dep:dirs", "dep:pollster",
+    "dep:clap", "dep:toml", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys",
+]
+gpu = ["window", "dep:egui-wgpu"]
+local = ["dep:rumoca-sim", "dep:getrandom"]
+browser = ["local", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.8", optional = true }
+rumoca-sim = { path = "../rumoca-sim", optional = true, default-features = false, features = ["session-image"] }
+egui = { version = "0.38.1", default-features = false, features = ["serde"], optional = true }
+egui-winit = { version = "0.38.1", default-features = false, features = ["wayland", "x11"], optional = true }
+egui-wgpu = { version = "0.38.1", features = ["winit", "x11", "wayland"], optional = true }
+hdrshot-egui-backend = { version = "0.3", optional = true }
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = { version = "6", optional = true }
+pollster = { version = "0.4", optional = true }
+clap = { version = "4.6", features = ["derive"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+serde-wasm-bindgen = { version = "0.6", optional = true }
+wasm-bindgen = { version = "=0.2.126", optional = true }
+getrandom = { version = "0.3", optional = true, features = ["wasm_js"] }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["console", "HtmlCanvasElement", "Window", "Document", "Storage", "Location", "UrlSearchParams"] }
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.hdrshot-egui-backend]
+opt-level = 3

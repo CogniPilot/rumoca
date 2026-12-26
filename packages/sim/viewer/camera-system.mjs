@@ -1,5 +1,15 @@
 // Viewer-local camera entities. Tracking supplies the unmodified pose each
 // frame. Controls compose with that pose without moving the simulated sensor.
+const arrowFlightKeys = {
+  ArrowUp: 'Numpad8', ArrowDown: 'Numpad2', ArrowLeft: 'Numpad4', ArrowRight: 'Numpad6',
+};
+const flightKeys = new Set(['Numpad8','Numpad2','Numpad4','Numpad6','Numpad9','Numpad3']);
+
+export function cameraFlightKey(code, freeView) {
+  if (flightKeys.has(code)) return code;
+  if (freeView && Object.hasOwn(arrowFlightKeys, code)) return arrowFlightKeys[code];
+}
+
 export function modelCameraComponents(view){
   const orbit={...view.orbit};
   const mount={tracked:view.mode==='firstPerson',lockPosition:view.lockPosition,range:orbit.distance??1,
@@ -11,8 +21,9 @@ export function cameraSystem(T,camera,describe){
   const entities=new Map(),keys=new Set();
   const delta=new T.Vector3(),inverse=new T.Quaternion();
   const origin=new T.Vector3(),forward=new T.Vector3(),side=new T.Vector3();
-  const orientation=new T.Quaternion();
+  const orientation=new T.Quaternion(),level=new T.Euler();
   let active,free,panned=false;
+  const freePose=()=>({position:camera.position.clone(),rotation:camera.quaternion.clone(),up:camera.up.clone()});
   function select(id){
     if(active?.id===id)return active;
     keys.clear();
@@ -25,6 +36,7 @@ export function cameraSystem(T,camera,describe){
       entities.set(id,entity);
     }
     active=entity;
+    if(active.mount.freeFlight)free=freePose();
     return entity;
   }
   function reset(id){
@@ -96,6 +108,13 @@ export function cameraSystem(T,camera,describe){
     const {orbit}=active;
     view.anchor.getWorldPosition(origin);
     view.frame.getWorldQuaternion(orientation);
+    // A level orbit tracks heading only. Rotate the aim offset in that same
+    // frame so even an off-centre target stays put during a pure roll.
+    if(view.mode==='orbit' && orbit.levelHorizon){
+      forward.set(1,0,0).applyQuaternion(orientation);
+      const heading=forward.x**2+forward.z**2>1e-10 ? Math.atan2(-forward.z,forward.x) : 0;
+      orientation.setFromEuler(level.set(-Math.PI/2,heading,0,'YXZ'));
+    }
     origin.add(delta.fromArray(view.offset).applyQuaternion(orientation));
     camera.up.fromArray(view.up).applyQuaternion(orientation);
     forward.fromArray(view.forward).applyQuaternion(orientation);
@@ -126,14 +145,16 @@ export function cameraSystem(T,camera,describe){
     }
     aim(camera.up,look.yaw,look.pitch);
     if(keys.size){
-      free??={position:camera.position.clone(),rotation:camera.quaternion.clone(),up:camera.up.clone()};
-      const axis=(a,b)=>Number(keys.has(a))-Number(keys.has(b));
+      free??=freePose();
+      const motion=new Set(Array.from(keys,code=>cameraFlightKey(code,mount.freeFlight)));
+      const axis=(a,b)=>Number(motion.has(a))-Number(motion.has(b));
       delta.set(axis('Numpad6','Numpad4'),axis('Numpad9','Numpad3'),axis('Numpad2','Numpad8'));
       free.position.addScaledVector(delta.normalize().applyQuaternion(free.rotation),(fast?24:4)*dt);
     }
     if(free){
       camera.position.copy(free.position);
       camera.quaternion.copy(free.rotation);
+      camera.up.copy(free.up);
     }
     guard?.(camera);
     // Resolve the final observer position, including panned mounts and free flight.

@@ -40,7 +40,8 @@ pub(super) struct BalanceCohort {
 impl BalanceCohort {
     /// Fraction of ToDae failures that are actually balance failures.
     pub(super) fn balance_share(&self) -> Option<f64> {
-        (self.todae_failures > 0).then(|| self.balance_failures as f64 / self.todae_failures as f64)
+        (self.todae_failures > 0)
+            .then_some(self.balance_failures as f64 / self.todae_failures as f64)
     }
 }
 

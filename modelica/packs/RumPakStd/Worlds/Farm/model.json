@@ -1,4 +1,7 @@
 {
+  "spawnPoints": [
+    {"id":"field","label":"Field","positionENU":[0,0,0],"suggest":[{"any":["Ground vehicle","Multirotor"]}]}
+  ],
   "tags": [
     "Outdoor"
   ]

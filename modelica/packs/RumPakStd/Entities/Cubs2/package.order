@@ -4,6 +4,8 @@ OnboardStabilizerSurrogate
 OuterLoopComponents
 OuterLoop
 AvionicsSystem
+Flight
+Controls
 ClosedLoopVehicle
 AvionicsPlant
 Test

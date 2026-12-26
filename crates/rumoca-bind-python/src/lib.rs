@@ -1,9 +1,3 @@
-// PyO3 macro expansion currently emits Rust 2024 `unsafe_op_in_unsafe_fn` patterns.
-#![expect(
-    unsafe_op_in_unsafe_fn,
-    reason = "PyO3 macro expansion emits Rust 2024 unsafe_op_in_unsafe_fn patterns"
-)]
-
 //! Python bindings for the Rumoca Modelica compiler.
 //!
 //! The public Python API is a first-class, typed surface. A reusable
@@ -18,7 +12,7 @@
 
 use ::rumoca::CompilationResult as HighLevelCompilationResult;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
 use pyo3::{PyErr, exceptions::PyRuntimeError};
 use rumoca_compile::codegen::targets::RenderedTargetFile;
 use rumoca_compile::compile::{FailedPhase, PhaseResult, Session, SourceRootKind};
@@ -41,9 +35,12 @@ pub mod codegen;
 pub mod diagnostics;
 pub mod error;
 pub mod gradient;
+mod library;
+pub mod linearization;
 pub mod metadata;
 pub mod model;
 pub mod result;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod scenario;
 pub mod session;
 pub mod targets;
@@ -159,39 +156,42 @@ fn solvers_fn() -> Vec<targets::SolverInfo> {
 
 // ── shared compile plumbing (reused by `model`/`session`) ───────────────────
 
-pub(crate) fn json_value_to_py(py: Python<'_>, value: &Value) -> PyObject {
+pub(crate) fn json_value_to_py(py: Python<'_>, value: &Value) -> Py<PyAny> {
     match value {
         Value::Null => py.None(),
-        Value::Bool(value) => value.into_py(py),
+        Value::Bool(value) => PyBool::new(py, *value).to_owned().into_any().unbind(),
         Value::Number(value) => json_number_to_py(py, value),
-        Value::String(value) => value.into_py(py),
+        Value::String(value) => PyString::new(py, value).into_any().unbind(),
         Value::Array(values) => {
             let items = values
                 .iter()
                 .map(|value| json_value_to_py(py, value))
                 .collect::<Vec<_>>();
-            PyList::new_bound(py, items).into_py(py)
+            PyList::new(py, items)
+                .expect("Python objects convert to a Python list")
+                .into_any()
+                .unbind()
         }
         Value::Object(values) => {
-            let dict = PyDict::new_bound(py);
+            let dict = PyDict::new(py);
             for (key, value) in values {
                 dict.set_item(key, json_value_to_py(py, value))
                     .expect("serde_json object keys and values convert to Python");
             }
-            dict.into_py(py)
+            dict.into_any().unbind()
         }
     }
 }
 
-fn json_number_to_py(py: Python<'_>, value: &serde_json::Number) -> PyObject {
+fn json_number_to_py(py: Python<'_>, value: &serde_json::Number) -> Py<PyAny> {
     if let Some(value) = value.as_i64() {
-        return value.into_py(py);
+        return PyInt::new(py, value).into_any().unbind();
     }
     if let Some(value) = value.as_u64() {
-        return value.into_py(py);
+        return PyInt::new(py, value).into_any().unbind();
     }
     if let Some(value) = value.as_f64() {
-        return value.into_py(py);
+        return PyFloat::new(py, value).into_any().unbind();
     }
     py.None()
 }
@@ -585,6 +585,18 @@ pub(crate) fn render_target_files(
         .map_err(|e| PyRuntimeStringError(format!("Target rendering error: {e:#}")))
 }
 
+pub(crate) fn path_string(value: &Bound<'_, PyAny>) -> error::ApiResult<String> {
+    if let Ok(path) = value.extract::<String>() {
+        return Ok(path);
+    }
+    if let Ok(path) = value.call_method0("__fspath__") {
+        return path.extract::<String>().map_err(Into::into);
+    }
+    Err(error::ApiError::Compile(
+        "path must be a string or pathlib-compatible object".to_string(),
+    ))
+}
+
 /// Rumoca compiled extension module (`rumoca._native`).
 ///
 /// The public Python API lives under the `rumoca` package
@@ -611,8 +623,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<metadata::VariableInfo>()?;
     m.add_class::<metadata::ParameterInfo>()?;
     m.add_class::<result::Result>()?;
+    #[cfg(not(target_arch = "wasm32"))]
     m.add_class::<scenario::ScenarioResult>()?;
     m.add_class::<gradient::GradientResult>()?;
+    m.add_class::<linearization::Linearization>()?;
     m.add_class::<codegen::CodegenResult>()?;
     m.add_class::<codegen::GeneratedFile>()?;
     m.add_class::<targets::Target>()?;
@@ -621,22 +635,16 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // exception hierarchy
     let py = m.py();
-    m.add(
-        "RumocaError",
-        py.get_type_bound::<diagnostics::RumocaError>(),
-    )?;
-    m.add("ParseError", py.get_type_bound::<diagnostics::ParseError>())?;
-    m.add(
-        "CompileError",
-        py.get_type_bound::<diagnostics::CompileError>(),
-    )?;
+    m.add("RumocaError", py.get_type::<diagnostics::RumocaError>())?;
+    m.add("ParseError", py.get_type::<diagnostics::ParseError>())?;
+    m.add("CompileError", py.get_type::<diagnostics::CompileError>())?;
     m.add(
         "SimulationError",
-        py.get_type_bound::<diagnostics::SimulationError>(),
+        py.get_type::<diagnostics::SimulationError>(),
     )?;
     m.add(
         "StructuralParamError",
-        py.get_type_bound::<diagnostics::StructuralParamError>(),
+        py.get_type::<diagnostics::StructuralParamError>(),
     )?;
     Ok(())
 }

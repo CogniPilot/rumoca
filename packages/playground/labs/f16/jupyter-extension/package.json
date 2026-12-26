@@ -1,0 +1,88 @@
+{
+  "name": "@cognipilot/rumoca-notebook",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "main": "index.mjs",
+  "dependencies": {
+    "@codemirror/autocomplete": "6.18.7",
+    "@codemirror/lint": "6.9.8"
+  },
+  "devDependencies": {
+    "@jupyter/builder": "1.3.1"
+  },
+  "overrides": {
+    "@jupyter/builder": {
+      "glob": "15.0.12"
+    }
+  },
+  "jupyterlab": {
+    "extension": true,
+    "outputDir": "labextension",
+    "sharedPackages": {
+      "@codemirror/autocomplete": {
+        "bundled": true,
+        "singleton": true
+      },
+      "@codemirror/language": {
+        "bundled": false,
+        "requiredVersion": "^6.12.4",
+        "singleton": true
+      },
+      "@codemirror/lint": {
+        "bundled": true,
+        "singleton": true
+      },
+      "@codemirror/state": {
+        "bundled": false,
+        "requiredVersion": "^6.7.6",
+        "singleton": true
+      },
+      "@jupyterlab/apputils": {
+        "bundled": false,
+        "requiredVersion": "^4.8.0",
+        "singleton": true
+      },
+      "@jupyterlab/codemirror": {
+        "bundled": false,
+        "requiredVersion": "^4.7.0",
+        "singleton": true
+      },
+      "@jupyterlab/fileeditor": {
+        "bundled": false,
+        "requiredVersion": "^4.7.0",
+        "singleton": true
+      },
+      "@jupyterlab/launcher": {
+        "bundled": false,
+        "requiredVersion": "^4.7.0",
+        "singleton": true
+      },
+      "@jupyterlab/mainmenu": {
+        "bundled": false,
+        "requiredVersion": "^4.7.0",
+        "singleton": true
+      },
+      "@jupyterlab/notebook": {
+        "bundled": false,
+        "requiredVersion": "^4.7.0",
+        "singleton": true
+      },
+      "@jupyterlab/rendermime": {
+        "bundled": false,
+        "requiredVersion": "^4.7.0",
+        "singleton": true
+      },
+      "@jupyterlab/ui-components": {
+        "bundled": false,
+        "requiredVersion": "^4.7.0",
+        "singleton": true
+      },
+      "@lumino/widgets": {
+        "bundled": false,
+        "requiredVersion": "^2.11.0",
+        "singleton": true
+      }
+    }
+  }
+}

@@ -134,7 +134,7 @@ use type_overrides::{
     resolve_dynamic_statement_targets, resolve_post_materialization_component_targets,
 };
 
-pub use component_provenance::component_provenance;
+pub use component_provenance::{component_provenance, visit_component_classes};
 pub use connections::{ConnectionParams, extract_connections, filter_out_connections};
 pub use errors::{InstantiateError, InstantiateResult, InstantiateWarning, InstantiationOutcome};
 pub use inheritance::resolve_effective_components_for_eval;
@@ -1462,6 +1462,16 @@ fn instantiate_component(
     prepare_attribute_broadcasts(&dims, &dims_expr, &mut attrs);
     let type_id = component_type_id(tree, &type_name, class_def, is_primitive);
     let declaration_source_scope = component_declaration_source_scope(ctx, comp);
+    // MLS §7.2. An extends clause can replace the binding while the
+    // declaration (including its dimensions) still belongs to the base.
+    let binding_source_scope = if binding_from_modification {
+        binding_source_scope
+    } else {
+        comp.binding
+            .as_ref()
+            .and_then(|expr| expression_source_scope(ctx, expr))
+            .filter(|&scope| Some(scope) != declaration_source_scope.map(ast::SourceScope::Lexical))
+    };
     let binding_scope_for_record_expansion = binding_scope_for_record_expansion(
         ctx,
         &qualified_name,
@@ -1683,7 +1693,7 @@ fn prepare_component_binding_info(
         binding_source_scope,
         binding_from_modification,
         binding_is_each,
-    } = extract_component_attrs_and_binding(comp, ctx.mod_env(), &eval_ctx, imports)?;
+    } = extract_component_attrs_and_binding(comp, type_info, &eval_ctx, imports)?;
     if type_info.is_primitive {
         let merge = TypeAttributeMerge {
             ctx,

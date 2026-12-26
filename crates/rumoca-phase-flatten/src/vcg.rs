@@ -13,11 +13,12 @@ use rumoca_ir_flat as flat;
 
 use crate::Context;
 use crate::FlattenError;
-use crate::connections_builtin::extract_potential_root_priority;
-use crate::equations::build_qualified_name;
 use crate::path_utils::{scope_split, segments, strip_array_index};
 
+mod nodes;
 mod spanning_forest;
+
+pub(crate) use nodes::node_name;
 
 #[cfg(test)]
 pub(crate) use spanning_forest::test_equation_forest;
@@ -95,7 +96,7 @@ fn collect_vcg_from_equation(
 ) -> Result<(), FlattenError> {
     match eq {
         ast::Equation::FunctionCall { comp, args, span } => {
-            collect_vcg_from_function_call(comp, args, *span, prefix, data)?;
+            nodes::collect_vcg_from_function_call(ctx, comp, args, *span, prefix, data)?;
         }
         ast::Equation::For { indices, equations } => {
             collect_vcg_from_for(indices, equations, prefix, ctx, data)?;
@@ -173,67 +174,6 @@ fn scan_all_if_branches(
         for eq in else_eqs {
             collect_vcg_from_equation(eq, prefix, ctx, data)?;
         }
-    }
-    Ok(())
-}
-
-/// Collect VCG data from a Connections.* function call.
-fn collect_vcg_from_function_call(
-    comp: &ast::ComponentReference,
-    args: &[ast::Expression],
-    call_span: rumoca_core::Span,
-    prefix: &ast::QualifiedName,
-    data: &mut VcgPreScanData,
-) -> Result<(), FlattenError> {
-    let Some((parent, func)) = get_connections_func(comp) else {
-        return Ok(());
-    };
-    if parent != "Connections" {
-        return Ok(());
-    }
-
-    match func {
-        "root" => {
-            if let Some(ast::Expression::ComponentReference(cr)) = args.first() {
-                data.definite_roots.insert(build_qualified_name(prefix, cr));
-            }
-        }
-        "branch" => extract_branch(args, prefix, call_span, data),
-        "potentialRoot" => extract_potential_root(args, prefix, call_span, data)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-/// Extract a branch edge from Connections.branch(a, b) arguments.
-fn extract_branch(
-    args: &[ast::Expression],
-    prefix: &ast::QualifiedName,
-    span: rumoca_core::Span,
-    data: &mut VcgPreScanData,
-) {
-    if args.len() >= 2
-        && let ast::Expression::ComponentReference(cr_a) = &args[0]
-        && let ast::Expression::ComponentReference(cr_b) = &args[1]
-    {
-        let a = build_qualified_name(prefix, cr_a);
-        let b = build_qualified_name(prefix, cr_b);
-        data.branches.push((a, b));
-        data.branch_spans.push(span);
-    }
-}
-
-/// Extract a potential root from Connections.potentialRoot(a, priority) arguments.
-fn extract_potential_root(
-    args: &[ast::Expression],
-    prefix: &ast::QualifiedName,
-    span: rumoca_core::Span,
-    data: &mut VcgPreScanData,
-) -> Result<(), FlattenError> {
-    if let Some(ast::Expression::ComponentReference(cr)) = args.first() {
-        let priority = extract_potential_root_priority(args, span)?;
-        let path = build_qualified_name(prefix, cr);
-        data.potential_roots.push((path, priority));
     }
     Ok(())
 }
@@ -337,20 +277,21 @@ pub(crate) fn derive_optional_edges(
     let mut optional_edges = Vec::new();
     let mut seen_edges: FxHashSet<(String, String)> = FxHashSet::default();
 
-    for (_def_id, class_data) in &overlay.classes {
-        if crate::is_in_disabled_component(&class_data.qualified_name, &overlay.disabled_components)
-        {
-            continue;
+    for conn in crate::connections::active_connections(overlay) {
+        let conn = conn?;
+        let a = conn.a.to_flat_string();
+        let b = conn.b.to_flat_string();
+        for suffix in &suffixes {
+            let a_oc = format!("{a}{suffix}");
+            let b_oc = format!("{b}{suffix}");
+            extend_unique_optional_edges(
+                &a_oc,
+                &b_oc,
+                &node_index,
+                &mut optional_edges,
+                &mut seen_edges,
+            );
         }
-        // SPEC_0032 §1: derive the compact family's scalar view only when one exists.
-        let connections = crate::scalar_connections_of(class_data)?;
-        collect_optional_edges_from_connections(
-            &connections,
-            &suffixes,
-            &node_index,
-            &mut optional_edges,
-            &mut seen_edges,
-        );
     }
 
     Ok(optional_edges)
@@ -408,25 +349,6 @@ fn extract_overconstrained_suffixes(vcg_nodes: &FxHashSet<&str>) -> FxHashSet<St
         }
     }
     suffixes
-}
-
-/// Collect optional edges from a set of connections.
-fn collect_optional_edges_from_connections(
-    connections: &[rumoca_ir_ast::InstanceConnection],
-    suffixes: &FxHashSet<String>,
-    node_index: &VcgNodeIndex<'_>,
-    optional_edges: &mut Vec<(String, String)>,
-    seen_edges: &mut FxHashSet<(String, String)>,
-) {
-    for conn in connections {
-        let a_str = conn.a.to_flat_string();
-        let b_str = conn.b.to_flat_string();
-        for suffix in suffixes {
-            let a_oc = format!("{a_str}{suffix}");
-            let b_oc = format!("{b_str}{suffix}");
-            extend_unique_optional_edges(&a_oc, &b_oc, node_index, optional_edges, seen_edges);
-        }
-    }
 }
 
 fn extend_unique_optional_edges(

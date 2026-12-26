@@ -1,0 +1,82 @@
+{#- Bind whole declarations, preserving array axes in each component modifier. -#}
+{% set bodies = groups.collider %}
+{% set fixed = groups.static %}
+{% set automatic = bodies or fixed %}
+{% if automatic and (groups.explicitContacts or groups.explicitPair) %}
+{{ reject("This scene already wires explicit contact loads. Choose a single contact provider before assembling shapes.") }}
+{% endif %}
+{% if automatic and ((groups.world | length) > 1 or (groups.scene | length) > 1) %}
+{{ reject("Compose one collision domain at a time. Select one EarthWorld and at most one Collision.Scene.") }}
+{% endif %}
+{% set world = groups.world[0].path if groups.world else none %}
+{% set environment = groups.scene[0].path if groups.scene else none %}
+{% set frames = world ~ ".contactFrames" if world else "assembledContacts.frames" %}
+{% macro loads(rows, enabled) -%}
+{%- if rows is number -%}
+{{ "true" if enabled else frames ~ "[" ~ rows ~ "].wrench" }}
+{%- else -%}
+{{ "{" }}{% for child in rows %}{{ loads(child, enabled) }}{{ ", " if not loop.last }}{% endfor %}{{ "}" }}
+{%- endif -%}
+{%- endmacro %}
+{% macro modifiers(nodes) -%}
+{% for name, node in nodes | items %}
+{{ name }}(
+{%- if node.rows is not none -%}
+useWorldContacts={{ loads(node.rows, true) }}, worldLoad={{ loads(node.rows, false) }}
+{%- if node.children %}, {% endif %}
+{%- endif -%}
+{{ modifiers(node.children) }}){{ ", " if not loop.last }}
+{%- endfor %}
+{%- endmacro %}
+{% macro column(rows, key, sceneKey=none) -%}
+{%- set base = environment and sceneKey -%}
+{%- set multiple = (rows | length) + (1 if base else 0) > 1 -%}
+{% if multiple %}cat(1, {% endif %}
+{%- if base %}{{ environment }}.{{ sceneKey }}{% endif %}
+{%- for row in rows -%}
+{{ ", " if base or not loop.first }}
+{%- if key == "owner" %}fill({{ loop.index }}, {{ row.path }}.n){% else %}{{ row.path }}.{{ key }}{% endif %}
+{%- endfor -%}
+{{ ")" if multiple }}
+{%- endmacro %}
+{% macro service() -%}
+nBodies={{ bodies | length }}
+{% if bodies %}
+{% for key in ["entity", "link", "motion"] %}
+    , {{ key }}={{ "{" }}{% for b in bodies %}{{ b.path }}.{{ key }}{{ ", " if not loop.last }}{% endfor %}{{ "}" }}
+{% endfor %}
+    , nShapes={{ bodies | map(attribute="path") | join(".n + ") }}.n
+{% for key in ["kind", "owner", "r", "T", "size", "material", "group"] %}
+    , {{ key }}={{ column(bodies,key) }}
+{% endfor %}
+{% endif %}
+{% if environment and not world %}
+{% for key in ["nGroups","nMaterials","k","d","mu","eps","v_eps","collides"] %}
+    , {{ key }}={{ environment }}.{{ key }}
+{% endfor %}
+{% endif %}
+{% if fixed or environment %}
+    , fixed(n={{ environment ~ ".nStatic" if environment else "0" }}{% for batch in fixed %} + {{ batch.path }}.n{% endfor %}{{ "\n" -}}
+{% for key, source in [("kind","staticKind"),("r","staticR"),("T","staticT"),("size","staticSize"),("entity","staticEntity"),("shape","staticShape"),("material","staticMaterial"),("group","staticGroup")] %}
+      , {{ key }}={{ column(fixed,key,source) }}
+{% endfor %}
+    )
+{% endif %}
+{%- endmacro %}
+model RumocaScene
+  extends {{ scene.model }}{% if automatic and (world or bodies) %}(
+    {% if world %}{{ world }}(collision({{ service() }})){{ "," if bodies }}{% endif %}
+    {{ modifiers(bindings.collider) }}){% endif %};
+{% if automatic and not world %}
+  Rumoca.Simulation.Systems.Collision assembledContacts({{ service() }});
+{% endif %}
+{% if bodies %}
+equation
+{% for b in bodies %}
+  {{ frames }}[{{ loop.index }}].position = {{ b.path }}.frame_a.r_0;
+  {{ frames }}[{{ loop.index }}].rotation = transpose({{ b.path }}.frame_a.R.T);
+  {{ frames }}[{{ loop.index }}].velocity = {{ b.path }}.v0;
+  {{ frames }}[{{ loop.index }}].spin = transpose({{ b.path }}.frame_a.R.T) * {{ b.path }}.frame_a.R.w;
+{% endfor %}
+{% endif %}
+end RumocaScene;

@@ -1,4 +1,8 @@
 {
+  "placementModel": "TestSection",
+  "spawnPoints": [
+    {"id":"test","label":"Test section","positionENU":[0,0,0],"suggest":[{"any":["Aircraft","Fixed wing","Sensor"]}]}
+  ],
   "name": "Auckland Twisted Wind Tunnel",
   "tags": [
     "Labs"

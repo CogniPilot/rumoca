@@ -329,11 +329,17 @@ outgoingLight = mix(outgoingLight, reflected, fresnel) + vec3(.64, .58, .45) * s
 
   return {
     apply,
+    setWeather(wind, sun, detail) {
+      U.referenceWind.value = wind;
+      U.oceanDetail.value = detail;
+      U.sunDir.value.set(sun.x, -sun.z, sun.y);
+      U.moonDir.value.copy(U.sunDir.value).negate();
+    },
     draw(camera, time) {
       sky.dome.position.copy(camera.position);
       U.tm.value = time;
       U.cloudTravel.value.set(2.5 * time, .6 * time);
-      sky.updateSky(renderer,time,'bounded-water');
+      sky.updateSky(renderer,time,'bounded-water/' + U.sunDir.value.z.toFixed(2) + '/' + U.oceanDetail.value);
     },
   };
 }

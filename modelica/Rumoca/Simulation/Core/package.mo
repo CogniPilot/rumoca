@@ -59,6 +59,11 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
       input Real data[:] "The world's parameters and state, in the world's own layout";
       output Real v[3];
     end VectorField;
+    function Still "Zero velocity in the world frame"
+      extends VectorField;
+    algorithm
+      v := zeros(3);
+    end Still;
     partial function ScalarField "A field scalar at a position and time, given the world's data"
       input Real r[3] "Position, in the world's own coordinates";
       input Real t(unit="s");

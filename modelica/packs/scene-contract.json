@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "bindings": ["collider"],
+  "roles": {
+    "world": "Rumoca.Simulation.Robotics.EarthWorld",
+    "entity": "Rumoca.Simulation.Core.Entity",
+    "entitySystem": "Rumoca.Simulation.Robotics.PartialSystem",
+    "component": "Rumoca.Simulation.Core.PartialComponent",
+    "rendered": "Rumoca.Simulation.Core.RenderedPort",
+    "collision": "Rumoca.Simulation.Systems.RigidContacts",
+    "contactFrame": "Rumoca.Simulation.Robotics.ShellPort",
+    "collider": "Rumoca.MultiBodyLie.Collision.BodyShapes",
+    "static": "Rumoca.Simulation.Robotics.StaticShapes",
+    "explicitPair": "Rumoca.MultiBodyLie.Collision.BodyPair",
+    "explicitContacts": "Rumoca.MultiBodyLie.Collision.WorldContacts",
+    "scene": "Rumoca.MultiBodyLie.Collision.Scene"
+  },
+  "unbound": {
+    "air field": "Rumoca.Simulation.Robotics.EarthWorld.air",
+    "terrain": "Rumoca.Simulation.Robotics.EarthWorld.terrain",
+    "water field": "Rumoca.Simulation.Robotics.EarthWorld.water",
+    "water surface": "Rumoca.Simulation.Robotics.EarthWorld.surface"
+  }
+}

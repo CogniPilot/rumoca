@@ -10,25 +10,21 @@ happen outside the timed intervals.
 
 Prepare a clean Rumoca checkout and build the compiler in Nix. For the
 published compiler changes, use the revision named on the pull request.
-Install the MuJoCo 4.1.0 Linux package, which supplies the C headers and
-shared library. The runner uses Clang, LLD, Python 3.10 or later, Linux CPU affinity and
-`perf` with access to the user-space cycles and instructions counters.
+Install the MuJoCo 4.1.0 Linux SDK, which supplies the C headers and
+shared library. The paired native driver needs Clang, LLD and Linux CPU
+affinity. The Rust runner does not require Python.
 
 ```sh
 nix develop .#ci-template-wasm --command cargo build --locked --profile msl-fast -p rumoca --bin rumoca
-python3 -m venv target/mujoco-python
-target/mujoco-python/bin/python -m pip install --target target/mujoco-wheel 'mujoco==4.1.0'
-nix develop .#benchmarks --command env CC=clang LLD=ld.lld CORES="9 13" \
-  PYTHON="$PWD/target/mujoco-python/bin/python" \
-  bash examples/benchmarks/microduck_cpu/run.sh \
-  target/msl-fast/rumoca target/mujoco-wheel/mujoco target/microduck-cpu 11
+nix develop .#benchmarks --command env CC=clang LLD=ld.lld \
+  cargo xtask verify microduck-cpu target/msl-fast/rumoca /path/to/mujoco \
+  target/microduck-cpu --core 11
 ```
 
-Choose cores available on the machine. The last required argument is the
-core for the same-process benchmark. Supply the executable built from
-`27e886ff4` as the fifth argument to reproduce the historical three-engine
-rotation and check the two Rumoca replays byte for byte. Supply another
-output directory for each run.
+Choose an allowed CPU. Pass `--baseline` with an earlier speed-gate JSON report to
+compare benchmark results, and use a fresh output directory for each run.
+The archived separate-process perf results were captured with the historical
+`run.sh` runner.
 
 The runner checks the fixture hashes, extracts the Modelica library and FMI
 headers from a pinned Git revision, and applies the checked-in benchmark
@@ -61,8 +57,7 @@ measurable difference. The observed median favored Rumoca by 2.18% and
 Rumoca was faster in eight pairs.
 
 ```sh
-python3 examples/benchmarks/microduck_cpu/report.py \
-  --historical examples/benchmarks/microduck_cpu/results
+cargo xtask verify microduck-cpu-history
 ```
 
 The ordinary compiler export at source tree

@@ -5,11 +5,14 @@ use std::{collections::BTreeMap, fs, path::Path, process::Command};
 pub(crate) mod agibot_speed;
 pub(crate) mod cuda_map_stages;
 pub(crate) mod cuda_radix;
+pub(crate) mod ephemeris;
+pub(crate) mod hobie_replay;
 pub(crate) mod manifest;
 pub(crate) mod microduck_cpu;
 pub(crate) mod microduck_cuda;
 pub(crate) mod microduck_speed;
 pub(crate) mod neural;
+pub(crate) mod python_reference;
 
 fn first_allowed_core() -> Result<usize> {
     fs::read_to_string("/proc/self/status")?

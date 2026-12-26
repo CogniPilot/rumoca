@@ -96,7 +96,7 @@ impl PrecompiledRetainedEvent {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let runtime =
             crate::WasmKernelRuntime::new_named(self.artifact.module_bytes(), "eval_private")?;
-        #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+        #[cfg(host_engine)]
         let runtime = crate::host_runtime::HostKernelRuntime::new_named(
             self.artifact.module_bytes(),
             "eval_private",
@@ -107,10 +107,7 @@ impl PrecompiledRetainedEvent {
             source_key: key,
             invocations: self.invocations.clone(),
             scratch: RefCell::new(vec![0; bytes as usize / 8]),
-            #[cfg(any(
-                all(target_arch = "wasm32", target_os = "unknown"),
-                all(feature = "host-engine", not(target_arch = "wasm32"))
-            ))]
+            #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
             runtime,
         })
     }

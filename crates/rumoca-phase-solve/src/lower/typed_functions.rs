@@ -733,7 +733,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .split_last()
             .ok_or(solve::SolveProgramConstructionError::InvalidRegion { provenance })?;
         let arms = chain[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|arm| {
                 let (test, environment, context) = (arm[0], environment.clone(), context.clone());
                 self.builder.conditional_arm(

@@ -127,9 +127,10 @@ fn wide_whole_input_outputs_retain_one_shared_dependency_range() {
     let dependencies =
         StructuralPattern::derive_output_p_dependency_ranges(&program, Some(span())).unwrap();
     assert_eq!(dependencies.len(), 14400);
-    assert_eq!(
-        dependencies[0].intervals().collect::<Vec<_>>(),
-        [14400..=28799]
+    assert!(
+        dependencies[0]
+            .intervals()
+            .eq(std::iter::once(14400..=28799))
     );
     assert!(
         dependencies

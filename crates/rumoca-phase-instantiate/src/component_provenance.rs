@@ -8,10 +8,7 @@
 
 use rumoca_core::{DefId, InstanceId, Variability};
 use rumoca_ir_ast as ast;
-use rustc_hash::FxHashMap;
-
-/// Depth limit for following `extends` (guards against a cyclic tree).
-const MAX_EXTENDS_DEPTH: usize = 64;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The class provenance of every enabled class-typed component instance of
 /// `overlay`, in overlay order.
@@ -21,18 +18,9 @@ pub fn component_provenance(
 ) -> Vec<ast::ComponentProvenance> {
     let index = ast::ClassDefIndex::from_tree(tree);
     let declarations = index.component_declarations();
-    let classes_by_owner: FxHashMap<InstanceId, &ast::ClassInstanceData> = overlay
-        .classes
-        .values()
-        .filter_map(|class| Some((class.owner_component_id?, class)))
-        .collect();
     let mut parameters = parameters_by_owner(overlay);
-    overlay
-        .components
-        .values()
-        .filter(|component| !component.is_primitive && !is_disabled(overlay, component))
-        .map(|component| {
-            let instantiated = classes_by_owner.get(&component.instance_id).copied();
+    component_classes(overlay)
+        .map(|(component, instantiated)| {
             let declaration = component
                 .component_ref
                 .as_ref()
@@ -44,6 +32,67 @@ pub fn component_provenance(
             record
         })
         .collect()
+}
+
+fn component_classes(
+    overlay: &ast::InstanceOverlay,
+) -> impl Iterator<Item = (&ast::InstanceData, Option<&ast::ClassInstanceData>)> {
+    let classes_by_owner: FxHashMap<_, _> = overlay
+        .classes
+        .values()
+        .filter_map(|class| Some((class.owner_component_id?, class)))
+        .collect();
+    overlay
+        .components
+        .values()
+        .filter(|component| !component.is_primitive && !is_disabled(overlay, component))
+        .map(move |component| {
+            (
+                component,
+                classes_by_owner.get(&component.instance_id).copied(),
+            )
+        })
+}
+
+fn effective_class(
+    component: &ast::InstanceData,
+    instance: Option<&ast::ClassInstanceData>,
+) -> Option<DefId> {
+    instance
+        .and_then(|class| class.class_def_id)
+        .or(component.type_def_id)
+}
+
+// An outer declaration is an alias, including when it bridges two scopes.
+// Use the instance mappings so synthesized inner providers retain their own row.
+fn references_inner(overlay: &ast::InstanceOverlay, path: &ast::QualifiedName) -> bool {
+    if overlay.outer_prefix_to_inner.is_empty() && overlay.inner_outer_to_parent_inner.is_empty() {
+        return false;
+    }
+    let path = path.to_component_path();
+    std::iter::successors(Some(path), |part| part.parent()).any(|part| {
+        overlay.outer_prefix_to_inner.contains_key(&part)
+            || overlay.inner_outer_to_parent_inner.contains_key(&part)
+    })
+}
+
+/// Visit enabled, owned occurrences by structured path, effective class and resolved bases.
+pub fn visit_component_classes(
+    index: &ast::ClassDefIndex<'_>,
+    overlay: &ast::InstanceOverlay,
+    mut visit: impl FnMut(&ast::QualifiedName, DefId, &[DefId]),
+) {
+    let mut bases = FxHashMap::<DefId, Vec<DefId>>::default();
+    for (component, instance) in component_classes(overlay) {
+        if component.dims.contains(&0) || references_inner(overlay, &component.qualified_name) {
+            continue;
+        }
+        let Some(id) = effective_class(component, instance) else {
+            continue;
+        };
+        let ancestry = bases.entry(id).or_insert_with(|| resolved_bases(index, id));
+        visit(&component.qualified_name, id, ancestry);
+    }
 }
 
 fn is_disabled(overlay: &ast::InstanceOverlay, component: &ast::InstanceData) -> bool {
@@ -93,15 +142,12 @@ fn component_record(
     declaration: Option<&ast::Component>,
     component: &ast::InstanceData,
 ) -> ast::ComponentProvenance {
-    let class_def_id = instantiated
-        .and_then(|class| class.class_def_id)
-        .or(component.type_def_id);
+    let class_def_id = effective_class(component, instantiated);
     let declared_def_id = declaration.and_then(|decl| decl.type_def_id);
     let class_def = class_def_id.and_then(|id| index.get(id));
-    let mut extends = Vec::new();
-    if let Some(class) = class_def {
-        collect_extends(index, class, &mut extends, 0);
-    }
+    let extends = class_def_id
+        .map(|id| resolved_bases(index, id))
+        .unwrap_or_default();
     let modifiers = declaration.map(modifiers_of).unwrap_or_default();
     let class_overrides = !component.class_overrides.is_empty()
         || instantiated.is_some_and(|class| !class.class_overrides.is_empty())
@@ -113,7 +159,10 @@ fn component_record(
         class_file: class_def
             .and_then(|class| tree.source_map.name(class.location.source))
             .map(str::to_string),
-        extends,
+        extends: extends
+            .into_iter()
+            .filter_map(|id| qualified_name(index, id))
+            .collect(),
         redeclared: matches!((class_def_id, declared_def_id), (Some(a), Some(b)) if a != b),
         redeclare_modifiers: modifiers.iter().any(|modifier| modifier.redeclare),
         class_overrides,
@@ -126,28 +175,23 @@ fn qualified_name(index: &ast::ClassDefIndex<'_>, def_id: DefId) -> Option<Strin
     index.qualified_name(def_id).map(str::to_string)
 }
 
-/// The resolved bases of `class`, transitively, each once.
-fn collect_extends(
-    index: &ast::ClassDefIndex<'_>,
-    class: &ast::ClassDef,
-    out: &mut Vec<String>,
-    depth: usize,
-) {
-    if depth > MAX_EXTENDS_DEPTH {
-        return;
-    }
-    for base_id in class.extends.iter().filter_map(|ext| ext.base_def_id) {
-        let Some(name) = qualified_name(index, base_id) else {
-            continue;
-        };
-        if out.contains(&name) {
+/// Base declarations, depth first in source order, with diamonds visited once.
+fn resolved_bases(index: &ast::ClassDefIndex<'_>, root: DefId) -> Vec<DefId> {
+    let mut pending = vec![root];
+    let mut visited = FxHashSet::default();
+    let mut bases = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
             continue;
         }
-        out.push(name);
-        if let Some(base) = index.get(base_id) {
-            collect_extends(index, base, out, depth + 1);
+        if id != root {
+            bases.push(id);
+        }
+        if let Some(class) = index.get(id) {
+            pending.extend(class.extends.iter().rev().filter_map(|ext| ext.base_def_id));
         }
     }
+    bases
 }
 
 /// The modifiers of a declaration. The parser fills the `each`/`final`/

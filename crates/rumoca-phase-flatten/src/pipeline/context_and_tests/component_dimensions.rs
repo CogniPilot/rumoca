@@ -4,6 +4,25 @@
 
 use super::*;
 
+// A package read in an inherited dimension keeps its resolved declaration.
+// The remaining parameters still belong to the component occurrence (MLS §5.3).
+struct DimensionConstants<'a>(&'a Context);
+
+impl ast::ExpressionTransformer for DimensionConstants<'_> {
+    fn transform_component_reference(&mut self, cr: ast::ComponentReference) -> ast::Expression {
+        let mut cr = self.transform_component_ref_inner(cr);
+        if cr.qualified_display_name().is_none()
+            && let Some(id) = self.0.declared_constants.constant_id(&cr)
+            && let Some(name) = self.0.target_def_names.get(&id)
+            && let Some((owner, _)) = crate::path_utils::scope_split(name)
+            && self.0.concrete_package_names.contains(owner)
+        {
+            cr.set_qualified_display_name(name.clone());
+        }
+        ast::Expression::ComponentReference(cr)
+    }
+}
+
 impl Context {
     pub(crate) fn recompute_symbolic_component_dimensions(
         &mut self,
@@ -154,33 +173,36 @@ impl Context {
         if let Some(dim) = enum_type_dimension(expr, tree) {
             return Ok(dim);
         }
-        let lowered = crate::ast_lower::expression_from_ast_with_intrinsics(
-            expr,
-            self.predefined_intrinsics,
-        )?;
         let eval_ctx = self.param_eval_context(Some(var_name));
-        let dim = try_eval_relative_integer_with_context(&lowered, &eval_ctx).or_else(|| {
-            // MLS 5.3: a constant the dimension names is evaluated in its own
-            // declaration scope, whichever class declares the array.
-            let constants = self
-                .declared_constants
-                .get_or_init(|| rumoca_ir_ast::DeclaredConstants::from_tree(tree));
-            rumoca_eval_ast::eval::eval_integer_of_declared_constants(expr, constants)
-        });
-        let Some(dim) = dim else {
+        let evaluate = |expression: &ast::Expression| {
+            let lowered = crate::ast_lower::expression_from_ast_with_intrinsics(
+                expression,
+                self.predefined_intrinsics,
+            )?;
+            Ok::<_, FlattenError>(try_eval_relative_integer_with_context(&lowered, &eval_ctx))
+        };
+        // Try the exposing package first, including any extends modifiers (MLS 7.2).
+        // Inherited references outside its scope can still name lexical constants.
+        let mut dim = evaluate(expr)?;
+        if dim.is_none() {
+            let qualified = ast::ExpressionTransformer::transform_expression(
+                &mut DimensionConstants(self),
+                expr.clone(),
+            );
+            dim = evaluate(&qualified)?.or_else(|| {
+                rumoca_eval_ast::eval::eval_integer_of_declared_constants(
+                    expr,
+                    &self.declared_constants,
+                )
+            });
+        }
+        let Some(dim) = dim.filter(|dim| *dim >= 0) else {
             return Err(FlattenError::unresolved_component_dimension(
                 var_name,
                 expr.to_string(),
                 span,
             ));
         };
-        if dim < 0 {
-            return Err(FlattenError::unresolved_component_dimension(
-                var_name,
-                expr.to_string(),
-                span,
-            ));
-        }
         Ok(dim)
     }
 }

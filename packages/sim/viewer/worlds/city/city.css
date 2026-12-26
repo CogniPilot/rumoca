@@ -4,4 +4,80 @@ body[data-world="city"] dialog.hud-panel form { display: grid; gap: 0.6rem; }
 #cityKeys dt { font-weight: 600; }
 #cityKeys dd { margin: 0; }
 
+.world-credits {
+  position: fixed;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 3;
+  padding: 0.25rem 0.5rem;
+  color: #fff;
+  background: #102634;
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+}
+.world-credits a { color: inherit; }
+
 .district-map { position: static; display: block; width: 100%; height: auto; border-radius: .25rem; }
+.tower-message { font-size: .85rem; }
+.tower-message:empty { display: none; }
+
+.simulation-paused {
+  position:fixed; z-index:45; top:max(14px,env(safe-area-inset-top)); left:50%;
+  transform:translateX(-50%); min-height:44px; border-color:#ffbf60;
+}
+.flight-touch {
+  position:fixed; z-index:4; pointer-events:none; user-select:none; -webkit-user-select:none;
+  bottom:max(74px,calc(66px + env(safe-area-inset-bottom)));
+  left:max(10px,env(safe-area-inset-left)); right:max(10px,env(safe-area-inset-right));
+  display:flex; justify-content:space-between; align-items:end; gap:4px;
+}
+.flight-touch > * {pointer-events:auto;touch-action:none}
+.flight-stick {
+  display:grid; justify-items:center; align-items:end; padding-bottom:10px;
+  position:relative; border:1px solid #b4ece0b0; color:#fff; border-radius:50%;
+  font:600 11px system-ui; width:clamp(92px,27vw,148px); aspect-ratio:1; flex:none;
+  background:linear-gradient(90deg,transparent 49.5%,#c3f2ea52 50%,transparent 50.5%),
+    linear-gradient(transparent 49.5%,#c3f2ea52 50%,transparent 50.5%),#06212d87;
+}
+.flight-stick span {
+  position:absolute; top:36%; left:36%; width:28%; height:28%;
+  border-radius:50%; background:#8ad3c6cc; border:1px solid #e2fff9;
+}
+.flight-touch > div:nth-child(2) {display:grid; grid-template-columns:repeat(3,1fr); gap:4px}
+.flight-touch button:last-child {grid-column:1 / -1}
+.flight-touch button {min-height:44px; padding:5px; background:#072430cf; font-size:12px}
+.flight-touch button[aria-pressed=true] {border-color:#adffec;background:#20685de8}
+body:has(#vehiclePanel:not([hidden])) .flight-touch,
+body:has(.simulation-paused:not([hidden])) .flight-touch {display:none}
+@media (orientation:portrait) {
+  .flight-touch > div:nth-child(2) {grid-template-columns:repeat(2,1fr)}
+  .flight-touch button {padding-inline:3px}
+  body:has(.flight-touch) .simulation-paused {top:30%}
+}
+@media (orientation:landscape) and (max-height:540px) {
+  .flight-touch {bottom:max(10px,env(safe-area-inset-bottom))}
+  .flight-touch > div:nth-child(2) {grid-template-columns:repeat(4,1fr)}
+  .flight-touch button:last-child {grid-column:span 2}
+  body:has(.flight-touch) .scene-panels {top:64px}
+  body:has(.flight-touch) .simulation-paused {top:24%}
+}
+body:has(.flight-touch) .scene-panels {
+  top:calc(var(--hud-header-bottom,58px) + 8px); bottom:auto;
+  right:max(10px,env(safe-area-inset-right));
+}
+body:has(.flight-touch):has(#vehiclePanel:not([hidden])) .scene-panels {display:none}
+@media (orientation:landscape) {
+  body:has(.flight-touch) .flight-touch {bottom:max(10px,env(safe-area-inset-bottom))}
+  body:has(.flight-touch) .scene-panels {top:max(66px,calc(var(--hud-header-bottom,58px) + 8px))}
+}
+@media (orientation:portrait) and (max-width:360px) {
+  .flight-stick {width:25vw;font-size:10px}
+}
+.flight-trim {
+  display:grid; grid-template-columns:auto 1fr minmax(6rem,auto) 1fr;
+  gap:4px; align-items:center; border:1px solid #43666a;
+  border-radius:5px; margin:6px 0; padding:8px;
+}
+.flight-trim button {min-height:42px}
+.flight-trim button:last-child {grid-column:1/-1}
+.flight-trim output {text-align:center}

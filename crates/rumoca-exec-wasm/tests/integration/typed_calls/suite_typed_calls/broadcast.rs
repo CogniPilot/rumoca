@@ -49,7 +49,7 @@ fn check_real_cases(runner: &mut Runner, operator: solve::SolveBinaryOperator, s
     for (aggregate, scalar) in real_cases() {
         let (status, actual) = runner.run(&cells(aggregate.into_iter().chain([scalar]).map(real)));
         assert_eq!(status, 0);
-        for (&element, actual) in aggregate.iter().zip(actual.chunks_exact(8)) {
+        for (&element, actual) in aggregate.iter().zip(actual.as_chunks::<8>().0) {
             let (lhs, rhs) = ordered(scalar_left, scalar, element);
             check_real(operator, lhs, rhs, actual);
         }
@@ -73,13 +73,13 @@ pub(crate) fn broadcast_division_full_tensor_keeps_every_direct_binary64_cell() 
         let (status, actual) =
             Runner::new(&compiled).run(&cells(values.iter().copied().chain([3.0]).map(real)));
         assert_eq!(status, 0);
-        for (&value, cell) in values.iter().zip(actual.chunks_exact(8)) {
+        for (&value, cell) in values.iter().zip(actual.as_chunks::<8>().0) {
             let expected: f64 = if scalar_left {
                 3.0 / value
             } else {
                 value / 3.0
             };
-            assert_eq!(cell, expected.to_bits().to_le_bytes());
+            assert_eq!(*cell, expected.to_bits().to_le_bytes());
         }
     }
 }

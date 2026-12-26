@@ -539,7 +539,11 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real specularCoefficient = world.defaultSpecularCoefficient "Ignored: no animation";
       parameter Real m = 1;
       parameter Real I_11 = 0.001, I_22 = 0.001, I_33 = 0.001, I_21 = 0, I_31 = 0, I_32 = 0;
-      parameter Boolean angles_fixed = false "Root only: fix the start orientation (angles_start = 0 supported)";
+      parameter Boolean angles_fixed = false "Fix the initial orientation of frame_a";
+      parameter Real angles_start[3](each unit = "rad") = zeros(3) "Initial rotations about sequence_start";
+      parameter Integer sequence_start[3] = {1, 2, 3} "Axes rotating the world frame into frame_a";
+      final parameter Real T_start[3, 3] = Frames.axesRotationsT(sequence_start, angles_start);
+      final parameter Real Q_start[4] = LieGroups.SO3.Quat.from_DCM(transpose(T_start));
       parameter Boolean w_0_fixed = false "Root only: fix the start angular velocity";
       parameter Real w_0_start[3] = zeros(3);
       final parameter Real Is[6, 6] = Math.spatialInertia(m, r_CM, {{I_11, I_21, I_31}, {I_21, I_22, I_32}, {I_31, I_32, I_33}});
@@ -547,7 +551,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real v_0[3](start = zeros(3)) "Velocity of frame_a's origin, world";
       Real a_0[3] "Acceleration of frame_a's origin, world";
       Real w_a[3](start = w_0_start, each fixed = w_0_fixed) "Angular velocity, frame_a";
-      Real Q[4](start = {1, 0, 0, 0}) "Root orientation, frame -> world quaternion";
+      Real Q[4](start = Q_start) "Root orientation, frame -> world quaternion";
       // Gravity in a binding: the same expression in the equation section read the World class default instead of the
       // inner modifier under rumoca b3afe4cb (reported, unminimised).
       Real g_0[3](each unit = "m/s2") = world.gravityAcceleration(frame_a.r_0 + transpose(frame_a.R.T) * r_CM) "Gravity acceleration at the centre of mass, world (MSL name)";
@@ -558,14 +562,11 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real bias[6] = cat(1, cross(V[1:3], h[1:3]) + cross(V[4:6], h[4:6]) - cross(r_CM, gF), cross(V[1:3], h[4:6]) - gF) "v x* (I v) minus the gravity wrench about the origin";
     initial equation
       // As MSL: angles_fixed fixes frame_a's orientation whichever body the tool picks as the root
-      // (angles_start = 0 supported: the start orientation is the world's).
       if angles_fixed then
         if Connections.isRoot(frame_a.R) then
-          // The whole quaternion: Q[2:4] = 0 alone left Q[1] at its start value, which is 0 for a half-turn start,
-          // so the root started at the zero quaternion (NaN after normalisation).
-          Q = {1, 0, 0, 0};
+          Q = Q_start;
         else
-          zeros(3) = Frames.orientationResidue(frame_a.R.T, identity(3)) "unambiguous: a half turn is not a solution";
+          zeros(3) = Frames.orientationResidue(frame_a.R.T, T_start) "unambiguous: a half turn is not a solution";
         end if;
       elseif Connections.isRoot(frame_a.R) then
         // Fix the quaternion's free scale, so that orientation constraints set elsewhere in the tree (a non-root
@@ -741,7 +742,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real v_0[3](start = {0, 0, 0}, each unit = "m/s") "Absolute velocity of frame_a, resolved in world frame (= der(r_0))";
       Real a_0[3](start = {0, 0, 0}, each unit = "m/s2") "Absolute acceleration of frame_a resolved in world frame (= der(v_0))";
       parameter Boolean angles_fixed = false "= true, if angles_start are used as initial values, else as guess values";
-      parameter Real angles_start[3](each unit = "rad") = {0, 0, 0} "Initial values of angles to rotate world frame around 'sequence_start' axes into frame_a (only {0,0,0} supported)";
+      parameter Real angles_start[3](each unit = "rad") = {0, 0, 0} "Initial values of angles to rotate world frame around 'sequence_start' axes into frame_a";
       parameter Integer sequence_start[3] = {1, 2, 3} "Sequence of rotations to rotate world frame into frame_a at initial time";
       parameter Boolean w_0_fixed = false "= true, if w_0_start are used as initial values, else as guess values";
       parameter Real w_0_start[3](each unit = "rad/s") = {0, 0, 0} "Initial or guess values of angular velocity of frame_a resolved in world frame";
@@ -756,12 +757,11 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       final parameter Frames.Orientation R = Frames.Orientation(T = Frames.from_nxyT(r, widthDirection), w = zeros(3)) "Orientation object from frame_a to coordinates system spanned by r and widthDirection";
       final parameter Real r_CM[3](each unit = "m") = r_shape + Modelica.Math.Vectors.normalizeWithAssert(lengthDirection) * length / 2 "Position vector from origin of frame_a to center of mass, resolved in frame_a";
       final parameter Real I[3, 3](each unit = "kg.m2") = transpose(R.T) * diagonal({mo * (width * width + height * height) - mi * (innerWidth * innerWidth + innerHeight * innerHeight), mo * (length * length + height * height) - mi * (length * length + innerHeight * innerHeight), mo * (length * length + width * width) - mi * (length * length + innerWidth * innerWidth)} / 12) * R.T "Inertia tensor of body box with respect to center of mass, parallel to frame_a (MSL Frames.resolveDyade1)";
-      Body body(animation = false, r_CM = r_CM, m = m, I_11 = I[1, 1], I_22 = I[2, 2], I_33 = I[3, 3], I_21 = I[2, 1], I_31 = I[3, 1], I_32 = I[3, 2], angles_fixed = angles_fixed, w_0_fixed = w_0_fixed, w_0_start = w_0_start);
+      Body body(animation = false, r_CM = r_CM, m = m, I_11 = I[1, 1], I_22 = I[2, 2], I_33 = I[3, 3], I_21 = I[2, 1], I_31 = I[3, 1], I_32 = I[3, 2], angles_fixed = angles_fixed, angles_start = angles_start, sequence_start = sequence_start, w_0_fixed = w_0_fixed, w_0_start = w_0_start);
       FixedTranslation frameTranslation(r = r, animation = animation);
     equation
       assert(innerWidth <= width, "parameter innerWidth is greater than parameter width");
       assert(innerHeight <= height, "parameter innerHeight is greater than parameter height");
-      assert(not angles_fixed or max(abs(angles_start)) == 0, "BodyBox: angles_start other than {0,0,0} is not supported yet");
       assert(not z_0_fixed, "BodyBox: z_0_fixed = true is not supported");
       r_0 = frame_a.r_0;
       v_0 = body.v_0;
@@ -792,7 +792,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real v_0[3](start = {0, 0, 0}, each unit = "m/s") "Absolute velocity of frame_a, resolved in world frame (= der(r_0))";
       Real a_0[3](start = {0, 0, 0}, each unit = "m/s2") "Absolute acceleration of frame_a resolved in world frame (= der(v_0))";
       parameter Boolean angles_fixed = false "= true, if angles_start are used as initial values, else as guess values";
-      parameter Real angles_start[3](each unit = "rad") = {0, 0, 0} "Initial values of angles to rotate world frame around 'sequence_start' axes into frame_a (only {0,0,0} supported)";
+      parameter Real angles_start[3](each unit = "rad") = {0, 0, 0} "Initial values of angles to rotate world frame around 'sequence_start' axes into frame_a";
       parameter Integer sequence_start[3] = {1, 2, 3} "Sequence of rotations to rotate world frame into frame_a at initial time";
       parameter Boolean w_0_fixed = false "= true, if w_0_start are used as initial values, else as guess values";
       parameter Real w_0_start[3](each unit = "rad/s") = {0, 0, 0} "Initial or guess values of angular velocity of frame_a resolved in world frame";
@@ -810,11 +810,10 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       final parameter Frames.Orientation R = Frames.Orientation(T = Frames.from_nxyT(r, {0, 1, 0}), w = zeros(3)) "Orientation object from frame_a to frame spanned by cylinder axis and axis perpendicular to cylinder axis";
       final parameter Real r_CM[3](each unit = "m") = r_shape + Modelica.Math.Vectors.normalizeWithAssert(lengthDirection) * length / 2 "Position vector from origin of frame_a to center of mass, resolved in frame_a";
       final parameter Real I[3, 3](each unit = "kg.m2") = transpose(R.T) * diagonal({(mo * radius * radius - mi * innerRadius * innerRadius) / 2, I22, I22}) * R.T "Inertia tensor of cylinder with respect to center of mass, resolved in frame parallel to frame_a (MSL Frames.resolveDyade1)";
-      Body body(animation = false, r_CM = r_CM, m = m, I_11 = I[1, 1], I_22 = I[2, 2], I_33 = I[3, 3], I_21 = I[2, 1], I_31 = I[3, 1], I_32 = I[3, 2], angles_fixed = angles_fixed, w_0_fixed = w_0_fixed, w_0_start = w_0_start);
+      Body body(animation = false, r_CM = r_CM, m = m, I_11 = I[1, 1], I_22 = I[2, 2], I_33 = I[3, 3], I_21 = I[2, 1], I_31 = I[3, 1], I_32 = I[3, 2], angles_fixed = angles_fixed, angles_start = angles_start, sequence_start = sequence_start, w_0_fixed = w_0_fixed, w_0_start = w_0_start);
       FixedTranslation frameTranslation(r = r, animation = animation);
     equation
       assert(innerDiameter < diameter, "parameter innerDiameter is greater than parameter diameter");
-      assert(not angles_fixed or max(abs(angles_start)) == 0, "BodyCylinder: angles_start other than {0,0,0} is not supported yet");
       assert(not z_0_fixed, "BodyCylinder: z_0_fixed = true is not supported");
       r_0 = frame_a.r_0;
       v_0 = body.v_0;

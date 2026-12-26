@@ -1,5 +1,5 @@
 import {observeBoat,sailingRigFields} from './board/boat.mjs';
-import {sailPanelFields} from './board/sail-battens.mjs';
+import {sailOutputs} from './board/sail-battens.mjs';
 
 const controls=['ballastX','ballastY','ballastZ','mainCar','jibCar','exposedSheetSag','shroudTail','sailTail','stayPath'];
 
@@ -7,7 +7,7 @@ export function readRacerFrame(model){
   const read=names=>model.getMany(names.map(name=>'boat.'+name));
   const boat={getMany:read,get:name=>model.get('boat.'+name)};
   const [pose,status]=model.getMany(['pose','raceStatus']);
-  const rig=read(sailingRigFields),cloth=read(sailPanelFields.map(fields=>fields[3]));
+  const rig=read(sailingRigFields),cloth=read(sailOutputs(model,'boat.').vertices);
   return [...pose,...status,...observeBoat(boat),...rig.flatMap(values=>Array.from(values)),...cloth.flatMap(values=>Array.from(values)),...read(controls).flatMap(value=>typeof value==="number"?[value]:Array.from(value))].map(value=>Math.round(value*1e5)/1e5);
 }
 

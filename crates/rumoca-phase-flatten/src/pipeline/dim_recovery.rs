@@ -129,7 +129,7 @@ pub(crate) fn infer_expr_dims(
             }
         }
         Expression::Unary { rhs, .. } => infer_expr_dims(rhs, var_dims, function_output_dims),
-        Expression::Literal { value: _, .. } => Some(Vec::new()),
+        Expression::Literal { .. } => Some(Vec::new()),
         Expression::If {
             branches,
             else_branch,

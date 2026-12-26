@@ -3,7 +3,10 @@
 //! This module converts instance equations to flat equations in
 //! residual form (0 = residual).
 
+mod if_diagnostics;
 mod template_conditionals;
+
+use if_diagnostics::mismatched_if_equation_description;
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -129,7 +132,7 @@ pub(crate) fn build_qualified_name(
 /// - `filter` → "filter"
 /// - `filter[1]` → "filter[1]"
 /// - `matrix[1,2]` → "matrix[1,2]"
-fn format_component_ref_part(part: &ast::ComponentRefPart) -> String {
+pub(crate) fn format_component_ref_part(part: &ast::ComponentRefPart) -> String {
     let name = part.ident.text.to_string();
     match &part.subs {
         Some(subs) if !subs.is_empty() => {
@@ -1502,6 +1505,18 @@ fn expand_if_equation(
         return Ok(flattened);
     }
 
+    expand_runtime_if_equation(ctx, cond_blocks, else_block, prefix, span, origin, def_map)
+}
+
+fn expand_runtime_if_equation(
+    ctx: &Context,
+    cond_blocks: &[ast::EquationBlock],
+    else_block: &Option<Vec<ast::Equation>>,
+    prefix: &ast::QualifiedName,
+    span: rumoca_core::Span,
+    origin: &rumoca_ir_flat::EquationOrigin,
+    def_map: Option<&crate::ResolveDefMap>,
+) -> Result<FlattenedEquations, FlattenError> {
     // Non-constant conditions: expand each branch to simple equations first
     // This handles for-equations, nested constant if-equations, etc.
     // A multi-output call's receivers become one row of their own (#1017).
@@ -1512,47 +1527,15 @@ fn expand_if_equation(
         &mut else_simple_eqs,
     );
 
-    // Check if all branches have the same number of equations
-    let num_equations = expanded_branches[0].1.len();
-    let all_same_count = expanded_branches
-        .iter()
-        .all(|(_, eqs)| eqs.len() == num_equations)
-        && match else_block {
-            Some(_) => else_simple_eqs.len() == num_equations,
-            None => num_equations == 0,
-        };
-
-    if all_same_count {
-        if_equation_alignment::align_branches_by_assigned_target(
-            &mut expanded_branches,
-            &mut else_simple_eqs,
-        );
-        let mut result = FlattenedEquations::default();
-        let eq_context = ConditionalEquationContext {
-            ctx,
-            prefix,
-            span,
-            origin,
-            imports: &ctx.current_imports,
-            def_map,
-        };
-        for eq_idx in 0..num_equations {
-            let flattened = create_conditional_equation_from_simple(
-                &expanded_branches,
-                &else_simple_eqs,
-                eq_idx,
-                &eq_context,
-            )?;
-            result.append(flattened);
-        }
-        result.append(if_equation_multi_output::lower_multi_output_rows(
-            &multi_output_rows,
-            &eq_context,
-        )?);
-        Ok(result)
-    } else {
-        // MLS §8.3.4: Branches with different equation counts require parameter conditions.
-        // Try harder to evaluate conditions using all parameter values (not just structural).
+    let eq_context = ConditionalEquationContext {
+        ctx,
+        prefix,
+        span,
+        origin,
+        imports: &ctx.current_imports,
+        def_map,
+    };
+    let mismatch = || {
         try_select_branch_for_mismatched_if(
             ctx,
             cond_blocks,
@@ -1562,7 +1545,43 @@ fn expand_if_equation(
             origin,
             def_map,
         )
+    };
+    if expanded_branches
+        .iter()
+        .any(|(_, rows)| rows.len() != else_simple_eqs.len())
+    {
+        return mismatch();
     }
+
+    if_equation_alignment::align_branches_by_assigned_target(
+        &mut expanded_branches,
+        &mut else_simple_eqs,
+    );
+    // MLS §8.3.4 counts scalar equations. One tuple or array row can
+    // require the same parameter selection as several separate equations.
+    let Some(widths) = (0..else_simple_eqs.len())
+        .map(|index| {
+            conditional_row_width(&expanded_branches, &else_simple_eqs, index, &eq_context)
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return mismatch();
+    };
+    let mut result = FlattenedEquations::default();
+    for (index, width) in widths.into_iter().enumerate() {
+        result.append(create_conditional_equation_from_simple(
+            &expanded_branches,
+            &else_simple_eqs,
+            index,
+            width,
+            &eq_context,
+        )?);
+    }
+    result.append(if_equation_multi_output::lower_multi_output_rows(
+        &multi_output_rows,
+        &eq_context,
+    )?);
+    Ok(result)
 }
 
 /// Try to select a branch based on constant condition evaluation.
@@ -1693,117 +1712,6 @@ fn evaluated_conditions<'a>(
         }
     }
     evaluated
-}
-
-fn mismatched_if_equation_description(
-    ctx: &Context,
-    cond_blocks: &[ast::EquationBlock],
-    else_block: &Option<Vec<ast::Equation>>,
-    prefix: &ast::QualifiedName,
-    span: rumoca_core::Span,
-) -> Result<String, FlattenError> {
-    let mut counts = cond_blocks
-        .iter()
-        .map(|block| expand_to_simple_equations(ctx, &block.eqs, prefix, span).map(|eqs| eqs.len()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let else_count = else_block
-        .as_ref()
-        .map(|eqs| expand_to_simple_equations(ctx, eqs, prefix, span).map(|eqs| eqs.len()))
-        .transpose()?;
-    if let Some(count) = else_count {
-        counts.push(count);
-    }
-    let conditions = cond_blocks
-        .iter()
-        .map(|block| format_subscript_expr(&block.cond))
-        .collect::<Vec<_>>()
-        .join("; ");
-    let references = cond_blocks
-        .iter()
-        .flat_map(|block| condition_reference_debug(ctx, &block.cond, prefix))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let enum_candidates = cond_blocks
-        .iter()
-        .flat_map(|block| condition_enum_candidates(ctx, &block.cond))
-        .collect::<Vec<_>>()
-        .join(", ");
-    Ok(format!(
-        "if-equation branches have mismatched equation counts in scope `{}`: conditions [{}], refs [{}], enum candidates [{}], branch counts {:?}, else count {}",
-        prefix.to_flat_string(),
-        conditions,
-        references,
-        enum_candidates,
-        counts,
-        else_count
-            .map(|count| count.to_string())
-            .unwrap_or_else(|| "none".to_string())
-    ))
-}
-
-fn condition_enum_candidates(ctx: &Context, expr: &ast::Expression) -> Vec<String> {
-    match expr {
-        ast::Expression::ComponentReference(cr) => {
-            let name = cr.to_string();
-            let suffix = format!(".{name}");
-            ctx.values
-                .enumerations()
-                .iter()
-                .filter(|(key, _)| key.as_str() == name || key.ends_with(&suffix))
-                .take(12)
-                .map(|(key, value)| format!("{key}={value}"))
-                .collect()
-        }
-        ast::Expression::Binary { lhs, rhs, .. } => {
-            let mut refs = condition_enum_candidates(ctx, lhs);
-            refs.extend(condition_enum_candidates(ctx, rhs));
-            refs
-        }
-        ast::Expression::Unary { rhs, .. } => condition_enum_candidates(ctx, rhs),
-        ast::Expression::Parenthesized { inner, .. } => condition_enum_candidates(ctx, inner),
-        ast::Expression::FunctionCall { args, .. } => args
-            .iter()
-            .flat_map(|arg| condition_enum_candidates(ctx, arg))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn condition_reference_debug(
-    ctx: &Context,
-    expr: &ast::Expression,
-    prefix: &ast::QualifiedName,
-) -> Vec<String> {
-    match expr {
-        ast::Expression::ComponentReference(cr) => {
-            let name = cr.to_string();
-            let enum_value =
-                try_resolve_enum_value(Some(ctx), expr, prefix).unwrap_or_else(|| "-".to_string());
-            let bool_value = try_eval_boolean_with_ctx_inner(expr, Some(ctx), prefix)
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "-".to_string());
-            let int_value = lookup_parameter_in_scope(ctx, cr, prefix)
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "-".to_string());
-            vec![format!(
-                "{name}:int={int_value}:enum={enum_value}:bool={bool_value}"
-            )]
-        }
-        ast::Expression::Binary { lhs, rhs, .. } => {
-            let mut refs = condition_reference_debug(ctx, lhs, prefix);
-            refs.extend(condition_reference_debug(ctx, rhs, prefix));
-            refs
-        }
-        ast::Expression::Unary { rhs, .. } => condition_reference_debug(ctx, rhs, prefix),
-        ast::Expression::Parenthesized { inner, .. } => {
-            condition_reference_debug(ctx, inner, prefix)
-        }
-        ast::Expression::FunctionCall { args, .. } => args
-            .iter()
-            .flat_map(|arg| condition_reference_debug(ctx, arg, prefix))
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 /// Expand equations to simple equations (lhs = rhs form).

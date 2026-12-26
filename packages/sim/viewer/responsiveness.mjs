@@ -79,7 +79,7 @@ export function responsivenessLog(warning,context,signal,onRecord,showWarning=()
 }
 
 export function renderProbe(gl,record,signal,sample){
-  const extension=gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  const extension=gl?.getExtension('EXT_disjoint_timer_query_webgl2');
   const stages=[];
   let startedAt,checkpoint,query,queryStartedAt,queryEndedAt,nextQueryAt=0;
   signal.addEventListener('abort',()=>{if(query)gl.deleteQuery(query);},{once:true});

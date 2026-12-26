@@ -1,10 +1,24 @@
 # Sionna RT radio and radar reference
 
 [generate.py](generate.py) uses Sionna RT 2.2.1 to record 24 cases in
-[reference.json](reference.json). Use a local Python environment with
-`sionna-rt==2.2.1` and LLVM. The fixture selects the
+[reference.json](reference.json). The fixture selects the
 `llvm_ad_mono_polarized` variant and uses deterministic solver settings
 with seed 42. The capture records the installed dependency versions.
+
+On Linux, the existing Python shell supplies LLVM for Dr.Jit and the
+native libraries needed by the wheels. Install the pinned Python packages
+in a local virtualenv and use the Cargo wrapper for capture.
+
+```sh
+nix develop .#python --command python3 -m venv target/rf-reference-venv
+nix develop .#python --command target/rf-reference-venv/bin/python -m pip install \
+  -r examples/benchmarks/rf-propagation/rf-reference-v2.2.1/requirements.txt
+nix develop .#python --command cargo xtask verify python-reference sionna-rt \
+  --python target/rf-reference-venv/bin/python > target/rf-reference.json
+```
+
+With a host-managed Python, use the same requirements and make the LLVM
+shared library available to Dr.Jit.
 
 The cases cover a 32 m isotropic direct radio link and a monostatic radar
 view of a 3 m² point reflector 48 m away. Each case uses one vertically
@@ -21,6 +35,5 @@ was 0.326% of the analytic magnitude. Compare absolute delay, Doppler
 sign, power gain and complex baseband coefficient separately. The 12
 blocked cases returned zero valid paths.
 
-Use these inputs for the first Modelica acceptance tests. The fixture
-records upstream results only. The ECS binding and compiled Modelica
-outputs are pending.
+The [compiled Modelica scene check](../README.md#modelica-reference-scene)
+uses these observations to verify visibility, delay, Doppler and complex gain.

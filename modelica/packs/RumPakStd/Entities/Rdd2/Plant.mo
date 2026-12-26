@@ -55,6 +55,8 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
     2.0 * pi * imuAntiAliasBandwidth_Hz;
 
   parameter Real groundAltitude=0;
+  parameter Real initialXY[2](each unit="m")=zeros(2);
+  parameter Real initialOrientation[4]={1,0,0,0};
   Real exposedFraction=1;
   Real contactMomentWorld[3]=zeros(3);
   Real fluidForceWorld[3]=zeros(3);
@@ -73,6 +75,7 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
 
 protected
   Rumoca.RigidBody.Flight.QuadrotorPlant dynamics(
+    initialXY=initialXY,q_start=initialOrientation,
     contactMomentWorld=contactMomentWorld,ground_z=groundAltitude,contactElevation=contactElevation,exposedFraction=exposedFraction,fluidForceWorld=fluidForceWorld,
     windWorld = windWorld,
     vehicle_mass = vehicleMass_kg,

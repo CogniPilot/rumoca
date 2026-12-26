@@ -753,6 +753,11 @@ fn lower_cat<'dae>(
             span: provenance.span(),
         });
     }
+    if dimensions.iter().all(|dims| dims.as_slice() == [0]) {
+        return construction.expressions(|expressions| {
+            expressions.at(provenance).concatenate_empty_vectors(&bases)
+        });
+    }
     let mut elements = Vec::new();
     for (base, dimensions) in bases.into_iter().zip(dimensions) {
         let [length] = dimensions.as_slice() else {

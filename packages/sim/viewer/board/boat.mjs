@@ -546,7 +546,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
  const stayAnchor=new T.Vector3(),stayMid=new T.Vector3(),stayHead=new T.Vector3();
  const cableRings=25;
  function updateStay(index,anchor,mid,head){
-   const {position,normal}=stayCables[index].geometry.attributes;
+   const cable=stayCables[index],{position,normal}=cable.geometry.attributes;
    cableChord.subVectors(head,anchor);
    const length=cableChord.length();
    if(length<.001)return;
@@ -566,6 +566,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
    for(let i=0;i<cableRings;i++){
      const u=T.MathUtils.lerp(inset,1-inset,i/(cableRings-1));
      cableCenter.copy(anchor).addScaledVector(cableChord,u).addScaledVector(cableSag,isSidestay?4*u*(1-u):2*Math.min(u,1-u));
+     cableCenter.toArray(cable.userData.coveragePath,3*i);
      tangent.copy(cableChord).addScaledVector(cableSag,isSidestay?4*(1-2*u):2*Math.sign(.5-u)).normalize();
      side.set(-tangent.y,tangent.x,0);
      if(side.lengthSq()<1e-10)side.set(1,0,0);
@@ -770,6 +771,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
      const isSidestay=index<2;
      const cable=mesh(geometry,isSidestay?jacket:stainless);
      cable.name=['Port sidestay','Starboard sidestay','Forestay'][index];cable.frustumCulled=false;
+     cable.userData.coveragePath=new Float32Array(3*cableRings);
      stayCables[index]=cable;
      if(!isSidestay){
        updateStay(index,stayAnchor.fromArray(anchor),stayMid.fromArray(mid),stayHead.fromArray(head));

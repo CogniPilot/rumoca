@@ -112,12 +112,12 @@ impl WasmKernelRuntime {
             .map_err(|err| WasmCompileError::Backend(format!("kernel call failed: {err:?}")))?;
         Ok(())
     }
-    pub(super) fn call_private(
+    pub(super) fn call_private<T>(
         &self,
         y: &[f64],
         p: &[f64],
         time: f64,
-        scratch: &mut [f64],
+        scratch: &mut [T],
     ) -> Result<u32, WasmCompileError> {
         self.call_status(y, p, time, scratch)
     }
@@ -183,12 +183,12 @@ impl WasmKernelRuntime {
         status_value(result)
     }
 
-    fn call_status(
+    fn call_status<T>(
         &self,
         y: &[f64],
         p: &[f64],
         time: f64,
-        scratch: &mut [f64],
+        scratch: &mut [T],
     ) -> Result<u32, WasmCompileError> {
         let _arena = enter_arena(self.arena.is_some())?;
         let _call = rumoca_core::browser_profile::Span::new("kernel_bridge_call");

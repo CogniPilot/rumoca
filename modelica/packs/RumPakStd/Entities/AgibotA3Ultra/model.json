@@ -1,4 +1,6 @@
 {
+  "preview": {"distance":4.4,"height":1.03,"scene":"AgibotA3Ultra.glb"},
+  "scenarioAdapters": [],
   "name": "AgiBot A3 Ultra",
   "tags": [
     "Humanoid"

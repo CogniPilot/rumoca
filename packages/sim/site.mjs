@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
 import {citiesSourcePack, withBuiltinLibrary} from '../../modelica/packs/assemble-library.mjs';
 import {splitLocators} from './split-files.mjs';
+import {addSessions} from './session-pack.mjs';
 import {worlds} from './viewer/worlds.mjs';
 import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
 
@@ -77,23 +78,25 @@ function replaceOnce(text, from, to, what) {
   return text.replace(from, () => to);
 }
 
-export const starterFiles = Object.freeze(['starter.css', 'starter.mjs', 'empty-world.mjs',
+export const starterFiles = Object.freeze(['starter.css', 'performance-timeline.css', 'starter.mjs', 'empty-world.mjs', 'ground-buffers.mjs', 'ground-grid.mjs', 'gui-actions.mjs',
   'empty-world-cameras.json', 'scene-camera.mjs', 'camera-system.mjs', 'presentation-system.mjs',
   'training-camera.mjs', 'entity-picker.mjs', 'model-explorer.mjs', 'model-explorer.css', 'favicon.svg', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
 
-export async function starterPage({coreOnly = false} = {}) {
+export async function starterPage({coreOnly = false, actorStudio = false, sessions = false} = {}) {
   const html = await readFile(join(packageDir, 'starter.html'), 'utf8');
-  return coreOnly ? replaceOnce(html, '<body>', '<body data-core-only>', 'starter body') : html;
+  const attributes = coreOnly ? ' data-core-only' : (actorStudio ? ' data-actor-studio' : '') +
+    (sessions ? ' data-sessions' : '');
+  return attributes ? replaceOnce(html, '<body>', '<body' + attributes + '>', 'starter body') : html;
 }
 
 // The Ocean page shares the setup controls with the other worlds.
-async function oceanPage(viewer) {
+export async function oceanPage(viewer) {
   const controls = await readFile(join(packageDir, 'scenario-controls.html'), 'utf8');
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<body>', '<body data-default-runtime="world">', 'body');
   page = replaceOnce(page, '</details></div>\n<div class="entry-actions">', '</details>' + controls + '</div>\n<div class="entry-actions">', 'entry controls');
   page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./setup.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
-  page = replaceOnce(page, '<script type="module" src="sailing-live.mjs', '<script type="module" src="./setup.mjs"></script><script type="module" src="sailing-live.mjs', 'entry module');
+  page = replaceOnce(page, '<script type="module" src="ocean-entry.mjs', '<script type="module" src="./setup.mjs"></script><script type="module" src="ocean-entry.mjs', 'entry module');
   return replaceOnce(page, 'name="ocean-electrode-url" content=""', 'name="ocean-electrode-url" content="./electrode/"', 'electrode address');
 }
 
@@ -116,7 +119,7 @@ export async function cityPage(viewer, world = 'city') {
   page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="' + title + ' simulation"', 'canvas label');
   page = replaceOnce(page, oceanSceneScripts, '', 'scene scripts');
   const module = world === 'empty' ? 'empty-entry' : 'city';
-  return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>',
+  return replaceOnce(page, '<script type="module" src="ocean-entry.mjs?hud=4"></script>',
     '<script type="module" src="./worlds/city/' + module + '.mjs"></script>', 'module');
 }
 
@@ -204,7 +207,7 @@ export function stagedPack(argument) {
   return [match[1], resolve(match[2])];
 }
 
-export async function describeSite({ocean, generated, runtime, microduck, packs = [], gzipped = false}) {
+export async function describeSite({ocean, generated, runtime, microduck, actorStudio, sessions, sessionPlayer, planetShaders, bevyHud, packs = [], gzipped = false}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
@@ -213,6 +216,8 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   const add = (path, entry) => {
     if (published(path)) entries.set(path, entry);
   };
+
+  add('assets/airplane.glb', {source:'sim', file:join(packageDir, '../../examples/assets/models/airplane.glb')});
 
   // The checkout supplies what has not moved into this package: the prebuilt
   // components its list names, one module its packaging step writes beside
@@ -227,17 +232,44 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   // This package's viewer, its own files and those it took from Ocean Web
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
+  const kernels = join(packageDir, '../../modelica/Rumoca/Rendering/Resources/Generated');
+  for (const name of await readdir(kernels)) {
+    if (name.endsWith('.wgsl')) add('assets/modelica-render/' + name, {source: 'sim', file: join(kernels, name)});
+  }
+  if (bevyHud) {
+    for (const name of ['bevy_scene.js', 'bevy_scene_bg.wasm', 'bevy_hud.js', 'bevy_hud_bg.wasm']) {
+      const file = resolve(bevyHud, name);
+      if (!(await stat(file)).isFile()) throw new Error('Expected the Bevy viewer asset ' + file);
+      add('assets/bevy-hud/' + name, {source: 'sim', file});
+    }
+  }
+  if (planetShaders) {
+    for (const shader of ['planet-ray.wgsl', 'planet-air.wgsl']) {
+      const file = resolve(planetShaders, shader);
+      if (!(await stat(file)).isFile()) throw new Error('Expected the generated Modelica shader ' + file);
+      add('assets/modelica-render/' + shader, {source: 'sim', file});
+    }
+    const weather = resolve(planetShaders, 'weather.wasm');
+    if ((await stat(weather).catch(() => null))?.isFile()) add('assets/modelica-render/weather.wasm', {source: 'sim', file: weather});
+  }
   add('spawn-pack.json', {source: 'sim', file: join(packageDir, '../../modelica/packs/RumPakStd/spawn-pack.json')});
-  add('index.html', {source: 'sim', text: () => starterPage()});
-  add('ocean.html', {source: 'sim', text: () => oceanPage(shell)});
-  add('city.html', {source: 'sim', text: () => cityPage(shell)});
-  add('empty.html', {source: 'sim', text: () => cityPage(shell, 'empty')});
+  await addSessions(add, sessions, sessionPlayer);
+  add('index.html', {source: 'sim', text: () => starterPage({actorStudio, sessions})});
+  const simulationPage = async world => {
+    let page = world === 'ocean' ? await oceanPage(shell) : await cityPage(shell, world);
+    if (sessions) page = page.replace('<body ', '<body data-sessions ');
+    return bevyHud ? page.replace('<body ', '<body data-bevy-hud="true" ') : page;
+  };
+  add('ocean.html', {source: 'sim', text: () => simulationPage('ocean')});
+  add('city.html', {source: 'sim', text: () => simulationPage('city')});
+  add('empty.html', {source: 'sim', text: () => simulationPage('empty')});
   const citiesRuntime = join(resolve(runtime), 'indianapolis', 'manifest.json');
   const hasCities = (await stat(citiesRuntime).catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return null;
   }))?.isFile();
-  if (hasCities) add('indianapolis.html', {source: 'sim', text: () => cityPage(shell, 'indianapolis')});
+  if (hasCities) add('indianapolis.html', {source: 'sim', text: () => simulationPage('indianapolis')});
+  add('purdue-airport.html', {source: 'sim', text: () => simulationPage('purdue-airport')});
   add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: () => rumocaNotices()});
 
   const folder = resolve(generated);
@@ -263,8 +295,25 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
       : built;
     requireBuiltFrom(manifest, build, 'The runtime in ' + folder);
   }
+  {
+    const world = 'purdue-airport';
+    const manifest = await readFile(join(resolve(runtime), world, 'manifest.json'), 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (manifest) requireBuiltFrom(JSON.parse(manifest), built, 'The ' + world + ' runtime');
+  }
   for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
   await libraryRuntime(microduck, libraryMicroduckRollers);
+  if (actorStudio) {
+    const studio = resolve(actorStudio);
+    for (const artifact of ['world-actor.mjs', 'pedestrian/manifest.json', 'actor-surface/manifest.json',
+      'Momentum/Person.glb', 'Momentum/NOTICE.md', 'Momentum/LICENSE.txt']) {
+      if (!(await stat(join(studio, artifact)).catch(() => null))?.isFile())
+        throw new Error('The Character Studio bundle is missing ' + artifact + '.');
+    }
+    for (const path of await filesUnder(studio)) add('actor-studio/' + path, {source: 'actor-studio', file: join(studio, path)});
+  }
   const staged = [];
   for (const [world, folder] of packs) {
     if (staged.includes(world)) throw new Error('The ' + world + ' pack is staged twice.');

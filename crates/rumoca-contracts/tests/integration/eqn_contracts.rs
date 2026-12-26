@@ -1663,6 +1663,56 @@ fn eqn_009_variable_derivative_subscripts_stay_dynamic() {
 }
 
 #[test]
+fn eqn_039_parameter_selects_unequal_scalar_counts_in_equal_length_branches() {
+    let source = r#"
+        function loads
+            input Real x;
+            output Real w[2];
+            output Real count;
+        algorithm
+            w := {x, -x};
+            count := 2;
+        end loads;
+        model Contact
+            parameter Integer n = 2;
+            Real w[n];
+            Real count;
+        equation
+            if n > 0 then
+                (w, count) = loads(time);
+            else
+                count = 0;
+            end if;
+        end Contact;
+        model Test
+            Contact moving;
+            Contact empty(n = 0);
+        end Test;
+    "#;
+    expect_balanced(source, "Test");
+}
+
+#[test]
+fn eqn_039_runtime_guard_with_different_scalar_counts_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        model Test
+            Real a[2];
+        equation
+            if time > 0 then
+                a = {1,2};
+            else
+                a[1] = 1;
+            end if;
+        end Test;
+        "#,
+        "Test",
+        FailedPhase::Flatten,
+        "EF004",
+    );
+}
+
+#[test]
 fn eqn_039_evaluate_false_guard_with_unequal_counts_rejected() {
     // MLS 3.7 section 4.5: `Evaluate = false` makes the parameter
     // non-evaluable, so branches with different equation counts are illegal.

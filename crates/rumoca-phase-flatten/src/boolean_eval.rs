@@ -544,7 +544,10 @@ fn lookup_cardinality(
     prefix: &ast::QualifiedName,
 ) -> Option<i64> {
     let ctx = ctx?;
-    let path = extract_vcg_arg_path(args, prefix)?;
+    let ast::Expression::ComponentReference(cr) = args.first()? else {
+        return None;
+    };
+    let path = build_qualified_name(prefix, cr);
     // MLS §9.4.2: cardinality() returns 0 for unconnected connectors; missing
     // map entry means the connector has no connections recorded, which is 0.
     Some(*ctx.cardinality_counts.get(&path).unwrap_or(&0))
@@ -642,7 +645,7 @@ fn lookup_vcg_is_root(
     prefix: &ast::QualifiedName,
 ) -> Option<bool> {
     let ctx = ctx?;
-    let path = extract_vcg_arg_path(args, prefix)?;
+    let path = extract_vcg_arg_path(ctx, args, prefix)?;
     match ctx.vcg_is_root.get(&path) {
         Some(&val) => Some(val),
         None => Some(true), // Fallback for models without VCG data
@@ -660,7 +663,7 @@ fn lookup_vcg_rooted(
     prefix: &ast::QualifiedName,
 ) -> Option<bool> {
     let ctx = ctx?;
-    let path = extract_vcg_arg_path(args, prefix)?;
+    let path = extract_vcg_arg_path(ctx, args, prefix)?;
     match ctx.vcg_rooted.get(&path) {
         Some(&val) => Some(val),
         None => Some(false), // Fallback for models without VCG data
@@ -670,9 +673,13 @@ fn lookup_vcg_rooted(
 /// Extract the qualified path from the first argument of a VCG function call.
 ///
 /// `Connections.isRoot(frame_a.R)` with prefix "body" → "body.frame_a.R"
-fn extract_vcg_arg_path(args: &[ast::Expression], prefix: &ast::QualifiedName) -> Option<String> {
+fn extract_vcg_arg_path(
+    ctx: &Context,
+    args: &[ast::Expression],
+    prefix: &ast::QualifiedName,
+) -> Option<String> {
     match args.first()? {
-        ast::Expression::ComponentReference(cr) => Some(build_qualified_name(prefix, cr)),
+        ast::Expression::ComponentReference(cr) => Some(crate::vcg::node_name(ctx, prefix, cr)),
         _ => None,
     }
 }

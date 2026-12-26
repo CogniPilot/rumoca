@@ -176,7 +176,7 @@ fn ordered_sum_columns(owner: &SolvePureCallOwner) -> Option<u32> {
     }
     let (stages, finish) = rest.split_at_checked(3 * (OFFSETS.len() - 1))?;
     let mut previous = *destination;
-    for (operations, offset) in stages.chunks_exact(3).zip(OFFSETS) {
+    for (operations, offset) in stages.as_chunks::<3>().0.iter().zip(OFFSETS) {
         previous = half_sum(program, operations, previous, offset, *columns)?;
     }
     final_sum(finish, previous, *columns).then_some(*columns)

@@ -1,8 +1,16 @@
 // Camera and aim in island coordinates. The beach views ride the tide.
 export const beachViews = new Set(['surf','rocks','swash']);
 
+// Waterline views give fine vertical control within one metre of the surface.
+export function waterlineCameraHeight(height, surface) {
+  const offset = height - surface;
+  const fraction = Math.min(1, Math.abs(offset));
+  return surface + offset * fraction ** 3 * (4 - 3 * fraction);
+}
+
 export const islandViews={
   dock:['Boat landing',-8,-44,5.3,-20,-35,1.5],
+  waterline:['Waterline',-35,-53,0,-23,-15,0],
   parlor:['Keeper’s sitting room',-19.87,-13.96,5.34,-23.43,-11.57,4.83],
   quarters:['Keeper’s bedroom',-20.7,-14.41,8.12,-23.25,-12.04,7.55],
   tower:['Lighthouse stairs',-26.29,-13.25,5.27,-29.15,-13.22,5.57],

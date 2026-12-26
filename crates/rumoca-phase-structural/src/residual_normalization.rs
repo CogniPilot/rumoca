@@ -35,10 +35,8 @@ pub(crate) fn equation_sides<'dae>(
                     // `a + (-b) = 0` states `a = b`, the form a connection
                     // set's flow sum takes.
                     return Some((lhs, negated));
-                } else if let Some(negated) = negated_operand(view, lhs) {
-                    return Some((rhs, negated));
                 } else {
-                    return None;
+                    return Some((rhs, negated_operand(view, lhs)?));
                 }
             }
             _ => return zero.map(|zero| (expression, zero)),

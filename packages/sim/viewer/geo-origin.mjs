@@ -3,8 +3,10 @@
 // and wrecks of the simulation are drawn over the imagery as its own overlay. Over a few kilometres the plane
 // and the ellipsoid differ by well under a metre, so a spherical local projection is used.
 
-/** The world origin: 30.0 N, 40.0 W, open ocean about 1,500 km from the nearest land. */
-export const worldOrigin = Object.freeze({latitude: 30, longitude: -40});
+/** The world origin in the Atlantic, southeast of Portland, Maine. */
+export const worldOrigin = Object.freeze({
+  latitude: 42, longitude: -67, timeZone: 'America/New_York', timeZoneLabel: 'World local time (Eastern)',
+});
 const earthRadius = 6371008.8, toRadians = Math.PI / 180;
 
 /** Latitude and longitude in degrees of a point `east`, `north` metres from the origin. */

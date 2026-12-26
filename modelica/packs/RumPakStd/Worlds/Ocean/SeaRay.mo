@@ -151,7 +151,7 @@ model SeaRay "A 2025 Sea Ray Sundancer 320 with twin sterndrives in the Ocean wo
   algorithm
     for h in 1:2 loop
       for j in 1:6 loop
-        elevations[h,j]:=tide+Rumoca.Marine.Wreck.Perception.seaHeight(tile,east[h,j],north[h,j]);
+        elevations[h,j]:=tide+Rumoca.Marine.Environment.seaHeight(tile,east[h,j],north[h,j]);
       end for;
     end for;
   end panelElevations;
@@ -253,7 +253,7 @@ equation
   when sample(0,wakeInterval) then
     // The strips radiate from their changing displacement. Their radiation
     // reaction is represented by the heave and angular damping below.
-    liftSea=world.boatWater.tide+Rumoca.Marine.Wreck.Perception.seaHeight(world.boatWater.tile,tip[1],tip[2]);
+    liftSea=world.boatWater.tide+Rumoca.Marine.Environment.seaHeight(world.boatWater.tile,tip[1],tip[2]);
     priorLiftSea=if initial() then liftSea else pre(liftSea);
     panelSea=panelElevations(world.boatWater.tile,stripEast,stripNorth,world.boatWater.tide);
     previousSea=if initial() then panelSea else pre(panelSea);
@@ -308,7 +308,7 @@ equation
   liftWaterVelocity={world.boatWater.profile[1,2],world.boatWater.profile[1,3],0}+
     liftOrbitalSpeed*{cos(world.swellBearing)*sin(liftPhase),sin(world.swellBearing)*sin(liftPhase),-cos(liftPhase)};
   when sample(0,.02) then
-    liftWaterWrench=Rumoca.Marine.Wreck.portLiftWaterLoad(liftHydroGeometry,liftLevel,liftRate,focus,liftRotation,
+    liftWaterWrench=RumPakStd.Worlds.Ocean.Harbor.portLiftWaterLoad(liftHydroGeometry,liftLevel,liftRate,focus,liftRotation,
       {der(east),der(north),vertical},liftOmega,liftWaterline,liftWaterVelocity,liftFormCd,liftForkExposure);
   end when;
   sternLiftWrench=cat(1,hoistState[7:9]+hoistState[10:12],
@@ -358,7 +358,7 @@ equation
   collider.velocity=carrierVelocity;
   collider.spin=liftOmega;
   when sample(0,fleetContacts.contactPeriod) then
-    peerHullWrench=Rumoca.Marine.Wreck.peerHullLoad(cat(1,{1},focus,Rumoca.LieGroups.SO3.Quat.from_DCM(liftRotation),
+    peerHullWrench=RumPakStd.Worlds.Ocean.Harbor.peerHullLoad(cat(1,{1},focus,Rumoca.LieGroups.SO3.Quat.from_DCM(liftRotation),
       {der(east),der(north),vertical},liftOmega),peerSubs,false,sternLiftState);
     shoreWrench=cat(1,transpose(yawRotation)*collider.wrench[1:3],transpose(yawRotation)*collider.wrench[4:6]);
   end when;

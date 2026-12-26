@@ -1,7 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as T from '../viewer/vendor/three.module.mjs';
-import {cameraSystem} from '../viewer/camera-system.mjs';
+import {cameraFlightKey,cameraSystem,modelCameraComponents} from '../viewer/camera-system.mjs';
+import {waterlineCameraHeight} from '../viewer/harbor-cameras.mjs';
+
+test('Waterline camera slows vertical movement near the surface',()=>{
+  const surface=0.25;
+  assert.equal(waterlineCameraHeight(surface,surface),surface);
+  assert.equal(waterlineCameraHeight(surface+1,surface),surface+1);
+  assert.equal(waterlineCameraHeight(surface-1,surface),surface-1);
+  const above=waterlineCameraHeight(surface+.4,surface)-surface;
+  const below=surface-waterlineCameraHeight(surface-.4,surface);
+  assert(above>0&&above<.08);
+  assert(Math.abs(above-below)<1e-12);
+});
+
+test('arrow keys move the independent free camera and keep their vehicle bindings elsewhere',()=>{
+  const camera=new T.PerspectiveCamera();
+  const controls=cameraSystem(T,camera,id=>({
+    mount:{freeFlight:id==='free',range:4},orbit:{distance:4},
+  }));
+  assert.equal(cameraFlightKey('ArrowUp',false),undefined);
+  assert.equal(cameraFlightKey('KeyW',true),undefined);
+  assert.equal(cameraFlightKey('Numpad8',false),'Numpad8');
+  camera.position.set(1,2,3);
+  controls.select('free');
+  camera.position.set(20,30,40);
+  controls.keys.add('ArrowUp');
+  controls.apply(4,.5,false);
+  assert.deepEqual(camera.position.toArray(),[1,2,1]);
+  controls.keys.clear();
+  controls.keys.add('ArrowRight');
+  controls.apply(4,.5,false);
+  assert.deepEqual(camera.position.toArray(),[3,2,1]);
+});
 
 function fixture(){
   const camera=new T.PerspectiveCamera(52,1,.045,300);
@@ -136,4 +168,30 @@ test('pan, free flight and orbit stay above the local beach or seabed without cl
   assert.equal(draw(-2,-6),-3.8);
   controls.select('deck');
   assert.equal(draw(-2,-2,eye=>{eye.position.x=3;}),1.2);
+});
+
+test('F-16 follow tracks heading through a full roll with a level horizon',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const path=new URL('../../../modelica/packs/RumPakStd/Entities/F16/model.json',import.meta.url);
+  const [follow,cockpit]=JSON.parse(await readFile(path)).cameras;
+  const camera=new T.PerspectiveCamera(),body=new T.Group(),root=new T.Group();
+  body.add(root);
+  root.rotation.x=-Math.PI/2;
+  const rig=cameraSystem(T,camera,id=>modelCameraComponents(id===follow.id?follow:cockpit));
+  rig.select(follow.id);
+  for(const heading of [0,.8,-2]){
+    const axis=new T.Vector3(Math.cos(heading),0,-Math.sin(heading));
+    for(let i=0;i<=16;i++){
+      body.rotation.set(i*Math.PI/8,heading,0,'YXZ');
+      rig.place({...follow,anchor:root,frame:root});
+      assert(camera.up.distanceTo(new T.Vector3(0,1,0))<1e-8);
+      const expected=axis.clone().multiplyScalar(-follow.orbit.distance*Math.cos(follow.orbit.tilt));
+      expected.y=follow.offset[2]+follow.orbit.distance*Math.sin(follow.orbit.tilt);
+      assert(camera.position.distanceTo(expected)<1e-8);
+    }
+  }
+  rig.select(cockpit.id);
+  body.rotation.set(Math.PI,0,0);
+  rig.place({...cockpit,anchor:root,frame:root});
+  assert(camera.up.y<-.99);
 });

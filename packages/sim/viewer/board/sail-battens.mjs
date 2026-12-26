@@ -19,14 +19,27 @@ export function sailTopology(rows){
 
 export const clothTopology=sailTopology(6);
 
-export const sailPanelFields=[1,2].map(sail=>
-  ['rowLuff','rowLeech','telltalePanelRows','vertex'].map(name=>`cloth[${sail}].${name}`));
+function sailFields(names) {
+  const fields = members => names.map(sail => members.map(key => sail+'.'+key));
+  const panels = fields(['rowLuff','rowLeech','telltalePanelRows','vertex']);
+  const battens = fields(['battenCount','battenLuff','battenLeech','mesh']).flat();
+  return {panels, battens, vertices:panels.map(row => row[3]), all:[...panels.flat(),...battens]};
+}
+
+const rigged = sailFields(['mainSail','jibSail']);
+const legacy = sailFields(['cloth[1]','cloth[2]']);
+export const optionalSailOutputs = [...rigged.all,...legacy.all];
+
+export function sailOutputs(model,prefix='') {
+  return model.has(prefix+legacy.vertices[0]) || model.has(prefix+legacy.battens[0]) ? legacy : rigged;
+}
 
 export function readSailPanels(model){
-  if(!sailPanelFields.flat().every(name=>model.has(name)))return null;
-  return sailPanelFields.map((fields,index)=>{
+  const {panels,battens} = sailOutputs(model);
+  if(!panels.flat().every(name=>model.has(name)))return null;
+  return panels.map((fields,index)=>{
     const [luff,leech,telltales]=model.getMany(fields.slice(0,3));
-    const patternField=`cloth[${index+1}].mesh`;
+    const patternField=battens[index*4+3];
     const pattern=model.has(patternField)?model.get(patternField):null;
     return {luff,leech,pattern,telltaleRows:Array.from(telltales).slice(0,index===0?3:2).map(row=>row-1)};
   });

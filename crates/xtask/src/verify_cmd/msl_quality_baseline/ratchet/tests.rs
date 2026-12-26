@@ -801,7 +801,12 @@ mod per_model_rule {
         );
         let decision = decide(&progressed, &baseline);
         assert!(decision.promote, "{:?}", decision.reason);
-        assert!(decision.improvements.contains(&"B: progressed".to_string()));
+        assert!(
+            decision
+                .improvements
+                .iter()
+                .any(|item| item == "B: progressed")
+        );
     }
 
     /// A snapshot records its certifications already decided by the carry
@@ -857,9 +862,7 @@ mod per_model_rule {
             "{logged:?}"
         );
         assert!(
-            logged.contains(
-                &"  - A: certification corrected (it was decided off the frame)".to_string()
-            ),
+            logged.iter().any(|item| item == "  - A: certification corrected (it was decided off the frame)"),
             "{logged:?}"
         );
         let decided_in_frame = with_states(full_snapshot(4), json!({ "A": certified_at(0.98) }));

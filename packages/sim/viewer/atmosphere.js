@@ -103,17 +103,18 @@ function stormRain(T,scene,water,mobile){
  }
  const geometry=new T.BufferGeometry();
  geometry.setAttribute('position',new T.BufferAttribute(points,3));geometry.setAttribute('tail',new T.BufferAttribute(ends,1));
- const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{...water.U,rainWind:{value:new T.Vector2()}},
- vertexShader:`attribute float tail;varying float opacity;uniform float tm,under;uniform vec2 cloudTravel,lightning,rainWind;
+ const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{...water.U,rainWind:{value:new T.Vector2()},
+   precipitationSnow:{value:0},precipitationGain:{value:1}},
+ vertexShader:`attribute float tail;varying float opacity;uniform float tm,under,precipitationSnow,precipitationGain;uniform vec2 cloudTravel,lightning,rainWind;
  ${oceanHeightGLSL}
  void main(){
    vec3 span=vec3(28.,28.,18.);
-   float speed=9.+4.*position.x;
+   float speed=mix(9.+4.*position.x,.7+.65*position.x,precipitationSnow);
    vec3 drift=vec3(cloudTravel,-tm*speed);
    vec3 p=cameraPosition+mod(position*span+drift-cameraPosition+.5*span,span)-.5*span;
-   p+=tail*vec3(-rainWind*.017,speed*.017);
+   p+=tail*mix(vec3(-rainWind*.017,speed*.017),vec3(.045,0.,.055),precipitationSnow);
    float distanceFade=1.-smoothstep(10.,14.,distance(p,cameraPosition));
-   opacity=(1.-under)*distanceFade*smoothstep(0.,.12,p.z-heightAt(p.xy))*(.23+.16*position.y+.25*lightning.y);
+   opacity=precipitationGain*(1.-under)*distanceFade*smoothstep(0.,.12,p.z-heightAt(p.xy))*(.23+.16*position.y+.25*lightning.y+.21*precipitationSnow);
    gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
  }`,
  fragmentShader:`varying float opacity;void main(){gl_FragColor=vec4(.67,.76,.83,opacity);}`});
@@ -556,6 +557,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  const {x:fineX,y:fineY,columns:fineColumns,rows:fineRows,spacing:fineStep}=bowFoamGrid;
  const bowBytes=new Uint8Array(32*32*4);
  const {width:atlasWidth,height:atlasHeight,coarse:coarseColumn,foam:foamColumn}=bowAtlasLayout;
+ const bowOrigin=new THREE.Vector2(coarseColumn+.5,1.5);
  const bowAtlas=new Uint8Array(atlasWidth*atlasHeight*4),bowTexture=new THREE.DataTexture(bowAtlas,atlasWidth,atlasHeight);
  bowTexture.minFilter=bowTexture.magFilter=THREE.LinearFilter;
  U.bowLength={value:bowLength};U.bowMap={value:bowTexture};U.bowAvailable={value:0};
@@ -1495,7 +1497,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      spectrum:spectrumTexture,incident:incidentTexture,period:U.spectrumPeriod.value,drift:U.spectrumDrift.value,
      spectrumBlend:U.spectrumBlend.value,wakeAvailable:U.wakeAvailable.value,hullSpectrumOnly:U.hullSpectrumOnly.value,
      boat:U.boat.value,sternFoam:U.sternFoamMap.value,sternRegion:U.sternFoamRegion.value,
-     bow:bowTexture,bowLength,bowAvailable:U.bowAvailable.value};
+     bow:bowTexture,bowOrigin,bowLength,bowAvailable:U.bowAvailable.value};
  }
  function update(old,f){
    if(!f.tile || f.tile.length!==1024)throw Error('Missing Modelica spectral tile');

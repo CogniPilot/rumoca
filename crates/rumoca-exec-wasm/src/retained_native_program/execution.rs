@@ -15,7 +15,7 @@ impl<'call> NativeInvocationLease<'call> {
     pub fn execute(self, time: f64) -> Result<NativeInvocationOutcome<'call>, WasmCompileError> {
         #[cfg(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32")),
+            host_engine,
             all(
                 feature = "fixed-native-guest-receiver",
                 target_arch = "wasm32",
@@ -45,7 +45,7 @@ impl<'call> NativeInvocationLease<'call> {
         }
         #[cfg(not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32")),
+            host_engine,
             all(
                 feature = "fixed-native-guest-receiver",
                 target_arch = "wasm32",
@@ -70,7 +70,7 @@ impl NativeInvocationOutcome<'_> {
     pub fn y(&self) -> &[f64] {
         #[cfg(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32")),
+            host_engine,
             all(
                 feature = "fixed-native-guest-receiver",
                 target_arch = "wasm32",
@@ -83,7 +83,7 @@ impl NativeInvocationOutcome<'_> {
         }
         #[cfg(not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32")),
+            host_engine,
             all(
                 feature = "fixed-native-guest-receiver",
                 target_arch = "wasm32",
@@ -101,7 +101,7 @@ impl NativeInvocationOutcome<'_> {
     pub fn commit_buffers(self) {
         #[cfg(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32")),
+            host_engine,
             all(
                 feature = "fixed-native-guest-receiver",
                 target_arch = "wasm32",
@@ -136,7 +136,7 @@ impl NativeInvocationOutcome<'_> {
 
 #[cfg(any(
     all(target_arch = "wasm32", target_os = "unknown"),
-    all(feature = "host-engine", not(target_arch = "wasm32")),
+    host_engine,
     all(
         feature = "fixed-native-guest-receiver",
         target_arch = "wasm32",
@@ -159,7 +159,7 @@ fn output_bits(transport: &NativeTransport, output: &NativeDerivedOutput) -> u64
     let offset = transport.product.inputs().schedule().input_lane_bytes() + output.lane_offset();
     #[cfg(any(
         all(target_arch = "wasm32", target_os = "unknown"),
-        all(feature = "host-engine", not(target_arch = "wasm32")),
+        host_engine,
         all(
             feature = "fixed-native-guest-receiver",
             target_arch = "wasm32",
@@ -170,7 +170,7 @@ fn output_bits(transport: &NativeTransport, output: &NativeDerivedOutput) -> u64
     let word = transport.storage.work_lanes[offset / 8];
     #[cfg(not(any(
         all(target_arch = "wasm32", target_os = "unknown"),
-        all(feature = "host-engine", not(target_arch = "wasm32")),
+        host_engine,
         all(
             feature = "fixed-native-guest-receiver",
             target_arch = "wasm32",

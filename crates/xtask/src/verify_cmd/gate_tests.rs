@@ -231,8 +231,8 @@ fn gate_steps_follow_the_blocking_list_in_order() {
     );
     // Every crate's tests run, whatever the change touched, with only the
     // snapshot-only test skipped.
-    assert!(steps[3].args.contains(&"--workspace".to_string()));
-    assert!(!steps[3].args.contains(&"-p".to_string()));
+    assert!(steps[3].args.iter().any(|item| item == "--workspace"));
+    assert!(!steps[3].args.iter().any(|item| item == "-p"));
     assert!(
         steps[3]
             .args
@@ -240,7 +240,7 @@ fn gate_steps_follow_the_blocking_list_in_order() {
     );
     // The MSL harness unit tests run with their feature and no environment.
     assert!(steps[4].env.is_empty());
-    assert!(steps[4].args.contains(&"msl-full-test".to_string()));
+    assert!(steps[4].args.iter().any(|item| item == "msl-full-test"));
     assert_eq!(steps[5].env, [("RUSTDOCFLAGS", "-D warnings")]);
     assert!(steps[6].template_runtime);
     // No changed crate: the workspace tests still run, but no docs.
@@ -259,7 +259,12 @@ fn gate_steps_follow_the_blocking_list_in_order() {
         ]
     );
     // A failing test fails the coverage run, as in CI.
-    assert!(!coverage[7].args.contains(&"--ignore-run-fail".to_string()));
+    assert!(
+        !coverage[7]
+            .args
+            .iter()
+            .any(|item| item == "--ignore-run-fail")
+    );
     // The gate judges the change the snapshot's diff file records.
     assert_eq!(
         coverage[10].args[coverage[10].args.len() - 2..],

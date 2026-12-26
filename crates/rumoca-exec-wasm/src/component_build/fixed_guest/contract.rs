@@ -138,15 +138,17 @@ impl State {
         if import.module == "GOT.mem" {
             return match import.ty {
                 TypeRef::Global(global)
-                    if matches!(import.name, "__heap_base" | "__heap_end")
-                        && global.content_type == ValType::I32
+                    if matches!(
+                        import.name,
+                        "__heap_base" | "__heap_end" | "__stack_high" | "__stack_low"
+                    ) && global.content_type == ValType::I32
                         && global.mutable
                         && !global.shared =>
                 {
                     Ok(FixedImportRole::Internal)
                 }
                 _ => Err(format!(
-                    "fixed guest has unsupported linker heap address import {}",
+                    "fixed guest has unsupported linker address import {}",
                     import.name
                 )),
             };
@@ -457,7 +459,7 @@ mod tests {
 
     #[test]
     fn linker_heap_addresses_have_exact_internal_provider_contract() {
-        for name in ["__heap_base", "__heap_end"] {
+        for name in ["__heap_base", "__heap_end", "__stack_high", "__stack_low"] {
             assert!(address_import("GOT.mem", name, ValType::I32, true, false).is_ok());
             for (ty, mutable, shared) in [
                 (ValType::I64, true, false),

@@ -239,7 +239,7 @@ mod tests {
         );
         assert!(set.is_subset(&grown) && !grown.is_subset(&set));
         let union = set.union(&IndexIntervals::range(3, 10));
-        assert_eq!(union.intervals().collect::<Vec<_>>(), [1..=9]);
+        assert!(union.intervals().eq(std::iter::once(1..=9)));
         let common = grown.intersection(&IndexIntervals::of([2, 7, 9, 20, usize::MAX]));
         assert_eq!(common.to_set(), BTreeSet::from([2, 7, 20, usize::MAX]));
     }

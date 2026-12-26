@@ -370,7 +370,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       return;
     end if;
     if ue==0 and un==0 then
-      // The coupled boats receive wind waves from Wreck.Ocean. Here their
+      // The coupled boats receive wind waves from RumPakStd.Entities.Piccard.Ocean. Here their
       // total and hull-only elevations are the same real inverse transform.
       tile:=Rumoca.FFT.realInverseRadixTwoSquare(wr,wi);
       wake:=tile;

@@ -32,7 +32,7 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   input Real seaClockOffset=0 "Seconds added to local time for incident sea phase";
   parameter Real swellBearing=Rumoca.Marine.Environment.SpectralSea.swellBearing;
   input Real swellK=Rumoca.Marine.Environment.SpectralSea.swellK;
-  input Real swellOmega=sqrt(Rumoca.Marine.Wreck.g*Rumoca.Marine.Environment.SpectralSea.swellK*
+  input Real swellOmega=sqrt(Modelica.Constants.g_n*Rumoca.Marine.Environment.SpectralSea.swellK*
     tanh(Rumoca.Marine.Environment.SpectralSea.swellK*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth));
   final parameter Real committeeContactVertices[42,3]=Shore.committeeVertices();
   final parameter Integer committeeContactFaces[80,3]=Shore.committeeFaces();

@@ -114,6 +114,7 @@ fn unchanged_stack_builds_one_context_and_push_pop_restores_exact_identity() {
         );
         contexts.push(sibling, vec![2]);
         assert_eq!(contexts.for_domain(view, Some(inner)), first);
+        assert_eq!(contexts.builds, 1);
         contexts.push(inner, vec![1]);
         let second = contexts.for_domain(view, Some(inner));
         assert_ne!(first, second);
@@ -124,5 +125,32 @@ fn unchanged_stack_builds_one_context_and_push_pop_restores_exact_identity() {
         contexts.pop();
         contexts.pop();
         assert_eq!(contexts.for_domain(view, Some(inner)), first);
+        assert_eq!(contexts.builds, 3);
+    });
+}
+
+#[test]
+fn replacing_points_invalidates_cached_prefixes_at_every_depth() {
+    domains_model().inspect(|view| {
+        let outer = view.domain_id(0).unwrap();
+        let inner = view.domain_id(1).unwrap();
+        let mut contexts =
+            crate::projection::domain_context::DomainContexts::new(vec![(outer, vec![1])]);
+        let first = contexts.for_domain(view, Some(inner));
+        contexts.push(inner, vec![1]);
+        let nested_first = contexts.for_domain(view, Some(inner));
+        let previous = contexts.replace(vec![(outer, vec![2]), (inner, vec![1])]);
+        let nested_second = contexts.for_domain(view, Some(inner));
+        assert_ne!(nested_first, nested_second);
+        assert_eq!(
+            contexts.snapshot(nested_second).as_ref(),
+            &vec![(0, vec![2]), (1, vec![1])]
+        );
+        contexts.pop();
+        let second = contexts.for_domain(view, Some(inner));
+        assert_ne!(first, second);
+        assert_eq!(contexts.snapshot(second).as_ref(), &vec![(0, vec![2])]);
+        contexts.replace(previous);
+        assert_eq!(contexts.for_domain(view, Some(inner)), nested_first);
     });
 }

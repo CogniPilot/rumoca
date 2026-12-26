@@ -1112,8 +1112,7 @@ fn apply_extends_modifications(
         )));
     }
 
-    merge_nested_extends_modifications(target, extend);
-    Ok(())
+    merge_nested_extends_modifications(tree, target, extend)
 }
 
 /// Resolve a base class from an extends clause.
@@ -1631,8 +1630,6 @@ fn merge_class_content(
 
     apply_value_modifications(target, value_modifications, extend_span)?;
 
-    merge_nested_extends_modifications(target, extend);
-
     // Merge equations
     target.equations.extend(class.equations.clone());
     target
@@ -1804,9 +1801,9 @@ pub(super) fn activate_constrainedby_defaults(
             let refused = if comp.final_attributes.contains(&prefixed_key) {
                 Some(ast::MergeRefusal::Final(target_name.clone()))
             } else {
-                merge_constrained(tree, class, &target_name, stated, &value)
+                merge_element_modifier(tree, class, &target_name, stated, &value)
             };
-            refuse_constrained(&comp.name.to_string(), refused, stated)?;
+            check_modifier_merge(&comp.name.to_string(), refused, stated)?;
             continue;
         }
         comp.modifications.insert(target_name.clone(), value);

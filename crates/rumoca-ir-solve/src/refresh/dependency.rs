@@ -397,13 +397,12 @@ mod tests {
             assert!(dependencies.depends_on(register, 200 + register as usize));
             assert!(!dependencies.depends_on(register, 201 + register as usize));
         }
-        assert_eq!(
+        assert!(
             dependencies
                 .footprint(0..14400)
                 .unwrap()
                 .intervals()
-                .collect::<Vec<_>>(),
-            [200..=14599]
+                .eq(std::iter::once(200..=14599))
         );
         assert!(matches!(
             dependencies.register_dependencies(0),

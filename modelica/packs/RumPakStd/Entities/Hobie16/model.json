@@ -1,5 +1,7 @@
 {
+  "preview": {"scene":"hobie-rigged.glb","distance":14.5,"height":3.9,"groundLift":0.552},
   "name": "Hobie 16",
+  "scenarioAdapters": ["System", "Grounded"],
   "spawn": {"originParameters": ["startEast", "startNorth", "heading"]},
   "render": {
     "links": ["WindMain", "WindJib"],

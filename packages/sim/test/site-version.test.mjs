@@ -6,7 +6,7 @@ import {readdir, readFile} from 'node:fs/promises';
 import {posix} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {published, versioned, withVersion} from '../site.mjs';
+import {cityPage, oceanPage, published, versioned, withVersion} from '../site.mjs';
 
 const viewer = fileURLToPath(new URL('../viewer/', import.meta.url));
 const version = '0123456789abcdef';
@@ -30,4 +30,14 @@ test('a module the package\'s pages and modules import has one address', async (
   assert.ok(addresses.get('vendor/three.module.mjs')?.size, 'three.js is imported by the package');
   const twice = [...addresses].filter(([, searches]) => searches.size > 1).map(([path, searches]) => path + ' as ' + [...searches].join(' and '));
   assert.deepEqual(twice, [], 'no module is reached at two addresses');
+});
+
+test('the Ocean entry starts after setup and is absent from other worlds', async () => {
+  const page = withVersion('ocean.html', await oceanPage(viewer), version);
+  const modules = Array.from(page.matchAll(scriptAddress), ([, path]) => posix.basename(path));
+  assert.deepEqual(modules.slice(-2), ['setup.mjs', 'ocean-entry.mjs']);
+  assert.equal(modules.filter(name => name === 'ocean-entry.mjs').length, 1);
+  for (const world of ['city', 'empty']) {
+    assert.ok(!(await cityPage(viewer, world)).includes('ocean-entry.mjs'));
+  }
 });

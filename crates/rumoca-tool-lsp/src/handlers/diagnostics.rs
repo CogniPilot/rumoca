@@ -991,15 +991,15 @@ end EOTest;
             .expect("expected valid AST for external object with nested functions");
         let targets = collect_diagnostic_target_names(&ast);
         assert!(
-            targets.contains(&"EOTest".to_string()),
+            targets.iter().any(|item| item == "EOTest"),
             "expected parent class target, got: {targets:?}"
         );
         assert!(
-            targets.contains(&"EOTest.constructor".to_string()),
+            targets.iter().any(|item| item == "EOTest.constructor"),
             "expected nested constructor target, got: {targets:?}"
         );
         assert!(
-            targets.contains(&"EOTest.destructor".to_string()),
+            targets.iter().any(|item| item == "EOTest.destructor"),
             "expected nested destructor target, got: {targets:?}"
         );
     }

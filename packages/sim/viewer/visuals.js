@@ -633,38 +633,21 @@ function fitIslandSurvey(T,shelf){
  return geo;
 }
 
-// Positions relative to the island, with uniform scale applied to the
-// corresponding baked boulder in Marine.Sailing.Shore.rocks.
-const shorePlacements={
- 2:[-42.4,-30.4,-1.91,0.6],
- 4:[-36,-30.8,-0.95,0.84],
- 5:[-32,-29,-0.18,0.59],
- 7:[-41.5,-31,-1.92,1],
- 9:[-11.5,-31.6,-0.31,0.78],
- 11:[-25,-27.4,0,1],
- 15:[-38.3,-0.2,-0.44,0.86],
- 17:[-33.4,-29.7,0.04,0.54],
- 21:[-10.6,-32.5,-0.47,0.56],
- 24:[-46,-13.5,-0.64,0.92],
- 28:[-27,-28.4,0.05,0.61],
- 29:[-47,-14.4,-0.41,0.66],
- 32:[-34.6,-29.1,-0.31,0.63],
- 37:[-27,23,-0.39,0.82],
- 39:[-26,25,-0.63,1],
- 40:[-5.5,31.7,-0.27,0.63],
- 42:[37,-0.5,-0.49,0.62],
- 43:[15.8,-29.4,-0.29,0.68],
- 44:[38,-1.8,-0.83,1]
-};
+const rubbleAnchors=[2,4,5,7,9,11,15,17,21,24,28,29,32,37,39,40,42,43,44];
 
 // Small fragments partly buried around exposed boulders and reef outcrops.
 // Only the full boulders participate in hull and diver contact.
-function beachRubble(T,rocks,terrain){
- const patches=[...Object.values(shorePlacements),[-40,-33],[-44,-31],[-50,-27],[18,-33],[26,30]];
+function beachRubble(T,rocks,terrain,center){
+ const anchors=rubbleAnchors.map(id=>{
+   const [east,north]=islandBoulders[id-1];
+   return [east-center[0],north-center[1]];
+ });
+ const patches=[...anchors,[-40,-33],[-44,-31],[-50,-27],[18,-33],[26,30]];
  const ridges=[[-37,-31],[-36,-28],[-35,-25],[-34,-22],[1,-51],[5,-52],[10,-51],
     [14,-48],[16,-45],[18,-41],[15,-37],[12,-33],[10,-45],[7,-48],[3,-48]];
  const stones=new T.InstancedMesh(rocks.geometry,rocks.material,(patches.length+ridges.length)*19);
  stones.name='Beach pebbles and reef rubble';
+ stones.userData.sceneryDetail=true;
  let seed=311,k=0;
  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
  const pose=new T.Object3D(),tint=new T.Color();
@@ -708,6 +691,7 @@ function graniteShore(T,land,terrain){
     g.computeVertexNormals();g.computeBoundingSphere();
     const mesh=new T.InstancedMesh(g,stone,1200);
     mesh.count=0;mesh.name='Fractured granite';mesh.userData.shoreRock=true;
+    mesh.userData.sceneryDetail=true;
     mesh.receiveShadow=true;mesh.castShadow=i<2;
     sets.push(mesh);land.add(mesh);
   }
@@ -752,16 +736,11 @@ function coast(T,scene,shell,instanceRocks=true){
  bottom.name='Harbor bathymetry';land.userData.sand=bottom;land.userData.islandPadTop=islandPadTop;
  land.position.set(...center,0);bottom.position.set(-center[0],-center[1],0);land.add(bottom);
  const boulders=[];
- shell.updateMatrixWorld(true);
  shell.traverse(object=>{if(object.userData.shoreRock)boulders.push(object);});
- const origin=new T.Matrix4().makeTranslation(-center[0],-center[1],0);
- function rockPose(target,source,index){
-   target.multiplyMatrices(origin,source.matrixWorld);
-   const placement=shorePlacements[index+1];
-   if(placement){
-     const [x,y,z,scale]=placement;
-     target.scale(new T.Vector3(scale,scale,scale)).setPosition(x,y,z);
-   }
+ if(boulders.length!==islandBoulders.length)throw new Error('Ocean boulder mesh count differs from the Modelica collision survey.');
+ function rockPose(target,index){
+   const [east,north,up,,a,b,c,d,e,f,g,h,i]=islandBoulders[index];
+   target.set(a,b,c,0,d,e,f,0,g,h,i,0,0,0,0,1).invert().setPosition(east-center[0],north-center[1],up);
    land.userData.chartTerrain.rocks.push(target.clone());
    return target;
  }
@@ -770,18 +749,19 @@ function coast(T,scene,shell,instanceRocks=true){
    const pose=new T.Matrix4(),tint=new T.Color(),neutral=new T.Color(1,1,1);
    boulders.forEach((rock,i)=>{
      rocks.setColorAt(i,tint.copy(rock.material.color).lerp(neutral,.69));
-     rocks.setMatrixAt(i,rockPose(pose,rock,i));
+     rocks.setMatrixAt(i,rockPose(pose,i));
    });
-   rocks.userData.shoreRock=true;rocks.computeBoundingSphere();
-   const fragments=beachRubble(T,rocks,terrain);
+   rocks.name='Surveyed shoreline boulders';
+   rocks.userData.shoreRock=true;rocks.userData.shoreCollider=true;rocks.computeBoundingSphere();
+   const fragments=beachRubble(T,rocks,terrain,center);
    land.add(rocks,fragments);
    land.userData.disposeRockInstances=()=>{fragments.dispose();rocks.dispose();};
  }else for(const [i,source] of boulders.entries()){
    const material=source.material.clone();
    material.color.lerp(new T.Color(1,1,1),.69);
    const rock=new T.Mesh(source.geometry,material);
-   rockPose(rock.matrix,source,i);
-   rock.matrixAutoUpdate=false;rock.userData.shoreRock=true;land.add(rock);
+   rockPose(rock.matrix,i);
+   rock.matrixAutoUpdate=false;rock.userData.shoreRock=true;rock.userData.shoreCollider=true;land.add(rock);
  }
  const disposeGranite=graniteShore(T,land,terrain);
  const disposeMaps=coastalRockMaps(T,land);

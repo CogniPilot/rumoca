@@ -5,7 +5,7 @@ within RumPakStd.Entities.Rdd2;
 package ControllerInterfaces
   "Typed signal boundaries shared by the RDD2 controller blocks"
 
-connector RealOutput = output Real(start = 0.0, fixed = true);
+connector RealOutput = output Real;
 
 connector PilotInput
   "Normalized ManualControlData values consumed by guidance"

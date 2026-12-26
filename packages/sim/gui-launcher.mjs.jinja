@@ -1,0 +1,24 @@
+// Generated from Rumoca.GUI.Launcher by Rumoca.
+export const launcher = Object.freeze({
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+{%- set prefix = name[:-2] %}
+  {{ var.binding.Literal.value.String }}: {
+    row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+    {%- for field in ["id", "label", "role", "key", "activeLabel", "href", "choiceSource"] %}
+    {{ field }}: {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+    {%- endfor %}
+  },
+{%- endfor %}
+});
+
+export const renderers = Object.freeze({
+{%- for name, var in flat.variables | items if name[-6:] == ".value" %}
+  {{ var.binding.Literal.value.String }}: {{ flat.variables[name[:-5] ~ "label"].binding.Literal.value.String | tojson }},
+{%- endfor %}
+});
+
+export function renderLauncher(host) {
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+  host.{{ flat.variables[name[:-2] ~ "role"].binding.Literal.value.String }}(launcher.{{ var.binding.Literal.value.String }});
+{%- endfor %}
+}

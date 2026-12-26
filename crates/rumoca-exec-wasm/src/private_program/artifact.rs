@@ -114,32 +114,23 @@ impl PrecompiledPrivatePrograms {
                     "precompiled private module extent differs".into(),
                 ));
             }
-            #[cfg(any(
-                all(target_arch = "wasm32", target_os = "unknown"),
-                all(feature = "host-engine", not(target_arch = "wasm32"))
-            ))]
+            #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
             let exports = entries
                 .iter()
                 .map(|(_, entry)| entry.export.as_str())
                 .collect::<Vec<_>>();
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             let runtimes = crate::WasmKernelRuntime::new_entries(module.module_bytes(), &exports)?;
-            #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+            #[cfg(host_engine)]
             let runtimes = crate::host_runtime::HostKernelRuntime::new_entries(
                 module.module_bytes(),
                 &exports,
             )?;
-            #[cfg(not(any(
-                all(target_arch = "wasm32", target_os = "unknown"),
-                all(feature = "host-engine", not(target_arch = "wasm32"))
-            )))]
+            #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
             let runtimes = vec![(); entries.len()];
             let module = Rc::clone(module);
             for ((ordinal, entry), runtime) in entries.into_iter().zip(runtimes) {
-                #[cfg(not(any(
-                    all(target_arch = "wasm32", target_os = "unknown"),
-                    all(feature = "host-engine", not(target_arch = "wasm32"))
-                )))]
+                #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
                 let () = runtime;
                 output.push((
                     ordinal,
@@ -155,7 +146,7 @@ impl PrecompiledPrivatePrograms {
                         source_key: entry.source_key.clone(),
                         #[cfg(any(
                             all(target_arch = "wasm32", target_os = "unknown"),
-                            all(feature = "host-engine", not(target_arch = "wasm32"))
+                            host_engine
                         ))]
                         runtime,
                     },

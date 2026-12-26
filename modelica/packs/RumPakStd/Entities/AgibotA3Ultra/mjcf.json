@@ -1,0 +1,107 @@
+{
+  "source": "RumPakStd.Entities.AgibotA3Ultra",
+  "license": "MulanPSL-2.0",
+  "models": [
+    "Plant",
+    "System",
+    "InstrumentedSystem",
+    "Dock"
+  ],
+  "contact_suffix": "_collision",
+  "lidar": "neck-mid360",
+  "contact_prefixes": [
+    "left_foot",
+    "right_foot"
+  ],
+  "imu_sites": [
+    "imu_in_pelvis",
+    "imu_in_torso"
+  ],
+  "optics": {
+    "ultra_head_stereo_camera_Link": [
+      "head-stereo",
+      "stereo"
+    ],
+    "ultra_head_fisheye_camera_left_Link": [
+      "head-fisheye-left",
+      "fisheye"
+    ],
+    "ultra_head_fisheye_camera_right_Link": [
+      "head-fisheye-right",
+      "fisheye"
+    ],
+    "ultra_head_fisheye_camera_back_Link": [
+      "head-fisheye-rear",
+      "fisheye"
+    ],
+    "D457_in_torso_Link": [
+      "chest-d457",
+      "rgbd"
+    ],
+    "D415_in_torso_Link": [
+      "waist-d415",
+      "rgbd"
+    ],
+    "left_hand_camera_Link": [
+      "left-wrist-d405",
+      "rgbd"
+    ],
+    "right_hand_camera_Link": [
+      "right-wrist-d405",
+      "rgbd"
+    ],
+    "senyun_in_torso_Link": [
+      "torso-fisheye",
+      "fisheye"
+    ],
+    "ultra_head_mid360_Link": [
+      "neck-mid360",
+      "lidar"
+    ]
+  },
+  "camera": "ultra_head_stereo_camera_Link",
+  "interaction": {
+    "views": [
+      {
+        "id": "agibot",
+        "label": "AgiBot orbit",
+        "kind": "orbit",
+        "body": 1,
+        "position": [
+          0,
+          0,
+          -0.12
+        ]
+      },
+      {
+        "id": "agibot-fpv",
+        "label": "AgiBot FPV",
+        "kind": "mounted",
+        "fieldOfView": 72,
+        "offset": 0.045
+      }
+    ],
+    "commands": [
+      {
+        "id": "forward",
+        "label": "Walk forward",
+        "intent": "forward"
+      },
+      {
+        "id": "backward",
+        "label": "Walk backward",
+        "intent": "backward"
+      },
+      {
+        "id": "left",
+        "label": "Turn left",
+        "intent": "turnLeft"
+      },
+      {
+        "id": "right",
+        "label": "Turn right",
+        "intent": "turnRight"
+      }
+    ]
+  }
+}

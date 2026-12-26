@@ -1,6 +1,6 @@
 within RumPakStd.Entities;
 block CameraExposure "Pinhole exposure stamped and latched on the simulation clock"
-  parameter Integer frameRate(min=1, unit="Hz")=30;
+  parameter Integer frameRate(min=1)=30 "Frames per second";
   parameter Integer width(min=1)=120;
   parameter Integer height(min=1)=120;
   input Real position[3](each unit="m") "Camera origin in world coordinates";

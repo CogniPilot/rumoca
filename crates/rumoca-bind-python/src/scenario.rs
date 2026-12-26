@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::codegen::CodegenResult;
 use crate::diagnostics::Diagnostic;
 use crate::error::{ApiError, ApiResult};
+use crate::path_string;
 use crate::result::Result as SimPyResult;
 use crate::{
     compile_source_in_session, json_value_to_py, render_target_files, resolve_source_root_paths,
@@ -67,7 +68,7 @@ pub struct ScenarioResult {
 #[pymethods]
 impl ScenarioResult {
     #[getter]
-    fn metrics(&self, py: Python<'_>) -> PyObject {
+    fn metrics(&self, py: Python<'_>) -> Py<PyAny> {
         json_value_to_py(py, &self.metrics)
     }
 
@@ -81,15 +82,15 @@ impl ScenarioResult {
         self.codegen.clone()
     }
 
-    fn to_dict(&self, py: Python<'_>) -> PyObject {
-        let dict = PyDict::new_bound(py);
+    fn to_dict(&self, py: Python<'_>) -> Py<PyAny> {
+        let dict = PyDict::new(py);
         let _ = dict.set_item("task", &self.task);
         let _ = dict.set_item("status", &self.status);
         let _ = dict.set_item("model", &self.model);
         let _ = dict.set_item("schedule", &self.schedule);
         let _ = dict.set_item("output_paths", self.output_paths.clone());
         let _ = dict.set_item("termination", &self.termination);
-        let diagnostics = PyList::empty_bound(py);
+        let diagnostics = PyList::empty(py);
         for diagnostic in &self.diagnostics {
             if let Ok(diagnostic) = Py::new(py, diagnostic.clone()) {
                 let _ = diagnostics.append(diagnostic);
@@ -97,7 +98,7 @@ impl ScenarioResult {
         }
         let _ = dict.set_item("diagnostics", diagnostics);
         let _ = dict.set_item("metrics", json_value_to_py(py, &self.metrics));
-        dict.into_py(py)
+        dict.into_any().unbind()
     }
 
     fn __repr__(&self) -> String {
@@ -558,18 +559,6 @@ fn resolve_path(base: &Path, rel: &str) -> PathBuf {
 
 fn parent_dir_or_current(path: &Path) -> &Path {
     path.parent().unwrap_or_else(|| Path::new("."))
-}
-
-pub(crate) fn path_string(value: &Bound<'_, PyAny>) -> ApiResult<String> {
-    if let Ok(path) = value.extract::<String>() {
-        return Ok(path);
-    }
-    if let Ok(path) = value.call_method0("__fspath__") {
-        return path.extract::<String>().map_err(Into::into);
-    }
-    Err(ApiError::Compile(
-        "path must be a string or pathlib-compatible object".to_string(),
-    ))
 }
 
 impl ScenarioOverrides {

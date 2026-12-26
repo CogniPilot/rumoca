@@ -22,6 +22,11 @@ fn profile_owner(profile: &Value, language: &str, page: &str) -> Result<&'static
         ("toml", "cargo-manifest") => "guide-cargo",
         ("toml", "target-manifest") => "guide-target-manifest",
         ("js", "executable-visualizer") => "book-browser",
+        ("python" | "sh" | "julia", "control-lab")
+            if page == "simulation/f16-control-design.md" =>
+        {
+            "f16-control-lab"
+        }
         ("rust", "executable-context") => "opt-rhs",
         ("python", "executable-context") if page == "simulation/stdio-session.md" => "cli-stdio",
         ("python" | "cmake", "executable-context") => "python-guide",
@@ -213,6 +218,13 @@ fn require_execution_owner(owner: &str) {
                 "cargo xtask python test --wheel",
             );
         }
+        "f16-control-lab" => {
+            require_source("packages/playground/labs/f16/build.mjs", "checkGuideCells(");
+            require_source(
+                ".github/workflows/ci.yml",
+                "node packages/playground/labs/f16/build.mjs",
+            );
+        }
         "book-browser" => require_browser_owner(),
         "displayed-output" | "metadata-output" | "protocol-output" => {}
         _ => panic!("unregistered guide owner {owner}"),
@@ -265,7 +277,7 @@ fn user_guide_other_language_inventory_rejects_unclassified_or_changed_examples(
         .into_iter()
         .filter(|fence| fence.language != "modelica")
         .collect();
-    assert_eq!(fences.len(), 139, "review newly added guide contexts");
+    assert_eq!(fences.len(), 147, "review newly added guide contexts");
     assert_eq!(
         entries.len(),
         fences.len(),

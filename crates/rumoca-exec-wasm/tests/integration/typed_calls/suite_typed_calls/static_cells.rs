@@ -186,14 +186,14 @@ fn same_cells(class: Class, actual: &[u8], expected: &[u8], output: &solve::Solv
     assert_eq!(actual.len(), expected.len());
     let real = matches!(output.element_type(), solve::SolveScalarType::Real { .. });
     for (cell, (actual, expected)) in actual
-        .chunks_exact(8)
-        .zip(expected.chunks_exact(8))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .zip(expected.as_chunks::<8>().0.iter().copied())
         .enumerate()
     {
-        let (a, e) = (
-            f64::from_le_bytes(actual.try_into().unwrap()),
-            f64::from_le_bytes(expected.try_into().unwrap()),
-        );
+        let (a, e) = (f64::from_le_bytes(actual), f64::from_le_bytes(expected));
         let sign = match class {
             Class::Arithmetic if real && a.is_nan() && e.is_nan() => 1 << 63,
             _ => 0,

@@ -94,8 +94,11 @@ fn trace(path: &Path) -> Result<Vec<f32>> {
         path.display()
     );
     let values: Vec<_> = bytes
-        .chunks_exact(4)
-        .map(|cell| f32::from_le_bytes(cell.try_into().expect("four bytes")))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
         .collect();
     ensure!(
         values.iter().all(|value| value.is_finite()),

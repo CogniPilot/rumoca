@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "rumoca-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+publish = false
+description = "Modelica editor and simulation workbench using Rumoca View"
+
+[features]
+default = ["gpu"]
+gpu = ["rumoca-view/gpu"]
+
+[dependencies]
+rumoca-view = { path = "../rumoca-view", default-features = false, features = ["window"] }
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.hdrshot-egui-backend]
+opt-level = 3

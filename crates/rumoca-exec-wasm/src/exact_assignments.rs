@@ -16,6 +16,7 @@ pub struct CompiledExactAssignmentWasm {
     gather_faults: Vec<crate::NativeGatherFault>,
     #[cfg(any(
         feature = "precompiled-programs",
+        all(host_engine, target_os = "emscripten"),
         all(target_arch = "wasm32", target_os = "unknown")
     ))]
     linear_solve_faults: Vec<crate::NativeLinearSolveFault>,
@@ -25,6 +26,8 @@ pub struct CompiledExactAssignmentWasm {
     p_count: usize,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     runtime: crate::WasmKernelRuntime,
+    #[cfg(all(host_engine, target_os = "emscripten"))]
+    runtime: crate::host_runtime::HostKernelRuntime,
 }
 
 impl CompiledExactAssignmentWasm {
@@ -62,9 +65,22 @@ impl CompiledExactAssignmentWasm {
                 "exact schedule input lengths differ from issued layout".into(),
             ));
         }
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(any(
+            all(host_engine, target_os = "emscripten"),
+            all(target_arch = "wasm32", target_os = "unknown")
+        ))]
         {
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             let status = self.runtime.call_assignments(y, p, time, scratch)?;
+            #[cfg(all(host_engine, target_os = "emscripten"))]
+            let status = {
+                let mut cells: Vec<u64> = scratch.iter().map(|value| value.to_bits()).collect();
+                let status = self.runtime.call_native(y, p, time, &mut cells, &mut [])?;
+                for (value, bits) in scratch.iter_mut().zip(cells) {
+                    *value = f64::from_bits(bits);
+                }
+                status
+            };
             if status != 0 {
                 return Err(self.artifact.entry_status_error(
                     status,
@@ -74,7 +90,10 @@ impl CompiledExactAssignmentWasm {
             }
             Ok(())
         }
-        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(not(any(
+            all(host_engine, target_os = "emscripten"),
+            all(target_arch = "wasm32", target_os = "unknown")
+        )))]
         {
             let _ = (y, p, time, scratch);
             Err(WasmCompileError::Input(
@@ -131,10 +150,16 @@ impl CompiledExactAssignmentWasm {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let runtime =
             crate::WasmKernelRuntime::new_named(artifact.module_bytes(), "eval_assignments")?;
+        #[cfg(all(host_engine, target_os = "emscripten"))]
+        let runtime = crate::host_runtime::HostKernelRuntime::new_named(
+            artifact.module_bytes(),
+            "eval_assignments",
+        )?;
         Ok(Self {
             gather_faults: artifact.gather_faults.clone(),
             #[cfg(any(
                 feature = "precompiled-programs",
+                all(host_engine, target_os = "emscripten"),
                 all(target_arch = "wasm32", target_os = "unknown")
             ))]
             linear_solve_faults: artifact.linear_solve_faults.clone(),
@@ -143,7 +168,10 @@ impl CompiledExactAssignmentWasm {
             source_key,
             y_count: layout.y_scalars(),
             p_count: layout.p_scalars(),
-            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            #[cfg(any(
+                all(host_engine, target_os = "emscripten"),
+                all(target_arch = "wasm32", target_os = "unknown")
+            ))]
             runtime,
         })
     }

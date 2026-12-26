@@ -19,9 +19,11 @@ mod compile_summary;
 mod debug_tracing;
 mod exclusions;
 mod failure_reports;
+mod interactive;
 mod model_resolution;
 mod point_inspection;
 mod projection_report;
+mod scene;
 pub(crate) mod sim_defaults;
 mod simulation_failure;
 mod value;
@@ -64,6 +66,7 @@ use miette::{LabeledSpan, MietteDiagnostic, NamedSource, Report, Severity};
 pub use crate::fmt_cli::FmtArgs;
 pub use crate::sim_bench::SimBenchArgs;
 use crate::{CompilationResult, Compiler, CompilerError, DaeCompilationResult, TemplateIr};
+pub use interactive::PrepareArgs;
 use rumoca_compile::codegen::targets::TargetStage;
 use rumoca_compile::parsing::StoredDefinition;
 use rumoca_compile::{
@@ -74,6 +77,7 @@ use rumoca_core::{Diagnostic as CommonDiagnostic, DiagnosticSeverity, SourceMap}
 use rumoca_sim::{SimOptions, SimSolverMode};
 use rumoca_sim::{SimulationRequestSummary, SimulationRunMetrics};
 use rumoca_tool_lint::{LintLevel, LintMessage, LintOptions, PartialLintOptions};
+pub use scene::ComposeArgs;
 
 pub(crate) use model_resolution::{
     collect_modelica_files, compiler_for_source, ensure_model_file_readable, infer_model_name,
@@ -169,10 +173,10 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// True for `rumoca sim --serve-stdio`, whose output pipe is a protocol channel.
+    /// True when standard output carries the simulation session protocol.
     #[must_use]
     pub fn serves_stdio_session(&self) -> bool {
-        matches!(&self.command, Commands::Sim(args) if args.serve_stdio)
+        matches!(&self.command, Commands::Sim(args) if args.serve_stdio || matches!(args.command,Some(SimSubcommand::Serve{..})))
     }
 }
 
@@ -692,6 +696,12 @@ pub enum InspectFormat {
 
 #[derive(Subcommand, Debug)]
 pub enum SimSubcommand {
+    /// Prepare a checked interactive model for repeated sessions on native or Wasm hosts
+    Prepare(PrepareArgs),
+    /// Start an independent session from a trusted image using the --serve-stdio protocol
+    Serve { image: PathBuf },
+    /// Inspect the entities, components and required services in a composed Modelica scene
+    Compose(ComposeArgs),
     /// Validate a rumoca-scenario.toml scenario file without running it
     Check(SimCheckArgs),
     /// Print a commented rumoca-scenario.toml scenario template (e.g. `sim init > rumoca-scenario.toml`)
@@ -1409,6 +1419,9 @@ fn run_sim(args: SimCommandArgs) -> Result<()> {
         Some(SimSubcommand::Check(check_args)) => run_config_check(check_args),
         #[cfg(feature = "scheduled-sim")]
         Some(SimSubcommand::Init) => run_config_init(),
+        Some(SimSubcommand::Compose(args)) => scene::run(args),
+        Some(SimSubcommand::Prepare(args)) => interactive::prepare(args),
+        Some(SimSubcommand::Serve { image }) => interactive::open(&image),
         Some(SimSubcommand::Bench(bench_args)) => sim_bench::run_sim_bench(bench_args),
         #[cfg(not(feature = "scheduled-sim"))]
         Some(_) => bail!(
@@ -1790,20 +1803,9 @@ fn parse_initial_input(text: &str) -> std::result::Result<(String, f64), String>
 /// Stdout carries only protocol events; the process exits with the status of
 /// how the controller ended the session (`0` after `close`).
 fn serve_stdio_session(dae: &Dae, opts: SimOptions) -> Result<()> {
-    let mut session = rumoca_sim::SimulationSession::new(dae, opts)
+    let session = rumoca_sim::SimulationSession::new(dae, opts)
         .map_err(|error| simulation_failure_error(error, Some(dae.source_map())))?;
-    let exit = rumoca_sim::serve_session(
-        &mut session,
-        std::io::stdin().lock(),
-        &mut std::io::stdout().lock(),
-    )?;
-    match exit {
-        rumoca_sim::SessionServeExit::Closed => Ok(()),
-        ended => {
-            eprintln!("rumoca sim --serve-stdio: session ended without close ({ended:?})");
-            std::process::exit(ended.exit_code())
-        }
-    }
+    interactive::serve(session)
 }
 
 struct SimulationRun<'a> {

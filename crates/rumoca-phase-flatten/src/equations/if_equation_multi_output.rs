@@ -145,11 +145,24 @@ pub(super) fn lower_multi_output_rows(
 ) -> Result<super::FlattenedEquations, crate::errors::FlattenError> {
     let mut result = super::FlattenedEquations::default();
     for row in rows {
+        let width = super::conditional_and_eval::conditional_row_width(
+            &row.branches,
+            &row.else_branch,
+            0,
+            context,
+        )
+        .ok_or_else(|| {
+            crate::errors::FlattenError::unsupported_equation(
+                "conditional calls disagree on receiver shape",
+                context.span,
+            )
+        })?;
         result.append(
             super::conditional_and_eval::create_conditional_equation_from_simple(
                 &row.branches,
                 &row.else_branch,
                 0,
+                width,
                 context,
             )?,
         );

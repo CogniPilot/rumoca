@@ -7,6 +7,7 @@ export function mountDaylight(scene, renderer) {
   sun.position.set(40, 80, 30);
   scene.add(ambient, sun, sun.target);
 
+  const frame = {sun: new Vector3(40, -30, 80).normalize(), sunLight: sun, yUp: true};
   const direction = new Vector3(), target = new Vector3();
   const shadowRight = new Vector3(), shadowUp = new Vector3();
   let recenterDistance = 0, texelSize = 0, lastPose;
@@ -15,7 +16,15 @@ export function mountDaylight(scene, renderer) {
     if (sun.castShadow) sun.shadow.needsUpdate = true;
   }
 
+  function pointSun([east, north, up]) {
+    frame.sun.set(east, north, up).normalize();
+    direction.set(east, up, -north).setLength(190);
+    sun.position.copy(sun.target.position).add(direction);
+    invalidate();
+  }
+
   return {
+    frame,
     configure(profile) {
       if (!profile) return;
       scene.background.set(profile.sky);
@@ -24,9 +33,7 @@ export function mountDaylight(scene, renderer) {
       ambient.intensity = profile.ambient.intensity;
       sun.color.set(profile.sun.color);
       sun.intensity = profile.sun.intensity;
-      const [east, north, up] = profile.sun.directionENU;
-      direction.set(east, up, -north).setLength(190);
-      sun.position.copy(direction);
+      pointSun(profile.sun.directionENU);
       if (!profile.shadows) return;
       const {span, size} = profile.shadows;
       recenterDistance = span / 24;
@@ -46,6 +53,16 @@ export function mountDaylight(scene, renderer) {
       Object.assign(sun.shadow.camera, {left: -half, right: half, top: half, bottom: -half, near: 1, far: 420});
       sun.shadow.camera.updateProjectionMatrix();
       invalidate();
+    },
+    setSun([east, north, up]) {
+      pointSun([east, north, up]);
+      sun.intensity = 2.4 * Math.max(0, up);
+    },
+    setLighting({sun: direction, key, fill, color}) {
+      pointSun(direction);
+      sun.color.set(color);
+      sun.intensity = key;
+      ambient.intensity = fill;
     },
     invalidate,
     follow(east, up, south, pose) {

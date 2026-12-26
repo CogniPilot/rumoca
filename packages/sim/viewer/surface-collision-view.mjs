@@ -54,7 +54,7 @@ function sandWire({height,shelf}){
 function rockWires(T,island){
   const instances=[],wires=new Map(),local=new T.Matrix4();
   island.traverse(object=>{
-    if(!object.userData.shoreRock)return;
+    if(!object.userData.shoreCollider)return;
     if(!wires.has(object.geometry)){
       const wire=new T.WireframeGeometry(object.geometry);
       wires.set(object.geometry,wire.attributes.position.array);

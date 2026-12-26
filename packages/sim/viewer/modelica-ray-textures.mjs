@@ -1,4 +1,8 @@
+import {ClampToEdgeWrapping} from './vendor/three.module.mjs';
+import {modelicaTextureSamplers} from './modelica-textures.mjs';
+
 const layerStride = 256;
+const clampLayerOffset = 3 * layerStride;
 
 function textureBank(device, width, height, layers, mipmapped) {
   const limit = Math.min(layers, device.limits.maxTextureArrayLayers);
@@ -42,17 +46,15 @@ export function rayTextures(device) {
     textureBank(device, 4096, 512, 4, true),
     textureBank(device, 512, 1024, 8, true),
   ];
-  const sampler = device.createSampler({
-    addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear',
-    mipmapFilter: 'linear', maxAnisotropy: 8,
-  });
+  const sampler = modelicaTextureSamplers(device);
   banks[0].upload(banks[0].count++, null, false);
   const entries = new WeakMap();
   function layer(map) {
     const image = map?.image;
     if (!image?.width || !image.height || image.data) return 0;
     const previous = entries.get(map);
-    if (previous?.image === image && previous.version === map.version) return previous.layer;
+    const clamp = map.wrapS === ClampToEdgeWrapping && map.wrapT === ClampToEdgeWrapping ? clampLayerOffset : 0;
+    if (previous?.image === image && previous.version === map.version) return previous.layer + clamp;
     const wide = image.width >= 2048 && image.width >= image.height * 4;
     const tall = image.height >= 768 && image.height >= image.width * 1.5;
     const preferred = wide ? 1 : tall ? 2 : 0;
@@ -63,12 +65,13 @@ export function rayTextures(device) {
     const encoded = bankIndex * layerStride + index;
     bank.upload(index, image, map.flipY);
     entries.set(map, {image, version: map.version, bankIndex, index, layer: encoded});
-    return encoded;
+    return encoded + clamp;
   }
   return {layer, bindings: [
-    {binding: 4, resource: banks[0].view}, {binding: 5, resource: sampler},
+    {binding: 4, resource: banks[0].view}, {binding: 5, resource: sampler('repeat', 'repeat')},
     {binding: 7, resource: banks[1].view}, {binding: 8, resource: banks[2].view},
+    {binding: 10, resource: sampler('clamp-to-edge', 'clamp-to-edge')},
   ]};
 }
 
-export {layerStride};
+export {clampLayerOffset, layerStride};

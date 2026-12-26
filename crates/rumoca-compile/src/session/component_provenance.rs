@@ -31,3 +31,29 @@ pub fn component_provenance(
         }
     }
 }
+
+use rumoca_core::DefId;
+
+/// A read-only view of a typed overlay and its owning declaration index.
+pub struct ComponentClasses<'a> {
+    index: ast::ClassDefIndex<'a>,
+    overlay: &'a ast::InstanceOverlay,
+}
+
+impl<'a> ComponentClasses<'a> {
+    pub(super) fn new(tree: &'a ast::ClassTree, overlay: &'a ast::InstanceOverlay) -> Self {
+        Self {
+            index: ast::ClassDefIndex::from_tree(tree),
+            overlay,
+        }
+    }
+
+    pub fn declarations(&self) -> &ast::ClassDefIndex<'a> {
+        &self.index
+    }
+
+    /// Visit each enabled instance with its effective type and transitive bases.
+    pub fn visit(&self, visit: impl FnMut(&ast::QualifiedName, DefId, &[DefId])) {
+        rumoca_phase_instantiate::visit_component_classes(&self.index, self.overlay, visit);
+    }
+}

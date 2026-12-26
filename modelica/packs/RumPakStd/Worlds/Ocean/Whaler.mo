@@ -36,7 +36,7 @@ model Whaler "A Boston Whaler 190 in the Ocean world: its hull wake, anchor and 
     input Real tile[32,32],tide,swell[4],x,y;
     output Real sea;
   algorithm
-    sea:=tide+Rumoca.Marine.Wreck.Perception.seaHeight(tile,x,y)+swell[1]*sin(swell[2]+x*swell[3]+y*swell[4]);
+    sea:=tide+Rumoca.Marine.Environment.seaHeight(tile,x,y)+swell[1]*sin(swell[2]+x*swell[3]+y*swell[4]);
   end elevation;
 
   Rumoca.Simulation.Robotics.ShellPort collider;

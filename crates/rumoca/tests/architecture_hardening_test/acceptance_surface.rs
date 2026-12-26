@@ -291,7 +291,6 @@ fn every_target_that_emits_c_prints_it_from_solve_ir() {
             "cuda-ode",
             "embedded-c-galec",
             "fmi-ls-dae",
-            "fmi-ls-wasm",
             "fmi2",
             "fmi3",
             "galec-production"

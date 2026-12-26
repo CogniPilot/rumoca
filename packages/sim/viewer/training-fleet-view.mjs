@@ -2,7 +2,7 @@ import {previewSize,loadTrainingRig,fleetRigBatches} from './training-model-rig.
 import {loadVehicleShell} from './vehicle-assets.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
 import {sailboatMesh,observeBoat,sailingRigFields} from './board/boat.mjs';
-import {readSailPanels,sailPanelFields} from './board/sail-battens.mjs';
+import {readSailPanels,sailOutputs} from './board/sail-battens.mjs';
 import {trainingCameraDrag} from './training-camera.mjs';
 import {trainingLines,trainingRigOverlay} from './training-rig-overlay.mjs';
 import {trainingWaveView} from './training-wave-view.mjs';
@@ -39,14 +39,15 @@ function diagnosticLines(T,inspection,hull){
   return lines;
 }
 
-async function buildRig(T,cat){
+export async function initialSailingRig(T,cat){
   await loadVehicleShell(cat?'hobie':'sloop-hull');
   const model=await loadInstance(cat?'Hobie16':'Sailboat',{windEast:0,windNorth:8});
   let boat,axes,angles,hull;
   try{
-    boat=sailboatMesh(T,cat,model.get('foilX')[0],readSailPanels(model));
+    const panels=readSailPanels(model);
+    boat=sailboatMesh(T,cat,model.get('foilX')[0],panels);
     boat.update(observeBoat(model),null,null,null,null,null,cat?model.get('stayPath'):null,0,{
-      rig:cat&&model.has(sailingRigFields[0])?model.getMany(sailingRigFields):null,cloth:readSailPanels(model)?model.getMany(sailPanelFields.map(fields=>fields[3])):null,
+      rig:cat&&model.has(sailingRigFields[0])?model.getMany(sailingRigFields):null,cloth:panels?model.getMany(sailOutputs(model).vertices):null,
       forestay:cat?model.get('forestayPath'):null,mastRotation:cat?model.get('mastRotation'):0});
     const [axisX,axisZ]=model.getMany(['axisX','axisZ']);
     axes=axisX.map((x,i)=>new T.Vector3(x,0,axisZ[i]).normalize());
@@ -54,8 +55,14 @@ async function buildRig(T,cat){
     if(cat&&model.has('stationGeometry'))hull=model.getMany([
       model.has('hydroStationGeometry')?'hydroStationGeometry':'stationGeometry','beamFraction','halfSpacing']);
   }finally{model.close();}
-  const root=boat.group,joints=boat.inspection.joints,up=new T.Vector3(0,0,1);
+  const root=boat.group;
   root.position.set(0,0,0);root.quaternion.identity();root.updateMatrixWorld(true);
+  return {boat,axes,angles,hull};
+}
+
+async function buildRig(T,cat){
+  const {boat,axes,angles,hull}=await initialSailingRig(T,cat);
+  const root=boat.group,joints=boat.inspection.joints,up=new T.Vector3(0,0,1);
   const diagnostics=diagnosticLines(T,boat.inspection,hull);
   const hinges=[joints[0][0],joints[2][0],joints[3][0],joints[4]?.[0]].filter(Boolean);
   const pivots=hinges.map((node,i)=>({at:node.getWorldPosition(new T.Vector3()),axis:axes[i]??up,rest:angles[i]}));
