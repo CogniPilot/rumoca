@@ -3354,7 +3354,7 @@ and physics stages on the pinned trajectory.
 ### Standalone GPU training
 
 This small paired benchmark measures one synchronized collection and
-update. It runs 24 worlds for six decisions at 50 Hz, four 5 ms physics
+update. By default it runs 24 worlds for six decisions at 50 Hz, four 5 ms physics
 ticks per decision and five full-batch PPO epochs. Each arm uses the
 same Modelica observation, bounded motor drive, reward, linear actor,
 critic and Adam kernels. The command is 0.25 m/s forward. Rust prepares
@@ -3393,8 +3393,29 @@ feeds every subsequent motor command from the live GPU state. Warmup
 compares the trajectory, controller outputs and final weights and moments
 bitwise. A separate Rust calculation checks the update numerically.
 Timed trials check final state and optimizer values after synchronization.
-Count six transitions per world per update (144 at the default 24 worlds).
-Counting all physics substeps would inflate both training rates fourfold.
+The default is six transitions per world per update (144 at 24 worlds).
+Each transition advances four physics ticks. Count policy transitions
+when comparing training rates.
+
+Use `--rollout-decisions 24` for a single continuous 96-tick episode.
+For example, a four-world update collects 96 transitions before the
+five full-batch PPO epochs.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/long" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --rollout-worlds 4 --rollout-decisions 24 \
+  --rollout-samples 5
+```
+
+The policy build compiles `HostedPolicyUpdate` into `update/policy_update.cubin`
+and its 24-decision specialization into `update24/policy_update.cubin`.
+Both arms use the same learner module. The controller holds each command
+for four ticks and the advantage calculation treats only the final transition
+as terminal. The physics state, actions and reward history continue through
+decisions 6, 12 and 18. Early terminal states fail verification.
+Replay must use the captured horizon. Older archives without a horizon
+and older learner modules without a length marker support six decisions.
 
 Use `--training-updates N` to train over multiple fixed-length episodes
 per timed sample. For example, this runs five updates per sample.
@@ -3488,7 +3509,7 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
 
 The Rust runner takes the world count at launch. Changing it requires
 matching reference data and leaves the replay executable and policy module
-unchanged. Modelica folds six decisions per world
+unchanged. Here Modelica folds six decisions per world
 into the accumulated gradient in world order, then normalizes over the
 whole batch. Each sample here contains 3,840 policy transitions, including
 the intermediate reset and ten Adam steps. Initialization and checks run
@@ -3698,6 +3719,19 @@ For multiple updates, expect 55 submissions per update plus one device
 reset graph between updates. With `--training-updates 3` both arms should
 report 167 submissions, two resets, 15 Adam calls, zero phase errors
 and no off-device copies.
+
+For a profile recorded with `--rollout-decisions 24`, pass the expected
+horizon to the audit independently of the observed launch count.
+
+```bash
+sqlite3 -readonly -header -column -cmd '.parameter set :agibot_decisions 24' \
+  "$BUILD/hosted.sqlite" < crates/rumoca-exec-cuda/examples/common/hosted_launch_audit.sql
+```
+
+Each 24-decision episode has 217 submissions including its update.
+Two consecutive episodes have 435 submissions including one reset.
+Expect 192 physics, 48 decision, 144 held-action, 48 transition and
+two PPO graphs per arm, with ten Adam launches at five epochs each.
 
 #### Directed convex collision checks
 

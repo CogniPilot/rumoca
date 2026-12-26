@@ -4,6 +4,11 @@
 -- Select the last graph-bearing interval between synchronizations in each process.
 -- With --default-warp-control the last Warp interval uses NONE. Omit that
 -- option to audit the deterministic ALL sample used for bitwise comparison.
+-- For --rollout-decisions 24, pass -cmd '.parameter set :agibot_decisions 24'
+-- to sqlite3. Check the requested horizon independently of the trace.
+CREATE TEMP TABLE hosted_config (decisions INTEGER NOT NULL CHECK(decisions IN (6, 24)));
+INSERT INTO hosted_config VALUES (coalesce(:agibot_decisions, 6));
+
 CREATE TEMP VIEW hosted_submissions AS
 WITH api AS (
   SELECT globalTid >> 24 AS pid, correlationId AS launch, start, end,
@@ -68,11 +73,12 @@ WITH evidence AS (
   LEFT JOIN hosted_copies USING (pid, launch)
   GROUP BY pid, launch, ordinal
 ), sequence AS (
-  SELECT *, ordinal % 56 AS position,
+  -- Nine submissions per decision, then PPO and an inter-episode reset.
+  SELECT *, ordinal % (9 * decisions + 2) AS position,
          walking AND arm = 'Warp' AND max(servo AND NOT kinematics) OVER (PARTITION BY pid) AS shared
-  FROM evidence
+  FROM evidence CROSS JOIN hosted_config
 )
-SELECT pid, launch, ordinal, shared,
+SELECT pid, launch, ordinal, shared, 9 * decisions + 2 AS stride,
   CASE WHEN learner THEN 'update'
        WHEN shared THEN CASE
          WHEN observe = 1 AND actor = 1 AND target = 1 AND servo = 1
@@ -102,7 +108,7 @@ SELECT pid, launch, ordinal, shared,
        WHEN walking AND ordinal > 25 THEN 'extra'
        WHEN walking AND ordinal % 4 = 1 THEN 'decision'
        WHEN walking THEN 'physics'
-       WHEN position = 55 THEN 'update'
+       WHEN position = 9 * decisions + 1 THEN 'update'
        WHEN position = 0 THEN 'reset'
        WHEN position % 9 = 1 THEN 'decision'
        WHEN position % 9 = 0 THEN 'transition'
@@ -111,8 +117,10 @@ SELECT pid, launch, ordinal, shared,
 FROM sequence;
 
 SELECT arm, count(*) AS submissions,
-       sum(phase != expected) +
-         max(0, CASE WHEN shared THEN 60 WHEN walking THEN 25 ELSE 0 END - count(*)) AS wrong_phase,
+       sum(phase != expected) + CASE
+         WHEN shared THEN max(0, 60 - count(*))
+         WHEN walking THEN max(0, 25 - count(*))
+         ELSE (stride - 1) - count(*) % stride END AS wrong_phase,
        sum(phase = 'decision') AS decisions, sum(phase = 'held') AS held,
        sum(phase = 'physics') AS physics, sum(phase = 'transition') AS transitions,
        sum(phase = 'update') AS updates, sum(phase = 'reset') AS resets,

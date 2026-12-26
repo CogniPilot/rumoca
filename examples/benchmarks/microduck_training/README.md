@@ -340,6 +340,11 @@ actor, delayed targets, BAM servos, reward and PPO update. The actor takes
 shared 29-action layout are zero. Both use the same initial weights and
 noise. The task requests 0.25 m/s forward with no turns or lateral motion.
 
+MicroDuck uses the six-decision module in `update/policy_update.cubin`.
+The archived walking trace pins that binary by hash. Replay with the
+original policy build or use `--walking-reference` to capture a fresh
+trace after rebuilding the module.
+
 Each sample runs 24 worlds by default for six decisions, with four Euler ticks per
 decision, five intermediate force refreshes and five full-batch PPO epochs.
 The flat task uses a 5 ms timestep, pyramidal friction, up to ten Newton

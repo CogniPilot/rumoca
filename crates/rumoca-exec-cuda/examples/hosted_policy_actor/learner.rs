@@ -15,14 +15,46 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const STEPS: usize = 24;
-pub(crate) const DECISIONS: usize = STEPS / 4;
+pub(crate) const DECISIONS: usize = 6;
+static HORIZON: OnceLock<usize> = OnceLock::new();
+
+/// Freeze the number of decisions before sizing the first graph or allocation.
+#[allow(dead_code, reason = "MicroDuck uses the default six-decision episode")]
+pub(crate) fn set_decisions(n: usize) -> Result<()> {
+    if !matches!(n, DECISIONS | 24) {
+        return Err(format!("expected 6 or 24 decisions per PPO update, got {n}").into());
+    }
+    let current = *HORIZON.get_or_init(|| n);
+    if current != n {
+        return Err(
+            format!("PPO horizon already fixed at {current} decisions, requested {n}").into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn decisions() -> usize {
+    *HORIZON.get_or_init(|| DECISIONS)
+}
 
 pub(crate) fn transitions() -> usize {
-    crate::worlds() as usize * DECISIONS
+    crate::worlds() as usize * decisions()
+}
+
+fn check_horizon(expected: usize, marker: Option<u32>) -> Result<()> {
+    // Only the original six-decision policy modules predate the marker.
+    let compiled = marker.map_or(DECISIONS, |value| value as usize);
+    if compiled != expected {
+        return Err(format!(
+            "policy_update.cubin was built for {compiled} decisions, expected {expected}"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 struct Source<'d> {
@@ -338,6 +370,10 @@ impl<'d> Learner<'d> {
             .ok_or("expected at least one PPO update")?;
         adam_steps(last, epochs)?;
         let module = device.load_cubin(&root.join("policy_update.cubin"))?;
+        check_horizon(
+            decisions(),
+            device.optional_global_u32(module, "HostedPolicyDecisionsV1")?,
+        )?;
         gradient_profile::if_requested(device, module)?;
         println!(
             "Hosted PPO gradient block {} threads",
@@ -545,6 +581,21 @@ impl<'d> Learner<'d> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_module_must_match_the_rollout_horizon() -> Result<()> {
+        for invalid in [0, 1, 12, 25] {
+            assert!(set_decisions(invalid).is_err());
+        }
+        check_horizon(6, None)?;
+        check_horizon(6, Some(6))?;
+        check_horizon(24, Some(24))?;
+        assert!(check_horizon(6, Some(24)).is_err());
+        assert!(check_horizon(24, None).is_err());
+        assert!(check_horizon(24, Some(6)).is_err());
+        assert!(check_horizon(24, Some(0)).is_err());
+        Ok(())
+    }
 
     #[test]
     fn episode_batch_is_independent_of_the_adam_step_and_horizon() {

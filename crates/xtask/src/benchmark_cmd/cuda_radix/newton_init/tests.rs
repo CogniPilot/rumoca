@@ -269,6 +269,30 @@ fn world_count_is_bounded_and_requires_timed_standalone_rollouts() {
 }
 
 #[test]
+fn policy_horizon_requires_a_timed_policy_and_compiled_extent() {
+    let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
+    assert_eq!(parse(&[]).unwrap().options.rollout_decisions, 6);
+    let horizon = ["--rollout-decisions", "24"];
+    let timed = ["--rollout-samples", "3"];
+    let policy = ["--policy-build", "model"];
+    for missing in [timed, policy] {
+        assert_eq!(
+            parse(&[horizon, missing].concat()).unwrap_err().kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+    }
+    for extent in ["0", "6", "12", "24", "96"] {
+        let args = parse(&[["--rollout-decisions", extent], timed, policy].concat())
+            .unwrap()
+            .options;
+        assert_eq!(
+            super::rollout_batch::validate(&args).is_ok(),
+            matches!(extent, "6" | "24")
+        );
+    }
+}
+
+#[test]
 fn consecutive_updates_require_timed_deterministic_ppo() {
     let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
     assert_eq!(parse(&[]).unwrap().options.training_updates, 1);

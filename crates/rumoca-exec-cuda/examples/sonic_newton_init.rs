@@ -1187,6 +1187,19 @@ fn main() -> Result<()> {
         .nth(1)
         .ok_or("missing Newton initialization trace")?;
     let trace = Path::new(&trace);
+    let horizon = trace.join("rollout_decisions.bin");
+    if horizon.try_exists()? {
+        if !trace.join("standalone_rollout").is_file()
+            || !trace.join("batch_ctrl.bin").is_file()
+            || !trace.join("policy_actor.cubin").is_file()
+        {
+            return Err("an extended horizon requires a standalone policy batch".into());
+        }
+        let word = std::fs::read(horizon)?
+            .try_into()
+            .map_err(|_| "invalid rollout decision count")?;
+        learner::set_decisions(u32::from_le_bytes(word) as usize)?;
+    }
     if world_count() != rollout::STEPS
         && !(trace.join("standalone_rollout").is_file() && trace.join("batch_ctrl.bin").is_file())
     {

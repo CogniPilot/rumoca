@@ -19,7 +19,13 @@ use crate::learner::{self, clear, copy, enqueue};
 mod atomic;
 pub(crate) mod transitions;
 
+// Frozen single-world diagnostics keep 24 snapshots even for longer batch rollouts.
 pub(crate) const STEPS: usize = 24;
+pub(crate) const DECIMATION: usize = 4;
+
+pub(crate) fn ticks() -> usize {
+    learner::decisions() * DECIMATION
+}
 
 pub(crate) struct Step<'a> {
     state: &'a State,
@@ -305,7 +311,7 @@ impl<'a> Step<'a> {
                 name: "ctrl",
                 ptr: self.controls,
                 width: MOTORS,
-                output: source.output(STEPS * world_count() * MOTORS)?,
+                output: source.output(ticks() * world_count() * MOTORS)?,
             });
             None
         } else {
@@ -325,7 +331,7 @@ impl<'a> Step<'a> {
             None
         };
         let mut graphs = Vec::new();
-        for step in 0..STEPS {
+        for step in 0..ticks() {
             let controls = if let Some(targets) = &targets {
                 let width = world_count() * MOTORS;
                 let row = &targets[step * width..(step + 1) * width];
@@ -420,6 +426,7 @@ impl<'a> Step<'a> {
         let samples = u32::from_le_bytes(source.words("rollout_samples", 1)?[0]);
         let mut measurements = Vec::new();
         let updates = replay.resets.len();
+        let steps = ticks();
         let root = learner::episode_path(source.root, updates - 1);
         let last = Source {
             root: &root,
@@ -448,10 +455,10 @@ impl<'a> Step<'a> {
                 "final state verified"
             };
             println!(
-                "Standalone rollout sample {sample}: {} worlds, {updates} × {STEPS} substeps, {:.6} ms, {:.2} world-steps/s, {status}",
+                "Standalone rollout sample {sample}: {} worlds, {updates} × {steps} substeps, {:.6} ms, {:.2} world-steps/s, {status}",
                 world_count(),
                 seconds * 1000.0,
-                (world_count() * STEPS * updates) as f64 / seconds
+                (world_count() * steps * updates) as f64 / seconds
             );
         }
         let file = if source.atomic_scatter {
@@ -537,7 +544,7 @@ impl<'a> Step<'a> {
                 name,
                 ptr,
                 width,
-                output: source.output(STEPS * world_count() * width)?,
+                output: source.output(ticks() * world_count() * width)?,
             });
         }
         Ok(history)
@@ -598,7 +605,7 @@ impl Replay<'_> {
             }
             enqueue([&self.physics])?;
             if let Some(actor) = &self.controller
-                && step % 4 == 3
+                && (step + 1).is_multiple_of(DECIMATION)
             {
                 actor.after_step(collect)?;
             }
@@ -639,7 +646,7 @@ fn controls(source: &Source<'_>, batch: bool) -> Result<Vec<[u8; WORD]>> {
             .flat_map(|row| row.repeat(world_count()))
             .collect());
     }
-    let values = source.words::<WORD>("batch_ctrl", STEPS * world_count() * MOTORS)?;
+    let values = source.words::<WORD>("batch_ctrl", ticks() * world_count() * MOTORS)?;
     let distinct = values[..world_count() * MOTORS]
         .chunks_exact(MOTORS)
         .collect::<std::collections::BTreeSet<_>>();
@@ -663,7 +670,7 @@ impl Field {
             .device
             .copy_bytes_d2h(actual.as_flattened_mut(), self.ptr)?;
         let expected = self.expected(source, true)?;
-        if actual != expected[(STEPS - 1) * actual.len()..] {
+        if actual != expected[(ticks() - 1) * actual.len()..] {
             return Err(format!("timed rollout diverged in {}", self.name).into());
         }
         Ok(())
@@ -676,10 +683,11 @@ impl Field {
 
     fn expected(&self, source: &Source<'_>, batch: bool) -> Result<Vec<[u8; WORD]>> {
         match self.name {
-            name if name.starts_with("status_") => Ok(vec![[0; WORD]; STEPS * world_count()]),
-            name if batch => {
-                source.words(&format!("batch_{name}"), STEPS * world_count() * self.width)
-            }
+            name if name.starts_with("status_") => Ok(vec![[0; WORD]; ticks() * world_count()]),
+            name if batch => source.words(
+                &format!("batch_{name}"),
+                ticks() * world_count() * self.width,
+            ),
             "nefc" => source
                 .words::<8>(self.name, STEPS)?
                 .into_iter()
@@ -695,7 +703,7 @@ fn check_history(source: &Source<'_>, history: &[Field], batch: bool) -> Result<
     let mut first_error = None;
     for field in history {
         let expected = field.expected(source, batch)?;
-        let mut actual = vec![[0; WORD]; STEPS * world_count() * field.width];
+        let mut actual = vec![[0; WORD]; ticks() * world_count() * field.width];
         source
             .device
             .copy_bytes_d2h(actual.as_flattened_mut(), field.output)?;
@@ -736,7 +744,8 @@ fn check_history(source: &Source<'_>, history: &[Field], batch: bool) -> Result<
         "replicas"
     };
     println!(
-        "Native Newton rollout: {total} bitwise values over {STEPS} consecutive substeps in {} {lanes}, one initial pose",
+        "Native Newton rollout: {total} bitwise values over {} consecutive substeps in {} {lanes}, one initial pose",
+        ticks(),
         world_count()
     );
     Ok(())

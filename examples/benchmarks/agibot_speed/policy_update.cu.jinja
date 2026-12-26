@@ -13,6 +13,10 @@ constexpr unsigned coefficients = heads * features;
 __device__ unsigned lane() { return blockIdx.x * blockDim.x + threadIdx.x; }
 }
 
+extern "C" {
+__device__ __constant__ unsigned HostedPolicyDecisionsV1 = steps;
+}
+
 extern "C" __global__ void hosted_policy_predict_worlds(
     const double *weights, const double *frozen, const double *observations, double *prediction,
     unsigned worlds)

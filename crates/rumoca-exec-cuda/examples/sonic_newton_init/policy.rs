@@ -8,9 +8,10 @@ use crate::{
     Arg::{Address, Float64, Unsigned},
     CUdeviceptr, CUmodule, CUstream, CudaGraphStage, Result, Source, WORD,
     iteration::Kernel,
+    learner::decisions,
     resident::{DOFS, MOTORS, QPOS},
     rollout::{
-        STEPS,
+        DECIMATION, STEPS, ticks,
         transitions::{Graph, History},
     },
     sonic_free_prefix::policy_bridge::mapping::{ACTIONS, Mapping, upload_indices},
@@ -19,13 +20,14 @@ use crate::{
 use std::cell::Cell;
 
 const FEATURES: usize = 32;
-const DECIMATION: usize = 4;
-const DECISIONS: usize = STEPS / DECIMATION;
-const REFRESHES: usize = STEPS + 2 * DECISIONS;
+fn refreshes() -> usize {
+    ticks() + 2 * decisions()
+}
+
 const BLOCK: u32 = 128;
 
 fn noise_cells() -> usize {
-    DECISIONS * world_count() * ACTIONS
+    decisions() * world_count() * ACTIONS
 }
 
 fn offset(base: CUdeviceptr, index: usize) -> CUdeviceptr {
@@ -166,7 +168,7 @@ impl Signals {
             module,
             y,
             p,
-            status: source.output(world_count() * REFRESHES)?,
+            status: source.output(world_count() * refreshes())?,
         })
     }
 
@@ -305,19 +307,19 @@ impl<'device> Controller<'device> {
         let held = scatter(1)?;
         let updated = scatter(3)?;
         let history = signals.history(source)?;
-        let mut steps = Vec::with_capacity(STEPS);
-        let mut transitions = Vec::with_capacity(DECISIONS);
-        for step in 0..STEPS {
+        let mut steps = Vec::with_capacity(ticks());
+        let mut transitions = Vec::with_capacity(decisions());
+        for step in 0..ticks() {
             let refresh = signals.refresh(source, step, 0)?;
             let mut nodes = vec![gather.stage(), refresh.stage()];
             let (infer, drive);
             if step % DECIMATION == 0 {
                 let decision = step / DECIMATION;
                 infer = actor.infer(source, &signals, decision)?;
-                drive = signals.refresh(source, STEPS + decision, 2)?;
+                drive = signals.refresh(source, ticks() + decision, 2)?;
                 nodes.extend([infer.stage(), drive.stage(), updated.stage()]);
                 steps.push(history.drive(source, decision, nodes)?);
-                let reward = signals.refresh(source, STEPS + DECISIONS + decision, 0)?;
+                let reward = signals.refresh(source, ticks() + decisions() + decision, 0)?;
                 // Transition reads the updated physics pose while retaining the action.
                 transitions.push(history.transition(
                     source,
@@ -394,7 +396,7 @@ impl<'device> Controller<'device> {
     }
 
     pub(crate) fn check(&self, source: &Source<'_>) -> Result<()> {
-        let mut status = vec![[0; WORD]; world_count() * REFRESHES];
+        let mut status = vec![[0; WORD]; world_count() * refreshes()];
         source
             .device
             .copy_bytes_d2h(status.as_flattened_mut(), self.signals.status)?;

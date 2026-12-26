@@ -4,7 +4,7 @@
 //! Independent scalar check of the generated HostedPPO update after timing.
 //! Recompute from the recorded behavior rollout, never the device's target or gradient.
 
-use super::{DECISIONS, Result, transitions};
+use super::{Result, transitions};
 
 const FEATURES: usize = 32;
 const ACTIONS: usize = 29;
@@ -68,12 +68,11 @@ impl Rollout<'_> {
     // fixed across all optimization epochs even as the current critic changes.
     fn targets(&self) -> Vec<Target> {
         let worlds = crate::worlds() as usize;
-        let samples = transitions();
+        let samples = self.rewards.len();
         let mut targets = vec![Target::default(); samples];
         for world in 0..worlds {
             let (mut next_value, mut next_advantage) = (0.0, 0.0);
-            for decision in (0..DECISIONS).rev() {
-                let sample = decision * worlds + world;
+            for sample in (world..samples).step_by(worlds).rev() {
                 let old_value = dot(&self.behavior[CRITIC..], self.observation(sample));
                 let residual = self.rewards[sample] + 0.99 * next_value - old_value;
                 let advantage = residual + 0.99 * 0.95 * next_advantage;
@@ -265,6 +264,28 @@ pub(super) fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_reward_reaches_all_24_decisions_of_its_world() {
+        let worlds = crate::worlds() as usize;
+        let samples = 24 * worlds;
+        let observations = vec![0.0; samples * FEATURES];
+        let mut rewards = vec![0.0; samples];
+        rewards[samples - 1] = 1.0;
+        let rollout = Rollout {
+            observations: &observations,
+            rewards: &rewards,
+            noise: &[],
+            behavior: &[0.0; PARAMETERS],
+        };
+        let targets = rollout.targets();
+        let mut expected = 1.0;
+        for step in targets.chunks_exact(worlds).rev() {
+            assert_eq!(step[worlds - 1].advantage, expected);
+            assert!(step[..worlds - 1].iter().all(|t| t.advantage == 0.0));
+            expected *= 0.99 * 0.95;
+        }
+    }
 
     #[test]
     fn analytic_actor_and_critic_step_rejects_corrupt_device_results() {

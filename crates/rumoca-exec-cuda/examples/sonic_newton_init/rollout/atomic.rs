@@ -3,7 +3,7 @@
 
 //! Integrity checks for the additional timing run that permits unordered sums.
 
-use super::{Field, Replay, Result, STEPS, Source, WORD, world_count};
+use super::{Field, Replay, Result, Source, WORD, ticks, world_count};
 use crate::ROWS;
 
 pub(super) fn audit(
@@ -26,11 +26,11 @@ pub(super) fn audit(
         .ok_or("missing PPO")?
         .check_atomic_update(warmup)?;
     let limit = u32::try_from(i64::from_le_bytes(source.words("iteration_limit", 1)?[0]))?;
-    let mut minimum_rows = vec![0_u32; world_count() * if warmup { STEPS } else { 1 }];
+    let mut minimum_rows = vec![0_u32; world_count() * if warmup { ticks() } else { 1 }];
     for field in history {
         let n = world_count() * field.width;
         let (count, address) = if warmup {
-            (STEPS * n, field.output)
+            (ticks() * n, field.output)
         } else {
             (n, field.ptr)
         };

@@ -1134,6 +1134,60 @@ one writer. There is no equivalent unordered scatter to time there.
 These results do not measure a complete MJLab session, a default
 RSL-RL network or learning across successive updates.
 
+#### One 24-decision episode on the RTX 3090
+
+The [standalone GPU training benchmark](../../../../examples/benchmarks/agibot_speed/README.md#standalone-gpu-training)
+accepts `--rollout-decisions 24`. Each world advances through 96 consecutive
+5 ms physics ticks from one pose. The policy acts at 50 Hz. A single
+advantage calculation spans all 24 decisions. Timing includes the rollout
+and five full-batch PPO epochs with Adam through final synchronization.
+The three timed configurations share the generated linear actor, critic,
+learner, initial state and exploration draws. They run sequentially on the
+same device. The default Warp column uses MuJoCo Warp 4.1.0 with
+`implicitfast` and unordered reductions. The Rumoca columns use the
+sparse initial products configuration above. Times are medians in ms.
+
+| Worlds | Samples | Rumoca deterministic | Rumoca atomic | Warp default | Atomic transitions/s | Atomic / default throughput |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 7 | 80.329 | 71.399 | 84.939 | 1,345 | 1.1896× |
+| 369 | 5 | 230.684 | 198.312 | 220.088 | 44,657 | 1.1098× |
+
+With four worlds the deterministic path matched Warp ALL on 222,720 Newton
+and status values, 6,048 controller values and 2,880 actor, critic and Adam
+values bitwise. Atomic samples took 68.873–76.622 ms. Default Warp took
+81.366–89.241 ms. The atomic warmup changed one solver iteration count
+in 384 world-steps and no contact counts. Its maximum absolute difference
+across actor, critic and Adam values was 1.73 × 10⁻⁴.
+
+At 369 worlds, each update collects 8,856 policy transitions in 35,424
+physics world-steps. Atomic Rumoca took 197.617–200.344 ms per update,
+compared to 219.199–235.076 ms for default Warp. The latter achieved
+40,238 transitions/s. Ordered Rumoca achieved 38,390 transitions/s.
+Its warmup matched Warp ALL on 20,545,920 Newton and status values,
+557,928 controller values and 2,880 learner values bitwise.
+
+Relative to the deterministic trajectory, the atomic warmup changed
+one contact count and 248 solver iteration counts. The maximum absolute
+differences were 8.54 × 10⁻⁶ for generalized position, 6.62 × 10⁻⁴ for
+velocity, 31.67 for acceleration and 3.00 × 10⁻⁵ across actor, critic
+and Adam values. The default Warp warmup also changed one contact
+count and changed 231 iteration counts. Both unordered warmups ran
+117,329 Newton iterations in total, compared to 117,303 with Warp ALL.
+
+A separate four-world Nsight Systems trace used `--row-counter` and
+two consecutive deterministic updates. Each engine submitted 435 graphs
+in the expected order. There were 48 decisions, 144 held actions, 192
+physics steps, 48 transitions, two updates and one device reset between
+episodes. Each engine launched Adam ten times, with no off-device copies
+inside the timed interval. All 30 learner slots agreed on launch geometry.
+Both episodes matched bitwise. Rumoca ran 101,050 kernels and Warp ran
+140,253. Matching submissions and learner launch geometry does not
+establish instruction parity for the physics kernels.
+
+This measures throughput for fixed-length episodes. The MJLab target
+also needs its multilayer networks, minibatches and in-rollout resets.
+The atomic comparison does not establish numerical parity or policy quality.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

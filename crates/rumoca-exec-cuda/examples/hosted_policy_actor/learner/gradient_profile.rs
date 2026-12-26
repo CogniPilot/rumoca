@@ -3,7 +3,7 @@
 
 //! Isolated device timings for the generated gradient, outside training samples.
 
-use super::{ACTIONS, Arg, FEATURES, PARAMETERS, Result, STEPS};
+use super::{ACTIONS, Arg, FEATURES, PARAMETERS, Result, decisions};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelStage,
 };
@@ -53,7 +53,7 @@ impl<'d> Buffer<'d> {
     }
 
     fn input(device: &'d CudaDriver, width: usize, stride: usize) -> Result<Self> {
-        let n = MAX_WORLDS * (STEPS / 4) * width;
+        let n = MAX_WORLDS * decisions() * width;
         let values: Vec<_> = (0..n)
             .map(|i| (((i * stride) % 251) as f64 - 125.0) / 137.0)
             .collect();

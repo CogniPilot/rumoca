@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 within;
-model HostedPolicyUpdate "Resident HostedPPO full-batch update for six-decision episodes"
+model HostedPolicyUpdate "Resident HostedPPO full-batch update for fixed-length episodes"
   import Rumoca.ReinforcementLearning.PPO;
+
+  constant Integer decisions = 6;
 
   function predict "Standardized actor mean shift or current and behavior values"
     input Real weights[32], frozen[32], observation[32];
@@ -17,14 +19,14 @@ model HostedPolicyUpdate "Resident HostedPPO full-batch update for six-decision 
   end predict;
 
   function episode "Treat the final transition as terminal, as in HostedPPO.episodeGradient"
-    input Real rewards[6], baseline[6];
-    output Real estimates[12];
+    input Real rewards[:], baseline[size(rewards,1)];
+    output Real estimates[2*size(rewards,1)];
   protected
-    Real advantage[6], target[6];
+    Real advantage[size(rewards,1)], target[size(rewards,1)];
   algorithm
-    (advantage,target) := PPO.advantages(rewards,baseline,{false,false,false,false,false,true},0,0.99,0.95);
-    estimates[1:6] := advantage;
-    estimates[7:12] := target;
+    (advantage,target) := PPO.advantages(rewards,baseline,{i == size(rewards,1) for i in 1:size(rewards,1)},0,0.99,0.95);
+    estimates[1:size(rewards,1)] := advantage;
+    estimates[size(rewards,1) + 1:2*size(rewards,1)] := target;
   end episode;
 
   function partials "Clipped Gaussian policy and value slopes from HostedPPO.episodeGradient"
@@ -44,11 +46,11 @@ model HostedPolicyUpdate "Resident HostedPPO full-batch update for six-decision 
   end partials;
 
   function coefficientGradient "Continue one coefficient in decision order for the next episode"
-    input Real previousGradient, slopes[6], features[6];
+    input Real previousGradient, slopes[:], features[size(slopes,1)];
     output Real gradient;
   algorithm
     gradient := previousGradient;
-    for i in 1:6 loop
+    for i in 1:size(slopes,1) loop
       gradient := gradient + slopes[i]*features[i];
     end for;
   end coefficientGradient;
@@ -73,15 +75,15 @@ model HostedPolicyUpdate "Resident HostedPPO full-batch update for six-decision 
 
   input Real weights[32] = zeros(32), frozen[32] = zeros(32), observation[32] = zeros(32);
   input Boolean critic = false;
-  input Real rewards[6] = zeros(6), baseline[6] = zeros(6);
+  input Real rewards[decisions] = zeros(decisions), baseline[decisions] = zeros(decisions);
   input Real shift[29] = zeros(29), noise[29] = zeros(29);
   input Real advantage = 0, value = 0, oldValue = 0, target = 0;
-  input Real previousGradient = 0, slopes[6] = zeros(6), features[6] = zeros(6);
+  input Real previousGradient = 0, slopes[decisions] = zeros(decisions), features[decisions] = zeros(decisions);
   input Real transitions = 144;
   input Real gradient[960] = zeros(960);
   input Real weight = 0, first = 0, second = 0, currentGradient = 0, divisor = 144;
   input Integer step = 1;
-  output Real prediction[2], estimates[12], derivatives[30], coefficient, normalization, updated[3];
+  output Real prediction[2], estimates[2*decisions], derivatives[30], coefficient, normalization, updated[3];
 protected
   Clock epoch = Clock(1, 50);
 equation

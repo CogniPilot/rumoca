@@ -3,10 +3,9 @@
 
 //! Validate decision inputs before integration and outcomes after four physics ticks.
 
-use super::{CUdeviceptr, CudaGraph, CudaGraphStage, Result, STEPS, Source, enqueue};
-use crate::world_count;
+use super::{CUdeviceptr, CudaGraph, CudaGraphStage, Result, Source, enqueue};
+use crate::{learner::decisions, world_count};
 
-const DECISIONS: usize = STEPS / 4;
 const DOUBLE: usize = size_of::<f64>();
 
 struct Port {
@@ -19,7 +18,7 @@ struct Port {
 
 impl Port {
     fn check_atomic(&self, source: &Source<'_>) -> Result<()> {
-        let mut values = vec![0.0_f64; DECISIONS * world_count() * self.width];
+        let mut values = vec![0.0_f64; decisions() * world_count() * self.width];
         source.device.copy_d2h(&mut values, self.output)?;
         for (sample, row) in values.chunks_exact(self.width).enumerate() {
             // VelocityTask starts each observation with the bias and fixed command.
@@ -61,7 +60,8 @@ impl Port {
     }
 
     fn check(&self, source: &Source<'_>) -> Result<usize> {
-        let expected = source.words::<DOUBLE>(self.name, DECISIONS * world_count() * self.width)?;
+        let expected =
+            source.words::<DOUBLE>(self.name, decisions() * world_count() * self.width)?;
         let mut actual = vec![[0; DOUBLE]; expected.len()];
         source
             .device
@@ -159,7 +159,7 @@ impl History {
                 width,
                 output: source
                     .device
-                    .alloc_bytes(DECISIONS * world_count() * width * DOUBLE)?,
+                    .alloc_bytes(decisions() * world_count() * width * DOUBLE)?,
             });
         }
         Ok(Self { ports })
@@ -199,7 +199,8 @@ impl History {
             words += port.check(source)?;
         }
         println!(
-            "Native Modelica controller: {words} bitwise values over {DECISIONS} decisions in {} worlds",
+            "Native Modelica controller: {words} bitwise values over {} decisions in {} worlds",
+            decisions(),
             world_count()
         );
         Ok(())
@@ -220,7 +221,7 @@ mod tests {
             output: 2000,
         };
         let parents: Vec<_> = (4..4 + world_count()).collect();
-        let mut copies = port.stages(DECISIONS - 1, &parents);
+        let mut copies = port.stages(decisions() - 1, &parents);
         for world in 0..world_count() {
             let Some(CudaGraphStage::Copy {
                 source,
@@ -232,7 +233,7 @@ mod tests {
                 panic!("missing policy copy for world {world}");
             };
             assert_eq!(source, port.input + (world * port.stride * DOUBLE) as u64);
-            let sample = (DECISIONS - 1) * world_count() + world;
+            let sample = (decisions() - 1) * world_count() + world;
             assert_eq!(
                 destination,
                 port.output + (sample * port.width * DOUBLE) as u64

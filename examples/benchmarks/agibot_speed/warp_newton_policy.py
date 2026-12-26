@@ -7,7 +7,7 @@ import tomllib
 import numpy as np
 import warp as wp
 
-from cuda_replay import Kernel, dimensions
+from cuda_replay import Kernel, check_cuda, dimensions
 from reference import STEPS
 
 
@@ -15,15 +15,42 @@ def pointer(array, offset=0):
     return ct.c_uint64(array.ptr + offset * 8)
 
 
+def update_kernel(build, decisions):
+    """Check the generated horizon before the first PPO launch or graph capture."""
+    directory = {6: "update", 24: "update24"}[decisions]
+    path = build / directory / "policy_update.cubin"
+    kernel = Kernel(path, "hosted_policy_predict_worlds")
+    try:
+        address, size = ct.c_uint64(), ct.c_size_t()
+        status = kernel.driver.cuModuleGetGlobal_v2(
+            ct.byref(address), ct.byref(size), kernel.module, b"HostedPolicyDecisionsV1")
+        if status == 500:  # CUDA_ERROR_NOT_FOUND on legacy six-decision builds.
+            compiled = 6
+        else:
+            check_cuda(status, "read PPO decision count symbol")
+            marker = ct.c_uint32()
+            if size.value != ct.sizeof(marker):
+                raise ValueError(f"Invalid PPO decision count symbol in {path}")
+            check_cuda(kernel.driver.cuMemcpyDtoH_v2(ct.byref(marker), address, size),
+                       "read PPO decision count")
+            compiled = marker.value
+        if compiled != decisions:
+            raise ValueError(f"{path} supports {compiled} decisions, expected {decisions}")
+        return kernel
+    except Exception:
+        kernel.close()
+        raise
+
+
 class WarpPolicy:
     """Use the same Modelica actor and actuator cubins as the standalone Rust deployment."""
 
-    def __init__(self, build, fixture, model, data):
+    def __init__(self, build, fixture, model, data, *, decisions=STEPS // 4):
         self.data = data
         self.fixture = fixture
         self.worlds = worlds = data.nworld
         self.weights = np.fromfile(fixture / "policy_weights.bin", "<f8").reshape(29, 32)
-        self.noise = np.fromfile(fixture / "policy_noise.bin", "<f8").reshape(STEPS // 4, worlds, 29)
+        self.noise = np.fromfile(fixture / "policy_noise.bin", "<f8").reshape(decisions, worlds, 29)
         if not np.isfinite(self.weights).all() or not np.isfinite(self.noise).all():
             raise ValueError("Invalid initial policy weights or noise")
         self.w, self.eps = wp.array(np.pad(self.weights, ((0, 1), (0, 0)))), wp.array(self.noise)
@@ -99,11 +126,11 @@ class WarpUpdate:
 
     def __init__(self, policy, build, epochs):
         self.policy, self.epochs = policy, epochs
-        self.worlds = policy.noise.shape[1]
-        if self.worlds < 1 or policy.noise.shape != (STEPS // 4, self.worlds, 29):
+        self.decisions, self.worlds = policy.noise.shape[:2]
+        if self.worlds < 1 or policy.noise.shape != (self.decisions, self.worlds, 29):
             raise ValueError("Expected one 29-action draw per decision and world")
-        self.kernel = Kernel(build / "update/policy_update.cubin", "hosted_policy_predict_worlds")
-        n = self.worlds * (STEPS // 4)
+        self.kernel = update_kernel(build, self.decisions)
+        n = self.worlds * self.decisions
         self.old = wp.clone(policy.w)
         self.first, self.second = wp.empty_like(self.old), wp.empty_like(self.old)
         self.noise = wp.array(policy.noise / 0.05)
@@ -115,7 +142,7 @@ class WarpUpdate:
 
     def capture_update(self, update, normalized_noise):
         # Adam's bias correction uses the cumulative epoch, passed by value.
-        policy, n = self.policy, self.worlds * (STEPS // 4)
+        policy, n = self.policy, self.worlds * self.decisions
         with wp.ScopedCapture() as capture:
             if update:
                 wp.copy(self.old, policy.w)
@@ -185,7 +212,7 @@ class WarpUpdate:
 
     def check_history(self, trace):
         """Read the actual device buffers used by the captured rollout and PPO update."""
-        shape = (STEPS // 4, self.worlds)
+        shape = (self.decisions, self.worlds)
         for name, source, tail in (
             ("noise", self.policy.eps, (29,)), ("observation", self.obs, (32,)),
             ("action", self.act, (29,)), ("reward", self.reward, ()), ("terminal", self.done, ()),

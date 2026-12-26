@@ -314,10 +314,20 @@ def capture(model, initial, worlds, deterministic=False, post_line_gradient=Fals
                     mjw.step(gpu_model, data)
                 if policy:
                     policy.read(signals, step)
-        if policy:
-            policy.close()
         if len(trace) != STEPS:
             raise RuntimeError(f"Expected {STEPS} Newton solves, recorded {len(trace)}")
+        # The stage probes use 24 scalar snapshots. Keep the same live plant
+        # and policy for the rest of a longer episode, recording only batch data.
+        if policy:
+            ticks = 4 * policy.noise.shape[0]
+            if ticks > STEPS:
+                graph, temporaries = capture_audit_step(gpu_model, data, trace[0]["initial_grad"].size)
+                for step in range(STEPS, ticks):
+                    policy.drive(step)
+                    wp.capture_launch(graph)
+                    trace.append(batch_snapshot(data, step, temporaries))
+                    policy.read(signals, step)
+            policy.close()
         tile, = gpu_model.M_tiles
         topology = {
             "mass_tile_indices": tile.elemid.numpy().reshape(tile.size, tile.size),
@@ -371,7 +381,10 @@ def capture(model, initial, worlds, deterministic=False, post_line_gradient=Fals
             padded = np.zeros((STEPS, *values.shape[1:]), dtype=values.dtype)
             padded[:len(values)] = values
             cached_fields[f"cached_factor_{name}"] = padded
-    return {name: np.stack([step[name] for step in trace]) for name in trace[0]} | topology | cached_fields, options
+    probes = trace[:STEPS]
+    snapshots = {name: np.stack([step[name] for step in (trace if name.startswith("batch_") else probes)])
+                 for name in probes[0]}
+    return snapshots | topology | cached_fields, options
 
 
 def verify(trace):
@@ -447,11 +460,22 @@ def capture_audit_step(engine, data, gradient_width):
     return capture.graph, (acceleration, gradients)
 
 
+def batch_snapshot(data, step, temporaries):
+    values = batch_values(data, data.nworld, step)
+    values.update({f"batch_{name}": value for name, value in attachment_frames(data, data.nworld).items()})
+    if temporaries is not None:
+        acceleration, gradients = temporaries
+        values["batch_euler_step_acceleration"] = acceleration.numpy()
+        for phase, (gradient, squared) in gradients.items():
+            values.update(gradient_values(phase, gradient, squared, data.qvel.shape[1], data.nworld))
+    return values
+
+
 def audit_step(data, policy, expected, step, *, throughput_only=False, temporaries=None, workload=None):
-    frames = attachment_frames(data, data.nworld)
     if policy and policy.status.numpy().any():
         raise RuntimeError(f"Stock Warp policy failed at substep {step}")
     if throughput_only:
+        attachment_frames(data, data.nworld)
         if (data.overflow.numpy().any() or not np.isfinite(data.qpos.numpy()).all()
                 or not np.isfinite(data.qvel.numpy()).all()
                 or not np.isfinite(data.qacc.numpy()).all()
@@ -462,14 +486,7 @@ def audit_step(data, policy, expected, step, *, throughput_only=False, temporari
             workload["contact_count"].append(contact_counts(data, data.nworld))
             workload["nefc"].append(data.nefc.numpy())
         return
-    values = batch_values(data, data.nworld, step)
-    values.update({f"batch_{name}": value for name, value in frames.items()})
-    if temporaries is not None:
-        acceleration, gradients = temporaries
-        values["batch_euler_step_acceleration"] = acceleration.numpy()
-        for phase, (gradient, squared) in gradients.items():
-            values.update(gradient_values(phase, gradient, squared, data.qvel.shape[1], data.nworld))
-    for key, value in values.items():
+    for key, value in batch_snapshot(data, step, temporaries).items():
         target = expected[key][step]
         if target.shape != value.shape or target.dtype != value.dtype or not np.isfinite(value).all():
             raise RuntimeError(f"Invalid Warp graph output at substep {step} in {key}")
@@ -482,13 +499,15 @@ def audit_step(data, policy, expected, step, *, throughput_only=False, temporari
 def time_reference(model, initial, trace, samples, policy_factory=None, update_factory=None,
                    *, worlds, mode=DeterminismType.ALL, training_updates=1):
     """Time uninstrumented stock Warp graph submissions after checking every world."""
+    decisions = int(trace["rollout_decisions"])
+    ticks = 4 * decisions
     throughput_only = mode != DeterminismType.ALL
     label = "Default" if mode == DeterminismType.NONE else "CONTACTS | CONSTRAINT"
     if training_updates > 1 and (throughput_only or not update_factory):
         raise ValueError("Multiple updates require a deterministic PPO comparison")
     with wp.ScopedDevice("cuda:0"):
         engine, data = gpu_data(model, initial, worlds)
-        if data.nworld != worlds or trace["batch_ctrl"].shape != (STEPS, *data.ctrl.shape):
+        if data.nworld != worlds or trace["batch_ctrl"].shape != (ticks, *data.ctrl.shape):
             raise ValueError("Expected one actuator vector per step and training world")
         if throughput_only:
             if engine.opt.deterministic != DeterminismType.NONE:
@@ -506,13 +525,13 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
         drives = {}
         transitions = {}
         if policy:
-            for i in (1, *range(0, STEPS, 4)):
+            for i in (1, *range(0, ticks, 4)):
                 with wp.ScopedCapture() as drive:
                     policy.drive(i)
                     if learner and i % 4 == 0:
                         learner.collect(i // 4, False)
                 drives[i] = drive.graph
-            for decision in range(STEPS // 4):
+            for decision in range(decisions):
                 with wp.ScopedCapture() as after:
                     policy.gather()
                     if learner:
@@ -575,7 +594,7 @@ def time_reference(model, initial, trace, samples, policy_factory=None, update_f
                                       np.array_equal(policy.w.numpy(), learner.old.numpy())):
                     raise RuntimeError("Unexpected terminal state or unchanged Warp control policy")
             if sample:
-                audit_step(data, policy, references[-1], STEPS - 1, throughput_only=throughput_only)
+                audit_step(data, policy, references[-1], ticks - 1, throughput_only=throughput_only)
                 elapsed.append(duration)
                 if throughput_only:
                     print(f"{label} Warp sample {sample}: {duration / 1e6:.6f} ms, throughput only")
@@ -618,9 +637,11 @@ def main():
                         help="Measure stock Warp for cargo xtask's paired physics comparison.")
     parser.add_argument("--policy-build", type=Path,
                         help="Run the same Modelica actor and actuators on stock Warp.")
+    parser.add_argument("--rollout-decisions", type=int, choices=(6, 24), default=6,
+                        help="Continuous policy decisions per rollout, four physics ticks each.")
     parser.add_argument("--ppo-epochs", type=int, help="Run the compiled full-batch update after collection.")
     parser.add_argument("--training-updates", type=int, default=1,
-                        help="Consecutive PPO updates per sample, each with a fresh 24-step rollout.")
+                        help="Consecutive PPO updates per sample, each with a fresh rollout.")
     parser.add_argument("--time-default", action="store_true",
                         help="Also measure stock Warp with its default unordered reductions.")
     parser.add_argument("--time-ordered", action="store_true",
@@ -641,6 +662,8 @@ def main():
         parser.error("Timing requires a positive sample count and deterministic rollout worlds")
     if args.policy_build and not args.timing_samples:
         parser.error("Use cargo xtask to supply policy inputs for paired timing")
+    if args.rollout_decisions == 24 and not args.policy_build:
+        parser.error("--rollout-decisions 24 requires --policy-build")
     if args.ppo_epochs is not None and (not args.policy_build or args.ppo_epochs < 1):
         parser.error("PPO requires --policy-build and a positive epoch count")
     if args.training_updates < 1:
@@ -664,10 +687,13 @@ def main():
     update_factory = None
     if args.policy_build:
         from functools import partial
-        from warp_newton_policy import WarpPolicy, WarpUpdate
+        from warp_newton_policy import WarpPolicy, WarpUpdate, update_kernel
 
-        policy_factory = partial(WarpPolicy, args.policy_build, args.output.parent, model)
+        policy_factory = partial(WarpPolicy, args.policy_build, args.output.parent, model,
+                                 decisions=args.rollout_decisions)
         if args.ppo_epochs:
+            with wp.ScopedDevice("cuda:0"):
+                update_kernel(args.policy_build, args.rollout_decisions).close()
             update_factory = partial(WarpUpdate, build=args.policy_build, epochs=args.ppo_epochs)
     batch_worlds = 0
     if args.rollout_batch:
@@ -675,6 +701,7 @@ def main():
     trace, options = capture(model, initial, args.worlds, args.deterministic,
                              args.post_line_gradient, args.euler, None if policy_factory else args.motor_seed,
                              args.contact_rows, args.collision, batch_worlds, policy_factory)
+    trace["rollout_decisions"] = np.int64(args.rollout_decisions)
     summary = verify(trace)
     if args.timing_samples:
         trace["warp_ns"] = time_reference(model, initial, trace, args.timing_samples,
@@ -691,7 +718,7 @@ def main():
     with args.output.open("xb") as archive:
         np.savez_compressed(archive, **trace, **options)
     print(json.dumps({
-        "worlds": args.worlds, "sampled_world": 0, "steps": STEPS, "scene": args.scene,
+        "worlds": args.worlds, "sampled_world": 0, "steps": 4 * args.rollout_decisions, "scene": args.scene,
         **options, **summary,
     }))
 

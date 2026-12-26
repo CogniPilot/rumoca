@@ -182,12 +182,15 @@ pub(crate) struct NewtonInitArgs {
     /// Time warmed rollouts, including any requested policy and PPO updates.
     #[arg(long, requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
     rollout_samples: Option<u32>,
-    /// Independent worlds per timed batch. Every rollout advances 24 physics ticks.
+    /// Independent worlds per timed batch. Each policy decision advances four physics ticks.
     #[arg(long, default_value_t = DEFAULT_WORLDS as u32, requires = "rollout_samples", value_parser = clap::value_parser!(u32).range(1..=8192))]
     rollout_worlds: u32,
     /// Drive the resident plant with the generated velocity task and hosted actor.
     #[arg(long, requires = "standalone_rollout")]
     policy_build: Option<PathBuf>,
+    /// Policy decisions per episode. Choose 6 (24 physics ticks) or 24 (96 ticks).
+    #[arg(long, default_value_t = 6, requires_all = ["policy_build", "rollout_samples"])]
+    rollout_decisions: u32,
     /// Train the hosted linear policy for this many full-batch PPO epochs per rollout.
     #[arg(long, requires = "policy_build", value_parser = clap::value_parser!(u32).range(1..))]
     ppo_epochs: Option<u32>,
@@ -678,6 +681,9 @@ fn stage_scatter_flags(target: &Path, args: &NewtonInitArgs) -> Result<()> {
 fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()> {
     let mut zip = ZipArchive::new(fs::File::open(source)?)?;
     rollout_batch::check_update_count(&mut zip, args.training_updates)?;
+    if args.standalone_rollout || args.native_rollout {
+        rollout_batch::check_horizon(&mut zip, args.rollout_decisions as usize)?;
+    }
     fs::create_dir(target)?;
     if args.cooperative_search_throughput {
         fs::write(target.join("cooperative_search_throughput"), [])?;
