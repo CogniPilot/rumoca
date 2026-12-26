@@ -546,6 +546,14 @@ pub(super) const WIDGETS: &[Widget] = &[
                 value: "0.5",
                 label: "Half speed",
             },
+            Choice {
+                value: "0.1",
+                label: "1/10 speed",
+            },
+            Choice {
+                value: "0.01",
+                label: "1/100 speed",
+            },
         ],
     },
     Widget {

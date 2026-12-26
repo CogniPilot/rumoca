@@ -110,6 +110,8 @@ package GUI "Shared host actions for simulation viewers"
     parameter Choice speed16(owner="speed", value="16", label="16x");
     parameter Choice speed20(owner="speed", value="20", label="20x");
     parameter Choice slow(owner="speed", value="0.5", label="Half speed");
+    parameter Choice slowMotion(owner="speed", value="0.1", label="1/10 speed");
+    parameter Choice inspectMotion(owner="speed", value="0.01", label="1/100 speed");
 
     parameter Choice day(owner="sky", value="day", label="Day");
     parameter Choice sunset(owner="sky", value="sunset", label="Sunset");

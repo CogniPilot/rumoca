@@ -202,7 +202,9 @@ export default Object.freeze({
       {"value": "10", "label": "10x"},
       {"value": "16", "label": "16x"},
       {"value": "20", "label": "20x"},
-      {"value": "0.5", "label": "Half speed"}
+      {"value": "0.5", "label": "Half speed"},
+      {"value": "0.1", "label": "1/10 speed"},
+      {"value": "0.01", "label": "1/100 speed"}
     ]
   },
   "sky": {
