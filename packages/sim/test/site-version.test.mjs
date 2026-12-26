@@ -2,10 +2,11 @@
 // of this package that a page or module reaches is reached at one address, so a
 // browser never loads two copies of it, each with its own state.
 import assert from 'node:assert/strict';
-import {readdir, readFile} from 'node:fs/promises';
-import {posix} from 'node:path';
+import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, posix} from 'node:path';
 import test from 'node:test';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {cityPage, oceanPage, published, versioned, withVersion} from '../site.mjs';
 
 const viewer = fileURLToPath(new URL('../viewer/', import.meta.url));
@@ -30,6 +31,23 @@ test('a module the package\'s pages and modules import has one address', async (
   assert.ok(addresses.get('vendor/three.module.mjs')?.size, 'three.js is imported by the package');
   const twice = [...addresses].filter(([, searches]) => searches.size > 1).map(([path, searches]) => path + ' as ' + [...searches].join(' and '));
   assert.deepEqual(twice, [], 'no module is reached at two addresses');
+});
+
+// The world table names modules in its JSON, whose addresses withVersion does
+// not rewrite: worlds.mjs gives them its own version.
+test('a module the world table names has the address its importers use', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'world-modules-'));
+  try {
+    const module = join(folder, 'named.mjs');
+    await writeFile(module, 'export const fleetProtocol = import.meta.url;\n');
+    const address = pathToFileURL(module).href;
+    const table = {here: {protocol: address, picker: address}};
+    for (const search of ['?v=' + version, '']) {
+      const worlds = await import('../viewer/worlds.mjs' + search);
+      assert.equal(await worlds.worldProtocol('here', table), address + search);
+      assert.equal((await worlds.worldPicker('here', table)).fleetProtocol, address + search);
+    }
+  } finally { await rm(folder, {recursive: true}); }
 });
 
 test('the Ocean entry starts after setup and is absent from other worlds', async () => {

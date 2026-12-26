@@ -111,10 +111,19 @@ export function worldChannel(world, name, table = worlds) {
   return withRooms(world, table) + '/' + name;
 }
 
+// A module the table names. Its address carries the site's version, as the
+// address this module was imported from does: at any other address it would be
+// a second copy with its own state.
+function hostModule(address) {
+  const url = new URL(address, root);
+  url.search = new URL(import.meta.url).search;
+  return import(url.href);
+}
+
 // A world's multiplayer protocol id. Players whose ids differ cannot share a
 // room; the server list shows such a server as another version.
 export async function worldProtocol(world, table = worlds) {
-  const {fleetProtocol} = await import(new URL(table[withRooms(world, table)].protocol, root).href);
+  const {fleetProtocol} = await hostModule(table[withRooms(world, table)].protocol);
   if (typeof fleetProtocol !== 'string' || !fleetProtocol) throw new Error('This world states no multiplayer protocol.');
   return fleetProtocol;
 }
@@ -123,7 +132,7 @@ export async function worldProtocol(world, table = worlds) {
 // `map(canvas, choose, signal)`. A world that names no module adds nothing.
 export async function worldPicker(world, table = worlds) {
   const {picker} = table[known(world, table)];
-  return picker ? import(new URL(picker, root).href) : {};
+  return picker ? hostModule(picker) : {};
 }
 
 // Where a chosen setup starts: null when this page presents the world, and
