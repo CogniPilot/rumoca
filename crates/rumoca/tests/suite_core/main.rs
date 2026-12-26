@@ -167,6 +167,7 @@ mod extends_modified_constant_dimensions;
 mod external_builtin_math;
 mod external_call_diagnostics;
 mod external_fft;
+mod external_initialization_inputs;
 mod fill_of_an_array;
 mod final_parameter_modifiers;
 mod fixed_array_element_initialization;

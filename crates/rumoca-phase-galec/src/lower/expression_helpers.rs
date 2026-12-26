@@ -283,7 +283,7 @@ pub(super) const fn role_name(role: dae::VariableRole) -> &'static str {
 pub(super) const fn origin_name(origin: dae::VariableOrigin) -> &'static str {
     match origin {
         dae::VariableOrigin::Source => "source",
-        dae::VariableOrigin::Generated => "generated",
+        dae::VariableOrigin::Generated | dae::VariableOrigin::InitializationInput(_) => "generated",
     }
 }
 

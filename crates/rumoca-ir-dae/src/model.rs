@@ -360,6 +360,7 @@ pub enum VariableOrigin {
     #[default]
     Source,
     Generated,
+    InitializationInput(rumoca_core::initialization_input::InitializationInput),
 }
 
 /// Declared physical attributes of a variable: the connector prefixes

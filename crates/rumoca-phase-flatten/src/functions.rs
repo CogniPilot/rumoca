@@ -18,6 +18,7 @@ mod constructor_signature;
 mod deferred_members;
 mod evaluated_calls;
 mod foreign_state;
+mod foreign_storage;
 mod function_arguments;
 mod function_context;
 mod function_derivatives;
@@ -55,6 +56,7 @@ use constructor_signature::{
 };
 pub(crate) use evaluated_calls::lower_evaluated_calls;
 pub(crate) use foreign_state::thread_foreign_state;
+pub(crate) use foreign_storage::protected_integer;
 pub(crate) use function_arguments::specialize_function_arguments;
 use function_context::{
     collect_exposed_package_constant_aliases, collect_function_context,

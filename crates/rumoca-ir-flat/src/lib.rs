@@ -180,6 +180,13 @@ pub struct Model {
     pub enumeration_type_roots: IndexSet<TypeId>,
     /// All variables with globally unique names.
     pub variables: VarNameIndexMap<Variable>,
+    /// Protected parameters supplied by the execution host at initialization.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub initialization_inputs: IndexMap<
+        InstanceId,
+        rumoca_core::initialization_input::InitializationInput,
+        rustc_hash::FxBuildHasher,
+    >,
     /// Resolved record containers retained for record-equation lowering.
     ///
     /// Record fields remain the authoritative Flat variables. This table only
@@ -469,34 +476,23 @@ impl Model {
     /// Per MLS §8.6, parameters default to `fixed=true`. For standalone simulation,
     /// fixed parameters should have explicit bindings.
     pub fn unbound_fixed_parameters(&self) -> Vec<VarName> {
-        self.variables
-            .iter()
-            .filter_map(|(name, var)| {
-                // A parameter's `fixed` is uniform (flatten refuses non-uniform
-                // parameter arrays, EF033), so the whole-declaration reduction
-                // is exact and the default is `fixed = true` when absent.
-                if matches!(var.variability, Variability::Parameter(_))
-                    && var.fixed_uniform().unwrap_or(true)
-                    && var.binding.is_none()
-                    && !matches!(var.shape_size(), Ok(0))
-                {
-                    Some(name.clone())
-                } else {
-                    None
-                }
-            })
+        self.unbound_parameters()
+            .map(|var| var.name.clone())
             .collect()
     }
 
-    /// True if any fixed parameter has no binding equation.
+    /// True if any fixed parameter has no source or host binding.
     pub fn has_unbound_fixed_parameters(&self) -> bool {
-        self.variables.values().any(|var| {
-            // Parameter `fixed` is uniform (non-uniform parameter arrays are
-            // refused in flatten, EF033), so this whole-declaration reduction
-            // is exact.
+        self.unbound_parameters().next().is_some()
+    }
+
+    fn unbound_parameters(&self) -> impl Iterator<Item = &Variable> {
+        self.variables.values().filter(|var| {
+            // EF033 rules out nonuniform fixed attributes on parameters.
             matches!(var.variability, Variability::Parameter(_))
                 && var.fixed_uniform().unwrap_or(true)
                 && var.binding.is_none()
+                && !self.initialization_inputs.contains_key(&var.instance_id)
                 && !matches!(var.shape_size(), Ok(0))
         })
     }

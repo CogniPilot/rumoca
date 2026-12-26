@@ -207,6 +207,24 @@ impl<'dae> Variables<'_, 'dae> {
                 });
             }
         }
+        if matches!(attributes.origin, VariableOrigin::InitializationInput(_)) {
+            let entry = self.storage.variable(variable.index(), provenance)?;
+            let ty = self.storage.value_type_at(expected, provenance)?;
+            if entry.role != VariableRole::Parameter
+                || *ty != ValueType::scalar(ScalarType::Integer)
+                || attributes.causality != VariableCausality::Local
+                || attributes.declared_causality != DeclaredCausality::None
+                || attributes.is_tunable
+                || attributes.evaluable
+                || attributes.binding.is_some()
+                || uniform_fixed(attributes.fixed.as_deref()) != Some(true)
+            {
+                return Err(DaeConstructionError::InvalidVariableRole {
+                    name: entry.name.clone(),
+                    span: provenance.span(),
+                });
+            }
+        }
         self.validate_evaluable(variable, attributes, provenance)?;
         self.validate_declared_causality(variable, attributes, provenance)?;
         if let Some(binding) = attributes.binding {

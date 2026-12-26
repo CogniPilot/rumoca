@@ -312,7 +312,14 @@ fn lower_variable_attributes<'dae>(
     )?;
     let derived_parameter = context.derived_parameters.contains_key(&variable.flat.name)
         || context.initial_parameters.contains_key(&variable.flat.name);
-    let causality = if derived_parameter {
+    let input = context
+        .flat
+        .initialization_inputs
+        .get(&variable.flat.instance_id)
+        .copied();
+    let causality = if input.is_some() {
+        dae::VariableCausality::Local
+    } else if derived_parameter {
         dae::VariableCausality::CalculatedParameter
     } else {
         variable_causality(variable.flat, variable.role, context.flat)
@@ -348,6 +355,7 @@ fn lower_variable_attributes<'dae>(
         causality,
         declared_causality: declared_causality(&variable.flat.causality),
         is_tunable: matches!(variable.role, RuntimeVariableRole::Parameter)
+            && input.is_none()
             && !derived_parameter
             && !variable.flat.evaluate
             && !context.evaluable_parameters.contains(&variable.flat.name),
@@ -361,7 +369,10 @@ fn lower_variable_attributes<'dae>(
         evaluable: matches!(variable.role, RuntimeVariableRole::Parameter)
             && binding.is_some()
             && context.evaluable_parameters.contains(&variable.flat.name),
-        origin: dae::VariableOrigin::Source,
+        origin: input.map_or(
+            dae::VariableOrigin::Source,
+            dae::VariableOrigin::InitializationInput,
+        ),
     })
 }
 

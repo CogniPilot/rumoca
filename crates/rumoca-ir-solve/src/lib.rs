@@ -1340,6 +1340,23 @@ fn validate_variable_storage_runs(
                 "storage role or kind disagrees with its immutable declaration",
             ));
         }
+        if declaration.initialization_input().is_some() {
+            let ScalarSlot::P { index, .. } = storage.base else {
+                return Err(variable_storage_contract(
+                    variable,
+                    "host input requires P storage",
+                ));
+            };
+            if storage.scalar_count != 1 || index >= problem.solve_layout.parameter_count {
+                return Err(variable_storage_contract(
+                    variable,
+                    "host input must own one parameter slot",
+                ));
+            }
+            runtime_flags::validate_writers(problem, index).map_err(|_| {
+                variable_storage_contract(variable, "host input has an equation writer")
+            })?;
+        }
         let role_uses_p = matches!(
             storage.role,
             SolveVariableStorageRole::Parameter

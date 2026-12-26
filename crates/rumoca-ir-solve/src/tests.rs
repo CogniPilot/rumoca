@@ -293,6 +293,36 @@ fn variable_declaration_constructs_only_role_compatible_time_domains() {
 }
 
 #[test]
+fn host_inputs_require_scalar_integer_parameters_with_no_writer() {
+    use rumoca_core::initialization_input::InitializationInput;
+    let input = SolveVariableDeclaration::from_initialization_input(InitializationInput::ProcessId);
+    let mut wire = serde_json::to_value(input).unwrap();
+    assert_eq!(
+        serde_json::from_value::<SolveVariableDeclaration>(wire.clone()).unwrap(),
+        input
+    );
+    wire["value_kind"] = serde_json::json!("Real");
+    assert!(serde_json::from_value::<SolveVariableDeclaration>(wire).is_err());
+
+    let mut problem = event_iteration_contract_fixture();
+    problem.solve_layout.parameter_count = 1;
+    problem.solve_layout.variable_declarations[0] = input;
+    let storage = &mut problem.solve_layout.variable_storage_runs[0];
+    storage.role = SolveVariableStorageRole::Parameter;
+    storage.value_kind = SolveVariableValueKind::Integer;
+    let error = super::validate_variable_storage_runs(&problem).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("host input has an equation writer"),
+        "{error}"
+    );
+    problem.solve_layout.variable_storage_runs[0].scalar_count = 2;
+    let error = super::validate_variable_storage_runs(&problem).unwrap_err();
+    assert!(error.to_string().contains("one parameter slot"), "{error}");
+}
+
+#[test]
 fn variable_declaration_wire_rejects_forged_time_domain() {
     let problem = event_iteration_contract_fixture();
     let mut wire = serde_json::to_value(problem).expect("fixture Solve problem serializes");

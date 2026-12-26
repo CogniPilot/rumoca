@@ -47,6 +47,7 @@ mod expression_rewriter;
 mod expression_visitor;
 pub mod foreign_read;
 mod generated_function_locals;
+pub mod initialization_input;
 mod ir_primitives;
 pub mod linear_solve;
 mod modelica_builtins;

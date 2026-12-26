@@ -1310,6 +1310,7 @@ impl SolveMeKernel {
             return Err(contract("injected Initialization Mode entry failure"));
         }
         self.runtime.reset_diagnostics();
+        self.install_initialization_inputs()?;
         self.runtime.initialize_delay_history(
             self.time,
             &self.runtime.model().initial_y,

@@ -65,6 +65,7 @@ fn private_package(
             ],
         ),
         Implementation::StringHash => ("MathUtilities", &["package", "hashAP"]),
+        Implementation::GlobalSeed => ("MathUtilities", &["package", "seedFromHost"]),
     };
     let embedded = EMBEDDED_PACKAGES
         .iter()

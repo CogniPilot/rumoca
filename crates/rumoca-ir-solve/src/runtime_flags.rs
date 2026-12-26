@@ -61,7 +61,7 @@ pub(crate) fn validate(problem: &SolveProblem) -> Result<(), SolveProblemShapeCo
     validate_writers(problem, flag)
 }
 
-fn validate_writers(
+pub(super) fn validate_writers(
     problem: &SolveProblem,
     flag: usize,
 ) -> Result<(), SolveProblemShapeContractError> {

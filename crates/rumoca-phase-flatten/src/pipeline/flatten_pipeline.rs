@@ -1105,6 +1105,10 @@ pub(crate) fn finalize_flat_model(
         collapse_index_refs_to_known_varrefs(flat)?;
     }
     functions::canonicalize_collected_function_calls(flat, class_index)?;
+    if crate::external_modelica::bind_initialization_inputs(flat, tree, class_index)? {
+        functions::collect_functions(flat, overlay, tree, class_index, Some(model_name))?;
+        functions::canonicalize_collected_function_calls(flat, class_index)?;
+    }
     // Materialize source-level defaults while record inputs still have their
     // source signatures. Record-field bindings belong to the constructor and
     // must not be copied onto the scalar ABI parameters created below.

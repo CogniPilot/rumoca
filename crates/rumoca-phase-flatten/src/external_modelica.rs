@@ -6,26 +6,28 @@ use rumoca_core::{
 };
 use rumoca_ir_ast as ast;
 
+mod initialization;
+pub(crate) use initialization::bind_initialization_inputs;
+
 /// The source closure needed during resolution. Substitution still requires
 /// the exact resolved interface and standard linkage below.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Implementation {
     Fft,
     StringHash,
+    GlobalSeed,
 }
 
 impl Implementation {
     pub fn requested_by(class: &ast::ClassDef) -> Option<Self> {
         let external = class.external.as_ref()?;
-        if !class.pure
-            || !class.purity_declared
-            || external.language.as_deref().unwrap_or("C") != "C"
-        {
+        if !class.purity_declared || external.language.as_deref().unwrap_or("C") != "C" {
             return None;
         }
-        match external.function_name.as_ref()?.text.as_ref() {
-            "ModelicaFFT_kiss_fftr" => Some(Self::Fft),
-            "ModelicaStrings_hashString" => Some(Self::StringHash),
+        match (class.pure, external.function_name.as_ref()?.text.as_ref()) {
+            (true, "ModelicaFFT_kiss_fftr") => Some(Self::Fft),
+            (true, "ModelicaStrings_hashString") => Some(Self::StringHash),
+            (false, "ModelicaRandom_automaticGlobalSeed") => Some(Self::GlobalSeed),
             _ => None,
         }
     }
@@ -35,6 +37,7 @@ impl Implementation {
         match self {
             Self::Fft => "$RumocaFFT",
             Self::StringHash => "$RumocaStrings",
+            Self::GlobalSeed => "$RumocaGlobalSeed",
         }
     }
 
@@ -42,6 +45,7 @@ impl Implementation {
         let member = match self {
             Self::Fft => "amplitudesAndPhases",
             Self::StringHash => "hashString",
+            Self::GlobalSeed => "seedFromHost",
         };
         tree.definitions
             .classes
@@ -79,24 +83,12 @@ fn implementation_call(
 ) -> Option<Statement> {
     let implementation = Implementation::requested_by(class)?;
     let target = implementation.target(tree)?;
-    let status = function.outputs.first()?;
-    let result = class.external.as_ref()?.output.as_ref()?;
-    let [return_part] = result.parts.as_slice() else {
-        return None;
-    };
-    if !function.body.is_empty()
-        || function.is_constructor
-        || return_part.subs.is_some()
-        || return_part.def_id? != status.def_id?
-        || status.effective_type.canonical_type() != tree.type_table.integer()
-        || !status.dimensions().is_empty()
-        || status.default.is_some()
-    {
-        return None;
-    }
+    integer_return(function, tree, class)?;
     let arg = match implementation {
         Implementation::Fft => fft_argument(function, tree, class)?,
         Implementation::StringHash => hash_argument(function, tree)?,
+        // Only a model initial equation can supply the two host parameters.
+        Implementation::GlobalSeed => return None,
     };
     let outputs = function
         .outputs
@@ -119,6 +111,25 @@ fn implementation_call(
         outputs,
         span: function.span,
     })
+}
+
+fn integer_return(function: &Function, tree: &ast::ClassTree, class: &ast::ClassDef) -> Option<()> {
+    let status = function.outputs.first()?;
+    let result = class.external.as_ref()?.output.as_ref()?;
+    let [return_part] = result.parts.as_slice() else {
+        return None;
+    };
+    if !function.body.is_empty()
+        || function.is_constructor
+        || return_part.subs.is_some()
+        || return_part.def_id? != status.def_id?
+        || status.effective_type.canonical_type() != tree.type_table.integer()
+        || !status.dimensions().is_empty()
+        || status.default.is_some()
+    {
+        return None;
+    }
+    Some(())
 }
 
 fn hash_argument(function: &Function, tree: &ast::ClassTree) -> Option<Expression> {

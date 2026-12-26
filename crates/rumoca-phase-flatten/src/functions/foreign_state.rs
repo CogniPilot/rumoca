@@ -803,31 +803,6 @@ fn cell_projection_call(
     })
 }
 
-/// The effective type of a scalar Integer instance, issued when the model has
-/// none; the shape is interned when Flat effective types are finalized.
-fn scalar_integer_type(flat: &mut flat::Model) -> Result<rumoca_core::TypeId, FlattenError> {
-    let integer = flat.predefined_types.integer;
-    let scalar = rumoca_core::EffectiveType::new(integer, integer, [])
-        .map_err(|error| FlattenError::internal(format!("Integer effective type: {error:?}")))?;
-    if let Some((id, _)) = flat
-        .effective_types
-        .iter()
-        .find(|(_, effective)| **effective == scalar)
-    {
-        return Ok(*id);
-    }
-    let id = rumoca_core::TypeId::new(
-        flat.effective_types
-            .keys()
-            .map(|id| id.index())
-            .chain([integer.index()])
-            .max()
-            .map_or(0, |max| max + 1),
-    );
-    flat.effective_types.insert(id, scalar);
-    Ok(id)
-}
-
 fn add_cell_variable(
     flat: &mut flat::Model,
     owner: Cell,
@@ -841,31 +816,11 @@ fn add_cell_variable(
             span,
         ));
     }
-    let instance = flat
-        .variables
-        .values()
-        .map(|variable| variable.instance_id.0)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let type_id = scalar_integer_type(flat)?;
+    let mut variable = protected_integer(flat, name.clone(), start, span)?;
     let extent = owner.cell.extent() as usize;
-    flat.variables.insert(
-        name.clone(),
-        flat::Variable {
-            instance_id: rumoca_core::InstanceId::new(instance),
-            name: name.clone(),
-            type_id,
-            dims: vec![extent as i64],
-            start: Some(start),
-            fixed: Some(vec![true; extent]),
-            is_discrete_type: true,
-            is_primitive: true,
-            is_protected: true,
-            ..flat::Variable::empty_with_span(span)
-        },
-    );
-    flat.variable_type_names.insert(name, "Integer".to_string());
+    variable.dims = vec![extent as i64];
+    variable.fixed = Some(vec![true; extent]);
+    flat.variables.insert(name, variable);
     Ok(())
 }
 
