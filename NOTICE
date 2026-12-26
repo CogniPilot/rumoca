@@ -160,12 +160,12 @@ https://quaternius.com/packs/animatedfish.html
 https://quaternius.com/packs/universalbasecharacters.html
 https://creativecommons.org/publicdomain/zero/1.0/
 
-Multirotor/Rdd2/Resources/Visualization/preview.webp is a lit and
-scaled rendering of “Drone” by Cafitz3D, used under CC BY 4.0.
-The preview is distributed under CC BY 4.0.
-https://sketchfab.com/3d-models/drone-2588b8a0917d474e97886763c98a65af
-https://sketchfab.com/Cafitz3D
-https://creativecommons.org/licenses/by/4.0/
+The RDD2 Blender source, simulator mesh and catalog thumbnail adapt the
+RDD2Frame, 5010 motor and 1345 propeller meshes by CogniPilot Foundation.
+Copyright 2023 CogniPilot Foundation. Apache License, Version 2.0.
+The meshes were simplified, fitted to the nominal booms and equipped
+with avionics, wiring, a battery and a forward camera.
+https://github.com/CogniPilot/rdd2_simulator/tree/90ea8c29e4af3fae85d37596cacc671215ab2262/rdd2_gz_resource/models/rdd2
 
 The AC33 pressure fixture uses numerical offsets sampled from the G3/M2 rigid sail CAD published by I. M. Viola and R. G. J. Flay. The virtual taps use the normalized chord locations from their pressure workbook. See the original comparison and geometry citations in the Auckland world documentation.
 

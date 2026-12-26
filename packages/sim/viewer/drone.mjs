@@ -23,21 +23,20 @@ function assembleAirframe(T,model,mounts){
     mesh.getWorldPosition(pivot.position);
     group.add(pivot);
     pivot.attach(mesh);
-    pivot.position.fromArray(mounts,3*i);
+    if(mounts)pivot.position.fromArray(mounts,3*i);
     props.push(pivot);
   }
   return {group,props};
 }
 // RDD2 X frame with a 250 mm motor radius. Peer packets carry its rigid pose.
 export async function remoteDroneMesh(T){
-  const d=.25/Math.sqrt(2);
   const {scene:model}=await loadAirframe();
-  return assembleAirframe(T,model,[d,-d,0,-d,-d,0,-d,d,0,d,d,0]).group;
+  return assembleAirframe(T,model).group;
 }
 
 // FLU positions on the forward booms and aft plate edge.
-export const positionLights=[['Port position light',[.145,.150,-.036],0xff2420],
-  ['Starboard position light',[.145,-.150,-.036],0x23ff5b],['Aft position light',[-.073,0,-.023],0xf3f6ff]];
+export const positionLights=[['Port position light',[.145,.150,.012],0xff2420],
+  ['Starboard position light',[.145,-.150,.012],0x23ff5b],['Aft position light',[-.073,0,.018],0xf3f6ff]];
 function nightLights(T,group){
   const lens=new T.SphereGeometry(.010,8,6),size=32;
   const pixels=new Uint8Array(size*size*4);
