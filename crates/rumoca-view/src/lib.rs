@@ -10,12 +10,13 @@ pub use motion::Tachometers;
 mod pacing;
 pub use pacing::StepPacer;
 pub mod actions;
+pub const UI_FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf");
 mod generated;
 mod outputs;
 pub use outputs::{Outputs, Sample};
 pub mod scenery;
-pub mod timing;
 mod shortcuts;
+pub mod timing;
 pub use shortcuts::{Chord, Shortcut};
 
 pub trait Buttons {

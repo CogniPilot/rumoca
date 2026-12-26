@@ -5,8 +5,12 @@ use super::{
     catalog::{Point, Tile},
 };
 use rumoca_core::is_plain_class_path;
-use rumoca_view::Outputs;
 use rumoca_view::scenery::{Scenery, placement_rows};
+use rumoca_view::{
+    Outputs,
+    actions::Phase,
+    timing::{Measurement, Work},
+};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -16,12 +20,14 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
 pub struct Request {
     pub inputs: Vec<(String, f64)>,
     pub speed: f64,
+    pub profile: bool,
     pub reset: bool,
 }
 pub struct Frame {
@@ -74,6 +80,7 @@ pub struct Session {
     _source: tempfile::TempDir,
     child: Mutex<Child>,
     command: SyncSender<Request>,
+    timings: Mutex<Receiver<(Instant, Measurement)>>,
     latest: Arc<Mutex<Option<Reply>>>,
     worker: thread::JoinHandle<()>,
 }
@@ -92,6 +99,7 @@ impl Session {
             .spawn()?;
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
+        let (tx, timings) = mpsc::sync_channel(256);
         let (command, rx) = mpsc::sync_channel(1);
         let latest = Arc::new(Mutex::new(None));
         let output = Arc::clone(&latest);
@@ -104,7 +112,7 @@ impl Session {
                 writer: stdin,
                 reader: BufReader::new(stdout),
             };
-            if let Err(err) = port.run(outputs, solids, rx, &output) {
+            if let Err(err) = port.run(outputs, solids, rx, &output, tx) {
                 *output.lock().unwrap() = Some(Err(err.to_string()));
             }
         });
@@ -112,6 +120,7 @@ impl Session {
             _source: source,
             child: Mutex::new(child),
             command,
+            timings: Mutex::new(timings),
             latest,
             worker,
         })
@@ -123,6 +132,13 @@ impl Session {
                 .then(|| Err("Modelica session stopped".into()))
         })
     }
+    pub fn drain_timings(&self, mut record: impl FnMut(Instant, Measurement)) {
+        if let Ok(stream) = self.timings.lock() {
+            for (end, sample) in stream.try_iter() {
+                record(end, sample);
+            }
+        }
+    }
     pub fn control(&self, request: Request) -> bool {
         self.command.try_send(request).is_ok()
     }
@@ -133,6 +149,28 @@ impl Drop for Session {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+struct Step {
+    dt: f64,
+    started: Instant,
+    profile: Option<(Duration, Instant, Instant)>,
+}
+
+impl Step {
+    fn finish(self, clock: &mut playback::Playback, timings: &SyncSender<(Instant, Measurement)>) {
+        let end = Instant::now();
+        clock.observe(self.dt, end - self.started);
+        let Some((budget, solve, readback)) = self.profile else {
+            return;
+        };
+        let mut work = Work::default();
+        work.record(Phase::Input, solve - self.started);
+        work.record(Phase::Solve, readback - solve);
+        work.record(Phase::Io, end - readback);
+        // Only telemetry may be dropped if presentation stalls.
+        let _ = timings.try_send((end, Measurement::job(work, budget)));
     }
 }
 
@@ -196,11 +234,12 @@ impl Port {
         solids: Vec<[f64; 7]>,
         rx: Receiver<Request>,
         latest: &Mutex<Option<Reply>>,
+        timings: SyncSender<(Instant, Measurement)>,
     ) -> io::Result<()> {
         let (mut scenery, inputs, names) = self.setup(outputs, solids)?;
         let mut input_names = Some(inputs);
         let mut clock = playback::Playback::default();
-        let mut pending: Option<(f64, std::time::Instant)> = None;
+        let mut pending: Option<Step> = None;
         let query = json!({"command":"values","names":names}).to_string();
         loop {
             writeln!(self.writer, "{query}")?;
@@ -225,8 +264,8 @@ impl Port {
                 values,
                 input_names: input_names.take(),
             }));
-            if let Some((dt, start)) = pending.take() {
-                clock.observe(dt, start.elapsed());
+            if let Some(step) = pending.take() {
+                step.finish(&mut clock, &timings);
             }
             let Some((request, dt)) = clock.next(&rx) else {
                 break;
@@ -237,7 +276,7 @@ impl Port {
                 scenery.reset();
                 continue;
             }
-            let start = std::time::Instant::now();
+            let started = Instant::now();
             let mut inputs = request.inputs.clone();
             scenery
                 .update(point, &mut inputs)
@@ -250,9 +289,20 @@ impl Port {
                 )?;
                 self.read("ok")?;
             }
+            let solve = request.profile.then(Instant::now);
             writeln!(self.writer, "{}", json!({"command":"step","dt":dt}))?;
             self.read("ok")?;
-            pending = Some((dt, start));
+            pending = Some(Step {
+                dt,
+                started,
+                profile: solve.map(|solve| {
+                    (
+                        Duration::from_secs_f64(dt / request.speed),
+                        solve,
+                        Instant::now(),
+                    )
+                }),
+            });
         }
         Ok(())
     }

@@ -1,3 +1,5 @@
+pub(super) mod bars;
+pub(super) mod meter;
 use super::{
     Action, Picker, Screen,
     live::Runtime,
@@ -6,57 +8,18 @@ use super::{
     view::Subject,
 };
 use bevy::prelude::*;
-use rumoca_bevy::hud::Id;
-use std::collections::VecDeque;
-
-const COLUMNS: usize = 40;
-const SAMPLE: f64 = 0.25;
-
-#[derive(Default, Resource)]
-pub(super) struct Meter {
-    clear: u32,
-    seconds: f64,
-    start: f64,
-    frames: usize,
-    worst_ms: f64,
-    history: VecDeque<f64>,
-    status: String,
-}
-
-impl Meter {
-    fn sample(&mut self, dt: f64, t: f64, freeze: bool) {
-        self.frames += 1;
-        self.seconds += dt;
-        self.worst_ms = self.worst_ms.max(dt * 1000.);
-        if self.seconds < SAMPLE {
-            return;
-        }
-        let fps = self.frames as f64 / self.seconds;
-        self.status = format!(
-            "{fps:.0} FPS   |   {:.2}x real time",
-            (t - self.start).max(0.) / self.seconds
-        );
-        if !freeze {
-            if self.history.len() == COLUMNS {
-                self.history.pop_front();
-            }
-            self.history.push_back(self.worst_ms);
-        }
-        self.start = t;
-        self.seconds = 0.;
-        self.frames = 0;
-        self.worst_ms = 0.;
-    }
-}
+pub(super) use meter::Meter;
+use rumoca_view::actions::{Id, PHASES, RANGES, TIMELINE};
 
 #[derive(Component)]
 pub(super) enum Display {
     Stats,
     Pose,
-    Worst,
+    Summary,
+    Job,
+    Duration(usize),
+    Breakdown(usize),
 }
-#[derive(Component)]
-pub(super) struct Column(usize);
 
 pub(super) fn readouts(p: &mut ChildSpawnerCommands, s: &Picker) {
     if s.overlay.preferences.telemetry {
@@ -67,58 +30,147 @@ pub(super) fn readouts(p: &mut ChildSpawnerCommands, s: &Picker) {
     }
 }
 
+fn range_controls(p: &mut ChildSpawnerCommands, s: &Picker) {
+    let window = s.overlay.window;
+    let range = |ms| {
+        RANGES
+            .iter()
+            .find(|r| r.duration_ms == ms)
+            .unwrap_or(&RANGES[0])
+    };
+    p.spawn(row()).with_children(|r| {
+        let bars = format!("{}    {}", TIMELINE.bars, range(window.bars_ms).label);
+        button(r, &bars, Action::Bars, FIELD, TEXT, 32.);
+        if window.bars_ms == 0 {
+            let hold = format!("{}    {}", TIMELINE.peak, range(window.hold_ms).hold);
+            button(r, &hold, Action::Hold, FIELD, TEXT, 32.);
+        }
+    });
+}
+
+fn legend(p: &mut ChildSpawnerCommands) {
+    let wrap = Node {
+        flex_wrap: FlexWrap::Wrap,
+        row_gap: px(3),
+        width: percent(100),
+        ..default()
+    };
+    p.spawn(wrap).with_children(|p| {
+        for style in PHASES.iter().map(Some).chain([None]) {
+            let item = Node {
+                align_items: AlignItems::Center,
+                width: percent(33.33),
+                min_width: px(133),
+                column_gap: px(5),
+                ..default()
+            };
+            p.spawn(item).with_children(|p| {
+                let patch = Node {
+                    width: px(18),
+                    height: px(12),
+                    flex_shrink: 0.,
+                    ..default()
+                };
+                if let Some(style) = style {
+                    p.spawn((patch, bars::Swatch(style.phase)));
+                    p.spawn(label(style.label, 11., TEXT));
+                } else {
+                    p.spawn((patch, BackgroundColor(bars::rgb(TIMELINE.idle_color))));
+                    p.spawn(label(TIMELINE.idle, 11., TEXT));
+                }
+            });
+        }
+    });
+}
+
+#[derive(Component)]
+pub(super) struct TimelinePanel;
+
+#[derive(Resource, Default)]
+pub(super) struct Offset(Vec2);
+
+pub(super) fn position(
+    windows: Query<&Window>,
+    offset: Res<Offset>,
+    mut panels: Query<(&ComputedNode, &mut Node), With<TimelinePanel>>,
+) {
+    let Ok(window) = windows.single() else { return };
+    for (layout, mut node) in &mut panels {
+        let size = layout.size() * layout.inverse_scale_factor();
+        let room =
+            (Vec2::new(window.width(), window.height()) - size - Vec2::splat(10.)).max(Vec2::ZERO);
+        let base = if window.width() < 960. {
+            Vec2::new(12., 76.)
+        } else {
+            Vec2::splat(16.)
+        };
+        let delta = (base - offset.0).clamp(Vec2::ZERO, room);
+        if node.right != px(delta.x) || node.bottom != px(delta.y) {
+            node.right = px(delta.x);
+            node.bottom = px(delta.y);
+        }
+    }
+}
+
+fn title(p: &mut ChildSpawnerCommands) {
+    p.spawn(row()).with_children(|r| {
+        r.spawn((
+            bevy::picking::hover::Hovered::default(),
+            Node {
+                flex_grow: 3.,
+                height: px(30),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
+        .observe(|e: On<PointerDrag>, mut offset: ResMut<Offset>| {
+            offset.0 += e.delta;
+        })
+        .with_child(label(Id::Timeline.widget().label, 16., TEXT));
+        button(
+            r,
+            Id::Close.widget().label,
+            Action::Hud(Id::Timeline),
+            FIELD,
+            TEXT,
+            30.,
+        );
+    });
+}
+
 pub(super) fn timeline(root: &mut ChildSpawnerCommands, s: &Picker) {
-    let (mut panel, bg, border) = card(396.);
+    let (mut panel, bg, border) = card(TIMELINE.width as f32);
     panel.position_type = PositionType::Absolute;
     panel.right = px(16);
     panel.bottom = px(16);
-    root.spawn((panel, bg, border)).with_children(|p| {
-        p.spawn(row()).with_children(|r| {
-            r.spawn(Node {
-                flex_grow: 3.,
-                ..default()
-            })
-            .with_child(label(Id::Timeline.widget().label, 16., TEXT));
-            button(r, "Close", Action::Hud(Id::Timeline), FIELD, TEXT, 30.);
+    panel.row_gap = px(5);
+    root.spawn((panel, bg, border, TimelinePanel))
+        .with_children(|p| {
+            title(p);
+            p.spawn((label("", 13., MINT), Display::Summary));
+            range_controls(p, s);
+            legend(p);
+            p.spawn(label(TIMELINE.lane, 14., TEXT));
+            p.spawn((label("", 13., MUTED), Display::Duration(0)));
+            bars::bar(p, 0);
+            p.spawn((label("", 11., MUTED), Display::Breakdown(0)));
+            p.spawn((label("", 14., TEXT), Display::Job));
+            p.spawn((label("", 13., MUTED), Display::Duration(1)));
+            bars::bar(p, 1);
+            p.spawn((label("", 11., MUTED), Display::Breakdown(1)));
+            p.spawn(row()).with_children(|r| {
+                for id in Id::Timeline.children() {
+                    button(
+                        r,
+                        &id.caption(id == Id::Freeze && s.overlay.freeze),
+                        Action::Hud(id),
+                        FIELD,
+                        TEXT,
+                        34.,
+                    );
+                }
+            });
         });
-        p.spawn((label("", 14., MINT), Display::Stats));
-        p.spawn((label("", 14., MUTED), Display::Worst));
-        p.spawn((
-            Node {
-                height: px(70),
-                width: percent(100),
-                column_gap: px(2),
-                align_items: AlignItems::FlexEnd,
-                ..default()
-            },
-            BackgroundColor(FIELD),
-        ))
-        .with_children(|r| {
-            for i in 0..COLUMNS {
-                r.spawn((
-                    Column(i),
-                    Node {
-                        flex_grow: 1.,
-                        height: px(0),
-                        ..default()
-                    },
-                    BackgroundColor(MINT),
-                ));
-            }
-        });
-        p.spawn(row()).with_children(|r| {
-            for id in Id::Timeline.children() {
-                button(
-                    r,
-                    &id.caption(id == Id::Freeze && s.overlay.freeze),
-                    Action::Hud(id),
-                    FIELD,
-                    TEXT,
-                    34.,
-                );
-            }
-        });
-    });
 }
 
 fn telemetry(pose: &Transform) -> String {
@@ -132,34 +184,18 @@ fn telemetry(pose: &Transform) -> String {
 }
 
 pub(super) fn refresh(
-    time: Res<Time<Real>>,
     s: Res<Picker>,
+    catalog: Res<super::Catalog>,
     runtime: Res<Runtime>,
-    mut meter: ResMut<Meter>,
-    mut displays: Query<(&Display, &mut Text)>,
+    meter: Res<Meter>,
+    mut displays: Query<(&Display, &mut Text, &mut TextColor)>,
     poses: Query<&Transform, With<Subject>>,
-    mut bars: Query<(&Column, &mut Node, &mut BackgroundColor)>,
 ) {
-    if s.screen != Screen::Running {
-        if meter.frames != 0 || !meter.status.is_empty() {
-            *meter = default();
-        }
+    if s.screen != Screen::Running || (!meter.redraw && !s.is_changed()) {
         return;
     }
-    if meter.clear != s.overlay.clear {
-        *meter = Meter {
-            clear: s.overlay.clear,
-            start: runtime.time,
-            ..default()
-        };
-    }
-    meter.sample(time.delta_secs_f64(), runtime.time, s.overlay.freeze);
-    if meter.frames != 0 && !s.is_changed() {
-        return;
-    }
-    let worst = meter.history.iter().copied().fold(0., f64::max);
-    for (what, mut text) in &mut displays {
-        let next = match what {
+    for (what, mut text, mut color) in &mut displays {
+        let next = match *what {
             Display::Stats => meter.status.clone(),
             Display::Pose => {
                 let mut detail = poses.single().map_or_else(|_| String::new(), telemetry);
@@ -170,41 +206,33 @@ pub(super) fn refresh(
                 }
                 detail
             }
-            Display::Worst => format!("Frame peak {worst:.1} ms / 16.7 ms   |   Last 10 s"),
+            Display::Summary => format!(
+                "{}  |  {} FPS target",
+                meter.pinned.as_ref().unwrap_or(&meter.status),
+                TIMELINE.target_hz
+            ),
+            Display::Job => {
+                let job = meter.lanes[1];
+                let name = &catalog.entities[s.entity].name;
+                let seconds = s.overlay.window.span_ms() / 1000;
+                format!(
+                    "{name} #1   |   {}/{} over   |   {seconds} s",
+                    job.missed, job.measured
+                )
+            }
+            Display::Duration(i) => {
+                let lane = meter.lanes[i];
+                color.0 = if lane.late() {
+                    Color::srgb_u8(255, 220, 118)
+                } else {
+                    MINT
+                };
+                lane.timing()
+            }
+            Display::Breakdown(i) => meter.lanes[i].breakdown(),
         };
         if text.0 != next {
             text.0 = next;
         }
-    }
-    for (column, mut node, mut bg) in &mut bars {
-        let index = column.0 + meter.history.len();
-        let value = index
-            .checked_sub(COLUMNS)
-            .and_then(|i| meter.history.get(i))
-            .copied()
-            .unwrap_or(0.);
-        node.height = percent((100. * value / worst.max(33.34)) as f32);
-        bg.0 = if value > 1000. / 60. {
-            Color::srgb_u8(250, 190, 90)
-        } else {
-            MINT
-        };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn timeline_uses_wall_time_and_keeps_frozen_frames() {
-        let mut m = Meter::default();
-        for i in 1..=100 {
-            m.sample(0.125, i as f64 * 0.25, false);
-        }
-        assert_eq!(m.history.len(), 40);
-        assert_eq!(m.status, "8 FPS   |   2.00x real time");
-        m.sample(0.5, 25., true);
-        assert_eq!(m.history.back(), Some(&125.));
-        assert_eq!(m.status, "2 FPS   |   0.00x real time");
     }
 }

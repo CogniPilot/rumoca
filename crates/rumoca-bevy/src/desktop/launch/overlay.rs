@@ -20,6 +20,7 @@ pub(super) struct Display {
     pub physics: bool,
     pub timeline: bool,
     pub freeze: bool,
+    pub window: rumoca_view::timing::Window,
     pub clear: u32,
     pub reset: u32,
     pub view: u8,
@@ -46,6 +47,7 @@ impl Display {
         self.physics = false;
         self.timeline = false;
         self.freeze = false;
+        self.window = default();
         self.clear += 1;
         self.reset_view();
     }
@@ -102,7 +104,10 @@ impl Picker {
                 d.section = None;
             }
             Id::Freeze => d.freeze = !d.freeze,
-            Id::Clear => d.clear += 1,
+            Id::Clear => {
+                d.clear += 1;
+                d.freeze = false;
+            }
             Id::Pause => self.paused = !self.paused,
             Id::Respawn => d.reset += 1,
             Id::CycleCamera => d.view = (d.view + 1) % 3,
