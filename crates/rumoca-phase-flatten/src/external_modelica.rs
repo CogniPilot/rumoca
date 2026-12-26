@@ -6,34 +6,55 @@ use rumoca_core::{
 };
 use rumoca_ir_ast as ast;
 
-/// A compiler-private package. A bare dollar is not a Modelica identifier.
-pub const FFT_PACKAGE: &str = "$RumocaFFT";
+/// The source closure needed during resolution. Substitution still requires
+/// the exact resolved interface and standard linkage below.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Implementation {
+    Fft,
+    StringHash,
+}
 
-/// The declaration that needs the library available during resolution.
-/// Binding itself requires the resolved interface below.
-pub fn needs_fft(class: &ast::ClassDef) -> bool {
-    class.pure
-        && class.purity_declared
-        && class.external.as_ref().is_some_and(|ext| {
-            ext.language.as_deref().unwrap_or("C") == "C"
-                && ext
-                    .function_name
-                    .as_ref()
-                    .is_some_and(|token| token.text.as_ref() == "ModelicaFFT_kiss_fftr")
-        })
+impl Implementation {
+    pub fn requested_by(class: &ast::ClassDef) -> Option<Self> {
+        let external = class.external.as_ref()?;
+        if !class.pure
+            || !class.purity_declared
+            || external.language.as_deref().unwrap_or("C") != "C"
+        {
+            return None;
+        }
+        match external.function_name.as_ref()?.text.as_ref() {
+            "ModelicaFFT_kiss_fftr" => Some(Self::Fft),
+            "ModelicaStrings_hashString" => Some(Self::StringHash),
+            _ => None,
+        }
+    }
+
+    /// A bare dollar is not a Modelica identifier.
+    pub fn private_package(self) -> &'static str {
+        match self {
+            Self::Fft => "$RumocaFFT",
+            Self::StringHash => "$RumocaStrings",
+        }
+    }
+
+    fn target(self, tree: &ast::ClassTree) -> Option<DefId> {
+        let member = match self {
+            Self::Fft => "amplitudesAndPhases",
+            Self::StringHash => "hashString",
+        };
+        tree.definitions
+            .classes
+            .get(self.private_package())?
+            .classes
+            .get(member)?
+            .def_id
+    }
 }
 
 /// Retain the implementation in the same source closure as the external.
 pub fn implementation(tree: &ast::ClassTree, class: &ast::ClassDef) -> Option<DefId> {
-    if !needs_fft(class) {
-        return None;
-    }
-    tree.definitions
-        .classes
-        .get(FFT_PACKAGE)?
-        .classes
-        .get("amplitudesAndPhases")?
-        .def_id
+    Implementation::requested_by(class)?.target(tree)
 }
 
 pub(crate) fn bind(
@@ -42,10 +63,7 @@ pub(crate) fn bind(
     index: &ast::ClassDefIndex<'_>,
     class: &ast::ClassDef,
 ) {
-    let Some(target) = implementation(tree, class) else {
-        return;
-    };
-    let Some(call) = fft_call(function, tree, index, class, target) else {
+    let Some(call) = implementation_call(function, tree, index, class) else {
         return;
     };
     function.external = None;
@@ -53,24 +71,15 @@ pub(crate) fn bind(
     function.body.push(call);
 }
 
-fn fft_call(
+fn implementation_call(
     function: &Function,
     tree: &ast::ClassTree,
     index: &ast::ClassDefIndex<'_>,
     class: &ast::ClassDef,
-    target: DefId,
 ) -> Option<Statement> {
-    let ([input], [work], [status, amplitudes, phases]) = (
-        function.inputs.as_slice(),
-        function.locals.as_slice(),
-        function.outputs.as_slice(),
-    ) else {
-        return None;
-    };
-    let external = function.external.as_ref()?;
-    let [u, n, scratch, len, a, p] = external.args.as_slice() else {
-        return None;
-    };
+    let implementation = Implementation::requested_by(class)?;
+    let target = implementation.target(tree)?;
+    let status = function.outputs.first()?;
     let result = class.external.as_ref()?.output.as_ref()?;
     let [return_part] = result.parts.as_slice() else {
         return None;
@@ -81,31 +90,14 @@ fn fft_call(
         || return_part.def_id? != status.def_id?
         || status.effective_type.canonical_type() != tree.type_table.integer()
         || !status.dimensions().is_empty()
-        || !class
-            .components
-            .values()
-            .any(|c| c.is_protected && c.def_id == work.def_id)
-        || ![input, work, amplitudes, phases].iter().all(|param| {
-            param.effective_type.canonical_type() == tree.type_table.real()
-                && param.dimensions().len() == 1
-        })
-        || !matches!(input.shape_expr.as_slice(), [Subscript::Colon { .. }])
-        || ![work, status, amplitudes, phases]
-            .iter()
-            .all(|param| param.default.is_none())
-        || !bins(extent(amplitudes)?, input)
-        || !bins(extent(phases)?, input)
-        || !workspace(extent(work)?, input)
-        || !plain(u, input)
-        || !size(n, input)
-        || !plain(scratch, work)
-        || !size(len, work)
-        || !plain(a, amplitudes)
-        || !plain(p, phases)
-        || !standard_linkage(external)
+        || status.default.is_some()
     {
         return None;
     }
+    let arg = match implementation {
+        Implementation::Fft => fft_argument(function, tree, class)?,
+        Implementation::StringHash => hash_argument(function, tree)?,
+    };
     let outputs = function
         .outputs
         .iter()
@@ -123,13 +115,76 @@ fn fft_call(
         .collect::<Option<Vec<_>>>()?;
     Some(Statement::FunctionCall {
         comp: crate::functions::class_path_reference(index, target, function.span)?,
-        args: vec![u.clone()],
+        args: vec![arg],
         outputs,
         span: function.span,
     })
 }
 
-fn standard_linkage(external: &rumoca_core::ExternalFunction) -> bool {
+fn hash_argument(function: &Function, tree: &ast::ClassTree) -> Option<Expression> {
+    let ([input], [], [_]) = (
+        function.inputs.as_slice(),
+        function.locals.as_slice(),
+        function.outputs.as_slice(),
+    ) else {
+        return None;
+    };
+    let external = function.external.as_ref()?;
+    let [value] = external.args.as_slice() else {
+        return None;
+    };
+    (input.effective_type.canonical_type() == tree.type_table.string()
+        && input.dimensions().is_empty()
+        && plain(value, input)
+        && standard_linkage(external, "#include \"ModelicaStrings.h\""))
+    .then(|| value.clone())
+}
+
+fn fft_argument(
+    function: &Function,
+    tree: &ast::ClassTree,
+    class: &ast::ClassDef,
+) -> Option<Expression> {
+    let ([input], [work], [_, amplitudes, phases]) = (
+        function.inputs.as_slice(),
+        function.locals.as_slice(),
+        function.outputs.as_slice(),
+    ) else {
+        return None;
+    };
+    let external = function.external.as_ref()?;
+    let [u, n, scratch, len, a, p] = external.args.as_slice() else {
+        return None;
+    };
+    if !class
+        .components
+        .values()
+        .any(|c| c.is_protected && c.def_id == work.def_id)
+        || ![input, work, amplitudes, phases].iter().all(|param| {
+            param.effective_type.canonical_type() == tree.type_table.real()
+                && param.dimensions().len() == 1
+        })
+        || !matches!(input.shape_expr.as_slice(), [Subscript::Colon { .. }])
+        || ![work, amplitudes, phases]
+            .iter()
+            .all(|param| param.default.is_none())
+        || !bins(extent(amplitudes)?, input)
+        || !bins(extent(phases)?, input)
+        || !workspace(extent(work)?, input)
+        || !plain(u, input)
+        || !size(n, input)
+        || !plain(scratch, work)
+        || !size(len, work)
+        || !plain(a, amplitudes)
+        || !plain(p, phases)
+        || !standard_linkage(external, "#include \"ModelicaFFT.h\"")
+    {
+        return None;
+    }
+    Some(u.clone())
+}
+
+fn standard_linkage(external: &rumoca_core::ExternalFunction, header: &str) -> bool {
     external.annotations.iter().all(|annotation| {
         let [name] = annotation.name.as_slice() else {
             return false;
@@ -141,15 +196,15 @@ fn standard_linkage(external: &rumoca_core::ExternalFunction) -> bool {
         else {
             return false;
         };
-        matches!(
-            (name.as_str(), value.as_str()),
-            ("Library", "ModelicaExternalC")
-                | ("Include", "#include \"ModelicaFFT.h\"")
-                | (
-                    "IncludeDirectory",
-                    "modelica://Modelica/Resources/C-Sources"
-                )
-        )
+        (name == "Include" && value == header)
+            || matches!(
+                (name.as_str(), value.as_str()),
+                ("Library", "ModelicaExternalC")
+                    | (
+                        "IncludeDirectory",
+                        "modelica://Modelica/Resources/C-Sources"
+                    )
+            )
     })
 }
 

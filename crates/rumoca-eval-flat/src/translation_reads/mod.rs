@@ -35,6 +35,8 @@ pub enum TranslationRead {
     StringsLength,
     /// `result = ModelicaStrings_substring(string, startIndex, endIndex)`.
     StringsSubstring,
+    /// `external "builtin" utf8Octets(text, octets)`.
+    Utf8Octets,
 }
 
 /// Why a reader produced no result.
@@ -73,6 +75,9 @@ impl TranslationRead {
     /// The catalog row of an external declaration, identified by its exact
     /// language and entry point.
     pub fn from_external(language: &str, entry_point: &str) -> Option<Self> {
+        if language == "builtin" {
+            return (entry_point == Self::Utf8Octets.entry_point()).then_some(Self::Utf8Octets);
+        }
         if language != "C" {
             return None;
         }
@@ -100,6 +105,7 @@ impl TranslationRead {
             Self::ReadRealMatrix => MatRead::RealMatrix.entry_point(),
             Self::StringsCompare => "ModelicaStrings_compare",
             Self::StringsLength => "ModelicaStrings_length",
+            Self::Utf8Octets => "utf8Octets",
             Self::StringsSubstring => "ModelicaStrings_substring",
         }
     }
@@ -109,6 +115,7 @@ impl TranslationRead {
         const STRING: ReadArgument = Input(ReadElement::String);
         match self {
             Self::FullPathName | Self::StringsLength => &[STRING],
+            Self::Utf8Octets => &[STRING, ReadArgument::Output(Integer, 1)],
             Self::ReadMatrixSizes => MatRead::MatrixSizes.interface(),
             Self::ReadRealMatrix => MatRead::RealMatrix.interface(),
             Self::StringsCompare => &[STRING, STRING, Input(Boolean)],
@@ -120,7 +127,7 @@ impl TranslationRead {
     pub const fn returns(self) -> Option<ReadElement> {
         match self {
             Self::FullPathName | Self::StringsSubstring => Some(ReadElement::String),
-            Self::ReadMatrixSizes | Self::ReadRealMatrix => None,
+            Self::ReadMatrixSizes | Self::ReadRealMatrix | Self::Utf8Octets => None,
             Self::StringsCompare => Some(ReadElement::Enumeration(COMPARE_LITERALS)),
             Self::StringsLength => Some(Integer),
         }
@@ -183,6 +190,11 @@ impl TranslationRead {
                     Value::Bool(case_sensitive),
                 ],
             ) => Ok(vec![Value::Integer(compare(left, right, *case_sensitive))]),
+            (Self::Utf8Octets, [Value::String(text)]) => Ok(vec![Value::Array(
+                text.bytes()
+                    .map(|byte| Value::Integer(i64::from(byte)))
+                    .collect(),
+            )]),
             (Self::StringsLength, [Value::String(text)]) => {
                 Ok(vec![Value::Integer(extent(text.len()))])
             }

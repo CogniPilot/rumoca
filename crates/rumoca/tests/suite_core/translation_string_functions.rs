@@ -68,6 +68,31 @@ package Lib
     constant Integer empty = length("");
     Real count = n + 10*empty;
   end Length;
+  pure function digest
+    input String text;
+    output Integer result;
+    external "C" result = ModelicaStrings_hashString(text);
+  end digest;
+  function wrapped
+    input String text;
+    output Integer result;
+  algorithm
+    result := digest(text);
+  end wrapped;
+  model Seeds
+    parameter String label = "UniformNoise.uniformNoise1";
+    parameter Boolean automatic = true;
+    parameter Integer chosen(fixed=false);
+    parameter Integer ascii = digest("a");
+    parameter Integer unicode = digest("é𝄞");
+    parameter Integer empty = digest("");
+    Real v = chosen*time;
+    Real a = ascii*time;
+    Real b = unicode*time;
+    Real c = empty*time;
+  initial equation
+    chosen = if automatic then wrapped(label) else 7;
+  end Seeds;
   pure function misdeclared
     input String string1;
     input String string2;
@@ -83,6 +108,10 @@ end Lib;
 
 /// The value of `variable` at the end of a short simulation of `model`.
 fn last(model: &str, variable: &str) -> f64 {
+    last_with_parameters(model, variable, vec![])
+}
+
+fn last_with_parameters(model: &str, variable: &str, param_overrides: Vec<(String, f64)>) -> f64 {
     let compiled = Compiler::new()
         .model(model)
         .compile_str(PACKAGE, "Lib.mo")
@@ -92,6 +121,7 @@ fn last(model: &str, variable: &str) -> f64 {
         &SimOptions {
             t_end: 1.0,
             dt: Some(0.5),
+            param_overrides,
             ..SimOptions::default()
         },
     )
@@ -102,6 +132,58 @@ fn last(model: &str, variable: &str) -> f64 {
         .position(|name| name == variable)
         .unwrap_or_else(|| panic!("{variable} is recorded"));
     *result.data[column].last().expect("trace is nonempty")
+}
+
+#[test]
+fn ap_binding_requires_explicit_purity_and_standard_interface() {
+    let source = r#"
+      model Signature
+        pure function digest
+          input String text;
+          output Integer code;
+          external "C" code = ModelicaStrings_hashString(text);
+        end digest;
+        parameter Real n = digest("oops");
+        Real x = n*time;
+      end Signature;
+    "#;
+    for (from, to) in [
+        ("pure function", "function"),
+        ("(text);", "(text) annotation(Library=\"Custom\");"),
+        ("(text);", "(\"constant\");"),
+        ("Integer code", "Real code"),
+        ("hashString", "hashOther"),
+    ] {
+        let mut session = rumoca_compile::Session::default();
+        session
+            .add_document("Signature.mo", &source.replace(from, to))
+            .unwrap();
+        let flat = session
+            .compile_model_flat_strict_reachable_uncached_with_recovery("Signature")
+            .unwrap();
+        assert!(
+            flat.functions
+                .values()
+                .any(|function| function.external.is_some()),
+            "{from} -> {to}"
+        );
+    }
+}
+
+#[test]
+fn signed_ap_hash_uses_utf8_and_handles_empty_input() {
+    assert_eq!(last("Lib.Seeds", "a"), -357_913_953.0);
+    assert_eq!(last("Lib.Seeds", "b"), -1_148_674_835.0);
+    assert_eq!(last("Lib.Seeds", "c"), -1_431_655_766.0);
+}
+
+#[test]
+fn fixed_string_call_leaves_the_enclosing_initial_choice_tunable() {
+    assert_eq!(last("Lib.Seeds", "v"), -1_017_887_075.0);
+    assert_eq!(
+        last_with_parameters("Lib.Seeds", "v", vec![("automatic".into(), 0.0)]),
+        7.0
+    );
 }
 
 #[test]

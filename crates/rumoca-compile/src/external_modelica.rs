@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, ensure};
 use rumoca_core::SourceMap;
 use rumoca_ir_ast as ast;
-use rumoca_phase_flatten::external_modelica::{FFT_PACKAGE, needs_fft};
+use rumoca_phase_flatten::external_modelica::Implementation;
 
 use crate::embedded_packages::EMBEDDED_PACKAGES;
 
@@ -12,14 +12,17 @@ pub(crate) fn parsed_tree(
     mut definition: ast::StoredDefinition,
     mut sources: SourceMap,
 ) -> Result<ast::ParsedTree> {
-    if definition.classes.values().any(uses_fft) {
-        let package = fft_package(&mut sources)?;
+    let mut required = Vec::new();
+    collect_implementations(&definition.classes, &mut required);
+    for implementation in required {
+        let name = implementation.private_package();
+        let package = private_package(implementation, &mut sources)?;
         ensure!(
             definition
                 .classes
-                .insert(FFT_PACKAGE.to_owned(), package)
+                .insert(name.to_owned(), package)
                 .is_none(),
-            "reserved private package {FFT_PACKAGE}"
+            "reserved private package {name}"
         );
     }
     let mut tree = ast::ClassTree::from_parsed(definition);
@@ -27,43 +30,68 @@ pub(crate) fn parsed_tree(
     Ok(ast::ParsedTree::new(tree))
 }
 
-fn uses_fft(class: &ast::ClassDef) -> bool {
-    needs_fft(class) || class.classes.values().any(uses_fft)
+fn collect_implementations(
+    classes: &ast::AstIndexMap<String, ast::ClassDef>,
+    required: &mut Vec<Implementation>,
+) {
+    for class in classes.values() {
+        if let Some(implementation) = Implementation::requested_by(class)
+            && !required.contains(&implementation)
+        {
+            required.push(implementation);
+        }
+        collect_implementations(&class.classes, required);
+    }
 }
 
-fn fft_package(sources: &mut SourceMap) -> Result<ast::ClassDef> {
-    let fft = EMBEDDED_PACKAGES
+fn private_package(
+    implementation: Implementation,
+    sources: &mut SourceMap,
+) -> Result<ast::ClassDef> {
+    // Include only self-contained closures. FFT grid helpers, for example,
+    // refer to the public Rumoca and Modelica packages.
+    let (name, files): (&str, &[&str]) = match implementation {
+        Implementation::Fft => (
+            "FFT",
+            &[
+                "package",
+                "amplitudesAndPhases",
+                "realForward",
+                "twiddles",
+                "transform",
+                "mixedRadix",
+                "factors",
+                "powerOfTwo",
+            ],
+        ),
+        Implementation::StringHash => ("MathUtilities", &["package", "hashAP"]),
+    };
+    let embedded = EMBEDDED_PACKAGES
         .iter()
-        .find(|package| package.name == "FFT")
-        .context("missing embedded FFT package")?;
-    // Only the real transform closure is self-contained. Grid helpers refer
-    // to the public Rumoca and Modelica packages.
+        .find(|package| package.name == name)
+        .with_context(|| format!("missing embedded {name} package"))?;
     let mut members = ast::AstIndexMap::default();
-    for file in [
-        "package",
-        "amplitudesAndPhases",
-        "realForward",
-        "twiddles",
-        "transform",
-        "mixedRadix",
-        "factors",
-        "powerOfTwo",
-    ] {
-        let path = format!("Rumoca/FFT/{file}.mo");
-        let (_, source) = fft
+    for file in files {
+        let path = format!("Rumoca/{name}/{file}.mo");
+        let (_, source) = embedded
             .files
             .iter()
             .find(|(name, _)| *name == path)
             .with_context(|| format!("missing embedded {path}"))?;
         let uri = format!("embedded:/{path}");
         sources.add(&uri, source);
-        let parsed = crate::parse::parse_source_to_ast(source, &uri)?;
-        members.extend(parsed.classes);
+        members.extend(crate::parse::parse_source_to_ast(source, &uri)?.classes);
+    }
+    if implementation == Implementation::StringHash {
+        let uri = "embedded:/external_modelica/strings.mo";
+        let source = include_str!("external_modelica/strings.mo");
+        sources.add(uri, source);
+        members.extend(crate::parse::parse_source_to_ast(source, uri)?.classes);
     }
     let mut package = members
-        .shift_remove("FFT")
-        .context("missing FFT declaration")?;
-    package.name.text = FFT_PACKAGE.into();
+        .shift_remove(name)
+        .with_context(|| format!("missing {name} declaration"))?;
+    package.name.text = implementation.private_package().into();
     package.encapsulated = true;
     package.classes = members;
     Ok(package)

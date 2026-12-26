@@ -29,6 +29,16 @@ pub(crate) fn fold_invariant_bindings(
     for variable in flat.variables.values() {
         evaluator.value(variable.instance_id);
     }
+    let initial = flat
+        .initial_equations
+        .iter()
+        .enumerate()
+        .filter_map(|(index, equation)| {
+            evaluator
+                .specialize_initial_definition(equation)
+                .map(|residual| (index, residual))
+        })
+        .collect::<Vec<_>>();
     let mut specialized = evaluator.specialized;
     let values = evaluator.values;
     let string_bound = evaluator.string_bound;
@@ -59,6 +69,9 @@ pub(crate) fn fold_invariant_bindings(
         }
         variable.binding = folded;
     }
+    for (index, residual) in initial {
+        flat.initial_equations[index].residual = residual;
+    }
     let inventory = FunctionInventory {
         flat,
         resources: &ctx.resource_roots,
@@ -69,18 +82,31 @@ pub(crate) fn fold_invariant_bindings(
     Ok(())
 }
 
-/// A fixed comparison inside a changeable binding can be closed without
+/// A fixed String operation inside a changeable binding can be closed without
 /// substituting any of the other operands of its enclosing expression.
-struct FixedStringRelations<'e, 'flat> {
+struct FixedStringOperations<'e, 'flat> {
     evaluator: &'e mut BindingEvaluator<'flat>,
     changed: bool,
 }
 
-impl ExpressionRewriter for FixedStringRelations<'_, '_> {
+impl ExpressionRewriter for FixedStringOperations<'_, '_> {
     fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
         if matches!(expr, Expression::Binary { op, .. } if op.is_relational())
             && let Ok(closed) = self.evaluator.rewrite_expression(expr)
             && let Some(result) = super::constant_substituter::literal_string_relation(&closed)
+        {
+            self.changed = true;
+            return result;
+        }
+        if let Expression::FunctionCall { name, .. } = expr
+            && let Some(function) = self.evaluator.functions.resolved_function(name)
+            && function.body_is_pure()
+            && matches!(function.outputs.as_slice(), [output] if output.dimensions().is_empty())
+            && self.evaluator.reads_string_value(expr)
+            && let Ok(closed) = self.evaluator.rewrite_expression(expr)
+            && let Ok(value) = eval_expr(&closed, &self.evaluator.functions)
+            && is_foldable(&value, true)
+            && let Some(result) = expr.span().and_then(|span| value.to_expression(span))
         {
             self.changed = true;
             return result;
@@ -173,15 +199,8 @@ impl<'a> BindingEvaluator<'a> {
             return None;
         }
         let Ok(binding) = self.rewrite_expression(binding) else {
-            if reads_string_value {
-                let mut relations = FixedStringRelations {
-                    evaluator: self,
-                    changed: false,
-                };
-                let replacement = relations.rewrite_expression(binding);
-                if relations.changed {
-                    self.specialized.insert(id, replacement);
-                }
+            if reads_string_value && let Some(replacement) = self.specialize_strings(binding) {
+                self.specialized.insert(id, replacement);
             }
             return None;
         };
@@ -191,6 +210,44 @@ impl<'a> BindingEvaluator<'a> {
             self.string_bound.insert(id);
         }
         Some(value)
+    }
+
+    fn specialize_strings(&mut self, expr: &Expression) -> Option<Expression> {
+        let mut operations = FixedStringOperations {
+            evaluator: self,
+            changed: false,
+        };
+        let replacement = operations.rewrite_expression(expr);
+        operations.changed.then_some(replacement)
+    }
+
+    fn specialize_initial_definition(&mut self, equation: &flat::Equation) -> Option<Expression> {
+        let flat::source_view::SourceEquationSides::Equality { left, right } =
+            equation.source_presentation().sides()
+        else {
+            return None;
+        };
+        let parameter = |expr: &Expression| {
+            let Expression::VarRef {
+                name, subscripts, ..
+            } = expr
+            else {
+                return false;
+            };
+            let Some(variable) = name
+                .instance_id()
+                .and_then(|id| self.variables.get(&id).copied().flatten())
+            else {
+                return false;
+            };
+            subscripts.is_empty()
+                && matches!(variable.variability, Variability::Parameter(_))
+                && variable.fixed_uniform() == Some(false)
+        };
+        if !(parameter(left) || parameter(right)) || !self.reads_string_value(&equation.residual) {
+            return None;
+        }
+        self.specialize_strings(&equation.residual)
     }
 
     fn is_string(&self, variable: &flat::Variable) -> bool {
@@ -389,6 +446,10 @@ impl EvalEnvironment for FunctionInventory<'_> {
 
     fn deferred_parameter(&self, _name: &str) -> Option<DeferredParameterSource> {
         None
+    }
+
+    fn predefined_types(&self) -> Option<flat::PredefinedTypeIds> {
+        Some(self.flat.predefined_types)
     }
 
     fn translation_resources(&self) -> Option<&ResourceRoots> {
