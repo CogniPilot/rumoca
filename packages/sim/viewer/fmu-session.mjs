@@ -254,6 +254,12 @@ async function compileVerified(fetchFile, url, sha256, compileTimes, onBytes = (
  return module;
 }
 
+/** Refuses `values` unless they are a Float64Array with one value for each of `count` names. */
+export function fmuFrame(values, count, what) {
+ if (!(values instanceof Float64Array)) throw Error(`FMU ${what} frame must be a Float64Array, not ${values?.constructor?.name ?? values}`);
+ if (values.length !== count) throw Error(`FMU ${what} frame has ${values.length} values for ${count} names`);
+}
+
 /**
  * Open an FMU session.
  *   index        parsed and verified index (loadFmuIndex)
@@ -431,7 +437,7 @@ export async function openFmuSession({index, base, parameters = {}, instanceName
   return out;
  }
  function writePlan(p, values, what = 'input') {
-  if (!(values instanceof Float64Array) || values.length !== p.index.length) throw Error(`FMU ${what} frame has ${values?.length} values for ${p.index.length} names`);
+  fmuFrame(values, p.index.length, what);
   for (const value of values) if (!Number.isFinite(value)) throw Error(`FMU ${what} values must be finite.`);
   const cells = Array.from(values, (value, i) => toCell(p.groups[p.group[i]].type, value));
   // Partially written array variables keep their other elements: read them first.

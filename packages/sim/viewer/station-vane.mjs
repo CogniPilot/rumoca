@@ -10,13 +10,21 @@ export async function stationVane(mesh,east,north,sampleWind,signal) {
   const sim=await openFmuSession({base,index,instanceName:'lighthouseVane'});
   if (signal.aborted) { sim.free();return; }
   signal.addEventListener('abort',()=>sim.free(),{once:true});
+  return vaneMotion(sim,mesh,()=>sampleWind(east,north));
+}
+
+/** Turns `mesh` with the vane model `sim` in the wind that `sampleWind` gives as east, north and up. */
+export function vaneMotion(sim,mesh,sampleWind) {
   const inputs=sim.bind_inputs('["windEast","windNorth"]'),heading=sim.bind_outputs('["tailAngle"]');
+  const wind=new Float64Array(2);
   let last;
   return time=>{
     const elapsed=time-(last??time);
     last=time;
     if (elapsed<=0) return;
-    sim.write_bound(inputs,sampleWind(east,north).slice(0,2));
+    const [windEast,windNorth]=sampleWind();
+    wind[0]=windEast;wind[1]=windNorth;
+    sim.write_bound(inputs,wind);
     // During a clock resync only the current wind sample is known.
     let remaining=Math.min(elapsed,1);
     while (remaining>1e-8) {
