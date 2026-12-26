@@ -158,56 +158,69 @@ fn reject_intermediate_history_reads(
     written: &HashSet<VarName>,
     pending: impl FnOnce() -> HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
-    let mut reads = Vec::new();
-    collect_coordinate_reads(
-        flat,
-        expression,
-        guard && is_event_condition(expression),
-        &mut reads,
-    );
+    let reads = coordinate_reads(flat, expression, guard && is_event_condition(expression));
     if reads.is_empty() {
         return Ok(());
     }
     let intermediate = overlapping_names(written, &pending());
     for target in reads {
-        reject_sequential_read(target, &intermediate, expression_span(expression)?)?;
+        reject_sequential_read(&target, &intermediate, expression_span(expression)?)?;
     }
     Ok(())
 }
 
-fn collect_coordinate_reads<'a>(
-    flat: &'a flat::Model,
-    expression: &'a Expression,
-    coordinate: bool,
-    reads: &mut Vec<&'a VarName>,
-) {
-    if let Expression::BuiltinCall { function, args, .. } = expression
-        && matches!(
-            function,
-            BuiltinFunction::Pre | BuiltinFunction::Edge | BuiltinFunction::Change
-        )
-        && let Some((name, subscripts)) = args.first().and_then(derivative_reference)
-    {
-        if *function != BuiltinFunction::Pre {
-            reads.push(name.var_name());
-        }
-        // History selects the base coordinate. Its index expression
-        // still runs in the surrounding environment, as in pre(a[i]).
-        for subscript in subscripts {
-            if let Subscript::Expr { expr, .. } = subscript {
-                collect_coordinate_reads(flat, expr, coordinate, reads);
+/// Reads of the final coordinate, as distinct from reads of a reaching
+/// definition. The environment is fixed for the entire walk, including
+/// indices of history operands, so each shared call is visited once.
+fn coordinate_reads(
+    flat: &flat::Model,
+    expression: &Expression,
+    outside_ssa: bool,
+) -> Vec<VarName> {
+    struct Reads<'a> {
+        calls: rumoca_core::CallResultWalk<'a>,
+        outside_ssa: bool,
+        names: Vec<VarName>,
+    }
+
+    impl rumoca_core::ExpressionVisitor for Reads<'_> {
+        fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+            if let Some(call) = self.calls.first_visit(id) {
+                self.visit_expression(call);
             }
         }
-        return;
+
+        fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
+            if self.outside_ssa {
+                self.names.push(name.var_name().clone());
+            }
+            self.walk_var_ref(name, subscripts);
+        }
+
+        fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
+            if matches!(
+                function,
+                BuiltinFunction::Pre | BuiltinFunction::Edge | BuiltinFunction::Change
+            ) && let Some((name, subscripts)) = args.first().and_then(derivative_reference)
+            {
+                if *function != BuiltinFunction::Pre {
+                    self.names.push(name.var_name().clone());
+                }
+                // In pre(a[i]) only a is a previous coordinate.
+                self.walk_var_ref(name, subscripts);
+                return;
+            }
+            self.walk_builtin_call(function, args);
+        }
     }
-    if let Expression::VarRef { name, .. } = expression
-        && coordinate
-    {
-        reads.push(name.var_name());
-    }
-    for child in expression_children(flat, expression) {
-        collect_coordinate_reads(flat, child, coordinate, reads);
-    }
+
+    let mut reads = Reads {
+        calls: rumoca_core::CallResultWalk::new(flat),
+        outside_ssa,
+        names: Vec::new(),
+    };
+    rumoca_core::ExpressionVisitor::visit_expression(&mut reads, expression);
+    reads.names
 }
 
 fn reject_sequential_assignment(
@@ -250,10 +263,8 @@ fn reject_sequential_assignment(
         // A prior when releases its definitions to current coordinates,
         // but subscript reads do not order discrete target owners.
         if !scope.earlier_when_writes.is_empty() {
-            let mut reads = Vec::new();
-            collect_coordinate_reads(flat, expression, true, &mut reads);
-            for read in reads {
-                reject_sequential_read(read, scope.earlier_when_writes, span)?;
+            for read in coordinate_reads(flat, expression, true) {
+                reject_sequential_read(&read, scope.earlier_when_writes, span)?;
             }
         }
     }
