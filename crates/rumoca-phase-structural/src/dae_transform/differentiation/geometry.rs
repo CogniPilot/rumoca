@@ -126,6 +126,72 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         Ok(Derivative::Expression(result))
     }
 
+    /// For y = f(u), y' = u'/d and y'' = (u'' - (d'/d) u')/d.
+    /// atan uses d = 1 + u² and d'/d = 2 u y'. For tanh, d = cosh²(u)
+    /// and d'/d = 2 y u'. Using cosh² keeps the derivative when tanh
+    /// has rounded to ±1, as in the directional and reverse AD rules.
+    pub(super) fn differentiate_atan_or_tanh(
+        &mut self,
+        builtin: dae::PureBuiltin,
+        arguments: dae::ExpressionOperands<'source>,
+        order: u8,
+        provenance: dae::DaeProvenance,
+    ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
+        use dae::BinaryOperator as Op;
+        assert!((1..=2).contains(&order));
+        let argument = arguments.get(0).expect("checked unary operand");
+        let first = self.differentiate_order(argument, 1, provenance)?;
+        let highest = if order == 1 {
+            first
+        } else {
+            self.differentiate_order(argument, 2, provenance)?
+        };
+        if matches!((first, highest), (Derivative::Zero, Derivative::Zero)) {
+            return Ok(Derivative::Zero);
+        }
+        let value = self.differentiation_value(argument, provenance)?;
+        let multiply = Op::ElementwiseMultiply;
+        let denominator = match builtin {
+            dae::PureBuiltin::Atan => {
+                let one = self
+                    .target
+                    .at(provenance)
+                    .literal(dae::DaeLiteral::Real(1.0))?;
+                let square = self.target.at(provenance).binary(multiply, value, value)?;
+                self.target
+                    .at(provenance)
+                    .binary(Op::ElementwiseAdd, one, square)?
+            }
+            dae::PureBuiltin::Tanh => {
+                let cosh = self
+                    .target
+                    .at(provenance)
+                    .builtin(dae::PureBuiltin::Cosh, [value])?;
+                self.target.at(provenance).binary(multiply, cosh, cosh)?
+            }
+            _ => unreachable!("checked atan or tanh"),
+        };
+        let rate = self.derivative_quotient(first, denominator, provenance)?;
+        if order == 1 {
+            return Ok(rate);
+        }
+        let (factor, velocity) = if builtin == dae::PureBuiltin::Atan {
+            (value, rate)
+        } else {
+            (self.target.at(provenance).builtin(builtin, [value])?, first)
+        };
+        let correction = self.derivative_product(
+            multiply,
+            Derivative::Expression(factor),
+            velocity,
+            provenance,
+        )?;
+        let correction = self.derivative_product(multiply, correction, first, provenance)?;
+        let correction = self.twice(correction, provenance)?;
+        let acceleration = self.combine_sum(Op::Subtract, highest, correction, provenance)?;
+        self.derivative_quotient(acceleration, denominator, provenance)
+    }
+
     /// `derivative ./ value`, keeping a zero derivative zero.
     fn derivative_quotient(
         &mut self,

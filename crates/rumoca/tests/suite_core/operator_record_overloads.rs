@@ -542,3 +542,34 @@ fn a_nested_field_modification_of_a_record_output_binds_only_its_value() {
     assert!((final_value(&result, "p.re") - 2.0).abs() < 1e-9);
     assert!((final_value(&result, "p.im") - 7.0).abs() < 1e-9);
 }
+
+#[test]
+fn field_arrays_follow_the_selected_record_in_each_instance() {
+    let source = r#"
+operator record Pair
+  Real re;
+  Real im;
+end Pair;
+model Components
+  parameter Real k;
+  Pair v[3];
+  Real a = sum(v.re);
+  Real b = v[2].im;
+equation
+  v = {Pair(k*i + time, k + i) for i in 1:3};
+end Components;
+model RecordProjections
+  Components left(k=1);
+  Components right(k=10);
+end RecordProjections;
+"#;
+    let result = simulate_source(source, "RecordProjections");
+    for (name, expected) in [
+        ("left.a", 9.0),
+        ("left.b", 3.0),
+        ("right.a", 63.0),
+        ("right.b", 12.0),
+    ] {
+        assert_eq!(final_value(&result, name), expected, "{name}");
+    }
+}

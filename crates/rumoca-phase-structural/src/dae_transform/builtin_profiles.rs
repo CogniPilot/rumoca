@@ -34,7 +34,9 @@ pub(super) fn is_materializable_builtin(builtin: dae::PureBuiltin) -> bool {
                 | dae::PureBuiltin::Sqrt
                 | dae::PureBuiltin::Exp
                 | dae::PureBuiltin::Log
+                | dae::PureBuiltin::Atan
                 | dae::PureBuiltin::Atan2
+                | dae::PureBuiltin::Tanh
                 | dae::PureBuiltin::LinearSolve
         )
 }
