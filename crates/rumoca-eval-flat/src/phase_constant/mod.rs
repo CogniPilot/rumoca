@@ -26,6 +26,7 @@ use rumoca_core::{ComponentPath, ExpressionVisitor, scoped_component_path_candid
 
 pub use boolean_eval::try_eval_flat_expr_boolean;
 use borrowed_context::BorrowedContext;
+pub use dimension_scope::DimensionInference;
 use dimension_scope::DimensionScope;
 #[cfg(test)]
 use enum_identity::EnumCanonicalizer;
@@ -284,7 +285,7 @@ pub fn infer_array_dimensions_full_with_conds(
         // No functions here, so no call (and no shared call result) is evaluated.
         call_results: &rumoca_core::WithoutCallResults,
     };
-    infer_dimensions_scoped(expr, &DimensionScope::new(&ctx)).filter(|shape| !shape.is_empty())
+    infer_array_dimensions_full_with_functions(expr, &ctx)
 }
 
 /// Infer array dimensions with function output shape metadata available.
@@ -292,7 +293,7 @@ pub fn infer_array_dimensions_full_with_functions(
     expr: &rumoca_core::Expression,
     ctx: &ParamEvalContext<'_>,
 ) -> Option<Vec<i64>> {
-    infer_dimensions_scoped(expr, &DimensionScope::new(ctx)).filter(|shape| !shape.is_empty())
+    DimensionInference::new(*ctx).infer(expr, ctx.var_context)
 }
 
 fn infer_dimensions_scoped(
