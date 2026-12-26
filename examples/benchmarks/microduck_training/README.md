@@ -360,7 +360,10 @@ The flat task uses a 5 ms timestep, pyramidal friction, up to ten Newton
 iterations and up to twenty line-search iterations. The replay uses the
 reference tolerances. At each intermediate decision boundary, a held
 forward pass precedes observation. This pass ends after force recovery and
-leaves the tick cursor unchanged. Both paths recompute the frames after the servo update.
+leaves the tick cursor unchanged. The reference recomputes the frames
+after the servo update. Rumoca reuses the same positions, geometry,
+contacts and spatial inertias until integration. Both paths recompute
+forces and constraint rows using the updated friction and damping.
 The first target is the home position. Each subsequent target uses the
 previous decision's action. Any episode termination fails this short test.
 The checkpoint's full policy and long-run reset behavior are outside its scope.

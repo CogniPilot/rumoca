@@ -176,16 +176,14 @@ enum Phase {
 
 fn schedule(tick: usize) -> Vec<Phase> {
     use Phase::*;
-    let mut phases = Vec::new();
-    if tick.is_multiple_of(TICKS) {
-        // The reference's forward() refreshes gearbox loads before observing
-        // the state. Its subsequent step() repeats the kinematic pass.
-        if tick != 0 {
-            phases.extend([Hold, Kinematics, Forces, Forward]);
-        }
-        phases.push(Decide);
-    }
-    phases.extend([Servo, Kinematics, Forces, Integrate]);
+    // Forward refreshes loads without advancing qpos or the history cursor.
+    // The servo changes friction and damping, so both force stages must rerun.
+    let mut phases = match tick {
+        0 => vec![Decide, Servo, Kinematics],
+        t if t.is_multiple_of(TICKS) => vec![Hold, Kinematics, Forces, Forward, Decide, Servo],
+        _ => vec![Servo, Kinematics],
+    };
+    phases.extend([Forces, Integrate]);
     if (tick + 1).is_multiple_of(TICKS) {
         phases.push(Reward);
     }
@@ -450,7 +448,7 @@ fn policy_ticks_match_forward_drive_step_reward_order() {
     let ticks: Vec<_> = (0..DECISIONS * TICKS).map(schedule).collect();
     assert_eq!(ticks[0], [Decide, Servo, Kinematics, Forces, Integrate]);
     let boundary = [
-        Hold, Kinematics, Forces, Forward, Decide, Servo, Kinematics, Forces, Integrate,
+        Hold, Kinematics, Forces, Forward, Decide, Servo, Forces, Integrate,
     ];
     for (i, decision) in ticks.chunks_exact(TICKS).enumerate() {
         if i != 0 {
@@ -461,4 +459,7 @@ fn policy_ticks_match_forward_drive_step_reward_order() {
         assert_eq!(decision[3], [Servo, Kinematics, Forces, Integrate, Reward]);
     }
     assert_eq!(ticks.len(), 24);
+    for tick in &ticks {
+        assert_eq!(tick.iter().filter(|&&phase| phase == Kinematics).count(), 1);
+    }
 }
