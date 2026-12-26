@@ -1,4 +1,5 @@
 within RumPakStd.Entities.F16;
+// SPDX-License-Identifier: Apache-2.0
 model F16 "One free MultiBodyLie rigid body with the Stevens-Lewis loads"
   import Quat=Rumoca.LieGroups.SO3.Quat;
   import Euler=Rumoca.LieGroups.SO3.EulerB321;

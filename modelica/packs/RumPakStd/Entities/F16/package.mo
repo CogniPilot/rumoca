@@ -1,4 +1,5 @@
 within RumPakStd.Entities;
+// SPDX-License-Identifier: Apache-2.0
 package F16 "Stevens and Lewis nonlinear F-16 flight dynamics"
   extends Modelica.Icons.Package;
 

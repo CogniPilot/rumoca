@@ -1,5 +1,7 @@
 # F-16 flight dynamics
 
+The F-16 Modelica package and its original assets use the [Apache License 2.0](../../../../../LICENSE).
+
 [`F16.mo`](F16.mo) is the flyable aircraft plant for both the catalog system and Purdue. The Euler formulation is retained for Stevens and Lewis benchmarks.
 
 `RumPakStd.Entities.F16.English` and `RumPakStd.Entities.F16.F16Euler` are nonlinear 16-state reference plants. `SI` remains the SI entry point for existing models. The plants share their coefficient tables, interpolation, turbine power response, and rate-limited surface actuators. The SI plant converts the airframe and propulsion constants before evaluating forces and moments.
@@ -22,7 +24,7 @@ The packed state order is airspeed, alpha, beta, roll, pitch, yaw, body rates p/
 
 `actuatorAuthority` scales the aileron, elevator, and rudder actuator rates. Zero holds the realized channel deflection, and a value between zero and one reduces its rate. A jammed channel continues to generate aerodynamic loads at its held deflection. The shared tables describe whole-aircraft forces and moments. The runway model estimates the contributions of each wing, each horizontal tail and the vertical tail. Loss of a surface removes its estimated contribution and associated probe contacts. These estimates have no separate damaged-airframe wind tunnel validation. Detached geometry is visual debris. `RumPakStd.Tests.F16LieParity` exercises shared trajectories, a jammed elevator, and a vertical start.
 
-The runway model uses three damped struts. The nosewheel follows a filtered steering demand with a 0.22 s time constant. A taxi assist limits the commanded turn using the wheelbase and a nominal lateral acceleration of 2.1 m/s². It fades out between 25 and 35 m/s. This is a simulator aid. The strut geometry and speed brake schedule use the [JSBSim F-16](https://github.com/JSBSim-Team/jsbsim/blob/master/aircraft/f16/f16.xml) as a reference. The coefficients for tire resistance, grip and extra drag are estimates.
+The runway model uses three damped struts. The nosewheel follows a filtered steering demand with a 0.22 s time constant. A taxi assist limits the commanded turn using the wheelbase and a nominal lateral acceleration of 2.1 m/s². It fades out between 25 and 35 m/s. This is a simulator aid. The coefficients for tire resistance, grip and extra drag are estimates.
 
 The [F-16A/B flap schedule](https://info.publicintelligence.net/USAF-F16.pdf#page=168) is approximated with equivalent airspeed. Gear down or ALT FLAPS (F) commands 20° of symmetric trailing-edge droop below 240 knots, tapering to zero at 370 knots. Aileron commands mix differentially with droop. The [leading-edge schedule](https://dept.aem.umn.edu/~./faculty/balas/darpa_sec/software/F16Manual.pdf#page=6) responds to angle of attack and Mach independently, with −2° commanded on the ground. The lift and drag increments use realized trailing-edge extension. Independent leading-edge aerodynamic tables are unavailable.
 
