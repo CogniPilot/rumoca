@@ -2,15 +2,18 @@
 //! holonomic lane on the demoted model (pass A) only if there was a demotion.
 //! With no demotion, or if A stalls, run it on the pristine model (pass B).
 //!
-//! B depends only on the original input. When the observer records nothing,
-//! B starts alongside direct demotion. Its single read point is where the
-//! sequential rounds would run it, even when A was unnecessary.
+//! B depends only on the original input. When the observer records nothing
+//! and there is parallel capacity, B starts alongside direct demotion. Its
+//! single read point is where the sequential rounds would run it, even
+//! when A was unnecessary.
 //! Every other exit sets B's cancel flag, which B polls before each holonomic
 //! round, and then joins B and drops what it returns (a cancelled B returns
 //! `None`, never a stalled round). The flag is set only after the one read
 //! point has passed, so no cancelled or stale result can be read. An observer
 //! that records events gets the sequential rounds, so the order it sees is
-//! unchanged, and so does a target without threads (wasm32). B's thread gets
+//! unchanged. A target without threads or a worker pinned to one CPU
+//! also runs sequentially: an unused retry would compete for the same
+//! execution time as the reduction that cancels it. B's thread gets
 //! the stack the command thread has, since the reduction recurses deeply and
 //! an overflow aborts rather than unwinds; if that thread cannot be started,
 //! B runs where it is read, as the sequential rounds do.
@@ -41,7 +44,10 @@ pub(super) fn reduce_singular<'source>(
     reusable: Option<ReusableIncidence>,
     observer: &mut impl ReductionObserver,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    if observer.records_events() || !THREADS {
+    if observer.records_events()
+        || !THREADS
+        || !std::thread::available_parallelism().is_ok_and(|count| count.get() > 1)
+    {
         return rounds(model, singular, reusable, observer, |observer| {
             reduce_holonomic_constraint_with_observer(model, |_| {}, observer)
         });
