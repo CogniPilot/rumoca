@@ -66,7 +66,7 @@ export async function openEmptyWorld(canvas, reset) {
     canvas.setAttribute('aria-label', title + ' camera');
     Object.assign(canvas.dataset, {world: world.id, entity: entity?.id ?? '', entityMeshes, worldMeshes});
   }
-  let frame, actors, last, elapsed = 0, time = 0, reverse = false;
+  let frame, drawFrame, actors, last, elapsed = 0, time = 0, reverse = false;
   const viewport = await emptyViewport(canvas, signal, redraw);
   const coast = placement?.world.preview;
   let surface;
@@ -137,9 +137,9 @@ export async function openEmptyWorld(canvas, reset) {
     canvas.dataset.ready = 'true';
   }
 
-  const drawFrame = guardedFrame(draw);
+  drawFrame = guardedFrame(draw);
   function redraw() {
-    frame ??= requestAnimationFrame(drawFrame);
+    if (drawFrame) frame ??= requestAnimationFrame(drawFrame);
   }
 
   reset.addEventListener('click', cameraPane.reset, {signal});
