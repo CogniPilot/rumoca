@@ -48,7 +48,8 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             && match self.source.expression(id).unwrap().operation() {
                 dae::ExpressionOperation::Literal(_)
                 | dae::ExpressionOperation::Coordinate(_)
-                | dae::ExpressionOperation::Array(_) => true,
+                | dae::ExpressionOperation::Array(_)
+                | dae::ExpressionOperation::Comprehension { .. } => true,
                 dae::ExpressionOperation::Unary { operator, .. } => matches!(
                     operator,
                     dae::UnaryOperator::Plus | dae::UnaryOperator::Negate

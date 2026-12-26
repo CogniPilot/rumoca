@@ -413,6 +413,17 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .binary(dae::BinaryOperator::Multiply, one, value)
     }
 
+    pub(super) fn close_comprehension(
+        &mut self,
+        domain: dae::DomainId<'source>,
+        body: dae::ExprId<'target>,
+        provenance: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        self.target
+            .at(provenance)
+            .comprehension(self.domains[domain.index() as usize].id, body)
+    }
+
     fn rebuild_instantiated_scoped(
         &mut self,
         source_id: dae::ExprId<'source>,
@@ -470,6 +481,10 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                     .map(|element| self.rebuild_instantiated(element))
                     .collect::<Result<Vec<_>, _>>()?;
                 self.target.at(provenance).array(elements)
+            }
+            dae::ExpressionOperation::Comprehension { domain, body } => {
+                let body = self.rebuild_instantiated(body)?;
+                self.close_comprehension(domain, body, provenance)
             }
             dae::ExpressionOperation::Record(fields) => {
                 let fields = fields
@@ -638,9 +653,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             dae::ExpressionOperation::Range(range) => self.rebuild_range(range, provenance)?,
             dae::ExpressionOperation::Comprehension { domain, body } => {
                 let body = self.rebuild(body)?;
-                self.target
-                    .at(provenance)
-                    .comprehension(self.domains[domain.index() as usize].id, body)?
+                self.close_comprehension(domain, body, provenance)?
             }
             dae::ExpressionOperation::Index { base, subscripts } => {
                 let base = self.rebuild(base)?;

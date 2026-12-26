@@ -231,7 +231,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .expression(source_id)
             .expect("differentiable expression identity resolves");
         if self.function_context.is_empty()
-            && (is_time_invariant(self.source, source_id) || self.reads_only_invariants(source_id))
+            && self.facts.invariance.expression(self.source, source_id)
         {
             return Ok(Derivative::Zero);
         }
@@ -264,6 +264,16 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             dae::ExpressionOperation::Array(elements) => {
                 self.differentiate_array(elements, order, provenance)
             }
+            // A comprehension's checked domain is fixed. Differentiate its
+            // body at the same binders and close it over that domain again.
+            dae::ExpressionOperation::Comprehension { domain, body } => {
+                match self.differentiate_order(body, order, provenance)? {
+                    Derivative::Zero => Ok(Derivative::Zero),
+                    Derivative::Expression(value) => self
+                        .close_comprehension(domain, value, provenance)
+                        .map(Derivative::Expression),
+                }
+            }
             dae::ExpressionOperation::Conditional(operands) => self
                 .materialize_parameter_conditional(source_id, operands, Some(order), provenance)
                 .map(Derivative::Expression),
@@ -283,16 +293,6 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             }
             _ => unreachable!("differentiability preflight rejects this operation"),
         }
-    }
-
-    /// Whether the whole-model expression reduces to parameters, constants, and
-    /// algebraics proved parameter-constant, so its time derivative is zero.
-    ///
-    /// Restricted to models that carry at least one such algebraic, leaving the
-    /// derivative of every other model unchanged.
-    fn reads_only_invariants(&self, source_id: dae::ExprId<'source>) -> bool {
-        self.facts.invariance.has_invariant_algebraic()
-            && self.facts.invariance.expression(self.source, source_id)
     }
 
     /// A coordinate's own definition lies outside the `smooth` that reads it,
