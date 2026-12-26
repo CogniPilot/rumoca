@@ -27,6 +27,14 @@ model StiffIntegratorTests "Published integrator orders, error control, and hist
     dx := -10*x;
   end linearDecay;
 
+  function affineTracking
+    extends DE.RightHandSide;
+  algorithm
+    dx := {1-1000*(x[1]-t)};
+  end affineTracking;
+
+  Real tracked[1], trackingError[1];
+  Boolean trackingSolved;
   Real rosEnd[1], rosEstimate[1];
   Boolean rosSolved;
   Real rejected[1], rejectedStep, retrySize;
@@ -57,6 +65,10 @@ equation
     {0,-1,-2},[0;1;4],{0},1,false);
   (rosEnd,rosEstimate,rosSolved) = DE.Rosenbrock2.trial(
     function linearDecay(),0,{1},0.2,{-10},[-10]);
+  (tracked,trackingError,trackingSolved) = DE.Rosenbrock2.trial(
+    function affineTracking(),0,{0},0.25,{1},[-1000],{1000});
+  assert(trackingSolved and abs(tracked[1]-0.25) < 1e-12 and abs(trackingError[1]) < 1e-12,
+    "The augmented Rosenbrock stages exactly track an affine solution");
   (rejected,rejectedStep,retrySize,,,rejectedDerivativeAvailable) = DE.ESDIRK34.step(
     function stiff(),0,{2},0.1,{1e-12},1e-12,maxTrials=1,linearize=function jacobian());
   (restartedEnd,restartedStep) = DE.NumericalDifferentiation.step(

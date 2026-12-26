@@ -31,11 +31,16 @@ fn simulate(model: &str) -> std::process::Output {
 }
 
 #[test]
-fn the_sparse_linear_algebra_assertions_hold() {
-    let output = simulate("Rumoca.Tests.SparseLinearAlgebraTests");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+fn library_numerical_assertions_hold() {
+    for model in [
+        "Rumoca.Tests.SparseLinearAlgebraTests",
+        "Rumoca.Tests.StiffIntegratorTests",
+    ] {
+        let output = simulate(model);
+        assert!(
+            output.status.success(),
+            "{model}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

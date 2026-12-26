@@ -8,6 +8,12 @@ package SolverStepBench "A common compiled step ABI for the stiff work-precision
     dx := {-1000*(x[1]-cos(t))-sin(t), -x[2]+x[1]-cos(t)};
   end stiffRhs;
 
+  function stiffPartialTime
+    extends DE.RightHandSide;
+  algorithm
+    dx := {-1000*sin(t)-cos(t), sin(t)};
+  end stiffPartialTime;
+
   function stiffJacobian
     extends DE.RightHandSideJacobian;
   algorithm
@@ -20,6 +26,12 @@ package SolverStepBench "A common compiled step ABI for the stiff work-precision
     dx := {x[2],-x[1]};
   end oscillatorRhs;
 
+  function oscillatorPartialTime
+    extends DE.RightHandSide;
+  algorithm
+    dx := zeros(size(x,1));
+  end oscillatorPartialTime;
+
   function oscillatorJacobian
     extends DE.RightHandSideJacobian;
   algorithm
@@ -29,6 +41,7 @@ package SolverStepBench "A common compiled step ABI for the stiff work-precision
   function advance
     input DE.RightHandSide rhs;
     input DE.RightHandSideJacobian jacobian;
+    input DE.RightHandSide partialTime;
     input Real method "1 DP, 2 Tsitouras, 3 TR-BDF2, 4 ESDIRK34, 5 Rosenbrock2, 6 BDF, 7 NDF";
     input Real t, h, tolerance, state[2], first[2], reuse;
     input Real historyTimes[5], historyStates[5,2], historySize, order;
@@ -58,7 +71,7 @@ package SolverStepBench "A common compiled step ABI for the stiff work-precision
     elseif method == 5 then
       (next,accepted,suggested,,last,available) := DE.Rosenbrock2.step(
         rhs,t,state,h,fill(tolerance,2),tolerance,linearize=jacobian,
-        startDerivative=first,reuseStartDerivative=reuse>0);
+        startDerivative=first,reuseStartDerivative=reuse>0,partialTime=partialTime(t,state));
     else
       (next,accepted,suggested,,last,available,nextOrder) := DE.NumericalDifferentiation.step(
         rhs,t,state,h,fill(tolerance,2),tolerance,linearize=jacobian,
@@ -75,13 +88,15 @@ package SolverStepBench "A common compiled step ABI for the stiff work-precision
 
   model Stiff
     extends Inputs;
-    output Real result[7] = advance(function stiffRhs(),function stiffJacobian(),method,t,h,tolerance,
+    output Real result[7] = advance(function stiffRhs(),function stiffJacobian(),
+      function stiffPartialTime(),method,t,h,tolerance,
       state,first,reuse,historyTimes,historyStates,historySize,order);
   end Stiff;
 
   model Oscillator
     extends Inputs;
-    output Real result[7] = advance(function oscillatorRhs(),function oscillatorJacobian(),method,t,h,tolerance,
+    output Real result[7] = advance(function oscillatorRhs(),function oscillatorJacobian(),
+      function oscillatorPartialTime(),method,t,h,tolerance,
       state,first,reuse,historyTimes,historyStates,historySize,order);
   end Oscillator;
 end SolverStepBench;
