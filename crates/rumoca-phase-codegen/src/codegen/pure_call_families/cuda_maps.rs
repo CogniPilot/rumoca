@@ -47,6 +47,22 @@ struct Invocation {
 }
 
 impl PureCallFamilies {
+    fn prepare_packed_sweeps(&mut self, scratch_bytes: u32) {
+        if scratch_bytes == 0 {
+            return;
+        }
+        for owner in Arc::make_mut(&mut self.owners) {
+            let Some(values) = owner["packed_leaf"]["sweep"][1].as_u64() else {
+                continue;
+            };
+            let cells = values.div_ceil(2);
+            if cells <= u64::from(scratch_bytes / 8) {
+                owner["warp_map_cells"] = Json::from(cells);
+                owner["warp_sweep"] = owner["packed_leaf"]["sweep"][0].clone();
+            }
+        }
+    }
+
     pub(super) fn prepare_cuda_maps(
         &mut self,
         table: &solve::SolvePureCallTable,
@@ -59,17 +75,7 @@ impl PureCallFamilies {
         if launch.min_points == 0 {
             return Ok(());
         }
-        if launch.warp_scratch_bytes > 0 {
-            for owner in Arc::make_mut(&mut self.owners) {
-                if let Some(values) = owner["packed_leaf"]["sweep"][1].as_u64() {
-                    let cells = values.div_ceil(2);
-                    if cells <= u64::from(launch.warp_scratch_bytes / 8) {
-                        owner["warp_map_cells"] = Json::from(cells);
-                        owner["warp_sweep"] = owner["packed_leaf"]["sweep"][0].clone();
-                    }
-                }
-            }
-        }
+        self.prepare_packed_sweeps(launch.warp_scratch_bytes);
         let (stages, compositions) = prepare_map_stages(table);
         if stages.is_empty() {
             return Ok(());

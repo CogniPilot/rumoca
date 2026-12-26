@@ -4,7 +4,7 @@
 //! Matched crossover blocks. Sample a seed together with both engine orders.
 //! In-process timings contribute to medians, never to the replicate count.
 
-use super::{Args as PairArgs, Blocks, Group, blocks, median};
+use super::{Args as PairArgs, Blocks, Group, blocks, inputs::Health, median};
 use crate::benchmark_cmd::training_drift::replays::{self, Receipt};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -229,36 +229,50 @@ impl Reports {
                 b.second.as_ref().context("missing second order")?,
             ),
         ] {
-            for (mode, times) in group.measurements(b.task) {
-                let health = group.health.get(mode);
-                ensure!(
-                    match health {
-                        Some(rows) => rows.len() == times.len(),
-                        None => b.task == "microduck",
-                    },
-                    "incomplete diagnostics for {mode}"
-                );
-                for (i, seconds) in times.iter().enumerate() {
-                    write!(
-                        self.samples,
-                        "{}\t{seed}\t{worlds}\t{order}\t{mode}\t{}\t{count}\t{seconds}\t",
-                        b.task,
-                        i + 1
-                    )?;
-                    if let Some(rows) = health {
-                        let row = &rows[i];
-                        writeln!(
-                            self.samples,
-                            "{}\t{}\t{}",
-                            row.reward, row.falls, row.flagged
-                        )?;
-                    } else {
-                        writeln!(self.samples, "NA\tNA\tNA")?;
-                    }
-                }
+            self.record_order(group, b.task, (seed, worlds), count, order)?;
+        }
+        Ok(())
+    }
+
+    fn record_order(
+        &mut self,
+        group: &Group,
+        task: &str,
+        (seed, worlds): (u32, u32),
+        count: u64,
+        order: &str,
+    ) -> Result<()> {
+        for (mode, times) in group.measurements(task) {
+            let health = group.health.get(mode);
+            ensure!(
+                match health {
+                    Some(rows) => rows.len() == times.len(),
+                    None => task == "microduck",
+                },
+                "incomplete diagnostics for {mode}"
+            );
+            for (i, seconds) in times.iter().enumerate() {
+                write!(
+                    self.samples,
+                    "{}\t{seed}\t{worlds}\t{order}\t{mode}\t{}\t{count}\t{seconds}\t",
+                    task,
+                    i + 1
+                )?;
+                self.record_health(health.map(|rows| &rows[i]))?;
             }
         }
         Ok(())
+    }
+
+    fn record_health(&mut self, health: Option<&Health>) -> std::fmt::Result {
+        match health {
+            Some(row) => writeln!(
+                self.samples,
+                "{}\t{}\t{}",
+                row.reward, row.falls, row.flagged
+            ),
+            None => writeln!(self.samples, "NA\tNA\tNA"),
+        }
     }
 }
 

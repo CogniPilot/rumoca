@@ -95,25 +95,28 @@ mod tests {
     fn sparse_and_dense_meets_and_joins_match_lookup_semantics() {
         for m in [0, 1, 8, 127] {
             for n in [0, 1, 8, 127] {
-                let a = facts(m, 0);
-                let b = facts(n, 1);
-                let join: Facts = a
-                    .iter()
-                    .filter_map(|(s, v)| Some((s.clone(), v.hull(*b.get(s)?)?)))
-                    .collect();
-                let mut meet = a.clone();
-                for (s, &v) in &b {
-                    let x = meet.get(s).copied().map_or(v, |f| f.meet(v));
-                    meet.insert(s.clone(), x);
-                }
-                assert_eq!(conjoin(Some(a.clone()), Some(b.clone())), Some(meet));
-                assert_eq!(
-                    disjoin(Some(a.clone()), Some(b.clone())),
-                    Some(join.clone())
-                );
-                assert_eq!(disjoin(Some(a), Some(b)), Some(join));
+                check_combination(m, n);
             }
         }
+    }
+    fn check_combination(m: usize, n: usize) {
+        let a = facts(m, 0);
+        let b = facts(n, 1);
+        let join: Facts = a
+            .iter()
+            .filter_map(|(s, v)| Some((s.clone(), v.hull(*b.get(s)?)?)))
+            .collect();
+        let mut meet = a.clone();
+        for (s, &v) in &b {
+            let x = meet.get(s).copied().map_or(v, |f| f.meet(v));
+            meet.insert(s.clone(), x);
+        }
+        assert_eq!(conjoin(Some(a.clone()), Some(b.clone())), Some(meet));
+        assert_eq!(
+            disjoin(Some(a.clone()), Some(b.clone())),
+            Some(join.clone())
+        );
+        assert_eq!(disjoin(Some(a), Some(b)), Some(join));
     }
 
     #[test]

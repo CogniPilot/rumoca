@@ -247,7 +247,7 @@ fn check_words(
                 .all(|(bytes, n)| *n > 0 && bytes.len() == n * worlds),
         "incomplete G1 reference"
     );
-    for (w, output) in control.chunks_exact(STATE).enumerate() {
+    for (w, output) in control.as_chunks::<STATE>().0.iter().enumerate() {
         let start = (w * 4 + 3) * TICK;
         ensure!(
             &trace[start..start + STATE] == output,

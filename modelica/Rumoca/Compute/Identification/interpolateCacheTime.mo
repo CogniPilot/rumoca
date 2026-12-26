@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Compute.Identification;
-function cacheCurve "Interpolate access time between observed working sets of one CPU and worker group"
+function interpolateCacheTime "Interpolate access time between observed working sets of one CPU and worker group"
   input Real bytes;
   input Real lowerBytes;
   input Real upperBytes;
@@ -19,4 +19,4 @@ algorithm
     fraction := log(bytes/lowerBytes)/log(upperBytes/lowerBytes);
     ns := lowerNs*exp(fraction*log(upperNs/lowerNs));
   end if;
-end cacheCurve;
+end interpolateCacheTime;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Compute.Identification;
-function mapFeatures "Time for a contiguous independent map with a chain of dependent updates"
+function encodeMapFeatures "Time for a contiguous independent map with a chain of dependent updates"
   input Real points;
   input Real depth;
   input Real cacheBytes;
@@ -52,4 +52,4 @@ algorithm
   analytic[24] := analytic[9]*fraction;
   shape := {logN, logD, logN*logD, spill, fraction, analytic[9], analytic[10],
     analytic[14], analytic[16], analytic[17]/8, analytic[19]/6, analytic[21]/8};
-end mapFeatures;
+end encodeMapFeatures;

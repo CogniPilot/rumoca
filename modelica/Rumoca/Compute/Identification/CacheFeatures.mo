@@ -13,5 +13,5 @@ model CacheFeatures "Nanoseconds per access for repeated walks of a private buff
   output Real shape[12];
   output Real baseNs;
 equation
-  (analytic, shape, baseNs) = cacheFeatures(bytes, l1Bytes, l2Bytes, l3Bytes, domainWorkers, totalWorkers, lineBytes);
+  (analytic, shape, baseNs) = encodeCacheFeatures(bytes, l1Bytes, l2Bytes, l3Bytes, domainWorkers, totalWorkers, lineBytes);
 end CacheFeatures;

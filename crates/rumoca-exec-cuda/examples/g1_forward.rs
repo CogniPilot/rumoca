@@ -197,7 +197,7 @@ fn field(dir: &Path, name: &str, count: usize) -> Result<Vec<f32>> {
 
 fn reference_contacts(info: &[f32]) -> Result<f64> {
     let mut contacts = 0.;
-    for (world, row) in info.chunks_exact(4).enumerate() {
+    for (world, row) in info.as_chunks::<4>().0.iter().enumerate() {
         if row.iter().any(|x| *x < 0. || x.fract() != 0.) || row[3] != 0. {
             return Err(format!("invalid or unsupported reference world {world}: {row:?}").into());
         }
@@ -282,7 +282,9 @@ fn run(
     }
     let warm = field(&dir, "w", n * V)?;
     let warm_worlds = warm
-        .chunks_exact(V)
+        .as_chunks::<V>()
+        .0
+        .iter()
         .filter(|row| row.iter().any(|&x| x != 0.))
         .count();
     let input = |key, width| field(&dir, key, n * width);
@@ -419,7 +421,9 @@ fn execute(
 fn columns(state: &[f32], tick: usize, start: usize, length: usize) -> Vec<f32> {
     let offset = tick * STRIDE + start;
     state
-        .chunks_exact(TRACE)
+        .as_chunks::<TRACE>()
+        .0
+        .iter()
         .flat_map(|row| row[offset..offset + length].iter().copied())
         .collect()
 }
@@ -453,8 +457,15 @@ fn tick_check(name: &str, state: &[f32], item: &Reference, tick: usize) -> Resul
     let mut counts = [0usize; 4];
     let mut totals = [[0usize; 4]; 2];
     for (actual, expected) in columns(state, tick, PHYSICAL, 4)
-        .chunks_exact(4)
-        .zip(columns(&item.ticks, tick, PHYSICAL, 4).chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(
+            columns(&item.ticks, tick, PHYSICAL, 4)
+                .as_chunks::<4>()
+                .0
+                .iter(),
+        )
     {
         for i in 0..4 {
             if [actual[i], expected[i]].iter().any(|x| {

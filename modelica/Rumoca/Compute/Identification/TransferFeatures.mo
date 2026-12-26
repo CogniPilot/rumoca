@@ -10,5 +10,5 @@ model TransferFeatures "Duration of one synchronized transfer with a fixed direc
   output Real shape[12];
   output Real baseNs;
 equation
-  (analytic, shape, baseNs) = transferFeatures(bytes, setupNs, bytesPerNs, cacheBytes);
+  (analytic, shape, baseNs) = encodeTransferFeatures(bytes, setupNs, bytesPerNs, cacheBytes);
 end TransferFeatures;

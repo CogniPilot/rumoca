@@ -33,7 +33,9 @@ pub(super) fn write(driver: &CudaDriver, batch: &Buffers, ports: &Ports, dir: &P
         ("qacc_warmstart", 21, 21),
     ] {
         let bytes: Vec<_> = last
-            .chunks_exact(ADVANCE)
+            .as_chunks::<ADVANCE>()
+            .0
+            .iter()
             .flat_map(|row| &row[offset..][..width])
             .flat_map(|value| value.to_le_bytes())
             .collect();

@@ -74,22 +74,22 @@ pub fn schedule(
     suffix[side as usize] = Some((0u64, 0u32, None));
     for begin in (0..side).rev() {
         let mut best = None;
-        for rows in 1..=max_rows.min(side - begin) {
-            for end in (begin + rows..=side).rev() {
-                let band = Band::new(begin, end, rows);
-                if band.active > workers {
-                    continue;
-                }
-                let Some((rest, count, _)) = suffix[end as usize] else {
-                    continue;
-                };
-                let Some(total) = cost(band).and_then(|c| c.checked_add(rest)) else {
-                    continue;
-                };
-                let key = (total, count + 1, std::cmp::Reverse(end), rows);
-                if best.is_none_or(|(old, _)| key < old) {
-                    best = Some((key, band));
-                }
+        let choices = (1..=max_rows.min(side - begin))
+            .flat_map(|rows| (begin + rows..=side).rev().map(move |end| (end, rows)));
+        for (end, rows) in choices {
+            let band = Band::new(begin, end, rows);
+            if band.active > workers {
+                continue;
+            }
+            let Some((rest, count, _)) = suffix[end as usize] else {
+                continue;
+            };
+            let Some(total) = cost(band).and_then(|c| c.checked_add(rest)) else {
+                continue;
+            };
+            let key = (total, count + 1, std::cmp::Reverse(end), rows);
+            if best.is_none_or(|(old, _)| key < old) {
+                best = Some((key, band));
             }
         }
         suffix[begin as usize] = best.map(|((total, count, ..), band)| (total, count, Some(band)));
@@ -114,24 +114,32 @@ mod tests {
     fn every_cell_has_one_writer_for_every_leading_submatrix() {
         for side in 1..=32 {
             for cap in [1, 2, 3, 4, 6, 8] {
-                let bands = schedule(side, 32, cap, |b| Some(1 + u64::from(b.rows))).unwrap();
-                let mut visits = [[0u8; 32]; 32];
-                for band in bands {
-                    assert!(band.active <= 32 && band.rows <= cap);
-                    assert_eq!(band.columns().count(), band.active as usize);
-                    for c in band.columns() {
-                        let rows = (c.first..band.end).step_by(c.stride as usize);
-                        assert!(rows.clone().count() <= cap as usize);
-                        for i in rows {
-                            visits[i as usize][c.column as usize] += 1;
-                        }
-                    }
-                }
-                for (i, row) in visits.iter().enumerate() {
-                    for (j, &count) in row.iter().enumerate() {
-                        assert_eq!(count, u8::from(j <= i && i < side as usize));
-                    }
-                }
+                check_partition(side, cap);
+            }
+        }
+    }
+
+    fn check_partition(side: u32, cap: u32) {
+        let bands = schedule(side, 32, cap, |b| Some(1 + u64::from(b.rows))).unwrap();
+        let mut visits = [[0u8; 32]; 32];
+        for band in bands {
+            assert!(band.active <= 32 && band.rows <= cap);
+            assert_eq!(band.columns().count(), band.active as usize);
+            visit_band(&mut visits, band);
+        }
+        for (i, row) in visits.iter().enumerate() {
+            for (j, &count) in row.iter().enumerate() {
+                assert_eq!(count, u8::from(j <= i && i < side as usize));
+            }
+        }
+    }
+
+    fn visit_band(visits: &mut [[u8; 32]; 32], band: Band) {
+        for c in band.columns() {
+            let rows = (c.first..band.end).step_by(c.stride as usize);
+            assert!(rows.clone().count() <= band.rows as usize);
+            for i in rows {
+                visits[i as usize][c.column as usize] += 1;
             }
         }
     }

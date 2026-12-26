@@ -116,7 +116,7 @@ impl CudaDriver {
         let descriptor = format!("{model}_exchange_bytes");
         let bytes = self
             .optional_global_u32(module, &descriptor)?
-            .ok_or_else(|| CudaError::MissingSymbol(descriptor))?;
+            .ok_or(CudaError::MissingSymbol(descriptor))?;
         let producer = self.get_function(module, &format!("{model}_producer"))?;
         let consumer = self.get_function(second, &format!("{model}_consumer"))?;
         let bins = self
@@ -278,9 +278,9 @@ impl CudaStagePair {
     /// All preconditions of [Self::build] apply. The caller must also have
     /// completed any earlier use of the buffers. This function synchronizes
     /// the default stream after each stage.
-    pub unsafe fn profile<'a>(
+    pub unsafe fn profile(
         self,
-        driver: &'a CudaDriver,
+        driver: &CudaDriver,
         worlds: u32,
         buffers: &StagePairBuffers<'_>,
         rounds: usize,

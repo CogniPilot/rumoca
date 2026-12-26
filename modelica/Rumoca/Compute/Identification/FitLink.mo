@@ -6,5 +6,5 @@ model FitLink "Fit one direction using medians at two training sizes"
   input Real smallNs = 1, largeNs = 2;
   output Real setupNs, bytesPerNs;
 equation
-  (setupNs,bytesPerNs) = fitLink(smallBytes,largeBytes,smallNs,largeNs);
+  (setupNs,bytesPerNs) = fitTransferLink(smallBytes,largeBytes,smallNs,largeNs);
 end FitLink;

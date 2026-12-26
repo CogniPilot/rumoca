@@ -759,37 +759,40 @@ mod tests {
     #[test]
     fn argument_shapes_respect_the_instance_even_when_local_names_match() {
         // The same call is legal on two local scalars, illegal on the enclosing arrays.
-        for on_arrays in [false, true] {
-            let (mut model, function) = model_with_function();
-            let mut args = Vec::new();
-            for (ident, width, index) in [("u", 29, 51), ("v", 35, 52)] {
-                let name = rumoca_core::VarName::new(ident);
-                let instance = rumoca_core::InstanceId::new(index);
-                model.add_variable(
-                    name.clone(),
-                    flat::Variable {
-                        name,
-                        instance_id: instance,
-                        dims: vec![width],
-                        ..flat::Variable::empty_with_span(span())
-                    },
-                );
-                let mut argument = parameter_ref(rumoca_core::DefId::new(u64::from(index)), ident);
-                if on_arrays && let rumoca_core::Expression::VarRef { name, .. } = &mut argument {
-                    *name = name.clone().with_instance_id(instance);
-                }
-                args.push(argument);
-            }
-            model.add_equation(flat::Equation::new(
-                resolved_call(function, args),
-                span(),
-                flat::EquationOrigin::ComponentEquation {
-                    component: "y".to_string(),
+        check_instance_argument_shape(false);
+        check_instance_argument_shape(true);
+    }
+
+    fn check_instance_argument_shape(on_arrays: bool) {
+        let (mut model, function) = model_with_function();
+        let mut args = Vec::new();
+        for (ident, width, index) in [("u", 29, 51), ("v", 35, 52)] {
+            let name = rumoca_core::VarName::new(ident);
+            let instance = rumoca_core::InstanceId::new(index);
+            model.add_variable(
+                name.clone(),
+                flat::Variable {
+                    name,
+                    instance_id: instance,
+                    dims: vec![width],
+                    ..flat::Variable::empty_with_span(span())
                 },
-            ));
-            let checked = materialize_flat_function_call_args(&mut model);
-            assert_eq!(checked.is_err(), on_arrays, "{checked:?}");
+            );
+            let mut argument = parameter_ref(rumoca_core::DefId::new(u64::from(index)), ident);
+            if on_arrays && let rumoca_core::Expression::VarRef { name, .. } = &mut argument {
+                *name = name.clone().with_instance_id(instance);
+            }
+            args.push(argument);
         }
+        model.add_equation(flat::Equation::new(
+            resolved_call(function, args),
+            span(),
+            flat::EquationOrigin::ComponentEquation {
+                component: "y".to_string(),
+            },
+        ));
+        let checked = materialize_flat_function_call_args(&mut model);
+        assert_eq!(checked.is_err(), on_arrays, "{checked:?}");
     }
 
     #[test]

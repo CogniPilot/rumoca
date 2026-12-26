@@ -50,15 +50,11 @@ mod tests {
         let right = [7, u64::MAX, 0, 0];
         for mask in 0..1_u32 << (left.len() * right.len()) {
             let skip = |i: usize, j: usize| mask & (1 << (i * right.len() + j)) != 0;
-            let mut expected = None;
-            for (i, &a) in left.iter().enumerate() {
-                for (j, &b) in right.iter().enumerate() {
-                    let pair = (u128::from(a) + u128::from(b), i, j);
-                    if !skip(i, j) && expected.is_none_or(|old| pair < old) {
-                        expected = Some(pair);
-                    }
-                }
-            }
+            let expected = (0..left.len() * right.len())
+                .map(|index| (index / right.len(), index % right.len()))
+                .filter(|&(i, j)| !skip(i, j))
+                .map(|(i, j)| (u128::from(left[i]) + u128::from(right[j]), i, j))
+                .min();
             let mut visits = 0;
             let best = minimum_pair(&left, &right, |i, j| {
                 visits += 1;

@@ -7,5 +7,5 @@ model CacheCurve "Evaluate a cache latency curve within a measured interval"
   input Real lowerNs=1, upperNs=2;
   output Real ns;
 equation
-  ns = cacheCurve(bytes, lowerBytes, upperBytes, lowerNs, upperNs);
+  ns = interpolateCacheTime(bytes, lowerBytes, upperBytes, lowerNs, upperNs);
 end CacheCurve;

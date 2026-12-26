@@ -11,5 +11,5 @@ model MapFeatures "Time for a contiguous independent map with a chain of depende
   output Real shape[12];
   output Real baseNs;
 equation
-  (analytic, shape, baseNs) = mapFeatures(points, depth, cacheBytes, workers, device);
+  (analytic, shape, baseNs) = encodeMapFeatures(points, depth, cacheBytes, workers, device);
 end MapFeatures;

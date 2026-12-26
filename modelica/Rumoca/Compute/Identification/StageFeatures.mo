@@ -11,5 +11,5 @@ model StageFeatures "Features for prediction of a compiled stage on a known devi
   output Real duration[32];
   output Real leverage;
 equation
-  (design,duration,leverage) = stageFeatures(plan,device,allocation,projection,covariance);
+  (design,duration,leverage) = encodeStageFeatures(plan,device,allocation,projection,covariance);
 end StageFeatures;

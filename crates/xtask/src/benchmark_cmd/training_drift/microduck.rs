@@ -77,7 +77,7 @@ fn readouts(pair: Pair<'_>, worlds: usize, report: &mut Report) -> Result<()> {
     let actions = pair.floats("policy_action", steps * HEADS, true)?;
     require_identical("actions", &actions[..worlds * HEADS])?;
     let mut active = Vec::with_capacity(steps * MOTORS);
-    for row in actions.chunks_exact(HEADS) {
+    for row in actions.as_chunks::<HEADS>().0 {
         require_zero("action padding", &row[MOTORS..])?;
         active.extend_from_slice(&row[..MOTORS]);
     }

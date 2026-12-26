@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Compute.Identification;
-function stageFeatures "Resource and duration bases for one cooperative stage"
+function encodeStageFeatures "Resource and duration bases for one cooperative stage"
   input Real plan[6] "Pivot band, unroll, residency request, tile extent, buckets and bin width";
   input Real device[6] "Warp width, block slots, registers per thread, shared bytes, SM count, grid size";
   input Real allocation[4] "Registers, shared bytes, local bytes and resident blocks";
@@ -79,4 +79,4 @@ algorithm
   // Li et al. (2010), LinUCB. The search minimizes elapsed time and
   // therefore subtracts the scaled radius from the predicted log cost.
   leverage := sqrt(max(0,duration*(covariance*duration)));
-end stageFeatures;
+end encodeStageFeatures;

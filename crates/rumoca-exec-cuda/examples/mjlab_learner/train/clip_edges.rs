@@ -51,7 +51,7 @@ pub(super) fn check(driver: &CudaDriver, gradient: CUmodule) -> Result<()> {
     )?;
     driver.copy_d2h(&mut actual, terms.data)?;
     let expected = [0x3f23d70b, 0x3f23d70b, 0x3f23d70b, 0x3fb4bff9].map(f32::from_bits);
-    for lane in actual.chunks_exact(4) {
+    for lane in actual.as_chunks::<4>().0.iter() {
         check_tensor(Path::new("clipped critic loss"), lane, &expected)?;
     }
     Ok(())

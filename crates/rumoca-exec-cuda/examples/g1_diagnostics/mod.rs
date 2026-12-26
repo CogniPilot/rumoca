@@ -34,9 +34,12 @@ fn prior(initial: &[f32], ticks: &[f32], start: usize, width: usize) -> Result<V
         return Err("invalid G1 per-tick state shape".into());
     }
     let mut result = Vec::with_capacity(initial.len() * TICKS);
-    for (input, trace) in initial.chunks_exact(width).zip(ticks.chunks_exact(TRACE)) {
+    for (input, trace) in initial
+        .chunks_exact(width)
+        .zip(ticks.as_chunks::<TRACE>().0.iter())
+    {
         result.extend_from_slice(input);
-        for step in trace.chunks_exact(STRIDE).take(TICKS - 1) {
+        for step in trace.as_chunks::<STRIDE>().0.iter().take(TICKS - 1) {
             result.extend_from_slice(&step[start..start + width]);
         }
     }
@@ -79,8 +82,10 @@ fn identities(row: &[f32], reference: &[i32], count: usize) -> Result<(bool, boo
     let mut expected = Vec::with_capacity(CONTACTS);
     let mut actual = Vec::with_capacity(CONTACTS);
     for (index, (point, pair)) in row[MANIFOLD..WEIGHT]
-        .chunks_exact(3)
-        .zip(reference.chunks_exact(2))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(reference.as_chunks::<2>().0.iter())
         .enumerate()
     {
         if point[0].fract() != 0. || point[1].fract() != 0. || !point[2].is_finite() {
@@ -119,8 +124,10 @@ fn check_contacts(name: &str, dir: &Path, state: &[f32], ticks: &[f32]) -> Resul
     let mut unordered = 0;
     let mut mismatched = 0;
     for (i, (row, pairs)) in state
-        .chunks_exact(STEP)
-        .zip(reference.chunks_exact(2 * CONTACTS))
+        .as_chunks::<STEP>()
+        .0
+        .iter()
+        .zip(reference.as_chunks::<{ 2 * CONTACTS }>().0.iter())
         .enumerate()
     {
         let n = ticks[i * STRIDE + PHYSICAL + 1] as usize;
@@ -141,7 +148,7 @@ fn check_rows(name: &str, dir: &Path, state: &[f32], ticks: &[f32]) -> Result<bo
     for (start, quantity) in [(0, "weight"), (ROWS, "target acceleration")] {
         let mut native = Vec::new();
         let mut target = Vec::new();
-        for (i, row) in state.chunks_exact(STEP).enumerate() {
+        for (i, row) in state.as_chunks::<STEP>().0.iter().enumerate() {
             let n = ticks[i * STRIDE + PHYSICAL + 2];
             if n.fract() != 0. || !(0.0..=ROWS as f32).contains(&n) {
                 return Err("invalid G1 row count in reference".into());
@@ -222,7 +229,9 @@ fn smooth(args: &Args, name: &str, state: &[f32]) -> Result<()> {
         )?;
     }
     let lower: Vec<_> = state
-        .chunks_exact(SMOOTH)
+        .as_chunks::<SMOOTH>()
+        .0
+        .iter()
         .flat_map(|row| row[2 * V..].iter().copied())
         .collect();
     exact &= compare_values(
@@ -249,7 +258,9 @@ fn newton(dir: &Path, name: &str, state: &[f32]) -> Result<()> {
             let start = offset + base;
             let select = |values: &[f32]| -> Vec<f32> {
                 values
-                    .chunks_exact(NEWTON)
+                    .as_chunks::<NEWTON>()
+                    .0
+                    .iter()
                     .flat_map(|row| row[start..start + width].iter().copied())
                     .collect()
             };
@@ -291,12 +302,16 @@ pub(super) fn check(
         return newton(&dir, name, &state);
     }
     let ticks: Vec<_> = state
-        .chunks_exact(STEP)
+        .as_chunks::<STEP>()
+        .0
+        .iter()
         .flat_map(|s| &s[..STRIDE])
         .copied()
         .collect();
     let advanced: Vec<_> = state
-        .chunks_exact(STEP)
+        .as_chunks::<STEP>()
+        .0
+        .iter()
         .flat_map(|s| &s[STRIDE..MANIFOLD])
         .copied()
         .collect();

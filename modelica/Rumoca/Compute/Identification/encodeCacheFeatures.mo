@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Compute.Identification;
-function cacheFeatures "Nanoseconds per access for repeated walks of a private buffer"
+function encodeCacheFeatures "Nanoseconds per access for repeated walks of a private buffer"
   input Real bytes;
   input Real l1Bytes;
   input Real l2Bytes;
@@ -49,4 +49,4 @@ algorithm
   shape := {footprint, pages, shared/2, busy/2, pressure[1], pressure[2],
     pressure[3], miss[1], miss[2], miss[3], near[3], analytic[28]};
   baseNs := 1;
-end cacheFeatures;
+end encodeCacheFeatures;

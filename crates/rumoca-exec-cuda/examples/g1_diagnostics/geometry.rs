@@ -68,7 +68,7 @@ impl Frame<'_> {
     fn offsets(&self) -> Result<BTreeMap<Identity, (usize, usize)>> {
         let mut map = BTreeMap::new();
         let mut r = self.limits;
-        for (i, point) in self.points.chunks_exact(POINT).enumerate() {
+        for (i, point) in self.points.as_chunks::<POINT>().0.iter().enumerate() {
             let key = (integer(point[0], 501)? as i32, self.slots[i]);
             if !(0..4).contains(&key.1) || map.insert(key, (i, r)).is_some() {
                 return Err(format!("invalid or duplicate G1 pair and slot {key:?}").into());
@@ -186,7 +186,7 @@ impl Tape {
         let points = self.points.get(range).ok_or("short G1 contact tape")?;
         let coeff = &self.rows[i * 2 * ROWS..];
         let mut slots = Vec::with_capacity(n);
-        for (j, point) in points.chunks_exact(POINT).enumerate() {
+        for (j, point) in points.as_chunks::<POINT>().0.iter().enumerate() {
             let offset = 2 * (i * CONTACTS + j);
             if point[0] != self.pairs[offset] as f32 {
                 return Err("G1 contact replay and tape disagree on pair ID".into());
@@ -231,8 +231,10 @@ pub(super) fn check(dir: &Path, case: &str, state: &[f32], ticks: &[f32]) -> Res
     let mut tape = Tape::read(dir, steps)?;
     let mut audit = Audit::default();
     for (i, (record, tick)) in state
-        .chunks_exact(GEOMETRY)
-        .zip(ticks.chunks_exact(STRIDE))
+        .as_chunks::<GEOMETRY>()
+        .0
+        .iter()
+        .zip(ticks.as_chunks::<STRIDE>().0.iter())
         .enumerate()
     {
         audit.compare(i, sample(record, tick)?, tape.sample(i, tick)?)?;

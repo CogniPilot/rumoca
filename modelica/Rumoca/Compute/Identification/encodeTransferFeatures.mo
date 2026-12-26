@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Compute.Identification;
-function transferFeatures "Duration of one synchronized transfer with a fixed direction and host allocation policy"
+function encodeTransferFeatures "Duration of one synchronized transfer with a fixed direction and host allocation policy"
   input Real bytes;
   input Real setupNs;
   input Real bytesPerNs;
@@ -30,4 +30,4 @@ algorithm
   analytic[10] := min(1,bytes/1048576);
   shape := {fraction,position,analytic[4],analytic[5],pressure,analytic[7],
     analytic[8],analytic[9],analytic[10],0.0,0.0,0.0};
-end transferFeatures;
+end encodeTransferFeatures;

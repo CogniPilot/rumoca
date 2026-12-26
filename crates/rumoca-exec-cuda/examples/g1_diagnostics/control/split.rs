@@ -19,8 +19,10 @@ fn check_tick(state: &[f32], trace: &[f32], tick: usize) -> Result<()> {
         return Err("incomplete split trace".into());
     }
     for (world, (actual, expected)) in state
-        .chunks_exact(FINAL)
-        .zip(trace.chunks_exact(TRACE))
+        .as_chunks::<FINAL>()
+        .0
+        .iter()
+        .zip(trace.as_chunks::<TRACE>().0.iter())
         .enumerate()
     {
         let start = tick * STRIDE;

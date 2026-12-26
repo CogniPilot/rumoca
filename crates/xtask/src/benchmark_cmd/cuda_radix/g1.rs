@@ -351,28 +351,7 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     execute(root, args)
 }
 
-fn execute(root: &Path, args: &Args) -> Result<()> {
-    ensure!(
-        !args.fast_check || args.isolated || args.newton_check,
-        "fast builds are limited to isolated step and Newton diagnostics"
-    );
-    const POSITION_BYTES: u64 = 36 * size_of::<f32>() as u64;
-    const BATCH_BYTES: u64 = 4096 * POSITION_BYTES;
-    let worlds = match fs::metadata(args.reference.join("free/q.bin"))?.len() {
-        POSITION_BYTES => 1,
-        BATCH_BYTES => 4096,
-        n => anyhow::bail!("invalid G1 position capture size {n}"),
-    };
-    let cases = if let Some(warp) = &args.warp_reference {
-        let comparison = g1::compare(&args.reference, warp, worlds)?;
-        ensure!(
-            args.check_only || comparison.same_contacts,
-            "unverified or divergent G1 reference contact pairs. Use --check-only"
-        );
-        comparison.cases
-    } else {
-        g1::inspect(&args.reference, worlds, false)?.cases
-    };
+fn resolve_modules(root: &Path, args: &Args) -> Result<(PathBuf, Option<PathBuf>)> {
     let cubin = args.output.join(if args.trace_build.is_some() {
         "control.cubin"
     } else if args.contact_check {
@@ -401,6 +380,32 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
         );
     }
     println!("G1 native cubin SHA-256 {digest}");
+    Ok((cubin, second.then_some(consumer)))
+}
+
+fn execute(root: &Path, args: &Args) -> Result<()> {
+    ensure!(
+        !args.fast_check || args.isolated || args.newton_check,
+        "fast builds are limited to isolated step and Newton diagnostics"
+    );
+    const POSITION_BYTES: u64 = 36 * size_of::<f32>() as u64;
+    const BATCH_BYTES: u64 = 4096 * POSITION_BYTES;
+    let worlds = match fs::metadata(args.reference.join("free/q.bin"))?.len() {
+        POSITION_BYTES => 1,
+        BATCH_BYTES => 4096,
+        n => anyhow::bail!("invalid G1 position capture size {n}"),
+    };
+    let cases = if let Some(warp) = &args.warp_reference {
+        let comparison = g1::compare(&args.reference, warp, worlds)?;
+        ensure!(
+            args.check_only || comparison.same_contacts,
+            "unverified or divergent G1 reference contact pairs. Use --check-only"
+        );
+        comparison.cases
+    } else {
+        g1::inspect(&args.reference, worlds, false)?.cases
+    };
+    let (cubin, consumer) = resolve_modules(root, args)?;
     if args.compile_only {
         return Ok(());
     }
@@ -432,8 +437,8 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
         println!("G1 diagnostic cubin SHA-256 {}", hash(&trace)?);
         runner.arg("--trace-cubin").arg(trace);
     }
-    if second {
-        runner.arg("--consumer-cubin").arg(&consumer);
+    if let Some(path) = consumer {
+        runner.arg("--consumer-cubin").arg(path);
     }
     if args.split {
         runner.arg("--split");

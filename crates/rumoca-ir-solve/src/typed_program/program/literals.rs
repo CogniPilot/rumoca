@@ -91,77 +91,83 @@ impl TypedProgram {
         // Bound additional element work across all derived tables in the body.
         let mut remaining = before.saturating_mul(4);
         for issued in self.operations().iter().take(before) {
-            match issued.operation() {
-                SolveOperation::Constant { destination, value } if finite_literal(value.kind()) => {
-                    literals[destination.index()] = Some(Literal::Scalar(value.kind()));
-                }
-                SolveOperation::Convert {
-                    destination,
-                    operator: SolveConversionOperator::IntegerToReal,
-                    operand,
-                } => {
-                    literals[destination.index()] = exact_integer_literal(
-                        literals[operand.index()].as_ref(),
-                        self.register_types()[destination.index()].element_type(),
-                    );
-                }
-                SolveOperation::ConstructAggregate {
-                    destination,
-                    elements,
-                } => record_aggregate(
-                    &mut literals,
-                    destination.index(),
-                    elements.iter().map(|id| id.index()),
-                ),
-                SolveOperation::Fill { destination, value } => {
-                    if let Some(Literal::Scalar(SolveValueKind::Integer(n))) =
-                        literals[value.index()]
-                    {
-                        literals[destination.index()] = Some(Literal::IntegerFill(n));
-                    }
-                }
-                SolveOperation::Binary {
-                    destination,
-                    operator,
-                    lhs,
-                    rhs,
-                } => {
-                    if let (Some(left), Some(right)) =
-                        (&literals[lhs.index()], &literals[rhs.index()])
-                    {
-                        let ty = self.register_types()[destination.index()].element_type();
-                        literals[destination.index()] =
-                            integer_table(ty, *operator, left, right, &mut remaining);
-                    }
-                }
-                SolveOperation::ProjectElement {
-                    destination,
-                    aggregate,
-                    indices,
-                } => {
-                    if let Some(Literal::Table(values)) = &literals[aggregate.index()] {
-                        let dims = self.register_types()[aggregate.index()].dimensions();
-                        let offset = row_major_offset(dims, indices.iter().copied().map(i64::from));
-                        literals[destination.index()] = offset
-                            .and_then(|i| values.get(i))
-                            .copied()
-                            .map(Literal::Scalar);
-                    }
-                }
-                // Select is eager. Its operands and condition still run.
-                // Compare literal bits, including the sign of zero.
-                SolveOperation::Select {
-                    destination,
-                    if_true,
-                    if_false,
-                    ..
-                } if literals[if_true.index()] == literals[if_false.index()] => {
-                    literals[destination.index()] = literals[if_true.index()].clone();
-                }
-                _ => {}
-            }
+            self.record_literal(issued.operation(), &mut literals, &mut remaining);
         }
         literals
+    }
+
+    fn record_literal(
+        &self,
+        operation: &SolveOperation,
+        literals: &mut [Option<Literal>],
+        remaining: &mut usize,
+    ) {
+        match operation {
+            SolveOperation::Constant { destination, value } if finite_literal(value.kind()) => {
+                literals[destination.index()] = Some(Literal::Scalar(value.kind()));
+            }
+            SolveOperation::Convert {
+                destination,
+                operator: SolveConversionOperator::IntegerToReal,
+                operand,
+            } => {
+                literals[destination.index()] = exact_integer_literal(
+                    literals[operand.index()].as_ref(),
+                    self.register_types()[destination.index()].element_type(),
+                );
+            }
+            SolveOperation::ConstructAggregate {
+                destination,
+                elements,
+            } => record_aggregate(
+                literals,
+                destination.index(),
+                elements.iter().map(|id| id.index()),
+            ),
+            SolveOperation::Fill { destination, value } => {
+                if let Some(Literal::Scalar(SolveValueKind::Integer(n))) = literals[value.index()] {
+                    literals[destination.index()] = Some(Literal::IntegerFill(n));
+                }
+            }
+            SolveOperation::Binary {
+                destination,
+                operator,
+                lhs,
+                rhs,
+            } => {
+                if let (Some(left), Some(right)) = (&literals[lhs.index()], &literals[rhs.index()])
+                {
+                    let ty = self.register_types()[destination.index()].element_type();
+                    literals[destination.index()] =
+                        integer_table(ty, *operator, left, right, remaining);
+                }
+            }
+            SolveOperation::ProjectElement {
+                destination,
+                aggregate,
+                indices,
+            } => {
+                if let Some(Literal::Table(values)) = &literals[aggregate.index()] {
+                    let dims = self.register_types()[aggregate.index()].dimensions();
+                    let offset = row_major_offset(dims, indices.iter().copied().map(i64::from));
+                    literals[destination.index()] = offset
+                        .and_then(|i| values.get(i))
+                        .copied()
+                        .map(Literal::Scalar);
+                }
+            }
+            // Select is eager. Its operands and condition still run.
+            // Compare literal bits, including the sign of zero.
+            SolveOperation::Select {
+                destination,
+                if_true,
+                if_false,
+                ..
+            } if literals[if_true.index()] == literals[if_false.index()] => {
+                literals[destination.index()] = literals[if_true.index()].clone();
+            }
+            _ => {}
+        }
     }
 }
 
