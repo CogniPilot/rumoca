@@ -255,7 +255,7 @@ fn branch_assigned_records(
                 || (root.written_whole && root.written_below)
                 || root.element_field_write
                 || paths.overwrites_below(&record.name)
-                || assigns_field_in_nested_statement(&function.body, &record.name, false))
+                || requires_field_locals(&function.body, &record.name, false))
             .then_some(())?;
             (!field_locals_collide(function, &record)
                 && (!root.read_whole(false)
@@ -435,20 +435,17 @@ fn contains_return(statements: &[Statement]) -> bool {
     })
 }
 
-/// Whether a field write selects a conditional value or occurs inside a
-/// conditional or loop.
-fn assigns_field_in_nested_statement(statements: &[Statement], record: &str, nested: bool) -> bool {
+/// The straight-line assembly owns ordinary assignments. A call's receivers
+/// must stay together at that call (MLS §11.2.1), even at the top level.
+fn requires_field_locals(statements: &[Statement], record: &str, nested: bool) -> bool {
     statements.iter().any(|statement| match statement {
         Statement::Assignment { comp, value, .. } => {
             (nested || matches!(value, Expression::If { .. })) && is_field_of(comp, record)
         }
-        Statement::FunctionCall { outputs, .. } => {
-            nested
-                && outputs
-                    .iter()
-                    .flatten()
-                    .any(|output| is_field_of(output, record))
-        }
+        Statement::FunctionCall { outputs, .. } => outputs
+            .iter()
+            .flatten()
+            .any(|output| is_field_of(output, record)),
         Statement::If {
             cond_blocks,
             else_block,
@@ -456,17 +453,13 @@ fn assigns_field_in_nested_statement(statements: &[Statement], record: &str, nes
         } => {
             cond_blocks
                 .iter()
-                .any(|block| assigns_field_in_nested_statement(&block.stmts, record, true))
+                .any(|block| requires_field_locals(&block.stmts, record, true))
                 || else_block
                     .as_deref()
-                    .is_some_and(|block| assigns_field_in_nested_statement(block, record, true))
+                    .is_some_and(|block| requires_field_locals(block, record, true))
         }
-        Statement::For { equations, .. } => {
-            assigns_field_in_nested_statement(equations, record, true)
-        }
-        Statement::While { block, .. } => {
-            assigns_field_in_nested_statement(&block.stmts, record, true)
-        }
+        Statement::For { equations, .. } => requires_field_locals(equations, record, true),
+        Statement::While { block, .. } => requires_field_locals(&block.stmts, record, true),
         _ => false,
     })
 }
