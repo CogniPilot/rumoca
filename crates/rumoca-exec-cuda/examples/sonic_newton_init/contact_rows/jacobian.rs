@@ -227,7 +227,7 @@ impl Outputs {
         })?;
         let mut columns = source.words::<8>("J_colind", world_count() * SPARSE)?;
         if let Some(lengths) = lengths {
-            for (world, entries) in columns.chunks_exact_mut(SPARSE).enumerate() {
+            for (world, entries) in columns.as_chunks_mut::<SPARSE>().0.iter_mut().enumerate() {
                 entries[lengths[world]..].fill((-1_i64).to_le_bytes());
             }
             println!("Constraint Jacobian: {count} active coefficients and column indices");

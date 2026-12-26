@@ -203,7 +203,7 @@ fn compare_signals(
     let action = layout.action as usize;
     for (arena, expected) in p
         .chunks_exact_mut(layout.p_stride as usize)
-        .zip(means.chunks_exact(ACTIONS))
+        .zip(means.as_chunks::<ACTIONS>().0)
     {
         let lane = &mut arena[action..action + ACTIONS];
         for (&actual, &expected) in lane.iter().zip(expected) {

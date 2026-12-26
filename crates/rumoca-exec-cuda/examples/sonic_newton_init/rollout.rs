@@ -684,7 +684,12 @@ fn validate_inputs(source: &Source<'_>, routing: &Routing) -> Result<()> {
         return Err("rollout requires zero external forces".into());
     }
     let active = source.words::<WORD>("eq_active", STEPS * 6)?;
-    if active.chunks_exact(6).any(|mask| mask != &active[..6]) {
+    if active
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .any(|mask| mask != &active[..6])
+    {
         return Err("rollout requires constant connection masks".into());
     }
     Ok(())
@@ -694,13 +699,17 @@ fn controls(source: &Source<'_>, batch: bool) -> Result<Vec<[u8; WORD]>> {
     if !batch {
         return Ok(source
             .words::<WORD>("ctrl", STEPS * MOTORS)?
-            .chunks_exact(MOTORS)
+            .as_chunks::<MOTORS>()
+            .0
+            .iter()
             .flat_map(|row| row.repeat(world_count()))
             .collect());
     }
     let values = source.words::<WORD>("batch_ctrl", ticks() * world_count() * MOTORS)?;
     let distinct = values[..world_count() * MOTORS]
-        .chunks_exact(MOTORS)
+        .as_chunks::<MOTORS>()
+        .0
+        .iter()
         .collect::<std::collections::BTreeSet<_>>();
     if distinct.len() != world_count() {
         return Err("expected independent controls for all rollout worlds".into());

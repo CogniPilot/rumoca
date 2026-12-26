@@ -187,8 +187,8 @@ impl Environment for Task<'_> {
         if step != self.next || step + 1 >= self.observations.len() {
             return Err("unexpected MJLab controller decision".into());
         }
-        for tick in step * DECIMATION..(step + 1) * DECIMATION {
-            self.drive[tick].enqueue(false)?;
+        for drive in &self.drive[step * DECIMATION..(step + 1) * DECIMATION] {
+            drive.enqueue(false)?;
             enqueue([graph])?;
         }
         self.next += 1;

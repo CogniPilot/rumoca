@@ -70,7 +70,9 @@ pub(crate) fn published(candidates: &Candidates, root: &Path) -> Result<Vec<u8>>
             }
             let index = candidates
                 .pairs
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .zip(&candidates.worlds)
                 .position(|(p, &sample)| sample == world as i32 && p == pair)
                 .ok_or("self-contact missing from broadphase queue")?;

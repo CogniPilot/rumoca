@@ -160,12 +160,16 @@ fn active_rows(start: usize, counts: &[i32], rows: &[f32]) -> Result<Vec<usize>>
         let count = usize::try_from(count)?;
         let group = &rows[first * STRIDE..(first + ROWS) * STRIDE];
         let actual = group
-            .chunks_exact(STRIDE)
+            .as_chunks::<STRIDE>()
+            .0
+            .iter()
             .take_while(|r| r[26] > 0.)
             .count();
         if count != actual
             || group[actual * STRIDE..]
-                .chunks_exact(STRIDE)
+                .as_chunks::<STRIDE>()
+                .0
+                .iter()
                 .any(|r| r[26] != 0.)
         {
             let index = start + index;

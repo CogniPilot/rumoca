@@ -144,15 +144,26 @@ impl Reference {
 
     fn check(&self, lane: usize, actual: &[f32], material: &[f32]) -> Result<()> {
         let indices = &self.slots[lane];
-        let n = actual.chunks_exact(14).take_while(|r| r[4] >= 0.).count();
-        if n != indices.len() || actual[n * 14..].chunks_exact(14).any(|r| r[4] != -1.) {
+        let n = actual
+            .as_chunks::<14>()
+            .0
+            .iter()
+            .take_while(|r| r[4] >= 0.)
+            .count();
+        if n != indices.len()
+            || actual[n * 14..]
+                .as_chunks::<14>()
+                .0
+                .iter()
+                .any(|r| r[4] != -1.)
+        {
             return Err(format!(
                 "lane {lane} expected {} contacts, got {n}: {actual:?}",
                 indices.len()
             )
             .into());
         }
-        for (&i, row) in indices.iter().zip(actual.chunks_exact(14)) {
+        for (&i, row) in indices.iter().zip(actual.as_chunks::<14>().0) {
             same("distance", i, &[self.distance[i]], &row[..1])?;
             same("position", i, &self.positions[i * 3..i * 3 + 3], &row[1..4])?;
             same("collision ID", i, &[self.ids[i] as f32], &row[4..5])?;
@@ -184,8 +195,10 @@ pub(crate) fn compare(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Re
     let contacts = read(driver, batch.contacts, lanes * 56)?;
     let material = read(driver, batch.material, lanes * 14)?;
     for (lane, (samples, properties)) in contacts
-        .chunks_exact(56)
-        .zip(material.chunks_exact(14))
+        .as_chunks::<56>()
+        .0
+        .iter()
+        .zip(material.as_chunks::<14>().0)
         .enumerate()
     {
         reference.check(lane, samples, properties)?;

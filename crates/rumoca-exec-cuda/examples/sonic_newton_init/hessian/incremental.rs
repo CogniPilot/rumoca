@@ -32,7 +32,7 @@ impl Layout {
         if !(1..=ROWS as u32).contains(&slots) || !(1..=crate::DOFS as u32).contains(&support) {
             return Err("invalid incremental Hessian launch capacity".into());
         }
-        for (world, widths) in routing.entries.chunks_exact(ROWS).enumerate() {
+        for (world, widths) in routing.entries.as_chunks::<ROWS>().0.iter().enumerate() {
             if widths[..routing.rows(world)]
                 .iter()
                 .any(|&width| i64::from_le_bytes(width) > i64::from(support))

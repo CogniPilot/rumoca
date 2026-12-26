@@ -72,7 +72,7 @@ impl Layout {
         {
             return Err("invalid rigid contact geometry body".into());
         }
-        for (world, slots) in self.slots.chunks_exact(ROWS).enumerate() {
+        for (world, slots) in self.slots.as_chunks::<ROWS>().0.iter().enumerate() {
             let first = self.non_contact_rows(routing, world)?;
             let last = routing.rows(world);
             if first > last || i32::from_le_bytes(self.limits[world]) < 0 {

@@ -73,13 +73,17 @@ impl ActorInputs {
             .chunks_exact(stride)
             .map(|row| &row[observation..observation + FEATURES])
             .flat_map(|observation| {
-                self.weights.chunks_exact(FEATURES).map(move |weights| {
-                    weights
-                        .iter()
-                        .zip(observation)
-                        .map(|(w, x)| w * x)
-                        .sum::<f64>()
-                })
+                self.weights
+                    .as_chunks::<FEATURES>()
+                    .0
+                    .iter()
+                    .map(move |weights| {
+                        weights
+                            .iter()
+                            .zip(observation)
+                            .map(|(w, x)| w * x)
+                            .sum::<f64>()
+                    })
             })
             .zip(&self.action_noise)
             .map(|(mean, noise)| mean + noise)
@@ -164,13 +168,17 @@ fn compare(means: &[f64], result: &[f64], linear: bool) -> Result<(usize, u64)> 
     let mut exact = 0;
     let mut max_ulp = 0;
     if !result
-        .chunks_exact(ACTION_STRIDE)
+        .as_chunks::<ACTION_STRIDE>()
+        .0
+        .iter()
         .all(|row| row[ACTIONS..].iter().all(|&value| value == PADDING))
     {
         return Err("device policy wrote outside active action cells".into());
     }
     let values = result
-        .chunks_exact(ACTION_STRIDE)
+        .as_chunks::<ACTION_STRIDE>()
+        .0
+        .iter()
         .flat_map(|row| &row[..ACTIONS]);
     for (index, (&mean, &actual)) in means.iter().zip(values).enumerate() {
         let expected = if linear { mean } else { mean.tanh() };

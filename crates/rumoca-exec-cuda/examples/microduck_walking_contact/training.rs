@@ -394,7 +394,7 @@ fn check_final(driver: &CudaDriver, trace: &Trace, batch: &Buffers) -> Result<()
             batch.samples * width,
             first * width..batch.samples * width,
         )?;
-        for (lane, row) in advanced.chunks_exact(ADVANCE).enumerate() {
+        for (lane, row) in advanced.as_chunks::<ADVANCE>().0.iter().enumerate() {
             let index = lane * width;
             verify::same(
                 name,

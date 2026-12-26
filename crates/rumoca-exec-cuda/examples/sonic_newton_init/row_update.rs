@@ -435,7 +435,7 @@ fn common_inputs(
     active: CUdeviceptr,
 ) -> Result<Inputs> {
     let types = source.witness::<4>("type", row_cells())?;
-    for (world, values) in types.chunks_exact(ROWS).enumerate() {
+    for (world, values) in types.as_chunks::<ROWS>().0.iter().enumerate() {
         if values[..routing.rows(world)]
             .iter()
             .any(|&kind| !(0..=6).contains(&i32::from_le_bytes(kind)))
@@ -502,7 +502,7 @@ fn equal_words(
 
 fn check_row_padding(routing: &Routing, name: &str, values: &[u32]) -> Result<usize> {
     let mut total = 0;
-    for (world, row) in values.chunks_exact(ROWS).enumerate() {
+    for (world, row) in values.as_chunks::<ROWS>().0.iter().enumerate() {
         let active = routing.rows(world);
         if row[active..].iter().any(|&word| word != UNWRITTEN) {
             return Err(format!("row update wrote inactive {name} in world {world}").into());

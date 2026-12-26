@@ -93,7 +93,7 @@ impl GroupTables {
 
 fn captured_friction(source: &Source<'_>, routing: &Routing) -> Result<Words> {
     let mut addresses = source.words("dof_frictionadr", world_count() * DOFS)?;
-    for (world, friction) in addresses.chunks_exact_mut(DOFS).enumerate() {
+    for (world, friction) in addresses.as_chunks_mut::<DOFS>().0.iter_mut().enumerate() {
         let first = i32::from_le_bytes(routing.equalities[world]) as i64;
         let count = i32::from_le_bytes(routing.frictions[world]) as i64;
         if count == 0 {

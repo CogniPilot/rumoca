@@ -78,8 +78,10 @@ impl Addresses {
 
 fn first_different_flag(expected: &[u8], observed: &[u8]) -> Option<usize> {
     expected
-        .chunks_exact(WORD)
-        .zip(observed.chunks_exact(WORD))
+        .as_chunks::<WORD>()
+        .0
+        .iter()
+        .zip(observed.as_chunks::<WORD>().0)
         .position(|(expected, observed)| expected != observed)
 }
 

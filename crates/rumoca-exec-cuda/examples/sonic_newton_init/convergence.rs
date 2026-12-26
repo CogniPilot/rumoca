@@ -522,8 +522,10 @@ fn check_completed(
     let expected = source.words::<4>(name, world_count() * DOFS)?;
     let mut compared = 0;
     for (world, (got, archived)) in values
-        .chunks_exact(DOFS)
-        .zip(expected.chunks_exact(DOFS))
+        .as_chunks::<DOFS>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<DOFS>().0)
         .enumerate()
     {
         if done[world] == [0] {
