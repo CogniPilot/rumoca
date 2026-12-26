@@ -121,13 +121,15 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
     }
   }
   signal.addEventListener('abort',() => stop(),{once:true});
-  function schedule() {
-    if (!paused && !busy && !document.hidden && frame === undefined) frame = requestAnimationFrame(step);
+  function schedule(limited = false) {
+    if (paused || busy || document.hidden || frame !== undefined) return;
+    if (limited && last !== undefined) step(performance.now());
+    else frame = requestAnimationFrame(step);
   }
   const step = guardedFrame(now => {
     frame = undefined;
     if (paused || document.hidden) return;
-    const dt = Math.min(.16,Math.max(0,(now - (last ?? now)) * hud.speed() / 1000));
+    const dt = Math.min(.1,Math.max(0,(now - (last ?? now)) / 1000)) * hud.speed();
     last = now;
     if (!dt) return schedule();
     busy = true;
@@ -174,7 +176,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
       display();
       busy = false;
       redraw();
-      schedule();
+      schedule(data.limited);
     } catch (error) {
       stop(error);
     }

@@ -5,6 +5,8 @@ pub mod app;
 mod player;
 #[cfg(feature = "local")]
 pub use player::Player;
+mod pacing;
+pub use pacing::StepPacer;
 pub mod actions;
 mod generated;
 mod outputs;

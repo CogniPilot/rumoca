@@ -28,6 +28,7 @@ impl Buttons for Keyboard {
 #[cfg_attr(all(feature = "browser", target_arch = "wasm32"), wasm_bindgen)]
 pub struct Player {
     session: SimulationSession,
+    pacer: super::StepPacer,
     panel: Panel,
     keys: Keyboard,
     outputs: Vec<String>,
@@ -59,6 +60,7 @@ impl Player {
         let outputs = layout.bind(count)?;
         let mut player = Self {
             session,
+            pacer: super::StepPacer::default(),
             panel,
             keys: Keyboard::default(),
             outputs,
@@ -109,6 +111,12 @@ impl Player {
     pub fn help(&self) -> String {
         self.panel.help()
     }
+    pub fn interval(&self, requested: f64) -> f64 {
+        self.pacer.interval(requested)
+    }
+    pub fn observe(&mut self, advanced: f64, wall: f64) {
+        self.pacer.observe(advanced, wall);
+    }
     pub fn time(&self) -> f64 {
         self.session.time()
     }
@@ -127,7 +135,7 @@ impl Player {
     }
 
     pub fn frame(&mut self, dt: f64) -> Result<Vec<f64>, String> {
-        if !(0.0..=0.16).contains(&dt) {
+        if !(0.0..=super::pacing::MAX_INTERVAL).contains(&dt) {
             return Err("Invalid interactive frame interval".into());
         }
         self.reset |= self.panel.update(&self.keys, dt);

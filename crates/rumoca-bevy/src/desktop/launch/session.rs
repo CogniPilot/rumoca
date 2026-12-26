@@ -194,6 +194,7 @@ impl Port {
     ) -> io::Result<()> {
         let (mut scenery, inputs, names) = self.setup(outputs, solids)?;
         let mut input_names = Some(inputs);
+        let mut pacer = rumoca_view::StepPacer::default();
         let query = json!({"command":"values","names":names}).to_string();
         loop {
             writeln!(self.writer, "{query}")?;
@@ -230,6 +231,7 @@ impl Port {
                 scenery.reset();
                 continue;
             }
+            let start = std::time::Instant::now();
             scenery
                 .update(point, &mut request.inputs)
                 .map_err(io::Error::other)?;
@@ -241,8 +243,10 @@ impl Port {
                 )?;
                 self.read("ok")?;
             }
-            writeln!(self.writer, "{}", json!({"command":"step","dt":request.dt}))?;
+            let dt = pacer.interval(request.dt);
+            writeln!(self.writer, "{}", json!({"command":"step","dt":dt}))?;
             self.read("ok")?;
+            pacer.observe(dt, start.elapsed().as_secs_f64());
         }
         Ok(())
     }

@@ -130,7 +130,7 @@ impl Runtime {
         if let Some(port) = &self.session
             && port.step(Request {
                 inputs: self.panel.inputs(),
-                dt: self.elapsed.min(0.16),
+                dt: self.elapsed,
                 reset: self.reset,
             })
         {

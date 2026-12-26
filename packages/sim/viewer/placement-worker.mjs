@@ -22,12 +22,16 @@ async function start({entry,version,solids}) {
   sendFrame(0,{keys:player.keys(),shortcuts:player.shortcuts(),help:player.help(),receipt:player.receipt()});
 }
 
-function sendFrame(dt,info) {
+function sendFrame(requested,info) {
+  const dt = player.interval(requested);
+  const start = performance.now();
   const job = beginWorkerJob('Modelica step',dt*1000);
   const poses = player.frame(dt);
   job?.phase('Modelica step','solve');
   job?.finish();
-  postMessage({poses,info,solids:player.active_solids(),time:player.time(),status:player.status()},[poses.buffer]);
+  const wall = (performance.now() - start) / 1000;
+  player.observe(dt,wall);
+  postMessage({poses,info,limited:dt < requested,solids:player.active_solids(),time:player.time(),status:player.status()},[poses.buffer]);
 }
 
 self.onmessage = async ({data}) => {
