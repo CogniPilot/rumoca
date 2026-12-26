@@ -36,6 +36,18 @@ The direct `fmi-ls-wasm` target needs a `rumoca` built with
 `--features native-fmi-ls-build`; a default build refuses to publish it.
 It currently accepts stateless assignments.
 It rejects continuous states; `fmi-ls-wasm-kernel` packages such a model.
+
+A `fmi-ls-wasm-kernel` component may import, besides its FMI contract, only
+the 17 WASI 0.2.12 interfaces that the pinned Rust toolchain links in:
+`wasi:cli/environment`, `exit`, `stdin`, `stdout`, `stderr`, `terminal-input`,
+`terminal-output`, `terminal-stdin`, `terminal-stdout` and `terminal-stderr`;
+`wasi:clocks/monotonic-clock` and `wall-clock`; `wasi:filesystem/types` and
+`preopens`; and `wasi:io/error`, `poll` and `streams`. The build refuses any
+other import. The toolchain's C library imports `exit-with-code` from
+`wasi:cli/exit`, which Wasmtime 45 links only on request: a Wasmtime host sets
+`cli_exit_with_code(true)` on `wasmtime_wasi::p2::bindings::sync::LinkOptions`
+and links with `add_to_linker_with_options_sync`.
+
 The public code generation API returns the FMI metadata and layered standard
 manifest. The package builder links the component with its Rust runtime.
 
