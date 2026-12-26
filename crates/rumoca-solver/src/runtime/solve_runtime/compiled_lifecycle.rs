@@ -7,6 +7,7 @@ mod guarded;
 mod root_batches;
 #[cfg(test)]
 mod tests;
+mod unchanged;
 
 #[derive(Clone)]
 pub(super) struct CompiledPrograms {
@@ -54,6 +55,19 @@ impl ProgramExecution {
             Self::Numeric(_) | Self::Direct(_) => None,
             Self::Observed(code) => code.observed_message(action),
         }
+    }
+}
+
+impl CompiledProgram {
+    fn call(
+        &self,
+        point: RowEvalPoint<'_>,
+        tables: &[rumoca_core::ExternalTableData],
+        values: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        self.expression
+            .call(point, tables, values)
+            .map_err(|error| admitted_compiled_error("lifecycle program", &[self.span], error))
     }
 }
 
@@ -279,9 +293,7 @@ impl CompiledPrograms {
             0.0,
             "compiled lifecycle outputs",
         )?;
-        code.expression
-            .call(point, tables, &mut values)
-            .map_err(|error| admitted_compiled_error("lifecycle program", &[code.span], error))?;
+        code.call(point, tables, &mut values)?;
         copy_runtime_values_into(out, &values, "compiled lifecycle output commit")
     }
 

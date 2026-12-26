@@ -16,6 +16,20 @@ struct Run {
     end: usize,
     width: usize,
     code: CompiledPrograms,
+    unchanged: Option<unchanged::Unchanged>,
+}
+
+impl Run {
+    fn evaluate_all(
+        &self,
+        point: RowEvalPoint<'_>,
+        tables: &[rumoca_core::ExternalTableData],
+        outputs: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        self.code
+            .call_whole(point, tables, outputs)
+            .expect("prepared whole entry")
+    }
 }
 
 impl GuardedPrograms {
@@ -44,11 +58,17 @@ impl GuardedPrograms {
                 span: Some(group[0].span()),
             })?;
             run_for.resize(end, runs.len());
+            let code = CompiledPrograms::new("guarded_assignment", &block, backend)?;
+            let unchanged = code
+                .whole
+                .as_ref()
+                .and_then(|_| unchanged::Unchanged::prepare(&block, &code, 0..group.len()));
             runs.push(Run {
                 start,
                 end,
                 width: block.output_count(),
-                code: CompiledPrograms::new("guarded_assignment", &block, backend)?,
+                code,
+                unchanged,
             });
         }
         Ok(Self {
@@ -79,9 +99,11 @@ impl GuardedPrograms {
             return Ok(None);
         }
         let mut values = zero_runtime_values(run.width, "guarded assignment run")?;
-        run.code
-            .call_whole(point, tables, &mut values)
-            .expect("the run has a whole entry")?;
+        let all = |out: &mut [f64]| run.evaluate_all(point, tables, out);
+        match &run.unchanged {
+            Some(reuse) => reuse.evaluate(point, tables, &mut values, all)?,
+            None => all(&mut values)?,
+        }
         Ok(Some((run.end, values)))
     }
 }

@@ -24,6 +24,7 @@ enum RootRun {
 #[derive(Clone)]
 pub(super) struct NumericBatch {
     expression: Rc<dyn CompiledSolveExpression>,
+    unchanged: Option<unchanged::Unchanged>,
     placements: Box<[(usize, usize)]>,
     spans: Box<[rumoca_core::Span]>,
     scratch: RefCell<Vec<f64>>,
@@ -49,8 +50,7 @@ impl RootSelection {
             .chunk_by(|(a, _), (b, _)| is_numeric(*a) && is_numeric(*b))
         {
             if run.len() > 1
-                && let Some(batch) =
-                    NumericBatch::prepare(run, source, roots.whole.as_deref(), backend)?
+                && let Some(batch) = NumericBatch::prepare(run, source, roots, backend)?
             {
                 runs.push(RootRun::Batch(batch));
                 has_batch = true;
@@ -96,7 +96,7 @@ impl NumericBatch {
     pub(super) fn prepare(
         groups: &[ProgramGroup],
         source: &solve::ScalarProgramBlock,
-        whole: Option<&dyn CompiledSolveExpression>,
+        compiled: &CompiledPrograms,
         backend: &dyn SolveExecutionBackend,
     ) -> Result<Option<Self>, EvalSolveError> {
         let mut programs = Vec::new();
@@ -118,7 +118,9 @@ impl NumericBatch {
             output_count += solve::ScalarProgramBlock::program_output_count(ops);
             programs.push(*program);
         }
-        let bound = whole
+        let bound = compiled
+            .whole
+            .as_deref()
             .map(|code| code.bind_programs(source, &programs))
             .transpose()
             .map_err(|message| EvalSolveError::CompiledExecution {
@@ -126,12 +128,16 @@ impl NumericBatch {
                 span: spans.first().copied(),
             })?
             .flatten();
-        let expression = match bound {
-            Some(code) => Some(code),
-            None => Self::compile(source, &programs, &spans, backend)?,
+        let (expression, unchanged) = match bound {
+            Some(code) => {
+                let reuse = unchanged::Unchanged::prepare(source, compiled, programs);
+                (Some(code), reuse)
+            }
+            None => (Self::compile(source, &programs, &spans, backend)?, None),
         };
         Ok(expression.map(|expression| Self {
             expression,
+            unchanged,
             placements: placements.into_boxed_slice(),
             spans: spans.into_boxed_slice(),
             scratch: RefCell::new(vec![0.0; output_count]),
@@ -168,9 +174,15 @@ impl NumericBatch {
         mut publish: impl FnMut(usize, f64),
     ) -> Result<(), RuntimeSolveError> {
         let mut values = self.scratch.borrow_mut();
-        self.expression
-            .call(point.y, point.p, point.t, tables, &mut values)
-            .map_err(|error| admitted_compiled_error("lifecycle program", &self.spans, error))?;
+        let whole = |out: &mut [f64]| {
+            self.expression
+                .call(point.y, point.p, point.t, tables, out)
+                .map_err(|error| admitted_compiled_error("lifecycle program", &self.spans, error))
+        };
+        match &self.unchanged {
+            Some(reuse) => reuse.evaluate(point, tables, &mut values, whole)?,
+            None => whole(&mut values)?,
+        }
         for &(target, local) in &self.placements {
             publish(target, values[local]);
         }
@@ -225,7 +237,8 @@ mod tests {
         )
         .unwrap();
         let selection = ProgramSelection::from_groups(vec![(0, vec![(1, 1)]), (1, vec![(2, 0)])]);
-        let batch = NumericBatch::prepare(&selection.groups, &source, None, &BatchBackend)
+        let code = CompiledPrograms::new("batch", &source, &BatchBackend).unwrap();
+        let batch = NumericBatch::prepare(&selection.groups, &source, &code, &BatchBackend)
             .unwrap()
             .unwrap();
         let mut out = [1.0; 3];

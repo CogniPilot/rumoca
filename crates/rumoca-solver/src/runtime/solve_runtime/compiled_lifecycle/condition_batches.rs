@@ -89,7 +89,7 @@ impl DiscreteBatch {
             .into_iter()
             .map(|(program, selected)| (program, selected.into_boxed_slice()))
             .collect::<Vec<_>>();
-        let batch = NumericBatch::prepare(&groups, rhs.block(), code.whole.as_deref(), backend)?;
+        let batch = NumericBatch::prepare(&groups, rhs.block(), code, backend)?;
         Ok(batch.map(|batch| Self {
             batch,
             targets: targets.into(),
