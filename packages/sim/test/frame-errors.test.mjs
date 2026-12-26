@@ -79,6 +79,12 @@ test('a page with a start screen shows the error there, also after it started', 
   assert.equal(find('pageError'), null);
 });
 
+test('a failed start also hides the percentage beside the progress bar', () => {
+  page('startupScreen', 'startupTitle', 'startupStatus', 'startupProgress', 'startupMeter', 'startupRetry');
+  showPageError(new Error('missing player'));
+  assert.equal(elements.startupMeter.hidden, true);
+});
+
 test('a part of a page leaves the start screen alone, and the first error stays', () => {
   page('startupScreen');
   elements.startupScreen.hidden = true;

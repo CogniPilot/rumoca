@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.mjs';
+import {guardedFrame} from './frame-errors.mjs';
 import actions from './gui-actions.mjs';
 import {createProfiledWorker} from './worker-profile.mjs';
 import {linkToScene, placeChild} from './frames.mjs';
@@ -123,7 +124,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
   function schedule() {
     if (!paused && !busy && !document.hidden && frame === undefined) frame = requestAnimationFrame(step);
   }
-  function step(now) {
+  const step = guardedFrame(now => {
     frame = undefined;
     if (paused || document.hidden) return;
     const dt = Math.min(.16,Math.max(0,(now - (last ?? now)) * hud.speed() / 1000));
@@ -131,7 +132,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
     if (!dt) return schedule();
     busy = true;
     worker.postMessage({dt});
-  }
+  }, stop);
   function display() {
     canvas.dataset.session = paused ? 'paused' : 'live';
     hud.pause(paused);
