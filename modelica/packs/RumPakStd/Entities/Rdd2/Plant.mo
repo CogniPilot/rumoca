@@ -2,10 +2,10 @@ within RumPakStd.Entities.Rdd2;
 
 model Plant "RDD2 quadrotor with native avionics-facing connectors"
   constant Real pi = 2.0 * asin(1.0);
-  parameter Real omegaMax(unit = "rad/s") = 1100.0;
-  parameter Real vehicleMass_kg(unit = "kg") = 2.0;
-  parameter Real gravity_m_s2(unit = "m/s2") = 9.80665;
-  parameter Real thrustCoefficient_N_s2(unit = "N.s2") = 8.54858e-6
+  parameter Real omegaMax(unit = "rad/s") = Airframe.maximumSpeed;
+  parameter Real vehicleMass_kg(unit = "kg") = Airframe.mass;
+  parameter Real gravity_m_s2(unit = "m/s2") = Airframe.gravity;
+  parameter Real thrustCoefficient_N_s2(unit = "N.s2") = Airframe.thrustCoefficient
     "Rotor thrust per squared rotor speed";
   parameter Real initialGroundClearance_m(unit = "m") = 0.02
     "Landing-leg clearance above the ground plane at initialisation; raising
@@ -80,9 +80,9 @@ protected
     windWorld = windWorld,
     vehicle_mass = vehicleMass_kg,
     gravity = gravity_m_s2,
-    vehicle_ixx = 0.02166666666666667,
-    vehicle_iyy = 0.02166666666666667,
-    vehicle_izz = 0.04000000000000001,
+    vehicle_ixx = Airframe.inertia[1],
+    vehicle_iyy = Airframe.inertia[2],
+    vehicle_izz = Airframe.inertia[3],
     arm_length = rotorGeometry.armLength_m,
     leg_x = Airframe.skidHalfLength / 2,
     leg_y = Airframe.skidOffset,

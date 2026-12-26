@@ -82,7 +82,47 @@ pub(super) fn rebuild_semantic_owners<'target>(
         identities.variables,
         identities.conditions,
         identities.domains,
-    )
+    )?;
+    rebuild_model_event_transactions(source, target, expressions, &identities)
+}
+
+fn rebuild_model_event_transactions<'target>(
+    source: dae::DaeView<'_>,
+    target: &mut dae::DaeConstruction<'target>,
+    expressions: &[dae::ExprId<'target>],
+    identities: &RebuiltOwnerIdentities<'_, 'target>,
+) -> Result<(), dae::DaeConstructionError> {
+    let map_target = |target: dae::ModelEventTarget<'_>| match identities.variables
+        [target.variable() as usize]
+        .identity
+    {
+        TargetVariable::DiscreteReal(id) => dae::ModelEventTarget::DiscreteReal(id),
+        TargetVariable::DiscreteValue(id) => dae::ModelEventTarget::DiscreteValue(id),
+        _ => unreachable!("an event transaction target retains its discrete role"),
+    };
+    for (_, transaction) in source.model_event_transactions() {
+        let targets = transaction.targets().map(map_target);
+        let steps = transaction.steps().map(|step| {
+            let definitions = step.definitions().map(|definition| {
+                dae::ModelEventDefinition::new(
+                    map_target(definition.target()),
+                    expressions[definition.value().index() as usize],
+                    definition.provenance(),
+                )
+            });
+            dae::ModelEventStep::new(
+                identities.conditions[step.trigger().index() as usize],
+                identities.conditions[step.guard().index() as usize],
+                step.clock()
+                    .map(|id| identities.clocks[id.index() as usize].clock_id()),
+                definitions,
+                step.provenance(),
+            )
+        });
+        target
+            .model_events(|events| events.transaction(targets, steps, transaction.provenance()))?;
+    }
+    Ok(())
 }
 
 fn rebuild_equations<'target>(

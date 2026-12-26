@@ -6,8 +6,8 @@ block Controller
   "Composed RDD2 controller used by simulation and qualification"
   import Interfaces = RumPakStd.Entities.Rdd2.ControllerInterfaces;
 
-  parameter Real samplePeriod(unit = "s") = 0.000625;
-  parameter Real guidancePeriod(unit = "s") = 0.005;
+  parameter Real samplePeriod(unit = "s") = FlightControl.ratePeriod;
+  parameter Real guidancePeriod(unit = "s") = FlightControl.guidancePeriod;
 
   input Integer mode(min = 0, max = 3);
   input Boolean armed;

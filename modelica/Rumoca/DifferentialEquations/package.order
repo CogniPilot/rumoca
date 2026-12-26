@@ -17,6 +17,7 @@ errorNorm
 implicitStage
 diagonalTrial
 hermiteStep
+hermiteSample
 NumericalDifferentiation
 Rosenbrock2
 implicitFactoredStage

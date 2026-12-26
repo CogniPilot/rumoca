@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 within RumPakStd.Entities.Rdd2;
-package Airframe "Dimensions in body FLU metres, relative to the vehicle centre of mass"
+package Airframe "Nominal mass, propulsion and dimensions in body FLU relative to the centre of mass"
+  constant Real mass = 2.0;
+  constant Real gravity = 9.80665;
+  constant Real thrustCoefficient = 8.54858e-6;
+  constant Real maximumSpeed = 1100;
+  constant Real inertia[3] = {0.02166666666666667, 0.02166666666666667, 0.04000000000000001};
+  constant Real parkedAngles[4] = {0.25,0.85,-0.43,0.61};
   constant Real hubHeight = 0.060;
   constant Real bladeRadius = 0.146385;
   constant Real skidHalfLength = 0.125;

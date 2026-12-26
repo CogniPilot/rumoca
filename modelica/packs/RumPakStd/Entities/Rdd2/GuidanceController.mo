@@ -6,12 +6,12 @@ block GuidanceController
   "Pilot, attitude, and position guidance task"
   import Interfaces = RumPakStd.Entities.Rdd2.ControllerInterfaces;
 
-  parameter Real samplePeriod(unit = "s") = 0.005;
+  parameter Real samplePeriod(unit = "s") = FlightControl.guidancePeriod;
   parameter Real maximumCollectiveThrust_N = 41.3749272
     "Four RDD2 rotors at maximum speed";
 
   parameter Real maximumTrajectoryFeedforwardRate_rad_s(min = 0.0,
-      unit = "rad/s") = 3.5
+      unit = "rad/s") = FlightControl.feedforwardLimit
     "Norm limit for trajectory rate feed-forward; zero disables it. This
      bounds the flatness singularity near zero thrust, not feedback rates";
 

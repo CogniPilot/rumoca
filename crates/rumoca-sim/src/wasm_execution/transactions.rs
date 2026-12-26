@@ -18,7 +18,7 @@ impl WasmEventTransaction {
         program: &EventTransactionProgram,
         calls: &SolvePureCallTable,
     ) -> Result<Self, String> {
-        let compiled = PreparedTypedCallWasm::compile(calls, program.site())
+        let compiled = PreparedTypedCallWasm::compile_event_transaction(calls, program)
             .map_err(|error| error.to_string())?;
         let layout = compiled.artifact().layout();
         let cells = RefCell::new((

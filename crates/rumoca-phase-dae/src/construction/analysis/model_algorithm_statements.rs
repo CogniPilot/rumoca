@@ -13,11 +13,14 @@ pub(super) fn validate_model_algorithm(
     require_span(algorithm.span, "model algorithm")?;
     validate_algorithm_statements(
         &algorithm.statements,
-        flat,
-        roles,
-        states,
-        model_values,
-        constants,
+        AlgorithmScope {
+            flat,
+            roles,
+            states,
+            model_values,
+            constants,
+            when_clause: PreContext::Continuous,
+        },
         sample_lattices,
     )?;
     reject_unrepresented_sequential_reads(
@@ -390,59 +393,182 @@ fn reject_reads_of_written(
     ))
 }
 
-// SPEC_0021 exception: exhaustive statement-grammar validation keeps each
-// accepted form and its provenance checks visible at one boundary.
-// SPEC_0021: Exception - cohesive exhaustive flow stays contiguous so ordering remains auditable.
-#[allow(clippy::too_many_lines)]
+#[derive(Clone, Copy)]
+struct AlgorithmScope<'a> {
+    flat: &'a flat::Model,
+    roles: &'a HashMap<VarName, PlannedRole>,
+    states: &'a HashSet<VarName>,
+    model_values: &'a ShapeEnvironment,
+    constants: &'a EvalContext,
+    when_clause: PreContext,
+}
+
+impl AlgorithmScope<'_> {
+    fn expression(self, value: &Expression) -> Result<(), ToDaeError> {
+        validate_model_algorithm_expression(
+            self.flat,
+            value,
+            self.roles,
+            self.states,
+            self.model_values,
+            self.when_clause,
+        )
+    }
+
+    fn condition(
+        self,
+        value: &Expression,
+        lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
+    ) -> Result<(), ToDaeError> {
+        validate_condition_in_scope(
+            ConditionScope {
+                calls: self.flat,
+                roles: self.roles,
+                states: self.states,
+                constants: self.constants,
+                when_clause: self.when_clause,
+                enumeration_literals: Some(self.model_values),
+            },
+            value,
+            lattices,
+        )
+    }
+
+    fn when_body(self, condition: &Expression) -> Self {
+        let clocked = clocks::is_whole_clock_coordinate(self.flat, condition)
+            || clocks::is_inferred_clock_condition(condition);
+        Self {
+            when_clause: when_body_context(clocked),
+            ..self
+        }
+    }
+    fn assignment(
+        self,
+        comp: &rumoca_core::ComponentReference,
+        value: &Expression,
+        span: Span,
+    ) -> Result<(), ToDaeError> {
+        let Self {
+            flat,
+            roles,
+            states,
+            ..
+        } = self;
+        require_span(span, "algorithm assignment")?;
+        if comp.parts().is_empty() {
+            return Err(ToDaeError::unsupported_algorithm(
+                "model",
+                "empty assignment target",
+                span,
+            ));
+        }
+        let target = rumoca_core::component_ref_to_base_reference(comp)
+            .var_name()
+            .clone();
+        let target_role = roles.get(&target);
+        for part in comp.parts() {
+            validate_subscripts_scoped(flat, &part.subs, roles, states, &HashSet::new())?;
+        }
+        if matches!(
+            target_role,
+            Some(
+                PlannedRole::Algebraic
+                    | PlannedRole::Output
+                    | PlannedRole::DiscreteReal
+                    | PlannedRole::DiscreteValue
+            )
+        ) || (matches!(target_role, Some(PlannedRole::Aggregate))
+            && is_direct_record_call_assignment(comp, value))
+        {
+            self.expression(value)?;
+        } else if structured_assignment_pairs(&target, value, roles).is_none() {
+            return Err(ToDaeError::unsupported_algorithm(
+                "model",
+                format!(
+                    "algorithm assignment target `{target}` is not a whole writable \
+                             coordinate (resolved role: {target_role:?})"
+                ),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    fn for_loop(
+        self,
+        indices: &[rumoca_core::ForIndex],
+        equations: &[rumoca_core::Statement],
+        span: Span,
+        sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
+    ) -> Result<(), ToDaeError> {
+        let Self {
+            flat,
+            roles,
+            states,
+            model_values,
+            ..
+        } = self;
+        require_span(span, "algorithm for statement")?;
+        if indices.is_empty() {
+            return Err(ToDaeError::unsupported_algorithm(
+                "model",
+                "for statement must declare at least one index",
+                span,
+            ));
+        }
+        let mut loop_roles = roles.clone();
+        for index in indices {
+            validate_model_algorithm_range(flat, &index.range, &loop_roles, states, model_values)?;
+            loop_roles.insert(VarName::new(&index.ident), PlannedRole::Parameter);
+        }
+        validate_algorithm_statements(
+            equations,
+            AlgorithmScope {
+                roles: &loop_roles,
+                ..self
+            },
+            sample_lattices,
+        )?;
+        Ok(())
+    }
+
+    fn call(
+        self,
+        comp: &rumoca_core::Reference,
+        args: &[Expression],
+        outputs: &[Option<rumoca_core::ComponentReference>],
+        span: Span,
+    ) -> Result<(), ToDaeError> {
+        let Self { flat, roles, .. } = self;
+        validate_function_call_callee(comp, span)?;
+        if (outputs.is_empty() || outputs.iter().all(Option::is_none))
+            && terminal_print_message(flat, comp, args).is_none()
+        {
+            return Err(ToDaeError::unsupported_algorithm(
+                "model",
+                "function-call assignment must retain at least one output",
+                span,
+            ));
+        }
+        for argument in args {
+            self.expression(argument)?;
+        }
+        for output in outputs.iter().flatten() {
+            validate_function_call_output(output, roles)?;
+        }
+        Ok(())
+    }
+}
+
 fn validate_algorithm_statements(
     statements: &[rumoca_core::Statement],
-    flat: &flat::Model,
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    model_values: &ShapeEnvironment,
-    constants: &EvalContext,
+    scope: AlgorithmScope<'_>,
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     for statement in statements {
         match statement {
             rumoca_core::Statement::Assignment { comp, value, span } => {
-                require_span(*span, "algorithm assignment")?;
-                if comp.parts().is_empty() {
-                    return Err(ToDaeError::unsupported_algorithm(
-                        "model",
-                        "empty assignment target",
-                        *span,
-                    ));
-                }
-                let target = rumoca_core::component_ref_to_base_reference(comp)
-                    .var_name()
-                    .clone();
-                let target_role = roles.get(&target);
-                for part in comp.parts() {
-                    validate_subscripts_scoped(flat, &part.subs, roles, states, &HashSet::new())?;
-                }
-                if matches!(
-                    target_role,
-                    Some(
-                        PlannedRole::Algebraic
-                            | PlannedRole::Output
-                            | PlannedRole::DiscreteReal
-                            | PlannedRole::DiscreteValue
-                    )
-                ) || (matches!(target_role, Some(PlannedRole::Aggregate))
-                    && is_direct_record_call_assignment(comp, value))
-                {
-                    validate_model_algorithm_expression(flat, value, roles, states, model_values)?;
-                } else if structured_assignment_pairs(&target, value, roles).is_none() {
-                    return Err(ToDaeError::unsupported_algorithm(
-                        "model",
-                        format!(
-                            "algorithm assignment target `{target}` is not a whole writable \
-                             coordinate (resolved role: {target_role:?})"
-                        ),
-                        *span,
-                    ));
-                }
+                scope.assignment(comp, value, *span)?;
             }
             rumoca_core::Statement::If {
                 cond_blocks,
@@ -451,34 +577,11 @@ fn validate_algorithm_statements(
             } => {
                 require_span(*span, "algorithm if statement")?;
                 for block in cond_blocks {
-                    validate_algorithm_condition(
-                        flat,
-                        &block.cond,
-                        roles,
-                        states,
-                        constants,
-                        sample_lattices,
-                    )?;
-                    validate_algorithm_statements(
-                        &block.stmts,
-                        flat,
-                        roles,
-                        states,
-                        model_values,
-                        constants,
-                        sample_lattices,
-                    )?;
+                    scope.condition(&block.cond, sample_lattices)?;
+                    validate_algorithm_statements(&block.stmts, scope, sample_lattices)?;
                 }
                 if let Some(statements) = else_block {
-                    validate_algorithm_statements(
-                        statements,
-                        flat,
-                        roles,
-                        states,
-                        model_values,
-                        constants,
-                        sample_lattices,
-                    )?;
+                    validate_algorithm_statements(statements, scope, sample_lattices)?;
                 }
             }
             rumoca_core::Statement::For {
@@ -486,34 +589,7 @@ fn validate_algorithm_statements(
                 equations,
                 span,
             } => {
-                require_span(*span, "algorithm for statement")?;
-                if indices.is_empty() {
-                    return Err(ToDaeError::unsupported_algorithm(
-                        "model",
-                        "for statement must declare at least one index",
-                        *span,
-                    ));
-                }
-                let mut loop_roles = roles.clone();
-                for index in indices {
-                    validate_model_algorithm_range(
-                        flat,
-                        &index.range,
-                        &loop_roles,
-                        states,
-                        model_values,
-                    )?;
-                    loop_roles.insert(VarName::new(&index.ident), PlannedRole::Parameter);
-                }
-                validate_algorithm_statements(
-                    equations,
-                    flat,
-                    &loop_roles,
-                    states,
-                    model_values,
-                    constants,
-                    sample_lattices,
-                )?;
+                scope.for_loop(indices, equations, *span, sample_lattices)?;
             }
             rumoca_core::Statement::When { blocks, span } => {
                 require_span(*span, "algorithm when statement")?;
@@ -525,21 +601,10 @@ fn validate_algorithm_statements(
                     ));
                 }
                 for block in blocks {
-                    validate_algorithm_condition(
-                        flat,
-                        &block.cond,
-                        roles,
-                        states,
-                        constants,
-                        sample_lattices,
-                    )?;
+                    scope.condition(&block.cond, sample_lattices)?;
                     validate_algorithm_statements(
                         &block.stmts,
-                        flat,
-                        roles,
-                        states,
-                        model_values,
-                        constants,
+                        scope.when_body(&block.cond),
                         sample_lattices,
                     )?;
                 }
@@ -550,28 +615,7 @@ fn validate_algorithm_statements(
                 outputs,
                 span,
             } => {
-                validate_function_call_callee(comp, *span)?;
-                if (outputs.is_empty() || outputs.iter().all(Option::is_none))
-                    && terminal_print_message(flat, comp, args).is_none()
-                {
-                    return Err(ToDaeError::unsupported_algorithm(
-                        "model",
-                        "function-call assignment must retain at least one output",
-                        *span,
-                    ));
-                }
-                for argument in args {
-                    validate_model_algorithm_expression(
-                        flat,
-                        argument,
-                        roles,
-                        states,
-                        model_values,
-                    )?;
-                }
-                for output in outputs.iter().flatten() {
-                    validate_function_call_output(output, roles)?;
-                }
+                scope.call(comp, args, outputs, *span)?;
             }
             rumoca_core::Statement::Assert {
                 condition,
@@ -580,10 +624,10 @@ fn validate_algorithm_statements(
                 span,
             } => {
                 require_span(*span, "algorithm assertion")?;
-                validate_model_algorithm_expression(flat, condition, roles, states, model_values)?;
-                validate_model_algorithm_expression(flat, message, roles, states, model_values)?;
+                scope.expression(condition)?;
+                scope.expression(message)?;
                 if let Some(level) = level {
-                    validate_model_algorithm_expression(flat, level, roles, states, model_values)?;
+                    scope.expression(level)?;
                 }
             }
             _ => {

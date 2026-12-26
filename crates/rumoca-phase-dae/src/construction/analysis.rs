@@ -96,7 +96,7 @@ use equation_partitions::{
     aggregate_discrete_connections, defined_discrete_targets, discrete_connection_ranks,
 };
 use event_conditions::{
-    ConditionScope, evaluate_clock_seconds, evaluate_sample_schedule, validate_algorithm_condition,
+    ConditionScope, evaluate_clock_seconds, evaluate_sample_schedule,
     validate_condition_expression, validate_condition_in_scope,
 };
 use expression_events::analyze_expression_events;

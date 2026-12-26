@@ -247,3 +247,37 @@ fn new_counter_glyphs_stay_local_and_changed_images_repaint() {
         }
     }
 }
+
+#[test]
+fn translucent_overlay_removal_restores_alpha_and_opaque_content() {
+    let ctx = context();
+    let mut raster = Raster::new(ColorFieldOrder::Rgba);
+    let mut reference = Raster::new(ColorFieldOrder::Rgba);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(240., 140.));
+    let panel = screen.shrink(12.);
+    let mut pixels = vec![[11; 4]; 240 * 140];
+    let mut expected = vec![[0; 4]; pixels.len()];
+    for step in 0..6 {
+        let center = if step == 2 { panel.min } else { panel.center() };
+        let frame = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                let painter = ui.painter();
+                if step < 5 {
+                    painter.rect_filled(panel, 15., egui::Color32::from_rgb(12, 57, 85));
+                }
+                if step == 0 || step == 2 || step == 4 {
+                    painter.circle_filled(center, 11., egui::Color32::from_black_alpha(110));
+                }
+            },
+        );
+        expected.fill([0; 4]);
+        reference.draw(&ctx, frame.clone(), &mut expected, [240, 140], false);
+        raster.draw(&ctx, frame, &mut pixels, [240, 140], true);
+        assert!(pixels == expected, "overlay mismatch at step {step}");
+    }
+    assert!(pixels.iter().all(|&rgba| rgba == [0; 4]));
+}

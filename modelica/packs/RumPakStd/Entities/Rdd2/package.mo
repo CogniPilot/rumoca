@@ -22,6 +22,10 @@ package Rdd2 "RDD2 vehicle configuration and flight-control models"
 <a href=\"modelica://RumPakStd.Entities.Rdd2.RotorGeometry\">RotorGeometry</a> defines the
 motor order, positions in body FLU and yaw torque signs. Keep that order
 consistent through allocation and actuator connections.</p>
+<p>Launchers use <code>InteractiveFlight</code>. Its fixed-step plant advances four
+manual reference ticks per 40 ms exchange with the world. Use <code>Flight</code>
+for continuous plant studies or the full navigation and sensor interfaces.
+<code>Test.InteractiveFlightChecks</code> replays the same inputs in both.</p>
 <p>Start with <a href=\"modelica://RumPakStd.Entities.Rdd2.Test\">Test</a> to compare truth,
 optical-flow-aided and GPS-aided waypoint missions. The alternate
 <a href=\"modelica://RumPakStd.Entities.Rdd2.LogLinearController\">LogLinearController</a>

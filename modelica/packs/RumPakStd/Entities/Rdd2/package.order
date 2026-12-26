@@ -1,4 +1,5 @@
 Airframe
+FlightControl
 RotorGeometry
 RotorVibration
 Plant
@@ -24,10 +25,16 @@ ReducedRateController
 WaypointVehicleSystem
 Test
 Rdd2Survey
+AirVehicle
 System
 Standalone
+Battery
 Telemetry
+PilotSession
 Flight
+PilotStep
+PilotSystem
+InteractiveFlight
 Controls
 ArduPilotPlant
 TaxiRope

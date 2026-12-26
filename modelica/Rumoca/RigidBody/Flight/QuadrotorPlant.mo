@@ -12,6 +12,7 @@ within Rumoca.RigidBody.Flight;
 //   3: front-left   CW    4: rear-right  CW
 
 model QuadrotorPlant
+  final parameter Quadrotor.Response defaults = Quadrotor.Response();
   parameter Real vehicle_mass = 2.0 "Total vehicle mass [kg]";
   parameter Real gravity = 9.80665 "Gravitational acceleration [m/s2]";
   parameter Real vehicle_ixx = 0.02166666666666667 "Body inertia xx [kg*m^2]";
@@ -34,25 +35,25 @@ model QuadrotorPlant
   parameter Real Cm = 0.016 "Rotor torque/thrust ratio [m]";
   parameter Real arm_length = 0.25 "Arm length [m]";
   parameter Real d = arm_length / sqrt(2.0) "Effective moment arm [m]";
-  parameter Real Cl_p = -0.2 "Rolling moment coefficient per roll rate";
-  parameter Real Cm_q = -0.2 "Pitching moment coefficient per pitch rate";
-  parameter Real Cn_r = -0.1 "Yawing moment coefficient per yaw rate";
-  parameter Real S = 0.1 "Reference area [m^2]";
+  parameter Real Cl_p = defaults.damping[1] "Rolling moment coefficient per roll rate";
+  parameter Real Cm_q = defaults.damping[2] "Pitching moment coefficient per pitch rate";
+  parameter Real Cn_r = defaults.damping[3] "Yawing moment coefficient per yaw rate";
+  parameter Real S = defaults.referenceArea "Reference area [m^2]";
   output Real drag_b[3] "Body drag force [N]";
   Real exposedFraction=1;
   Real contactMomentWorld[3]=zeros(3);
   Real fluidForceWorld[3]=zeros(3);
   Real windWorld[3] = zeros(3) "Ambient wind velocity ENU [m/s]";
-  parameter Real CdA[3] = {0.06, 0.08, 0.12} "Body-axis drag area [m^2]";
-  parameter Real linear_drag[3] = {0.12, 0.12, 0.18} "Low-speed body-axis drag [N/(m/s)]";
-  parameter Real rho = 1.225 "Air density [kg/m^3]";
+  parameter Real CdA[3] = defaults.dragArea "Body-axis drag area [m^2]";
+  parameter Real linear_drag[3] = defaults.linearDrag "Low-speed body-axis drag [N/(m/s)]";
+  parameter Real rho = defaults.airDensity "Air density [kg/m^3]";
   parameter Real mag_world_enu[3] = {0.0, 0.21, -0.45}
     "Magnetic field in world ENU axes [Gauss]";
 
   // Ground contact (spring-damper)
-  parameter Real ground_k = 3000 "Ground stiffness per contact point [N/m]";
-  parameter Real ground_c = 150 "Ground normal damping per contact point [N*s/m]";
-  parameter Real ground_tangent_c = 25 "Ground tangential damping per contact point [N*s/m]";
+  parameter Real ground_k = defaults.stiffness "Ground stiffness per contact point [N/m]";
+  parameter Real ground_c = defaults.normalDamping "Ground normal damping per contact point [N*s/m]";
+  parameter Real ground_tangent_c = defaults.tangentDamping "Ground tangential damping per contact point [N*s/m]";
   input Real contactElevation(unit="m")=ground_z;
   parameter Real ground_z = 0.0 "World Z coordinate of the ground collision plane [m]";
   parameter Real initial_ground_clearance = 0.02 "Initial landing-leg clearance above the ground plane [m]";
@@ -61,9 +62,9 @@ model QuadrotorPlant
   parameter Real leg_z = -0.10 "Landing contact Z offset from CG [m]";
 
   // Motor first-order response
-  parameter Real tau_up = 0.0125 "Motor spin-up time constant [s]";
-  parameter Real tau_down = 0.025 "Motor spin-down time constant [s]";
-  parameter Real motor_tau_eps = 1.0 "Smooth transition width for asymmetric motor lag [rad/s]";
+  parameter Real tau_up = defaults.spinUp "Motor spin-up time constant [s]";
+  parameter Real tau_down = defaults.spinDown "Motor spin-down time constant [s]";
+  parameter Real motor_tau_eps = defaults.transition "Smooth transition width for asymmetric motor lag [rad/s]";
   parameter Real motor_moment_map[3, 4] = [
     -d,   d,   d,  -d;
     -d,   d,  -d,   d;
@@ -89,14 +90,10 @@ model QuadrotorPlant
 
   protected
     Real omega_error "Motor speed tracking error [rad/s]";
-    Real lag_blend "Smooth lag blend";
-    Real tau_inv "Smooth inverse lag [1/s]";
 
   equation
     omega_error = omega_cmd - omega;
-    lag_blend = omega_error / sqrt(omega_error * omega_error + tau_eps * tau_eps);
-    tau_inv = tau_inv_mid + tau_inv_delta * lag_blend;
-    der(omega) = tau_inv * omega_error;
+    der(omega) = Quadrotor.motorRate(omega_error, tau_inv_mid, tau_inv_delta, tau_eps);
     thrust = Ct * omega * omega;
   end Motor;
 
@@ -121,11 +118,8 @@ protected
   Real V "Airspeed magnitude [m/s]";
   Real airVelocity_b[3] "Vehicle velocity relative to air in FLU [m/s]";
   Real leg_h_w[4] "Landing contact world Z positions [m]";
-  parameter Real leg_r_b[3, 4] = [
-    leg_x, -leg_x, leg_x, -leg_x;
-    -leg_y, leg_y, leg_y, -leg_y;
-    leg_z, leg_z, leg_z, leg_z
-  ] "Landing contact offsets in body FLU [m]";
+  parameter Real leg_r_b[3, 4] = transpose(Quadrotor.legOffsets(leg_x, leg_y, leg_z))
+    "Landing contact offsets in body FLU [m]";
   Real leg_v_b[3, 4] "Landing contact velocities in body [m/s]";
   Real leg_f_w[3, 4] "Landing contact forces in world [N]";
   Real leg_f_b[3, 4] "Landing contact forces in body [N]";
@@ -149,13 +143,9 @@ equation
   for i in 1:4 loop
     leg_v_b[:, i] = v_b + cross(omega, leg_r_b[:, i]);
     leg_h_w[i] = p[3] + R[3, :] * leg_r_b[:, i];
-    leg_f_w[1, i] = if noEvent(leg_h_w[i] < contactElevation) then
-      -ground_tangent_c * (R[1, :] * leg_v_b[:, i]) else 0;
-    leg_f_w[2, i] = if noEvent(leg_h_w[i] < contactElevation) then
-      -ground_tangent_c * (R[2, :] * leg_v_b[:, i]) else 0;
-    leg_f_w[3, i] = if noEvent(leg_h_w[i] < contactElevation) then
-      noEvent(max(0, ground_k * (contactElevation - leg_h_w[i]) -
-        ground_c * (R[3, :] * leg_v_b[:, i]))) else 0;
+    leg_f_w[:, i] = noEvent(Quadrotor.footForce(
+      contactElevation - leg_h_w[i], R * leg_v_b[:, i],
+      ground_k, ground_c, ground_tangent_c));
     leg_m_b[:, i] = cross(leg_r_b[:, i], leg_f_b[:, i]);
   end for;
 

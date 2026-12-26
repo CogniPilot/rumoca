@@ -115,7 +115,7 @@ impl<'a> Emitter<'a> {
                 source,
                 ..
             } => {
-                if self.linked.assertion_mode == super::link::AssertionMode::Value {
+                if self.linked.assertion_mode != super::link::AssertionMode::Standalone {
                     self.project_value_assigned(*destination, *source);
                     return Ok(());
                 }

@@ -26,10 +26,15 @@ Built-in targets include:
 | `flat-modelica` / `base-modelica` | flat | source-transform | Flattened Modelica-family interchange artifacts |
 | `dae-modelica` | dae | source-transform | Modelica representation of the checked DAE |
 | `fmi2` / `fmi3` | fmi | standards container | Source-code Model Exchange and Co-Simulation FMUs |
-| `fmi-ls-wasm` | fmi | compiled component | Experimental FMI-LS WebAssembly component crate |
+| `fmi-ls-wasm` | fmi | compiled component | Experimental FMI 3 Co-Simulation component with direct Wasm emission and the shared Rust runtime |
 | `galec` | algorithm-code | eFMI | Algorithm Code eFMU container |
 | `galec-production` | algorithm-block | eFMI | Production Code eFMU container, rendered from the checked `SolveAlgorithmBlock` |
 | `embedded-c-galec` | algorithm-block | compiled | GALEC-derived embedded C from the checked `SolveAlgorithmBlock`, without an eFMI container |
+
+The direct `fmi-ls-wasm` target currently accepts stateless assignments.
+It rejects continuous states. The public code generation API returns the
+FMI metadata and layered standard manifest. The package builder links the
+component with its Rust runtime.
 
 Targets without a complete checked artifact and executable or independent
 validation evidence are intentionally absent. Rumoca does not expose aliases

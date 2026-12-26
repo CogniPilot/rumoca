@@ -1,9 +1,9 @@
 within RumPakStd.Entities.Rdd2;
 model Telemetry "Estimated flight battery voltage and base-station received signal strength"
-  parameter Real packCapacityAh = 1.5;
+  parameter Real packCapacityAh = Battery.capacityAh;
   parameter Real packResistance(unit="Ohm") = 0.04;
-  parameter Real avionicsCurrent(unit="A") = 0.35;
-  parameter Real maxMotorCurrent(unit="A") = 30 "All four motors combined";
+  parameter Real avionicsCurrent(unit="A") = Battery.avionics;
+  parameter Real maxMotorCurrent(unit="A") = Battery.motors "All four motors combined";
   parameter Real transmitterPowerDbm = 20;
   parameter Real transmitterGainDbi = 2;
   parameter Real receiverGainDbi = 2;
@@ -16,11 +16,12 @@ model Telemetry "Estimated flight battery voltage and base-station received sign
   output Real baseStationRssi "Received power at the launch point in dBm";
 protected
   Real charge(start=1, fixed=true);
-  Real current(unit="A");
+  Real current(unit="A"), discharge(unit="1/s");
   Real range(unit="m");
 equation
-  current = avionicsCurrent + maxMotorCurrent/4 * sum(min(1, abs(rotorFraction[i]))^3 for i in 1:4);
-  der(charge) = if noEvent(charge > 0) then -current/(3600*packCapacityAh) else 0;
+  current = Battery.currentDraw(rotorFraction, avionicsCurrent, maxMotorCurrent);
+  discharge = current / (3600*packCapacityAh);
+  der(charge) = if noEvent(charge > 0) then -discharge else 0;
   stateOfCharge = max(0, min(1, charge));
   // Four series LiPo cells, with a shallow discharge plateau and a knee near empty.
   batteryVoltage = max(0, 4*(3.30 + 0.42*stateOfCharge + 0.48*stateOfCharge^8

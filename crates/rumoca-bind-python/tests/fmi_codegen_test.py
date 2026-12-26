@@ -1,11 +1,10 @@
-"""Installed-wheel FMI source rendering through the public Model.codegen API.
+"""Installed-wheel FMI rendering through the public Model.codegen API.
 
 These checks require the wheel's FMI feature. They do not build a native FMU
 or a WebAssembly component; packaged-target runtime suites own those boundaries.
 """
 
 from pathlib import Path, PurePosixPath
-import re
 import tempfile
 import uuid
 import xml.etree.ElementTree as ET
@@ -19,11 +18,11 @@ TRANSLATION_UNITS = {
 }
 
 
-def _render(target: str, expected: set[str]) -> dict[str, str]:
+def _render(target: str, expected: set[str], fixture: str = "UsesLib.mo") -> dict[str, str]:
     advertised = next(item for item in rm.targets() if item.id == target)
     assert advertised.ir == "fmi"
     model = rm.Session(roots=[str(FIXTURE_ROOT / "Lib")]).load(
-        FIXTURE_ROOT / "UsesLib.mo"
+        FIXTURE_ROOT / fixture
     )
     result = model.codegen(target)
     assert isinstance(result, rm.CodegenResult)
@@ -116,34 +115,44 @@ def test_codegen_fmi3_sources_and_metadata() -> None:
     assert "fmi3InstantiateCoSimulation(" in files["sources/model.c"]
 
 
-def test_codegen_fmi_ls_wasm_rendered_component_sources() -> None:
-    expected = {
-        "Cargo.toml",
-        "build.rs",
-        "src/lib.rs",
-        "UPSTREAM.md",
-        "csrc/model.h",
-        "modelDescription.xml",
-        "extra/org.modelica.fmi-ls-wasm/manifest.xml",
+def test_codegen_fmi_ls_wasm_component_metadata() -> None:
+    manifest = "extra/org.modelica.fmi-ls-wasm/manifest.xml"
+    files = _render("fmi-ls-wasm", {"modelDescription.xml", manifest}, "Gain.mo")
+    root = ET.fromstring(files["modelDescription.xml"])
+    assert root.tag == "fmiModelDescription" and root.attrib["fmiVersion"] == "3.0"
+    assert root.attrib["modelName"] == "Gain"
+    identifier = "Rumoca_" + str(uuid.UUID(root.attrib["instantiationToken"])).replace("-", "_")
+    assert root.find("CoSimulation").attrib["modelIdentifier"] == identifier
+    assert root.find("ModelExchange") is None
+    variables = root.findall("ModelVariables/Float64")
+    assert {(v.attrib["name"], v.attrib["causality"]) for v in variables} == {
+        ("time", "independent"), ("scale", "input"), ("y", "output"),
     }
-    expected.update("csrc/" + name for name in TRANSLATION_UNITS)
-    files = _render("fmi-ls-wasm", expected)
-    assert 'crate-type = ["cdylib"]' in files["Cargo.toml"]
-    assert 'world: "co-simulation-fmu"' in files["src/lib.rs"]
-    assert "c1aac17d392bec989fe2d059db3cc57bb7a0fff5" in files["UPSTREAM.md"]
-    sources = re.findall(r'"(csrc/[^\"]+\.c)"', files["build.rs"])
-    assert {path.removeprefix("csrc/") for path in sources} == TRANSLATION_UNITS
-    prefix = re.search(r"#define FMI3_FUNCTION_PREFIX (\w+)", files["csrc/model.h"])
-    assert prefix is not None
-    assert prefix.group(1) + "fmi3InstantiateCoSimulation" in files["src/lib.rs"]
-    assert "fmi3InstantiateCoSimulation(" in files["csrc/model.c"]
+    layered = ET.fromstring(files[manifest])
+    ns = "{http://fmi-standard.org/fmi-ls-manifest}"
+    assert layered.tag == ns + "fmiLayeredStandardManifest"
+    assert layered.attrib[ns + "fmi-ls-name"] == "org.modelica.fmi-ls-wasm"
+    assert layered.attrib[ns + "fmi-ls-version"] == "0.1.0"
+
+
+def test_direct_wasm_rejects_unsupported_continuous_dynamics() -> None:
+    model = rm.Session(roots=[str(FIXTURE_ROOT / "Lib")]).load(
+        FIXTURE_ROOT / "UsesLib.mo"
+    )
+    try:
+        model.codegen("fmi-ls-wasm")
+    except RuntimeError as error:
+        assert "native evaluation has no continuous states" in str(error)
+    else:
+        raise AssertionError("The component must account for the state derivative")
 
 
 def main() -> None:
     test_codegen_fmi2_sources_and_metadata()
     test_codegen_fmi3_sources_and_metadata()
-    test_codegen_fmi_ls_wasm_rendered_component_sources()
-    print("fmi_codegen_test: OK (3 required FMI source targets)")
+    test_codegen_fmi_ls_wasm_component_metadata()
+    test_direct_wasm_rejects_unsupported_continuous_dynamics()
+    print("fmi_codegen_test: OK (3 required FMI targets)")
 
 
 if __name__ == "__main__":
