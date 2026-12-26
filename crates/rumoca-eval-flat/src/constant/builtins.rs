@@ -334,78 +334,61 @@ fn collect_array_scalars<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
     }
 }
 
-// min/max: works on two values or array
+/// Both forms have the same scalar ordering (MLS §10.3.4).
 fn eval_min_max(args: &[Value], is_min: bool, span: Span) -> Result<Value, EvalError> {
-    if args.len() == 1 {
-        // Array version (any rank; MLS §3.7.2.4)
-        if args[0].as_array().is_none() {
-            return Err(EvalError::type_mismatch("Array", args[0].type_name(), span));
+    if let [array] = args {
+        if array.as_array().is_none() {
+            return Err(EvalError::type_mismatch("Array", array.type_name(), span));
         }
-        let mut arr: Vec<&Value> = Vec::new();
-        collect_array_scalars(&args[0], &mut arr);
-        if arr.is_empty() {
-            return Err(EvalError::function_error("min/max on empty array", span));
-        }
-
-        // Check if all Integer
-        let all_int = arr.iter().all(|v| matches!(v, Value::Integer(_)));
-        if all_int {
-            let result = arr[1..]
-                .iter()
-                .try_fold(integer_value(arr[0], span)?, |acc, value| {
-                    let value = integer_value(value, span)?;
-                    let result = select_min_max_integer(acc, value, is_min);
-                    Ok(result)
-                })?;
-            return Ok(Value::Integer(result));
-        }
-
-        // Convert to Real
-        let values: Vec<f64> = arr
-            .iter()
-            .map(|v| to_real(v, span))
-            .collect::<Result<_, _>>()?;
-        let result = if is_min {
-            values[1..]
-                .iter()
-                .copied()
-                .fold(values[0], |acc, value| acc.min(value))
-        } else {
-            values[1..]
-                .iter()
-                .copied()
-                .fold(values[0], |acc, value| acc.max(value))
-        };
-        Ok(Value::Real(result))
-    } else {
-        // Two-argument version
-        check_arg_count(args, 2, span)?;
-
-        // If both Integer, return Integer
-        if let (Value::Integer(x), Value::Integer(y)) = (&args[0], &args[1]) {
-            let result = if is_min { (*x).min(*y) } else { (*x).max(*y) };
-            return Ok(Value::Integer(result));
-        }
-
-        let x = to_real(&args[0], span)?;
-        let y = to_real(&args[1], span)?;
-        let function = if is_min {
-            BuiltinFunction::Min
-        } else {
-            BuiltinFunction::Max
-        };
-        let result = apply_scalar_binary_math(function, x, y)
-            .ok_or_else(|| EvalError::function_error("min/max evaluation failed", span))?;
-        Ok(Value::Real(result))
+        let mut elements = Vec::new();
+        collect_array_scalars(array, &mut elements);
+        return reduce_extremum(elements.into_iter(), is_min, span);
     }
+    check_arg_count(args, 2, span)?;
+    reduce_extremum(args.iter(), is_min, span)
 }
 
-fn select_min_max_integer(acc: i64, value: i64, is_min: bool) -> i64 {
-    if is_min {
-        acc.min(value)
-    } else {
-        acc.max(value)
+fn reduce_extremum<'a>(
+    mut values: impl Iterator<Item = &'a Value> + Clone,
+    is_min: bool,
+    span: Span,
+) -> Result<Value, EvalError> {
+    let first = values
+        .next()
+        .ok_or_else(|| EvalError::function_error("min/max on empty array", span))?;
+    if let Value::Bool(start) = first {
+        let result = values.try_fold(*start, |acc, value| {
+            let next = value
+                .as_bool()
+                .ok_or_else(|| EvalError::type_mismatch("Boolean", value.type_name(), span))?;
+            Ok(ordered_extremum(acc, next, is_min))
+        })?;
+        return Ok(Value::Bool(result));
     }
+    if let Value::Integer(start) = first
+        && values
+            .clone()
+            .all(|value| matches!(value, Value::Integer(_)))
+    {
+        let result = values.try_fold(*start, |acc, value| {
+            Ok(ordered_extremum(acc, integer_value(value, span)?, is_min))
+        })?;
+        return Ok(Value::Integer(result));
+    }
+    let function = if is_min {
+        BuiltinFunction::Min
+    } else {
+        BuiltinFunction::Max
+    };
+    let result = values.try_fold(to_real(first, span)?, |acc, value| {
+        apply_scalar_binary_math(function, acc, to_real(value, span)?)
+            .ok_or_else(|| EvalError::function_error("min/max evaluation failed", span))
+    })?;
+    Ok(Value::Real(result))
+}
+
+fn ordered_extremum<T: Ord>(a: T, b: T, is_min: bool) -> T {
+    if is_min { a.min(b) } else { a.max(b) }
 }
 
 // mod: x - floor(x/y) * y
@@ -892,6 +875,30 @@ mod tests {
 
         let result = eval_builtin("abs", &[Value::Real(-2.5)], Span::DUMMY).unwrap();
         assert!((result.as_real().unwrap() - 2.5).abs() < 1e-10);
+    }
+
+    #[test]
+    fn boolean_extrema_keep_their_type_in_both_forms() {
+        let values = [Value::Bool(false), Value::Bool(true)];
+        let matrix = Value::Array(vec![
+            Value::Array(vec![Value::Bool(true); 2]),
+            Value::Array(values.to_vec()),
+        ]);
+        for (name, expected) in [("min", false), ("max", true)] {
+            for args in [&values[..], std::slice::from_ref(&matrix)] {
+                let result = eval_builtin(name, args, Span::DUMMY).unwrap();
+                assert_eq!(result, Value::Bool(expected));
+            }
+            let uniform = Value::Array(vec![Value::Bool(!expected); 2]);
+            let result = eval_builtin(name, &[uniform], Span::DUMMY).unwrap();
+            assert_eq!(result, Value::Bool(!expected));
+            for mixed in [
+                [Value::Bool(expected), Value::Integer(1)],
+                [Value::Integer(0), Value::Bool(expected)],
+            ] {
+                assert!(eval_builtin(name, &mixed, Span::DUMMY).is_err());
+            }
+        }
     }
 
     #[test]
