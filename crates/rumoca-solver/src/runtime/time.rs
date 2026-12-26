@@ -1,16 +1,13 @@
 pub fn stop_time_reached_with_tol(t: f64, t_end: f64) -> bool {
-    let tol = 1e-12 * (1.0 + t_end.abs());
-    t >= t_end - tol
+    t >= t_end || time_match_with_tol(t, t_end)
 }
 
 pub fn time_match_with_tol(a: f64, b: f64) -> bool {
-    let tol = 1e-12 * (1.0 + a.abs().max(b.abs()));
-    (a - b).abs() <= tol
+    crate::timeline::sample_time_match_with_tol(a, b)
 }
 
 pub fn time_advanced_with_tol(previous_t: f64, current_t: f64) -> bool {
-    let tol = 1e-12 * (1.0 + previous_t.abs().max(current_t.abs()));
-    current_t > previous_t + tol
+    current_t > previous_t && !time_match_with_tol(previous_t, current_t)
 }
 
 pub fn event_solver_step_cap(dt: Option<f64>) -> f64 {

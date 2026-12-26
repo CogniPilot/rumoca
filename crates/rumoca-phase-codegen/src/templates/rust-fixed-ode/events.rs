@@ -559,8 +559,13 @@ fn locate(
 // Time events: static instants and periodic clock ticks.
 // ---------------------------------------------------------------------------
 
+fn ev_time_tolerance(a: f64, b: f64) -> f64 {
+    let scale = a.abs().max(b.abs());
+    (TIME_MATCH_TOLERANCE * (1.0 + scale)).min(f64::EPSILON.sqrt() * scale)
+}
+
 fn ev_time_match(a: f64, b: f64) -> bool {
-    (a - b).abs() <= TIME_MATCH_TOLERANCE * (1.0 + a.abs().max(b.abs()))
+    a == b || (a.is_finite() && b.is_finite() && (a - b).abs() <= ev_time_tolerance(a, b))
 }
 
 fn time_in_window(event: f64, current: f64, target: f64) -> bool {
@@ -594,7 +599,7 @@ fn clock_next(clock: &Clock, current: f64, target: f64) -> Result<Option<f64>, S
         if at > target && !ev_time_match(at, target) {
             return Ok(None);
         }
-        let first_distinct = current + TIME_MATCH_TOLERANCE * (1.0 + at.abs().max(current.abs()));
+        let first_distinct = current + ev_time_tolerance(at, current);
         let next = (((first_distinct - clock.phase) / clock.period).floor() + 1.0).max(tick + 1.0).max(0.0);
         if !next.is_finite() || next <= tick {
             return Ok(None);

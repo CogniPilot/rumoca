@@ -93,8 +93,8 @@ pub use subscript::Subscript;
 /// Relative tolerance used by the scheduler and lowered clock-tick predicates.
 ///
 /// Both compare the scheduled instant and the event time in seconds using
-/// `tol * (1 + max(abs(a), abs(b)))`; keeping the constant here prevents
-/// clocked rows and runtime scheduling from recognizing different instants.
+/// `tol * (1 + scale)`, capped by `sqrt(EPSILON) * scale` where `scale` is
+/// the larger magnitude. The cap distinguishes ticks near the time origin.
 pub const SCHEDULE_TIME_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
 /// Return the canonical name for source temporal function-call operators that

@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn dynamic_deadline_cluster_is_anchored_at_earliest_not_chained() {
         let earliest = 0.009_f64;
-        let tolerance = rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE * (1.0 + earliest.abs());
+        let tolerance = crate::timeline::sample_time_tolerance(earliest, earliest);
         let middle = earliest + 0.75 * tolerance;
         let chained = earliest + 1.5 * tolerance;
         assert!(sample_time_match_with_tol(earliest, middle));

@@ -89,8 +89,15 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
     Declared after the instance type, before any program reads time. -#}
 {%- macro event_now(fmi) -%}
 {%- if fmi.scalar_events %}
+static inline double rmc_time_tolerance(double a, double b) {
+    double scale = fmax(fabs(a), fabs(b));
+    return fmin({{ fmi.scalar_events.time_events.match_tolerance }} * (1.0 + scale), sqrt(DBL_EPSILON) * scale);
+}
+static inline bool rmc_time_match(double a, double b) {
+    return a == b || (isfinite(a) && isfinite(b) && fabs(a - b) <= rmc_time_tolerance(a, b));
+}
 static inline double rmc_now(const ModelInstance* m) {
-    return m->rmc_right_valid && fabs(m->time - m->rmc_anchor) <= {{ fmi.scalar_events.time_events.match_tolerance }} * (1.0 + fmax(fabs(m->time), fabs(m->rmc_anchor))) ? m->rmc_right : m->time;
+    return m->rmc_right_valid && rmc_time_match(m->time, m->rmc_anchor) ? m->rmc_right : m->time;
 }
 {%- else %}
 static inline double rmc_now(const ModelInstance* m) { return m->time; }
@@ -301,10 +308,6 @@ static const size_t rmc_clock_activation[{{ [nclock, 1]|max }}] = { {% for clock
 static const bool rmc_clock_entry_left[RMC_CLOCKS] = { {% for clock in te.clocks %}{{ "true" if clock.entry_pre_mode == "EventEntry" else "false" }},{% endfor %} };
 {%- endif %}
 #define RMC_INSTANTS_FOLLOW_CURRENT {{ 1 if te.instant_pre_mode == "FollowCurrent" else 0 }}
-/* timeline.rs sample_time_match_with_tol. */
-static bool rmc_time_match(double a, double b) {
-    return fabs(a - b) <= {{ te.match_tolerance }} * (1.0 + fmax(fabs(a), fabs(b)));
-}
 /* timeline.rs event_time_in_window. */
 static bool rmc_time_in_window(double event, double current, double target) {
     return isfinite(event) && event > current && (event < target || rmc_time_match(event, target));
@@ -341,7 +344,7 @@ static RmcNext rmc_clock_next(size_t clock, double committed, double current, do
         double at = rmc_clock_tick_time(clock, tick);
         if (rmc_time_in_window(at, current, target) && !rmc_time_match(at, current)) { *event = at; return RMC_EVENT; }
         if (at > target && !rmc_time_match(at, target)) return RMC_NO_EVENT;
-        double first_distinct = current + {{ te.match_tolerance }} * (1.0 + fmax(fabs(at), fabs(current)));
+        double first_distinct = current + rmc_time_tolerance(at, current);
         double next = fmax(fmax(floor((first_distinct - phase) / period) + 1.0, tick + 1.0), 0.0);
         if (!isfinite(next) || next <= tick) return RMC_NO_EVENT;
         tick = next;

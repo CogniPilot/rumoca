@@ -118,8 +118,11 @@ pub fn sample_time_match_with_tol(a: f64, b: f64) -> bool {
     (a - b).abs() <= sample_time_tolerance(a, b)
 }
 
-fn sample_time_tolerance(a: f64, b: f64) -> f64 {
-    rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE * (1.0 + a.abs().max(b.abs()))
+pub(crate) fn sample_time_tolerance(a: f64, b: f64) -> f64 {
+    // Keep the root locator's absolute allowance, bounded near zero so
+    // matching cannot discard more than half the significand bits.
+    let scale = a.abs().max(b.abs());
+    (rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE * (1.0 + scale)).min(f64::EPSILON.sqrt() * scale)
 }
 
 #[derive(Debug, Clone)]
@@ -465,7 +468,7 @@ mod tests {
     #[test]
     fn scheduled_time_events_skips_past_event_with_tolerance() {
         let event = 0.2_f64;
-        let tol = 1e-12 * (1.0 + event.abs());
+        let tol = sample_time_tolerance(event, event);
         let mut schedule = ScheduledTimeEvents::new(vec![event], 0.0);
         assert!((schedule.next_stop_time(event + 0.5 * tol, 1.0) - 1.0).abs() < 1e-15);
     }
@@ -535,7 +538,24 @@ mod tests {
 
         assert!(left < event);
         assert!(!sample_time_match_with_tol(left, event));
-        assert!(event - left > rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE * (1.0 + event.abs()));
+        assert!(event - left > sample_time_tolerance(event, left));
+    }
+
+    #[test]
+    fn picosecond_clocks_keep_distinct_instants() {
+        let clock = periodic(2e-12, 4e-12);
+        assert!(!periodic_schedule_matches_time(&clock, 5.1e-12));
+        assert!(periodic_schedule_matches_time(
+            &clock,
+            6.0e-12_f64.next_down()
+        ));
+        assert_eq!(
+            next_periodic_event_time(&[clock], 5.1e-12, 1e-11),
+            Some(6e-12)
+        );
+        let mut events = ScheduledTimeEvents::new(vec![2e-13, 4e-13], 0.0);
+        assert_eq!(events.next_stop_time(0.0, 1e-12), 2e-13);
+        assert_eq!(events.next_stop_time(2e-13, 1e-12), 4e-13);
     }
 
     #[test]
