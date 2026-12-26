@@ -128,3 +128,250 @@ fn a_field_written_again_after_a_whole_record_write_is_refused_where_read() {
     let rendered = format!("{error:?}");
     assert!(rendered.contains("sequential read of `r.a`"), "{rendered}");
 }
+
+fn simulate_section(source: &str) -> rumoca_sim::SimResult {
+    let mut session = rumoca_compile::compile::Session::default();
+    session.add_document("Probe.mo", source).unwrap();
+    let compiled = session.compile_model("Probe").unwrap();
+    simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.5625,
+            dt: Some(0.0625),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_sampled_array_write_uses_the_tick_just_assigned() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer tick(start = 0, fixed = true);
+  discrete Real x[3](each start = 0, each fixed = true);
+algorithm
+  when sample(0.125, 0.125) then
+    tick := pre(tick) + 1;
+    if tick <= 3 then
+      x[tick] := tick + 10;
+    end if;
+  end when;
+end Probe;
+"#,
+    );
+    let ticks = column(&result, "tick");
+    assert_eq!(ticks.last(), Some(&4.0));
+    for index in 1..=3 {
+        let values = column(&result, &format!("x[{index}]"));
+        for (&tick, &value) in ticks.iter().zip(values) {
+            let index = f64::from(index);
+            let expected = if tick >= index { index + 10.0 } else { 0.0 };
+            assert_eq!(value, expected, "x[{index}] at tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn an_index_between_assignments_distinguishes_current_and_pre_values() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer tick(start = 1, fixed = true);
+  discrete Real x[2](each start = 0, each fixed = true);
+algorithm
+  when sample(0.125, 0.125) then
+    tick := 2;
+    x[tick] := tick;
+    x[pre(tick)] := 10 + tick;
+    tick := 1;
+  end when;
+end Probe;
+"#,
+    );
+    assert_eq!(column(&result, "tick").last(), Some(&1.0));
+    assert_eq!(column(&result, "x[1]").last(), Some(&12.0));
+    assert_eq!(column(&result, "x[2]").last(), Some(&2.0));
+}
+
+#[test]
+fn an_index_between_two_when_writes_keeps_the_refusal() {
+    let source = r#"
+model Probe
+  Integer tick(start = 0, fixed = true);
+  discrete Real x[2](each start = 0, each fixed = true);
+algorithm
+  when sample(0.125, 0.125) then tick := 1; end when;
+  when sample(0.125, 0.125) then x[tick] := 1; end when;
+  when sample(0.125, 0.125) then tick := 2; end when;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `tick`");
+}
+
+#[test]
+fn an_event_guard_without_a_join_cannot_supply_an_index() {
+    let source = r#"
+model Probe
+  Integer tick(start = 1, fixed = true);
+  Boolean b = time >= 0.25;
+  discrete Real x[2](each start = 0, each fixed = true);
+algorithm
+  when sample(0.125, 0.125) then
+    if change(b) then tick := 2; end if;
+    x[tick] := 7;
+  end when;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `tick`");
+    let top_level = source.replace(
+        "  when sample(0.125, 0.125) then\n    if change(b) then tick := 2; end if;",
+        "  if change(b) then tick := 2; end if;\n  when sample(0.125, 0.125) then",
+    );
+    assert_refusal(&top_level, "sequential read of `tick`");
+}
+
+#[test]
+fn an_index_cannot_read_an_intermediate_value_through_change() {
+    let source = r#"
+model Probe
+  Integer tick(start = 1, fixed = true);
+  discrete Real x[2](each start = 0, each fixed = true);
+algorithm
+  when sample(0.125, 0.125) then
+    tick := 2;
+    x[if change(tick) then 2 else 1] := 42;
+    tick := 1;
+  end when;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `tick`");
+}
+
+#[test]
+fn an_index_cannot_recover_an_intermediate_change_through_a_temporary() {
+    let source = r#"
+model Probe
+  Integer tick(start = 1, fixed = true);
+  Integer i(start = 1, fixed = true);
+  discrete Real x[2](each start = 0, each fixed = true);
+algorithm
+  when sample(0.125, 0.125) then
+    tick := 2;
+    i := if change(tick) then 2 else 1;
+    x[i] := 42;
+    tick := 1;
+  end when;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `tick`");
+    let guard = source.replace(
+        "i := if change(tick) then 2 else 1;\n    x[i] := 42;",
+        "i := 2;\n    if change(tick) then x[i] := 42; end if;",
+    );
+    assert_refusal(&guard, "sequential read of `tick`");
+    let previous = source.replace("if change(tick) then 2 else 1", "pre(tick)");
+    let result = simulate_section(&previous);
+    assert_eq!(column(&result, "x[1]").last(), Some(&42.0));
+    assert_eq!(column(&result, "x[2]").last(), Some(&0.0));
+}
+
+#[test]
+fn an_array_index_cannot_rely_on_an_unordered_earlier_when() {
+    let source = r#"
+model Probe
+  Integer x[2](each start = 0, each fixed = true);
+  Integer i(start = 1, fixed = true);
+  Boolean b = time >= 0.25;
+algorithm
+  when b then i := 2; end when;
+  when b then x[i] := 42; end when;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `i`");
+    let nested = source.replace("x[i] := 42", "x[1 + pre(x[i])] := 1");
+    assert_refusal(&nested, "sequential read of `i`");
+}
+
+#[test]
+fn an_array_update_also_needs_a_reaching_definition_of_its_base() {
+    let source = r#"
+model Probe
+  Integer i(start = 1, fixed = true);
+  Boolean b = time >= 0.25;
+  discrete Real x[2](each start = 0, each fixed = true);
+algorithm
+  when sample(0.125, 0.125) then
+    i := 2;
+    if change(b) then x[1] := 7; end if;
+    x[i] := 8;
+  end when;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `x`");
+    let separate = source.replace(
+        "if change(b) then x[1] := 7; end if;",
+        "x[1] := 7;\n  end when;\n  when b then",
+    );
+    assert_refusal(&separate, "sequential read of `x`");
+}
+
+#[test]
+fn a_discrete_assignment_sequence_publishes_both_final_values() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer x;
+  Integer y;
+algorithm
+  x := if time >= 0.25 then 1 else 2;
+  x := 10*x + 1;
+  y := x + 5;
+end Probe;
+"#,
+    );
+    let x = column(&result, "x");
+    let y = column(&result, "y");
+    assert_eq!((x[0], y[0]), (21.0, 26.0));
+    assert_eq!((x.last(), y.last()), (Some(&11.0), Some(&16.0)));
+    for (&x, &y) in x.iter().zip(y) {
+        assert_eq!(y, x + 5.0);
+    }
+}
+
+#[test]
+fn a_discrete_sequence_does_not_create_implicit_memory() {
+    let source = r#"
+model Probe
+  Integer x;
+  Integer y;
+algorithm
+  x := y;
+  y := 1;
+end Probe;
+"#;
+    assert_refusal(source, "multi-output algorithm");
+}
+
+#[test]
+fn a_discrete_sequence_cannot_observe_an_intermediate_edge() {
+    let source = r#"
+model Probe
+  Boolean x;
+  Boolean y;
+algorithm
+  x := time >= 0.25;
+  y := edge(x);
+  x := false;
+end Probe;
+"#;
+    assert_refusal(source, "multi-output algorithm");
+}
+
+fn assert_refusal(source: &str, reason: &str) {
+    let mut session = rumoca_compile::compile::Session::default();
+    session.add_document("Probe.mo", source).unwrap();
+    let error = session.compile_model("Probe").unwrap_err().to_string();
+    assert!(error.contains(reason), "{error}");
+}

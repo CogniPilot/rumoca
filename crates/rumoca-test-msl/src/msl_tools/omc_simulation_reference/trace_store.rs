@@ -28,6 +28,7 @@ use rumoca_sim::sim_trace_compare::{
     reference_excursion_channels, scoring_window, validate_trace_shape,
 };
 use rumoca_solver::timeline::sample_time_match_with_tol;
+use rumoca_worker::TraceTermination;
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeSeq, SerializeStruct};
 use serde::{Deserializer, Serialize, Serializer};
@@ -68,6 +69,7 @@ pub(super) struct TraceStore {
     pub variable_meta: Option<Vec<SimTraceVariableMeta>>,
     pub certification_profile: Option<TraceCertificationProfile>,
     pub experiment: Option<TraceExperiment>,
+    pub termination: Option<TraceTermination>,
     pub required_channels: Vec<String>,
     /// Each channel's samples, in order, as runs of the spill file.
     columns: Vec<Vec<Segment>>,
@@ -265,6 +267,7 @@ impl TraceStore {
             variable_meta: None,
             certification_profile: None,
             experiment: None,
+            termination: None,
             required_channels: Vec::new(),
         })
     }
@@ -288,6 +291,7 @@ impl TraceStore {
             variable_meta: parsed.header.variable_meta,
             certification_profile: parsed.header.certification_profile,
             experiment: parsed.header.experiment,
+            termination: parsed.header.termination,
             required_channels: parsed.header.required_channels,
             columns: parsed.columns,
             spill: spill.finish()?,
@@ -410,6 +414,7 @@ impl TraceStore {
                 variable_meta: self.variable_meta.clone(),
                 certification_profile: self.certification_profile.clone(),
                 experiment: self.experiment,
+                termination: self.termination.clone(),
                 required_channels: self.required_channels.clone(),
             })
             .map(Some)
@@ -610,6 +615,7 @@ struct Header {
     variable_meta: Option<Vec<SimTraceVariableMeta>>,
     certification_profile: Option<TraceCertificationProfile>,
     experiment: Option<TraceExperiment>,
+    termination: Option<TraceTermination>,
     required_channels: Vec<String>,
 }
 
@@ -692,6 +698,7 @@ impl RowBuilder {
             variable_meta: header.variable_meta,
             certification_profile: header.certification_profile,
             experiment: header.experiment,
+            termination: header.termination,
             required_channels: header.required_channels,
             columns: self.columns,
             spill: self.spill.finish()?,
@@ -720,6 +727,7 @@ const SIM_TRACE_FIELDS: &[&str] = &[
     "variable_meta",
     "certification_profile",
     "experiment",
+    "termination",
     "required_channels",
 ];
 
@@ -746,6 +754,7 @@ impl<'de> Visitor<'de> for JsonTraceSeed<'_> {
         let mut variable_meta: Option<Option<Vec<SimTraceVariableMeta>>> = None;
         let mut certification_profile: Option<Option<TraceCertificationProfile>> = None;
         let mut experiment: Option<Option<TraceExperiment>> = None;
+        let mut termination: Option<Option<TraceTermination>> = None;
         let mut required_channels: Option<Vec<String>> = None;
         while let Some(key) = map.next_key::<String>()? {
             let duplicate = match key.as_str() {
@@ -762,6 +771,7 @@ impl<'de> Visitor<'de> for JsonTraceSeed<'_> {
                     certification_profile.replace(map.next_value()?).is_some()
                 }
                 "experiment" => experiment.replace(map.next_value()?).is_some(),
+                "termination" => termination.replace(map.next_value()?).is_some(),
                 "required_channels" => required_channels.replace(map.next_value()?).is_some(),
                 _ => {
                     map.next_value::<IgnoredAny>()?;
@@ -779,6 +789,7 @@ impl<'de> Visitor<'de> for JsonTraceSeed<'_> {
                 variable_meta: variable_meta.unwrap_or_default(),
                 certification_profile: certification_profile.unwrap_or_default(),
                 experiment: experiment.unwrap_or_default(),
+                termination: termination.unwrap_or_default(),
                 required_channels: required_channels.unwrap_or_default(),
             },
             times: times.ok_or_else(|| de::Error::missing_field("times"))?,
@@ -857,6 +868,7 @@ impl Serialize for TraceStore {
         let fields = 5
             + usize::from(self.certification_profile.is_some())
             + usize::from(self.experiment.is_some())
+            + usize::from(self.termination.is_some())
             + usize::from(!self.required_channels.is_empty());
         let mut state = serializer.serialize_struct("SimTrace", fields)?;
         state.serialize_field("model_name", &self.model_name)?;
@@ -873,6 +885,11 @@ impl Serialize for TraceStore {
             state.serialize_field("experiment", experiment)?;
         } else {
             state.skip_field("experiment")?;
+        }
+        if let Some(termination) = &self.termination {
+            state.serialize_field("termination", termination)?;
+        } else {
+            state.skip_field("termination")?;
         }
         if self.required_channels.is_empty() {
             state.skip_field("required_channels")?;

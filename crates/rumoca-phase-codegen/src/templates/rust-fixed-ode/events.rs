@@ -1207,7 +1207,7 @@ impl EvHistory {
 /// The relations to search: those whose memory changed over the recorded
 /// passes, and every relation reading a coordinate one of them reads, less
 /// the relations Solve IR lists in `PASS_FIXED_ROOTS`.
-fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usize; MODE_SLOTS]) -> usize {
+fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usize; ROOT_SLOTS]) -> usize {
     let mut cycling = [false; ROOT_SLOTS];
     let mut joined = [false; ROOT_SLOTS];
     for root in 0..N_ROOTS {
@@ -1231,13 +1231,16 @@ fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usi
     let mut count = 0;
     for root in 0..N_ROOTS {
         if joined[root] && ROOT_MEMORY[root].is_some() {
-            if count < MODE_LIMIT {
-                candidates[count] = root;
-            }
+            candidates[count] = root;
             count += 1;
         }
     }
     count
+}
+
+/// The all-false mode also covers neighborhoods wider than a machine word.
+fn ev_mode_side(mode: usize, k: usize) -> f64 {
+    if mode != 0 && mode >> k & 1 == 1 { 1.0 } else { 0.0 }
 }
 
 /// Whether assigning `mode`'s sides to the candidates gives a coordinate on
@@ -1250,10 +1253,9 @@ fn ev_mode_consistent(
     candidates: &[usize],
     mode: usize,
 ) -> Result<bool, SimError> {
-    let side = |k: usize| if mode >> k & 1 == 1 { 1.0 } else { 0.0 };
     for (k, &root) in candidates.iter().enumerate() {
         if let Some(memory) = ROOT_MEMORY[root] {
-            p[memory] = side(k);
+            p[memory] = ev_mode_side(mode, k);
         }
     }
     // The runtime assignments alias relation memory; evaluate them in this
@@ -1264,12 +1266,12 @@ fn ev_mode_consistent(
     let roots = ev_roots(time, y, p)?;
     Ok(candidates.iter().enumerate().all(|(k, &root)| {
         let value = ev_orient_root(roots[root], ROOT_ZERO[root]);
-        value == 0.0 || ev_memory_value(value) == side(k)
+        value == 0.0 || ev_memory_value(value) == ev_mode_side(mode, k)
     }))
 }
 
 /// The first joint mode of the cycling relations that is consistent, pinned
-/// as overrides; `false` when none is, which keeps the current side.
+/// as overrides. Only an exhaustive search may keep the current side.
 fn ev_mode_search(
     events: &mut EventMemory,
     surface: &EvSurface,
@@ -1277,26 +1279,27 @@ fn ev_mode_search(
     y: &mut State,
     p: &mut Parameters,
 ) -> Result<bool, SimError> {
-    let mut candidates = [0; MODE_SLOTS];
+    let mut candidates = [0; ROOT_SLOTS];
     let count = ev_mode_candidates(surface, p, &mut candidates);
-    if count == 0 || count > MODE_LIMIT {
-        // The iteration cycles among more relations than the search covers.
+    if count == 0 || MODE_LIMIT == 0 {
         return Err(SimError::EventIteration);
     }
+    let exhaustive = count <= MODE_LIMIT && count < usize::BITS as usize;
+    let attempts = if exhaustive { 1_usize << count } else { 1 };
     let candidates = &candidates[..count];
     let (base_y, base_p) = (*y, *p);
-    for mode in 0..(1_usize << count) {
+    for mode in 0..attempts {
         if ev_mode_consistent(time, y, p, candidates, mode)? {
             events.overrides.retain(|root, _| !candidates.contains(&root));
             for (c, &root) in candidates.iter().enumerate() {
-                events.overrides.push(root, if mode >> c & 1 == 1 { 1.0 } else { 0.0 });
+                events.overrides.push(root, ev_mode_side(mode, c));
             }
             return Ok(true);
         }
         *y = base_y;
         *p = base_p;
     }
-    Ok(false)
+    if exhaustive { Ok(false) } else { Err(SimError::EventIteration) }
 }
 
 /// One event pass (outer fixed point), as the schedule lists it in `steps`.

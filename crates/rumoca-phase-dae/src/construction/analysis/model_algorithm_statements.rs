@@ -28,6 +28,7 @@ pub(super) fn validate_model_algorithm(
         SequentialScope {
             event_guarded: false,
             later_writes: &HashSet::new(),
+            earlier_when_writes: &HashSet::new(),
         },
     )
 }
@@ -40,6 +41,7 @@ struct SequentialScope<'scope> {
     /// Values some statement after this sequence, in an enclosing sequence,
     /// may still write.
     later_writes: &'scope HashSet<VarName>,
+    earlier_when_writes: &'scope HashSet<VarName>,
 }
 
 fn reject_unrepresented_sequential_reads(
@@ -49,15 +51,37 @@ fn reject_unrepresented_sequential_reads(
     unrepresented: &mut HashSet<VarName>,
     scope: SequentialScope<'_>,
 ) -> Result<(), ToDaeError> {
+    let mut earlier_when_writes = HashSet::new();
     for (index, statement) in statements.iter().enumerate() {
         let later_writes = || {
             let mut later = scope.later_writes.clone();
             collect_algorithm_writes(&statements[index + 1..], &mut later);
             later
         };
+        // The current statement itself can replace the value read by its
+        // right-hand side or guard. Only inspect the suffix for history reads.
+        let check_history = |expression: &Expression, guard: bool| {
+            if scope.event_guarded && !written.is_empty() {
+                reject_intermediate_history_reads(flat, expression, guard, written, || {
+                    let mut pending = later_writes();
+                    collect_algorithm_writes(std::slice::from_ref(statement), &mut pending);
+                    pending
+                })?;
+            }
+            Ok::<_, ToDaeError>(())
+        };
         match statement {
             rumoca_core::Statement::Assignment { comp, value, span } => {
-                reject_sequential_assignment(flat, comp, value, *span, written, unrepresented)?;
+                check_history(value, false)?;
+                reject_sequential_assignment(
+                    flat,
+                    comp,
+                    value,
+                    *span,
+                    written,
+                    unrepresented,
+                    scope,
+                )?;
             }
             rumoca_core::Statement::FunctionCall {
                 args,
@@ -65,6 +89,9 @@ fn reject_unrepresented_sequential_reads(
                 span,
                 ..
             } => {
+                for argument in args {
+                    check_history(argument, false)?;
+                }
                 reject_sequential_call(flat, args, outputs, *span, written, unrepresented)?;
             }
             rumoca_core::Statement::If {
@@ -72,6 +99,9 @@ fn reject_unrepresented_sequential_reads(
                 else_block,
                 ..
             } => {
+                for block in cond_blocks {
+                    check_history(&block.cond, true)?;
+                }
                 reject_sequential_if(
                     flat,
                     cond_blocks,
@@ -85,7 +115,15 @@ fn reject_unrepresented_sequential_reads(
                 )?;
             }
             rumoca_core::Statement::When { blocks, .. } => {
-                reject_sequential_when(flat, blocks, written, unrepresented, &later_writes())?;
+                reject_sequential_when(
+                    flat,
+                    blocks,
+                    written,
+                    unrepresented,
+                    &later_writes(),
+                    &earlier_when_writes,
+                )?;
+                collect_algorithm_writes(std::slice::from_ref(statement), &mut earlier_when_writes);
             }
             rumoca_core::Statement::For {
                 indices, equations, ..
@@ -110,6 +148,81 @@ fn reject_unrepresented_sequential_reads(
     Ok(())
 }
 
+/// `edge` and `change` read the coordinate after the algorithm. An event-only
+/// guard also evaluates its ordinary operands outside the SSA environment.
+/// Neither can observe an intermediate write, even indirectly via a temporary.
+fn reject_intermediate_history_reads(
+    flat: &flat::Model,
+    expression: &Expression,
+    guard: bool,
+    written: &HashSet<VarName>,
+    pending: impl FnOnce() -> HashSet<VarName>,
+) -> Result<(), ToDaeError> {
+    let reads = coordinate_reads(flat, expression, guard && is_event_condition(expression));
+    if reads.is_empty() {
+        return Ok(());
+    }
+    let intermediate = overlapping_names(written, &pending());
+    for target in reads {
+        reject_sequential_read(&target, &intermediate, expression_span(expression)?)?;
+    }
+    Ok(())
+}
+
+/// Reads of the final coordinate, as distinct from reads of a reaching
+/// definition. The environment is fixed for the entire walk, including
+/// indices of history operands, so each shared call is visited once.
+fn coordinate_reads(
+    flat: &flat::Model,
+    expression: &Expression,
+    outside_ssa: bool,
+) -> Vec<VarName> {
+    struct Reads<'a> {
+        calls: rumoca_core::CallResultWalk<'a>,
+        outside_ssa: bool,
+        names: Vec<VarName>,
+    }
+
+    impl rumoca_core::ExpressionVisitor for Reads<'_> {
+        fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+            if let Some(call) = self.calls.first_visit(id) {
+                self.visit_expression(call);
+            }
+        }
+
+        fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
+            if self.outside_ssa {
+                self.names.push(name.var_name().clone());
+            }
+            self.walk_var_ref(name, subscripts);
+        }
+
+        fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
+            if matches!(
+                function,
+                BuiltinFunction::Pre | BuiltinFunction::Edge | BuiltinFunction::Change
+            ) && let Some((name, subscripts)) = args.first().and_then(derivative_reference)
+            {
+                if *function != BuiltinFunction::Pre {
+                    self.names.push(name.var_name().clone());
+                }
+                // In pre(a[i]) only a is a previous coordinate.
+                self.walk_var_ref(name, subscripts);
+                return;
+            }
+            self.walk_builtin_call(function, args);
+        }
+    }
+
+    let mut reads = Reads {
+        calls: rumoca_core::CallResultWalk::new(flat),
+        outside_ssa,
+        names: Vec::new(),
+    };
+    rumoca_core::ExpressionVisitor::visit_expression(&mut reads, expression);
+    reads.names
+}
+
 fn reject_sequential_assignment(
     flat: &flat::Model,
     component: &rumoca_core::ComponentReference,
@@ -117,8 +230,19 @@ fn reject_sequential_assignment(
     span: Span,
     written: &mut HashSet<VarName>,
     unrepresented: &HashSet<VarName>,
+    scope: SequentialScope<'_>,
 ) -> Result<(), ToDaeError> {
     reject_reads_of_written(flat, value, unrepresented)?;
+    let target = rumoca_core::component_ref_to_base_reference(component)
+        .var_name()
+        .clone();
+    // Updating one element also reads the current aggregate for every
+    // untouched element. A missing join cannot supply that base.
+    if component.parts().iter().any(|part| !part.subs.is_empty()) {
+        reject_sequential_read(&target, unrepresented, span)?;
+    }
+    // The event ArrayUpdate lowers its subscript through the same reaching
+    // definitions as the right-hand side (MLS §11.1.2).
     for expression in component
         .parts()
         .iter()
@@ -128,13 +252,23 @@ fn reject_sequential_assignment(
             _ => None,
         })
     {
-        reject_reads_of_written(flat, expression, written)?;
+        let unavailable: &HashSet<_> = if scope.event_guarded
+            && super::model_algorithms::uses_sequential_values(flat, expression)
+        {
+            unrepresented
+        } else {
+            written
+        };
+        reject_reads_of_written(flat, expression, unavailable)?;
+        // A prior when releases its definitions to current coordinates,
+        // but subscript reads do not order discrete target owners.
+        if !scope.earlier_when_writes.is_empty() {
+            for read in coordinate_reads(flat, expression, true) {
+                reject_sequential_read(&read, scope.earlier_when_writes, span)?;
+            }
+        }
     }
-    written.insert(
-        rumoca_core::component_ref_to_base_reference(component)
-            .var_name()
-            .clone(),
-    );
+    written.insert(target);
     require_span(span, "sequential algorithm assignment")
 }
 
@@ -198,6 +332,15 @@ fn reject_sequential_if(
         unsupported_exits.push(unsupported);
     }
     merge_sequential_exits(written, unrepresented, exits, unsupported_exits);
+    // An event-only guard has no Boolean SSA expression for an if-join.
+    if blocks.iter().any(|block| is_event_condition(&block.cond)) {
+        for block in blocks {
+            collect_algorithm_writes(&block.stmts, unrepresented);
+        }
+        if let Some(fallback) = fallback {
+            collect_algorithm_writes(fallback, unrepresented);
+        }
+    }
     Ok(())
 }
 
@@ -220,6 +363,7 @@ fn reject_sequential_when(
     written: &mut HashSet<VarName>,
     unrepresented: &mut HashSet<VarName>,
     later_writes: &HashSet<VarName>,
+    earlier_when_writes: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
     let incoming = written.clone();
     let incoming_unrepresented = unrepresented.clone();
@@ -247,6 +391,7 @@ fn reject_sequential_when(
             SequentialScope {
                 event_guarded: true,
                 later_writes,
+                earlier_when_writes,
             },
         )?;
         let mut block_writes = HashSet::new();
@@ -375,18 +520,26 @@ fn reject_reads_of_written(
 ) -> Result<(), ToDaeError> {
     let mut references = Vec::new();
     expression.collect_var_refs(flat, &mut references);
-    let Some(target) = references
-        .into_iter()
-        .find(|target| written.iter().any(|name| names_overlap(name, target)))
-    else {
+    for target in references {
+        reject_sequential_read(&target, written, expression_span(expression)?)?;
+    }
+    Ok(())
+}
+
+fn reject_sequential_read(
+    target: &VarName,
+    written: &HashSet<VarName>,
+    span: Span,
+) -> Result<(), ToDaeError> {
+    if !written.iter().any(|name| names_overlap(name, target)) {
         return Ok(());
-    };
+    }
     Err(ToDaeError::unsupported_algorithm(
         "model",
         format!(
             "sequential read of `{target}`, whose value where it is read differs from its value after the algorithm, requires an SSA event transition"
         ),
-        expression_span(expression)?,
+        span,
     ))
 }
 

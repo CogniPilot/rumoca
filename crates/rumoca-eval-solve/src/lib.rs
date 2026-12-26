@@ -80,7 +80,6 @@ pub use scalar_ops::{
     project_straight_line_real_result,
 };
 mod sparsity;
-mod table_runtime;
 mod tangent_lanes;
 mod tensor_index;
 pub mod tensor_policy;
@@ -113,6 +112,10 @@ use random_runtime::{
     impure_random_mutex, impure_random_sample, impure_random_stream_id, initial_state_values,
     projected_random_value, random_result_and_state, read_reg_range,
 };
+use rumoca_core::table_runtime::{
+    TableRuntimeError, eval_table_bound_value_in, eval_table_lookup_slope_value_in,
+    eval_table_lookup_value_in, eval_time_table_next_event_value_in,
+};
 pub use runtime_state::{
     SimulationRuntimeState, SimulationRuntimeStateSnapshot, clear_runtime_state,
 };
@@ -121,10 +124,6 @@ pub use sparsity::{
     derive_jacobian_pattern_from_scalar_jvp, derive_kinematic_states,
     derive_solve_structural_artifacts, derive_solve_structural_artifacts_with_calls,
     order_algebraic_projection_by_execution_reads, row_seed_dependencies,
-};
-pub use table_runtime::{
-    TableRuntimeError, eval_table_bound_value_in, eval_table_lookup_slope_value_in,
-    eval_table_lookup_value_in, eval_time_table_next_event_value_in,
 };
 pub use tangent_lanes::{
     ColoredTangentEvaluator, DirectionCall, DirectionCommit, DirectionSweep, PreparedLaneCatalog,

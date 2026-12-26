@@ -50,6 +50,7 @@ mod codegen_api;
 mod codegen_target;
 mod embedded_packages;
 mod experiment;
+mod external_modelica;
 mod instrumentation;
 #[cfg(test)]
 mod instrumentation_tests;

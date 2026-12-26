@@ -6,10 +6,10 @@ model ActorAssetTests "Compare the MHR rest pose in NPZ with the dressed GLB and
     output Integer count;
   protected
     String path=resources+"/Visualization/Momentum/Person.glb";
-    Rumoca.Parsing.GLB.Document doc=Rumoca.Parsing.GLB.metadata(path);
+    Rumoca.IO.GLB.Document doc=Rumoca.IO.GLB.metadata(path);
     Real rest[:,3]=RumPakStd.Entities.Actor.Momentum.restPositions(resources+"/Momentum/body.npz");
-    Real points[:,:]=Rumoca.Parsing.GLB.readFileAccessor(path,doc,Rumoca.Parsing.GLB.attribute(doc,1,1,"POSITION"));
-    Real weights[:,:]=Rumoca.Parsing.GLB.readFileAccessor(path,doc,Rumoca.Parsing.GLB.attribute(doc,1,1,"WEIGHTS_0"));
+    Real points[:,:]=Rumoca.IO.GLB.readFileAccessor(path,doc,Rumoca.IO.GLB.attribute(doc,1,1,"POSITION"));
+    Real weights[:,:]=Rumoca.IO.GLB.readFileAccessor(path,doc,Rumoca.IO.GLB.attribute(doc,1,1,"WEIGHTS_0"));
   algorithm
     count:=size(rest,1);
     assert(count==2461 and size(points,1)==count and size(points,2)==3,"Unexpected LOD4 vertex layout");

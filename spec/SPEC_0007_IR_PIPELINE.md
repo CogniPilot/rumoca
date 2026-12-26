@@ -133,7 +133,9 @@ generate simulation code.
 |---|---|
 | Instantiation and flattening are separate logical phases | Instantiate modifications/overlay → typecheck → traverse overlay, expand connections, produce `flat::Model` |
 | Binding specialization follows [FLAT-C01](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2) | Preserves parameter dependencies |
+| A checked foreign interface may bind a compiler-supplied Modelica function under [FLAT-C09](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2) | One numerical implementation serves all targets |
 | Arrays stay symbolic through Flat and DAE | Backends requesting scalar form call scalarization in structural/solver layers with shape metadata, not via display-string parsing |
+| Discrete model algorithms with ordered loop exits may become a pure tuple call under [FLAT-C10](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2) | The function loop owner preserves exit order and partial array writes |
 | Function algorithms remain structured; conditional joins retain checked shared-branch correlation and ordered branch evaluation owners under DAE-C20 and DAE-C35 | Downstream projections preserve source order, activation, and call cardinality |
 | A function-algorithm `assert` is a flow action, not an ordinary call or a value expression | A value-proven function specialization may erase the statement only when its exact specialization environment proves the condition `true`. An unsettled condition may lower only through the call-specialized guarded root/action schedule in SOLVE-C25; a proven-false or otherwise unrepresentable schedule is typed-rejected. It is never discarded or lowered as a multi-result call. |
 | Model algorithms lower to DAE only when they fit the declarative subset | Unsupported forms fail explicitly with `ED013` |
@@ -299,7 +301,8 @@ Sparsity follows [SPEC_0039](SPEC_0039_PROOF_CARRYING_SPARSITY.md); compact
 affine patterns originate from SPEC_0032 owners, never scalar-row recovery.
 
 Typed-call certificates, periodic history publication, specialized value
-publication and call reachability (SOLVE-C154–C156) are catalogued in
+publication and call reachability (SOLVE-C154–C156), and the checked
+scalar centered logistic identity (SOLVE-C159) are catalogued in
 [SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.

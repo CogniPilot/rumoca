@@ -70,6 +70,17 @@ fn resolve_error_failures(diagnostics: &CommonDiagnostics) -> Vec<ModelFailureDi
         .collect()
 }
 
+fn parsed_for_resolution(
+    merged: ast::StoredDefinition,
+    sources: SourceMap,
+) -> Result<ast::ParsedTree, CommonDiagnostics> {
+    crate::external_modelica::parsed_tree(merged, sources.clone()).map_err(|error| {
+        let mut diagnostics = CommonDiagnostics::new();
+        diagnostics.emit(merge_error_to_common(&error, &sources));
+        diagnostics
+    })
+}
+
 fn retain_definition_closure(
     definition: &mut ast::StoredDefinition,
     retained_names: &IndexSet<String>,
@@ -114,9 +125,8 @@ pub(super) fn resolve_source_definition_closure<'source>(
         diagnostics.emit(merge_error_to_common(&error, &source_map));
         diagnostics
     })?;
-    let mut tree = ast::ClassTree::from_parsed(merged);
-    tree.source_map = source_map;
-    match resolve_with_diagnostics(ast::ParsedTree::new(tree)) {
+    let parsed = parsed_for_resolution(merged, source_map)?;
+    match resolve_with_diagnostics(parsed) {
         Ok(success) => {
             let (resolved, diagnostics) = success.into_parts();
             Ok((Arc::new(resolved), diagnostics))
@@ -537,10 +547,10 @@ impl Session {
             diags.emit(merge_error_to_common(&e, &session_source_map));
             diags
         })?;
-        let mut tree = ast::ClassTree::from_parsed(merged);
-        tree.source_map = session_source_map;
-
-        Ok(resolve_lookup(ast::ParsedTree::new(tree)))
+        Ok(resolve_lookup(parsed_for_resolution(
+            merged,
+            session_source_map,
+        )?))
     }
 
     fn complete_document_lookup(

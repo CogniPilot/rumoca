@@ -64,6 +64,23 @@ pub struct FormalStateCandidateView<'map, 'source, 'formal, 'target> {
 }
 
 impl<'source, 'formal> FormalDerivativeView<'_, 'source, 'formal> {
+    /// A reset target stays a State in the formal root so the original
+    /// action retains its typed owner. MLS §8.3.6 requires every scalar of
+    /// that value to be selected, even without a stated StateSelect.always.
+    pub fn requires_state(self, variable: dae::VariableId<'source>) -> bool {
+        let source = self.source.variable(variable).expect("source declaration");
+        source.continuous_state_select() == Some(StateSelect::Always)
+            || self.retains(self.coordinate(variable, 0).expect("formal value"))
+    }
+
+    fn retains(self, value: dae::VariableId<'formal>) -> bool {
+        self.view
+            .variable(value)
+            .expect("formal declaration")
+            .role()
+            == dae::VariableRole::State
+    }
+
     /// Select a source scalar at a formal order with an existing successor.
     pub fn state_coordinate(
         &self,
@@ -139,9 +156,21 @@ impl<'source> FormalDerivativeSystem<'source> {
             FormalDerivativeView<'_, 's, 'f>,
         ) -> Result<StateSelection<'f>, StructuralError>,
     ) -> Result<FormalStateCandidate<'_, 'source>, StructuralError> {
-        let (selection, charts) = self.inspect(|view| {
-            let chosen = select(view)?;
+        let (selection, retained, charts) = self.inspect(|view| {
+            let mut chosen = select(view)?;
             check_selection(&view, &chosen.coordinates)?;
+            // Whole retained states precede the appended aggregate in storage.
+            // Leave the remaining coordinates in the proposed selection order.
+            chosen.coordinates.sort_by_key(|coordinate| {
+                if view.retains(coordinate.value) {
+                    (false, coordinate.value.index(), coordinate.scalar)
+                } else {
+                    (true, 0, 0)
+                }
+            });
+            let retained = chosen
+                .coordinates
+                .partition_point(|c| view.retains(c.value));
             let selection = chosen
                 .coordinates
                 .into_iter()
@@ -153,10 +182,11 @@ impl<'source> FormalDerivativeSystem<'source> {
                     scalar: coordinate.scalar,
                 })
                 .collect::<Vec<_>>();
-            Ok((selection, chosen.charts))
+            Ok((selection, retained, chosen.charts))
         })?;
+        let (direct, aggregate) = selection.split_at(retained);
         let (model, variables, coordinates) =
-            super::super::reconstruction::rebuild_state_candidate(&self.model, &selection)?;
+            super::super::reconstruction::rebuild_state_candidate(&self.model, direct, aggregate)?;
         let charts = charts
             .into_iter()
             .map(|chart| rebind_chart(&variables, chart))
@@ -222,7 +252,7 @@ fn check_selection<'formal>(
     // MLS 3.7 §4.9.7.1, §3.7.3: every continuous Real `StateSelect.always`
     // value, whatever its source role, is selected as a state.
     for (id, source) in view.source.variables() {
-        if source.continuous_state_select() != Some(StateSelect::Always) {
+        if !view.requires_state(id) {
             continue;
         }
         let value = view.coordinate(id, 0).expect("source value is retained");
@@ -287,7 +317,8 @@ impl<'source, 'target> FormalStateCandidateView<'_, 'source, '_, 'target> {
     }
 
     /// The generated state and the source scalar each of its scalars equals,
-    /// naming variables of `view`; `None` for an empty selection.
+    /// naming variables of `view`; `None` if all selected values are retained
+    /// states or the selection is empty.
     pub fn state_coordinates(&self) -> Option<&'_ super::super::PreparedStateCoordinates> {
         self.coordinates
     }

@@ -284,6 +284,14 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         {
             return self.expression(operand, operand_scalar);
         }
+        if operator == dae::BinaryOperator::Subtract
+            && let Some(argument) = self.centered_logistic_argument(lhs, rhs)
+        {
+            let x = self.expression(argument, 0)?;
+            let scale = self.constant(-0.5, span)?;
+            let scaled = self.binary(dae::BinaryOperator::Multiply, x, scale, span)?;
+            return self.solve_unary(solve::UnaryOp::Tanh, scaled, span);
+        }
         // A literal Integer exponent is read from the source literal, so its
         // magnitude never passes through a Real register (SOLVE-C86).
         if let Some(plan) = crate::lower::literal_power_plan(self.view, operator, lhs, rhs) {

@@ -14,6 +14,7 @@ requirements.
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
+| A successful MLS §8.3.8 `terminate()` ends the requested trajectory only when both tools report the same message, the requested spans and termination times agree under the existing endpoint check, and each trace records its terminal instant. Preserve the request and both terminal times. | MSL trace producers | Matching short traces alone cannot prove intentional termination |
 | Produced traces MUST have finite nondecreasing time, unique channels, and rectangular data | trace producers | Interpolation needs a valid relation |
 | Trace serialization and decoding MUST preserve finite time and channel values bit-for-bit, including adjacent event coordinates and signed zero | trace transport | Rounding can erase an event side and manufacture interpolation error |
 | A time regression MUST fail unless the preceding row is settled and the shared predicate proves one semantic instant; retain that settled row unchanged | trace producers | Proximity alone cannot hide lateness |

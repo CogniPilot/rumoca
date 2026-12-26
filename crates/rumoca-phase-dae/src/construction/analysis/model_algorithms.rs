@@ -59,8 +59,10 @@ pub(super) fn analyze_model_algorithm(
     if let Some(sections) = split_algorithm_checks(flat, algorithm) {
         return analyze_algorithm_sections(flat, sections, roles, shapes);
     }
-    if contains_event_control(&algorithm.statements) {
-        let targets = model_algorithm_targets(flat, algorithm);
+    let targets = model_algorithm_targets(flat, algorithm);
+    if contains_event_control(&algorithm.statements)
+        || is_total_discrete_sequence(flat, algorithm, &targets, roles)
+    {
         if targets.iter().any(|target| {
             !matches!(
                 roles[target],
@@ -91,7 +93,6 @@ pub(super) fn analyze_model_algorithm(
             function_calls,
         });
     }
-    let targets = model_algorithm_targets(flat, algorithm);
     if let Some(plan) = analyze_separated_array_sum(flat, algorithm, &targets, roles, model_values)?
     {
         return Ok(plan);
@@ -133,6 +134,61 @@ pub(super) fn analyze_model_algorithm(
     }
     Ok(ModelAlgorithmPlan::Declarative {
         target: target.clone(),
+    })
+}
+
+/// Without event control, one Always branch can publish the final SSA
+/// values of several discrete targets. Require a definition to dominate
+/// each read so that no target acquires implicit memory (MLS §11.1.2).
+fn is_total_discrete_sequence(
+    flat: &flat::Model,
+    algorithm: &flat::Algorithm,
+    targets: &[VarName],
+    roles: &HashMap<VarName, PlannedRole>,
+) -> bool {
+    if targets.len() < 2
+        || !targets.iter().all(|target| {
+            matches!(roles.get(target), Some(PlannedRole::DiscreteValue))
+                && flat.variables[target].dims.is_empty()
+        })
+    {
+        return false;
+    }
+    let mut pending = targets.iter().cloned().collect::<HashSet<_>>();
+    for statement in &algorithm.statements {
+        let rumoca_core::Statement::Assignment { comp, value, .. } = statement else {
+            return false;
+        };
+        if comp.parts().iter().any(|part| !part.subs.is_empty())
+            || !uses_sequential_values(flat, value)
+        {
+            return false;
+        }
+        let mut reads = Vec::new();
+        value.collect_var_refs(flat, &mut reads);
+        if reads
+            .iter()
+            .any(|read| pending.iter().any(|target| names_overlap(read, target)))
+        {
+            return false;
+        }
+        pending.remove(&assignment_target(comp));
+    }
+    pending.is_empty()
+}
+
+/// Ordinary expressions read the reaching definitions. Explicit `pre`
+/// selects the previous coordinate. Other temporal operators, notably
+/// `edge` and `change`, can observe the final coordinate instead, and a
+/// separate function body may have effects even if its result is overwritten.
+pub(super) fn uses_sequential_values(flat: &flat::Model, expression: &Expression) -> bool {
+    !expression.contains_subexpression(flat, |part| match part {
+        Expression::BuiltinCall { function, .. } => {
+            *function != BuiltinFunction::Pre
+                && super::initial_algorithms::reads_history_or_clock(*function)
+        }
+        Expression::FunctionCall { .. } => true,
+        _ => false,
     })
 }
 
@@ -532,7 +588,7 @@ fn validate_tensor_target_reads(
     expected_subscripts: &[Subscript],
 ) -> Result<(), ToDaeError> {
     struct CurrentTargetRead<'target> {
-        calls: &'target flat::Model,
+        calls: rumoca_core::CallResultWalk<'target>,
         targets: &'target HashSet<VarName>,
         available: &'target HashSet<VarName>,
         expected_subscripts: &'target [Subscript],
@@ -541,7 +597,7 @@ fn validate_tensor_target_reads(
 
     impl rumoca_core::ExpressionVisitor for CurrentTargetRead<'_> {
         fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
-            if let Some(call) = rumoca_core::CallResultTable::call_result(self.calls, id) {
+            if let Some(call) = self.calls.first_visit(id) {
                 self.visit_expression(call);
             }
         }
@@ -567,8 +623,7 @@ fn validate_tensor_target_reads(
     }
 
     let mut proof = CurrentTargetRead {
-        calls: flat,
-
+        calls: rumoca_core::CallResultWalk::new(flat),
         targets,
         available,
         expected_subscripts,

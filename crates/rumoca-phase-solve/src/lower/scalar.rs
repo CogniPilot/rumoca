@@ -2,6 +2,7 @@ mod affine_derivative;
 mod arrays;
 mod builtins;
 mod call_scoped_actions;
+mod centered_logistic;
 mod conditional_capture_source;
 pub(in crate::lower) use call_scoped_actions::action_kind;
 mod affine_derivative_systems;

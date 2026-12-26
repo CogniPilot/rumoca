@@ -463,7 +463,7 @@ Defines state-to-state transitions with priority and timing control.
 |----|----------|-----|-------------|
 | EXPR-001 | Relational scalar only | §3.5 | "Relational operators only defined for scalar operands of simple types" |
 | EXPR-002 | No Real equality | §3.5 | "v1 == v2 or v1 <> v2: v1 or v2 shall not be subtype of Real (except in functions)" |
-| EXPR-003 | der continuity | §3.7 | "Expression must be continuous and semi-differentiable" |
+| EXPR-003 | der continuity | §3.7 | "Expression must be continuous and semi-differentiable". Rumoca distributes `der` over sums and differences of continuous Real scalars and products of a linear expression with a scalar numeric literal, constant or parameter. The invariant factor keeps its value and operand order. A product of two varying operands still requires the product rule. Tested in `suite_core/derivative_of_array_expressions.rs` |
 | EXPR-004 | der not in functions | §3.7 | "der operator not allowed inside function classes" |
 | EXPR-005 | Overflow undefined | §3.3 | "If a numeric operation overflows the result is undefined" |
 | EXPR-006 | delay parameter | §3.7 | "delayMax shall be a parameter expression" |
@@ -707,7 +707,7 @@ Defines state-to-state transitions with priority and timing control.
 | ARR-001 | Fixed dimensionality | §10 | "Number of dimensions is fixed and cannot be changed at run-time" |
 | ARR-002 | Rectangular arrays | §10 | "All dimensions must be uniform (no ragged arrays)" |
 | ARR-003 | Size matching | §10 | "Binary operations require matching sizes or scalar operands" |
-| ARR-004 | Slice uniformity | §10 | "Member access slices valid only if component sizes match across elements" |
+| ARR-004 | Slice uniformity | §10 | "Member access slices valid only if component sizes match across elements". For an array of records stored as field arrays, a selection of record elements projects to the same leading subscripts on the field occurrence only when the declaration and the concatenation of record and member dimensions agree. |
 | ARR-005 | Index bounds | §10.5 | "Array dimension indexed by Integer has lower bound 1, upper bound = size" |
 | ARR-006 | Constructor non-empty | §10.4 | "array() or {} is not defined; there must be at least one argument" |
 | ARR-007 | Concatenation dimensions | §10.4 | "Arrays must have same number of dimensions for concatenation" |
@@ -715,7 +715,7 @@ Defines state-to-state transitions with priority and timing control.
 | ARR-009 | Integer to Real coercion | §10.6.13 | "Integer expression automatically converted to Real in Real context". Rumoca: an Integer value assigned to a Real function variable inside a runtime conditional branch, which stands in for that variable until the branch join, is converted to Real at the assignment, so later statements of the branch (element updates, matrix algebra) read the declared Real value. Tested in `suite_core/function_branch_integer_conversion.rs` |
 | ARR-010 | promote n >= ndims | §10.3 | "promote(A, n): n ≥ ndims(A) is required" |
 | ARR-011 | promote n constant | §10.3 | "Argument n must be constant that can be evaluated during translation" |
-| ARR-012 | size i bounds | §10.3.1 | "size(A, i): required that 1 ≤ i ≤ ndims(A)". Rumoca: `size(A, i)` is the extent of `A`, not a read of its value; inside a function body whose shape proof settles that extent the query lowers to the Integer, so an output may ask its own extent before the algorithm defines it (`state := f(size(state, 1))`). Tested in `suite_core/function_loop_offset_slices.rs` |
+| ARR-012 | Array dimensions | §10.3.1 | `size(A)` returns an Integer vector of length `ndims(A)` in dimension order, including a one-element vector for a vector operand. The translation evaluator preserves this shape for both declared dimensions and array values, including the argument of `min(size(A))` in MSL polynomial fitting. Tested in `suite_core/native_least_squares.rs`. "size(A, i): required that 1 ≤ i ≤ ndims(A)". Rumoca: `size(A, i)` is the extent of `A`, not a read of its value; inside a function body whose shape proof settles that extent the query lowers to the Integer, so an output may ask its own extent before the algorithm defines it (`state := f(size(state, 1))`). Tested in `suite_core/function_loop_offset_slices.rs` |
 | ARR-013 | size expandable decl | §10.3.1 | "size(A) with expandable connector: component must be declared, must not use colon" |
 | ARR-014 | scalar all size 1 | §10.3.2 | "scalar(A): size(A, i) = 1 required for 1 ≤ i ≤ ndims(A)" |
 | ARR-015 | vector at most one > 1 | §10.3.2 | "vector(A): at most one dimension size > 1" |

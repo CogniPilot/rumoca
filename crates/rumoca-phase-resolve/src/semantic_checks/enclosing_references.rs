@@ -60,16 +60,18 @@ struct EnclosingReferenceVisitor<'a> {
 
 impl EnclosingReferenceVisitor<'_> {
     fn is_declared_in_enclosing_class(&mut self, current_scope: ScopeId, target: DefId) -> bool {
-        let mut enclosing = self.tree.scope_tree.parent(current_scope);
-        while let Some(scope) = enclosing {
+        // A nested class and its enclosing class can inherit the same
+        // declaration. The nearest scope owns this use of the shared DefId.
+        let mut search = Some(current_scope);
+        while let Some(scope) = search {
             let members = self
                 .enclosing_members
                 .entry(scope)
                 .or_insert_with(|| index_class_members(self.tree, scope));
             if members.contains(&target) {
-                return true;
+                return scope != current_scope;
             }
-            enclosing = self.tree.scope_tree.parent(scope);
+            search = self.tree.scope_tree.parent(scope);
         }
         false
     }

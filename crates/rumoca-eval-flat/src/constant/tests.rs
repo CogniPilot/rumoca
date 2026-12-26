@@ -590,10 +590,14 @@ fn array_formal_builtins_are_not_vectorized() {
             span: test_span(),
         };
         let result = eval_expr(&expr, &ctx).expect("reduction folds");
-        assert!(
-            result.as_array().is_none(),
-            "{function:?} must reduce, not vectorize: {result}"
-        );
+        if function == BuiltinFunction::Size {
+            assert_eq!(result, Value::Array(vec![Value::Integer(3)]));
+        } else {
+            assert!(
+                result.as_array().is_none(),
+                "{function:?} must reduce the vector"
+            );
+        }
     }
 }
 

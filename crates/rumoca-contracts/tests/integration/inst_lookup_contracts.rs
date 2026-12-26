@@ -37,6 +37,48 @@ fn inst_013_enclosing_package_constant_accessible() {
 }
 
 #[test]
+fn inst_013_locally_inherited_component_is_not_an_enclosing_read() {
+    expect_balanced(
+        r#"
+        model Test
+            model Base
+                Real x;
+            end Base;
+            model Inner
+                extends Base;
+            equation
+                x = time;
+            end Inner;
+            extends Inner;
+        end Test;
+    "#,
+        "Test",
+    );
+}
+
+#[test]
+fn inst_013_enclosing_inherited_non_constant_rejected() {
+    expect_resolve_failure_with_code(
+        r#"
+        model Test
+            model Base
+                Real x;
+            end Base;
+            extends Base;
+            model Inner
+                Real y = x;
+            end Inner;
+            Inner instance;
+        equation
+            x = time;
+        end Test;
+    "#,
+        "Test",
+        "ER130",
+    );
+}
+
+#[test]
 fn inst_013_enclosing_non_constant_rejected() {
     expect_resolve_failure_with_code(
         r#"

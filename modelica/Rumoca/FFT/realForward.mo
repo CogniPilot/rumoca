@@ -19,7 +19,7 @@ protected
   Real gr;
   Real gi;
 algorithm
-  assert(mod(n, 2) == 0, "realForward needs an even number of samples");
+  assert(n > 0 and mod(n, 2) == 0, "realForward needs a positive even number of samples");
   (wr, wi) := twiddles(n);
   // Pack even samples as real parts and odd samples as imaginary parts and
   // transform at half length. Root t of that transform is entry 2t here.

@@ -49,6 +49,7 @@ end Example;
 | `Geodesy` | Local-frame and geodetic conversion helpers |
 | `GNSS` | Satellite geometry and receiver observations for a local world |
 | `Hardware` | Execution time estimates for prepared work groups |
+| `IO` | Binary file access, structured data readers and MAT v4 output |
 | `LieGroups` | Lie group library for rigid body mechanics |
 | `FEA` | Structural finite elements |
 | `FFT` | Fast Fourier transforms of any length in Modelica |
@@ -59,7 +60,6 @@ end Example;
 | `MultiBodyLie` | MSL MultiBody rewritten on articulated-body connectors (layout and names follow Modelica.Mechanics.MultiBody) |
 | `NeuralNetworks` | Shape-static neural-network inference primitives |
 | `Optimization` | Constrained quadratic programs and gradient-based design search |
-| `Parsing` | Readers for structured data files |
 | `Planning` | Path and trajectory planning algorithms |
 | `Polynomials` | Dimension-generic polynomial construction, analysis and cubic spline interpolation |
 | `ReinforcementLearning` | Environment interfaces and policy training methods |

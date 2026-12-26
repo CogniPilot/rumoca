@@ -510,3 +510,19 @@ fn a_malformed_trace_json_names_what_it_expected() {
         assert!(format!("{error:#}").contains(expected), "{text}: {error:#}");
     }
 }
+
+#[test]
+fn termination_round_trips_separately_from_the_requested_experiment() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("terminated.json");
+    let mut trace = small_trace(None);
+    trace.experiment = Some(TraceExperiment {
+        start_time: 0.0,
+        stop_time: 2.0,
+    });
+    let mut saved = serde_json::json!(trace);
+    saved["termination"] = serde_json::json!({"time": 1.5, "message": "end"});
+    write_pretty_json(&path, &saved).expect("write trace");
+    let store = TraceStore::from_trace_json(&path, &spill(temp.path())).expect("store");
+    assert_eq!(serde_json::json!(store), saved);
+}

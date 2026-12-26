@@ -601,29 +601,33 @@ pub(crate) fn state_coordinate_sources<'dae>(
         .transpose()
 }
 
-/// The basis a formal state candidate integrates, as source scalar names in
-/// state scalar order, read from the map it issued with its projection
-/// equations; empty for an empty selection.
+/// The source names of the complete integrated basis, including direct
+/// states and every scalar of the generated projection.
 fn candidate_basis(
     candidate: &FormalStateCandidate<'_, '_>,
 ) -> Result<Vec<String>, StructuralError> {
-    candidate.inspect(|system| match system.state_coordinates() {
-        Some(map) => source_names(system.view, map),
-        None => Ok(Vec::new()),
-    })
+    candidate.inspect(|system| source_names(system.view, system.state_coordinates()))
 }
 
-/// The source scalar names of every scalar of the generated state `map`
-/// names in `view`, in state scalar order.
 fn source_names(
     view: dae::DaeView<'_>,
-    map: &PreparedStateCoordinates,
+    map: Option<&PreparedStateCoordinates>,
 ) -> Result<Vec<String>, StructuralError> {
-    let (_, sources) = bound_sources(view, map)?;
-    Ok(sources
-        .iter()
-        .map(solve::SolveStateCoordinate::source_name)
-        .collect())
+    let generated = map.map(|map| bound_sources(view, map)).transpose()?;
+    let mut names = Vec::new();
+    for (id, variable) in view.variables() {
+        if variable.role() != dae::VariableRole::State {
+            continue;
+        }
+        if let Some((state, sources)) = &generated
+            && *state == id
+        {
+            names.extend(sources.iter().map(solve::SolveStateCoordinate::source_name));
+        } else {
+            names.extend(variable.scalar_names());
+        }
+    }
+    Ok(names)
 }
 
 fn bound_sources<'dae>(
@@ -646,21 +650,11 @@ fn bound_sources<'dae>(
 }
 
 impl<'source> PreparedSelection<'source> {
-    /// The scalars the primary integrates, as source scalar names: the
-    /// candidate's state coordinate map when a formal selection chose the
-    /// basis (a formal derivative order `k` wraps the name in `k` `der`s),
-    /// else the primary's states.
+    /// The primary basis in state scalar order. Direct states name themselves,
+    /// and each aggregate slot names its source scalar and derivative order.
     pub(crate) fn integrated_names(&self) -> Result<Vec<String>, StructuralError> {
         self.primary
-            .inspect(|system| match system.state_coordinates {
-                Some(map) => source_names(system.view, map),
-                None => Ok(system
-                    .view
-                    .variables()
-                    .filter(|(_, variable)| variable.role() == dae::VariableRole::State)
-                    .flat_map(|(_, variable)| variable.scalar_names())
-                    .collect()),
-            })
+            .inspect(|system| source_names(system.view, system.state_coordinates))
     }
 
     /// The retained (or reducer-accepted) basis with no alternate charts. Every
@@ -755,7 +749,7 @@ fn check_forced_state_count(
     let required = formal
         .source
         .variables()
-        .filter(|(_, variable)| requests_forced_state(*variable))
+        .filter(|(id, _)| formal.requires_state(*id))
         .map(|(_, variable)| variable.scalar_count())
         .sum::<usize>();
     if required > formal.formal_dimension() {
@@ -767,9 +761,7 @@ fn check_forced_state_count(
     let underived = formal
         .source
         .variables()
-        .filter(|&(id, variable)| {
-            requests_forced_state(variable) && formal.coordinate(id, 1).is_none()
-        })
+        .filter(|&(id, _)| formal.requires_state(id) && formal.coordinate(id, 1).is_none())
         .map(|(_, variable)| variable.name().to_string())
         .collect::<Vec<_>>();
     if !underived.is_empty() {
@@ -814,7 +806,7 @@ fn select<'formal>(
             .independent_columns(&choices)
             .map_err(|error| match error {
                 rumoca_eval_solve::dense_basis::DenseBasisError::Rank => {
-                    rank_failure(stage.stage().level(), &coordinates)
+                    rank_failure(formal, stage.stage().level(), &coordinates)
                 }
                 error => failure(format!(
                     "stage {} basis selection failed: {error:?}",
@@ -1077,7 +1069,7 @@ fn choice<'source, 'formal>(
     let source = coordinate.source_variable();
     if coordinate.order() == 0 {
         match source.state_select() {
-            _ if requests_forced_state(source) => return ColumnChoice::Independent,
+            _ if formal.requires_state(coordinate.source()) => return ColumnChoice::Independent,
             StateSelect::Never => return ColumnChoice::Dependent,
             _ => {}
         }
@@ -1108,16 +1100,21 @@ fn failure(error: impl std::fmt::Display) -> StructuralError {
 /// integrate and `StateSelect.never` values it must keep dependent (MLS 3.7
 /// §4.9.7.1; §3.7.3: "It is an error if the variable cannot be selected as a
 /// state").
-fn rank_failure(
+fn rank_failure<'source>(
+    formal: FormalDerivativeView<'_, 'source, '_>,
     level: i64,
-    coordinates: &[(FormalStageCoordinate<'_, '_>, usize)],
+    coordinates: &[(FormalStageCoordinate<'source, '_>, usize)],
 ) -> StructuralError {
     let requested = |selection: StateSelect| {
         coordinates
             .iter()
             .filter(|(coordinate, _)| {
                 coordinate.order() == 0
-                    && coordinate.source_variable().continuous_state_select() == Some(selection)
+                    && if selection == StateSelect::Always {
+                        formal.requires_state(coordinate.source())
+                    } else {
+                        coordinate.source_variable().continuous_state_select() == Some(selection)
+                    }
             })
             .filter_map(|&(coordinate, scalar)| coordinate.source_variable().scalar_name(scalar))
             .collect::<Vec<_>>()
