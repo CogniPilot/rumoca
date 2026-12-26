@@ -342,7 +342,10 @@ nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
 The example reuses the policy build. To time a build including the hosted
 policy, use the [training kernel build options](../robot-rl.md#measure-the-training-kernels).
 The checkpoint initializes the reference environment. Both runners start
-from the same grounded state after settling with zero actions at seed 17.
+from the same grounded state after settling with zero actions. The default
+seed of 17 preserves the original fixture. Use `--walking-seed` for the
+[multi-seed study](../paired-training.md#microduck). This sets the reset
+seed and selects shared initial policy parameters and noise.
 They share generated Modelica kernels for the observations, linear Gaussian
 actor, delayed targets, BAM servos, reward and PPO update. The actor takes
 32 features. Fifteen outputs drive motors and the remaining 14 rows in the
@@ -396,7 +399,10 @@ passes. Their deterministic workspaces can exhaust a 24 GiB GPU.
 `--reuse-physics-graphs` uses MJLab's existing step and forward graphs and
 captures the policy work separately. Warp then submits 60 graphs, including
 one PPO update. Switching to default reductions recaptures the physics
-graphs. The native runner still submits 25 graphs. Both perform the same
+graphs. The native runner reads the recorded submission count and splits
+its graphs at refresh, servo and integration boundaries to match the
+reference. Recordings without the count retain the old 25 submissions.
+Both perform the same
 24 physics steps, five force refreshes, six decisions and five PPO epochs.
 Graph submission time is included.
 
@@ -405,10 +411,25 @@ under `nsys profile --cuda-graph-trace=node --trace=cuda`. Export the trace
 to SQLite and run `sqlite3 -readonly trace.sqlite < crates/rumoca-exec-cuda/examples/common/hosted_launch_audit.sql`.
 The original 24-world fixture has 25 graph submissions, 217 line searches
 and five Adam updates per arm. With `--reuse-physics-graphs`, expect 60
-submissions for Warp and 25 for Rumoca, with zero phase errors and zero
+submissions on each engine, with zero phase errors and zero
 off-device copies on both sides. The audit selects the last timed interval
 per process. Omit `--default-warp-control` when auditing deterministic
 Warp. Collect throughput without the profiler.
+
+### Check both acquisition orders
+
+Follow the [paired protocol](../robot-comparisons.md) with
+`--compare-nondeterministic --default-warp-control --timing-samples 5`.
+Use a new `--walking-contact` directory for the second run and pass
+`--walking-native-first` with the first directory. The Rust driver
+replays the first trace without its timing data, then runs Warp again.
+It restores the grounded joint position, velocity, warm start and servo
+history after settling. A seed alone can produce a different start. The
+fresh deterministic trace must match all non-timing files in the first
+trace before a reverse-order ratio is accepted. Preserve both logs and
+pass them to `cargo xtask verify training-samples` with `--matched` and
+`--reverse-log`. The short linear-policy benchmark measures the simulator
+inside a common training loop. Compare the released learner separately.
 
 ## Watch a run
 

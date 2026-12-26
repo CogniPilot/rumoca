@@ -1,0 +1,19 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+#include "probe.cuh"
+
+// A lane team processes one contiguous independent group. Every output
+// has one owner, including at the last partial warp and block.
+extern "C" __global__ void rumoca_compute_probe(
+    const float* input, float* output, unsigned groups, unsigned points,
+    unsigned lanes, float scale, float offset, float iterations) {
+    const unsigned workers = blockDim.x / lanes;
+    const unsigned group = blockIdx.x * workers + threadIdx.x / lanes;
+    if (group >= groups) return;
+    for (unsigned item = threadIdx.x % lanes; item < points; item += lanes) {
+        const size_t index = (size_t)group * points + item;
+        const float sample = input[index];
+        const void* src[] = {&sample, &scale, &offset, &iterations};
+        void* dst[] = {output + index};
+        if (RMC_COMPUTE_PROBE(src, dst, nullptr)) output[index] = NAN;
+    }
+}

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Fit on verified, measured stages. Pick the final target by complete
+//! graph time on the tuning workload. Independent evaluation remains separate.
+
+mod data;
+mod estimator;
+mod fit_step;
+#[allow(dead_code)]
+mod grid;
+mod initialize_fit;
+mod predict_step;
+mod regression;
+mod search;
+mod stage_features;
+
+use data::{Plan, Trial};
+use std::{env, fs, io::Write};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn report(trials: &[Trial]) -> Result<Plan> {
+    let first = &trials[0];
+    let mut file = fs::File::create("measured.tsv")?;
+    writeln!(
+        file,
+        "trial\tduration_ratio\tworst_ratio\tproducer_ratio\tconsumer_ratio\tproducer_registers\tproducer_shared\tproducer_local\tproducer_resident\tconsumer_registers\tconsumer_shared\tconsumer_local\tconsumer_resident"
+    )?;
+    let mut best = (1., first.plan);
+    for (i, trial) in trials.iter().enumerate() {
+        trial.check(first)?;
+        let (ratio, worst) = trial.ratio(first, None);
+        let producer = trial.ratio(first, Some(0)).0;
+        let consumer = trial.ratio(first, Some(1)).0;
+        write!(file, "{i}\t{ratio}\t{worst}\t{producer}\t{consumer}")?;
+        for x in trial.used.iter().flatten() {
+            write!(file, "\t{x}")?;
+        }
+        writeln!(file)?;
+        // Do not nominate a measured regression in any supplied workload.
+        if worst <= 1. && ratio < best.0 {
+            best = (ratio, trial.plan);
+        }
+        if i + 1 == trials.len() {
+            println!(
+                "Observed {i}, intact graph time {ratio:.4}x, worst {worst:.4}x, incumbent {:.4}x",
+                best.0
+            );
+        }
+    }
+    Ok(best.1)
+}
+
+fn main() -> Result<()> {
+    let mut args = env::args().skip(1);
+    let done = args.next().ok_or("missing trial count")?.parse::<u32>()?;
+    let total = args.next().ok_or("missing total")?.parse::<u32>()?;
+    if done < 1 || done > total {
+        return Err("invalid trial count".into());
+    }
+    let trials = (0..done).map(Trial::read).collect::<Result<Vec<_>>>()?;
+    let best = report(&trials)?;
+    let plan = if done == total {
+        println!("Measured choice {best:?}");
+        best
+    } else {
+        let proposal = search::next(&trials, total as usize)?;
+        let mut record = String::from(
+            "stage\tduration_fraction\tleverage\tregisters\tshared_bytes\tlocal_bytes\tresident_blocks\n",
+        );
+        for (i, p) in proposal.estimate.iter().enumerate() {
+            let used = p.allocation.map(|x| x.to_string()).join("\t");
+            record.push_str(&format!("{i}\t{}\t{}\t{used}\n", p.fraction, p.leverage));
+        }
+        fs::write(format!("prediction-{done:03}.tsv"), record)?;
+        println!(
+            "Scored {} stage variants for {} combinations",
+            proposal.scored, proposal.pairs
+        );
+        proposal.plan
+    };
+    fs::write(
+        "choice.tsv",
+        format!("{}\n", plan.map(|x| x.to_string()).join("\t")),
+    )?;
+    Ok(())
+}

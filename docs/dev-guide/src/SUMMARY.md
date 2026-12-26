@@ -38,6 +38,7 @@
 - [Crate Map](./architecture/crate-boundaries.md)
 - [Target Template Layout Proposal](./architecture/target-template-layout-proposal.md)
 - [Predicting execution time for GPU training](./architecture/execution-time-model.md)
+- [Learning a cost model for the scheduler](./architecture/compute-identification.md)
 - [Choosing scalar, sparse and dense regions](./architecture/hybrid-expression-graphs.md)
 - [Totality Debt Audit, 2026-08-22](./architecture/totality-debt-audit-2026-08-22.md)
 

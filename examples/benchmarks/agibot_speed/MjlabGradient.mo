@@ -90,7 +90,11 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
     ratio := exp(logProbability - oldProbability);
     raw := -advantage * ratio;
     bounded := -advantage * min(1.2, max(0.8, ratio));
-    y[1] := if bounded > raw then 0 else (-advantage * (1.0/rows)) * ratio;
+    // The pinned clamp has zero slope at its endpoints. When max ties
+    // there only the unclipped branch contributes half its adjoint.
+    y[1] := if bounded > raw then 0 else if bounded == raw and
+      (ratio <= 0.8 or ratio >= 1.2) then (-advantage * (0.5/rows)) * ratio
+      else (-advantage * (1.0/rows)) * ratio;
     y[2] := max(raw, bounded);
   end surrogate;
 
@@ -108,7 +112,7 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
     varianceSlope := (-(adjoint) * ((-(dx*dx) / denominator) / denominator)) * 2;
     logSlope := -adjoint / sigma;
     entropySlope := (-0.01 * (1.0/rows)) / sigma;
-    y[2] := if scale < 1e-6 or scale > 1e6 then 0 else
+    y[2] := if scale <= 1e-6 or scale >= 1e6 then 0 else
       (entropySlope + logSlope) + varianceSlope * (2 * sigma);
   end distributionGradient;
 
@@ -126,7 +130,8 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
     bounded2 := bounded*bounded;
     weight := (if raw2 == bounded2 then 0.5 else 1.0) / rows;
     left := if raw2 < bounded2 then 0 else weight * (2 * raw);
-    right := if bounded2 < raw2 or abs(delta) > 0.2 then 0 else weight * (2 * bounded);
+    // max splits ties. The clamped path is flat at both endpoints.
+    right := if bounded2 < raw2 or abs(delta) >= 0.2 then 0 else weight * (2 * bounded);
     y[1] := left + right;
     y[2] := max(raw2, bounded2);
   end valueGradient;

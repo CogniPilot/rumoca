@@ -4,6 +4,7 @@ mod collision_trace;
 mod contact_trace;
 mod convex_trace;
 mod dynamics_trace;
+mod frozen;
 mod mass_topology;
 mod rollout_batch;
 mod solver;
@@ -14,11 +15,12 @@ use super::{
     prepare_target,
 };
 use crate::benchmark_cmd::cuda_builds::{self as builds, BuildOptions, Builds};
+use crate::benchmark_cmd::training_samples::time_arm;
 use anyhow::{Context, Result, ensure};
 use std::{
     env, fs,
     io::Read,
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, absolute},
     process::Command,
     time::Instant,
 };
@@ -224,11 +226,20 @@ struct TrainingArgs {
     mjlab_updates: Option<u32>,
     /// Time independent worlds initialized from the captured pose, with live sampling.
     #[arg(long, requires = "mjlab_updates",
-        value_parser = clap::value_parser!(u32).range(4..=8192))]
+        value_parser = clap::value_parser!(u32).range(1..=8192))]
     mjlab_live_worlds: Option<u32>,
-    /// Check same-width MJLab draws and shuffles. Deterministic captures also check ordered physics and PPO.
+    /// Check same-width MJLab draws and shuffles. Seeded live trials use this capture's initial policy.
     #[arg(long, requires = "mjlab_updates")]
     mjlab_check_sampling: Option<PathBuf>,
+    /// Save one untimed live trajectory per reduction mode for offline comparison.
+    #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"])]
+    mjlab_record_live: Option<PathBuf>,
+    /// Reuse a measured build's signals and require byte-identical local cubins and trace inputs.
+    #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"])]
+    mjlab_measured_build: Option<PathBuf>,
+    /// Replay the three sparse solver widths from an ordered MJLab launch audit.
+    #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling", "row_counter"])]
+    mjlab_launch_profile: Option<PathBuf>,
     /// Diagnose the MJLab update with recorded tick states in place of native Newton.
     #[arg(long, requires = "mjlab_update")]
     mjlab_recorded_physics: bool,
@@ -330,7 +341,12 @@ pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     } else {
         Instant::now()
     };
-    verify_newton(root, args, policy.as_ref(), start)
+    let verify = || verify_newton(root, args, policy.as_ref(), start);
+    if args.training.mjlab_live_worlds.is_some() && args.training.mjlab_record_live.is_none() {
+        time_arm("rumoca", verify)
+    } else {
+        verify()
+    }
 }
 
 struct Build<'a> {
@@ -429,6 +445,15 @@ fn verify_newton(
             contact_rows.as_ref(),
             collision.as_ref(),
         )?;
+        if let Some(measured) = &args.training.mjlab_measured_build {
+            frozen::check(measured, &output, &path)?;
+            let signals = output.join("signals/policy_signals.cubin");
+            ensure!(
+                fs::read(path.join("policy_signals.cubin"))? == fs::read(&signals)?,
+                "staged and loaded task binaries differ"
+            );
+            crate::benchmark_cmd::training_samples::record_task(&signals)?;
+        }
         println!("Verifying {}", trace.display());
         let replay = |extra: Option<&str>| -> Result<()> {
             let mut run = Command::new("cargo");
@@ -502,8 +527,22 @@ fn append_replay_options(
             run.arg(flag).arg(value.to_string());
         }
     }
-    if let Some(path) = &args.training.mjlab_check_sampling {
-        run.arg("--mjlab-check-sampling").arg(path.canonicalize()?);
+    for (flag, path) in [
+        (
+            "--mjlab-check-sampling",
+            &args.training.mjlab_check_sampling,
+        ),
+        (
+            "--mjlab-launch-profile",
+            &args.training.mjlab_launch_profile,
+        ),
+    ] {
+        if let Some(path) = path {
+            run.arg(flag).arg(path.canonicalize()?);
+        }
+    }
+    if let Some(output) = &args.training.mjlab_record_live {
+        run.arg("--mjlab-record-live").arg(absolute(output)?);
     }
     if args.training.mjlab_recorded_physics {
         run.arg("--mjlab-recorded-physics");

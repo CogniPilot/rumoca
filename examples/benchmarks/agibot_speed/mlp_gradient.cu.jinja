@@ -59,7 +59,9 @@ __device__ inline float vector_sum(const float *x, unsigned count) {
         }
         return row_sum(value, 32);
     }
-    const unsigned width = count < 32 ? 16 : (count < 64 ? 32 : 64);
+    // Scalar reductions use the largest power of two within the row count.
+    // The remaining lanes must not read into a neighboring PPO metric.
+    const unsigned width = count ? 1u << (31 - __clz(count)) : 0;
     float value = 0;
     for (unsigned t = lane; t < width; t += 32) {
         float partial = x[t];
@@ -84,6 +86,7 @@ __device__ inline float sum_column(const float *x, unsigned col, unsigned rows,
 }
 extern "C" {
 __device__ __constant__ unsigned MlpBiasPartialsV1 = max_bias_partials;
+__device__ __constant__ unsigned MlpScalarMinimumRows = 1;
 }
 #include "mlp_clip.cuh"
 #include "mlp_rollout.cuh"

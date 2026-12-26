@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+   The six inputs are q, v, warm start, target, friction and offset.
+   The leading three are carried between calls. #}
+{%- set signatures = [] %}
+{%- set pair_inputs = [[36],[35],[35],[29],[],[3]] %}
+{%- set pair_state = 3 %}
+{%- set pair_source = [0,1,3,4,5] %}
+{%- set pair_result = 109 %}
+{# The producer's zero-based result 10 counts active scalar constraint rows. #}
+{%- set pair_work = 10 %}

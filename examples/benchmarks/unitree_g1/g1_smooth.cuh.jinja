@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set batch_entry = true %}
+{%- set prefix = "RMC_G1" %}
+{%- set signatures = [
+    ("EVALUATE", ["real","real","real","real","real","real"],
+        [[36],[35],[35],[29],[],[3]], "real", [700], true),
+] %}

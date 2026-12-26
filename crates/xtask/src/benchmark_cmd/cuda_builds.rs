@@ -63,6 +63,47 @@ pub(super) fn split_compile(nvcc: &mut Command) {
     nvcc.arg(format!("--split-compile={}", cores.div_ceil(2).min(8)));
 }
 
+/// Compile independent entries from one source without relocatable code.
+/// Preserve whole-program register allocation within each entry.
+pub(super) fn compile_pair(nvcc: &Path, arch: &str, source: &Path, cubin: &Path) -> Result<()> {
+    let consumer = cubin.with_extension("consumer.cubin");
+    let fingerprint = super::microduck_cuda::hash(source)?;
+    let mut jobs = Builds::default();
+    let units = [
+        ("RMC_PRODUCER_ONLY", cubin),
+        ("RMC_CONSUMER_ONLY", consumer.as_path()),
+    ]
+    .map(|(name, output)| {
+        let digest = &fingerprint;
+        jobs.submit(move || {
+            let mut command = Command::new(nvcc);
+            split_compile(&mut command);
+            checked(
+                command
+                    .args([
+                        "-x",
+                        "cu",
+                        arch,
+                        "--fmad=false",
+                        "-lineinfo",
+                        "-Xptxas=-v",
+                        "--cubin",
+                    ])
+                    .arg(format!("-D{name}"))
+                    .arg(format!("-DRMC_PAIR_SOURCE=h{digest}"))
+                    .arg(source)
+                    .arg("-o")
+                    .arg(output),
+            )
+        })
+    });
+    jobs.run(&BuildOptions::default(), false);
+    for unit in units {
+        unit.finish()?;
+    }
+    Ok(())
+}
+
 #[derive(clap::Args, Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct BuildOptions {
     /// Limit simultaneous CUDA stage builds. Defaults to half the logical CPUs

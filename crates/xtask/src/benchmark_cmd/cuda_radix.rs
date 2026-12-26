@@ -12,6 +12,7 @@ use toml::{Table, Value};
 pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
+mod g1;
 mod machine_code;
 mod mass_layout;
 mod microduck_policy;
@@ -76,6 +77,9 @@ pub(crate) enum CudaCommand {
     /// Build and verify the native SONIC 089 sparse Newton initial state.
     #[command(name = "cuda-sonic-newton-init")]
     SonicNewtonInit(Box<newton_init::NewtonInitArgs>),
+    /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
+    #[command(name = "cuda-g1")]
+    G1(g1::Args),
 }
 
 impl CudaCommand {
@@ -96,6 +100,7 @@ impl CudaCommand {
             Self::Radix(args) => run(root, args),
             Self::Counter(args) => counter::run(root, args),
             Self::Binned(args) => binned::run(root, args),
+            Self::G1(args) => g1::run(root, args),
             Self::SonicFreePrefix(args) => free_prefix::run(root, args),
             Self::SonicFreePrefixReplay(args) => free_prefix::run_replay(root, args),
             Self::SonicInertia(args) => sonic_inertia::run(root, args),
@@ -123,7 +128,7 @@ fn scatter_fixtures(root: &Path) -> PathBuf {
 }
 
 #[derive(Clone, Copy)]
-enum CallPrecision {
+pub(super) enum CallPrecision {
     Binary32,
     Binary32Wide,
     Binary64,
@@ -331,7 +336,7 @@ fn compile_with_roots(
     )
 }
 
-fn prepare_resident_target(
+pub(super) fn prepare_resident_target(
     root: &Path,
     fixture: &Path,
     target: &Path,

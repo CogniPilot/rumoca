@@ -1,0 +1,31 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation. #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_PYRAMID" %}
+{%- set signatures = [
+    ("COMBINE", ["real"], [[2]], "real", [2], false),
+    ("SCALE", ["real"], [[2]], "real", [1], false),
+    ("ACCUMULATE", ["real"], [[3]], "real", [2], false),
+    ("RECIPROCAL", ["real"], [[1]], "real", [1], false),
+    ("PIVOT", ["real"], [[1]], "real", [2], false),
+    ("PROJECT", ["real"], [[4]], "real", [4], false),
+    ("PULLBACK", ["real"], [[5]], "real", [3], false),
+    ("TRANSPOSETERM", ["real"], [[6]], "real", [1], false),
+    ("CURVATURE", ["real"], [[5]], "real", [5], false),
+    ("APPLYCURVATURE", ["real"], [[8]], "real", [3], false),
+    ("RANKUPDATE", ["real"], [[7]], "real", [1], false),
+    ("LOSS", ["real"], [[5]], "real", [1], false),
+    ("PENALTY", ["real"], [[3]], "real", [3], false),
+    ("RAY", ["real"], [[6]], "real", [3], false),
+    ("BRACKET", ["real"], [[10]], "real", [6], false),
+    ("CONVERGED", ["real"], [[5]], "real", [2], false),
+    ("CONFIG", ["integer","real"], [[],[]], "real", [7], false),
+    ("BASE", ["real","real"], [[7],[6]], "real", [7], true),
+] %}
+{%- set model_name = "G1Split" %}
+{%- set pair_inputs = [[36],[35],[35],[29],[],[3]] %}
+{%- set pair_state = 3 %}
+{%- set pair_source = [0,1,3,4,5] %}
+{%- set pair_result = 109 %}
+{%- set pair_work = 10 %}
+{%- set pair_consumer = "rumoca_pyramid::advance" %}

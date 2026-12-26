@@ -1,0 +1,143 @@
+# Learning a cost model for the scheduler
+
+The scheduler has two different questions. Given one implementation of a
+region, how long will it occupy each resource? Given several legal
+implementations of that region, which one should run? A prediction in
+nanoseconds supports overlap and critical path analysis. A relative
+score can order alternatives for **one** region but has no meaning when
+added to the cost of a transfer or another region. Keep both measurements
+in the evaluation. See [execution time for GPU training](execution-time-model.md)
+for how to compose costs.
+
+## Which parts to learn
+
+Consider an independent map with 35 outputs per instance. Assigning 32
+workers leaves three lanes active on a second pass. Assigning 64 workers
+removes that pass but schedules a second warp and spends register space
+on the extra lanes. With one instance, the critical chain matters. With
+thousands, interference between ready warps, resource limits and memory
+traffic can reverse the decision. A model trained only on totals for
+full grids can miss the reversal.
+
+A good division of responsibilities emerges from the literature.
+
+| Evidence | Decision for Rumoca |
+|---|---|
+| [Hong and Kim](https://faculty.cc.gatech.edu/~hyesoon/hong_isca09.pdf) model memory and compute warp parallelism. [Volkov](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.html) connects latency, concurrency and throughput. | Calculate passes, active masks, dependency length and resource demand before fitting. Separate resident warps from warps eligible to issue. |
+| [A hardware-fitted cross-GPU model](https://arxiv.org/abs/1604.04997) uses calibration workloads to identify hardware-dependent coefficients. [Microbenchmark-driven modeling](https://arxiv.org/abs/2605.04178) tests distinct hardware mechanisms on different architectures. | Learn one profile per device and deployment regime. Vary resource pressure independently. Transfer the experiment design across devices and refit the coefficients. |
+| [NeuSight](https://arxiv.org/abs/2407.13853) estimates utilization at tile level and [PipeWeave](https://arxiv.org/abs/2601.14910) passes analytically derived pipeline demand to a learned predictor. | Give the learner dimensionless ratios such as ready work per scheduler, sector utilization and working set relative to cache. Decomposing a kernel into operations helps the model generalize across different problem sizes. |
+| [TileSight](https://arxiv.org/abs/2607.22432) reasons about tile overlap and reuse. [ForeSight](https://arxiv.org/abs/2611.13762) separates fixed stalls from pressure-dependent queueing. | Keep fixed latency distinct from contention. Predict a tile, then the number of full and partial waves, with explicit carried state for cache reuse only when the data support it. |
+| [AutoTVM](https://arxiv.org/abs/1805.08166) compares ranking with regression. [TLP](https://arxiv.org/abs/2211.03578) represents schedule transformations and evaluates ranking loss. | Compare layouts of the same work. Keep the log-time regression for end-to-end costing. Evaluate the selected layout's measured slowdown and the quality of a small shortlist. |
+| [GPU Bayesian optimization](https://arxiv.org/abs/2111.14991) treats constrained discrete configurations explicitly. [Counter-guided tuning](https://arxiv.org/abs/2102.05297) uses hardware measurements to guide further search. | Eliminate illegal configurations first. Measure promising alternatives which disagree near the best score. Never require an after-the-fact counter as an input for a new unrun program. |
+
+These papers cover different devices and tasks. Some are recent preprints.
+An error rate on tensor kernels or a simulator is a hypothesis to test
+on rigid-body solves, with no direct transfer of the published numbers.
+
+## A profile for the RTX 3090
+
+A warp has 32 lanes. The GA102 SM has four processing partitions. The
+FP32 rate depends on how much work also needs the shared FP32/INT32
+datapath. Adding the two peak rates as independent resources overestimates
+mixed throughput. See the [NVIDIA GA102 white paper](https://images.nvidia.com/aem-dam/en-zz/Solutions/geforce/ampere/pdf/NVIDIA-ampere-GA102-GPU-Architecture-Whitepaper-V1.pdf).
+For compute capability 8.6 the limits include 48 resident warps, 16 blocks,
+65,536 registers and 100 KiB shared memory per SM. NVIDIA reserves
+space per block. The [Ampere tuning guide](https://docs.nvidia.com/cuda/ampere-tuning-guide/index.html)
+distinguishes the 8.6 limits from those of the A100.
+
+`Rumoca.Compute.Hardware.Rtx3090` holds nominal capacities. The driver
+reports the visible SM count, occupancy ceiling and resources of the
+actual compiled binary. `Rumoca.Compute.Execution.WarpGrid` rounds
+register and shared allocations, accounts for partial groups and charges
+whole warp instructions even when only a few lanes are active. It uses
+a balanced placement approximation. It cannot predict exactly which
+warps a scheduler will issue. The [Nsight Compute profiling guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/)
+distinguishes active, eligible and issued warps and describes the stall
+metrics for checking that approximation.
+
+Count the 32-byte sectors touched per instruction separately from the
+bytes reaching DRAM. A second read may hit L1 or L2. A broadcast in a
+shared-memory bank also differs from a conflict on different addresses.
+See the [CUDA best practices guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html).
+The chain probe uses contiguous inputs and outputs and an approximate
+cache miss fraction. It does not measure dependent pointer chasing, bank
+conflicts, atomics, divergent contact counts or concurrent kernels.
+
+## Neural architectures for this problem
+
+Start with a small log-time model. Given a positive resource estimate
+`b` in nanoseconds and a vector of normalized descriptors `x`, the
+parameterized prediction is `b exp(wᵀ x)`. This keeps the result positive.
+A large negative correction can still violate a genuine lower bound.
+Enforce a bound only where its assumptions hold. For example, a nominal
+clock and a guessed miss rate do not prove a lower bound.
+
+The pilot compares a log-linear calibration, a direct neural estimate
+and a hybrid which learns the remaining log error after freezing the
+parametric fit. The neural layer has 31 fixed tanh units and a bias.
+Only the readout weights are learned. This is a small
+[extreme learning machine](https://doi.org/10.1016/j.neucom.2005.12.126)
+with [sequential least squares](https://pubmed.ncbi.nlm.nih.gov/17131657/).
+The fixed projection can be prepared once. A unit ridge prior stabilizes
+correlated features. The inverse covariance update costs quadratic work
+in the basis width. A larger basis can improve average error while
+choosing slower programs. Score the actual decision after every change.
+
+The most useful experiments to try next follow from limitations of this
+fit.
+
+* **Local numerical features.** Try [piecewise linear embeddings](https://arxiv.org/abs/2203.05556)
+  of working-set ratios and issue pressure. Put knots at known resource
+  transitions. Preserve exact integer ceilings for occupancy, wave count
+  and warp tails. A smooth network should not have to discover those
+  discontinuities.
+* **Small residual experts.** Share the analytic features. Fit small
+  corrections for compute pressure, memory pressure and synchronization.
+  Gate the corrections by relative resource demands. Compare against one
+  fit with the same coefficient budget and leave whole kernel families
+  out. Use explicit workload descriptors instead of a robot identifier.
+* **Disagreement and selective timing.** [TabM](https://arxiv.org/abs/2410.24210)
+  shares parameters across multiple predictions. [Deep ensembles](https://arxiv.org/abs/1612.01474)
+  train independent predictors. At this scale several cheap random
+  projections are sufficient to test the idea. Measure a runner-up when
+  predictions disagree or gaps fall below run-to-run noise. Check coverage
+  on independent workloads before interpreting spread as uncertainty.
+* **Graph features.** On a much larger corpus of distinct programs,
+  encode operation kinds, loop domains, data dependencies and schedules.
+  [TLP](https://arxiv.org/abs/2211.03578) motivates a sequence encoder.
+  A [latent model of scheduling actions](https://arxiv.org/abs/2606.09312)
+  suggests caching representations of shared prefixes. Neither approach
+  has enough distinct graphs in a single chain sweep to demonstrate
+  generalization.
+
+## When continuous time is useful
+
+A [neural ODE](https://arxiv.org/abs/1806.07366) learns a state derivative.
+The current pilot fits a static function of a launch. There is no observed
+state trajectory within its median label. A [universal differential equation](https://arxiv.org/abs/2001.04385)
+is a useful analogy for the **division of work** between a known model
+and a learned correction. [APHYNITY](https://arxiv.org/abs/2010.04456)
+motivates limiting how much of the physical model the correction can
+replace. [Work on identifiability](https://arxiv.org/abs/2608.13044)
+explains why fitting observations alone may leave the individual
+mechanisms poorly determined.
+
+A better use of dynamics is to model how a sequence of kernels changes
+the device. For a measured quantity such as board temperature, start
+with a stable first-order response to power. For a constant input over
+one interval, `x_next = x_eq + (x - x_eq) exp(-dt / tau)` with
+`tau > 0`. Fit the time constant and equilibrium before adding a small
+learned correction. The exact transition is cheap to evaluate between
+scheduled groups. Compare it with a fixed-clock model and a model using
+only the latest clock sample. [Thermal system identification](https://arxiv.org/abs/2112.10121)
+compares linear and neural models of this kind on heterogeneous SoCs.
+[Neural controlled differential equations](https://arxiv.org/abs/2005.08926)
+are an option if measurements are irregular and history matters.
+
+Collect time-aligned power, clock, temperature and ordered work under
+load changes and cool-down periods. Hold out **whole traces** and use
+only information available at prediction time. Slow telemetry cannot
+explain the order of microsecond kernel events. Keep cache state and
+stream dependencies as separate hypotheses with their own interventions.
+Only add dynamic state if it reduces measured end-to-end schedule cost
+after including the cost of computing the prediction.

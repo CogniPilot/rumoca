@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+model G1Tiles "G1 split deployment and independent point functions used by the tiled solve"
+  import Rig = RumPakStd.Entities.UnitreeG1.Data;
+  import Stages = Rumoca.MultiBodyLie.PyramidSteps;
+  extends G1Split;
+  function diagonal = Stages.pivot(redeclare function inverseRoot = DeviceRounding.inverseRoot);
+
+  function implicitParameters
+    import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
+    input Integer i;
+    input Real diagonalIn;
+    output Real result[7];
+  algorithm
+    result[1] := fma(Rig.stepSize,Rig.damping[i]+Rig.kd[i],diagonalIn);
+    result[2:7] := {Rig.stepSize,1/(35*Rig.meanInertia),1e-8,10,40,1e30};
+  end implicitParameters;
+
+  function updateBase
+    input Real position[7], velocity[6];
+    output Real result[7];
+  algorithm
+    result := DeviceRounding.integrate(position,velocity,Rig.stepSize);
+  end updateBase;
+
+  input Real operands[10] = ones(10);
+  output Real combineOut[2];
+  output Real scaleOut[1];
+  output Real accumulateOut[2];
+  output Real reciprocalOut[1];
+  output Real pivotOut[2];
+  output Real projectOut[4];
+  output Real pullbackOut[3];
+  output Real transposeTermOut[1];
+  output Real curvatureOut[5];
+  output Real applyCurvatureOut[3];
+  output Real rankUpdateOut[1];
+  output Real lossOut[1];
+  output Real penaltyOut[3];
+  output Real rayOut[3];
+  output Real bracketOut[6];
+  output Real convergedOut[2];
+  input Integer hingeIndex(min=1,max=29) = 1;
+  output Real configuration[7], base[7];
+equation
+  when tick then
+    combineOut = Stages.combine(sample(operands[1:2]));
+    scaleOut = Stages.scale(sample(operands[1:2]));
+    accumulateOut = Stages.accumulate(sample(operands[1:3]));
+    reciprocalOut = Stages.reciprocal(sample(operands[1:1]));
+    pivotOut = diagonal(sample(operands[1:1]));
+    projectOut = Stages.project(sample(operands[1:4]));
+    pullbackOut = Stages.pullback(sample(operands[1:5]));
+    transposeTermOut = Stages.transposeTerm(sample(operands[1:6]));
+    curvatureOut = Stages.curvature(sample(operands[1:5]));
+    applyCurvatureOut = Stages.applyCurvature(sample(operands[1:8]));
+    rankUpdateOut = Stages.rankUpdate(sample(operands[1:7]));
+    lossOut = Stages.loss(sample(operands[1:5]));
+    penaltyOut = Stages.penalty(sample(operands[1:3]));
+    rayOut = Stages.ray(sample(operands[1:6]));
+    bracketOut = Stages.bracket(sample(operands[1:10]));
+    convergedOut = Stages.converged(sample(operands[1:5]));
+    configuration = implicitParameters(sample(hingeIndex),sample(u[1]));
+    base = updateBase(sample(q[1:7]),sample(v[1:6]));
+  end when;
+end G1Tiles;

@@ -118,8 +118,7 @@ class Controller:
                 self.reward_fn)
 
     def capture(self):
-        # Each Warp tick includes its adjacent policy kernels. The Rust
-        # runner submits those separately. Both synchronize after PPO.
+        # Each tick includes its adjacent policy kernels on both engines.
         graphs = []
         for tick in range(STEPS):
             if tick % 4 in (1, 2) and tick > 1:
@@ -198,7 +197,7 @@ class Controller:
             kernel.close()
 
 
-def time_updates(controller, graphs, samples, trace=None):
+def time_updates(controller, graphs, samples, trace=None, *, record_live=None):
     """Measure submission through synchronization after an untimed warmup."""
     elapsed = []
     label = "NONE (throughput only)" if trace is None else "ALL (bitwise)"
@@ -213,7 +212,13 @@ def time_updates(controller, graphs, samples, trace=None):
         duration = perf_counter_ns() - start
         # The optional stock control can produce different trajectories.
         # Validate finiteness and uninterrupted episodes on every sample.
-        controller.check({} if trace is None else trace)
+        current = {} if trace is None else trace
+        controller.check(current)
+        if sample == samples and record_live is not None:
+            record_live.mkdir()
+            for key in ("policy_observation", "policy_action", "policy_reward", "policy_terminal",
+                        "ppo_weights", "ppo_first", "ppo_second", "qpos", "qvel", "qacc_warmstart"):
+                current[key].tofile(record_live / f"{key}.bin")
         if sample:
             elapsed.append(duration)
             print(f"Warp {label} walking + PPO sample {sample}: {duration / 1e6:.6f} ms")
@@ -224,6 +229,8 @@ def compare(args, sim, motors, supply, history, servo, record):
     controller = Controller(args, sim, motors, supply, history)
     try:
         graphs = controller.reuse_physics() if args.reuse_physics_graphs else controller.capture()
+        submissions = len(graphs) + 1  # One update graph after the rollout.
+        np.array([submissions], dtype="<u4").tofile(args.output / "warp_submissions.bin")
         if args.reuse_physics_graphs:
             print(f"Warp ALL reuses Mjlab step and forward graphs, {len(graphs) + 1} submissions including PPO")
         controller.reset()
@@ -245,7 +252,9 @@ def compare(args, sim, motors, supply, history, servo, record):
                 graphs = controller.reuse_physics(DeterminismType.NONE)
             else:
                 graphs = controller.capture()
-            default = time_updates(controller, graphs, args.timing_samples)
+            if len(graphs) + 1 != submissions:
+                raise RuntimeError("Warp reduction modes changed the graph submission count")
+            default = time_updates(controller, graphs, args.timing_samples, record_live=args.record_live)
             default.tofile(args.output / "warp_default_ns.bin")
     finally:
         sim.wp_model.opt.deterministic = DeterminismType.ALL

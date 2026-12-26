@@ -152,6 +152,10 @@ a different system and cannot supply the native half of this ratio.
 
 ### MicroDuck results on an RTX 3090
 
+The measurements below predate the compiler change that folds integer
+lookup tables. See the [current comparison](robot-comparisons.md) for
+the new short PPO measurements and raw samples.
+
 With `--updates 5` at 4,096 worlds the Pollen reference completed 491,520
 transitions and 100 Adam steps. It measured 17,051 transitions/s over
 28.826 seconds, or 19,064/s excluding the first update. The actor and
@@ -161,20 +165,25 @@ default nondeterministic MuJoCo Warp 4.1 mode.
 The [flat walking test](microduck_training/README.md#compare-one-hosted-walking-ppo-update)
 uses 15 actuators, a linear actor and critic, six decisions per world
 and five full-batch PPO epochs. Each of five timed samples restarted the
-same update. All five native samples matched the deterministic reference
+same update. All five ordered native samples matched the deterministic reference
 for the final state, weights and Adam moments. The default reference
 provides a separate throughput measurement.
 
-| 8,192 worlds, flat walking | Median transitions/s | Rumoca / reference |
+| 8,192 worlds, flat walking | Median transitions/s | Sample range |
 |---|---:|---:|
-| Rumoca, deterministic reductions | 154,600 | — |
-| MuJoCo Warp, deterministic `ALL` | 13,537 | 11.42× |
-| MuJoCo Warp, default nondeterministic `NONE` | 177,663 | 0.87× |
+| Rumoca, deterministic reductions | 300,147 | 277,438–307,665 |
+| Rumoca, nondeterministic gradient norm | 310,955 | 293,681–316,969 |
+| MuJoCo Warp, deterministic `ALL` | 12,978 | 12,941–13,035 |
+| MuJoCo Warp, default nondeterministic `NONE` | 179,890 | 177,750–181,899 |
 
 Use `--walking-worlds 8192 --timing-samples 5 --reuse-physics-graphs
---default-warp-control` for this case. The reference submitted 60 CUDA
-graphs per update and Rumoca submitted 25. Both rates include submission
-and synchronization. Other CPU workloads were active during the test.
+--default-warp-control --compare-nondeterministic` for this case.
+This earlier result (1.73×) included 60 graph submissions for Warp and
+25 for Rumoca. In the [matched December 26 pilot](robot-comparisons.md)
+each engine submitted 60 graphs. The ratios were 1.606× with Warp first
+and 1.654× with Rumoca first. Both rates include host submission and
+GPU completion on a busy desktop. These results use the shared linear
+learner and say nothing about time to learn the released Pollen policy.
 
 ## Train an AgiBot velocity controller
 
@@ -329,14 +338,20 @@ profile=(nsys profile --trace=cuda --sample=none --cpuctxsw=none
 "${profile[@]}" -o "$BUILD/ordered" cargo xtask "${agi[@]}" \
   --worlds 256 --updates 2 --repeats 1 --deterministic \
   --capture-sampling "$BUILD/ordered-inputs"
+audit=crates/rumoca-exec-cuda/examples/common/mjlab_launch_audit.sql
+sqlite3 -readonly -bail -header -column \
+  -cmd '.parameter set :worlds 256' -cmd '.parameter set :updates 2' \
+  -cmd "ATTACH '$BUILD/ordered.sqlite' AS native;" "$BUILD/ordered.sqlite" \
+  < "$audit" | awk '/^sonic089-mjw410-v1 /' > "$BUILD/launch.profile"
+test -s "$BUILD/launch.profile"
 "${profile[@]}" -o "$BUILD/native" cargo xtask verify cuda-sonic-newton-init \
   "$RUMOCA" "$MSL_ROOT" "$BUILD/ordered-native" "${check_mjlab[@]}" \
   --mjlab-live-worlds 256 --mjlab-samples 1 --mjlab-updates 2 \
-  --mjlab-check-sampling "$BUILD/ordered-inputs" --row-counter "$BUILD/counter"
+  --mjlab-check-sampling "$BUILD/ordered-inputs" --row-counter "$BUILD/counter" \
+  --mjlab-launch-profile "$BUILD/launch.profile"
 sqlite3 -readonly -bail -header -column \
   -cmd '.parameter set :worlds 256' -cmd '.parameter set :updates 2' \
-  -cmd "ATTACH '$BUILD/native.sqlite' AS native" "$BUILD/ordered.sqlite" \
-  < crates/rumoca-exec-cuda/examples/common/mjlab_launch_audit.sql
+  -cmd "ATTACH '$BUILD/native.sqlite' AS native;" "$BUILD/ordered.sqlite" < "$audit"
 ```
 
 Read the audit from the top. Expect 192 ticks from one process on each
@@ -350,8 +365,11 @@ uses the last sample, so an export with `--compare-nondeterministic`
 selects the nondeterministic process. Exclude profiler runs from throughput results.
 
 On the RTX 3090, the 256-world audit paired all 192 ticks. Each tick
-matched the selected 13 stages' grid and block dimensions, launch counts
-and checked ordering. Both sides ran 1,667 Newton iterations with 3,334
+matched the selected 16 stages' grid and block dimensions, launch counts
+and dynamic shared memory. The replay uses the reference's initial Hessian
+grid of 4,416 blocks, incremental grid of 2,944 blocks and 224 threads for
+the transpose. The sequence check covers the original serial landmarks.
+Both sides ran 1,667 Newton iterations with 3,334
 tracked row launches. The initial and iterative Jacobian products each
 used 288 blocks of 256 threads, 40 registers per thread and no shared
 memory. Contact initialization used 48 blocks of 256 and the contact
@@ -364,10 +382,11 @@ on several stages. For example, the contact Jacobian used 40 registers
 per thread in Rumoca and 80 in Warp.
 
 At 8,192 worlds, profile a default reference by omitting `--deterministic`.
+Skip the ordered profile extraction and omit `--mjlab-launch-profile`.
 Set both world counts and the SQL parameter to 8192 and replace
 `--row-counter "$BUILD/counter"` with `--compare-nondeterministic`.
 Use new output paths. One such comparison matched the grid and block
-dimensions for all 13 stages, including 5,248 contact Jacobian blocks
+dimensions for the original 13 stages, including 5,248 contact Jacobian blocks
 and 2,048 sparse product blocks. Newton iteration counts differed on
 8 of 192 ticks, first on tick 38. Rumoca ran 1,910 iterations and
 default Warp ran 1,906. Two independent default Warp captures ran
@@ -405,6 +424,10 @@ into constant bank 4 for two diagnostic calls. Both cubins resolved
 the same `vprintf` function and 171-byte format string.
 
 ## Measure the same work
+
+For paired runs with different initial weights see the
+[multi-seed protocol](paired-training.md). It checks both acquisition
+orders, matching warmups and a separate set of live replays.
 
 For throughput, restore default Warp mode by omitting `--deterministic`.
 After the small deterministic test, use the same batch size, update count and
@@ -444,20 +467,38 @@ seeds at a shared evaluation score.
 
 ### RTX 3090 result at 8,192 worlds
 
-These runs used the SONIC 089 task, Warp 4.1.0 compatibility configuration
+The [matched December 26 pilot](robot-comparisons.md) runs the SONIC 089
+task with preallocated Adam state on both sides. Pass `--preallocate-adam`
+to `cargo xtask verify mjlab-agibot` for timed samples. Keep the normal
+capture commands for input and update verification.
+
+| First process | Default Warp steps/s | Deterministic Rumoca steps/s | Nondeterministic Rumoca steps/s | Nondeterministic / default |
+|---|---:|---:|---:|---:|
+| MJLab | 77,996 | 62,647 | 86,125 | 1.104× |
+| Rumoca | 78,170 | 62,311 | 85,859 | 1.098× |
+
+Each throughput is the number of transitions in two updates (393,216)
+divided by the median of five warmed durations. The geometric mean of the
+two speedups is 1.101×. These are short tests on a busy host. Check the
+[raw samples](results/rtx3090-20261226-matched-ppo.tsv) for run order and
+spread.
+
+### Earlier run with lazy reference Adam initialization
+
+The initial pilot used the SONIC 089 task, Warp 4.1.0 compatibility configuration
 and RSL-RL 5.5.2 schedule. Each row reports five warmed wall-clock samples
 with two consecutive updates per sample, including all 40 PPO minibatches.
 All three runs finished without falls.
 
 | 8,192 worlds, rollout + PPO | Median transitions/s | Range | Median / reference |
 |---|---:|---:|---:|
-| MJLab, default MuJoCo Warp 4.1 | 72,164 | 68,775–75,372 | 1.00× |
-| Rumoca, deterministic reductions | 61,498 | 61,419–64,234 | 0.85× |
-| Rumoca, nondeterministic reductions | 84,926 | 84,851–85,536 | 1.18× |
+| MJLab, default MuJoCo Warp 4.1 | 73,064 | 72,120–74,510 | 1.00× |
+| Rumoca, deterministic reductions | 59,607 | 59,345–60,098 | 0.82× |
+| Rumoca, nondeterministic reductions | 83,262 | 82,728–83,559 | 1.14× |
 
 The reference and both native modes reported solver iteration limits.
-In the timed native runs, 302 worlds reached the limit with deterministic
-reductions and 292–305 with nondeterministic reductions. Other jobs were
+The final-step counts were 296–311 worlds in MJLab, 302 worlds with
+deterministic Rumoca and 298–314 with nondeterministic Rumoca. Other jobs were
 active on the CPU. Peak memory was not measured. The two native modes
 differ in the order of the Hessian and generalized force reductions and
 in the constraint row schedule (300 threads versus 64 strided threads).

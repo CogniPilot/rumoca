@@ -24,15 +24,26 @@ pub(crate) struct Args {
     profiles: Vec<PathBuf>,
 }
 
+const SOURCES: &[&str] = &[
+    "Compute/Execution/Grid.mo",
+    "Compute/Execution/WarpGrid.mo",
+    "Compute/Hardware/Gpu.mo",
+    "Compute/Hardware/Rtx3090.mo",
+    "Hardware/Gpu.mo",
+    "Hardware/Rtx3090.mo",
+];
+
 fn prepare_output(root: &Path, output: &Path) -> Result<PathBuf> {
     fs::create_dir(output)
         .with_context(|| format!("create a fresh output directory at {}", output.display()))?;
     let output = output.canonicalize()?;
     let sources = output.join("src");
     fs::create_dir(&sources)?;
-    let hardware = root.join("modelica/Rumoca/Hardware");
-    for file in ["Gpu.mo", "Rtx3090.mo"] {
-        fs::copy(hardware.join(file), sources.join(file))
+    let hardware = root.join("modelica/Rumoca");
+    for file in SOURCES {
+        let dest = sources.join(file);
+        fs::create_dir_all(dest.parent().context("invalid source path")?)?;
+        fs::copy(hardware.join(file), dest)
             .with_context(|| format!("stage hardware model {file}"))?;
     }
     Ok(output)
@@ -45,29 +56,40 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         .with_context(|| format!("resolve compiler {}", args.compiler.display()))?;
     let output = prepare_output(root, &args.output)?;
     let generated = output.join("generated");
-    let mut compile = Command::new(compiler);
-    compile
-        .current_dir(output.join("src"))
-        .args([
-            "compile",
-            "Rtx3090.mo",
-            "--source-root",
-            "Gpu.mo",
-            "--model",
-            "Rumoca.Hardware.Rtx3090",
-            "--target",
-            "rust-ode",
-            "--output",
-        ])
-        .arg(&generated);
-    run_status(compile)?;
+    let benchmarks = root.join("examples/benchmarks/gpu_execution_time");
+    fs::copy(
+        benchmarks.join("ProbeGrid.mo"),
+        output.join("src/ProbeGrid.mo"),
+    )?;
+    for (source, name) in [
+        ("Hardware/Rtx3090.mo", "Rumoca.Hardware.Rtx3090"),
+        ("ProbeGrid.mo", "ProbeGrid"),
+    ] {
+        let mut compile = Command::new(&compiler);
+        compile
+            .current_dir(output.join("src"))
+            .args([
+                "compile",
+                source,
+                "--source-root",
+                ".",
+                "--model",
+                name,
+                "--target",
+                "rust-ode",
+                "--output",
+            ])
+            .arg(&generated);
+        run_status(compile)?;
+    }
     let model = generated.join("Rumoca_Hardware_Rtx3090_ode.rs");
     ensure!(
         model.is_file(),
         "missing generated model {}",
         model.display()
     );
-    let verifier = root.join("examples/benchmarks/gpu_execution_time/verify.rs");
+    fs::copy(benchmarks.join("grid.rs"), generated.join("grid.rs"))?;
+    let verifier = benchmarks.join("verify.rs");
     let mut input =
         fs::File::open(&verifier).with_context(|| format!("open {}", verifier.display()))?;
     std::io::copy(
@@ -121,13 +143,13 @@ mod tests {
         let output = prepare_output(&root, &parent.path().join("out"))?;
         let sources = output.join("src");
         assert_eq!(fs::read_dir(&sources)?.count(), 2);
-        for name in ["Gpu.mo", "Rtx3090.mo"] {
+        for name in SOURCES {
             assert_eq!(
                 fs::read(sources.join(name))?,
-                fs::read(root.join("modelica/Rumoca/Hardware").join(name))?
+                fs::read(root.join("modelica/Rumoca").join(name))?
             );
         }
-        let existing = sources.join("Gpu.mo");
+        let existing = sources.join("Hardware/Gpu.mo");
         fs::write(&existing, "previous run")?;
         assert!(prepare_output(&root, &output).is_err());
         assert_eq!(fs::read_to_string(existing)?, "previous run");

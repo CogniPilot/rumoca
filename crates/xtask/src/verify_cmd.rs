@@ -602,8 +602,17 @@ pub(crate) enum VerifyCommand {
     GpuExecutionTime(bench::gpu_execution_time::Args),
     /// Run the pinned MicroDuck CUDA replay and optionally compare it against Warp.
     MicroduckCuda(Box<bench::microduck_cuda::MicroduckCudaArgs>),
-    /// Run a pinned external Unitree G1 physics or motion tracking reference.
+    /// Run pinned external NablaEngine, Warp and motion tracking references.
     Nabla(bench::nabla::Args),
+    /// Acquire or reduce both process orders for the four-tick G1 forward workload.
+    #[command(name = "g1-pair")]
+    G1Pair(bench::nabla::g1::samples::Args),
+    /// Check matching PPO workloads and print unsorted wall times and descriptive statistics.
+    TrainingSamples(bench::training_samples::Args),
+    /// Summarize a prespecified set of crossover PPO measurements by independent seed.
+    TrainingStudy(bench::training_samples::study::Args),
+    /// Compare live AgiBot or MicroDuck PPO captures, including behavior and optimizer state.
+    TrainingDrift(bench::training_drift::Args),
     /// Run the pinned MicroDuck CPU replay and compare it against MuJoCo.
     MicroduckCpu(bench::microduck_cpu::Args),
     /// Report the archived paired MicroDuck CPU timings.
@@ -857,6 +866,10 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::GpuExecutionTime(args) => bench::gpu_execution_time::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),
         VerifyCommand::Nabla(args) => bench::nabla::run(&args),
+        VerifyCommand::G1Pair(args) => bench::nabla::g1::samples::run(root, &args),
+        VerifyCommand::TrainingSamples(args) => bench::training_samples::run(&args),
+        VerifyCommand::TrainingStudy(args) => bench::training_samples::study::run(&args),
+        VerifyCommand::TrainingDrift(args) => bench::training_drift::run(&args),
         VerifyCommand::MicroduckCpu(args) => bench::microduck_cpu::run(root, &args),
         VerifyCommand::MicroduckCpuHistory => bench::microduck_cpu::historical(root),
         VerifyCommand::HobieReplay(args) => bench::hobie_replay::run(&args),

@@ -1,0 +1,53 @@
+version = 1
+ir = "solve"
+reads = ["dae", "solve"]
+name = "compute-functions"
+description = "Typed Modelica functions for host-side compute system identification"
+execution_mode = "compiled"
+deployment_class = "cpu"
+readiness_level = 2
+completion_message = "Rust functions written to {{ out_dir }}"
+
+[capabilities]
+typed_owners = "rust"
+typed_operations = [
+    "constant", "load", "store", "unary", "binary", "compare", "convert",
+    "select", "conditional", "conditional.else_if", "map", "fold",
+    "fold.state_captures", "scale", "broadcast_binary", "matrix_multiply",
+    "reduce", "identity", "fill", "construct_aggregate", "project_element",
+    "project_slice", "project_view", "update_view", "update_slice", "project_element_dynamic", "select_element", "update_element", "call",
+]
+continuous_states = false
+residual_equations = true
+exact_algebraic_assignments = true
+parameter_initialization = true
+scalar_fallback = true
+external_functions = false
+external_tables = false
+random = false
+initialization = false
+events = true
+runtime_events = false
+clocks = false
+dynamic_ranges = false
+dynamic_derivative_subscripts = false
+forward_ad = false
+reverse_ad = false
+dynamic_control_flow = false
+host_callbacks = false
+
+[capabilities.tensor]
+matmul = "scalar"
+linsolve = "scalar"
+layout = "row-major"
+supports_dynamic_shapes = false
+sparse = false
+dtypes = ["f64"]
+
+[[files]]
+path = "{{ model_name }}_ode.rs"
+template = "model_ode.rs.jinja"
+
+[[partials]]
+template = "typed_owners.rs.jinja"
+name = "rust-typed-owners.jinja"

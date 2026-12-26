@@ -79,6 +79,15 @@ pub(crate) struct MicroduckCudaArgs {
     #[arg(long, num_args = 2, value_names = ["PYTHON", "CHECKPOINT"],
         requires_all = ["walking_policy_build", "timing_samples"])]
     walking_reference: Vec<PathBuf>,
+    /// Shared reset and policy seed. The default preserves the original seed-17 fixture.
+    #[arg(long, default_value_t = 17, requires = "walking_reference")]
+    walking_seed: u32,
+    /// Run Rumoca first using a previous capture, then require the fresh Warp trace to match it.
+    #[arg(long, requires = "walking_reference", value_name = "PREVIOUS_TRACE")]
+    walking_native_first: Option<PathBuf>,
+    /// Save the last full default Warp and nondeterministic Rumoca updates after synchronization.
+    #[arg(long, requires_all = ["walking_reference", "default_warp_control", "compare_nondeterministic"])]
+    walking_record_live: Option<PathBuf>,
     /// Use MJLab's step and forward graphs to avoid duplicating Warp scratch space.
     #[arg(long, requires = "walking_reference")]
     reuse_physics_graphs: bool,
@@ -555,7 +564,26 @@ impl Benchmark {
         if newton.is_file() {
             println!("Newton cubin SHA-256 {}", hash(&newton)?);
         }
+        if let Some(dir) = &args.walking_record_live {
+            fs::create_dir(dir)?;
+        }
         for trace in &args.walking_contact {
+            let staged = args
+                .walking_native_first
+                .as_deref()
+                .map(|source| training::stage_prior(source, trace))
+                .transpose()?;
+            if let Some(snapshot) = &staged {
+                let mut replay = args.clone();
+                replay.walking_reference.clear();
+                let build = args
+                    .walking_policy_build
+                    .as_deref()
+                    .context("missing walking policy")?;
+                let servo = servo.as_deref().context("missing walking servo")?;
+                training::prepare(self, &replay, snapshot.path(), build, servo)?;
+                Self::measure_walking(&replay, snapshot.path(), Some(servo))?;
+            }
             if let Some(build) = &args.walking_policy_build {
                 let servo = servo
                     .as_deref()
@@ -563,13 +591,28 @@ impl Benchmark {
                 training::prepare(self, args, trace, build, servo)?;
             }
             println!("Walking reference {}", trace.display());
-            Self::replay_walking(args, trace, servo.as_deref(), false)?;
-            if args.compare_nondeterministic {
-                Self::replay_walking(args, trace, servo.as_deref(), true)?;
+            if let Some(snapshot) = &staged {
+                training::verify_prior(snapshot.path(), trace, args.compare_nondeterministic)?;
+            } else {
+                Self::measure_walking(args, trace, servo.as_deref())?;
+            }
+            if let Some(dir) = &args.walking_record_live {
+                let native = staged
+                    .as_ref()
+                    .map_or(trace.as_path(), |prior| prior.path());
+                training::seal_capture(args, dir, trace, native)?;
             }
             if let Some(count) = args.timing_samples {
                 training::report(trace, count, args)?;
             }
+        }
+        Ok(())
+    }
+
+    fn measure_walking(args: &MicroduckCudaArgs, trace: &Path, servo: Option<&Path>) -> Result<()> {
+        Self::replay_walking(args, trace, servo, false)?;
+        if args.compare_nondeterministic {
+            Self::replay_walking(args, trace, servo, true)?;
         }
         Ok(())
     }
@@ -612,6 +655,9 @@ impl Benchmark {
         }
         if atomic {
             run.arg("--atomic-scatter");
+            if let Some(dir) = &args.walking_record_live {
+                run.arg("--walking-record-live").arg(dir.join("rumoca"));
+            }
         }
         run.arg(args.output.join("walking-contact.cubin"))
             .arg(trace)

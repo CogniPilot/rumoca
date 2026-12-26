@@ -5,12 +5,89 @@
 
 use super::{Benchmark, MicroduckCudaArgs, checked, cuda_runtime, hash};
 use crate::benchmark_cmd::cuda_radix::{self, median_ns, stage_policy_draws};
+use crate::benchmark_cmd::training_drift::MICRODUCK_INPUTS;
 use anyhow::{Context, Result, ensure};
-use std::{env, fs, path::Path, process::Command};
+use std::{collections::BTreeSet, env, ffi::OsString, fs, path::Path, process::Command};
+use tempfile::TempDir;
 
 const STEPS: usize = 6;
 const DECIMATION: usize = 4;
 const JOINTS: usize = 15;
+
+/// Use each arm's own frozen inputs, including the restored state when running native first.
+pub(super) fn seal_capture(
+    args: &MicroduckCudaArgs,
+    dir: &Path,
+    warp: &Path,
+    native: &Path,
+) -> Result<()> {
+    for (name, trace) in [("warp", warp), ("rumoca", native)] {
+        let arm = dir.join(name);
+        let mut inputs = String::new();
+        for field in MICRODUCK_INPUTS {
+            let digest = hash(&trace.join(format!("{field}.bin")))?;
+            inputs.push_str(&format!("{digest}  {field}.bin\n"));
+        }
+        fs::write(arm.join("inputs.sha256"), inputs)?;
+        fs::write(arm.join("worlds.bin"), args.walking_worlds.to_le_bytes())?;
+        fs::write(arm.join("engine"), name)?;
+    }
+    Ok(())
+}
+
+fn trace_files(dir: &Path) -> Result<BTreeSet<OsString>> {
+    let mut files = BTreeSet::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        ensure!(entry.file_type()?.is_file(), "expected regular trace files");
+        if !matches!(
+            name.to_str(),
+            Some("atomic_ns.bin" | "native_ns.bin" | "warp_ns.bin" | "warp_default_ns.bin")
+        ) {
+            files.insert(name);
+        }
+    }
+    ensure!(
+        files.contains(std::ffi::OsStr::new("warp_submissions.bin")),
+        "native-first measurements need a trace with recorded graph counts"
+    );
+    Ok(files)
+}
+
+pub(super) fn stage_prior(source: &Path, output: &Path) -> Result<TempDir> {
+    let parent = output.parent().context("missing trace parent")?;
+    let snapshot = tempfile::Builder::new()
+        .prefix("walking-replay-")
+        .tempdir_in(parent)?;
+    for file in trace_files(source)? {
+        fs::copy(source.join(&file), snapshot.path().join(file))?;
+    }
+    Ok(snapshot)
+}
+
+pub(super) fn verify_prior(snapshot: &Path, trace: &Path, atomic: bool) -> Result<()> {
+    let files = trace_files(snapshot)?;
+    ensure!(
+        files == trace_files(trace)?,
+        "different deterministic trace fields"
+    );
+    for name in &files {
+        ensure!(
+            hash(&snapshot.join(name))? == hash(&trace.join(name))?,
+            "fresh Warp capture differs from native input at {name:?}"
+        );
+    }
+    fs::copy(snapshot.join("native_ns.bin"), trace.join("native_ns.bin"))?;
+    if atomic {
+        fs::copy(snapshot.join("atomic_ns.bin"), trace.join("atomic_ns.bin"))?;
+    }
+    println!(
+        "microduck_order_v1\tfirst=rumoca\tverified_files={}",
+        files.len()
+    );
+    Ok(())
+}
 
 pub(super) fn validate(args: &MicroduckCudaArgs) -> Result<()> {
     if args.walking_reference.is_empty() {
@@ -91,7 +168,12 @@ pub(super) fn prepare(
             .timing_samples
             .context("missing walking timing count")?;
         fs::create_dir(trace)?;
-        stage_policy_draws(trace, JOINTS, args.walking_worlds as usize)?;
+        stage_policy_draws(
+            trace,
+            JOINTS,
+            args.walking_worlds as usize,
+            args.walking_seed,
+        )?;
         let previous = env::var_os("PYTHONPATH").unwrap_or_default();
         let paths = std::iter::once(benchmark.training.with_file_name("agibot_speed"))
             .chain(env::split_paths(&previous));
@@ -105,7 +187,9 @@ pub(super) fn prepare(
                 .arg(args.walking_worlds.to_string())
                 .arg("--steps")
                 .arg(STEPS.to_string())
-                .args(["--seed", "17", "--policy-build"])
+                .arg("--seed")
+                .arg(args.walking_seed.to_string())
+                .arg("--policy-build")
                 .arg(build)
                 .arg("--servo-cubin")
                 .arg(servo)
@@ -113,6 +197,29 @@ pub(super) fn prepare(
                 .arg(args.ppo_epochs.unwrap_or(5).to_string())
                 .arg("--timing-samples")
                 .arg(samples.to_string())
+                .args(
+                    args.walking_record_live
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|dir| {
+                            [
+                                OsString::from("--record-live"),
+                                dir.join("warp").into_os_string(),
+                            ]
+                        }),
+                )
+                .args(
+                    args.walking_native_first
+                        .as_ref()
+                        .map(|dir| {
+                            [
+                                OsString::from("--grounded-state"),
+                                dir.as_os_str().to_owned(),
+                            ]
+                        })
+                        .into_iter()
+                        .flatten(),
+                )
                 .args(
                     args.reuse_physics_graphs
                         .then_some("--reuse-physics-graphs"),
@@ -263,6 +370,7 @@ mod tests {
             policy.to_str().unwrap(),
         ];
         let parse = |flags: &[&str]| Cli::try_parse_from(base.iter().chain(flags));
+        assert!(parse(&["--walking-seed", "101"]).is_err());
         let reuse = parse(&[])?.args;
         assert!(validate(&reuse).is_err());
         assert!(parse(&["--build-walking-policy"]).is_err());
@@ -289,6 +397,30 @@ mod tests {
             fs::write(policy.join(file), [])?;
         }
         validate(&reuse)
+    }
+
+    #[test]
+    fn native_first_never_reuses_timings_or_compares_different_traces() -> Result<()> {
+        let previous = tempfile::tempdir()?;
+        let fresh = tempfile::tempdir()?;
+        for dir in [previous.path(), fresh.path()] {
+            fs::write(dir.join("warp_submissions.bin"), 60_u32.to_le_bytes())?;
+            fs::write(dir.join("policy_noise.bin"), [7, 8, 9])?;
+        }
+        fs::write(previous.path().join("native_ns.bin"), [11])?;
+        fs::write(fresh.path().join("warp_ns.bin"), [12])?;
+        let snapshot = stage_prior(previous.path(), fresh.path())?;
+        assert!(!snapshot.path().join("native_ns.bin").exists());
+        fs::write(snapshot.path().join("native_ns.bin"), [13])?;
+        fs::write(fresh.path().join("policy_noise.bin"), [0, 0, 0])?;
+        assert!(verify_prior(snapshot.path(), fresh.path(), false).is_err());
+        assert!(!fresh.path().join("native_ns.bin").exists());
+        fs::write(fresh.path().join("policy_noise.bin"), [7, 8, 9])?;
+        verify_prior(snapshot.path(), fresh.path(), false)?;
+        assert_eq!(fs::read(previous.path().join("native_ns.bin"))?, [11]);
+        assert_eq!(fs::read(fresh.path().join("warp_ns.bin"))?, [12]);
+        assert_eq!(fs::read(fresh.path().join("native_ns.bin"))?, [13]);
+        Ok(())
     }
 
     #[test]
@@ -330,12 +462,15 @@ mod tests {
                 "checkpoint",
                 "--timing-samples",
                 "3",
+                "--walking-seed",
+                "101",
             ]);
             parse(&flags)
         };
         for worlds in [1, 24, 320, 8192] {
             let options = paired(&worlds.to_string()).unwrap().args;
             assert_eq!(options.walking_worlds, worlds);
+            assert_eq!(options.walking_seed, 101);
             assert_eq!(options.timing_samples, Some(3));
         }
         assert!(paired("0").is_err());

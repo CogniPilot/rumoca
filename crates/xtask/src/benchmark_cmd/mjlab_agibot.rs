@@ -1,3 +1,4 @@
+use super::training_samples::{record_task, time_arm};
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
@@ -24,12 +25,18 @@ pub(crate) struct Args {
     updates: u32,
     #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
     repeats: u32,
+    /// Override the reference PPO seed for a paired default-Warp trial.
+    #[arg(long, conflicts_with_all = ["deterministic", "capture_policy", "rollout_steps"])]
+    seed: Option<u32>,
     /// Measure a short policy rollout without updating the learner.
     #[arg(long, conflicts_with = "updates", value_parser = clap::value_parser!(u32).range(1..))]
     rollout_steps: Option<u32>,
     /// Measure inference, environment, physics and PPO CUDA stream intervals.
     #[arg(long, conflicts_with = "rollout_steps")]
     profile: bool,
+    /// Allocate the reference Adam state before timing, as in the native learner.
+    #[arg(long, conflicts_with_all = ["capture", "rollout_steps", "profile"])]
+    preallocate_adam: bool,
     /// Record actor and critic tensors for one complete update outside timing.
     #[arg(long, group = "capture", conflicts_with_all = ["profile", "rollout_steps"])]
     capture_policy: Option<PathBuf>,
@@ -51,10 +58,10 @@ fn validate_capture(args: &Args) -> Result<()> {
     }
     if let Some(dir) = &args.capture_sampling {
         ensure!(
-            matches!(args.worlds.as_slice(), [4..=8192])
+            matches!(args.worlds.as_slice(), [1..=8192])
                 && (1..=41).contains(&args.updates)
                 && args.repeats == 1,
-            "sampling capture requires --updates 1..=41 --repeats 1 and one world count from 4 to 8192"
+            "sampling capture requires --updates 1..=41 --repeats 1 and one world count from 1 to 8192"
         );
         ensure!(
             !dir.try_exists()?,
@@ -81,6 +88,9 @@ fn reference_command(fixture: &Path, args: &Args) -> Result<Command> {
         .arg(&source)
         .arg("--repeats")
         .arg(args.repeats.to_string());
+    if let Some(seed) = args.seed {
+        command.arg("--seed").arg(seed.to_string());
+    }
     if let Some(libraries) = &args.warp41_libraries {
         for package in ["mujoco", "mujoco_warp"] {
             ensure!(
@@ -98,6 +108,9 @@ fn reference_command(fixture: &Path, args: &Args) -> Result<Command> {
     }
     if args.profile {
         command.arg("--profile");
+    }
+    if args.preallocate_adam {
+        command.arg("--preallocate-adam");
     }
     if let Some(dir) = &args.capture_policy {
         command.arg("--capture-policy").arg(dir);
@@ -128,14 +141,24 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     );
     let fixture = root.join("examples/benchmarks/agibot_speed");
     super::agibot_speed::verify_mjlab_assets(&fixture, &args.assets)?;
-    let status = reference_command(&fixture, args)?
-        .status()
-        .context("start the MJLab CUDA training reference")?;
-    ensure!(
-        status.success(),
-        "MJLab training reference exited with {status}"
-    );
-    Ok(())
+    let measure = || {
+        let status = reference_command(&fixture, args)?
+            .status()
+            .context("start the MJLab CUDA training reference")?;
+        ensure!(
+            status.success(),
+            "MJLab training reference exited with {status}"
+        );
+        Ok(())
+    };
+    if args.preallocate_adam {
+        if args.seed.is_some() {
+            record_task(&args.policy_signals)?;
+        }
+        time_arm("warp", measure)
+    } else {
+        measure()
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +189,55 @@ mod tests {
             .and_then(|(_, value)| value)
             .map(|value| env::split_paths(value).collect())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn comparison_seeds_are_explicit_for_sampling_and_measurement() -> Result<()> {
+        let args = parse(&["--preallocate-adam", "--seed", "101"])?;
+        let command = reference_command(Path::new("fixture"), &args)?;
+        assert!(
+            command
+                .get_args()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|pair| pair == [OsStr::new("--seed"), OsStr::new("101")])
+        );
+        assert!(
+            parse(&[
+                "--seed",
+                "101",
+                "--capture-sampling",
+                "out",
+                "--repeats",
+                "1"
+            ])
+            .is_ok()
+        );
+        assert!(
+            parse(&[
+                "--seed",
+                "101",
+                "--capture-sampling",
+                "out",
+                "--repeats",
+                "1",
+                "--deterministic"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["--seed", "4294967296"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn adam_allocation_control_applies_only_to_unprofiled_training() -> Result<()> {
+        let args = parse(&["--preallocate-adam"])?;
+        let command = reference_command(Path::new("fixture"), &args)?;
+        assert!(command.get_args().any(|v| v == "--preallocate-adam"));
+        assert!(parse(&["--preallocate-adam", "--rollout-steps", "24"]).is_err());
+        assert!(parse(&["--preallocate-adam", "--profile"]).is_err());
+        assert!(parse(&["--preallocate-adam", "--capture-sampling", "trace"]).is_err());
+        Ok(())
     }
 
     #[test]
@@ -206,6 +278,10 @@ mod tests {
         assert!(args.deterministic);
         assert!(sample(&["--updates", "42"]).is_err());
         let mut wide = args;
+        wide.worlds = vec![1];
+        validate_capture(&wide)?;
+        wide.worlds = vec![0];
+        assert!(validate_capture(&wide).is_err());
         wide.worlds = vec![8192];
         validate_capture(&wide)?;
         wide.worlds = vec![8193];
