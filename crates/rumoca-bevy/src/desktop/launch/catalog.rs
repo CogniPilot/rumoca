@@ -71,9 +71,20 @@ struct Visualization {
     links: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Camera {
+    #[serde(flatten)]
+    pub view: rumoca_bevy::CameraView,
+    pub near: Option<f32>,
+    #[serde(default)]
+    pub show_body: bool,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Item {
+    pub cameras: Vec<Camera>,
     pub name: String,
     pub tags: Vec<String>,
     pub spawn_points: Vec<Point>,
@@ -110,6 +121,15 @@ pub struct Item {
 }
 
 impl Item {
+    pub fn on_board(&self) -> Option<&Camera> {
+        self.cameras.iter().find(|camera| {
+            let view = &camera.view;
+            matches!(view.mode, rumoca_bevy::CameraMode::FirstPerson)
+                && view.anchor == "root"
+                && view.frame == "root"
+        })
+    }
+
     pub fn link_yaw(&self) -> f32 {
         if self.links.is_empty() {
             0.

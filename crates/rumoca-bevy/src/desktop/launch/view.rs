@@ -37,6 +37,7 @@ pub struct Look {
     distance: f32,
     height: f32,
     first: bool,
+    pub attached: bool,
     preset: (u8, u32),
 }
 
@@ -162,6 +163,7 @@ pub fn spawn(
             yaw + std::f32::consts::FRAC_PI_2 + point.orbit_angle.unwrap_or(2.48)
         },
         first: false,
+        attached: false,
         preset: (0, 0),
     };
     let afloat = water && up <= w.preview.water_height.unwrap_or(0.);
@@ -310,7 +312,9 @@ pub fn navigate(
         let distance = entity.preview.distance.unwrap_or(9.);
         look.preset = preset;
         look.first = preset.0 == 1;
+        look.attached = look.first && entity.on_board().is_some();
         (look.yaw, look.tilt, look.distance) = match preset.0 {
+            1 if look.attached => (0., 0., distance),
             1 => (yaw + std::f32::consts::PI, 0.04, distance),
             2 => (yaw, 1.35, (distance * 5.).max(10.)),
             _ => (
@@ -343,6 +347,28 @@ pub fn navigate(
         )
         .clamp_length_max(1.);
         pose.translation += camera_yaw * walk * dt * 8.;
+    }
+    if look.attached
+        && let Some(mount) = entity.on_board()
+    {
+        *visible = if mount.show_body {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        let mut root = *pose;
+        root.rotation *= Quat::from_rotation_y(-entity.link_yaw());
+        match mount.view.transform(root, root) {
+            Ok(mut seat) => {
+                seat.rotation *= Quat::from_euler(EulerRot::YXZ, look.yaw, -look.tilt, 0.);
+                **camera = seat;
+                return;
+            }
+            Err(error) => {
+                warn!("Cannot use camera {}: {error}", mount.view.label);
+                look.attached = false;
+            }
+        }
     }
     *visible = if look.first {
         Visibility::Hidden
@@ -385,7 +411,17 @@ pub fn stream_tiles(
     look: Res<Look>,
 ) {
     if let Projection::Perspective(ref mut perspective) = **projection {
-        perspective.near = (look.distance * 0.05).clamp(0.002, 0.1);
+        let seat = catalog
+            .entities
+            .get(picker.entity)
+            .filter(|_| look.attached)
+            .and_then(|item| item.on_board());
+        perspective.fov = seat.map_or(std::f32::consts::FRAC_PI_4, |m| {
+            m.view.fov_degrees.to_radians()
+        });
+        perspective.near = seat
+            .and_then(|m| m.near)
+            .unwrap_or_else(|| (look.distance * 0.05).clamp(0.002, 0.1));
     }
     let world = &catalog.worlds[picker.world];
     if picker.screen != Screen::Running || world.tiles.is_empty() {

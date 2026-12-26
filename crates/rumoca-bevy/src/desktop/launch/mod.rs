@@ -139,7 +139,7 @@ impl Picker {
             Action::Skin => self.skin = (self.skin + 1) % 3,
             Action::Hud(id) => self.hud(id, catalog),
             Action::MapZoom(by) => self.overlay.chart.zoom(by),
-            Action::MapFollow => self.overlay.chart.follow = true,
+            Action::MapFollow => self.overlay.chart = rumoca_view::chart::View::track(),
             Action::MapFit => self.overlay.chart = default(),
             Action::Bars => {
                 self.overlay.window.bars_ms =

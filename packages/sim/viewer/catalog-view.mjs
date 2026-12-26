@@ -121,7 +121,8 @@ export async function addCatalogEntity(scene, entity, world, point, signal) {
     orbit:{levelHorizon:true,angle:point.orbitAngle ?? 2.48,tilt:point.orbitTilt ?? .28,distance,minDistance:Math.max(.035,distance*.15),maxDistance:900}
   }];
   const orbit = views[0];
-  views.push({...orbit, id:'onboard', label:'On board', mode:'firstPerson', lockPosition:true,
+  const seat = entity?.cameras?.find(v => v.mode === 'firstPerson' && v.frame === 'root' && v.anchor === 'root');
+  views.push(seat ?? {...orbit, id:'onboard', label:'On board', mode:'firstPerson', lockPosition:true,
     offset:[0,0,entity?.key === 'Actor' ? 1.61 : Math.max(.07,p.height ?? .7)]});
   views.push({...orbit, id:'overview', label:'Overview',
     orbit:{...orbit.orbit,angle:Math.PI,tilt:1.35,distance:Math.max(distance * 5,10)}});

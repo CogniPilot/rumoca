@@ -4,7 +4,7 @@ package GUI "Standard world instruments and entity controls"
     import Rumoca.GUI.ChartLayer;
     parameter Rumoca.GUI.MapStyle style;
     parameter ChartLayer ocean(span=350, bathymetry=true, world="RumPakStd.Worlds.Ocean.World", west=-250, south=-250, east=250, north=250);
-    parameter ChartLayer airport(span=2500, world="RumPakStd.Worlds.PurdueAirport.World", west=-2500, south=-1850, east=2500, north=1850);
+    parameter ChartLayer airport(span=2500, file="chart.jpg", world="RumPakStd.Worlds.PurdueAirport.World", west=-11900, south=-9950, east=12100, north=10050);
     parameter ChartLayer city(span=80, world="RumPakStd.Worlds.City.World", west=-72, south=-48, east=72, north=48);
     parameter ChartLayer farm(span=360, world="RumPakStd.Worlds.Farm.World", west=-640, south=-520, east=520, north=640);
     parameter ChartLayer park(span=380, world="RumPakStd.Worlds.McAllisterPark.World", west=-640, south=-520, east=520, north=640);

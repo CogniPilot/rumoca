@@ -90,7 +90,7 @@ function add(pack, kind, dir, parts, entry, metadata) {
   items.push({id, key: folder, variants, kind, tags: metadata.tags ?? [], name, description,
     spawnPoints: placementPoints(dir,metadata), preview: metadata.preview, scenarios: metadata.scenarios,
     environment, systems: environment && checkedSystems(sceneIndex,environment),
-    visualization: metadata.visualization,
+    cameras: metadata.cameras, visualization: metadata.visualization,
     model: qualified.join('.'), source: base + entry + '.mo', thumbnail: thumbnail && base + thumbnail,
     repository, components, credits,
     resources: [...assets.filter(a => a !== thumbnail), ...audio.map(file => "audio/" + file)]

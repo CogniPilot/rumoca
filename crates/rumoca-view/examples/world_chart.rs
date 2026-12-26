@@ -3,12 +3,17 @@ use glam::{Mat4, Vec2, Vec3, Vec4};
 use gltf::{Node, Primitive, mesh::Mode};
 use image::{RgbImage, RgbaImage, imageops};
 use rumoca_view::chart::{LAYERS, Layer, STYLE};
-use std::{env, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modelica/packs/RumPakStd/Worlds");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modelica/packs");
     let mut count = 0;
     let args: Vec<_> = env::args().skip(1).collect();
     for layer in LAYERS {
@@ -20,11 +25,21 @@ fn main() -> Result<()> {
         if !args.is_empty() && !args.iter().any(|a| a == name) {
             continue;
         }
-        let folder = root.join(name).join("Resources/Visualization");
+        let pack = layer.world.split('.').next().ok_or("Missing chart pack")?;
+        let folder = root
+            .join(pack)
+            .join("Worlds")
+            .join(name)
+            .join("Resources/Visualization");
         let mut files = fs::read_dir(&folder)?
             .map(|f| f.map(|f| f.path()))
             .collect::<std::io::Result<Vec<_>>>()?;
-        files.retain(|path| path.extension().is_some_and(|s| s == "glb"));
+        files.retain(|path| {
+            path.extension().is_some_and(|s| s == "glb")
+                && !path
+                    .file_stem()
+                    .is_some_and(|s| s.to_string_lossy().ends_with("-far"))
+        });
         files.sort();
         if files.is_empty() {
             return Err(format!("Missing scene for {name}").into());
@@ -55,6 +70,7 @@ struct Chart<'a> {
     scale: f32,
     image: RgbImage,
     depth: Vec<f32>,
+    textures: BTreeMap<PathBuf, Arc<RgbaImage>>,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +84,12 @@ struct Vertex {
 impl<'a> Chart<'a> {
     fn new(layer: &'a Layer) -> Self {
         let span = Vec2::new(layer.east - layer.west, layer.north - layer.south);
-        let scale = 2048. / span.max_element();
+        let resolution = if span.max_element() > 5000. {
+            4096.
+        } else {
+            2048.
+        };
+        let scale = resolution / span.max_element();
         let size = (span * scale).ceil().as_uvec2();
         let image = RgbImage::from_pixel(
             size.x,
@@ -79,6 +100,7 @@ impl<'a> Chart<'a> {
             layer,
             scale,
             image,
+            textures: BTreeMap::new(),
             depth: vec![f32::NEG_INFINITY; (size.x * size.y) as usize],
         }
     }
@@ -92,7 +114,7 @@ impl<'a> Chart<'a> {
             .ok_or("GLB has no scene")?;
         let images = model
             .images()
-            .map(|img| decode(img, bytes))
+            .map(|img| decode(img, bytes, path, &mut self.textures))
             .collect::<Result<Vec<_>>>()?;
         for node in scene.nodes() {
             self.draw_node(node, Mat4::IDENTITY, bytes, &images)?;
@@ -105,7 +127,7 @@ impl<'a> Chart<'a> {
         node: Node<'_>,
         parent: Mat4,
         bytes: &[u8],
-        images: &[RgbaImage],
+        images: &[Arc<RgbaImage>],
     ) -> Result<()> {
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         if let Some(mesh) = node.mesh() {
@@ -124,7 +146,7 @@ impl<'a> Chart<'a> {
         p: Primitive<'_>,
         matrix: Mat4,
         bytes: &[u8],
-        images: &[RgbaImage],
+        images: &[Arc<RgbaImage>],
     ) -> Result<()> {
         let reader = p.reader(|_| Some(bytes));
         let pbr = p.material().pbr_metallic_roughness();
@@ -250,15 +272,33 @@ impl<'a> Chart<'a> {
     }
 }
 
-fn decode(img: gltf::Image<'_>, data: &[u8]) -> Result<RgbaImage> {
-    let gltf::image::Source::View { view, .. } = img.source() else {
-        return Err("expected an embedded texture".into());
-    };
-    let bytes = &data[view.offset()..][..view.length()];
-    Ok(image::load_from_memory(bytes)?.into_rgba8())
+fn decode(
+    img: gltf::Image<'_>,
+    data: &[u8],
+    model: &Path,
+    cache: &mut BTreeMap<PathBuf, Arc<RgbaImage>>,
+) -> Result<Arc<RgbaImage>> {
+    match img.source() {
+        gltf::image::Source::View { view, .. } => {
+            let bytes = &data[view.offset()..][..view.length()];
+            Ok(Arc::new(image::load_from_memory(bytes)?.into_rgba8()))
+        }
+        gltf::image::Source::Uri { uri, .. } => {
+            if Path::new(uri).file_name().and_then(|n| n.to_str()) != Some(uri) {
+                return Err("expected a texture beside the GLB".into());
+            }
+            let path = model.with_file_name(uri);
+            if let Some(found) = cache.get(&path) {
+                return Ok(found.clone());
+            }
+            let image = Arc::new(image::open(&path)?.into_rgba8());
+            cache.insert(path, image.clone());
+            Ok(image)
+        }
+    }
 }
 
-fn bitmap<'a>(tex: gltf::Texture<'_>, images: &'a [RgbaImage]) -> Result<&'a RgbaImage> {
+fn bitmap<'a>(tex: gltf::Texture<'_>, images: &'a [Arc<RgbaImage>]) -> Result<&'a RgbaImage> {
     let index = tex
         .source()
         .map(|s| s.index())
@@ -269,6 +309,7 @@ fn bitmap<'a>(tex: gltf::Texture<'_>, images: &'a [RgbaImage]) -> Result<&'a Rgb
         .ok_or("missing texture source")?;
     images
         .get(index)
+        .map(Arc::as_ref)
         .ok_or_else(|| "invalid texture source".into())
 }
 

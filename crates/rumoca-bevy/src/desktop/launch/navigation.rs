@@ -138,7 +138,7 @@ fn chart(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog, server: &AssetSe
         let follow = s.overlay.chart.follow;
         for (name, action, (bg, fg)) in [
             ("−", Action::MapZoom(-1), active(false)),
-            (STYLE.fit, Action::MapFit, active(!follow)),
+            (STYLE.fit, Action::MapFit, active(s.overlay.chart.fitted())),
             (STYLE.follow, Action::MapFollow, active(follow)),
             ("+", Action::MapZoom(1), active(false)),
         ] {

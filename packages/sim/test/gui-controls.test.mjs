@@ -76,3 +76,19 @@ test('the chart keeps images, spawn labels and ownship registered after resize a
   assert.equal(grid.bounds,undefined);
   assert.deepEqual(grid.marks,[[120,60]]);
 });
+
+test('fit shows every survey edge, including airports and optional city packs', () => {
+  assert.equal(layers['RumPakStd.Worlds.PurdueAirport.World'].east, 12100);
+  assert.ok(layers['RumPakCities.Worlds.Indianapolis.World']);
+  for (const layer of Object.values(layers)) {
+    for (const [w,h] of [[304,200],[180,285]]) {
+      const home = [layer.west+1,layer.south+1];
+      const fit = mapLayout([],home,w,h,{layer});
+      const [x,y,width,height] = fit.bounds;
+      assert.ok(x>=0 && y>=0 && x+width<=w && y+height<=h);
+      const farther = mapLayout([],home,w,h,{layer,steps:-1});
+      assert.equal(farther.bounds[2],width/2);
+      assert.equal(mapLayout([],home,w,h,{layer,follow:true}).width,layer.span);
+    }
+  }
+});
