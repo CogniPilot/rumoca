@@ -142,7 +142,7 @@ def test_direct_wasm_rejects_unsupported_continuous_dynamics() -> None:
     try:
         model.codegen("fmi-ls-wasm")
     except RuntimeError as error:
-        assert "native evaluation has no continuous states" in str(error)
+        assert "unsupported-feature:continuous_states" in str(error)
     else:
         raise AssertionError("The component must account for the state derivative")
 
