@@ -133,15 +133,12 @@ fn lower_message_parts<'dae>(
         dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter))
             if expression.value_type().scalar_type() == dae::ScalarType::String =>
         {
-            let value = view
-                .variable(dae::VariableId::from(parameter))
-                .and_then(|variable| variable.start().or_else(|| variable.binding()))
-                .ok_or_else(|| {
-                    LowerError::unsupported(
-                        "a String parameter read by a Solve event message has no declared value",
-                        expression.provenance().span(),
-                    )
-                })?;
+            let value = crate::lower::message_text::declared(view, parameter).ok_or_else(|| {
+                LowerError::unsupported(
+                    "a String parameter read by a Solve event message has no declared value",
+                    expression.provenance().span(),
+                )
+            })?;
             lower_message_parts(view, layout, value, parts)
         }
         _ => Err(LowerError::unsupported(

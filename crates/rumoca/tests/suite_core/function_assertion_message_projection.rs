@@ -463,3 +463,55 @@ end CapturedResult;
     let package = lower(source, "CapturedResult", "captured_result.mo");
     assert_eq!(assertion_message(&package, &[2.0]), "residual=4");
 }
+
+#[test]
+fn each_invocation_supplies_its_own_string_argument() {
+    let source = r#"
+    model NamedMessage
+      function check
+        input Real u;
+        input String message;
+        output Real y;
+      algorithm
+        y := u;
+        assert(u >= 0, message);
+      end check;
+      Real x(start=1, fixed=true);
+    equation
+      der(x) = check(x, "inlet") + check(-x, "outlet");
+    end NamedMessage;
+    "#;
+    let package = lower(source, "NamedMessage", "NamedMessage.mo");
+    assert_eq!(assertion_message(&package, &[1.0]), "outlet");
+    assert_eq!(assertion_message(&package, &[-1.0]), "inlet");
+}
+
+#[test]
+fn a_nested_message_reads_a_forwarded_string_parameter() {
+    let source = r#"
+    model ForwardedMessage
+      function check
+        input Real u;
+        input String msg;
+        output Real y;
+      algorithm
+        y := u;
+        assert(u >= 0, "at " + msg);
+      end check;
+      function wrapper
+        input Real u;
+        input String label;
+        output Real y;
+      algorithm
+        y := check(u, label + " port");
+      end wrapper;
+      parameter String tag = "outlet";
+      Real x(start=1, fixed=true);
+    equation
+      der(x) = wrapper(x, "inlet") + wrapper(-x, tag);
+    end ForwardedMessage;
+    "#;
+    let package = lower(source, "ForwardedMessage", "ForwardedMessage.mo");
+    assert_eq!(assertion_message(&package, &[1.0]), "at outlet port");
+    assert_eq!(assertion_message(&package, &[-1.0]), "at inlet port");
+}

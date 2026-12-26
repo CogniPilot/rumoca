@@ -250,21 +250,27 @@ fn collect_conditional_assertions<'dae>(
 ///
 /// Failed-only regions evaluate these values in the declaring frame, including
 /// loop-local binders and message-only calls.
-pub(super) fn message_values<'dae>(
+pub(super) fn message_operands<'dae>(
     view: dae::DaeView<'dae>,
     assertion: &FunctionAssertion<'dae>,
-) -> Vec<dae::ExprId<'dae>> {
-    let mut values = Vec::new();
+) -> MessageOperands<'dae> {
+    let mut operands = MessageOperands::default();
     if let Some(message) = assertion.message.expression() {
-        collect_message_values(view, message, &mut values);
+        collect_message_values(view, message, &mut operands);
     }
-    values
+    operands
+}
+
+#[derive(Default)]
+pub(super) struct MessageOperands<'dae> {
+    pub(super) converted: Vec<dae::ExprId<'dae>>,
+    pub(super) reads_text_input: bool,
 }
 
 fn collect_message_values<'dae>(
     view: dae::DaeView<'dae>,
     message: dae::ExprId<'dae>,
-    values: &mut Vec<dae::ExprId<'dae>>,
+    values: &mut MessageOperands<'dae>,
 ) {
     let Some(node) = view.expression(message) else {
         return;
@@ -288,8 +294,11 @@ fn collect_message_values<'dae>(
                 dae::StringConversionFormatView::Format { .. } => Vec::new(),
             };
             for value in std::iter::once(value).chain(options.into_iter().flatten()) {
-                values.push(value);
+                values.converted.push(value);
             }
+        }
+        dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(_)) => {
+            values.reads_text_input = true;
         }
         _ => {}
     }
@@ -324,7 +333,7 @@ pub(super) fn nested_calls_outside<'dae>(
     roots.extend(
         assertions
             .iter()
-            .flat_map(|assertion| message_values(view, assertion))
+            .flat_map(|assertion| message_operands(view, assertion).converted)
             .filter(|value| !refused.contains(value)),
     );
     collect_statement_roots(function.statements(), &mut roots, &|_, _| false);
@@ -402,7 +411,7 @@ pub(super) fn refused_message_values<'dae>(
     let mut refused = HashSet::new();
     for value in assertions
         .iter()
-        .flat_map(|assertion| message_values(view, assertion))
+        .flat_map(|assertion| message_operands(view, assertion).converted)
     {
         let mut asserting = false;
         dae::for_each_expression_pruned(view, value, |_, node| {

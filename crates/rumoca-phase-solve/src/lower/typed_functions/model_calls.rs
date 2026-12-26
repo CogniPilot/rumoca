@@ -119,7 +119,7 @@ impl<'dae> PureCallRegistry<'dae> {
             predicate_ranges.insert(owner, start..end);
             assertions.extend(registered.assertions.iter().cloned().enumerate().map(
                 |(output_offset, assertion)| RegisteredExpressionAssertion {
-                    assertion,
+                    assertion: assertion.at_call(projection),
                     projection: CallAssertionProjection {
                         owner: registered.owner,
                         output_offset,

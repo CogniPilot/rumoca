@@ -628,12 +628,22 @@ fn event_transaction_assertion<'dae>(
     clock: solve::PeriodicClockId,
     provenance: rumoca_core::Span,
 ) -> Result<solve::SolveEventAction, LowerError> {
-    let message = assertion.message.literal(view).ok_or_else(|| {
-        LowerError::non_computable(
-            "event-transaction assertion message is not a checked literal String",
-            provenance,
-        )
-    })?;
+    let message = assertion
+        .message
+        .literal(view)
+        .or_else(|| {
+            crate::lower::message_text::resolve(
+                view,
+                assertion.message.expression()?,
+                assertion.text_calls.as_deref().unwrap_or_default(),
+            )
+        })
+        .ok_or_else(|| {
+            LowerError::non_computable(
+                "event-transaction assertion message is not a checked literal String",
+                provenance,
+            )
+        })?;
     Ok(solve::SolveEventAction {
         kind: crate::lower::scalar::action_kind(assertion.level),
         message: solve::SolveEventMessage {

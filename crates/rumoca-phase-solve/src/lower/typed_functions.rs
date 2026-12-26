@@ -253,6 +253,9 @@ impl AssertionSlot {
 pub(crate) struct RegisteredAssertion<'dae> {
     pub(crate) predicate_output: usize,
     pub(crate) message: FunctionAssertionMessage<'dae>,
+    /// The inner-to-outer call path of a message reading a String input.
+    /// The shared function body does not bind the root invocation.
+    pub(crate) text_calls: Option<std::sync::Arc<[dae::ExprId<'dae>]>>,
     /// Owner output carrying each converted message value, keyed by the value
     /// expression the message converts.
     pub(crate) message_values: std::sync::Arc<[(dae::ExprId<'dae>, usize)]>,

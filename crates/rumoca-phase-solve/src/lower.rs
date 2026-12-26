@@ -16,6 +16,7 @@ mod clipped_feedback;
 mod literal_power;
 mod matched_projection;
 mod matching_rows;
+mod message_text;
 pub(crate) use literal_power::{LiteralPower, literal_power_plan};
 use matched_projection::{MatchedProjection, lower_algebraic_projection};
 use matching_rows::MatchingRows;
