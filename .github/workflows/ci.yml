@@ -3369,7 +3369,7 @@ jobs:
           [[ -e target/release/rumoca ]] && paths+=(target/release/rumoca)
           tar -czf wasm-compiler.tgz -T /dev/null "${paths[@]}"
           temp=()
-          for path in sim-runtime/city-runtime sim-runtime/microduck-rollers sim-inputs; do
+          for path in sim-runtime/city-runtime sim-runtime/microduck-rollers sim-runtime/modelica-render sim-inputs; do
             [[ -e "$RUNNER_TEMP/$path" ]] && temp+=("$path")
           done
           tar -czf wasm-library-temp.tgz -C "$RUNNER_TEMP" -T /dev/null "${temp[@]}"
@@ -3687,6 +3687,7 @@ jobs:
             -keyout "$RUNNER_TEMP/sim-key.pem" -out "$RUNNER_TEMP/sim-cert.pem" 2>/dev/null
           node packages/sim/serve.mjs "$inputs/ocean_web" gh-pages/library "$inputs/generated" \
             --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers" \
+            --planet-shaders "$RUNNER_TEMP/sim-runtime/modelica-render" \
             --cert "$RUNNER_TEMP/sim-cert.pem" --key "$RUNNER_TEMP/sim-key.pem" \
             > "$RUNNER_TEMP/sim-serve.log" 2>&1 &
           serving=$!
