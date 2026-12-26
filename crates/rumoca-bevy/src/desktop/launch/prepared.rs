@@ -26,7 +26,10 @@ struct Manifest {
     heading: f32,
     preset: bool,
     links: Vec<String>,
-    panel: Option<serde_json::Value>,
+    #[serde(default)]
+    has_controls: bool,
+    #[serde(default, rename = "panel", skip_serializing)]
+    _legacy_panel: Option<serde::de::IgnoredAny>,
     scene: String,
     sha256: String,
 }
@@ -71,11 +74,6 @@ fn selected(world: &Item, point: &Point, item: &Item) -> rumoca_bevy::Result<Man
         return Err(format!("Missing {}", services.join(", ")).into());
     }
     let preset = matches!(binding, Binding::Preset { .. });
-    let panel = if preset && item.panel.is_some() {
-        Some(serde_json::to_value(item.panel.as_ref())?)
-    } else {
-        None
-    };
     Ok(Manifest {
         schema: 1,
         world: world.model.clone(),
@@ -85,7 +83,8 @@ fn selected(world: &Item, point: &Point, item: &Item) -> rumoca_bevy::Result<Man
         heading: point.compass(),
         preset,
         links: item.links.clone(),
-        panel,
+        has_controls: preset && item.panel.is_some(),
+        _legacy_panel: None,
         scene: point.scene(binding)?,
         sha256: String::new(),
     })

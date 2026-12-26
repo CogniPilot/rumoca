@@ -11,8 +11,9 @@ async function fileDigest(path) {
 }
 
 async function manifest(folder, file) {
-  const {scene, ...entry} = JSON.parse(await readFile(join(folder,file),'utf8'));
-  if (entry.schema !== 1 || typeof scene !== 'string' ||
+  const {scene, panel, ...entry} = JSON.parse(await readFile(join(folder,file),'utf8'));
+  entry.hasControls ??= panel != null;
+  if (typeof entry.hasControls !== 'boolean' || entry.schema !== 1 || typeof scene !== 'string' ||
       createHash('sha256').update(scene).digest('hex') + '.json' !== file ||
       !/^[a-f0-9]{64}$/.test(entry.sha256) ||
       ![entry.entity,entry.world,entry.spawn].every(s => typeof s === 'string' && s.length) ||

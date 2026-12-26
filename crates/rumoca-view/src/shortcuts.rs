@@ -22,7 +22,7 @@ impl Chord {
             keys.push("ShiftLeft".into());
             label.push_str("Shift+");
         }
-        keys.push(key.0.clone());
+        keys.push(key.0.to_owned());
         label.push_str(key.label());
         Self { label, keys }
     }
@@ -43,7 +43,7 @@ impl Panel {
                 row.label.push_str(&control.label.to_lowercase());
             } else {
                 rows.push(Shortcut {
-                    label: control.label.clone(),
+                    label: control.label.to_owned(),
                     buttons,
                 });
             }
@@ -54,7 +54,7 @@ impl Panel {
                 });
             }
         }
-        let home = Key("Home".into());
+        let home = Key("Home");
         if self
             .controls
             .iter()
@@ -94,8 +94,7 @@ mod tests {
     use super::*;
     #[test]
     fn commands_are_checked_against_the_actual_scenario() {
-        let bytes = include_bytes!("../../../packages/sim/viewer/gui-f16.json");
-        let mut panel = Panel::from_json(bytes).unwrap();
+        let mut panel = Panel::for_entity("F16").unwrap();
         let inputs = panel
             .inputs()
             .into_iter()

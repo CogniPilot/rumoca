@@ -1,4 +1,4 @@
-import widgets from './gui-actions.json' with {type:'json'};
+import widgets from './gui-actions.mjs';
 import {localTimeline} from './world-hud.mjs';
 import {acceptsSceneKey} from './presentation-system.mjs';
 import {preferences, section} from './session-controls.mjs';

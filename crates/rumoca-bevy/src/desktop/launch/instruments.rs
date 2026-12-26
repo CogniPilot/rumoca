@@ -78,7 +78,7 @@ pub(super) fn timeline(root: &mut ChildSpawnerCommands, s: &Picker) {
                 flex_grow: 3.,
                 ..default()
             })
-            .with_child(label(&Id::Timeline.widget().label, 16., TEXT));
+            .with_child(label(Id::Timeline.widget().label, 16., TEXT));
             button(r, "Close", Action::Hud(Id::Timeline), FIELD, TEXT, 30.);
         });
         p.spawn((label("", 14., MINT), Display::Stats));

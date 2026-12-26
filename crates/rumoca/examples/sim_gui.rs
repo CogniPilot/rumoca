@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 const PACK: &str = "modelica/packs/RumPakStd";
 const VIEWER: &str = "packages/sim/viewer";
+const VIEW: &str = "crates/rumoca-view/src";
 const BEVY: &str = "crates/rumoca-bevy/src";
 
 #[derive(Parser)]
@@ -32,14 +33,18 @@ fn shared() -> Vec<Projection> {
     [
         (
             "Default",
-            "actions.json",
-            format!("{VIEWER}/gui-actions.json"),
+            "actions.mjs",
+            format!("{VIEWER}/gui-actions.mjs"),
         ),
-        ("Default", "actions.rs", format!("{BEVY}/hud/ids.rs")),
+        (
+            "Default",
+            "actions.rs",
+            format!("{VIEW}/actions/generated.rs"),
+        ),
         (
             "DisplayOptions",
-            "actions.json",
-            format!("{VIEWER}/gui-display.json"),
+            "dialog.rs",
+            format!("{VIEW}/app/description/generated.rs"),
         ),
         (
             "Launcher",
@@ -84,8 +89,8 @@ fn panels(root: &Path, session: &mut Session, filter: Option<&str>) -> Result<Ve
         load(session, &file)?;
         panels.push(Projection {
             model: format!("RumPakStd.Entities.{entity}.Controls"),
-            template: "controls.json",
-            output: format!("{VIEWER}/gui-{}.json", entity.to_ascii_lowercase()),
+            template: "controls.rs",
+            output: format!("{VIEW}/generated/{}.rs", entity.to_ascii_lowercase()),
         });
     }
     ensure!(
@@ -103,11 +108,26 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
     let flat = session
         .compile_model_flat_strict_reachable_uncached_with_recovery(&panel.model)
         .map_err(anyhow::Error::msg)?;
-    let rendered = render_flat_template_with_name(&flat, &template, &panel.model)?;
-    if panel.output.ends_with(".json") {
-        serde_json::from_str::<serde_json::Value>(&rendered).context("Invalid generated JSON")?;
-    }
-    Ok(rendered)
+    Ok(render_flat_template_with_name(
+        &flat,
+        &template,
+        &panel.model,
+    )?)
+}
+
+fn registry(root: &Path, panels: &[Projection]) -> Result<(PathBuf, String)> {
+    let source = fs::read_to_string(root.join("packages/sim/gui-panels.rs.jinja"))?;
+    let ids: Vec<_> = panels
+        .iter()
+        .map(|p| {
+            p.model
+                .strip_prefix("RumPakStd.Entities.")
+                .and_then(|s| s.strip_suffix(".Controls"))
+                .context("Expected entity controls")
+        })
+        .collect::<Result<_>>()?;
+    let rendered = minijinja::Environment::new().render_str(&source, minijinja::context!(ids))?;
+    Ok((root.join(VIEW).join("generated/mod.rs"), rendered))
 }
 
 fn main() -> Result<()> {
@@ -117,10 +137,16 @@ fn main() -> Result<()> {
     load(&mut session, &root.join("modelica/Rumoca/GUI.mo"))?;
     load(&mut session, &root.join(PACK).join("GUI.mo"))?;
     let mut targets = panels(&root, &mut session, args.entity.as_deref())?;
+    let (index, registry) = registry(&root, &targets)?;
     if args.entity.is_none() {
         targets.extend(shared());
     }
     let mut changes = Vec::new();
+    let count = targets.len() + usize::from(args.entity.is_none());
+    if args.entity.is_none() && fs::read_to_string(&index).ok().as_ref() != Some(&registry) {
+        println!("Entity controls -> {VIEW}/generated/mod.rs");
+        changes.push((index, registry));
+    }
     for target in &targets {
         let rendered = render(&root, &mut session, target).with_context(|| target.model.clone())?;
         let output = root.join(&target.output);
@@ -134,12 +160,9 @@ fn main() -> Result<()> {
         "Stale GUI files. Rerun without --check to regenerate."
     );
     for (path, rendered) in &changes {
+        fs::create_dir_all(path.parent().context("Output directory missing")?)?;
         fs::write(path, rendered)?;
     }
-    println!(
-        "Checked {} GUI files, updated {}",
-        targets.len(),
-        changes.len()
-    );
+    println!("Checked {} GUI files, updated {}", count, changes.len());
     Ok(())
 }

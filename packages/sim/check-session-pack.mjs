@@ -25,17 +25,17 @@ function compare(names, values, reference) {
 
 async function exercise(entry, Player, scratch) {
   const path = join(folder, entry.sha256 + '.rumsim');
-  const gui = entry.panel ? JSON.stringify(entry.panel) : '';
-  const player = new Player(await readFile(path), gui, entry.preset, entry.links.length);
+  const entity = (entry.hasControls ?? entry.panel != null) ? entry.entity : '';
+  const player = new Player(await readFile(path), entity, entry.preset, entry.links.length);
   try {
     const initial = sample(player,0);
     const outputs = player.outputs();
-    const inputs = JSON.parse(player.inputs());
+    const inputs = player.inputs();
     const native = await probe(compiler,['sim','serve',path],scratch,entry.positionEnu,{outputs,inputs});
     compare(outputs,initial,native.initial);
     compare(outputs,sample(player,native.time),native.final);
     assert(Math.abs(player.time()-native.time)<1e-8);
-    assert.doesNotThrow(() => JSON.parse(player.shortcuts()));
+    assert.doesNotThrow(() => player.shortcuts());
     player.key('Home',true);
     compare(outputs,sample(player,0),native.initial);
     assert.equal(player.time(),0);

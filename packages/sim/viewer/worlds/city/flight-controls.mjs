@@ -1,4 +1,4 @@
-import actions from '../../gui-actions.json' with {type:'json'};
+import actions from '../../gui-actions.mjs';
 import {flightTrim,trimInputs} from './flight-trim.mjs';
 
 const required = ['throttle', 'aileronCommand', 'elevatorCommand', 'rudderCommand', 'flapCommand', 'gearCommand'];

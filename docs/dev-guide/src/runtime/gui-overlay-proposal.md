@@ -165,7 +165,7 @@ This is a design review of relevant research, standards and working toolkits. It
 
 ## Where we are
 
-The [Modelica library](../../../../modelica/Rumoca/GUI.mo) declares the default controls, launcher and display options. [The template](../../../../packages/sim/gui-actions.json.jinja) currently emits widget descriptions. The native and Wasm experiment renders the display dialog with three palettes, text size, a frame counter and CPU or GPU choice. Some dialog structure is still hard-coded in Rust. This demonstrates shared painting and interaction. It does not establish a finished Lab editor, a general checked binding compiler, complete Ocean parity, cross-platform accessibility or the performance target.
+The [Modelica library](../../../../modelica/Rumoca/GUI.mo) declares the default controls, launcher and display options. The [action template](../../../../packages/sim/gui-actions.rs.jinja) generates Rust widgets for View and Bevy. A [second template](../../../../packages/sim/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](../../../../packages/sim/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
 
 ## Delivery order and exit tests
 

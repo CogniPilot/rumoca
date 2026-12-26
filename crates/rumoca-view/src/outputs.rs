@@ -25,7 +25,7 @@ impl Panel {
         let names = (1..=3)
             .map(|i| format!("{slot}.pose.r[{i}]"))
             .chain((1..=4).map(|i| format!("{slot}.pose.q[{i}]")))
-            .chain(self.readouts.iter().map(|r| r.output_name.clone()))
+            .chain(self.readouts.iter().map(|r| r.output_name.to_owned()))
             .chain(
                 (1..=links).flat_map(|k| (1..=7).map(move |j| format!("{slot}.linkPose[{k},{j}]"))),
             )
@@ -79,10 +79,7 @@ mod tests {
     use super::*;
     #[test]
     fn telemetry_stays_between_body_and_bounded_links() {
-        let p = Panel::from_json(include_bytes!(
-            "../../../packages/sim/viewer/gui-actor.json"
-        ))
-        .unwrap();
+        let p = Panel::for_entity("Actor").unwrap();
         let layout = p.outputs(false, 3);
         assert_eq!(layout.link_count_query(), Some("system.rendered.nLinks"));
         let names = layout.bind(Some(1.)).unwrap();

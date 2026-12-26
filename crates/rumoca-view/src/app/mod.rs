@@ -132,7 +132,7 @@ impl View {
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                &description::FORM.dialog.label,
+                description::DIALOG.label,
                 FontId::proportional(16. * settings.factor()),
                 t.on_accent,
             );

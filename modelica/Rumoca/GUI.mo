@@ -40,6 +40,7 @@ package GUI "Shared host actions for simulation viewers"
     parameter Integer row(min=1);
     parameter String href="" "Destination relative to the simulation site";
     parameter String requiresService="" "Only offer controls the selected scenario can supply";
+    parameter String choiceSource="" "Optional host list for selectors whose options depend on the session";
     parameter String initialValue="" "Initial selection or true for an enabled toggle";
     parameter String shortcut="" "Short label when pinned to the toolbar";
     parameter Boolean pinned=false "Pin by default";
@@ -81,7 +82,7 @@ package GUI "Shared host actions for simulation viewers"
     parameter Widget cycleCamera(id="cycleCamera", label="Switch camera", role="button", section="view", row=1, key="KeyV", shortcut="View");
     parameter Widget resetCamera(id="resetCamera", label="Reset camera", role="button", section="view", row=2);
     parameter Widget physics(id="physics", label="Body axes", role="toggle", section="view", row=3, requiresService="pose");
-    parameter Widget renderer(id="renderer", label="Renderer", role="selector", section="graphics", row=1, key="F6");
+    parameter Widget renderer(id="renderer", label="Renderer", role="selector", section="graphics", row=1, key="F6", choiceSource="renderers");
     parameter Widget quality(id="quality", label="Graphics quality", role="selector", section="graphics", row=2, initialValue="balanced");
     parameter Widget speed(id="speed", label="Simulation speed", role="selector", section="graphics", row=3, initialValue="1", requiresService="session");
     parameter Widget sky(id="sky", label="Time of day", role="selector", section="environment", row=1, initialValue="day");
@@ -180,10 +181,10 @@ package GUI "Shared host actions for simulation viewers"
     parameter Widget mode(id="mode", role="label", row=2, label="Mode");
     parameter Widget solo(id="solo", role="choice", row=3, label="Solo");
     parameter Widget multiplayer(id="multiplayer", role="choice", row=3, label="Multiplayer");
-    parameter Widget world(id="world", role="selector", row=4, label="World");
-    parameter Widget entity(id="entity", role="selector", row=4, label="Entity");
-    parameter Widget spawn(id="spawn", role="selector", row=5, label="Spawn point");
-    parameter Widget renderer(id="renderer", role="selector", row=5, label="Renderer");
+    parameter Widget world(id="world", role="selector", choiceSource="worlds", row=4, label="World");
+    parameter Widget entity(id="entity", role="selector", choiceSource="entities", row=4, label="Entity");
+    parameter Widget spawn(id="spawn", role="selector", choiceSource="spawns", row=5, label="Spawn point");
+    parameter Widget renderer(id="renderer", role="selector", choiceSource="renderers", row=5, label="Renderer");
     parameter Renderer three(value="three", label="Three.js", native=false);
     parameter Renderer raster(value="modelica", label="Modelica (raster)");
     parameter Renderer ray(value="ray", label="Modelica (ray tracing)");

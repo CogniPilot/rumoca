@@ -39,6 +39,8 @@ The authoring API stays in Modelica. `Rumoca.GUI` supplies the interface, `Rumoc
 
 ### Verification log
 
+- 2026-12-26. The seven Modelica control panels, 38 shared actions and display form compile to typed Rust in View. The existing browser HUD imports a generated module. An Ocean RDD2 session prepared with only a control flag and entity ID matched all 13 native outputs in Wasm. GUI descriptions no longer use JSON.
+
 - 2026-12-26. A [fresh checkout exercise](docs/dev-guide/src/runtime/entity-controls.md) added the RDD2 battery readout with no renderer edits. The Ocean launch matched in native and Wasm at five sample times and after reset. The session checker now fails on strings thrown by Wasm.
 
 - 2026-12-26. The display options prototype runs with three themes, text sizing and a frame counter. Chromium ran the F-16 JupyterLite notebook through all 14 code cells and seven plots. The notebook uses its existing viewer. Integration with the shared viewer is still open.

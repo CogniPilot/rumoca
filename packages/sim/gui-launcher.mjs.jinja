@@ -4,7 +4,7 @@ export const launcher = Object.freeze({
 {%- set prefix = name[:-2] %}
   {{ var.binding.Literal.value.String }}: {
     row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
-    {%- for field in ["id", "label", "role", "key", "activeLabel", "href"] %}
+    {%- for field in ["id", "label", "role", "key", "activeLabel", "href", "choiceSource"] %}
     {{ field }}: {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
     {%- endfor %}
   },

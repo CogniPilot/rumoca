@@ -1,5 +1,5 @@
 import {bearing, mapLayout} from './session-controls.mjs';
-import widgets from './gui-actions.json' with {type:'json'};
+import widgets from './gui-actions.mjs';
 import {frameMeter} from './world-hud.mjs';
 
 function output(parent, name, label) {

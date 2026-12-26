@@ -12,15 +12,15 @@ pub(super) struct Preferences {
 }
 
 fn location() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("rumoca").join("instruments.json"))
+    Some(dirs::config_dir()?.join("rumoca").join("instruments.toml"))
 }
 
 impl Preferences {
     pub fn load() -> Self {
-        let Some(bytes) = location().and_then(|path| fs::read(path).ok()) else {
+        let Some(text) = location().and_then(|path| fs::read_to_string(path).ok()) else {
             return Self::default();
         };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        toml::from_str(&text).unwrap_or_default()
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -29,7 +29,9 @@ impl Preferences {
         {
             fs::create_dir_all(parent)?;
             let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            serde_json::to_writer(&mut file, self)?;
+            use std::io::Write;
+            let text = toml::to_string(self).map_err(io::Error::other)?;
+            file.write_all(text.as_bytes())?;
             file.persist(path)?;
         }
         Ok(())
@@ -49,19 +51,19 @@ impl Preferences {
         self.values
             .get(&id)
             .and_then(|v| find(v))
-            .or_else(|| find(&widget.initial_value))
+            .or_else(|| find(widget.initial_value))
     }
 
     pub fn value(&self, id: Id) -> &'static str {
-        self.choice(id).map_or("", |choice| &choice.value)
+        self.choice(id).map_or("", |choice| choice.value)
     }
 
     pub fn advance(&mut self, id: Id) {
-        let choices = &id.widget().choices;
+        let choices = id.widget().choices;
         let current = choices.iter().position(|c| c.value == self.value(id));
         if let Some(index) = current {
             self.values
-                .insert(id, choices[(index + 1) % choices.len()].value.clone());
+                .insert(id, choices[(index + 1) % choices.len()].value.to_owned());
         }
     }
 }
@@ -93,12 +95,12 @@ mod tests {
     #[test]
     fn restore_uses_the_current_widget_defaults() {
         let mut saved: Preferences =
-            serde_json::from_str(r#"{"values":{"quality":"obsolete"}}"#).unwrap();
+            toml::from_str(r#"values = { quality = "obsolete" }"#).unwrap();
         assert_eq!(saved.value(Id::Quality), "balanced");
         saved.switch_pin(Id::Map);
         saved.advance(Id::Sky);
-        let bytes = serde_json::to_vec(&saved).unwrap();
-        let restored: Preferences = serde_json::from_slice(&bytes).unwrap();
+        let text = toml::to_string(&saved).unwrap();
+        let restored: Preferences = toml::from_str(&text).unwrap();
         assert_eq!(restored.value(Id::Sky), "sunset");
         assert!(!restored.pinned(Id::Map));
         assert!(restored.pinned(Id::Pause));

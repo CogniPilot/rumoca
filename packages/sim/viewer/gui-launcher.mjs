@@ -8,6 +8,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "",
   },
   mode: {
     row: 2,
@@ -17,6 +18,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "",
   },
   solo: {
     row: 3,
@@ -26,6 +28,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "",
   },
   multiplayer: {
     row: 3,
@@ -35,6 +38,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "",
   },
   world: {
     row: 4,
@@ -44,6 +48,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "worlds",
   },
   entity: {
     row: 4,
@@ -53,6 +58,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "entities",
   },
   spawn: {
     row: 5,
@@ -62,6 +68,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "spawns",
   },
   renderer: {
     row: 5,
@@ -71,6 +78,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "renderers",
   },
   options: {
     row: 6,
@@ -80,6 +88,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "Close advanced",
     href: "",
+    choiceSource: "",
   },
   rooms: {
     row: 7,
@@ -89,6 +98,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "",
+    choiceSource: "",
   },
   start: {
     row: 8,
@@ -98,6 +108,7 @@ export const launcher = Object.freeze({
     key: "Enter",
     activeLabel: "Create character",
     href: "",
+    choiceSource: "",
   },
   training: {
     row: 9,
@@ -107,6 +118,7 @@ export const launcher = Object.freeze({
     key: "",
     activeLabel: "",
     href: "ocean.html?menu=1\u0026training=choose",
+    choiceSource: "",
   },
 });
 

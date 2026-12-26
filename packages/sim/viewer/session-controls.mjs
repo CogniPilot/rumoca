@@ -1,27 +1,44 @@
-import widgets from './gui-actions.json' with {type:'json'};
+import widgets from './gui-actions.mjs';
 
 export const section = name => Object.entries(widgets)
   .filter(([,w]) => w.section === name).sort(([,a],[,b]) => a.row - b.row);
 
-const storageKey = 'rumoca.sim.preferences.v1';
+export function preferenceStore(storage, prefix) {
+  const cache = new Map();
+  const key = id => prefix + '.' + id;
+  return {
+    get(id) {
+      if (!cache.has(id)) {
+        try { cache.set(id, storage?.getItem(key(id))); } catch {}
+      }
+      return cache.get(id);
+    },
+    flag(id, fallback) {
+      const value = this.get(id);
+      return value === 'true' || (value !== 'false' && fallback);
+    },
+    set(id, value) {
+      cache.set(id, String(value));
+      try { storage?.setItem(key(id), String(value)); } catch {}
+    },
+    clear(id) {
+      cache.set(id, null);
+      try { storage?.removeItem(key(id)); } catch {}
+    },
+  };
+}
 
 export function preferences(storage) {
-  let saved;
-  try { saved = JSON.parse(storage.getItem(storageKey)); } catch {}
+  const saved = preferenceStore(storage, 'rumoca.sim');
   const values = new Map(), pins = new Map();
   for (const [id, w] of Object.entries(widgets)) {
     if (w.choices?.length) {
-      const choice = w.choices.find(c => c.value === saved?.values?.[id]);
+      const choice = w.choices.find(c => c.value === saved.get('value.'+id));
       values.set(id, choice?.value ?? w.initialValue);
     }
     if (w.shortcut) {
-      const pinned = saved?.pins?.[id];
-      pins.set(id, typeof pinned === 'boolean' ? pinned : !!w.pinned);
+      pins.set(id, saved.flag('pin.'+id, !!w.pinned));
     }
-  }
-  function save() {
-    const state = {values:Object.fromEntries(values), pins:Object.fromEntries(pins)};
-    try { storage.setItem(storageKey, JSON.stringify(state)); } catch {}
   }
   return {
     value: id => values.get(id),
@@ -29,17 +46,18 @@ export function preferences(storage) {
     select(id, value) {
       if (!widgets[id]?.choices?.some(c => c.value === value)) return;
       values.set(id,value);
-      save();
+      saved.set('value.'+id, value);
     },
     pin(id) {
       if (!pins.has(id)) return;
       pins.set(id,!pins.get(id));
-      save();
+      saved.set('pin.'+id, pins.get(id));
     },
     reset() {
       for (const id of values.keys()) values.set(id,widgets[id].initialValue);
       for (const id of pins.keys()) pins.set(id,!!widgets[id].pinned);
-      save();
+      for (const id of values.keys()) saved.clear('value.'+id);
+      for (const id of pins.keys()) saved.clear('pin.'+id);
     },
   };
 }

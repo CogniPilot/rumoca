@@ -1,5 +1,5 @@
 import {carryRenderer} from '../../renderer-choice.mjs';
-import actions from '../../gui-actions.json' with {type:'json'};
+import actions from '../../gui-actions.mjs';
 import {mountCrtFilter} from '../../crt-filter.mjs';
 import {mountWorldHud} from '../../world-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';

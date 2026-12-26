@@ -1,7 +1,7 @@
 use super::description::Settings;
 #[cfg(not(target_arch = "wasm32"))]
 fn path() -> Option<std::path::PathBuf> {
-    Some(dirs::config_dir()?.join("rumoca/display.json"))
+    Some(dirs::config_dir()?.join("rumoca/display.toml"))
 }
 pub fn load() -> Option<Settings> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -10,12 +10,12 @@ pub fn load() -> Option<Settings> {
     let text = web_sys::window()?
         .local_storage()
         .ok()??
-        .get_item("rumoca.display")
+        .get_item("rumoca.display.toml")
         .ok()??;
-    serde_json::from_str(&text).ok()
+    toml::from_str(&text).ok()
 }
 pub fn save(settings: &Settings) -> Result<(), ()> {
-    let text = serde_json::to_string(settings).map_err(|_| ())?;
+    let text = toml::to_string(settings).map_err(|_| ())?;
     #[cfg(not(target_arch = "wasm32"))]
     {
         let path = path().ok_or(())?;
@@ -28,6 +28,6 @@ pub fn save(settings: &Settings) -> Result<(), ()> {
         .local_storage()
         .map_err(|_| ())?
         .ok_or(())?
-        .set_item("rumoca.display", &text)
+        .set_item("rumoca.display.toml", &text)
         .map_err(|_| ())
 }

@@ -16,8 +16,8 @@ impl Buttons for Keyboard<'_> {
             .any(|key| key.variant_name() == code)
     }
 }
-pub fn read(bytes: &[u8]) -> Result<Panel, String> {
-    let panel = Panel::from_json(bytes)?;
+pub fn read(entity: &str) -> Result<Panel, String> {
+    let panel = Panel::for_entity(entity)?;
     for code in panel.keys() {
         if KeyCode::from_reflect(&DynamicEnum::new(code, ())).is_none() {
             return Err(format!("Unknown control key {code}"));
@@ -31,11 +31,7 @@ mod tests {
     use super::*;
 
     fn profile(id: &str) -> Panel {
-        let path = std::path::Path::new(super::super::options::WORKSPACE)
-            .join(format!("packages/sim/viewer/gui-{id}.json"));
-        let mut p = read(&std::fs::read(path).unwrap()).unwrap();
-        p.reset();
-        p
+        read(id).unwrap()
     }
     fn value(panel: &Panel, id: &str) -> f64 {
         panel

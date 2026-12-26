@@ -1,4 +1,5 @@
-import actions from './gui-actions.json' with {type:'json'};
+import actions from './gui-actions.mjs';
+import {preferenceStore} from './session-controls.mjs';
 
 const panelNames={
   subSensors:'Imaging sonar',subOptical:'Optical camera',cruiserSonarPanel:'Imaging sonar and chart',
@@ -14,22 +15,12 @@ export function harborHud(signal,role){
   const key='ocean-hud-v1-'+(matchMedia('(pointer: coarse)').matches?'touch':'desktop');
   const compactLayout=matchMedia('(max-width: 650px), (max-height: 520px) and (pointer: coarse)');
   let compact=compactLayout.matches,sailing=role==='boat'||role==='sloop';
-  let preferences={};
-  try{const stored=JSON.parse(localStorage.getItem(key));if(stored && typeof stored==='object')preferences=stored;}catch{}
-  if(typeof preferences.racePanel!=='boolean'){
-    try{
-      const legacy=localStorage.getItem('ocean.racePanel.open');
-      if(legacy==='true'||legacy==='false')preferences.racePanel=legacy==='true';
-    }catch{}
-  }
-  function save(id,value){
-    preferences[id]=value;
-    try{localStorage.setItem(key,JSON.stringify(preferences));}catch{}
-  }
-  // On a small screen the header's one line has the race clock, and the list of players is put away
-  // until the Players button asks for it.
+  let storage;
+  try { storage=window.localStorage; } catch {}
+  const preferences=preferenceStore(storage,key);
+  const save=(id,value)=>preferences.set(id,value);
   const enabled=(id,initial=id==='crewTrim'||(id==='fleetRoster'||id==='racePanel')&&!compact)=>
-    typeof preferences[id]==='boolean'?preferences[id]:initial;
+    preferences.flag(id,initial);
   const hudMinimize=byId('hudMinimize'),hudReadouts=byId('hudReadouts');
   function header(){
     for(const name of ['telemetry','performance','fpv'])document.body.dataset['hud'+name[0].toUpperCase()+name.slice(1)]=String(enabled(name,name==='fpv'||name==='performance'&&!compact));
@@ -297,16 +288,14 @@ export function harborHud(signal,role){
   layout();
   openPanel(enabled('controls')?'controls':null);
   byId('hudReset').addEventListener('click',()=>{
-    try{localStorage.removeItem('ocean.racePanel.open');}catch{}
     for(const field of ['telemetry','performance','fpv','headerExpanded','racePanelExpanded','fleetRosterExpanded','crewTrimExpanded',...Object.keys(panelNames),'compass-'+role,'mastPanel',...Object.keys(shortcuts).map(id=>'pin-'+id)]){
-      delete preferences[field];
+      preferences.clear(field);
     }
     for(const id of Object.keys(panelNames))setPanelVisible(id,enabled(id));
     const compass=byId('showCompass');
     if(!compass.hidden && (compass.getAttribute('aria-pressed')==='true')!==compassDefault)compass.click();
     if(!byId('mastPanel').hidden)byId('mastCapture').click();
     placeShortcuts();header();instruments();
-    try{localStorage.setItem(key,JSON.stringify(preferences));}catch{}
   },{signal});
   function section(page, title, ...nodes) {
     if (!Object.hasOwn(pages,page)) throw new Error('Unknown HUD page '+page);

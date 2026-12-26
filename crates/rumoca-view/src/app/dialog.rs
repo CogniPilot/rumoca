@@ -1,4 +1,4 @@
-use super::description::{FORM, Settings, Theme};
+use super::description::{Action, DIALOG, FIELDS, Field, Kind, Settings, THEMES, Theme};
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Key, Painter, Pos2, Rect, Response, Role, Sense,
     Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
@@ -13,7 +13,7 @@ impl Default for Display {
     fn default() -> Self {
         let applied = super::store::load()
             .filter(Settings::supported)
-            .unwrap_or_else(|| FORM.defaults.clone());
+            .unwrap_or_default();
         Self {
             draft: Some(applied.clone()),
             applied,
@@ -86,10 +86,10 @@ fn frame(ui: &Ui, r: Rect, t: &Theme, active: bool, over: bool) {
 
 fn theme_choices(ui: &mut Ui, s: &mut Settings, width: f32, font: f32, compact: bool) {
     let t = s.colors();
-    let buttons = &FORM.theme.choices;
-    let gap = FORM.dialog.gap * 0.75;
+    let buttons = THEMES;
+    let gap = DIALOG.gap * 0.75;
     let h = if compact {
-        FORM.dialog.target
+        DIALOG.target
     } else {
         font * 1.5 + 63.
     };
@@ -97,7 +97,7 @@ fn theme_choices(ui: &mut Ui, s: &mut Settings, width: f32, font: f32, compact: 
     let w = (width - gap * (buttons.len() - 1) as f32) / buttons.len() as f32;
     for (i, opt) in buttons.iter().enumerate() {
         let r = Rect::from_min_size(row.min + vec2(i as f32 * (w + gap), 0.), vec2(w, h));
-        let hit = target(ui, r, Id::unique(("theme", &opt.value)), &opt.label);
+        let hit = target(ui, r, Id::unique(("theme", opt.value)), opt.label);
         let on = opt.value == s.theme;
         frame(ui, r, t, on, hit.hovered());
         let center = if compact {
@@ -115,7 +115,7 @@ fn theme_choices(ui: &mut Ui, s: &mut Settings, width: f32, font: f32, compact: 
             ui.painter(),
             center,
             Align2::CENTER_CENTER,
-            &opt.label,
+            opt.label,
             size,
             if on { t.accent } else { t.text },
         );
@@ -127,7 +127,7 @@ fn theme_choices(ui: &mut Ui, s: &mut Settings, width: f32, font: f32, compact: 
             );
         }
         if hit.clicked() {
-            s.theme = opt.value.clone();
+            s.theme = opt.value.into();
         }
     }
 }
@@ -140,12 +140,12 @@ fn choices(
     width: f32,
     font: f32,
 ) {
-    let (row, _) = ui.allocate_exact_size(vec2(width, FORM.dialog.target), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(width, DIALOG.target), Sense::hover());
     let w = row.width() / buttons.len() as f32;
     ui.painter().rect_filled(row, 9., t.canvas);
     for (i, opt) in buttons.iter().enumerate() {
         let r = Rect::from_min_size(row.min + vec2(i as f32 * w, 0.), vec2(w, row.height()));
-        let hit = target(ui, r, Id::unique((kind, &opt.value)), &opt.label);
+        let hit = target(ui, r, Id::unique((kind, opt.value)), opt.label);
         let on = opt.value == *value;
         if on || hit.hovered() {
             ui.painter()
@@ -155,29 +155,22 @@ fn choices(
             ui.painter(),
             r.center(),
             Align2::CENTER_CENTER,
-            &opt.label,
+            opt.label,
             font,
             if on { t.on_accent } else { t.text },
         );
         if hit.clicked() {
-            *value = opt.value.clone();
+            *value = opt.value.into();
         }
     }
 }
 
-fn toggle(ui: &mut Ui, s: &mut Settings, width: f32, font: f32) {
+fn toggle(ui: &mut Ui, s: &mut Settings, name: &str, width: f32, font: f32) {
     let t = s.colors();
-    let (r, _) = ui.allocate_exact_size(vec2(width, FORM.dialog.target), Sense::hover());
-    let hit = target(ui, r, Id::unique("stats"), &FORM.stats.label);
+    let (r, _) = ui.allocate_exact_size(vec2(width, DIALOG.target), Sense::hover());
+    let hit = target(ui, r, Id::unique("stats"), name);
     let p = ui.painter();
-    label(
-        p,
-        r.left_center(),
-        Align2::LEFT_CENTER,
-        &FORM.stats.label,
-        font,
-        t.text,
-    );
+    label(p, r.left_center(), Align2::LEFT_CENTER, name, font, t.text);
     let track = Rect::from_center_size(r.right_center() - vec2(23., 0.), vec2(46., 26.));
     let edge = if hit.hovered() { t.accent } else { t.muted };
     p.rect(
@@ -197,19 +190,27 @@ fn toggle(ui: &mut Ui, s: &mut Settings, width: f32, font: f32) {
     }
 }
 
-fn actions(ui: &mut Ui, t: &Theme, width: f32, font: f32) -> Option<&'static str> {
-    let (row, _) = ui.allocate_exact_size(vec2(width, FORM.dialog.target), Sense::hover());
-    let w = (width / 3. - 5.).min(116.);
+fn actions(ui: &mut Ui, fields: &[&Field], t: &Theme, width: f32, font: f32) -> Option<Action> {
+    let (line, _) = ui.allocate_exact_size(vec2(width, 1.), Sense::hover());
+    ui.painter()
+        .hline(line.x_range(), line.top(), Stroke::new(1., t.line));
+    let (row, _) = ui.allocate_exact_size(vec2(width, DIALOG.target), Sense::hover());
+    let gap = DIALOG.gap * 0.66;
+    let n = fields.len() as f32;
+    let w = ((width + gap) / n - gap).min(116.);
     let mut event = None;
-    for action in &FORM.actions {
-        let primary = action.role == "submit";
-        let left = match action.role.as_str() {
-            "reset" => row.left(),
-            "cancel" => row.right() - 2. * w - 8.,
-            _ => row.right() - w,
+    for (index, field) in fields.iter().enumerate() {
+        let Kind::Action(action) = field.kind else {
+            continue;
+        };
+        let primary = action == Action::Submit;
+        let left = if action == Action::Reset {
+            row.left()
+        } else {
+            row.right() - (n - index as f32) * (w + gap) + gap
         };
         let r = Rect::from_min_size(pos2(left, row.top()), vec2(w, row.height()));
-        let hit = target(ui, r, Id::unique(&action.role), &action.label);
+        let hit = target(ui, r, Id::unique(("action", field.label)), field.label);
         let mut center = r.center();
         let color = if primary {
             ui.painter().rect_filled(
@@ -222,7 +223,7 @@ fn actions(ui: &mut Ui, t: &Theme, width: f32, font: f32) -> Option<&'static str
                 },
             );
             t.on_accent
-        } else if action.role == "cancel" {
+        } else if action == Action::Cancel {
             frame(ui, r, t, false, hit.hovered());
             t.text
         } else {
@@ -233,78 +234,88 @@ fn actions(ui: &mut Ui, t: &Theme, width: f32, font: f32) -> Option<&'static str
             ui.painter(),
             center,
             Align2::CENTER_CENTER,
-            &action.label,
+            field.label,
             font,
             color,
         );
-        if hit.clicked() {
-            event = Some(action.role.as_str())
+        let shortcut = Key::from_name(field.key).is_some_and(|key| {
+            ui.input(|i| i.key_pressed(key))
+                && (key != Key::Enter || ui.memory(|m| m.focused().is_none()))
+        });
+        if hit.clicked() || shortcut {
+            event = Some(action)
         }
     }
     event
 }
 
-fn form(ui: &mut Ui, s: &mut Settings, width: f32, compact: bool) -> Option<&'static str> {
-    let d = &FORM.dialog;
-    let font = d.font_size * s.factor();
+fn rows() -> impl Iterator<Item = &'static [&'static Field]> {
+    FIELDS.chunk_by(|a, b| a.row == b.row)
+}
+
+fn form_height(font: f32, compact: bool) -> f32 {
+    let mut height = font * 1.45 * 1.32;
+    for row in rows() {
+        height += match row[0].kind {
+            Kind::Action(_) => 1. + DIALOG.target + 2. * DIALOG.gap,
+            Kind::Stats => DIALOG.target + DIALOG.gap,
+            kind => {
+                let h = if matches!(kind, Kind::Theme) && !compact {
+                    font * 1.5 + 63.
+                } else {
+                    DIALOG.target
+                };
+                font * 1.26 + h + 2. * DIALOG.gap
+            }
+        }
+    }
+    height
+}
+
+fn form(ui: &mut Ui, s: &mut Settings, width: f32, compact: bool) -> Option<Action> {
+    let font = DIALOG.font_size * s.factor();
     let t = s.colors();
-    ui.spacing_mut().item_spacing.y = d.gap;
+    ui.spacing_mut().item_spacing.y = DIALOG.gap;
     let title = font * 1.45;
     let (r, _) = ui.allocate_exact_size(vec2(width, title * 1.32), Sense::hover());
     label(
         ui.painter(),
         r.left_center(),
         Align2::LEFT_CENTER,
-        &d.label,
+        DIALOG.label,
         title,
         t.text,
     );
-    for (index, field) in [&FORM.theme.label, &FORM.scale.label, &FORM.device.label]
-        .into_iter()
-        .enumerate()
-    {
-        let (r, _) = ui.allocate_exact_size(vec2(width, font * 1.26), Sense::hover());
-        label(
-            ui.painter(),
-            r.left_center(),
-            Align2::LEFT_CENTER,
-            field,
-            font,
-            t.muted,
-        );
-        match index {
-            0 => theme_choices(ui, s, width, font, compact),
-            1 => choices(
-                ui,
-                "scale",
-                &mut s.scale,
-                &FORM.scale.choices,
-                t,
-                width,
-                font,
-            ),
-            _ => choices(
-                ui,
-                "device",
-                &mut s.device,
-                &FORM.device.choices,
-                t,
-                width,
-                font,
-            ),
+    let mut event = None;
+    for row in rows() {
+        let field = row[0];
+        match field.kind {
+            Kind::Action(_) => {
+                event = actions(ui, row, t, width, font).or(event);
+            }
+            Kind::Stats => toggle(ui, s, field.label, width, font),
+            kind => {
+                let (r, _) = ui.allocate_exact_size(vec2(width, font * 1.26), Sense::hover());
+                label(
+                    ui.painter(),
+                    r.left_center(),
+                    Align2::LEFT_CENTER,
+                    field.label,
+                    font,
+                    t.muted,
+                );
+                match kind {
+                    Kind::Theme => theme_choices(ui, s, width, font, compact),
+                    Kind::Scale(opts) => choices(ui, "scale", &mut s.scale, opts, t, width, font),
+                    Kind::Device(opts) => {
+                        choices(ui, "device", &mut s.device, opts, t, width, font)
+                    }
+                    _ => unreachable!(),
+                }
+            }
         }
     }
-    toggle(ui, s, width, font);
-    let (r, _) = ui.allocate_exact_size(vec2(width, 1.), Sense::hover());
-    ui.painter()
-        .hline(r.x_range(), r.top(), Stroke::new(1., t.line));
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
-        return Some("cancel");
-    }
-    if ui.input(|i| i.key_pressed(Key::Enter)) && ui.memory(|m| m.focused().is_none()) {
-        return Some("submit");
-    }
-    actions(ui, t, width, font)
+    event
 }
 
 impl Display {
@@ -320,7 +331,7 @@ impl Display {
             return;
         };
         let screen = ui.max_rect();
-        let d = &FORM.dialog;
+        let d = &DIALOG;
         let t = settings.colors();
         ui.visuals_mut().override_text_color = Some(t.text);
         let compact = screen.width() < 400. || screen.height() < 560.;
@@ -329,14 +340,9 @@ impl Display {
             .min(screen.width() - 20.)
             .max(10.);
         let font = d.font_size * settings.factor();
-        let h = (font * (1.45 * 1.32 + 3. * 1.26)
-            + d.target * 4.
-            + 1.
-            + d.gap * 10.
-            + 2. * inset
-            + if compact { d.target } else { font * 1.5 + 63. })
-        .min(screen.height() - 20.)
-        .max(10.);
+        let h = (form_height(font, compact) + 2. * inset)
+            .min(screen.height() - 20.)
+            .max(10.);
         let card = Rect::from_center_size(screen.center(), vec2(w, h));
         let p = ui.painter();
         p.rect_filled(
@@ -361,15 +367,15 @@ impl Display {
             .inner;
         if let Some(action) = result {
             match action {
-                "reset" => self.draft = Some(FORM.defaults.clone()),
-                "submit" => {
+                Action::Reset => self.draft = Some(Settings::default()),
+                Action::Submit => {
                     self.applied = self.draft.take().unwrap();
                     self.notice = match super::store::save(&self.applied) {
                         Ok(()) => "Display saved".into(),
                         Err(_) => "Applied for this session".into(),
                     };
                 }
-                _ => {
+                Action::Cancel => {
                     self.draft = None;
                 }
             }

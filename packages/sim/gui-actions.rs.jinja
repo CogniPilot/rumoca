@@ -1,14 +1,43 @@
-// Generated from Rumoca.GUI.Default by Rumoca.
+{%- macro variant(id) -%}
+{{ id[:1] | upper }}{{ id[1:] }}
+{%- endmacro -%}
+// Generated from Rumoca.GUI.Default by cargo sim-gui.
+use super::{Choice, Role, Widget};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialOrd, Ord, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Id {
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {{ variant(var.binding.Literal.value.String) }},
+    {%- endfor %}
     #[serde(rename = "")]
     Root,
     Header,
-    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
-    {%- set id = var.binding.Literal.value.String %}
-    {{ id[:1] | upper }}{{ id[1:] }},
-    {%- endfor %}
 }
+
+pub(super) const WIDGETS: &[Widget] = &[
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {%- set prefix = name[:-2] %}
+    {%- set id = var.binding.Literal.value.String %}
+    {%- set parent = flat.variables[prefix ~ "section"].binding.Literal.value.String %}
+    Widget {
+        id: Id::{{ variant(id) }},
+        role: Role::{{ variant(flat.variables[prefix ~ "role"].binding.Literal.value.String) }},
+        section: Id::{{ variant(parent or 'root') }},
+        row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+        {%- for field, rust in [["label","label"], ["key","key"], ["activeLabel","active_label"], ["href","href"], ["requiresService","requires_service"], ["choiceSource","choice_source"], ["initialValue","initial_value"], ["shortcut","shortcut"]] %}
+        {{ rust }}: {{ flat.variables[prefix ~ field].binding.Literal.value.String | pprint }},
+        {%- endfor %}
+        pinned: {{ flat.variables[prefix ~ "pinned"].binding.Literal.value.Boolean }},
+        choices: &[{%- if flat.variables[prefix ~ "role"].binding.Literal.value.String == "selector" %}
+            {%- for option, value in flat.variables | items if option[-6:] == ".owner" and value.binding.Literal.value.String == id %}
+            Choice {
+                value: {{ flat.variables[option[:-5] ~ "value"].binding.Literal.value.String | pprint }},
+                label: {{ flat.variables[option[:-5] ~ "label"].binding.Literal.value.String | pprint }},
+            },
+            {%- endfor %}
+        {% endif %}],
+    },
+    {%- endfor %}
+];

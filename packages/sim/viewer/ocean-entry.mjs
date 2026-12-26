@@ -1,4 +1,4 @@
-import actions from './gui-actions.json' with {type:'json'};
+import actions from './gui-actions.mjs';
 import {mountCrtFilter} from './crt-filter.mjs';
 import {beachViews, islandViews, waterlineCameraHeight} from './harbor-cameras.mjs';
 import {oceanLighting} from './ocean-lighting.mjs';

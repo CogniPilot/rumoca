@@ -16,10 +16,10 @@ async function start({entry,version,solids}) {
     throw Error('Damaged session image.');
   }
   postMessage({phase:'Initializing Modelica'});
-  const gui = entry.panel ? JSON.stringify(entry.panel) : '';
-  player = new module.Player(bytes,gui,entry.preset,entry.links.length);
+  const entity = (entry.hasControls ?? entry.panel != null) ? entry.entity : '';
+  player = new module.Player(bytes, entity,entry.preset,entry.links.length);
   if (solids) player.mount_scenery(solids);
-  sendFrame(0,{keys:player.keys(),shortcuts:JSON.parse(player.shortcuts()),help:player.help(),receipt:JSON.parse(player.receipt())});
+  sendFrame(0,{keys:player.keys(),shortcuts:player.shortcuts(),help:player.help(),receipt:player.receipt()});
 }
 
 function sendFrame(dt,info) {

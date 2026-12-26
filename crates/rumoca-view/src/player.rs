@@ -39,12 +39,15 @@ pub struct Player {
 
 #[cfg_attr(all(feature = "browser", target_arch = "wasm32"), wasm_bindgen)]
 impl Player {
-    #[cfg_attr(all(feature = "browser", target_arch = "wasm32"), wasm_bindgen(constructor))]
-    pub fn open(image: &[u8], gui: &str, preset: bool, links: usize) -> Result<Player, String> {
-        let mut panel = if gui.is_empty() {
+    #[cfg_attr(
+        all(feature = "browser", target_arch = "wasm32"),
+        wasm_bindgen(constructor)
+    )]
+    pub fn open(image: &[u8], entity: &str, preset: bool, links: usize) -> Result<Player, String> {
+        let mut panel = if entity.is_empty() {
             Panel::default()
         } else {
-            Panel::from_json(gui.as_bytes())?
+            Panel::for_entity(entity)?
         };
         let session = SimulationSession::from_image(image).map_err(|e| e.to_string())?;
         panel.connect(session.input_names())?;
@@ -86,9 +89,6 @@ impl Player {
     pub fn outputs(&self) -> Vec<String> {
         self.outputs.clone()
     }
-    pub fn inputs(&self) -> Result<String, String> {
-        serde_json::to_string(&self.panel.inputs()).map_err(|err| err.to_string())
-    }
     pub fn values(&self) -> Result<Vec<f64>, String> {
         let values = self
             .session
@@ -103,14 +103,8 @@ impl Player {
             })
             .collect()
     }
-    pub fn receipt(&self) -> Result<String, String> {
-        serde_json::to_string(&self.session.execution_receipt()).map_err(|e| e.to_string())
-    }
     pub fn keys(&self) -> Vec<String> {
         self.panel.keys().map(str::to_owned).collect()
-    }
-    pub fn shortcuts(&self) -> Result<String, String> {
-        serde_json::to_string(&self.panel.shortcuts()).map_err(|err| err.to_string())
     }
     pub fn help(&self) -> String {
         self.panel.help()
@@ -166,5 +160,23 @@ impl Player {
         (self.status, self.reset) = self.panel.message(frame.readouts, self.session.time());
         rows.drain(7..7 + self.panel.readouts.len());
         Ok(rows)
+    }
+}
+
+#[cfg(all(feature = "browser", target_arch = "wasm32"))]
+#[wasm_bindgen]
+impl Player {
+    pub fn inputs(&self) -> Result<JsValue, JsValue> {
+        Ok(serde_wasm_bindgen::to_value(&self.panel.inputs())?)
+    }
+
+    pub fn shortcuts(&self) -> Result<JsValue, JsValue> {
+        Ok(serde_wasm_bindgen::to_value(&self.panel.shortcuts())?)
+    }
+
+    pub fn receipt(&self) -> Result<JsValue, JsValue> {
+        use serde::Serialize;
+        let serializer = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
+        Ok(self.session.execution_receipt().serialize(&serializer)?)
     }
 }

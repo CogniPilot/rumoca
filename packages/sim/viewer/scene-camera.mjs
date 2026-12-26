@@ -1,4 +1,4 @@
-import guiActions from './gui-actions.json' with {type:'json'};
+import guiActions from './gui-actions.mjs';
 import * as T from './vendor/three.module.mjs';
 import {cameraSystem, modelCameraComponents} from './camera-system.mjs';
 import {acceptsSceneKey, addCameraOptions, bindCameraViews, cycleCameraOption} from './presentation-system.mjs';

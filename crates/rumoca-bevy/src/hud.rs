@@ -1,90 +1,5 @@
-use bevy::{prelude::*, reflect::enums::Enum};
-use serde::Deserialize;
-use std::{collections::BTreeMap, sync::LazyLock};
-
-mod ids;
-pub use ids::Id;
-
-#[derive(Deserialize)]
-pub struct Choice {
-    pub label: String,
-    pub value: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Widget {
-    pub label: String,
-    #[serde(default)]
-    pub key: String,
-    #[serde(default)]
-    pub active_label: String,
-    #[serde(default)]
-    pub href: String,
-    #[serde(default)]
-    pub requires_service: String,
-    #[serde(default)]
-    pub initial_value: String,
-    #[serde(default)]
-    pub shortcut: String,
-    #[serde(default)]
-    pub pinned: bool,
-    #[serde(default)]
-    pub choices: Vec<Choice>,
-    pub role: String,
-    section: Id,
-    row: usize,
-}
-
-static DEFAULTS: LazyLock<BTreeMap<Id, Widget>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../packages/sim/viewer/gui-actions.json"
-    ))
-    .expect("compiled Rumoca.GUI.Default actions")
-});
-
-impl Id {
-    pub fn widget(self) -> &'static Widget {
-        &DEFAULTS[&self]
-    }
-    pub fn children(self) -> Vec<Self> {
-        let mut ids: Vec<_> = DEFAULTS
-            .iter()
-            .filter_map(|(&id, w)| (w.section == self).then_some(id))
-            .collect();
-        ids.sort_by_key(|id| id.widget().row);
-        ids
-    }
-    pub fn parent(self) -> Option<Id> {
-        DEFAULTS
-            .get(&self)
-            .map(|w| w.section)
-            .filter(|id| *id != Self::Root)
-    }
-    pub fn shortcuts() -> impl Iterator<Item = Id> {
-        DEFAULTS
-            .iter()
-            .filter_map(|(&key, w)| (!w.shortcut.is_empty()).then_some(key))
-    }
-    pub fn key_binding(key: KeyCode) -> Option<Self> {
-        DEFAULTS
-            .iter()
-            .find_map(|(&id, w)| (w.key == key.variant_name()).then_some(id))
-    }
-    pub fn caption(self, active: bool) -> String {
-        let w = self.widget();
-        let mut label = if active && !w.active_label.is_empty() {
-            w.active_label.clone()
-        } else {
-            w.label.clone()
-        };
-        if !w.key.is_empty() {
-            let key = w.key.strip_prefix("Key").unwrap_or(&w.key);
-            label.push_str(&format!(" ({key})"));
-        }
-        label
-    }
-}
+use bevy::prelude::*;
+pub use rumoca_view::actions::{Choice, Id, Role, Widget};
 
 #[derive(Clone, Copy, Component, Message, PartialEq, Eq)]
 pub enum ViewerAction {
@@ -103,17 +18,17 @@ impl ViewerAction {
     }
 
     pub fn just_pressed(self, keys: &ButtonInput<KeyCode>) -> bool {
-        let key = &self.definition().key;
+        let key = self.definition().key;
         !key.is_empty()
             && keys
                 .get_just_pressed()
-                .any(|pressed| format!("{pressed:?}") == *key)
+                .any(|pressed| format!("{pressed:?}") == key)
     }
 
     fn label(self) -> String {
         let action = self.definition();
         if action.active_label.is_empty() {
-            action.label.clone()
+            action.label.to_owned()
         } else {
             format!("{} / {}", action.label, action.active_label)
         }

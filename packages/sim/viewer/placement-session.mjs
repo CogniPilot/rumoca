@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.mjs';
-import actions from './gui-actions.json' with {type:'json'};
+import actions from './gui-actions.mjs';
 import {createProfiledWorker} from './worker-profile.mjs';
 import {linkToScene, placeChild} from './frames.mjs';
 import {bindCables, glbForward} from './linked-visual.mjs';

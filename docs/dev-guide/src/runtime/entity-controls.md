@@ -26,11 +26,11 @@ cargo sim-gui --check
 cargo test --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-features
 ```
 
-The [generator](../../../../crates/rumoca/examples/sim_gui.rs) uses this checkout's compiler. It reads only GUI and control declarations, so it works without the Modelica Standard Library. [The entity template](../../../../packages/sim/gui-controls.json.jinja) projects the flattened records into `packages/sim/viewer/gui-rdd2.json`. Commit the generated output together with the source. Run `cargo sim-gui` without an entity to refresh all panels, the launcher and shared actions.
+The [generator](../../../../crates/rumoca/examples/sim_gui.rs) uses this checkout's compiler. It reads only GUI and control declarations, so it works without the Modelica Standard Library. [The entity template](../../../../packages/sim/gui-controls.rs.jinja) compiles the flattened records into [the View panel](../../../../crates/rumoca-view/src/generated/rdd2.rs). A session identifies the entity and its control availability. Native, Wasm and Bevy all use the same typed panel and bind it against the actual session inputs. Commit the generated code with its source. Run `cargo sim-gui` without an entity to pick up new panels and refresh shared actions, the display form and launcher.
 
 ## Check a live session
 
-Build the compiler and player from the same revision. Install MSL 4.1.0 and put its parent directory on `MODELICAPATH`. Use a fresh directory for prepared sessions so an older manifest cannot select an earlier panel.
+Build the compiler and player from the same revision. Install MSL 4.1.0 and put its parent directory on `MODELICAPATH`. Use a fresh directory for prepared sessions so the test selects the model you just built.
 
 ```sh
 cargo build --locked -p rumoca

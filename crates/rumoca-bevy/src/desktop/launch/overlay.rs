@@ -121,7 +121,7 @@ impl Picker {
         if item.rig.is_some() && matches!(id, Id::CycleCamera | Id::ResetCamera) {
             return false;
         }
-        match id.widget().requires_service.as_str() {
+        match id.widget().requires_service {
             "" => true,
             "map" => !world.spawn_points.is_empty(),
             "commands" => controls.is_some_and(|p| !p.shortcuts().is_empty()),
@@ -153,16 +153,18 @@ impl Picker {
     pub(super) fn command(&self, p: &mut ChildSpawnerCommands, id: Id) {
         let on = self.active(id);
         let mut name = id.caption(on);
-        if id == Id::Renderer {
+        if id.widget().choice_source == "renderers" {
             name.push_str(&format!("   {}", menu::renderer_label(self.renderer)));
         } else if id == Id::CycleCamera {
             let view = ["Orbit", "On board", "Overview"][self.overlay.view as usize];
             name.push_str(&format!("   {view}"));
         } else if let Some(choice) = self.overlay.preferences.choice(id) {
             name.push_str(&format!("   {}", choice.label));
-        } else if id.widget().role == "group" {
+        } else if id.widget().role == rumoca_bevy::hud::Role::Group {
             name.push_str("   >");
-        } else if id.widget().role == "toggle" && id.widget().active_label.is_empty() {
+        } else if id.widget().role == rumoca_bevy::hud::Role::Toggle
+            && id.widget().active_label.is_empty()
+        {
             name.push_str(if on { "   On" } else { "   Off" });
         }
         full(
@@ -233,7 +235,7 @@ pub(super) fn render(
         dock.spawn((base, bg, border)).with_children(|tabs| {
             for id in Id::Root.children() {
                 let tint = if s.active(id) { SELECT } else { CARD };
-                button(tabs, &id.widget().label, Action::Hud(id), tint, TEXT, 38.);
+                button(tabs, id.widget().label, Action::Hud(id), tint, TEXT, 38.);
             }
         });
     });
@@ -251,9 +253,9 @@ mod tests {
             Id::Root.children(),
             [Id::Controls, Id::Instruments, Id::Settings, Id::Menu]
         );
-        assert_eq!(Id::key_binding(KeyCode::KeyP), Some(Id::Pause));
-        assert_eq!(Id::key_binding(KeyCode::KeyH), Some(Id::Controls));
-        assert_eq!(Id::key_binding(KeyCode::Home), Some(Id::Respawn));
+        assert_eq!(Id::key_binding("KeyP"), Some(Id::Pause));
+        assert_eq!(Id::key_binding("KeyH"), Some(Id::Controls));
+        assert_eq!(Id::key_binding("Home"), Some(Id::Respawn));
         assert!(Id::Menu.children().contains(&Id::Training));
         assert!(Id::Instruments.children().contains(&Id::Timeline));
     }

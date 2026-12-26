@@ -23,15 +23,15 @@ default = ["gpu"]
 window = [
     "dep:egui", "dep:egui-winit", "dep:hdrshot-egui-backend", "dep:winit",
     "dep:softbuffer", "dep:bytemuck", "dep:image", "dep:dirs", "dep:pollster",
-    "dep:clap", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys",
+    "dep:clap", "dep:toml", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys",
 ]
 gpu = ["window", "dep:egui-wgpu"]
 local = ["dep:rumoca-sim", "dep:getrandom"]
-browser = ["local", "dep:wasm-bindgen"]
+browser = ["local", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+toml = { version = "0.8", optional = true }
 rumoca-sim = { path = "../rumoca-sim", optional = true, default-features = false, features = ["session-image"] }
 egui = { version = "0.38.1", default-features = false, features = ["serde"], optional = true }
 egui-winit = { version = "0.38.1", default-features = false, features = ["wayland", "x11"], optional = true }
@@ -48,6 +48,7 @@ pollster = { version = "0.4", optional = true }
 clap = { version = "4.6", features = ["derive"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+serde-wasm-bindgen = { version = "0.6", optional = true }
 wasm-bindgen = { version = "=0.2.126", optional = true }
 getrandom = { version = "0.3", optional = true, features = ["wasm_js"] }
 wasm-bindgen-futures = { version = "0.4", optional = true }

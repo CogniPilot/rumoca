@@ -23,9 +23,9 @@ pub(super) fn shortcuts(
                 let on = s.active(id);
                 let widget = id.widget();
                 let title = if on && !widget.active_label.is_empty() {
-                    &widget.active_label
+                    widget.active_label
                 } else {
-                    &widget.shortcut
+                    widget.shortcut
                 };
                 button(
                     r,
@@ -47,11 +47,11 @@ fn header(p: &mut ChildSpawnerCommands, id: Id) {
             flex_basis: px(0),
             ..default()
         })
-        .with_child(label(&id.widget().label, 16., MINT));
+        .with_child(label(id.widget().label, 16., MINT));
         if id.parent().is_some() {
             button(
                 r,
-                &Id::Back.widget().label,
+                Id::Back.widget().label,
                 Action::Hud(Id::Back),
                 FIELD,
                 TEXT,
@@ -60,7 +60,7 @@ fn header(p: &mut ChildSpawnerCommands, id: Id) {
         }
         button(
             r,
-            &Id::Close.widget().label,
+            Id::Close.widget().label,
             Action::Hud(Id::Close),
             FIELD,
             TEXT,

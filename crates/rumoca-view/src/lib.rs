@@ -5,6 +5,8 @@ pub mod app;
 mod player;
 #[cfg(feature = "local")]
 pub use player::Player;
+pub mod actions;
+mod generated;
 mod outputs;
 pub use outputs::{Outputs, Sample};
 pub mod scenery;
@@ -16,11 +18,9 @@ pub trait Buttons {
     fn tapped(&self, code: &str) -> bool;
 }
 
-use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy)]
 enum Gesture {
     Toggle,
     Axis,
@@ -30,9 +30,8 @@ enum Gesture {
     Trim,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(transparent)]
-struct Key(String);
+#[derive(Clone)]
+struct Key(&'static str);
 
 impl Key {
     fn held(&self, keys: &impl Buttons) -> bool {
@@ -42,7 +41,7 @@ impl Key {
         !self.0.is_empty() && keys.tapped(&self.0)
     }
     fn label(&self) -> &str {
-        match self.0.as_str() {
+        match self.0 {
             "ShiftLeft" | "ShiftRight" => "Shift",
             key => key
                 .strip_prefix("Key")
@@ -52,14 +51,11 @@ impl Key {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone)]
 struct Control {
-    id: String,
-    label: String,
-    #[serde(default)]
-    active_label: String,
-    #[serde(default)]
+    id: &'static str,
+    label: &'static str,
+    active_label: &'static str,
     optional: bool,
     gesture: Gesture,
     key: Key,
@@ -67,16 +63,14 @@ struct Control {
     alternate: Key,
     negative_alternate: Key,
     latch: Key,
-    requires_input: String,
-    inhibited_by: String,
-    display_unit: String,
+    requires_input: &'static str,
+    inhibited_by: &'static str,
+    display_unit: &'static str,
     gain: f64,
     limit: f64,
     neutral: f64,
     parked: bool,
-    #[serde(skip)]
     latched: bool,
-    #[serde(skip)]
     value: f64,
 }
 
@@ -119,36 +113,39 @@ impl Control {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone)]
 pub struct Readout {
-    pub output_name: String,
-    label: String,
+    pub output_name: &'static str,
+    label: &'static str,
     precision: usize,
-    #[serde(default)]
     pub respawn_delay: f64,
     factor: f64,
-    display_unit: String,
+    display_unit: &'static str,
 }
 
-#[derive(Default, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default, Clone)]
 pub struct Panel {
     controls: Vec<Control>,
-    pub readouts: Vec<Readout>,
+    pub readouts: &'static [Readout],
 }
 
 impl Panel {
-    pub fn from_json(body: &[u8]) -> Result<Self, String> {
-        let panel: Self = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    pub fn for_entity(id: &str) -> Result<Self, String> {
+        let mut panel = generated::panel(id)
+            .ok_or_else(|| format!("No compiled Rumoca.GUI controls for {id}"))?;
         panel.validate()?;
+        panel.reset();
         Ok(panel)
     }
 
     pub fn connect(&mut self, names: &[String]) -> Result<(), String> {
         self.controls
-            .retain(|control| !control.optional || names.contains(&control.id));
-        if let Some(missing) = self.controls.iter().find(|c| !names.contains(&c.id)) {
+            .retain(|control| !control.optional || names.iter().any(|name| name == control.id));
+        if let Some(missing) = self
+            .controls
+            .iter()
+            .find(|c| !names.iter().any(|name| name == c.id))
+        {
             return Err(format!("No control input {}", missing.id));
         }
         self.validate()
@@ -156,8 +153,8 @@ impl Panel {
 
     fn validate(&self) -> Result<(), String> {
         for (i, c) in self.controls.iter().enumerate() {
-            for reference in [&c.requires_input, &c.inhibited_by] {
-                if !reference.is_empty() && !self.controls.iter().any(|d| &d.id == reference) {
+            for reference in [c.requires_input, c.inhibited_by] {
+                if !reference.is_empty() && !self.controls.iter().any(|d| d.id == reference) {
                     return Err(format!("Unknown dependency {reference} in {}", c.id));
                 }
             }
@@ -179,7 +176,7 @@ impl Panel {
                     &c.latch,
                 ]
             })
-            .map(|k| k.0.as_str())
+            .map(|k| k.0)
             .filter(|code| !code.is_empty())
     }
     /// A toggle with a matching readout inherits the scenario's initial switch position.
@@ -226,8 +223,8 @@ impl Panel {
             let mut changed = false;
             for i in 0..self.controls.len() {
                 let c = &self.controls[i];
-                let blocked = (!c.requires_input.is_empty() && !self.active(&c.requires_input))
-                    || (!c.inhibited_by.is_empty() && self.active(&c.inhibited_by));
+                let blocked = (!c.requires_input.is_empty() && !self.active(c.requires_input))
+                    || (!c.inhibited_by.is_empty() && self.active(c.inhibited_by));
                 if blocked && c.value != 0. {
                     self.controls[i].value = 0.;
                     changed = true;
@@ -242,7 +239,7 @@ impl Panel {
     pub fn inputs(&self) -> Vec<(String, f64)> {
         self.controls
             .iter()
-            .map(|c| (c.id.clone(), c.output()))
+            .map(|c| (c.id.to_owned(), c.output()))
             .collect()
     }
     pub fn message(&self, values: &[f64], time: f64) -> (String, bool) {
@@ -267,7 +264,7 @@ impl Panel {
             if item.label.is_empty() {
                 continue;
             }
-            let space = match item.display_unit.as_str() {
+            let space = match item.display_unit {
                 "" | "%" => "",
                 _ => " ",
             };
@@ -305,17 +302,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn all_modelica_panels_bind_by_entity_id() {
+        for id in generated::ENTITIES {
+            let p = Panel::for_entity(id).unwrap();
+            assert_eq!(
+                p.inputs(),
+                Panel::for_entity(&id.to_ascii_lowercase())
+                    .unwrap()
+                    .inputs()
+            );
+            assert!(p.keys().next().is_some(), "Empty controls for {id}");
+        }
+        assert!(Panel::for_entity("Undefined").is_err());
+    }
+
     fn profile() -> Panel {
-        let bytes = include_bytes!("../../../packages/sim/viewer/gui-f16.json");
-        let mut panel = Panel::from_json(bytes).unwrap();
+        let mut panel = Panel::for_entity("F16").unwrap();
         panel.reset();
         panel
     }
 
     #[test]
     fn rdd2_shows_battery_fraction_as_percent() {
-        let panel =
-            Panel::from_json(include_bytes!("../../../packages/sim/viewer/gui-rdd2.json")).unwrap();
+        let panel = Panel::for_entity("Rdd2").unwrap();
         let outputs = panel.outputs(true, 0).bind(None).unwrap();
         let mut values = vec![0.; outputs.len()];
         let index = |name| outputs.iter().position(|id| id == name).unwrap();
@@ -331,8 +341,7 @@ mod tests {
 
     #[test]
     fn scenario_toggle_is_restored_on_respawn() {
-        let mut panel =
-            Panel::from_json(include_bytes!("../../../packages/sim/viewer/gui-rdd2.json")).unwrap();
+        let mut panel = Panel::for_entity("Rdd2").unwrap();
         for start in [1., 0.] {
             let mut values = vec![0.; 7 + panel.readouts.len()];
             let arm = panel

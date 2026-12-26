@@ -148,9 +148,10 @@ impl Picker {
     }
 }
 fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut picker: ResMut<Picker>, catalog: Res<Catalog>) {
+    use bevy::reflect::enums::Enum;
     use rumoca_bevy::hud::Id;
     for &key in keys.get_just_pressed() {
-        if let Some(id) = Id::key_binding(key) {
+        if let Some(id) = Id::key_binding(key.variant_name()) {
             if id == Id::Respawn
                 && (keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight))
             {

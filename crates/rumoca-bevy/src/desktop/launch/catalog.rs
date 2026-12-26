@@ -273,10 +273,7 @@ fn read_item(host: &Host, path: &Path, dir: &Path, package: &str) -> Result<Item
         item.name = item.id.clone()
     }
     if path.join("Controls.mo").is_file() {
-        let gui = format!("gui-{}.json", item.id.to_ascii_lowercase());
-        let profile = root.join("packages/sim/viewer").join(gui);
-        let bytes = fs::read(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
-        item.panel = Some(super::controls::read(&bytes)?);
+        item.panel = Some(super::controls::read(&item.id)?);
     }
     item.links = std::mem::take(&mut item.visualization.links);
     qualify_models(&mut item, package, path)?;
