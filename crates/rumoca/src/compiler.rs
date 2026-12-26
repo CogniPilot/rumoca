@@ -342,8 +342,10 @@ pub struct Compiler {
     numerics: bool,
 }
 
+#[cfg(feature = "scheduled-sim")]
 pub(crate) struct DaeBatch(Session);
 
+#[cfg(feature = "scheduled-sim")]
 impl DaeBatch {
     pub(crate) fn compile(
         &mut self,
@@ -770,6 +772,7 @@ impl Compiler {
         Ok(session)
     }
 
+    #[cfg(feature = "scheduled-sim")]
     /// Share the source unit across targets. Each target gets its own strict reachability pass.
     pub(crate) fn dae_batch(
         &self,
