@@ -241,9 +241,15 @@ pub(in crate::fmi) fn accepted_actions(
         }
         if analyzed_program != Some(binding.program) {
             let program = block.program(binding.program).ok_or(REFUSAL)?;
-            settled = scalar_dependencies::program_outputs(&model.pure_calls, program, y, p)
-                .filter(|outputs| outputs.len() == binding.output_count)
-                .ok_or(REFUSAL)?;
+            settled = scalar_dependencies::outputs_in_mode(
+                &model.pure_calls,
+                program,
+                y,
+                p,
+                model.problem.solve_layout.initial_event_parameter_index,
+            )
+            .filter(|outputs| outputs.len() == binding.output_count)
+            .ok_or(REFUSAL)?;
             analyzed_program = Some(binding.program);
         }
         accepted[binding.logical_index] = !settled[binding.offset];
@@ -253,10 +259,10 @@ pub(in crate::fmi) fn accepted_actions(
 
 /// Per event action, whether a runtime checks it at each accepted integrator
 /// step: an error-level assertion whose condition may change between events
-/// (MLS §8.3.7, §8.5), under the event-iteration dependence analysis. A
-/// condition that reads only parameter storage outside the external inputs
-/// cannot change between events, so the checks at initialization, at events
-/// and at output points already see every value it can take. `None` when the
+/// (MLS §8.3.7, §8.5), under the event-iteration dependence analysis.
+/// After initialization a condition that reads only parameter storage outside
+/// the external inputs cannot change between events. Initialization, event
+/// and output checks see every value it can take. `None` when the
 /// condition meets an operation the dependence analysis does not follow; a
 /// runtime then checks every unclocked assertion at each accepted step.
 pub fn accepted_step_assertions(model: &SolveModel) -> Option<Vec<bool>> {

@@ -27,8 +27,20 @@ pub(in crate::fmi) fn program_outputs(
     y: &[bool],
     p: &[bool],
 ) -> Option<Vec<bool>> {
+    outputs_in_mode(table, program, y, p, None)
+}
+
+/// Only the accepted-step observer knows that the initialization flag is
+/// clear. All other callers must account for both modes.
+pub(super) fn outputs_in_mode(
+    table: &SolvePureCallTable,
+    program: &[Op],
+    y: &[bool],
+    p: &[bool],
+    initial_flag: Option<usize>,
+) -> Option<Vec<bool>> {
     let mut obligations = true;
-    let mut outputs = region_outputs(table, program, y, p, &[], &mut obligations)?;
+    let mut outputs = region_outputs(table, program, y, p, initial_flag, &[], &mut obligations)?;
     if !obligations {
         outputs.fill(false);
     }
@@ -43,6 +55,7 @@ fn region_outputs(
     program: &[Op],
     y: &[bool],
     p: &[bool],
+    initial_flag: Option<usize>,
     captures: &[bool],
     obligations: &mut bool,
 ) -> Option<Vec<bool>> {
@@ -69,7 +82,7 @@ fn region_outputs(
                 capture_start,
                 program,
             } => {
-                // Settled when every region settles over the settled captures.
+                // Every reachable region must settle over the captures.
                 let inner = registers
                     .get(*capture_start as usize..*capture_start as usize + program.capture_count)?
                     .to_vec();
@@ -82,12 +95,20 @@ fn region_outputs(
                 for region in program
                     .arms
                     .iter()
-                    .flat_map(|arm| [&arm.condition, &arm.result])
+                    .flat_map(|arm| {
+                        let initial_only = initial_flag.is_some_and(|flag| {
+                            crate::parameter_reads::scalar_parameter_output(&arm.condition)
+                                == Some(flag)
+                        });
+                        std::iter::once(&arm.condition)
+                            .chain((!initial_only).then_some(&arm.result))
+                    })
                     .chain(std::iter::once(&program.fallback))
                 {
-                    settled &= region_outputs(table, region, y, p, &inner, obligations)?
-                        .iter()
-                        .all(|value| *value);
+                    settled &=
+                        region_outputs(table, region, y, p, initial_flag, &inner, obligations)?
+                            .iter()
+                            .all(|value| *value);
                 }
                 registers
                     .get_mut(*dst_start as usize..*dst_start as usize + program.result_count)?
