@@ -35,6 +35,7 @@
 - [Driving a Session over stdio](./simulation/stdio-session.md)
 - [Reusable Booster Autonomous Landing](./simulation/reusable-booster-landing.md)
 - [Inspecting and Debugging Models](./simulation/inspect.md)
+- [F-16 Trim and Linear Control Analysis](./simulation/f16-control-design.md)
 - [Marine Simulation](./simulation/marine.md)
 
 # Computational Fluid Dynamics

@@ -3566,6 +3566,49 @@ jobs:
           find gh-pages -type f
           EOF
 
+      - name: Set up Python for the F-16 browser lab
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/playground/labs/f16/build.mjs') != ''
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - name: Build the F-16 browser lab
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/playground/labs/f16/build.mjs') != ''
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/rumoca-lab-venv"
+          export PATH="$RUNNER_TEMP/rumoca-lab-venv/bin:$PATH"
+          python -m pip install 'jupyterlite-core==0.9.0' \
+            'jupyterlite-pyodide-kernel==0.9.0' 'jupyter-server==2.17.0' 'pyodide-build==0.39.1'
+          rustup target add wasm32-unknown-emscripten
+          pyodide xbuildenv install --path "$RUNNER_TEMP/pyodide-xbuild" 314.0.8
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rumoca-pyodide-target"
+          export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+          pyodide build crates/rumoca-bind-python --xbuildenv-path "$RUNNER_TEMP/pyodide-xbuild" \
+            --outdir "$RUNNER_TEMP/rumoca-pyodide-wheels"
+          wheels=("$RUNNER_TEMP"/rumoca-pyodide-wheels/rumoca-*-cp314-cp314-pyemscripten_2026_0_wasm32.whl)
+          test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
+          .github/scripts/ensure-msl-release-zip.sh
+          pkg_name=release-full-web
+          if [[ ! -d "gh-pages/pkg/$pkg_name" ]]; then
+            pkg_name=release-full-web-rayon
+          fi
+          nix develop .#docs --command bash -c '
+            export PATH="$RUNNER_TEMP/rumoca-lab-venv/bin:$PATH"
+            export RUMOCA_LAB_PYTHON="$RUNNER_TEMP/rumoca-lab-venv/bin/python"
+            node packages/playground/labs/f16/build.mjs gh-pages/labs/f16 "$1" "$2"
+            node packages/sim/site-size.mjs gh-pages
+          ' bash "$pkg_name" "${wheels[0]}"
+          cat > gh-pages/user-guide/python-build.html <<EOF
+          <!doctype html>
+          <html lang="en"><meta charset="utf-8"><title>Matching Rumoca Python build</title>
+          <h1>Matching Rumoca Python build</h1>
+          <p>Source revision <code>$CI_SOURCE_SHA</code>.</p>
+          <p><a href="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts">Python wheel artifacts for this guide build</a></p>
+          <p>Choose the wheel for your operating system and architecture.</p>
+          </html>
+          EOF
+
       # Before the site is uploaded: every ocean world opens from /sim's own module, in
       # Chromium and in Firefox, fresh and returning, served locally under /rumoca/.
       # A site where a world never answers in one browser is not deployed. Then the

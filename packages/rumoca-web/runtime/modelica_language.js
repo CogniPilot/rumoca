@@ -4,6 +4,22 @@
 // editors embedded in the mdBook guides (`docs/user-guide/live/rumoca-live.js`).
 // Keep this the single source of truth for Modelica tokenization in Monaco.
 
+export const modelicaKeywords = [
+    'algorithm', 'and', 'annotation', 'assert', 'block', 'break',
+    'class', 'connect', 'connector', 'constant', 'constrainedby',
+    'der', 'discrete', 'each', 'else', 'elseif', 'elsewhen',
+    'encapsulated', 'end', 'enumeration', 'equation', 'expandable',
+    'extends', 'external', 'false', 'final', 'flow', 'for',
+    'function', 'if', 'import', 'impure', 'in', 'initial',
+    'inner', 'input', 'loop', 'model', 'not', 'operator',
+    'or', 'outer', 'output', 'package', 'parameter', 'partial',
+    'protected', 'public', 'pure', 'record', 'redeclare',
+    'replaceable', 'return', 'stream', 'then', 'true', 'type',
+    'when', 'while', 'within'
+];
+
+export const modelicaTypes = ['Real', 'Integer', 'Boolean', 'String'];
+
 export function registerModelicaLanguage(monaco) {
     if (monaco.languages.getLanguages().some((lang) => lang.id === 'modelica')) {
         return;
@@ -27,20 +43,8 @@ export function registerModelicaLanguage(monaco) {
         ]
     });
     monaco.languages.setMonarchTokensProvider('modelica', {
-        keywords: [
-            'algorithm', 'and', 'annotation', 'assert', 'block', 'break',
-            'class', 'connect', 'connector', 'constant', 'constrainedby',
-            'der', 'discrete', 'each', 'else', 'elseif', 'elsewhen',
-            'encapsulated', 'end', 'enumeration', 'equation', 'expandable',
-            'extends', 'external', 'false', 'final', 'flow', 'for',
-            'function', 'if', 'import', 'impure', 'in', 'initial',
-            'inner', 'input', 'loop', 'model', 'not', 'operator',
-            'or', 'outer', 'output', 'package', 'parameter', 'partial',
-            'protected', 'public', 'pure', 'record', 'redeclare',
-            'replaceable', 'return', 'stream', 'then', 'true', 'type',
-            'when', 'while', 'within'
-        ],
-        types: ['Real', 'Integer', 'Boolean', 'String'],
+        keywords: modelicaKeywords,
+        types: modelicaTypes,
         builtins: [
             // Event/state functions
             'der', 'pre', 'edge', 'change', 'initial', 'terminal', 'sample',
