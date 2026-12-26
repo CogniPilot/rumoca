@@ -30,6 +30,7 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
   Boolean bsEndAvailable;
   Real middle[2];
   Real rkMiddle[2];
+  Real position[2], velocity[2];
   Real adaptive[2];
   Real adaptiveDense[2, 4];
   Real accepted;
@@ -61,6 +62,7 @@ equation
   (bsBounded,bsTime,,,bsAccepted,bsEndDerivative,bsEndAvailable) = CS.proposeStep(
       function decay(),function DE.BogackiShampine.step(),0,{2},0.2,0.05,{1e-4},1e-6);
   middle = DE.interpolateStep({1, 0.25}, 0.5, dpDense, 0.4);
+  (position,velocity) = DE.hermiteSample({1,-1},{1.5^3,-1.5^3},{3,-3},{6.75,-6.75},0.5,0.4);
   rkMiddle = DE.interpolateStep({1, 0.25}, 0.5, rkDense, 0.4);
   (adaptive, accepted, nextStep, adaptiveDense) = DE.DormandPrince.step(
       decay, 0, {1, 100}, 1, {1e-10, 1e-8}, 1e-10);
@@ -77,6 +79,8 @@ equation
       function polynomial(),function DE.RK4.step(),1,{1,0.25},0.6,1.5,{1e-10,1e-10},1e-10);
   boundedMiddle = DE.interpolateStep({2},boundedTime,boundedDense,0.5);
   assert(abs(rk[1] - 1.5 ^ 3) < 1e-12 and abs(rk[2] - 1.5 ^ 4 / 4) < 1e-12, "RK4 endpoint");
+  assert(max(abs(position-{1.2^3,-1.2^3})) < 1e-12 and max(abs(velocity-{4.32,-4.32})) < 1e-12,
+    "Cubic Hermite position and signed velocity at interior time");
   assert(abs(rkMiddle[1] - 1.2 ^ 3) < 1e-12, "RK4 cubic extension at interior time");
   assert(max(abs(dp - rk)) < 1e-12 and max(abs(embeddedError)) < 1e-12, "Embedded pair endpoint");
   assert(abs(middle[1] - 1.2 ^ 3) < 1e-12 and abs(middle[2] - 1.2 ^ 4 / 4) < 1e-12,

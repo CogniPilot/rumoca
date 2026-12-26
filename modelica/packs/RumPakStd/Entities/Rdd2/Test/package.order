@@ -18,4 +18,5 @@ UkfGlobalWaypointMission
 ConsistencyEnsemble
 Rdd2RateFeedforwardChecks
 AirframeContacts
+InteractiveFlightChecks
 CommandedDrone

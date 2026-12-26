@@ -2,10 +2,22 @@
 
 Start in the vehicle's Modelica package. A readout pairs a public model output with a display format. The native and browser players use that same pair. Run the commands below from the repository root.
 
+## Choose the RDD2 model
+
+Use `Flight` for the continuous airframe with the sensor and controller interfaces.
+For interactive play, `InteractiveFlight` holds pilot inputs, wind and terrain for
+40 ms at a time. Inside that interval the pilot reference runs at 100 Hz,
+guidance at 200 Hz and rate control at 1,600 Hz. Midpoint integration advances
+the plant at each rate tick. Between exchanges, the renderer reads cubic
+interpolants of position and unwrapped shaft angle, with velocity and shaft
+speed taken from their derivatives. A command arriving between exchanges can
+wait up to 40 ms of simulation time. [InteractiveFlightChecks](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Test/InteractiveFlightChecks.mo)
+compares both models on the same timed inputs, including disarm and water impact.
+
 ## Follow the RDD2 battery
 
-1. [Telemetry.mo](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Telemetry.mo) integrates current from the four rotor speeds and avionics load. Its `stateOfCharge` is a fraction from 0 to 1.
-2. [Flight.mo](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Flight.mo) connects the estimate to the plant and exposes the fraction. [Ocean's DroneFlight](../../../../modelica/packs/RumPakStd/Worlds/Ocean/DroneFlight.mo) inherits this output.
+1. [Battery.mo](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Battery.mo) estimates current from the four rotor speeds and avionics. The plant integrates this draw to produce a fraction from 0 to 1.
+2. The launcher uses [InteractiveFlight.mo](../../../../modelica/packs/RumPakStd/Entities/Rdd2/InteractiveFlight.mo). It exposes the same `stateOfCharge` as [Flight.mo](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Flight.mo) and its continuous [Telemetry](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Telemetry.mo). [Ocean's DroneFlight](../../../../modelica/packs/RumPakStd/Worlds/Ocean/DroneFlight.mo) specializes the start position and environment.
 3. [Controls.mo](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Controls.mo) converts the observation to a percentage for display.
 
 ```modelica
