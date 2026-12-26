@@ -49,14 +49,16 @@ equation
 end Single;
 
 model Grid
-    Cell cells[2, 2];
+    Cell cells[2, 3];
     Real total;
 equation
     total = sum(cells.value);
     cells[1, 1].value = 1.0;
     cells[1, 2].value = 2.0;
-    cells[2, 1].value = 3.0;
-    cells[2, 2].value = 4.0;
+    cells[1, 3].value = 3.0;
+    cells[2, 1].value = 4.0;
+    cells[2, 2].value = 5.0;
+    cells[2, 3].value = 6.0;
 end Grid;
 "#;
 
@@ -274,24 +276,25 @@ fn single_element_component_array_projection_expands() {
 }
 
 #[test]
-fn multidimensional_component_array_projection_is_left_for_the_dae_phase() {
-    // Accepted above: a one-dimensional component array, whose projection is a
-    // vector this pass can build. `Cell cells[2,2]` projects to a 2x2 matrix,
-    // which a flat element list would silently reshape into a 4-vector. Rather
-    // than guess, flatten leaves the reference exactly as written so the DAE
-    // phase rejects it against its own source span (ED008).
+fn multidimensional_component_array_projection_preserves_each_axis() {
     let model = flatten_model("Grid");
-    let references = equation_references(&model);
-
-    assert!(
-        references.iter().any(|name| name == "cells.value"),
-        "the unsupported projection must survive verbatim, not be reshaped; read {references:?}"
-    );
-    assert!(
-        !model
-            .variables
-            .keys()
-            .any(|name| name.as_str() == "cells.value"),
-        "and it must not have been invented as a variable"
-    );
+    let rhs = array_equation_rhs(&model, "total");
+    let rumoca_core::Expression::BuiltinCall {
+        function: rumoca_core::BuiltinFunction::Sum,
+        args,
+        ..
+    } = &rhs
+    else {
+        panic!("expected the sum of the component members");
+    };
+    let [rumoca_core::Expression::Array { elements, .. }] = args.as_slice() else {
+        panic!("expected the projection to expand to a 2 by 3 matrix");
+    };
+    assert_eq!(elements.len(), 2);
+    for (row, values) in elements.iter().enumerate() {
+        let expected: Vec<_> = (1..=3)
+            .map(|col| format!("cells[{},{col}].value", row + 1))
+            .collect();
+        assert_eq!(projected_element_names(values), expected);
+    }
 }

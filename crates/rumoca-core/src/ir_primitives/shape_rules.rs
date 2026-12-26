@@ -119,6 +119,32 @@ impl CheckedExtents {
         })
     }
 
+    /// Recover the dimensions of materialized array elements in row-major
+    /// order. Each tuple contains the one-based indices of one occurrence.
+    /// Empty inputs supply no shape. Distinct, positive tuples inside the
+    /// bounding box cover it exactly when their count equals its volume.
+    pub fn from_dense_indices<'a>(mut indices: impl Iterator<Item = &'a [i64]>) -> Option<Self> {
+        let mut previous = indices.next()?;
+        if previous.is_empty() || previous.iter().any(|&index| index != 1) {
+            return None;
+        }
+        let mut count = 1usize;
+        let mut dimensions = vec![1u32; previous.len()];
+        for point in indices {
+            if point.len() != dimensions.len() || point <= previous {
+                return None;
+            }
+            count = count.checked_add(1)?;
+            for (extent, &index) in dimensions.iter_mut().zip(point) {
+                let index = u32::try_from(index).ok().filter(|index| *index != 0)?;
+                *extent = (*extent).max(index);
+            }
+            previous = point;
+        }
+        let shape = Self::new(dimensions.into_boxed_slice()).ok()?;
+        (shape.element_count == count).then_some(shape)
+    }
+
     pub fn bind(constraints: &[ExtentConstraint], lengths: &[i64]) -> Result<Self, ExtentError> {
         if constraints.len() != lengths.len() {
             return Err(ExtentError::RankMismatch {
@@ -285,6 +311,28 @@ fn vector_pair<T>(args: &[T], rank: &dyn Fn(&T) -> Option<usize>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_indices_require_exact_coverage_in_element_order() {
+        let shape = |points: &[&[i64]]| CheckedExtents::from_dense_indices(points.iter().copied());
+        assert_eq!(
+            shape(&[&[1, 1], &[1, 2], &[2, 1], &[2, 2]])
+                .unwrap()
+                .dimensions(),
+            &[2, 2]
+        );
+        assert_eq!(shape(&[&[1, 1, 1]]).unwrap().dimensions(), &[1, 1, 1]);
+        assert!(shape(&[]).is_none());
+        assert!(shape(&[&[]]).is_none());
+        assert!(shape(&[&[0], &[2]]).is_none());
+        assert!(shape(&[&[-1], &[2]]).is_none());
+        assert!(shape(&[&[2], &[1]]).is_none());
+        assert!(shape(&[&[1], &[1]]).is_none());
+        assert!(shape(&[&[1], &[2, 1]]).is_none());
+        assert!(shape(&[&[1, 1], &[1, 2], &[2, 2]]).is_none());
+        assert!(shape(&[&[1], &[i64::MAX]]).is_none());
+        assert!(shape(&[&[1; 3], &[i64::from(u32::MAX); 3]]).is_none());
+    }
 
     #[test]
     fn flexible_axis_binds_each_values_extents() {

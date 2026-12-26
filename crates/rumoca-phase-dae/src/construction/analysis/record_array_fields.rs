@@ -1177,21 +1177,9 @@ fn validate_rectangular_elements(
             span,
         ));
     }
-    let mut extents = vec![0i64; rank];
-    for element in elements {
-        for (ordinal, index) in element.indices.iter().copied().enumerate() {
-            extents[ordinal] = extents[ordinal].max(index);
-        }
-    }
-    let scalar_count = extents.iter().try_fold(1usize, |count, extent| {
-        usize::try_from(*extent)
-            .ok()
-            .and_then(|extent| count.checked_mul(extent))
-    });
-    if scalar_count != Some(elements.len())
-        || elements
-            .windows(2)
-            .any(|pair| pair[0].indices == pair[1].indices)
+    let indices = elements.iter().map(|element| element.indices.as_slice());
+    if rumoca_core::CheckedExtents::from_dense_indices(indices)
+        .is_none_or(|shape| shape.dimensions().len() != rank)
     {
         return Err(ToDaeError::unsupported_flat(
             "record-array member slice",

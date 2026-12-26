@@ -29,6 +29,32 @@ mod when_discrete_reads;
 
 use super::*;
 
+/// `references`, row-major over `shape`, as nested array constructors.
+fn reference_array<T: std::borrow::Borrow<rumoca_core::Reference>>(
+    shape: &[i64],
+    references: &[T],
+    span: rumoca_core::Span,
+) -> rumoca_core::Expression {
+    use rumoca_core::Expression;
+
+    let [extent, inner @ ..] = shape else {
+        return Expression::VarRef {
+            name: references[0].borrow().clone(),
+            subscripts: Vec::new(),
+            span,
+        };
+    };
+    let stride = references.len() / usize::try_from(*extent).unwrap_or(1).max(1);
+    Expression::Array {
+        elements: references
+            .chunks(stride.max(1))
+            .map(|chunk| reference_array(inner, chunk, span))
+            .collect(),
+        kind: rumoca_core::ArrayConstructor::Array,
+        span,
+    }
+}
+
 pub(crate) use when_discrete_reads::freeze_current_discrete_selections;
 
 pub(crate) use constant_lookup::constant_expr_preserves_array_shape;

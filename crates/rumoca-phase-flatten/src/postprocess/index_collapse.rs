@@ -418,21 +418,26 @@ impl KnownFlatVars {
 
     /// Flat reference for whatever `cursor` names, if the model materialized it
     /// as a variable or retained it as a scalarized record container.
+    fn cursor_reference(
+        &self,
+        cursor: occurrence_graph::PathCursor,
+    ) -> Option<&rumoca_core::Reference> {
+        let occurrence_graph::PathCursor::At(instance_id) = cursor else {
+            return None;
+        };
+        self.by_occurrence
+            .get(&instance_id)
+            .map(|variable| &variable.reference)
+            .or_else(|| self.records_by_occurrence.get(&instance_id))
+    }
+
     fn cursor_expression(
         &self,
         cursor: occurrence_graph::PathCursor,
         span: rumoca_core::Span,
     ) -> Option<rumoca_core::Expression> {
-        let occurrence_graph::PathCursor::At(instance_id) = cursor else {
-            return None;
-        };
-        let reference = self
-            .by_occurrence
-            .get(&instance_id)
-            .map(|variable| &variable.reference)
-            .or_else(|| self.records_by_occurrence.get(&instance_id))?;
         Some(rumoca_core::Expression::VarRef {
-            name: reference.clone(),
+            name: self.cursor_reference(cursor)?.clone(),
             subscripts: Vec::new(),
             span,
         })
@@ -474,7 +479,7 @@ impl KnownFlatVars {
         members: &[(rumoca_core::DefId, Vec<i64>)],
         span: rumoca_core::Span,
     ) -> Option<rumoca_core::Expression> {
-        let element_cursors = self.occurrences.pending_elements(cursor)?;
+        let (shape, element_cursors) = self.occurrences.pending_elements(cursor)?;
         if members.is_empty() && element_cursors.iter().any(|cursor| {
             !matches!(cursor, occurrence_graph::PathCursor::At(id) if self.records_by_occurrence.contains_key(id))
         }) { return None; }
@@ -485,13 +490,15 @@ impl KnownFlatVars {
                     .occurrences
                     .select_member(element, *declaration, indices)?;
             }
-            elements.push(self.cursor_expression(element, span)?);
+            elements.push(self.cursor_reference(element)?);
         }
-        Some(rumoca_core::Expression::Array {
-            elements,
-            kind: rumoca_core::ArrayConstructor::Array,
-            span,
-        })
+        let dims = shape
+            .dimensions()
+            .iter()
+            .copied()
+            .map(i64::from)
+            .collect::<Vec<_>>();
+        Some(super::reference_array(&dims, &elements, span))
     }
 
     /// Expand `arr.member` spelled as one dotted reference.

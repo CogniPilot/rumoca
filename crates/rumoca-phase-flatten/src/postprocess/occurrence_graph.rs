@@ -11,7 +11,7 @@
 //! variable an occurrence materialized without synthesizing or parsing a
 //! rendered path (SPEC_0036).
 
-use rumoca_core::{DefId, InstanceId};
+use rumoca_core::{CheckedExtents, DefId, InstanceId};
 use rumoca_ir_flat as flat;
 use rustc_hash::FxHashMap;
 
@@ -137,49 +137,33 @@ impl OccurrenceGraph {
     /// projected on one of their members) expandable without inventing a name:
     /// the elements are already in the model.
     ///
-    /// Accepted here: a one-dimensional component array whose element indices
-    /// are exactly `1..=n`. Rejected (as `None`, leaving the caller's reference
-    /// untouched rather than guessing): a cursor that is not parked on a
-    /// pending selection, a multidimensional component array — whose projection
-    /// denotes a matrix that this flat element list would not shape — and any
-    /// element set with a repeated, missing or out-of-range index, which would
-    /// silently drop or duplicate an element.
-    pub(crate) fn pending_elements(&self, cursor: PathCursor) -> Option<Vec<PathCursor>> {
+    /// Require a complete rectangular set of occurrences before selecting
+    /// any members. A missing cell, duplicate or invalid index leaves the
+    /// source projection intact for the normal diagnostic.
+    pub(super) fn pending_elements(
+        &self,
+        cursor: PathCursor,
+    ) -> Option<(CheckedExtents, Vec<PathCursor>)> {
         let PathCursor::PendingIndices { scope, declaration } = cursor else {
             return None;
         };
-        let mut elements: Vec<(i64, InstanceId)> = self
+        let mut elements = self
             .members
             .get(&scope)?
             .iter()
-            .copied()
-            .filter_map(|member| {
+            .filter_map(|&member| {
                 let occurrence = self.occurrences.get(&member)?;
-                if occurrence.declaration != Some(declaration) {
-                    return None;
-                }
-                match *occurrence.indices {
-                    [index] => Some((index, member)),
-                    // Signals "not a one-dimensional element" to the caller
-                    // below, which rejects the whole projection.
-                    _ => Some((0, member)),
-                }
+                (occurrence.declaration == Some(declaration))
+                    .then_some((occurrence.indices.as_ref(), PathCursor::At(member)))
             })
-            .collect();
-        if elements.is_empty() {
-            return None;
-        }
-        elements.sort_unstable_by_key(|(index, _)| *index);
-        let expected = 1..=i64::try_from(elements.len()).ok()?;
-        if !elements.iter().map(|(index, _)| *index).eq(expected) {
-            return None;
-        }
-        Some(
-            elements
-                .into_iter()
-                .map(|(_, member)| PathCursor::At(member))
-                .collect(),
-        )
+            .collect::<Vec<_>>();
+        elements.sort_unstable_by_key(|(indices, _)| *indices);
+        let shape =
+            CheckedExtents::from_dense_indices(elements.iter().map(|&(indices, _)| indices))?;
+        Some((
+            shape,
+            elements.into_iter().map(|(_, cursor)| cursor).collect(),
+        ))
     }
 
     /// Supply element indices to a pending array selection.
