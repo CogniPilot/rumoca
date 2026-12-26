@@ -6,6 +6,9 @@
 //! a stored value changed bitwise since the last one. Callers write values in
 //! storage order (`coordinates`) and keep any scaling of their own.
 
+mod iteration;
+pub use iteration::SparseIterationLu;
+
 use faer::{
     Conj, MatMut, Par,
     dyn_stack::{MemBuffer, MemStack, StackReq},
@@ -23,6 +26,7 @@ pub struct SparseLuSystem {
     symbolic: SymbolicLu<usize>,
     factorization: NumericFactor,
     factor_values: Box<[u64]>,
+    factorizations: u64,
     workspace: SparseWorkspace,
 }
 
@@ -76,6 +80,7 @@ impl SparseLuSystem {
             symbolic,
             factorization: NumericFactor::Unfactored,
             factor_values,
+            factorizations: 0,
             workspace,
         })
     }
@@ -128,6 +133,7 @@ impl SparseLuSystem {
             return matches!(self.factorization, NumericFactor::Ready(_));
         }
         let mut numeric = std::mem::take(&mut self.factorization).into_storage();
+        self.factorizations = self.factorizations.saturating_add(1);
         let succeeded = self
             .symbolic
             .factorize_numeric_lu(

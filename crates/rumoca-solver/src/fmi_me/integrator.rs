@@ -49,6 +49,42 @@ pub use fixed_step_tableau::{
 #[cfg(test)]
 pub(super) use derivative::{DerivativeClosure, detached_handle};
 
+/// Group columns of a certified square state-Jacobian pattern so the
+/// structural rows of any two columns in the same group are disjoint.
+/// A directional evaluation with all the group's columns seeded therefore
+/// recovers each entry without arithmetic or cancellation. A structurally
+/// empty column needs no directional evaluation.
+pub fn jacobian_column_groups(
+    width: usize,
+    pattern: &[Vec<usize>],
+) -> Result<Vec<Vec<usize>>, MeIntegrationError> {
+    if pattern.len() != width || pattern.iter().flatten().any(|&row| row >= width) {
+        return Err(MeIntegrationError::contract(
+            "invalid state Jacobian dimensions",
+        ));
+    }
+    let mut colours = Vec::new();
+    let mut used_rows: Vec<Vec<bool>> = Vec::new();
+    for (column, rows) in pattern.iter().enumerate() {
+        if rows.is_empty() {
+            continue;
+        }
+        let slot = used_rows
+            .iter()
+            .position(|used| rows.iter().all(|&row| !used[row]));
+        let slot = slot.unwrap_or_else(|| {
+            used_rows.push(vec![false; width]);
+            colours.push(Vec::new());
+            used_rows.len() - 1
+        });
+        for &row in rows {
+            used_rows[slot][row] = true;
+        }
+        colours[slot].push(column);
+    }
+    Ok(colours)
+}
+
 /// Solver-neutral roundoff tolerance for one accepted interval.
 ///
 /// SPEC_0044 §6 fixes this formula so no plugin supplies either side of an
@@ -1150,6 +1186,14 @@ mod tests {
         assert_eq!(canonical_coordinate(-0.0).to_bits(), 0.0_f64.to_bits());
         assert_eq!(canonical_coordinate(1.5).to_bits(), 1.5_f64.to_bits());
         assert!(canonical_coordinate(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn jacobian_colors_cover_only_nonempty_columns_of_a_square_pattern() {
+        let groups = jacobian_column_groups(4, &[vec![0], vec![], vec![3], vec![0, 1]]).unwrap();
+        assert_eq!(groups, [vec![0, 2], vec![3]]);
+        assert!(jacobian_column_groups(1, &[vec![1]]).is_err());
+        assert!(jacobian_column_groups(2, &[vec![1]]).is_err());
     }
 
     #[test]

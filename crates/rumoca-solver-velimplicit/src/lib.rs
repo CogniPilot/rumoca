@@ -8,8 +8,8 @@
 mod linear;
 mod me_integrator;
 mod options;
-#[cfg(feature = "sparse-linalg")]
-mod sparse;
+#[cfg(all(test, feature = "sparse-linalg"))]
+mod sparse_tests;
 
 pub use me_integrator::{
     IterationMatrixSolver, VelImplicitConfig, last_iteration_matrix_solver,
