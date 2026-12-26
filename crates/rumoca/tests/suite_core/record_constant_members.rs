@@ -83,3 +83,37 @@ fn record_constant_members_take_the_field_values_of_their_binding() {
         assert!((called[index] - expected_called).abs() < 1e-9 * expected_called.abs());
     }
 }
+
+#[test]
+fn an_array_of_record_aliases_projects_one_column_in_declaration_order() {
+    let source = r#"
+    model RecordValues
+      record Coeff
+        Real x;
+      end Coeff;
+      package Library
+        constant Coeff a(x=3);
+        constant Coeff b(x=7);
+      end Library;
+      partial package Base
+        constant Coeff data[:];
+        function f
+          input Real u;
+          output Real y;
+        protected
+          Real v[2] = data.x;
+        algorithm
+          y := u*v[1]+v[2];
+        end f;
+      end Base;
+      package Source
+        extends Base(data={Library.a,Library.b});
+      end Source;
+      Real z=Source.f(time);
+    end RecordValues;
+    "#;
+    let result = simulate(source, "RecordValues");
+    for (time, value) in result.times.iter().zip(series(&result, "z")) {
+        assert!((value - (3.0 * time + 7.0)).abs() < 1e-10);
+    }
+}

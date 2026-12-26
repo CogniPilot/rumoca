@@ -846,7 +846,7 @@ fn record_member_source_constant(
     env: ConstantSubstitutionEnv<'_>,
 ) -> Result<Option<rumoca_core::Expression>, FlattenError> {
     if let Some((key, value)) = record_member_constant_value(name, env.ctx) {
-        return substitute_resolved_generated_constant(&key, value, span, env).map(Some);
+        return substitute_resolved_generated_constant(&key, &value, span, env).map(Some);
     }
     let Some(parts) = name
         .component_ref()
@@ -884,7 +884,7 @@ fn record_member_source_constant(
         let Some(value) = project_record_constant(record, &parts[root + 1..], env.ctx) else {
             return Ok(None);
         };
-        return substitute_resolved_generated_constant(name.as_str(), value, span, env).map(Some);
+        return substitute_resolved_generated_constant(name.as_str(), &value, span, env).map(Some);
     }
     Ok(None)
 }

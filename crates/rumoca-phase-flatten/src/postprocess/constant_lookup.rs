@@ -98,19 +98,30 @@ fn resolve_field_on_constant_expr(
     span: rumoca_core::Span,
     ctx: &Context,
 ) -> Option<rumoca_core::Expression> {
+    project_field(expr, field, span, ctx, MAX_RECORD_ALIAS_DEPTH)
+}
+
+fn project_field(
+    expr: &rumoca_core::Expression,
+    field: &str,
+    span: rumoca_core::Span,
+    ctx: &Context,
+    aliases_left: usize,
+) -> Option<rumoca_core::Expression> {
+    use rumoca_core::Expression;
     match expr {
-        rumoca_core::Expression::Array { elements, .. } => {
-            let projected = elements
+        Expression::Array { elements, kind, .. } => {
+            let elements = elements
                 .iter()
-                .map(|element| resolve_field_on_constant_expr(element, field, span, ctx))
+                .map(|element| project_field(element, field, span, ctx, aliases_left))
                 .collect::<Option<Vec<_>>>()?;
-            Some(rumoca_core::Expression::Array {
-                elements: projected,
-                kind: rumoca_core::ArrayConstructor::Array,
+            Some(Expression::Array {
+                elements,
+                kind: *kind,
                 span,
             })
         }
-        rumoca_core::Expression::FunctionCall {
+        Expression::FunctionCall {
             name,
             args,
             is_constructor: true,
@@ -123,10 +134,17 @@ fn resolve_field_on_constant_expr(
                     .then(|| resolve_constant_field_access(name.as_str(), field, span, ctx))
                     .flatten()
             }),
-        rumoca_core::Expression::VarRef {
+        Expression::VarRef {
             name, subscripts, ..
-        } if subscripts.is_empty() && name.is_generated() => {
-            resolve_constant_field_access(name.as_str(), field, span, ctx)
+        } if subscripts.is_empty() => {
+            if name.is_generated()
+                && let Some(value) = resolve_constant_field_access(name.as_str(), field, span, ctx)
+            {
+                return Some(value);
+            }
+            let binding = resolve_constant_value_expr_for_ref(name, ctx)
+                .or_else(|| resolve_constant_value_expr(name.as_str(), ctx))?;
+            project_field(binding, field, span, ctx, aliases_left.checked_sub(1)?)
         }
         _ => None,
     }
@@ -576,10 +594,10 @@ fn exposing_package_key(
 /// field values extracted with the record or by projecting the record's
 /// constructor binding. A reference with subscripts selects array elements and
 /// is left to the indexed lookups.
-pub(super) fn record_member_constant_value<'a>(
+pub(super) fn record_member_constant_value(
     name: &rumoca_core::Reference,
-    ctx: &'a Context,
-) -> Option<(String, &'a rumoca_core::Expression)> {
+    ctx: &Context,
+) -> Option<(String, rumoca_core::Expression)> {
     let parts = name.component_ref()?.parts();
     if parts.len() < 3 || parts.iter().any(|part| !part.subs.is_empty()) {
         return None;
@@ -598,7 +616,7 @@ pub(super) fn record_member_constant_value<'a>(
         format!("{key}.{}", field.ident)
     });
     if let Some(value) = resolve_constant_value_expr(&member_key, ctx) {
-        return Some((member_key, value));
+        return Some((member_key, value.clone()));
     }
     let record = resolve_constant_value_expr(&record_key, ctx)?;
     project_record_constant(record, fields, ctx).map(|value| (member_key, value))
@@ -608,38 +626,16 @@ pub(super) fn record_member_constant_value<'a>(
 /// (MLS §12.6): each field is the matching named argument of the record
 /// constructor binding, and a binding that names another constant
 /// (`data = SingleGasesData.H2O`) is followed to that constant's value.
-pub(super) fn project_record_constant<'a>(
-    record: &'a rumoca_core::Expression,
+pub(super) fn project_record_constant(
+    record: &rumoca_core::Expression,
     fields: &[rumoca_core::ComponentRefPart],
-    ctx: &'a Context,
-) -> Option<&'a rumoca_core::Expression> {
-    let mut value = record;
-    for field in fields {
-        let mut aliases = 0usize;
-        while let rumoca_core::Expression::VarRef {
-            name, subscripts, ..
-        } = value
-        {
-            aliases += 1;
-            if !subscripts.is_empty() || aliases > MAX_RECORD_ALIAS_DEPTH {
-                return None;
-            }
-            value = name
-                .target_def_id()
-                .and_then(|declaration| ctx.declaration_constant_value(name, declaration))
-                .or_else(|| resolve_constant_value_expr(name.as_str(), ctx))?;
-        }
-        let rumoca_core::Expression::FunctionCall {
-            args,
-            is_constructor: true,
-            ..
-        } = value
-        else {
-            return None;
-        };
-        value = named_constructor_arg(args, &field.ident)?;
-    }
-    Some(value)
+    ctx: &Context,
+) -> Option<rumoca_core::Expression> {
+    let (first, rest) = fields.split_first()?;
+    let value = resolve_field_on_constant_expr(record, &first.ident, first.span, ctx)?;
+    rest.iter().try_fold(value, |value, field| {
+        resolve_field_on_constant_expr(&value, &field.ident, field.span, ctx)
+    })
 }
 
 /// Bound on the alias chain followed from one record constant to another; a
