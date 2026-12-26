@@ -79,7 +79,7 @@ function replaceOnce(text, from, to, what) {
 }
 
 export const simIcon = join(packageDir, '../../assets/brand/rumoca.svg');
-export const starterFiles = Object.freeze(['starter.css', 'performance-timeline.css', 'starter.mjs', 'empty-world.mjs', 'ground-buffers.mjs', 'ground-grid.mjs', 'gui-actions.mjs', 'gui-charts.mjs',
+export const starterFiles = Object.freeze(['rumoca-tab.svg', 'starter.css', 'performance-timeline.css', 'starter.mjs', 'empty-world.mjs', 'frame-errors.mjs', 'ground-buffers.mjs', 'ground-grid.mjs', 'gui-actions.mjs', 'gui-charts.mjs',
   'empty-world-cameras.json', 'scene-camera.mjs', 'camera-system.mjs', 'presentation-system.mjs',
   'training-camera.mjs', 'entity-picker.mjs', 'model-explorer.mjs', 'model-explorer.css', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
 

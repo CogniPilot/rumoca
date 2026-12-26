@@ -3,7 +3,6 @@ import {mountModelExplorer} from './model-explorer.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from './scene-camera.mjs';
 import {guardedFrame} from './frame-errors.mjs';
 
-import {missingServices} from './scenario.mjs';
 import {groundGrid} from './ground-grid.mjs';
 
 async function emptyViewport(canvas, signal, redraw) {
@@ -42,7 +41,7 @@ export async function openEmptyWorld(canvas, reset) {
   const lifetime = new AbortController();
   const {signal} = lifetime;
   const params = new URLSearchParams(location.search);
-  const placement = params.has('placement')
+  const placement = !document.body.hasAttribute('data-core-only') && params.has('placement')
     ? await (await import('./catalog-view.mjs')).catalogPlacement(scene, params, signal)
     : undefined;
   const worldLabel = placement?.world.name ?? 'Empty World';
@@ -59,6 +58,7 @@ export async function openEmptyWorld(canvas, reset) {
     url.searchParams.set('choose', worldId);
     picker.href = url.href;
     const help = document.getElementById('cameraHelp');
+    const {missingServices} = await import('./scenario.mjs');
     const missing = missingServices(world, entity);
     placement.systemStatus = !entity ? 'Free camera' : missing?.length ? 'Missing ' + missing.join(', ')
       : missing ? 'Modelica scenario available' : 'No connected controller';

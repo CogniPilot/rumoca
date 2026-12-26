@@ -26,7 +26,7 @@ for (const path of [...pages, ...modules]) {
   if (pages.includes(path)) {
     const icon = /<link rel="icon" href="([^"]+)"/.exec(text)?.[1];
     assert.ok(icon, path + ' must declare its tab icon');
-    assert.equal(new URL(icon, new URL(path, base)).href, new URL('favicon.svg?rumoca', base).href);
+    assert.equal(new URL(icon, new URL(path, base)).href, new URL('rumoca-tab.svg', base).href);
   }
   if (path === '.' || path === 'index.html') {
     assert.match(text, /<title>Empty World · Rumoca Sim<\/title>/);
@@ -47,6 +47,8 @@ for (const path of basin) await get(path);
 for (const path of unpublished) {
   assert.equal((await fetch(new URL(path, base))).status, 404, path + ' is not published');
 }
+const tab = await get('rumoca-tab.svg');
+assert.deepEqual(Buffer.from(await tab.arrayBuffer()), await readFile(new URL('./viewer/rumoca-tab.svg', import.meta.url)));
 const manifest = await (await get('manifest.webmanifest')).json();
 assert.equal(manifest.icons[0].src, './favicon.svg?rumoca');
 const icon = await get(manifest.icons[0].src);
