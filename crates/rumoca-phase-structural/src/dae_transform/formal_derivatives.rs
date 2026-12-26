@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 use rumoca_ir_dae as dae;
 
+use super::alias_quotient::is_zero_seed;
+use super::equalities::{is_scalar_real, is_time_invariant};
 use super::variables::ReservedVariable;
 use crate::StructuralError;
 use crate::differential_structure::DifferentialSignature;
@@ -169,6 +171,60 @@ impl<'source, 'target> FormalDerivativeView<'_, 'source, 'target> {
     pub fn formal_dimension(&self) -> usize {
         self.dimension
     }
+}
+
+impl<'dae> FormalDerivativeView<'_, 'dae, '_> {
+    /// Whole Real coordinates whose neutral initial guess can be read directly
+    /// from a unique initial equation. The equation remains an initialization
+    /// obligation, including when a parameter on its other side is unknown.
+    pub fn initial_equation_guesses(
+        self,
+    ) -> impl Iterator<Item = (dae::VariableView<'dae>, dae::ExprId<'dae>)> {
+        let view = self.source;
+        let mut guesses = std::collections::BTreeMap::new();
+        for owner in view.initialization_owners() {
+            let dae::InitializationOwnerView::Residual { equation, .. } = owner else {
+                continue;
+            };
+            let Some((a, b)) =
+                crate::residual_normalization::equation_sides(view, equation.residual())
+            else {
+                continue;
+            };
+            for (lhs, rhs) in [(a, b), (b, a)] {
+                if let Some(target) = neutral_coordinate(view, lhs)
+                    && is_time_invariant(view, rhs)
+                {
+                    guesses
+                        .entry(target.id().index())
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some((target, rhs)));
+                }
+            }
+        }
+        guesses.into_values().flatten()
+    }
+}
+
+fn neutral_coordinate<'dae>(
+    view: dae::DaeView<'dae>,
+    lhs: dae::ExprId<'dae>,
+) -> Option<dae::VariableView<'dae>> {
+    let dae::ExpressionOperation::Coordinate(coordinate) = view.expression(lhs)?.operation() else {
+        return None;
+    };
+    let id = match coordinate {
+        dae::CoordinateView::Algebraic(id) => dae::VariableId::from(id),
+        dae::CoordinateView::State(id) => dae::VariableId::from(id),
+        _ => return None,
+    };
+    let variable = view.variable(id)?;
+    (is_scalar_real(variable)
+        && variable.fixed_scalar(0) != Some(true)
+        && variable
+            .start()
+            .is_none_or(|start| is_zero_seed(view, start)))
+    .then_some(variable)
 }
 
 /// Preserve the source system and append formal derivatives at certified orders.

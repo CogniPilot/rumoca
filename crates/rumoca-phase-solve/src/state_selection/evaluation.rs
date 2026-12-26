@@ -361,6 +361,26 @@ fn seed_initial_pins<'source>(
     formal: FormalDerivativeView<'_, 'source, '_>,
     mut evaluate: impl FnMut(dae::ExprId<'source>) -> Result<Vec<f64>, StructuralError>,
 ) -> Result<(), StructuralError> {
+    // Use only source equations whose right-hand sides are already available.
+    // A trial guess never changes priority or replaces a fixed-value pin.
+    for (variable, expression) in formal.initial_equation_guesses() {
+        if point.overrides(variable, 0) {
+            continue;
+        }
+        let Ok(values) = evaluate(expression) else {
+            continue;
+        };
+        if let [value] = values.as_slice()
+            && value.is_finite()
+        {
+            let target = formal
+                .coordinate(variable.id(), 0)
+                .ok_or_else(|| failure("initial equation has no zero-order formal coordinate"))?
+                .index() as usize;
+            point.values[target] = Some(values);
+            point.retained_guesses[target] = true;
+        }
+    }
     for pin in formal.source_pins {
         if pin.role != rumoca_phase_structural::InitialValueRole::Definition {
             continue;
