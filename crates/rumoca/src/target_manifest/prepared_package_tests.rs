@@ -79,3 +79,26 @@ fn the_direct_wasm_target_refuses_a_state_that_the_general_target_packages() {
     prepare_packaged_target(&result, "Tank", "fmi-ls-wasm-kernel").unwrap();
     prepare_packaged_target(&decay(), "Decay", "fmi-ls-wasm").unwrap();
 }
+
+/// A rumoca built without the direct export's feature still prepares its
+/// package, but publishing it is refused by name: there is no fixed guest.
+#[cfg(all(feature = "component-build", not(feature = "native-fmi-ls-build")))]
+#[test]
+fn the_direct_export_is_refused_without_its_feature() {
+    let output = tempfile::tempdir().unwrap();
+    let error = compile_packaged_target(
+        &decay(),
+        "Decay",
+        "fmi-ls-wasm",
+        output.path().join("generated"),
+    )
+    .expect_err("no fixed guest to link to");
+    assert!(
+        format!("{error:#}").contains(
+            "`fmi-ls-wasm` needs a rumoca built with `--features native-fmi-ls-build`; \
+             `fmi-ls-wasm-kernel` packages the model without it"
+        ),
+        "{error:#}"
+    );
+    assert!(!output.path().join("generated").join("Decay.fmu").exists());
+}

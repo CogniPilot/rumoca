@@ -32,7 +32,9 @@ Built-in targets include:
 | `galec-production` | algorithm-block | eFMI | Production Code eFMU container, rendered from the checked `SolveAlgorithmBlock` |
 | `embedded-c-galec` | algorithm-block | compiled | GALEC-derived embedded C from the checked `SolveAlgorithmBlock`, without an eFMI container |
 
-The direct `fmi-ls-wasm` target currently accepts stateless assignments.
+The direct `fmi-ls-wasm` target needs a `rumoca` built with
+`--features native-fmi-ls-build`; a default build refuses to publish it.
+It currently accepts stateless assignments.
 It rejects continuous states; `fmi-ls-wasm-kernel` packages such a model.
 The public code generation API returns the FMI metadata and layered standard
 manifest. The package builder links the component with its Rust runtime.

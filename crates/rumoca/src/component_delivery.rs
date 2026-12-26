@@ -8,6 +8,7 @@ use crate::packaging::{PreparedTargetPackage, PublishedPackage};
 
 /// The cache key covers the complete fixed source tree, compiler and flags.
 /// A target directory can be shared by many different model exports.
+#[cfg(feature = "native-fmi-ls-build")]
 pub(crate) fn fixed_guest() -> Result<rumoca_exec_wasm::FixedNativeGuestCore> {
     let scratch = tempfile::Builder::new()
         .prefix("rumoca-fmi-ls-")

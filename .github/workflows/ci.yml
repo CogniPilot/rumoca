@@ -757,6 +757,20 @@ jobs:
           # sharding it buys no overall wall-clock, only jobs + runner cost.
           bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
 
+      # The direct `fmi-ls-wasm` export is built only with `rumoca/native-fmi-ls-build`,
+      # which embeds the workspace source in the binary, so the workspace run
+      # above leaves it out (its 256 MiB address-space test would not fit).
+      # This run builds the three crates with it and runs the tests it gates.
+      - name: Run direct Wasm export tests (Linux)
+        if: runner.os == 'Linux' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo nextest run --no-fail-fast --lib \
+            -p rumoca -p rumoca-sim -p rumoca-exec-wasm \
+            --features rumoca/native-fmi-ls-build \
+            -E 'test(/^native_fmi_ls::/) | test(/^component_build::/)'
+
       - name: Retain native tensor expansion fixture census
         if: runner.os == 'Linux' && matrix.part == 'test' && always()
         uses: actions/upload-artifact@v6

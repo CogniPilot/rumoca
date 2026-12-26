@@ -94,14 +94,20 @@ and the archiver must index bitcode (`llvm-ar`, not GNU `ar`).
   Its 27 published String variables are admitted for export; its component
   trace remains a separate qualification.
 - Focused gate: `cargo xtask verify template-runtimes --backend wasm`.
+- CI runs the tests the feature gates in a separate Linux step with
+  `--features rumoca/native-fmi-ls-build`.
 
 ## Example
 
 ```sh
+cargo build --release -p rumoca --features native-fmi-ls-build
 rumoca compile Plant.mo --model Plant --target fmi-ls-wasm --output generated
 ```
 
-The default CLI's `component-build` feature prepares an immutable inventory,
+The export needs a CLI built with the `native-fmi-ls-build` feature, which is not
+a default: its guest is built from the workspace source that the feature embeds in
+the binary. A default CLI prepares the package but refuses to publish it, and names
+`fmi-ls-wasm-kernel`. With the feature the CLI prepares an immutable inventory,
 builds its exact slot with Cargo and wasm-tools, then publishes `generated/Plant.fmu`.
 Set `TMPDIR` for owned build staging and `CARGO_TARGET_DIR` for a reusable
 Cargo component cache under its `rumoca-component-build` child directory.
