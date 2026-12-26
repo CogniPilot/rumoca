@@ -1,4 +1,4 @@
-within Rumoca.Parsing;
+within Rumoca.IO;
 package JSON "Index JSON object fields and array elements by their UTF-8 byte ranges"
   record Document
     Integer data[:], first[:],last[:],after[:];
@@ -67,7 +67,7 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     assert(object>0 and doc.data[doc.first[object]]==123,"Expected JSON object");
     while i<doc.after[object] loop
       assert(doc.data[doc.first[i]]==34 and i+1<doc.after[object],"Invalid JSON field");
-      if Rumoca.Parsing.Bytes.ascii(doc.data,doc.first[i]+1,doc.last[i]-doc.first[i]-1)==name then
+      if Rumoca.IO.Bytes.ascii(doc.data,doc.first[i]+1,doc.last[i]-doc.first[i]-1)==name then
         value:=i+1;return;
       end if;
       i:=doc.after[i+1];

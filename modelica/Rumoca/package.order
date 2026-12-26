@@ -18,6 +18,7 @@ Atmosphere
 Hardware
 GNSS
 GUI
+IO
 LieGroups
 LinearAlgebra
 Marine
@@ -26,7 +27,6 @@ Meshing
 MultiBodyLie
 NeuralNetworks
 Optimization
-Parsing
 Planning
 Polynomials
 ReinforcementLearning

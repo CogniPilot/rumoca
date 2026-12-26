@@ -1,4 +1,4 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 function readCodePoints "Decode fixed-width Unicode strings as rows of Unicode scalar values"
   input Integer bytes[:];
   output Integer values[:,:];
@@ -14,7 +14,7 @@ algorithm
   values:=fill(0,h.count,div(width,4));
   for i in 1:h.count loop
     for j in 1:div(width,4) loop
-      scalar:=Rumoca.Parsing.Bytes.unsignedValue(bytes,h.first+(i-1)*width+4*(j-1),4,little);
+      scalar:=Rumoca.IO.Bytes.unsignedValue(bytes,h.first+(i-1)*width+4*(j-1),4,little);
       assert(scalar<=1114111 and (scalar<55296 or scalar>57343),"Invalid Unicode scalar");
       values[i,j]:=integer(scalar);
     end for;

@@ -1,4 +1,4 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 function info "Decode the three fields in the NumPy header dictionary"
   import S=Modelica.Utilities.Strings;
   input Integer bytes[:];
@@ -8,12 +8,12 @@ protected
   Integer pos,first,finish,n=0,total=1,next,extent;
   Integer dims[:] "Each axis occupies at least one character";
 algorithm
-  assert(size(bytes,1)>=10 and bytes[1]==147 and Rumoca.Parsing.Bytes.ascii(bytes,2,5)=="NUMPY","Invalid NPY signature");
+  assert(size(bytes,1)>=10 and bytes[1]==147 and Rumoca.IO.Bytes.ascii(bytes,2,5)=="NUMPY","Invalid NPY signature");
   assert(bytes[7]>=1 and bytes[7]<=3 and bytes[8]==0,"Unsupported NPY version");
   next:=if bytes[7]==1 then 11 else 13;
-  n:=Rumoca.Parsing.Bytes.number(bytes,9,next-9);
+  n:=Rumoca.IO.Bytes.number(bytes,9,next-9);
   assert(n>0 and n<=size(bytes,1)-next+1 and bytes[next+n-1]==10,"Invalid NPY header length");
-  s:=Rumoca.Parsing.Bytes.ascii(bytes,next,n);
+  s:=Rumoca.IO.Bytes.ascii(bytes,next,n);
   first:=next+n;
   dims:=fill(0,Modelica.Utilities.Strings.count(s,",")+1);
   n:=0;

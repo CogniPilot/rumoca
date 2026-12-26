@@ -1,6 +1,6 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 function readReal "Decode a real, integer or boolean NPY array in its stored order"
-  import B=Rumoca.Parsing.Bytes;
+  import B=Rumoca.IO.Bytes;
   input Integer bytes[:];
   output Real values[:];
 protected

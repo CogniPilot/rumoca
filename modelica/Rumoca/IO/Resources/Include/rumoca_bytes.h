@@ -31,4 +31,25 @@ static void rumoca_bytes_read(const char *path, int offset, int length, int *out
     fclose(file);
     if (!ok) ModelicaFormatError("Cannot read %d bytes at offset %d in %s", length, offset, path);
 }
+
+static int rumoca_bytes_write(const char *path, const int *bytes, size_t length) {
+    for (size_t i = 0; i < length; ++i)
+        if (bytes[i] < 0 || bytes[i] > 255)
+            ModelicaFormatError("Invalid octet at position %zu in %s", i + 1, path);
+    FILE *file = fopen(path, "wb");
+    if (!file) ModelicaFormatError("Cannot create binary file: %s", path);
+    unsigned char chunk[8192];
+    size_t pos = 0;
+    while (pos < length) {
+        size_t n = length - pos;
+        if (n > sizeof(chunk)) n = sizeof(chunk);
+        for (size_t i = 0; i < n; ++i) chunk[i] = (unsigned char)bytes[pos++];
+        if (fwrite(chunk, 1, n, file) != n) {
+            fclose(file);
+            ModelicaFormatError("Cannot write binary file: %s", path);
+        }
+    }
+    if (fclose(file)) ModelicaFormatError("Cannot close binary file: %s", path);
+    return 1;
+}
 #endif

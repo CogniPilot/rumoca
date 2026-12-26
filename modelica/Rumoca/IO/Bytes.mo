@@ -1,18 +1,10 @@
-within Rumoca.Parsing;
+within Rumoca.IO;
 package Bytes "Binary file I/O and one-based byte-buffer operations"
-  impure function fileSize "Length of a binary file in octets"
-    input String path;
-    output Integer length;
-    external "C" length=rumoca_bytes_size(path)
-      annotation(Include="#include \"rumoca_bytes.h\"",IncludeDirectory="modelica://Rumoca/Parsing/Resources/Include");
-  end fileSize;
-  impure function readRange "Read length octets starting at a zero-based file offset"
-    input String path;
-    input Integer offset(min=0),length(min=0);
-    output Integer bytes[length];
-    external "C" rumoca_bytes_read(path,offset,length,bytes)
-      annotation(Include="#include \"rumoca_bytes.h\"",IncludeDirectory="modelica://Rumoca/Parsing/Resources/Include");
-  end readRange;
+  constant String printable=" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
+  impure function fileSize = FileIO.fileSize "Length of a binary file in octets";
+  impure function readRange = FileIO.readRange "Read octets starting at a zero-based offset";
+  impure function writeFile = FileIO.writeFile "Replace a file with a byte buffer";
   impure function readFile "Read a binary file into octets represented by Integers from 0 through 255"
     input String path;
     output Integer bytes[:];
@@ -47,7 +39,6 @@ package Bytes "Binary file I/O and one-based byte-buffer operations"
     input Integer bytes[:],first,length;
     output String text="";
   protected
-    constant String printable=" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
     Integer c;
   algorithm
     assert(first>=1 and length>=0 and first-1<=size(bytes,1)-length,"Invalid text range");

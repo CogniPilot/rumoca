@@ -1,6 +1,6 @@
-within Rumoca.Parsing;
+within Rumoca.IO;
 package ZIP "Read named members of single-disk ZIP archives"
-  import B=Rumoca.Parsing.Bytes;
+  import B=Rumoca.IO.Bytes;
   record Entry
     Integer method,compressed,uncompressed,offset;
   end Entry;
@@ -81,12 +81,12 @@ package ZIP "Read named members of single-disk ZIP archives"
     input String path,name;
     output Integer bytes[:];
   protected
-    Integer n=B.fileSize(path),tail=min(n,65557),off,length;
+    Integer n=FileIO.fileSize(path),tail=min(n,65557),off,length;
     Entry entry;
   algorithm
-    (off,length):=directory(B.readRange(path,n-tail,tail),n);
-    entry:=lookup(B.readRange(path,off,length),name);
-    off:=dataOffset(entry,B.readRange(path,entry.offset,30));
-    bytes:=unpack(entry,B.readRange(path,off,entry.compressed));
+    (off,length):=directory(FileIO.readRange(path,n-tail,tail),n);
+    entry:=lookup(FileIO.readRange(path,off,length),name);
+    off:=dataOffset(entry,FileIO.readRange(path,entry.offset,30));
+    bytes:=unpack(entry,FileIO.readRange(path,off,entry.compressed));
   end readMember;
 end ZIP;

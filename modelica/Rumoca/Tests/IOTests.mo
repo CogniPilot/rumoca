@@ -1,6 +1,6 @@
 within Rumoca.Tests;
-model ParsingTests "Stored, fixed and dynamic Huffman blocks with overlapping back references"
-  import Rumoca.Parsing.Deflate.inflate;
+model IOTests "Stored, fixed and dynamic Huffman blocks with overlapping back references"
+  import Rumoca.IO.Deflate.inflate;
 protected
   constant Integer expected[96]={if mod(i,5)==0 then mod(i,37) else mod(i,7) for i in 0:95};
   constant Integer fixed[64]={99,96,100,98,102,97,101,99,96,100,226,2,81,252,32,158,8,144,
@@ -15,4 +15,4 @@ initial algorithm
   assert(max(abs(inflate({1,4,0,251,255,0,13,10,255},4)-{0,13,10,255}))==0,"Stored binary octets changed");
   assert(max(abs(inflate(fixed,96)-expected))==0,"Invalid fixed Huffman output");
   assert(max(abs(inflate(dynamic,96)-expected))==0,"Invalid dynamic Huffman output");
-end ParsingTests;
+end IOTests;

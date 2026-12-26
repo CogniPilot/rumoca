@@ -1,4 +1,4 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 function offset "One-based position in the flat data vector for a Modelica subscript tuple"
   input Header metadata;
   input Integer subscripts[size(metadata.shape,1)];

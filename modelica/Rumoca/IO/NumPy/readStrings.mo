@@ -1,4 +1,4 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 function readStrings "Read printable ASCII names from a fixed-width Unicode NPY array"
   input Integer bytes[:];
   output String values[:];
@@ -12,6 +12,6 @@ algorithm
       if codes[i,n]<>0 then break; end if;
       n:=n-1;
     end while;
-    values[i]:=Rumoca.Parsing.Bytes.ascii(codes[i,:],1,n);
+    values[i]:=Rumoca.IO.Bytes.ascii(codes[i,:],1,n);
   end for;
 end readStrings;

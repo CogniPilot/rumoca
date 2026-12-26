@@ -1,4 +1,4 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 function encoding "Validate a scalar dtype against the payload size"
   input Header h;
   input Integer length;
