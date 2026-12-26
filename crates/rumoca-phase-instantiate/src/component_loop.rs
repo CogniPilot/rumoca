@@ -49,7 +49,8 @@ pub(super) fn instantiate_effective_components(
         imports: imports.attributes,
     };
 
-    for (name, comp) in effective_components {
+    let instance_scope = ctx.current_path();
+    for (name, comp) in component_order(tree, effective_components) {
         if mark_disabled_component_if_needed(comp, name, ctx, condition_scope, overlay)? {
             continue;
         }
@@ -67,7 +68,8 @@ pub(super) fn instantiate_effective_components(
             ctx.mod_env(),
             effective_components,
             tree,
-            Resolvers::new(resolve_effective_components_for_eval, &ctx.scope_paths()),
+            Resolvers::new(resolve_effective_components_for_eval, &ctx.scope_paths())
+                .with_instance_integers(&instance_scope, &ctx.known_int_params),
         );
         let type_info = lookup_type_info(tree, comp, &type_name)?;
         if dims.as_ref().is_some_and(|dims| !dims.is_empty())
@@ -123,6 +125,73 @@ pub(super) fn instantiate_effective_components(
         ctx.pop_path();
     }
     Ok(())
+}
+
+/// MLS §§5.3, 7.2. A modifier can select a field of a record declared later
+/// in the same class. Instantiate its source before the consumer so the
+/// selected occurrence has its effective parameter values. Leave the class
+/// declaration map (in particular record constructor order) unchanged.
+fn component_order<'a>(
+    tree: &ast::ClassTree,
+    components: &'a IndexMap<String, ast::Component>,
+) -> Vec<(&'a String, &'a ast::Component)> {
+    use rumoca_core::{ClassType, Variability};
+
+    let records = components
+        .values()
+        .enumerate()
+        .filter(|(_, component)| {
+            matches!(
+                component.variability,
+                Variability::Constant(_) | Variability::Parameter(_)
+            ) && component
+                .type_def_id
+                .and_then(|id| tree.get_class_by_def_id(id))
+                .is_some_and(|class| class.class_type == ClassType::Record)
+        })
+        .filter_map(|(index, component)| Some((component.def_id?, index)))
+        .collect::<rustc_hash::FxHashMap<_, _>>();
+    if records.is_empty() {
+        return components.iter().collect();
+    }
+    let mut order = Vec::with_capacity(components.len());
+    let mut seen = vec![false; components.len()];
+    let mut stack = Vec::new();
+    for index in 0..components.len() {
+        stack.push((index, false));
+        while let Some((index, visited)) = stack.pop() {
+            let entry = components
+                .get_index(index)
+                .expect("index in the same component map");
+            if visited {
+                order.push(entry);
+            } else if !seen[index] {
+                // A cycle supplies no extra fact: only an already evaluated
+                // parameter can answer a structural query.
+                seen[index] = true;
+                stack.push((index, true));
+                let sources = record_dependencies(entry.1).filter_map(|id| records.get(&id));
+                stack.extend(sources.filter(|&&i| !seen[i]).map(|&i| (i, false)));
+            }
+        }
+    }
+    order
+}
+
+/// Follow the same direct selection as a whole-record modifier. Looking
+/// through arbitrary arithmetic would also pull forward records whose
+/// components are merely read by an ordinary value binding.
+fn record_dependencies(component: &ast::Component) -> impl Iterator<Item = DefId> + '_ {
+    component
+        .modifications
+        .values()
+        .chain(&component.binding)
+        .filter_map(|expression| {
+            let ast::Expression::ComponentReference(reference) = expression else {
+                return None;
+            };
+            reference.parts.first()?.def_id
+        })
 }
 
 ///

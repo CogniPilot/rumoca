@@ -1095,7 +1095,17 @@ fn eval_integer_shape_component_ref(
         resolvers,
     };
     if let Some(binding) = super::class_lookup::integer_binding(comp_ref, env) {
-        return binding.evaluate(recurse);
+        // A projected field can have a modifier whose right side only
+        // resolves in the enclosing record. Reuse its settled occurrence
+        // value for this exact instance, never a same-named ancestor.
+        return binding.evaluate(recurse).or_else(|| {
+            let [part] = comp_ref.parts.as_slice() else {
+                return None;
+            };
+            let facts = resolvers.instance_integers?;
+            let path = facts.scope.child(part.ident.text.as_ref());
+            facts.values.get(&path.to_flat_string()).copied()
+        });
     }
 
     if let Some(value) = super::eval_integer_class_redeclare_field_ref(comp_ref, env, depth, None) {

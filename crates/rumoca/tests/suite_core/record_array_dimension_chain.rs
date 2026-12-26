@@ -69,3 +69,63 @@ fn a_record_array_dimension_through_an_enumeration_chain_expands() {
     );
     assert!(!flat.variables.contains_key(&VarName::new("pipe.states.p")));
 }
+
+#[test]
+fn forwarded_record_dimensions_use_the_selected_source_instance() {
+    let source = r#"
+model SelectedDimensions
+  record Data
+    parameter Integer n;
+  end Data;
+  record Bank
+    parameter Data first;
+    parameter Data second;
+    parameter Data entries[2,2] =
+      {{if i == j then first else second for j in 1:2} for i in 1:2};
+  end Bank;
+  model Sink
+    Real a;
+    Real b;
+  equation
+    a = time + 1;
+    b = a*a;
+  end Sink;
+  model Branch
+    Sink sink[data.n];
+    parameter Data data;
+  end Branch;
+  model Layer
+    parameter Data data;
+    Branch branch(data=data);
+  end Layer;
+  parameter Bank bank(first(n=2), second(n=3));
+  Layer layer[2,2](data=bank.entries);
+end SelectedDimensions;
+"#;
+    let reversed = source.replace(
+        "  parameter Bank bank(first(n=2), second(n=3));\n  Layer layer[2,2](data=bank.entries);",
+        "  Layer layer[2,2](data=bank.entries);\n  parameter Bank bank(first(n=2), second(n=3));",
+    );
+    assert_selected_dimensions(source);
+    assert_selected_dimensions(&reversed);
+}
+
+fn assert_selected_dimensions(source: &str) {
+    let compiler = Compiler::new().model("SelectedDimensions");
+    let flat = compiler
+        .compile_str_flat(source, "SelectedDimensions.mo")
+        .expect("the projected record fields determine the component extents");
+    for (i, j, n) in [(1, 1, 2), (1, 2, 3), (2, 1, 3), (2, 2, 2)] {
+        for k in 1..=4 {
+            let name = format!("layer[{i},{j}].branch.sink[{k}].b");
+            assert_eq!(
+                flat.variables.contains_key(&VarName::new(&name)),
+                k <= n,
+                "{name}"
+            );
+        }
+    }
+    compiler
+        .compile_str(source, "SelectedDimensions.mo")
+        .expect("each expanded component must contribute both scalar equations");
+}

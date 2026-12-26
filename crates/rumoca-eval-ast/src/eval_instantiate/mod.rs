@@ -59,12 +59,19 @@ pub type ClassComponents = std::rc::Rc<IndexMap<String, ast::Component>>;
 /// included.
 pub type ClassComponentsFn = fn(&ast::ClassTree, &ast::ClassDef) -> ClassComponents;
 
+#[derive(Clone, Copy)]
+struct InstanceIntegers<'a> {
+    scope: &'a ast::QualifiedName,
+    values: &'a FxHashMap<String, i64>,
+}
+
 /// What evaluation asks of the phase that runs it: a class's effective
 /// components, and the path of the scope a modification was written in.
 #[derive(Clone, Copy)]
 pub struct Resolvers<'a> {
     class_components: ClassComponentsFn,
     scope_paths: &'a dyn ast::ScopePaths,
+    instance_integers: Option<InstanceIntegers<'a>>,
     outer_values: OuterValues<'a>,
 }
 
@@ -73,8 +80,20 @@ impl<'a> Resolvers<'a> {
         Self {
             class_components,
             scope_paths,
+            instance_integers: None,
             outer_values: OuterValues::default(),
         }
+    }
+
+    /// Parameter and constant values already established in enclosing instances.
+    #[must_use]
+    pub fn with_instance_integers(
+        mut self,
+        scope: &'a ast::QualifiedName,
+        values: &'a FxHashMap<String, i64>,
+    ) -> Self {
+        self.instance_integers = Some(InstanceIntegers { scope, values });
+        self
     }
 
     /// The class's resolved inner instance values (MLS §5.4).
@@ -1379,14 +1398,19 @@ fn eval_integer_record_field_ref(
 
     // MLS §§7.2, 12.6: a whole-record binding owns its field values, including
     // constructor arguments. Declaration defaults cannot replace that binding.
-    if root_comp.modifications.get(field_name).is_none()
-        && let Some(binding) = env
-            .mod_env
-            .get(&ast::QualifiedName::from_ident(root_name))
+    if root_comp.modifications.get(field_name).is_none() {
+        let modifier = env.mod_env.get(&ast::QualifiedName::from_ident(root_name));
+        if let Some(value) = modifier
+            .and_then(|binding| record_integers::scoped_field(binding, field_name, env.resolvers))
+        {
+            return Some(value);
+        }
+        if let Some(binding) = modifier
             .map(|value| &value.value)
             .or(root_comp.binding.as_ref())
-    {
-        return record_integers::eval_bound_field(binding, &comp_ref.parts[1], env, depth + 1);
+        {
+            return record_integers::eval_bound_field(binding, &comp_ref.parts[1], env, depth + 1);
+        }
     }
 
     // MLS §7.1: the record's fields include the inherited ones, so iterate its

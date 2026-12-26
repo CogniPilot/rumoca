@@ -450,24 +450,34 @@ fn collect_scoped_record_aliases(
         if target_qn.parts.len() != 1 {
             continue;
         }
-        let source_expr = mod_value.source.as_ref().unwrap_or(&mod_value.value);
-        let ast::Expression::ComponentReference(comp_ref) = source_expr else {
-            continue;
-        };
-        let Some(target_relative) = component_ref_to_dotted_no_subscripts(comp_ref) else {
+        let Some(target) = scoped_alias_target(mod_value, Some(instance_scope), scope_paths)?
+        else {
             continue;
         };
         let alias_name = instance_scope.join(target_qn).to_flat_string();
-        let target_scope = match mod_value.written_scope() {
-            Some(scope) => ast::scope_path(scope_paths, scope)?,
-            None => instance_scope.clone(),
-        };
-        let target_name = target_scope
-            .join(&ast::QualifiedName::from_dotted(&target_relative))
-            .to_flat_string();
+        let target_name = target.to_flat_string();
         aliases.push((alias_name, target_name));
     }
     Ok(aliases)
+}
+
+/// MLS §7.2.4. Look up the written record, preserving which array element
+/// the modifier selects. An explicit source scope always owns its references.
+pub(super) fn scoped_alias_target(
+    binding: &ast::ModificationValue,
+    instance_scope: Option<&ast::QualifiedName>,
+    scope_paths: &dyn ast::ScopePaths,
+) -> Result<Option<ast::QualifiedName>, ast::UnknownScope> {
+    let source = binding.source.as_ref().unwrap_or(&binding.value);
+    let ast::Expression::ComponentReference(reference) = source else {
+        return Ok(None);
+    };
+    let name = ast::QualifiedName::from_component_reference(reference);
+    let target = match binding.written_scope() {
+        Some(scope) => Some(ast::scope_path(scope_paths, scope)?.join(&name)),
+        None => instance_scope.map(|scope| scope.join(&name)),
+    };
+    Ok(target)
 }
 
 fn propagate_integer_alias(
