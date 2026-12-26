@@ -199,7 +199,6 @@ impl Port {
     ) -> io::Result<()> {
         let (mut scenery, inputs, names) = self.setup(outputs, solids)?;
         let mut input_names = Some(inputs);
-        let mut pacer = rumoca_view::StepPacer::default();
         let mut clock = playback::Playback::default();
         let mut pending: Option<(f64, std::time::Instant)> = None;
         let query = json!({"command":"values","names":names}).to_string();
@@ -227,9 +226,9 @@ impl Port {
                 input_names: input_names.take(),
             }));
             if let Some((dt, start)) = pending.take() {
-                pacer.observe(dt, start.elapsed().as_secs_f64());
+                clock.observe(dt, start.elapsed());
             }
-            let Some((request, requested)) = clock.next(&rx) else {
+            let Some((request, dt)) = clock.next(&rx) else {
                 break;
             };
             if request.reset {
@@ -251,7 +250,6 @@ impl Port {
                 )?;
                 self.read("ok")?;
             }
-            let dt = pacer.interval(requested);
             writeln!(self.writer, "{}", json!({"command":"step","dt":dt}))?;
             self.read("ok")?;
             pending = Some((dt, start));

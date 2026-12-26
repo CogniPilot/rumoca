@@ -116,6 +116,16 @@ impl Player {
     pub fn interval(&self, requested: f64) -> f64 {
         self.pacer.interval(requested)
     }
+    pub fn tick(&mut self, now_ms: f64, speed: f64) -> f64 {
+        let now = std::time::Duration::from_secs_f64(now_ms * 0.001);
+        self.pacer.tick(now, speed)
+    }
+
+    pub fn wait_ms(&self, now_ms: f64) -> f64 {
+        let now = std::time::Duration::from_secs_f64(now_ms * 0.001);
+        self.pacer.wait(now).as_secs_f64() * 1000.
+    }
+
     pub fn observe(&mut self, advanced: f64, wall: f64) {
         self.pacer.observe(advanced, wall);
     }

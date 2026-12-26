@@ -1,24 +1,24 @@
-//! The simulation worker owns its clock. Presentation reads the latest completed frame.
+//! Wait for a command or the next solver release, independently of presentation.
 use super::Request;
+use rumoca_view::StepPacer;
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
 
-const PERIOD: Duration = Duration::from_nanos(16_666_667);
-
 #[derive(Default)]
 pub(super) struct Playback {
     command: Request,
-    last: Option<Instant>,
+    epoch: Option<Instant>,
+    pacer: StepPacer,
 }
 
 impl Playback {
     pub fn next(&mut self, commands: &Receiver<Request>) -> Option<(&Request, f64)> {
         loop {
-            let received = match self.last {
+            let received = match self.epoch {
                 None => Some(commands.recv().ok()?),
-                Some(last) => match commands.recv_timeout(PERIOD.saturating_sub(last.elapsed())) {
+                Some(epoch) => match commands.recv_timeout(self.pacer.wait(epoch.elapsed())) {
                     Ok(update) => Some(update),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return None,
@@ -30,31 +30,37 @@ impl Playback {
         }
     }
 
+    pub fn observe(&mut self, dt: f64, elapsed: Duration) {
+        self.pacer.observe(dt, elapsed.as_secs_f64());
+    }
+
     fn accept(&mut self, received: Option<Request>, now: Instant) -> Option<f64> {
         if let Some(command) = received {
             self.command = command;
         }
         if self.command.reset || self.command.speed == 0. {
-            self.last = None;
+            self.epoch = None;
+            self.pacer.tick(Duration::ZERO, 0.);
             return self.command.reset.then_some(0.);
         }
-        let elapsed = now.duration_since(*self.last.get_or_insert(now));
-        if elapsed < PERIOD {
-            return None;
-        }
-        self.last = Some(now);
-        Some(elapsed.as_secs_f64().min(0.1) * self.command.speed)
+        let elapsed = now.duration_since(*self.epoch.get_or_insert(now));
+        let dt = self.pacer.tick(elapsed, self.command.speed);
+        (dt > 0.).then_some(dt)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const PERIOD: Duration = Duration::from_nanos(16_666_667);
 
     #[test]
     fn steps_without_a_draw_and_discards_paused_time() {
         let mut clock = Playback::default();
         let start = Instant::now();
+        for _ in 0..20 {
+            clock.observe(1., Duration::from_millis(1));
+        }
         let command = |speed| {
             Some(Request {
                 speed,
@@ -80,6 +86,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(clock.accept(Some(reset), resume + PERIOD), Some(0.));
-        assert!(clock.last.is_none());
+        assert!(clock.epoch.is_none());
     }
 }
