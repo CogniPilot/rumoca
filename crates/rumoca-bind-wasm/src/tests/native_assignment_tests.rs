@@ -125,8 +125,11 @@ fn prepare_native_assignments_uses_issued_two_stage_modelica_values() {
             .read(&store, pointers[0] as usize, &mut bytes)
             .unwrap();
         let values = bytes
-            .chunks_exact(8)
-            .map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect::<Vec<_>>();
         let layout = &artifact["var_layout"]["bindings"];
         let gray_start = layout["gray"]["Y"]["index"].as_u64().unwrap() as usize;

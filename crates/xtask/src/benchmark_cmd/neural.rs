@@ -46,9 +46,14 @@ fn agreement(actual: &Path, expected: &[u8]) -> Result<f64> {
         "FP32 output size differs"
     );
     let (mut error, mut norm) = (0., 0.);
-    for (a, b) in data.chunks_exact(4).zip(expected.chunks_exact(4)) {
-        let x = f64::from(f32::from_le_bytes(a.try_into()?));
-        let y = f64::from(f32::from_le_bytes(b.try_into()?));
+    for (&a, &b) in data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0)
+    {
+        let x = f64::from(f32::from_le_bytes(a));
+        let y = f64::from(f32::from_le_bytes(b));
         ensure!(x.is_finite() && y.is_finite(), "nonfinite output");
         error += (x - y) * (x - y);
         norm += y * y;

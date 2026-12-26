@@ -96,8 +96,11 @@ fn typed_map_native_schedule_late_fault_preserves_complete_public_y_and_p() {
                 assert_eq!(actual.0, 0);
                 assert_eq!(actual.1[0].to_bits(), parameters[0].to_bits());
                 let expected = expected
-                    .chunks_exact(8)
-                    .map(|b| f64::from_le_bytes(b.try_into().unwrap()));
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(f64::from_le_bytes);
                 assert_eq!(
                     actual.1[1..]
                         .iter()

@@ -157,8 +157,11 @@ impl Runner {
             )
             .unwrap();
         let bits = self.memory.data(&self.store)[self.scratch..self.scratch + outputs * 8]
-            .chunks_exact(8)
-            .map(|v| u64::from_le_bytes(v.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(u64::from_le_bytes)
             .collect();
         (status, bits)
     }
@@ -215,8 +218,11 @@ fn compact_call_points_keep_strided_inputs_sparse_outputs_and_ieee_bits() {
         assert_eq!(runner.run(&y, &p, expected.len()), (0, expected));
         assert_eq!(*runner.store.data(), 3 * (iteration + 1));
         let inputs = runner.memory.data(&runner.store)[..runner.scratch]
-            .chunks_exact(8)
-            .map(|v| u64::from_le_bytes(v.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(u64::from_le_bytes)
             .collect::<Vec<_>>();
         assert_eq!(
             inputs,

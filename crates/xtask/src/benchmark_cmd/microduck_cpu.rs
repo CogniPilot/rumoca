@@ -241,8 +241,11 @@ fn measure(fixture: &Path, out: &Path, core: usize) -> Result<Value> {
 
 fn cells(bytes: &[u8]) -> impl Iterator<Item = f64> + '_ {
     bytes
-        .chunks_exact(8)
-        .map(|cell| f64::from_le_bytes(cell.try_into().expect("eight bytes")))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(f64::from_le_bytes)
 }
 
 fn check_trace(run: &Path) -> Result<Value> {
@@ -263,7 +266,7 @@ fn check_trace(run: &Path) -> Result<Value> {
     let mut counts = [0; 6];
     let mut errors = [0_f64; 2];
     let mut reference = cells(&fixture[fixture.len() - expected_len..]);
-    for (tick, record) in trace.chunks_exact(62 * 8).enumerate() {
+    for (tick, record) in trace.as_chunks::<{ 62 * 8 }>().0.iter().enumerate() {
         let mut row = cells(record);
         let count = row.next().context("contact count missing")?;
         ensure!(

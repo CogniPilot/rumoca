@@ -97,8 +97,11 @@ fn pack(cells: &[u64]) -> Vec<u8> {
 }
 fn unpack(bytes: &[u8]) -> Vec<u64> {
     bytes
-        .chunks_exact(8)
-        .map(|cell| u64::from_le_bytes(cell.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(u64::from_le_bytes)
         .collect()
 }
 

@@ -119,8 +119,11 @@ fn run_cells(runner: &mut Runner, inputs: [f64; 3]) -> (i32, Vec<u64>) {
     (
         status,
         memory[..24]
-            .chunks_exact(8)
-            .map(|cell| u64::from_le_bytes(cell.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(u64::from_le_bytes)
             .collect(),
     )
 }

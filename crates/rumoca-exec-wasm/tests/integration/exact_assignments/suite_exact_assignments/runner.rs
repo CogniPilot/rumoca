@@ -112,8 +112,11 @@ impl Runner {
         (
             status,
             output
-                .chunks_exact(8)
-                .map(|cell| f64::from_le_bytes(cell.try_into().unwrap()))
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .copied()
+                .map(f64::from_le_bytes)
                 .collect(),
         )
     }
@@ -135,8 +138,11 @@ impl Runner {
         (
             status,
             output
-                .chunks_exact(8)
-                .map(|cell| f64::from_le_bytes(cell.try_into().unwrap()))
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .copied()
+                .map(f64::from_le_bytes)
                 .collect(),
         )
     }

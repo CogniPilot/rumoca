@@ -446,8 +446,11 @@ fn read_values(
     let mut y = vec![0u8; abi.y_bytes];
     instance.memory.read(&instance.store, 0, &mut y)?;
     let y_values: Vec<f64> = y
-        .chunks_exact(8)
-        .map(|c| f64::from_le_bytes(c.try_into().expect("8 bytes")))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(f64::from_le_bytes)
         .collect();
     let tail_from = y_values.len().saturating_sub(8);
     let y_head = y_values
@@ -720,8 +723,10 @@ impl FrameSource {
         Ok(Frame {
             rgb: rgb.iter().map(|&b| f64::from(b)).collect(),
             depth: depth
-                .chunks_exact(2)
-                .map(|c| f64::from(u16::from_le_bytes([c[0], c[1]])))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| f64::from(u16::from_le_bytes(pair)))
                 .collect(),
         })
     }

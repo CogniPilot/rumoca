@@ -236,8 +236,11 @@ impl ProgramRunner {
         let mut p = vec![0; bytes.len()];
         self.memory.read(&self.store, self.p, &mut p).unwrap();
         let p = p
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect();
         (status, y, p)
     }
@@ -312,8 +315,11 @@ impl ProgramRunner {
         (
             status,
             output
-                .chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .copied()
+                .map(f64::from_le_bytes)
                 .collect(),
             lanes,
         )

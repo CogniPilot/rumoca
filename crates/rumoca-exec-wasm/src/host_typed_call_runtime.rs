@@ -134,9 +134,7 @@ fn write_cells(
 }
 
 fn read_cells(bytes: &[u8], cells: &mut [u64]) {
-    for (bytes, cell) in bytes.chunks_exact(8).zip(cells) {
-        let mut word = [0; 8];
-        word.copy_from_slice(bytes);
+    for (&word, cell) in bytes.as_chunks::<8>().0.iter().zip(cells) {
         *cell = u64::from_le_bytes(word);
     }
 }

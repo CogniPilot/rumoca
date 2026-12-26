@@ -45,8 +45,11 @@ pub(super) fn execute(bytes: &[u8], y: &[f64], p: &[f64], outputs: usize) -> Vec
         .unwrap();
     let mut out = vec![0u8; outputs * 8];
     memory.read(&store, out_start, &mut out).unwrap();
-    out.chunks_exact(8)
-        .map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap()))
+    out.as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(f64::from_le_bytes)
         .collect()
 }
 

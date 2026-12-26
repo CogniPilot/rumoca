@@ -155,7 +155,7 @@ impl Scanner<'_> {
             .binary_search_by_key(&start, Extent::at)
             .ok()
             .and_then(|found| self.body.spans[found].scratch_end(start, offset))
-            .map_or(u32::MAX, |to| to);
+            .unwrap_or(u32::MAX);
         Span { from: offset, to }
     }
 

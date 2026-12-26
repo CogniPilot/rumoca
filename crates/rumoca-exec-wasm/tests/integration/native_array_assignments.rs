@@ -339,12 +339,15 @@ impl Program {
             .call(&mut self.store, (0, self.p_start as i32, 0., -1, -1))
             .unwrap();
         let actual = &self.memory.data(&self.store)[..y.len() * 8];
-        for (index, (bytes, value)) in actual.chunks_exact(8).zip(expected).enumerate() {
-            assert_eq!(
-                u64::from_le_bytes(bytes.try_into().unwrap()),
-                value.to_bits(),
-                "slot {index}"
-            );
+        for (index, (bytes, value)) in actual
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .zip(expected)
+            .enumerate()
+        {
+            assert_eq!(u64::from_le_bytes(bytes), value.to_bits(), "slot {index}");
         }
         assert_eq!(
             self.store.data(),

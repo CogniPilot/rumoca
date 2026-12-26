@@ -45,12 +45,15 @@ fn real_extrema_ignore_single_nan_and_preserve_admissible_equal_operand_bits() {
         assert_eq!(status, 0);
         let canonical = oracle(&table, &site, &inputs).unwrap();
         for ((actual, expected), operator) in output
-            .chunks_exact(8)
-            .zip(canonical.chunks_exact(8))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .zip(canonical.as_chunks::<8>().0.iter().copied())
             .zip(["min", "max"])
         {
-            let actual = f64::from_le_bytes(actual.try_into().unwrap());
-            let expected = f64::from_le_bytes(expected.try_into().unwrap());
+            let actual = f64::from_le_bytes(actual);
+            let expected = f64::from_le_bytes(expected);
             if lhs.is_nan() && rhs.is_nan() {
                 assert!(actual.is_nan() && expected.is_nan());
             } else if lhs == rhs {

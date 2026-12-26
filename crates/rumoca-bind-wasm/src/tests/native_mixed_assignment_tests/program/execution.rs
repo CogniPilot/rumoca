@@ -68,8 +68,11 @@ impl ProgramExecution {
             .read(&self.store, self.y_offset, &mut bytes)
             .unwrap();
         bytes
-            .chunks_exact(8)
-            .map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect()
     }
 
