@@ -9,7 +9,7 @@
 //!
 //! Adapted from the column sharing in hess_columns, NablaEngine
 //! (Copyright 2026 The NablaEngine Authors, Apache-2.0).
-//! https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+//! <https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py>
 //! Here a shortest path over row boundaries also chooses the tile height.
 
 /// Each lane of a band visits `first..end` at the given stride.
