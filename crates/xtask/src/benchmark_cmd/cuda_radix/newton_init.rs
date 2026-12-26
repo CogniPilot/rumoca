@@ -160,7 +160,7 @@ pub(crate) struct NewtonInitArgs {
     #[arg(long, requires = "direct_scatter")]
     fused_scatter: bool,
     /// After exact replay, separately time ordinary FP32 atomics for Hessian and transpose.
-    #[arg(long, requires_all = ["fused_scatter", "ppo_epochs", "rollout_samples"])]
+    #[arg(long, requires_all = ["fused_scatter", "atomic_learner", "atomic_timing"])]
     compare_atomic_scatter: bool,
     /// Use CUDA warps to pack plane contacts, assemble connect rows, and allocate contact rows.
     #[arg(long, requires = "standalone_rollout")]
@@ -180,7 +180,7 @@ pub(crate) struct NewtonInitArgs {
     #[arg(long, requires_all = ["warp_gradient", "scatter_capacity", "rollout_samples"])]
     fit_scatter: bool,
     /// Time warmed rollouts, including any requested policy and PPO updates.
-    #[arg(long, requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, group = "atomic_timing", requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
     rollout_samples: Option<u32>,
     /// Independent worlds per timed batch. Each policy decision advances four physics ticks.
     #[arg(long, default_value_t = DEFAULT_WORLDS as u32, requires = "rollout_samples", value_parser = clap::value_parser!(u32).range(1..=8192))]
@@ -191,9 +191,12 @@ pub(crate) struct NewtonInitArgs {
     /// Verify one 24-decision MJLab PPO update using a 4.1 model trace and 4.2 policy capture.
     #[arg(long, num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
         requires_all = ["standalone_rollout", "trace"],
-        conflicts_with_all = ["ppo_epochs", "rollout_samples", "compare_atomic_scatter",
-                              "estimate_time", "calibrate_gradient"])]
+        conflicts_with_all = ["ppo_epochs", "rollout_samples", "estimate_time", "calibrate_gradient"])]
     mjlab_update: Vec<PathBuf>,
+    /// Time this many complete MJLab updates after verifying the ordered replay.
+    #[arg(long, groups = ["atomic_learner", "atomic_timing"], requires = "mjlab_update",
+        conflicts_with = "mjlab_recorded_physics", value_parser = clap::value_parser!(u32).range(1..=1000))]
+    mjlab_samples: Option<u32>,
     /// Diagnose the MJLab update with recorded 4.2 tick states in place of native Newton.
     #[arg(long, requires = "mjlab_update")]
     mjlab_recorded_physics: bool,
@@ -201,7 +204,7 @@ pub(crate) struct NewtonInitArgs {
     #[arg(long, default_value_t = 6, requires_all = ["policy_build", "rollout_samples"])]
     rollout_decisions: u32,
     /// Train the hosted linear policy for this many full-batch PPO epochs per rollout.
-    #[arg(long, requires = "policy_build", value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, group = "atomic_learner", requires = "policy_build", value_parser = clap::value_parser!(u32).range(1..))]
     ppo_epochs: Option<u32>,
     /// Consecutive rollout and PPO updates per timed sample, carrying weights and Adam state.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
@@ -333,6 +336,9 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
             run.args(extra);
             if !args.mjlab_update.is_empty() {
                 run.arg("--mjlab-update").args(&args.mjlab_update);
+            }
+            if let Some(samples) = args.mjlab_samples {
+                run.arg("--mjlab-samples").arg(samples.to_string());
             }
             if args.mjlab_recorded_physics {
                 run.arg("--mjlab-recorded-physics");

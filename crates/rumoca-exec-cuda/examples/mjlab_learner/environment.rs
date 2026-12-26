@@ -24,6 +24,9 @@ pub(crate) struct Ports {
 pub(crate) trait Environment {
     fn start(&mut self) -> Result<Ports>;
     fn advance(&mut self, step: usize) -> Result<()>;
+    fn reset(&mut self) -> Result<()>;
+    fn step(&mut self, step: usize) -> Result<()>;
+    fn audit(&mut self, atomic: bool) -> Result<()>;
 }
 
 pub(super) struct Bridge<'e> {
@@ -77,7 +80,28 @@ impl<'e> Bridge<'e> {
         )
     }
 
+    pub(super) fn reset(&mut self, rollout: &Rollout<'_>) -> Result<()> {
+        self.environment.reset()?;
+        self.observe(rollout, 0)
+    }
+
+    pub(super) fn audit(&mut self, atomic: bool) -> Result<()> {
+        self.environment.audit(atomic)
+    }
+
     pub(super) fn advance(&mut self, rollout: &Rollout<'_>, step: usize) -> Result<()> {
+        self.publish(rollout, step)?;
+        self.environment.advance(step)?;
+        self.observe(rollout, step as u32 + 1)
+    }
+
+    pub(super) fn step(&mut self, rollout: &Rollout<'_>, step: usize) -> Result<()> {
+        self.publish(rollout, step)?;
+        self.environment.step(step)?;
+        self.observe(rollout, step as u32 + 1)
+    }
+
+    fn publish(&self, rollout: &Rollout<'_>, step: usize) -> Result<()> {
         if step >= STEPS {
             return Err("actor exceeded the recorded horizon".into());
         }
@@ -90,8 +114,6 @@ impl<'e> Bridge<'e> {
             ACTIONS,
             &[rollout.actions.data, p.action],
             &[p.parameter_stride, step as u32],
-        )?;
-        self.environment.advance(step)?;
-        self.observe(rollout, step as u32 + 1)
+        )
     }
 }

@@ -17,19 +17,28 @@ pub(super) struct Normalizer<'a> {
 
 impl<'a> Normalizer<'a> {
     pub(super) fn initial(driver: &'a CudaDriver) -> Result<Self> {
-        let feature = |initial: f32| -> Result<Buffer<'a>> {
-            let tensor = Buffer::matrix(driver, 1, INPUTS[0])?;
-            driver.copy_h2d(tensor.data, &[initial; INPUTS[0] as usize])?;
-            Ok(tensor)
+        let feature = || Buffer::matrix(driver, 1, INPUTS[0]);
+        let result = Self {
+            mean: feature()?,
+            deviation: feature()?,
+            variance: feature()?,
+            count: Buffer::matrix(driver, 1, 2)?,
         };
-        let count = Buffer::matrix(driver, 1, 2)?;
-        driver.copy_bytes_h2d(count.data, &0i64.to_le_bytes())?;
-        Ok(Self {
-            mean: feature(0.0)?,
-            deviation: feature(1.0)?,
-            variance: feature(1.0)?,
-            count,
-        })
+        result.reset()?;
+        Ok(result)
+    }
+
+    pub(super) fn reset(&self) -> Result<()> {
+        let driver = self.mean.driver;
+        for (tensor, value) in [
+            (&self.mean, 0.0f32),
+            (&self.deviation, 1.0),
+            (&self.variance, 1.0),
+        ] {
+            driver.copy_h2d(tensor.data, &[value; INPUTS[0] as usize])?;
+        }
+        driver.copy_bytes_h2d(self.count.data, &0i64.to_le_bytes())?;
+        Ok(())
     }
 
     pub(super) fn update(
@@ -53,6 +62,24 @@ impl<'a> Normalizer<'a> {
             ],
             &[rows],
         )
+    }
+
+    pub(super) fn audit(&self, rows: u32) -> Result<()> {
+        let mut count = [0u8; 8];
+        self.count
+            .driver
+            .copy_bytes_d2h(&mut count, self.count.data)?;
+        if i64::from_le_bytes(count) != i64::from(rows) {
+            return Err("incomplete observation update".into());
+        }
+        for field in [&self.mean, &self.deviation, &self.variance] {
+            let mut values = [0.0f32; INPUTS[0] as usize];
+            field.driver.copy_d2h(&mut values, field.data)?;
+            if values.iter().any(|v| !v.is_finite()) {
+                return Err("nonfinite observation statistics".into());
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn verify(&self, dir: &Path, network: &str, rows: u32) -> Result<()> {

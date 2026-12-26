@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Raw MJLab physics frames for an untimed, uninterrupted 24-decision rollout.
+//! Raw MJLab physics frames for an uninterrupted 24-decision rollout.
 
 use crate::{
     CUdeviceptr, CudaDriver, DOFS, Result, WORD,
@@ -31,10 +31,13 @@ impl Addresses {
     }
 
     fn check_statuses(&self, driver: &CudaDriver, errors: &mut Vec<String>) -> Result<()> {
-        // These are separate from the Euler overflow word. Some are cleared on
-        // the next graph submission, so check them before advancing any world.
+        // These faults and the separate Euler overflow word accumulate until reset.
         let mut bytes = vec![0; world_count() * WORD];
-        for (stage, ptr) in self.statuses {
+        for (stage, ptr) in self
+            .statuses
+            .into_iter()
+            .chain([("overflow", self.overflow)])
+        {
             driver.copy_bytes_d2h(&mut bytes, ptr)?;
             if let Some((world, status)) = first_fault(&bytes) {
                 errors.push(format!(
@@ -55,6 +58,14 @@ fn first_fault(bytes: &[u8]) -> Option<(usize, u32)> {
         .map(u32::from_le_bytes)
         .enumerate()
         .find(|&(_, status)| status != 0)
+}
+
+fn first_nonfinite(bytes: &[u8]) -> Option<usize> {
+    bytes
+        .as_chunks::<WORD>()
+        .0
+        .iter()
+        .position(|word| !f32::from_le_bytes(*word).is_finite())
 }
 
 fn read(path: &Path, size: usize) -> Result<Vec<u8>> {
@@ -84,13 +95,7 @@ impl Field {
     ) -> Result<Self> {
         let size = frames * world_count() * width * WORD;
         let bytes = read(&root.join(format!("{name}.bin")), size)?;
-        if !integer
-            && bytes
-                .as_chunks::<WORD>()
-                .0
-                .iter()
-                .any(|word| !f32::from_le_bytes(*word).is_finite())
-        {
+        if !integer && first_nonfinite(&bytes).is_some() {
             return Err(format!("nonfinite MJLab physics field {name}").into());
         }
         Ok(Self {
@@ -152,6 +157,30 @@ impl Field {
         }
         Ok(())
     }
+
+    fn audit_final(
+        &self,
+        driver: &CudaDriver,
+        address: CUdeviceptr,
+        atomic: bool,
+        errors: &mut Vec<String>,
+    ) -> Result<()> {
+        let stride = world_count() * self.width * WORD;
+        if !atomic {
+            return self.check(driver, address, self.bytes.len() / stride - 1, errors);
+        }
+        let mut actual = vec![0; stride];
+        driver.copy_bytes_d2h(&mut actual, address)?;
+        if let Some(index) = first_nonfinite(&actual) {
+            errors.push(format!(
+                "nonfinite atomic {} at world {} component {}",
+                self.name,
+                index / self.width,
+                index % self.width
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct Witness {
@@ -159,7 +188,7 @@ pub(super) struct Witness {
     state: [Field; 4],
     controls: Field,
     stages: [Field; 6],
-    diagnostics: [Field; 3],
+    diagnostics: [Field; 2],
 }
 
 impl Witness {
@@ -209,7 +238,7 @@ impl Witness {
                 stage("qacc_smooth", DOFS)?,
                 stage("qfrc_constraint", DOFS)?,
             ],
-            diagnostics: [counter("solver_niter")?, counter("nefc")?, overflow],
+            diagnostics: [counter("solver_niter")?, counter("nefc")?],
         })
     }
 
@@ -227,8 +256,28 @@ impl Witness {
     pub(super) fn initialize(&self, driver: &CudaDriver, addresses: &Addresses) -> Result<()> {
         self.set_state(driver, addresses, 0)?;
         driver.copy_bytes_h2d(addresses.controls, &vec![0; world_count() * MOTORS * WORD])?;
-        driver.copy_bytes_h2d(addresses.overflow, &vec![0; world_count() * WORD])?;
+        let clear = vec![0; world_count() * WORD];
+        driver.copy_bytes_h2d(addresses.overflow, &clear)?;
+        for (_, ptr) in addresses.statuses {
+            driver.copy_bytes_h2d(ptr, &clear)?;
+        }
         Ok(())
+    }
+
+    pub(super) fn audit(
+        &self,
+        driver: &CudaDriver,
+        addresses: &Addresses,
+        atomic: bool,
+    ) -> Result<()> {
+        let mut errors = Vec::new();
+        addresses.check_statuses(driver, &mut errors)?;
+        for (field, ptr) in self.state.iter().zip(addresses.state()) {
+            field.audit_final(driver, ptr, atomic, &mut errors)?;
+        }
+        self.controls
+            .audit_final(driver, addresses.controls, atomic, &mut errors)?;
+        report(TICKS - 1, errors)
     }
 
     pub(super) fn check_controls(
@@ -268,7 +317,7 @@ impl Witness {
         for (field, ptr) in self.state.iter().zip(addresses.state()) {
             field.check(driver, ptr, tick + 1, &mut errors)?;
         }
-        let counters = [addresses.iterations, addresses.nefc, addresses.overflow];
+        let counters = [addresses.iterations, addresses.nefc];
         for (field, ptr) in self.diagnostics.iter().zip(counters) {
             field.check(driver, ptr, tick, &mut errors)?;
         }
@@ -286,6 +335,23 @@ fn report(tick: usize, errors: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atomic_audit_rejects_nonfinite_components_but_accepts_finite_roundoff() {
+        let samples = [0.0_f32, -0.0, f32::EPSILON, f32::MAX];
+        assert_eq!(
+            first_nonfinite(samples.map(f32::to_le_bytes).as_flattened()),
+            None
+        );
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut invalid = samples;
+            invalid[2] = bad;
+            assert_eq!(
+                first_nonfinite(invalid.map(f32::to_le_bytes).as_flattened()),
+                Some(2)
+            );
+        }
+    }
 
     #[test]
     fn iteration_limit_flags_in_later_worlds_fail_the_no_overflow_witness() {

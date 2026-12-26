@@ -41,9 +41,14 @@ pub(crate) struct Config {
     #[arg(long, conflicts_with = "calibrate_scatter")]
     pub(crate) atomic_scatter: bool,
     /// Verify one MJLab PPO update with the supplied generated modules and capture.
-    #[arg(long, num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
-        conflicts_with_all = ["estimate_time", "calibrate_gradient", "calibrate_scatter", "atomic_scatter"])]
+    #[arg(long, group = "learner", num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
+        conflicts_with_all = ["estimate_time", "calibrate_gradient", "calibrate_scatter"])]
     pub(crate) mjlab_update: Vec<PathBuf>,
+    /// Time complete MJLab updates with the native physics graph.
+    #[arg(long, requires = "mjlab_update", conflicts_with = "mjlab_recorded_physics",
+        required_if_eq_all = [("learner", "mjlab_update"), ("atomic_scatter", "true")],
+        value_parser = clap::value_parser!(u32).range(1..=1000))]
+    pub(crate) mjlab_samples: Option<u32>,
     /// Replay captured physics ticks for MJLab policy diagnostics.
     #[arg(long, requires = "mjlab_update")]
     pub(crate) mjlab_recorded_physics: bool,
@@ -122,6 +127,25 @@ fn mjlab_options_precede_the_ordered_stage_paths() {
         ])
         .is_err()
     );
+}
+
+#[test]
+fn atomic_mjlab_timing_requires_live_samples() {
+    let update = &["test", "--mjlab-update", "build", "capture", "library"][..];
+    let timed = &["--mjlab-samples", "8"][..];
+    let atomic = &["--atomic-scatter"][..];
+    assert!(Config::try_parse_from(["test", "--atomic-scatter"]).is_ok());
+    assert!(Config::try_parse_from(["test", "--mjlab-samples", "8"]).is_err());
+    assert!(
+        Config::try_parse_from([update, timed, &["--mjlab-recorded-physics"]].concat()).is_err()
+    );
+    for extra in [&[][..], atomic] {
+        let args =
+            Config::try_parse_from([update, timed, extra, &["image", "trace"]].concat()).unwrap();
+        assert_eq!(args.mjlab_samples, Some(8));
+        assert_eq!(args.atomic_scatter, !extra.is_empty());
+        assert_eq!(args.replay[0], "image");
+    }
 }
 
 #[test]

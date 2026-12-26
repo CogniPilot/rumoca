@@ -300,6 +300,30 @@ fn mjlab_update_excludes_hosted_training_and_timing() -> anyhow::Result<()> {
 }
 
 #[test]
+fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::Result<()> {
+    let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
+    let update = &["--mjlab-update", "build", "capture", "library"][..];
+    let timing = &["--mjlab-samples", "7"][..];
+    let atomic = &["--compare-atomic-scatter"][..];
+    let fused = &["--warp-gradient", "--direct-scatter", "--fused-scatter"][..];
+    assert!(parse(timing).is_err());
+    for count in ["0", "1", "1000", "1001"] {
+        let flags = [update, &["--mjlab-samples", count]].concat();
+        assert_eq!(parse(&flags).is_ok(), matches!(count, "1" | "1000"));
+    }
+    assert!(parse(&[update, timing, &["--mjlab-recorded-physics"]].concat()).is_err());
+    assert!(parse(&[update, atomic, fused].concat()).is_err());
+    assert!(parse(&[update, timing, atomic].concat()).is_err());
+    let with_replay = [update, timing, atomic, fused, &["--replay-stages", "old"]].concat();
+    let args = parse(&with_replay)?.options;
+    assert!(args.compare_atomic_scatter);
+    assert_eq!(args.mjlab_samples, Some(7));
+    rollout_batch::validate(&args)?;
+    assert!(parse(&[&with_replay[..], &["--row-counter", "counter"]].concat()).is_err());
+    Ok(())
+}
+
+#[test]
 fn mjlab_uses_the_capture_width_and_flat_task_limits() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -637,6 +661,12 @@ fn atomic_scatter_needs_a_separate_checked_ppo_timing() -> anyhow::Result<()> {
         "--rollout-samples",
         "9",
     ]);
+    for missing in ["--ppo-epochs", "--rollout-samples"] {
+        let mut incomplete = cli.clone();
+        let offset = incomplete.iter().position(|&v| v == missing).unwrap();
+        incomplete.drain(offset..offset + 2);
+        assert!(Cli::try_parse_from(incomplete).is_err());
+    }
     assert!(Cli::try_parse_from(&cli)?.options.compare_atomic_scatter);
     cli.extend(["--training-updates", "2"]);
     let flags = Cli::try_parse_from(cli)?.options;

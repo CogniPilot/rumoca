@@ -3,6 +3,8 @@
 
 //! Persistent parameters, reverse pass and Adam state for one network.
 
+mod audit;
+
 use super::{
     Blas, Buffer, Checks, CudaGraphSection, Operators, Pass, Result, STEPS, clip::Clip,
     environment::Bridge, launch, rollout::Rollout, update_checks::UpdateChecks,
@@ -92,7 +94,11 @@ pub(super) struct Network<'a> {
 fn parameters<'s, 'a>(pass: &'s Pass<'a>, scale: Option<&'s Buffer<'a>>) -> Vec<&'s Buffer<'a>> {
     scale
         .into_iter()
-        .chain(pass.layers.iter().flat_map(|l| [&l.weight, &l.bias]))
+        .chain(
+            pass.layers
+                .iter()
+                .flat_map(|l| [l.weight.as_ref(), l.bias.as_ref()]),
+        )
         .collect()
 }
 
@@ -107,14 +113,12 @@ impl<'a> Network<'a> {
         mut bridge: Option<Bridge<'_>>,
     ) -> Result<Self> {
         let driver = ops.driver;
-        let mut pass = Pass::new(driver, rollout.worlds, outputs)?;
+        let pass = Pass::new(driver, rollout.worlds, outputs)?;
         pass.load_weights(&dir.join("000"))?;
         let mut scale = None;
-        let mut params = Vec::new();
         if outputs > 1 {
             let sigma = Buffer::matrix(driver, 1, outputs)?;
             sigma.load(&dir.join("000"), "std_param")?;
-            params.push(State::new("std_param".into(), &sigma)?);
             scale = Some(sigma);
         }
         let mut checks = Checks::default();
@@ -140,8 +144,21 @@ impl<'a> Network<'a> {
             }
         }
         drop(graph);
-        let rows = rollout.rows;
-        pass.resize_batch(rows)?;
+        Self::training(pass.with_rows(rollout.rows)?, scale, rev, checks)
+    }
+
+    pub(super) fn training(
+        pass: Pass<'a>,
+        scale: Option<Buffer<'a>>,
+        rev: &Reverse,
+        checks: Checks,
+    ) -> Result<Self> {
+        let driver = pass.observations.driver;
+        let rows = pass.rows;
+        let mut params = Vec::new();
+        if let Some(sigma) = &scale {
+            params.push(State::new("std_param".into(), sigma)?);
+        }
         let mut grad_affine = Vec::new();
         let mut grad_elu = Vec::new();
         for (index, layer) in pass.layers.iter().enumerate() {
@@ -163,6 +180,21 @@ impl<'a> Network<'a> {
             clip,
             checks,
         })
+    }
+
+    pub(super) fn reset(&self, dir: &Path) -> Result<()> {
+        self.pass.load_weights(dir)?;
+        self.pass.normalizer.reset()?;
+        if let Some(scale) = &self.scale {
+            scale.load(dir, "std_param")?;
+        }
+        for state in &self.params {
+            let zeros = vec![0.0f32; state.first.count];
+            for value in [&state.first, &state.second] {
+                value.driver.copy_h2d(value.data, &zeros)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn scale_gradient(&self) -> &Buffer<'a> {

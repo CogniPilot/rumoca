@@ -3965,6 +3965,35 @@ status flags on each tick. A mismatch aborts the run. Both checks require
 one uninterrupted episode with no resets or overflow. They synchronize
 and compare intermediate results and cannot be used for timing.
 
+### Time a native first MJLab update
+
+Use the same arguments and a fresh output directory. The ordered check
+must succeed before the timed samples and the optional atomic process.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/mlp-timing" "${check_mjlab[@]}" \
+  --mjlab-samples 7 --compare-atomic-scatter
+```
+
+Each process discards one warmup. Each sample starts from the same
+checkpoint, zero Adam moments and reset state. The timed interval covers
+the actor and critic at each decision, Gaussian sampling from device
+noise, motor control, live physics, reward and observation collection,
+critic bootstrap, returns, advantage normalization, 20 PPO minibatches,
+both observation statistics updates and final CUDA synchronization.
+Training and inference share device parameters. The clock excludes
+initialization, reset, generating the random draws and permutation,
+and reading back results. Each sample repeats the first update.
+
+Ordered samples must match the final state, actions, returns, parameters,
+moments and statistics bitwise. Unordered samples use ordinary FP32 atomics
+for Hessian and generalized force accumulation. They check for finite
+values, faults, completion and unexpected episode termination, and report
+the largest absolute difference in a parameter or moment against the
+ordered reference. A throughput comparison against a continuously running
+trainer also needs matched random generation and episode resets.
+
 ## Run locally
 
 Prepare the MSL 4.1.0 source root and a directory with the inputs listed in

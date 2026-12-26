@@ -2,12 +2,12 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Run the RSL-RL policy and the Modelica drive on the same device. The
-//! diagnostic mode supplies each pose, while the integrated run supplies
-//! only the reset state and audits every subsequent tick.
+//! diagnostic mode supplies each pose. The integrated run supplies only
+//! the reset state. Timed samples defer checks until the update completes.
 
 use super::{Addresses, Drive, Graph, Signals, offset, witness::Witness};
 use crate::{
-    CudaGraph, Result, Source,
+    CudaGraph, Result, Source, WORD,
     learner::enqueue,
     mjlab_learner::{
         self,
@@ -15,7 +15,7 @@ use crate::{
     },
     resident_limits::config,
     rollout::{DECIMATION, ticks},
-    worlds,
+    world_count, worlds,
 };
 use rumoca_exec_cuda::CudaDriver;
 
@@ -25,6 +25,7 @@ struct Task<'a> {
     reference: Witness,
     physics: Option<&'a CudaGraph<'a>>,
     signals: Signals,
+    initial_parameters: Vec<f64>,
     observations: Vec<Graph<'a>>,
     drive: Vec<Graph<'a>>,
     next: usize,
@@ -43,11 +44,57 @@ fn bindings(signals: &Signals) -> Result<Ports> {
     })
 }
 
+impl Task<'_> {
+    fn check_complete(&self) -> Result<()> {
+        if self.next * DECIMATION != ticks() {
+            return Err("incomplete MJLab trajectory".into());
+        }
+        self.signals
+            .check(self.driver, self.drive.len() + self.observations.len())
+    }
+}
+
 impl Environment for Task<'_> {
     fn start(&mut self) -> Result<Ports> {
-        self.reference.initialize(self.driver, &self.addresses)?;
-        self.observations[0].enqueue(false)?;
+        self.reset()?;
         bindings(&self.signals)
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.next = 0;
+        self.reference.initialize(self.driver, &self.addresses)?;
+        // Restore the Modelica starts, including zero previous action. Mark
+        // every refresh unwritten so a skipped launch cannot inherit success.
+        self.driver
+            .copy_h2d(self.signals.p, &self.initial_parameters)?;
+        let count = self.drive.len() + self.observations.len();
+        self.driver.copy_bytes_h2d(
+            self.signals.status,
+            &vec![0xff; count * world_count() * WORD],
+        )?;
+        self.observations[0].enqueue(false)?;
+        self.driver.synchronize()?;
+        Ok(())
+    }
+
+    fn step(&mut self, step: usize) -> Result<()> {
+        let graph = self
+            .physics
+            .ok_or("cannot time MJLab with recorded physics")?;
+        if step != self.next || step + 1 >= self.observations.len() {
+            return Err("unexpected MJLab controller decision".into());
+        }
+        for tick in step * DECIMATION..(step + 1) * DECIMATION {
+            self.drive[tick].enqueue(false)?;
+            enqueue([graph])?;
+        }
+        self.next += 1;
+        self.observations[self.next].enqueue(false)
+    }
+
+    fn audit(&mut self, atomic: bool) -> Result<()> {
+        self.check_complete()?;
+        self.reference.audit(self.driver, &self.addresses, atomic)
     }
 
     fn advance(&mut self, step: usize) -> Result<()> {
@@ -86,6 +133,10 @@ pub(crate) fn verify_update(
         return Err("missing MJLab update paths".into());
     };
     let reference = Witness::load(capture)?;
+    let recorded = options.mjlab_recorded_physics;
+    if recorded && options.mjlab_samples.is_some() {
+        return Err("cannot time MJLab with recorded physics".into());
+    }
     let Drive {
         signals,
         gather,
@@ -112,23 +163,30 @@ pub(crate) fn verify_update(
         let refresh = signals.refresh(source, ticks() + step, 0)?;
         observations.push(Graph::plain(source, &[gather.stage(), refresh.stage()])?);
     }
-    let recorded = options.mjlab_recorded_physics;
+    let mut initial_parameters = vec![0.0; world_count() * signals.layout.p];
+    source.device.copy_d2h(&mut initial_parameters, signals.p)?;
     let mut task = Task {
         driver: source.device,
         addresses: a,
         reference,
         physics: (!recorded).then_some(physics),
         signals,
+        initial_parameters,
         observations,
         drive,
         next: 0,
     };
-    mjlab_learner::verify(source.device, paths, Some(&mut task))?;
-    if task.next * DECIMATION != ticks() {
-        return Err("incomplete MJLab trajectory".into());
+    mjlab_learner::run(
+        source.device,
+        paths,
+        Some(&mut task),
+        options.mjlab_samples,
+        source.atomic_scatter,
+    )?;
+    if options.mjlab_samples.is_some() {
+        return Ok(());
     }
-    task.signals
-        .check(source.device, ticks() + task.observations.len())?;
+    task.check_complete()?;
     let mode = if recorded {
         "recorded poses, physics excluded"
     } else {

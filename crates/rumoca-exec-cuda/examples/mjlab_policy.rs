@@ -15,5 +15,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| "expected generated modules, MJLab capture and cuBLASLt library")?;
-    mjlab_learner::verify(&CudaDriver::new()?, &[build, capture, library], None)
+    mjlab_learner::run(
+        &CudaDriver::new()?,
+        &[build, capture, library],
+        None,
+        None,
+        false,
+    )
 }

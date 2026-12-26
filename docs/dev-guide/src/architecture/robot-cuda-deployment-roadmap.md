@@ -1324,6 +1324,34 @@ words equal. This establishes numerical parity for the first deterministic
 update with no resets. It does not establish identical instructions,
 default Warp arithmetic, timing or parity across multiple updates.
 
+#### Four-world neural policy timing
+
+The [timed first update](../../../../examples/benchmarks/agibot_speed/README.md#time-a-native-first-mjlab-update)
+repeated the four-world check with one RTX 3090 executable, one discarded
+warmup and seven measured samples per mode. Each sample collected 96
+transitions, including 384 physics ticks, and ran 20 PPO minibatches.
+The interval starts after reset and ends after both normalizers update
+and CUDA synchronizes. Verification runs outside that interval.
+
+| Native reductions | Median ms | Range in ms | Transitions/s |
+| --- | ---: | ---: | ---: |
+| Ordered | 101.040 | 99.045–101.696 | 950.12 |
+| FP32 atomics | 88.492 | 87.466–91.101 | 1,084.84 |
+
+Changing only Hessian and generalized force accumulation increased
+throughput by 1.1418×. The largest absolute difference in an updated
+parameter or Adam moment against the ordered capture was 0.00190616.
+Every ordered sample reproduced the final state and learner checks.
+The atomic run does not establish long-term policy quality.
+
+A separate `mjlab-agibot --worlds 4 --updates 1 --repeats 7` run with
+default Warp 4.2.0 measured 179.02 transitions/s (median 536.24 ms,
+range 408.99–660.05 ms). The host was heavily loaded. MJLab includes
+random generation, reporting reductions and an extra synchronization
+before PPO. Rumoca uses device-resident draws and a fixed permutation.
+These runs do not isolate physics performance or demonstrate a sustained
+training speedup at large batch sizes.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

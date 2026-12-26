@@ -108,15 +108,25 @@ impl<'a> Source<'a> {
         calibrate: bool,
     ) -> Result<Self> {
         let standalone = root.join("standalone_rollout").try_exists()?;
-        let atomic_scatter = resident_limits::config().atomic_scatter;
-        if atomic_scatter
-            && !(standalone
+        let config = resident_limits::config();
+        let atomic_scatter = config.atomic_scatter;
+        if atomic_scatter {
+            // xtask submits MJLab atomic samples only after the ordered process
+            // succeeds. Hosted PPO stores its timing and update module on disk.
+            let timed_replay = if config.mjlab_update.is_empty() {
+                root.join("native_ns.bin").is_file() && root.join("policy_update.cubin").is_file()
+            } else {
+                config.mjlab_samples.is_some() && !config.mjlab_recorded_physics
+            };
+            if !(standalone
                 && root.join("fused_scatter").is_file()
                 && root.join("direct_scatter").is_file()
-                && root.join("native_ns.bin").is_file()
-                && root.join("policy_update.cubin").is_file())
-        {
-            return Err("atomic scatter needs a completed deterministic fused PPO replay".into());
+                && timed_replay)
+            {
+                return Err(
+                    "atomic scatter needs a completed deterministic fused PPO replay".into(),
+                );
+            }
         }
         let direct_scatter = if root.join("direct_scatter").try_exists()? {
             if !standalone || !root.join("warp_gradient").try_exists()? {

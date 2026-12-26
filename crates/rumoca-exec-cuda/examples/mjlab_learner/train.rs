@@ -3,6 +3,9 @@
 
 //! A single minibatch graph reused for every epoch, with a shared KL schedule.
 
+mod timing;
+pub(super) use timing::Timing;
+
 use super::{
     Blas, Buffer, CudaGraphSection, EPOCHS, MINIBATCHES, Operators, Result, STEPS,
     environment::{Bridge, Environment},
@@ -11,7 +14,7 @@ use super::{
     rollout::{ACTIONS, Rollout},
     update_checks::UpdateChecks,
 };
-use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
+use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph};
 use std::path::Path;
 
 struct Batch<'a> {
@@ -39,9 +42,7 @@ impl<'a> Batch<'a> {
         let tensor = |cols| Buffer::matrix(driver, rows, cols);
         let rate = Buffer::matrix(driver, 1, 2)?;
         let steps = Buffer::matrix(driver, 1, 1)?;
-        driver.copy_h2d(rate.data, &[0.001f64])?;
-        driver.copy_h2d(steps.data, &[0.0f32])?;
-        Ok(Self {
+        let batch = Self {
             actions: tensor(ACTIONS)?,
             old_mean: tensor(ACTIONS)?,
             old_std: tensor(ACTIONS)?,
@@ -59,7 +60,16 @@ impl<'a> Batch<'a> {
             value: driver.get_function(grad, "mlp_value_grad")?,
             mean_kl: driver.get_function(grad, "mlp_mean_kl")?,
             schedule: driver.get_function(sched, "mlp_schedule")?,
-        })
+        };
+        batch.reset()?;
+        Ok(batch)
+    }
+
+    fn reset(&self) -> Result<()> {
+        let driver = self.rate.driver;
+        driver.copy_h2d(self.rate.data, &[0.001f64])?;
+        driver.copy_bytes_h2d(self.steps.data, &0u32.to_le_bytes())?;
+        Ok(())
     }
 
     fn check_inputs(&self, dir: &Path) -> Result<()> {
@@ -174,37 +184,7 @@ pub(super) fn verify_update(
     let mut critic = Network::start(ops, blas, &rev, &capture.join("critic"), &rollout, 1, None)?;
     rollout.prepare(&dir)?;
     let mut checks = UpdateChecks::default();
-    // The graph retains fixed device addresses. All parameters, moments and
-    // schedule state stay live until the last synchronized invocation.
-    let graph = unsafe {
-        driver.build_graph_with_capture(
-            &[CudaGraphSection::Capture],
-            |_, stream| -> Result<()> {
-                rollout.gather(
-                    stream,
-                    &batch.steps,
-                    [
-                        &actor.pass.observations,
-                        &critic.pass.observations,
-                        &batch.actions,
-                        &batch.old_mean,
-                        &batch.old_std,
-                        &batch.old_log,
-                        &batch.old_values,
-                        &batch.advantages,
-                        &batch.returns,
-                    ],
-                )?;
-                actor.pass.forward(ops, blas, stream)?;
-                critic.pass.forward(ops, blas, stream)?;
-                batch.loss_gradients(&actor, &critic, &rev, stream)?;
-                critic.backward(ops, blas, &rev, stream)?;
-                actor.backward(ops, blas, &rev, stream)?;
-                actor.step(&rev, stream, &batch.corrections)?;
-                critic.step(&rev, stream, &batch.corrections)
-            },
-        )?
-    };
+    let graph = batch_graph(ops, blas, &rev, &rollout, &batch, &actor, &critic)?;
     for i in 0..EPOCHS * MINIBATCHES {
         let a = capture.join(format!("actor/{:03}", STEPS + i));
         let c = capture.join(format!("critic/{:03}", STEPS + i + 1));
@@ -225,4 +205,46 @@ pub(super) fn verify_update(
     actor.finish(worlds, ACTIONS)?;
     critic.finish(worlds, 1)?;
     checks.finish(worlds)
+}
+
+fn batch_graph<'d>(
+    ops: &Operators<'d>,
+    blas: &Blas<'_>,
+    rev: &Reverse,
+    rollout: &Rollout<'_>,
+    batch: &Batch<'_>,
+    actor: &Network<'_>,
+    critic: &Network<'_>,
+) -> Result<CudaGraph<'d>> {
+    // The graph retains fixed device addresses. All parameters, moments and
+    // schedule state stay live until the last synchronized invocation.
+    unsafe {
+        ops.driver.build_graph_with_capture(
+            &[CudaGraphSection::Capture],
+            |_, stream| -> Result<()> {
+                rollout.gather(
+                    stream,
+                    &batch.steps,
+                    [
+                        &actor.pass.observations,
+                        &critic.pass.observations,
+                        &batch.actions,
+                        &batch.old_mean,
+                        &batch.old_std,
+                        &batch.old_log,
+                        &batch.old_values,
+                        &batch.advantages,
+                        &batch.returns,
+                    ],
+                )?;
+                actor.pass.forward(ops, blas, stream)?;
+                critic.pass.forward(ops, blas, stream)?;
+                batch.loss_gradients(actor, critic, rev, stream)?;
+                critic.backward(ops, blas, rev, stream)?;
+                actor.backward(ops, blas, rev, stream)?;
+                actor.step(rev, stream, &batch.corrections)?;
+                critic.step(rev, stream, &batch.corrections)
+            },
+        )
+    }
 }

@@ -26,6 +26,7 @@ use std::{
     ffi::c_void,
     path::{Path, PathBuf},
     ptr,
+    rc::Rc,
 };
 use verify::Checks;
 
@@ -171,15 +172,15 @@ impl<'a> Operators<'a> {
 }
 
 struct Layer<'a> {
-    weight: Buffer<'a>,
-    bias: Buffer<'a>,
+    weight: Rc<Buffer<'a>>,
+    bias: Rc<Buffer<'a>>,
     affine: Buffer<'a>,
     activation: Option<Buffer<'a>>,
 }
 
 struct Pass<'a> {
     observations: Buffer<'a>,
-    normalizer: Normalizer<'a>,
+    normalizer: Rc<Normalizer<'a>>,
     normalized: Buffer<'a>,
     layers: Vec<Layer<'a>>,
     rows: u32,
@@ -193,15 +194,15 @@ impl<'a> Pass<'a> {
             let hidden = INPUTS.get(index + 1);
             let width = hidden.copied().unwrap_or(outputs);
             layers.push(Layer {
-                weight: buffer(width, inputs)?,
-                bias: buffer(1, width)?,
+                weight: Rc::new(buffer(width, inputs)?),
+                bias: Rc::new(buffer(1, width)?),
                 affine: buffer(rows, width)?,
                 activation: hidden.map(|&n| buffer(rows, n)).transpose()?,
             });
         }
         Ok(Self {
             observations: buffer(rows, INPUTS[0])?,
-            normalizer: Normalizer::initial(driver)?,
+            normalizer: Rc::new(Normalizer::initial(driver)?),
             normalized: buffer(rows, INPUTS[0])?,
             layers,
             rows,
@@ -218,19 +219,29 @@ impl<'a> Pass<'a> {
 
     // The batch changes shape after bootstrap. Keep the initial parameters and
     // first-update normalization state in their original device allocations.
-    fn resize_batch(&mut self, rows: u32) -> Result<()> {
+    fn with_rows(&self, rows: u32) -> Result<Self> {
         let driver = self.observations.driver;
-        self.observations = Buffer::matrix(driver, rows, INPUTS[0])?;
-        self.normalized = Buffer::matrix(driver, rows, INPUTS[0])?;
-        for layer in &mut self.layers {
+        let mut layers = Vec::with_capacity(self.layers.len());
+        for layer in &self.layers {
             let width = layer.bias.count.try_into()?;
-            layer.affine = Buffer::matrix(driver, rows, width)?;
-            if layer.activation.is_some() {
-                layer.activation = Some(Buffer::matrix(driver, rows, width)?);
-            }
+            layers.push(Layer {
+                weight: Rc::clone(&layer.weight),
+                bias: Rc::clone(&layer.bias),
+                affine: Buffer::matrix(driver, rows, width)?,
+                activation: layer
+                    .activation
+                    .as_ref()
+                    .map(|_| Buffer::matrix(driver, rows, width))
+                    .transpose()?,
+            });
         }
-        self.rows = rows;
-        Ok(())
+        Ok(Self {
+            observations: Buffer::matrix(driver, rows, INPUTS[0])?,
+            normalizer: Rc::clone(&self.normalizer),
+            normalized: Buffer::matrix(driver, rows, INPUTS[0])?,
+            layers,
+            rows,
+        })
     }
 
     fn linear(&self, index: usize) -> Result<Linear> {
@@ -296,10 +307,12 @@ impl<'a> Pass<'a> {
     }
 }
 
-pub(crate) fn verify(
+pub(crate) fn run(
     driver: &CudaDriver,
     paths: &[PathBuf],
     environment: Option<&mut dyn Environment>,
+    samples: Option<u32>,
+    atomic: bool,
 ) -> Result<()> {
     let [build, capture, library] = paths else {
         return Err("expected generated modules, MJLab capture and cuBLASLt library".into());
@@ -318,5 +331,21 @@ pub(crate) fn verify(
         driver.load_cubin(&build.join("schedule/mlp_schedule.cubin"))?,
         driver.load_cubin(&build.join("returns/mlp_returns.cubin"))?,
     ];
-    train::verify_update(&ops, &blas, modules, capture, worlds, environment)
+    let Some(samples) = samples else {
+        if atomic {
+            return Err("atomic runs require a timed replay".into());
+        }
+        return train::verify_update(&ops, &blas, modules, capture, worlds, environment);
+    };
+    let task = environment.ok_or("timing requires live GPU physics")?;
+    if !atomic {
+        train::verify_update(&ops, &blas, modules, capture, worlds, Some(task))?;
+        task.audit(false)?;
+    }
+    let timing = train::Timing {
+        samples,
+        atomic,
+        worlds,
+    };
+    timing.run(&ops, &blas, modules, capture, task)
 }

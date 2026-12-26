@@ -187,7 +187,7 @@ impl<'a> Rollout<'a> {
         }
     }
 
-    pub(super) fn prepare(&self, dir: &Path) -> Result<()> {
+    pub(super) fn estimate(&self) -> Result<()> {
         let driver = self.returns.driver;
         launch(
             driver,
@@ -213,13 +213,13 @@ impl<'a> Rollout<'a> {
             &[&self.raw, &self.advantages],
             &[self.returns.count.try_into()?],
         )?;
-        driver.synchronize()?;
-        self.rewards.verify(dir, "rewards")?;
-        self.dones.verify(dir, "dones")?;
-        self.actions.verify(dir, "actions")?;
-        self.old_log.verify(dir, "old_log_prob")?;
-        self.returns.verify(dir, "returns")?;
-        self.advantages.verify(dir, "advantages")?;
+        Ok(())
+    }
+
+    pub(super) fn prepare(&self, dir: &Path) -> Result<()> {
+        self.estimate()?;
+        self.returns.driver.synchronize()?;
+        self.verify(dir)?;
         println!(
             "Rollout: {} transitions, sampled actions, log probabilities, returns and normalized advantages exact",
             self.returns.count
@@ -227,12 +227,48 @@ impl<'a> Rollout<'a> {
         Ok(())
     }
 
-    pub(super) fn finish(&self, dir: &Path, actor: &Pass<'_>, critic: &Pass<'_>) -> Result<()> {
+    pub(super) fn verify(&self, dir: &Path) -> Result<()> {
+        self.rewards.verify(dir, "rewards")?;
+        self.dones.verify(dir, "dones")?;
+        self.actions.verify(dir, "actions")?;
+        self.old_log.verify(dir, "old_log_prob")?;
+        self.returns.verify(dir, "returns")?;
+        self.advantages.verify(dir, "advantages")
+    }
+
+    pub(super) fn audit_atomic(&self) -> Result<()> {
+        for tensor in [
+            &self.dones,
+            &self.rewards,
+            &self.actions,
+            &self.old_log,
+            &self.returns,
+            &self.advantages,
+        ] {
+            let mut data = vec![0.0f32; tensor.count];
+            tensor.driver.copy_d2h(&mut data, tensor.data)?;
+            if data.iter().any(|v| !v.is_finite()) {
+                return Err("nonfinite atomic rollout".into());
+            }
+            if tensor.data == self.dones.data && data.iter().any(|&v| v != 0.0) {
+                return Err("atomic rollout needs a reset".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn update_statistics(&self, actor: &Pass<'_>, critic: &Pass<'_>) -> Result<()> {
         let count = self.worlds * STEPS as u32;
         for pass in [actor, critic] {
             pass.normalizer
                 .update(self.stats, &self.observations, count)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn finish(&self, dir: &Path, actor: &Pass<'_>, critic: &Pass<'_>) -> Result<()> {
+        let count = self.worlds * STEPS as u32;
+        self.update_statistics(actor, critic)?;
         self.observations.driver.synchronize()?;
         actor.normalizer.verify(dir, "actor", count)?;
         critic.normalizer.verify(dir, "critic", count)?;
