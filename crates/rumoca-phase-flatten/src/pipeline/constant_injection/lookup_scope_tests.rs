@@ -31,6 +31,21 @@ fn subscript_dot_name_still_resolves_with_parent_scope() {
     );
 }
 
+#[test]
+fn scoped_lookup_walks_whole_segments_and_prefers_the_nearest_exposure() {
+    let mut values = rustc_hash::FxHashMap::default();
+    values.insert("k".to_string(), 1);
+    values.insert("a.k".to_string(), 2);
+    values.insert("a.b[i.j].k".to_string(), 3);
+    values.insert("a.b[i.k".to_string(), 4);
+    assert_eq!(lookup_with_scope("k", "a.b[i.j].c", &values), Some(3));
+    assert_eq!(lookup_with_scope(".k", ".a..b[i.j].c", &values), Some(3));
+    values.remove("a.b[i.j].k");
+    assert_eq!(lookup_with_scope("k", "a.b[i.j].c", &values), Some(2));
+    assert_eq!(lookup_with_scope("k", "other", &values), Some(1));
+    assert_eq!(lookup_with_scope("z", "a", &values), None);
+}
+
 fn token(text: &str) -> Token {
     Token {
         text: Arc::from(text.to_string()),

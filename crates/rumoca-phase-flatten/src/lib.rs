@@ -1011,10 +1011,10 @@ fn insert_with_prefix_exposure<V: Clone>(
     full_name: &str,
     value: V,
 ) {
-    map.insert(full_name.to_string(), value.clone());
     if expose_unprefixed {
-        map.entry(name.to_string()).or_insert(value);
+        map.entry(name.to_string()).or_insert_with(|| value.clone());
     }
+    map.insert(full_name.to_string(), value);
 }
 
 #[cfg(test)]
