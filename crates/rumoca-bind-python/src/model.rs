@@ -445,8 +445,7 @@ impl Model {
     ) -> ApiResult<SimPyResult> {
         if inputs.is_some() {
             return Err(ApiError::Sim(
-                "time-varying inputs= are a fast-follower (roadmap §8); not yet available"
-                    .to_string(),
+                "time-varying inputs= are not supported".to_string(),
             ));
         }
 

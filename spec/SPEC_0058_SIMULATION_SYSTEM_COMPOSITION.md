@@ -121,7 +121,6 @@ The first increment can use existing connectors and exporters.
 
 ## References
 
-- [Simulation pack roadmap](../docs/dev-guide/src/runtime/simulation-pack-roadmap.md)
 - [Simulation system composition literature review](../docs/dev-guide/src/runtime/system-composition-review.md)
 - [Rumoca Sim, Rumoca Lab and the Modelica GUI](../docs/dev-guide/src/runtime/gui-overlay-proposal.md)
 - [Modelica 3.6 connectors and connections](https://specification.modelica.org/maint/3.6/connectors-and-connections.html)

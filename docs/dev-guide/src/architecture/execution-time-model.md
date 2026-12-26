@@ -245,5 +245,4 @@ scheduling policies. [Beyond Exact](https://eprints.whiterose.ac.uk/id/eprint/24
 (DAC 2026) examines how divergent paths change block timing. Extending a
 block bound to a deployment requires bounds on work queues, solver trips,
 fallbacks, block scheduling, shared resources and host delays. Leave an
-unsupported bound unknown. The [heterogeneous execution roadmap](./heterogeneous-execution-roadmap.md#predict-gpu-execution-time)
-describes how to evaluate these assumptions for a deployment.
+unsupported bound unknown.

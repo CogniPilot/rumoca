@@ -940,9 +940,7 @@ lanes. Each of three prefix implementations matched all archived
 accelerations. Two variants reduced both
 pre-factorization barriers from 83 live registers to 65, compared with
 77 in Warp. Their first executable differences moved earlier than
-`0xb2`, so the parity build retains the existing loop. The
-[post-parity backlog](../../../docs/dev-guide/src/architecture/robot-cuda-deployment-roadmap.md#agibot-optimization-backlog-after-parity)
-records this work for the optimized target.
+`0xb2`, so the parity build retains the existing loop.
 
 Accessing the contiguous RHS and result tiles through linear indices
 also matched the archived accelerations. Applying that change to all
@@ -3620,7 +3618,7 @@ and atomic Rumoca, deterministic Warp, Warp with contact and constraint
 sorting, and default Warp. Timings go to separate files. `atomic_ns.bin`
 contains elapsed nanoseconds per update, like `native_ns.bin`.
 
-To reproduce the [369-world, 24-decision comparison](../../../docs/dev-guide/src/architecture/robot-cuda-deployment-roadmap.md#one-24-decision-episode-on-the-rtx-3090),
+To reproduce the 369-world, 24-decision comparison,
 use the same options with `--rollout-decisions 24` in place of
 `--compare-warp-ordered`. Keep the five PPO epochs in `paired_args`.
 Divide 8,856 transitions by the median update duration in seconds to

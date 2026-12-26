@@ -184,7 +184,7 @@ reduction time before compiling the second build.
 The [replay series](profiles/agibot-369-replays.txt) stores a build
 label, warm schedule prediction and five measured durations in nanoseconds
 per row. The first three rows correspond to the table above. The next
-four cover the [contact and Newton variants](../../../docs/dev-guide/src/architecture/robot-cuda-deployment-roadmap.md#contact-and-newton-variants).
+four cover the contact and Newton variants.
 The verifier divides each previous median by its warm prediction, takes
 the median ratio and applies it to the next warm prediction. It adds that
 observation only after scoring. Across six later runs this changed mean
