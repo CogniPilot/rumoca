@@ -3859,6 +3859,43 @@ Each probe collected 32 transitions. Their median rate was 603 transitions/s,
 about 6.6 ms per policy step across four worlds. The last substep in each
 probe had zero environments at the Newton iteration limit.
 
+### Check the MJLab actor and critic
+
+Record one update with the same checkout and SONIC 089 assets. Use fresh
+output directories and a single batch of 4–32 worlds. The diagnostic
+disables timing and saves little-endian binary32 tensors. Python hooks
+run only in the external reference. Set `BLAS` to the directory containing
+both `libcublasLt.so.13` and `libcublas.so.13` from the reference environment.
+The measured configuration used PyTorch 2.14.0+cu130 and nvidia-cublas
+13.1.1.3. No NVIDIA libraries are bundled.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin \
+  --python path/to/mjlab-venv/bin/python --worlds 4 --updates 1 --repeats 1 \
+  --capture-policy "$BUILD/mlp-reference"
+
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-mjlab-policy \
+  "$RUMOCA" "$BUILD/mlp-replay" --check --capture "$BUILD/mlp-reference" \
+  --cublas-lt "$BLAS/libcublasLt.so.13"
+```
+
+The second command compiles [MjlabPolicy.mo](MjlabPolicy.mo) with the
+shell's NVCC 12.9.86 for SM86. The target checks the Solve operations
+and operands before mapping `row * x + bias` to TF32-enabled cuBLAS
+and `exp(x) - 1` to `expm1f`. Physics retains its own NVCC pin.
+Rust captures separate CUDA graphs for the actor and critic at the
+rollout and minibatch sizes. Each invocation reloads the observations,
+normalizer state, weights and biases from the corresponding reference
+call. After execution the verifier compares the eight output tensors,
+including all three hidden activations.
+
+This checks 24 rollout calls per network, a bootstrap call for the
+critic and 20 minibatch calls per network. A missing call, incorrect
+shape, nonfinite value or single different bit fails verification. The
+replay excludes policy sampling, backpropagation and optimizer updates.
+It does not measure training throughput.
+
 ## Run locally
 
 Prepare the MSL 4.1.0 source root and a directory with the inputs listed in

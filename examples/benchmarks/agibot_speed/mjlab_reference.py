@@ -124,7 +124,14 @@ def measure(args, worlds):
                                 model.jnt_qposadr[joints], model.jnt_dofadr[joints])
         try:
             environment = MjlabSonic089(sim, signals, round(task.episode_length_s / seconds))
-            if args.rollout_steps is None:
+            if args.capture_policy is not None:
+                from policy_capture import PolicyCapture
+
+                if agent.num_steps_per_env != 24:
+                    raise RuntimeError("Expected a 24-decision MJLab rollout")
+                with PolicyCapture(worlds) as capture:
+                    train(environment, agent.num_steps_per_env, 1, agent.seed, config, capture=capture)
+            elif args.rollout_steps is None:
                 train(environment, agent.num_steps_per_env, 1, agent.seed, config)
                 training = profiled_training if args.profile else train
                 samples = [training(environment, agent.num_steps_per_env, args.updates, agent.seed, config)
@@ -135,6 +142,9 @@ def measure(args, worlds):
         finally:
             wp.synchronize_stream(stream)
             signals.kernel.close()
+        if args.capture_policy is not None:
+            capture.write(args.capture_policy)
+            return
     return dict(worlds=worlds, steps_per_env=args.rollout_steps or agent.num_steps_per_env,
                 measurement="rollout" if args.rollout_steps else "rollout and PPO", decision_seconds=seconds,
                 physics=asdict(task.sim.mujoco), policy=config,
@@ -152,14 +162,23 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--rollout-steps", type=int)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--capture-policy", type=Path)
     args = parser.parse_args()
+    if args.capture_policy is not None:
+        if args.updates != 1 or args.repeats != 1 or args.profile or args.rollout_steps is not None:
+            parser.error("--capture-policy requires --updates 1 --repeats 1 without --profile or --rollout-steps")
+        if len(args.worlds) != 1 or not 4 <= args.worlds[0] <= 32:
+            parser.error("--capture-policy requires one --worlds count from 4 to 32")
+        args.capture_policy.mkdir(parents=True)
     versions = {name: version(name) for name in VERSIONS}
     if versions != VERSIONS:
         raise RuntimeError(f"Expected locked reference packages {VERSIONS}, found {versions}")
     configure_torch_backends()
     wp.init()
     for worlds in args.worlds:
-        print(json.dumps(measure(args, worlds)), flush=True)
+        result = measure(args, worlds)
+        if args.capture_policy is None:
+            print(json.dumps(result), flush=True)
 
 
 if __name__ == "__main__":

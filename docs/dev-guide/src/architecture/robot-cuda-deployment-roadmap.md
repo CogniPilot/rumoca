@@ -1192,6 +1192,39 @@ This measures throughput for fixed-length episodes. The MJLab target
 also needs its multilayer networks, minibatches and in-rollout resets.
 The atomic comparison does not establish numerical parity or policy quality.
 
+After matching the Hessian seed, a separate seven-sample four-world run
+took 80.691 ms with deterministic Rumoca, 71.173 ms with atomic Rumoca
+and 84.106 ms with default Warp. Atomic Rumoca achieved 1,349 transitions/s,
+or 1.1817× default Warp throughput. The 369-world figures above predate
+the seed change.
+
+#### MJLab actor and critic forward parity
+
+The [network replay](../../../../examples/benchmarks/agibot_speed/README.md#check-the-mjlab-actor-and-critic)
+captures RSL-RL 5.5.2 during the first SONIC 089 update in MJLab
+`ee7df03` with MuJoCo Warp 4.2.0. The actor and critic take 32 features
+through 512, 256 and 128 ELU units. Their output widths are 29 and 1.
+The RTX 3090 replay compared normalization, four affine outputs and three
+activations per call. All counts below are binary32 values.
+
+| Worlds | Rows per minibatch | Actor matched / checked (44 calls) | Critic matched / checked (45 calls) |
+| ---: | ---: | ---: | ---: |
+| 4 | 24 | 1,067,328 / 1,067,328 | 1,058,500 / 1,058,500 |
+| 8 | 48 | 2,134,656 / 2,134,656 | 2,117,000 / 2,117,000 |
+
+Two deployment details affected the four-world result. Evaluating the
+negative branch with separate binary32 exponential and subtraction
+first diverged at the first activation. CUDA `expm1f` compiled with NVCC
+13.4.92 still differed. NVCC 12.9.86 matched all activations. The scalar
+critic head differed in 248 of 580 outputs with a 1 MiB SGEMM workspace.
+Binding the reference's 8,519,680 bytes fixed those differences. The
+cuBLASLt epilogue selection budget stayed at 1 MiB.
+
+Every call uses the corresponding reference weights. The first update
+uses zero means and unit deviations throughout. These checks leave
+independent normalizer updates, sampling, gradients and Adam state open.
+The linear throughput results above use a separate learner.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+#include "mlp_owners.cuh"
+
+extern "C" __global__ void mlp_broadcast_bias(const float *bias, float *result, unsigned count)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < count) result[i] = *bias;
+}
+
+extern "C" __global__ void mlp_normalize(
+    const float *x, const float *mean, const float *deviation, float *result, unsigned count)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    const unsigned feature = i % {{ solve.layout.shapes["observation"][0] }};
+    const void *in[] = {x + i, mean + feature, deviation + feature};
+    void *out[] = {result + i};
+    if (RMC_MLP_NORMALIZE(in, out, nullptr)) result[i] = NAN;
+}
+
+extern "C" __global__ void mlp_elu(const float *x, float *result, unsigned count)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    const float negative = RMC_MLP_EXPM1(x[i]);
+    const void *in[] = {x + i, &negative};
+    void *out[] = {result + i};
+    if (RMC_MLP_ELU(in, out, nullptr)) result[i] = NAN;
+}

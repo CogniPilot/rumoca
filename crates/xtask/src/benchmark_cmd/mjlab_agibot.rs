@@ -26,9 +26,19 @@ pub(crate) struct Args {
     /// Measure inference, environment, physics and PPO CUDA stream intervals.
     #[arg(long, conflicts_with = "rollout_steps")]
     profile: bool,
+    /// Record actor and critic tensors for one complete update outside timing.
+    #[arg(long, conflicts_with_all = ["profile", "rollout_steps"])]
+    capture_policy: Option<PathBuf>,
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
+    if let Some(dir) = &args.capture_policy {
+        ensure!(
+            matches!(args.worlds.as_slice(), [4..=32]) && args.updates == 1 && args.repeats == 1,
+            "policy capture requires --updates 1 --repeats 1 and one world count from 4 to 32"
+        );
+        ensure!(!dir.try_exists()?, "policy capture needs a fresh directory");
+    }
     ensure!(
         super::is_checkout_root(&args.mjlab)?
             && super::git(&args.mjlab, &["rev-parse", "HEAD"])? == MJLAB_REVISION
@@ -58,6 +68,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     }
     if args.profile {
         command.arg("--profile");
+    }
+    if let Some(dir) = &args.capture_policy {
+        command.arg("--capture-policy").arg(dir);
     }
     let status = command
         .arg("--worlds")

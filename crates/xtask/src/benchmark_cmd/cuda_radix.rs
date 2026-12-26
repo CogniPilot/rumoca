@@ -14,6 +14,7 @@ pub(crate) mod free_prefix;
 mod machine_code;
 mod mass_layout;
 mod microduck_policy;
+mod mjlab_policy;
 mod newton_init;
 mod policy_actor;
 mod policy_fixture;
@@ -53,6 +54,9 @@ pub(crate) enum CudaCommand {
     /// Verify and time the resident Modelica policy action used by hosted PPO.
     #[command(name = "cuda-policy-actor")]
     PolicyActor(Args),
+    /// Check Modelica actor and critic forwards captured during a pinned MJLab update.
+    #[command(name = "cuda-mjlab-policy")]
+    MjlabPolicy(mjlab_policy::PolicyArgs),
     /// Build and compare ordered CUDA mass product layouts on an AgiBot fixture.
     #[command(name = "cuda-mass-layout")]
     MassLayout(mass_layout::MassLayoutArgs),
@@ -73,6 +77,7 @@ impl CudaCommand {
             Self::SonicInertia(args) => sonic_inertia::run(root, args),
             Self::SonicInertiaReplay(args) => sonic_inertia::run_replay(root, args),
             Self::PolicyActor(args) => policy_actor::run(root, args),
+            Self::MjlabPolicy(args) => mjlab_policy::run(root, args),
             Self::MassLayout(args) => mass_layout::run(root, args),
             Self::SonicNewtonInit(args) => newton_init::run(root, args),
         }

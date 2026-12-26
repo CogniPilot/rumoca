@@ -173,7 +173,7 @@ class TrainingProfile:
                 for name, records in self.events.items()}
 
 
-def train(environment, steps, updates, seed, learner_config=None, profile=None):
+def train(environment, steps, updates, seed, learner_config=None, profile=None, *, capture=None):
     phase = profile.phase if profile is not None else lambda _: nullcontext()
     def synchronize():
         if environment.device.type == "cuda":
@@ -186,13 +186,16 @@ def train(environment, steps, updates, seed, learner_config=None, profile=None):
         observation = environment.observation()
     config = rollout_configuration(steps) if learner_config is None else deepcopy(learner_config)
     learner = PPO.construct_algorithm(observation, environment, config, str(environment.device))
+    if capture is not None:
+        capture.attach(learner)
+    clock = perf_counter if capture is None else lambda: 0.0
     before = {name: parameters(getattr(learner, name)) for name in ("actor", "critic")}
     losses, phases = [], []
     totals = torch.zeros(2, dtype=torch.float64, device=environment.device)
     synchronize()
-    started = perf_counter()
+    started = clock()
     for _ in range(updates):
-        begin_rollout = perf_counter()
+        begin_rollout = clock()
         with torch.inference_mode():
             for _ in range(steps):
                 with phase("policy inference"):
@@ -206,18 +209,20 @@ def train(environment, steps, updates, seed, learner_config=None, profile=None):
             with phase("compute returns"):
                 learner.compute_returns(observation)
         synchronize()
-        end_rollout = perf_counter()
+        end_rollout = clock()
         with phase("PPO update"):
             losses.append(learner.update())
         synchronize()
-        phases.append((end_rollout - begin_rollout, perf_counter() - end_rollout))
-    elapsed = perf_counter() - started
+        phases.append((end_rollout - begin_rollout, clock() - end_rollout))
+    elapsed = clock() - started
     weights = {name: parameters(getattr(learner, name)) for name in before}
     changes = {name: (weights[name] - previous).abs().max().item() for name, previous in before.items()}
     if any(not torch.isfinite(value).all() for value in [*weights.values(), reward, observation["policy"]]):
         raise RuntimeError("Nonfinite AgiBot training result")
     if any(change <= 0 for change in changes.values()) or environment.signals.status.any():
         raise RuntimeError("The Modelica policy signals or a PPO network update failed")
+    if capture is not None:
+        return
     transitions = updates * steps * environment.num_envs
     return dict(transitions=transitions, training_wall_seconds=elapsed,
                 transitions_per_wall_second=transitions / elapsed, rollout_and_update_seconds=phases,
