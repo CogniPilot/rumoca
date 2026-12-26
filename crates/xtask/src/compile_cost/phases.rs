@@ -37,6 +37,9 @@ pub(crate) const COMPARED_PHASES: [&str; 7] = [
     BUILD_PHASE,
 ];
 
+/// What perf writes in place of a count it did not take.
+const NOT_COUNTED: &str = "<not counted>";
+
 /// One slice of `perf stat -I` output: the instructions counted up to `end`
 /// seconds since the previous slice's end.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,10 +67,19 @@ pub(crate) fn parse_slices(csv: &str) -> Result<Vec<Slice>> {
         let end: f64 = end
             .parse()
             .with_context(|| format!("perf line {number}: time {end}"))?;
-        // `<not counted>` and `<not supported>` come in the count's place.
-        let instructions: u64 = count
-            .parse()
-            .with_context(|| format!("perf line {number}: count {count}"))?;
+        // `<not counted>` comes in the count's place for a slice in which
+        // the counter never ran, which perf says with a running time of 0:
+        // the process was waiting, so it ran no instruction. Anything else
+        // there (`<not supported>`, or uncounted with a running time) is no
+        // count at all.
+        let idle = *count == NOT_COUNTED && fields.get(4) == Some(&"0");
+        let instructions: u64 = if idle {
+            0
+        } else {
+            count
+                .parse()
+                .with_context(|| format!("perf line {number}: count {count}"))?
+        };
         let previous = slices.last().map_or(0.0, |slice| slice.end);
         if !(end.is_finite() && end > previous) {
             bail!("perf line {number}: time {end} is not after {previous}");
@@ -316,10 +328,28 @@ mod tests {
     }
 
     #[test]
-    fn a_count_perf_could_not_take_is_an_error() {
-        let csv = "0.010,<not counted>,,instructions:u,0,100.00,,\n";
-        let error = parse_slices(csv).unwrap_err();
-        assert!(format!("{error:#}").contains("<not counted>"), "{error:#}");
+    fn a_slice_the_process_waited_through_counts_nothing() {
+        let csv = "0.491669037,3874319,,instructions:u,4863281,100.00,,\n\
+                   0.502903248,<not counted>,,instructions:u,0,100.00,,\n\
+                   0.524900058,1195878,,instructions:u,1991271,100.00,,\n";
+        assert_eq!(
+            parse_slices(csv).unwrap(),
+            slices(&[
+                (0.491669037, 3_874_319),
+                (0.502903248, 0),
+                (0.524900058, 1_195_878),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_count_perf_could_not_take_while_the_process_ran_is_an_error() {
+        for count in ["<not counted>", "<not supported>"] {
+            let running = if count == NOT_COUNTED { "4863281" } else { "0" };
+            let csv = format!("0.010,{count},,instructions:u,{running},100.00,,\n");
+            let error = parse_slices(&csv).unwrap_err();
+            assert!(format!("{error:#}").contains(count), "{error:#}");
+        }
     }
 
     #[test]

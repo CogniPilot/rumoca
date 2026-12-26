@@ -499,13 +499,31 @@ fn compare(args: &CompareArgs, tools: &Tools) -> Result<Report> {
 mod tests {
     use super::*;
 
-    /// A runnable stand-in for a program: a shell script.
+    /// A runnable stand-in for a program: a shell script. A child process
+    /// writes it, so this process never holds a writable descriptor to it:
+    /// tests run in parallel threads, and one that forks while such a
+    /// descriptor is open carries it into its child, where it makes running
+    /// the script fail with "Text file busy".
     fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::io::Write as _;
+
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write a tool");
-        let mut permissions = std::fs::metadata(&path).expect("tool").permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).expect("make it runnable");
+        let mut writer = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("cat > \"$1\" && chmod 755 \"$1\"")
+            .arg("write-a-tool")
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("start the tool's writer");
+        writer
+            .stdin
+            .take()
+            .expect("the writer's input")
+            .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+            .expect("send the tool");
+        let status = writer.wait().expect("wait for the tool's writer");
+        assert!(status.success(), "the tool's writer failed: {status}");
         path
     }
 
