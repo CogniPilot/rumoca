@@ -277,20 +277,12 @@ fn field_access_shape(
                 concrete_dimensions(shape, span, "record field coordinate")
             }
             RecordArrayFieldPlan::Projection {
-                coordinates,
+                extents,
                 shape,
                 subscripts,
                 ..
             } => {
-                let extent = u32::try_from(coordinates.len()).map_err(|_| {
-                    ToDaeError::unsupported_flat(
-                        "function shape proof",
-                        "record-array projection extent exceeds the DAE shape domain",
-                        span,
-                    )
-                })?;
-                let mut projected = Vec::with_capacity(shape.len() + 1);
-                projected.push(extent);
+                let mut projected = extents.dimensions().to_vec();
                 projected.extend(concrete_dimensions(
                     shape,
                     span,

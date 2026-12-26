@@ -304,3 +304,40 @@ fn first_reference(expression: &Expression) -> Option<&rumoca_core::Reference> {
         _ => None,
     }
 }
+
+#[test]
+fn rectangular_member_slice_preserves_axes_and_scalar_selectors() {
+    let model = r#"
+model TrailingGrid
+  record Segment
+    Real v[2];
+  end Segment;
+  Segment grid[2,3];
+  Real matrixV[2,3,2] = grid[:,:].v;
+  Real column[2,2] = grid[:,2].v;
+  Real x(start=0, fixed=true);
+equation
+  for i in 1:2 loop
+    for j in 1:3 loop
+      grid[i,j].v = {i*10+j, 100+i*10+j};
+    end for;
+  end for;
+  der(x) = matrixV[2,3,2] + 1000*column[1,1] + 1000000*column[2,2];
+end TrailingGrid;
+"#;
+    let compiled = Compiler::new()
+        .model("TrailingGrid")
+        .compile_str(model, "TrailingGrid.mo")
+        .expect("a rectangular projection and a column selection should compile");
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0)
+        .expect("rectangular member slices should evaluate at t=0");
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    let der_x = probe
+        .report
+        .derivatives
+        .iter()
+        .find(|slot| slot.name == "der(x)")
+        .unwrap()
+        .value;
+    assert_eq!(der_x, 123.0 + 1_000.0 * 12.0 + 1_000_000.0 * 122.0);
+}

@@ -265,6 +265,7 @@ fn projection(
         by_occurrence: HashMap::from([(
             field_access_key(&expression).expect("projection has an exact key"),
             vec![RecordArrayFieldPlan::Projection {
+                extents: rumoca_core::CheckedExtents::new(Box::new([1])).unwrap(),
                 coordinates: vec![rumoca_core::InstanceId::new(9)].into_boxed_slice(),
                 target: DefId::new(3),
                 value_type: TypeId::new(4),
@@ -630,6 +631,7 @@ fn one_reused_occurrence_rejects_same_selector_incompatible_certificates() {
     );
     let key = field_access_key(&expression).expect("projection has a checked identity");
     let plan = |coordinate| RecordArrayFieldPlan::Projection {
+        extents: rumoca_core::CheckedExtents::new(Box::new([1])).unwrap(),
         coordinates: vec![rumoca_core::InstanceId::new(coordinate)].into_boxed_slice(),
         target: DefId::new(231),
         value_type: TypeId::new(232),
@@ -1097,13 +1099,9 @@ fn a_second_array_part_on_the_slice_path_is_rejected_by_name() {
     );
 }
 
-/// A written slice of rank two or more denotes a rank-`n` member array. The
-/// projection certificate carries one linear coordinate run and the lowering
-/// indexes it as a rank-one array, so accepting the certificate would mis-index
-/// it. MLS §10.5 gives the construct a meaning; this compiler abstains from it
-/// by name instead of minting a shape it cannot realize.
+/// MLS §10.5 gives each non-scalar subscript its own result dimension.
 #[test]
-fn a_multi_dimensional_member_slice_abstains_by_name() {
+fn a_multi_dimensional_member_slice_preserves_each_component_axis() {
     let mut sources = SourceMap::new();
     let source = sources.add("multi_rank_slice.mo", "ac.pin[:,:].v");
     let span = Span::from_offsets(source, 0, 13);
@@ -1112,19 +1110,21 @@ fn a_multi_dimensional_member_slice_abstains_by_name() {
     let potential = DefId::new(122);
     let value_type = TypeId::new(123);
     let mut model = flat::Model::new();
-    for (row, column, instance_index) in [(1, 1, 200), (1, 2, 201), (2, 1, 202), (2, 2, 203)] {
-        add_variable(
-            &mut model,
-            &[
-                ("ac", &[], plug),
-                ("pin", &[row, column], pin),
-                ("v", &[], potential),
-            ],
-            instance_index,
-            (value_type, &[]),
-            span,
-        );
-    }
+    let coordinates = [(1, 1, 200), (1, 2, 201), (2, 1, 202), (2, 2, 203)].map(
+        |(row, column, instance_index)| {
+            add_variable(
+                &mut model,
+                &[
+                    ("ac", &[], plug),
+                    ("pin", &[row, column], pin),
+                    ("v", &[], potential),
+                ],
+                instance_index,
+                (value_type, &[]),
+                span,
+            )
+        },
+    );
     let expression = Expression::FieldAccess {
         base: Box::new(Expression::Index {
             base: Box::new(Expression::VarRef {
@@ -1144,25 +1144,18 @@ fn a_multi_dimensional_member_slice_abstains_by_name() {
         span,
     };
 
-    let error = match analyze_record_array_fields(&model, [&expression]) {
-        Ok(_) => panic!("a rank-two written slice has no rank-preserving certificate"),
-        Err(error) => error,
-    };
-
-    let ToDaeError::UnsupportedFlatSemantics {
-        feature,
-        detail,
-        span: error_span,
-    } = error
+    let plans = analyze_record_array_fields(&model, [&expression])
+        .expect("a dense rectangular member slice has an exact projection");
+    let Some(RecordArrayFieldPlan::Projection {
+        coordinates: planned,
+        extents,
+        ..
+    }) = plans.get(&expression)
     else {
-        panic!("a multi-dimensional member slice must be an unsupported-semantics rejection");
+        panic!("the slice needs a projection");
     };
-    assert_eq!(feature, "record-array member slice");
-    assert_eq!(error_span, span);
-    assert!(
-        detail.contains("multi-dimensional member slice"),
-        "the abstention must name the multi-dimensional slice; got: {detail}"
-    );
+    assert_eq!(extents.dimensions(), &[2, 2]);
+    assert_eq!(planned.as_ref(), coordinates);
 }
 
 #[test]

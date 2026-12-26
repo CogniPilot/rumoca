@@ -12,6 +12,9 @@ pub(in crate::construction) enum RecordArrayFieldPlan {
         shape: Box<[i64]>,
     },
     Projection {
+        /// Axes of the materialized component occurrences, before applying
+        /// the source subscripts and independent of each member's own shape.
+        extents: rumoca_core::CheckedExtents,
         coordinates: Box<[rumoca_core::InstanceId]>,
         target: rumoca_core::DefId,
         value_type: rumoca_core::TypeId,
@@ -597,20 +600,6 @@ fn plan_projection(
     let root = pattern.reference.root_def_id();
     let target = pattern.reference.target_def_id();
     let rank = pattern.subscripts.len();
-    // The certificate describes one linear run of coordinates, and the lowering
-    // realizes it as a rank-one array indexed by the written subscripts. A
-    // multi-dimensional written slice (`ac.pin[:, :].v`, MLS §10.5) denotes a
-    // rank-`n` member array that this shape cannot carry: accepting it would
-    // mint a certificate the lowering then mis-indexes against a flattened
-    // element order. Abstain here, by name, rather than downstream.
-    if rank != 1 {
-        return Err(ToDaeError::unsupported_flat(
-            "record-array member slice",
-            "a multi-dimensional member slice has no rank-preserving canonical projection; \
-             this certificate describes exactly one subscripted dimension",
-            span,
-        ));
-    }
     let declarations = reference_declarations(&pattern.reference);
     let mut elements = candidates
         .ending_in(&declarations)
@@ -640,7 +629,7 @@ fn plan_projection(
         return Ok(None);
     }
     elements.sort_by(|lhs, rhs| lhs.indices.cmp(&rhs.indices));
-    validate_rectangular_elements(&elements, rank, span)?;
+    let extents = validate_rectangular_elements(&elements, rank, span)?;
     let value_type = elements[0].value_type;
     let shape = elements[0].shape.clone().into_boxed_slice();
     Ok(Some((
@@ -657,6 +646,7 @@ fn plan_projection(
             rank,
         },
         RecordArrayFieldPlan::Projection {
+            extents,
             coordinates: elements
                 .into_iter()
                 .map(|element| element.coordinate)
@@ -1164,7 +1154,7 @@ fn validate_rectangular_elements(
     elements: &[ProjectedElement],
     rank: usize,
     span: Span,
-) -> Result<(), ToDaeError> {
+) -> Result<rumoca_core::CheckedExtents, ToDaeError> {
     let first_type = elements[0].value_type;
     let first_shape = &elements[0].shape;
     if elements
@@ -1178,16 +1168,15 @@ fn validate_rectangular_elements(
         ));
     }
     let indices = elements.iter().map(|element| element.indices.as_slice());
-    if rumoca_core::CheckedExtents::from_dense_indices(indices)
-        .is_none_or(|shape| shape.dimensions().len() != rank)
-    {
-        return Err(ToDaeError::unsupported_flat(
-            "record-array member slice",
-            "materialized record elements do not form one dense rectangular domain",
-            span,
-        ));
-    }
-    Ok(())
+    rumoca_core::CheckedExtents::from_dense_indices(indices)
+        .filter(|shape| shape.dimensions().len() == rank)
+        .ok_or_else(|| {
+            ToDaeError::unsupported_flat(
+                "record-array member slice",
+                "materialized record elements do not form one dense rectangular domain",
+                span,
+            )
+        })
 }
 
 /// The record-array field plans of every model expression, both structured

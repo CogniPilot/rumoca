@@ -609,7 +609,7 @@ pub(super) fn lower_record_array_field_access_with<'e, 'dae>(
             span: provenance.span(),
         });
     };
-    let (coordinates, subscripts) = match plan {
+    let (coordinates, extents, subscripts) = match plan {
         RecordArrayFieldPlan::MaterializedCoordinate { coordinate, .. } => {
             let coordinate = exact_model_coordinate(symbols, *coordinate, provenance.span())?;
             return construction.expressions(|expressions| {
@@ -618,15 +618,36 @@ pub(super) fn lower_record_array_field_access_with<'e, 'dae>(
         }
         RecordArrayFieldPlan::Projection {
             coordinates,
+            extents,
             subscripts,
             ..
-        } => (coordinates, subscripts),
+        } => (coordinates, extents, subscripts),
     };
-    let generated = dae::DaeProvenance::generated(
-        dae::DaeGeneration::RecordEquationProjection,
+    let base = lower_member_array(
+        construction,
+        symbols,
+        coordinates,
+        extents,
         provenance.span(),
     )?;
-    let elements = coordinates
+    lower_index(construction, symbols, binders, base, subscripts, provenance)
+}
+
+/// MLS §10.5. Rebuild the checked row-major component axes from the
+/// innermost axis out. Each leaf retains its own (possibly non-scalar) type.
+fn lower_member_array<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    symbols: LoweringSymbols<'_, 'dae>,
+    coordinates: &[rumoca_core::InstanceId],
+    extents: &rumoca_core::CheckedExtents,
+    span: rumoca_core::Span,
+) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
+    if coordinates.len() != extents.element_count() || coordinates.is_empty() {
+        return Err(dae::DaeConstructionError::InvalidExpressionForm { span });
+    }
+    let generated =
+        dae::DaeProvenance::generated(dae::DaeGeneration::RecordEquationProjection, span)?;
+    let mut elements = coordinates
         .iter()
         .map(|coordinate| {
             let coordinate = exact_model_coordinate(symbols, *coordinate, generated.span())?;
@@ -635,6 +656,14 @@ pub(super) fn lower_record_array_field_access_with<'e, 'dae>(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let base = construction.expressions(|expressions| expressions.at(generated).array(elements))?;
-    lower_index(construction, symbols, binders, base, subscripts, provenance)
+    for &extent in extents.dimensions().iter().skip(1).rev() {
+        elements = elements
+            .chunks_exact(extent as usize)
+            .map(|row| {
+                construction
+                    .expressions(|expressions| expressions.at(generated).array(row.iter().copied()))
+            })
+            .collect::<Result<_, _>>()?;
+    }
+    construction.expressions(|expressions| expressions.at(generated).array(elements))
 }
