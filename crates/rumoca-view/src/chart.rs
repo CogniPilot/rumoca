@@ -48,7 +48,17 @@ impl View {
             .steps
             .saturating_add(delta)
             .clamp(-STYLE.zoom_steps, STYLE.zoom_steps);
-        self.follow = true;
+    }
+
+    pub fn track() -> Self {
+        Self {
+            steps: 0,
+            follow: true,
+        }
+    }
+
+    pub fn fitted(self) -> bool {
+        !self.follow && self.steps == 0
     }
 
     fn scale(self) -> f32 {
@@ -73,7 +83,10 @@ impl Projection {
     ) -> Self {
         let mut lo = here;
         let mut hi = here;
-        for p in points {
+        let survey = layer
+            .into_iter()
+            .flat_map(|bounds| [[bounds.west, bounds.south], [bounds.east, bounds.north]]);
+        for p in points.chain(survey) {
             for i in 0..2 {
                 lo[i] = lo[i].min(p[i]);
                 hi[i] = hi[i].max(p[i]);
@@ -110,9 +123,20 @@ impl Projection {
 pub fn labels(points: &[[f32; 2]], size: [f32; 2]) -> Vec<[f32; 2]> {
     let mut placed: Vec<[f32; 2]> = Vec::with_capacity(points.len());
     let gap = STYLE.marker_size + 2.;
-    let directions = [[0., -1.], [1., 0.], [-1., 0.], [0., 1.]];
+    let directions = [
+        [0., -1.],
+        [1., 0.],
+        [-1., 0.],
+        [0., 1.],
+        [1., -1.],
+        [-1., -1.],
+        [1., 1.],
+        [-1., 1.],
+    ];
     for &[x, y] in points {
-        let candidates = directions.map(|[dx, dy]| [x + gap * dx, y + gap * dy]);
+        let mut candidates = [gap, 2. * gap, 3. * gap]
+            .into_iter()
+            .flat_map(|radius| directions.map(|[dx, dy]| [x + radius * dx, y + radius * dy]));
         let free = |&[u, v]: &[f32; 2]| {
             let inside = u >= gap * 0.5
                 && v >= gap * 0.5
@@ -126,7 +150,7 @@ pub fn labels(points: &[[f32; 2]], size: [f32; 2]) -> Vec<[f32; 2]> {
                     .iter()
                     .all(|&[a, b]| (u - a).hypot(v - b) >= gap * 0.65)
         };
-        placed.push(candidates.into_iter().find(free).unwrap_or([x, y]));
+        placed.push(candidates.find(free).unwrap_or([x, y]));
     }
     placed
 }
@@ -156,12 +180,33 @@ mod tests {
             for site in sites {
                 assert_visible(map.project(site), size);
             }
-            let mut view = View::default();
+            let mut view = View::track();
             view.zoom(2);
             let close = Projection::new(sites.into_iter(), sites[1], size, view, None);
             assert_eq!(close.project(sites[1]), size.map(|len| len * 0.5));
             assert!(close.extent() < map.extent());
             assert!(close.project(sites[0])[1] < close.project(sites[1])[1]);
+        }
+    }
+
+    #[test]
+    fn fit_covers_each_complete_survey_and_zoom_preserves_its_scale() {
+        for layer in LAYERS {
+            for size in [[304., 200.], [180., 285.]] {
+                let here = [layer.west + 1., layer.south + 1.];
+                let project =
+                    |view| Projection::new(std::iter::empty(), here, size, view, Some(layer));
+                let mut view = View::default();
+                let map = project(view);
+                for point in [[layer.west, layer.south], [layer.east, layer.north]] {
+                    assert_visible(map.project(point), size);
+                }
+                view.zoom(-1);
+                assert_eq!(project(view).extent(), 2. * map.extent());
+                let close = project(View::track());
+                assert!((close.extent() - layer.span).abs() < 0.01);
+                assert_eq!(close.project(here), size.map(|v| v * 0.5));
+            }
         }
     }
 
@@ -193,7 +238,7 @@ mod tests {
                     .all(|&[u, v]| (u - x).hypot(v - y) >= STYLE.marker_size)
             );
         }
-        let mut view = View::default();
+        let mut view = View::track();
         view.zoom(1);
         let follow = Projection::new(sites.into_iter(), sites[0], size, view, Some(layer));
         assert_eq!(follow.extent(), layer.span * 0.5);

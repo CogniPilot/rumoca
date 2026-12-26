@@ -17,6 +17,13 @@ test('Modelica menu hierarchy and renderer options have shared sources', () => {
   }
 });
 
+test('training opens at the launcher and stays out of vehicle sessions', () => {
+  assert.equal(launcher.training.role, 'link');
+  assert.equal(new URL(launcher.training.href, 'https://localhost/').searchParams.get('training'), 'choose');
+  assert.equal(widgets.training, undefined);
+  assert.deepEqual(section('menu').map(([id]) => id), ['pause','respawn','spawn','mainMenu']);
+});
+
 test('the timing panel and worker wire keys follow the generated Modelica description', () => {
   const {phases, ranges, initialMs} = timeline;
   assert.deepEqual(Object.keys(timingCategories), phases.map(p => p.phase));
@@ -68,4 +75,20 @@ test('the chart keeps images, spawn labels and ownship registered after resize a
   const grid = mapLayout([],here,240,120);
   assert.equal(grid.bounds,undefined);
   assert.deepEqual(grid.marks,[[120,60]]);
+});
+
+test('fit shows every survey edge, including airports and optional city packs', () => {
+  assert.equal(layers['RumPakStd.Worlds.PurdueAirport.World'].east, 12100);
+  assert.ok(layers['RumPakCities.Worlds.Indianapolis.World']);
+  for (const layer of Object.values(layers)) {
+    for (const [w,h] of [[304,200],[180,285]]) {
+      const home = [layer.west+1,layer.south+1];
+      const fit = mapLayout([],home,w,h,{layer});
+      const [x,y,width,height] = fit.bounds;
+      assert.ok(x>=0 && y>=0 && x+width<=w && y+height<=h);
+      const farther = mapLayout([],home,w,h,{layer,steps:-1});
+      assert.equal(farther.bounds[2],width/2);
+      assert.equal(mapLayout([],home,w,h,{layer,follow:true}).width,layer.span);
+    }
+  }
 });

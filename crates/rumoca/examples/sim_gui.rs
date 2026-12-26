@@ -65,12 +65,12 @@ fn shared() -> Vec<Projection> {
     })
     .chain([
         Projection {
-            model: String::from("RumPakStd.GUI.Charts"),
+            model: String::from("WorldCharts"),
             template: "charts.mjs",
             output: format!("{VIEWER}/gui-charts.mjs"),
         },
         Projection {
-            model: String::from("RumPakStd.GUI.Charts"),
+            model: String::from("WorldCharts"),
             template: "charts.rs",
             output: format!("{VIEW}/chart/generated.rs"),
         },
@@ -81,6 +81,26 @@ fn shared() -> Vec<Projection> {
 fn load(session: &mut Session, path: &Path) -> Result<()> {
     let source = fs::read_to_string(path).with_context(|| path.display().to_string())?;
     session.add_document(&path.to_string_lossy(), &source)
+}
+
+fn charts(root: &Path, session: &mut Session) -> Result<()> {
+    let mut source = String::from("model WorldCharts\n  extends RumPakStd.GUI.Charts;\n");
+    let packs = fs::read_dir(root.join("modelica/packs"))?;
+    let mut paths = packs
+        .map(|entry| entry.map(|e| e.path().join("Charts.mo")))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    paths.sort();
+    for path in paths.into_iter().filter(|p| p.is_file()) {
+        let pack = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .context("Invalid chart pack name")?;
+        load(session, &path)?;
+        source.push_str(&format!("  extends {pack}.Charts;\n"));
+    }
+    source.push_str("end WorldCharts;");
+    session.add_document("WorldCharts.mo", &source)
 }
 
 fn panels(root: &Path, session: &mut Session, filter: Option<&str>) -> Result<Vec<Projection>> {
@@ -151,6 +171,7 @@ fn main() -> Result<()> {
     let mut targets = panels(&root, &mut session, args.entity.as_deref())?;
     let (index, registry) = registry(&root, &targets)?;
     if args.entity.is_none() {
+        charts(&root, &mut session)?;
         targets.extend(shared());
     }
     let mut changes = Vec::new();

@@ -70,8 +70,9 @@ export function bearing({x,y,z,w}) {
 
 function labelCenters(points,width,height) {
   const placed = [], gap = style.markerSize+2;
+  const offsets = [[0,-1],[1,0],[-1,0],[0,1],[1,-1],[-1,-1],[1,1],[-1,1]];
   for (const [x,y] of points) {
-    const choices = [[x,y-gap],[x+gap,y],[x-gap,y],[x,y+gap]];
+    const choices = [gap,2*gap,3*gap].flatMap(r=>offsets.map(([u,v])=>[x+r*u,y+r*v]));
     placed.push(choices.find(([u,v]) =>
       u>=gap/2 && v>=gap/2 && u<=width-gap/2 && v<=height-gap/2 &&
       placed.every(([a,b]) => Math.hypot(u-a,v-b)>=gap-.1) &&
@@ -87,6 +88,7 @@ export function mapLayout(points, here, width, height, {layer, steps=0, follow=f
   let scale = layer ? layer.span/Math.max(1,width) : .1;
   if (!follow) [width,height].forEach((size,i) => {
     const values = positions.map(p => p[i]);
+    if (layer) values.push(...(i === 0 ? [layer.west,layer.east] : [layer.south,layer.north]));
     const lo = Math.min(...values), hi = Math.max(...values);
     center[i] = (hi + lo) * .5;
     scale = Math.max(scale,(hi-lo)/Math.max(1,size-2*style.inset));

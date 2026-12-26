@@ -2764,11 +2764,6 @@ async function run(saved=readReset(),carried){
   }
   showCovariance.onchange=covarianceVisibility;
   $('sonarMap').onchange=()=>{if(sub)sub.mapVisible=$('sonarMap').checked;};
-  on($('openModelTraining'),'click',()=>{
-    keys.clear();keyboard.clear();analog.clear();
-    const target=$('controlTarget').value;
-    trainer.open(animalId?animalKind():vehicleForRole(target,cat)?.id);
-  });
   controlledSwimmer=()=>{
     if(!ownsAnimal()||animalKind()!=='diver')return;
     const id=animalId;

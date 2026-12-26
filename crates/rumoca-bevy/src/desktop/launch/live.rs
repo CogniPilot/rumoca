@@ -89,7 +89,9 @@ impl Runtime {
         let yaw = back.x.atan2(back.z);
         if let Some(last) = self.heading.replace(yaw) {
             let delta = yaw - last;
-            look.yaw += delta.sin().atan2(delta.cos());
+            if !look.attached {
+                look.yaw += delta.sin().atan2(delta.cos());
+            }
         } else {
             self.elapsed = 0.;
         }

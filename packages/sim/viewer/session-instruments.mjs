@@ -26,17 +26,16 @@ function mapControls(grid,view,signal) {
     return button;
   }
   function zoom(delta) {
-    view.follow = true;
     view.steps = Math.max(-style.zoomSteps,Math.min(style.zoomSteps,view.steps+delta));
   }
   const out = add(style.zoomOut,() => zoom(-1),'−');
   const fit = add(style.fit,() => {view.steps=0;view.follow=false;});
-  const follow = add(style.follow,() => {view.follow=true;});
+  const follow = add(style.follow,() => {view.steps=0;view.follow=true;});
   const more = add(style.zoomIn,() => zoom(1),'+');
   function sync() {
     out.disabled = view.steps <= -style.zoomSteps;
     more.disabled = view.steps >= style.zoomSteps;
-    fit.setAttribute('aria-pressed',String(!view.follow));
+    fit.setAttribute('aria-pressed',String(!view.follow && view.steps===0));
     follow.setAttribute('aria-pressed',String(view.follow));
   }
   grid.addEventListener('wheel',event => {
@@ -77,7 +76,7 @@ function chart({point, world}, onAction, signal) {
   panel.style.setProperty('--ownship',style.positionSize+'px');
   panel.style.setProperty('--position','#'+style.position);
   grid.style.aspectRatio = style.width+'/'+style.height;
-  const view = {steps:0,follow:false,layer:layers[world.model]};
+  const view = {steps:0,follow:false,layer:layers[world.environment ?? world.model]};
   const image = mapImage(grid,view.layer,world,signal);
   const close = document.createElement('button');
   close.textContent = widgets.close.label;
