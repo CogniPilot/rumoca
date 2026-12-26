@@ -594,6 +594,11 @@ fn build_problem(
         .map_err(|error| numerical(MeNumericalFailure::Construction, error));
     if let Ok(problem) = problem.as_mut() {
         problem.ode_options.min_timestep = scaled_step_floor(point.time(), initial_step);
+        // A clock event starts a fresh first-order table even on a smooth
+        // segment. Allow the controller to grow out of its startup steps
+        // within that segment. Every proposal still goes through both the
+        // endpoint error and continuous extension defect checks.
+        problem.ode_options.max_timestep_growth = Some(5.0);
         if let Some(observation) = observation {
             record_diffsol_settings(
                 observation,
