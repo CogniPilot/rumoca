@@ -594,6 +594,8 @@ pub(crate) enum VerifyCommand {
     EstimatorSources { destination: std::path::PathBuf },
     /// Record source, capture, and result provenance for a native estimator comparison.
     EstimatorManifest(crate::benchmark_cmd::manifest::Args),
+    /// Benchmark the Modelica DE440s reader against Ephemerides.jl.
+    EphemerisBenchmark(crate::benchmark_cmd::ephemeris::Args),
     /// Screen reference implementations and confirm paired neural-network timings.
     NeuralBenchmark {
         config: std::path::PathBuf,
@@ -846,6 +848,9 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
             crate::benchmark_cmd::neural::run(&config, &output)
         }
         VerifyCommand::EstimatorManifest(args) => crate::benchmark_cmd::manifest::run(root, &args),
+        VerifyCommand::EphemerisBenchmark(args) => {
+            crate::benchmark_cmd::ephemeris::run(root, &args)
+        }
         VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
         VerifyCommand::MicroduckCpu(args) => crate::benchmark_cmd::microduck_cpu::run(root, &args),
         VerifyCommand::MicroduckCpuHistory => crate::benchmark_cmd::microduck_cpu::historical(root),

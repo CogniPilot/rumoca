@@ -10,5 +10,8 @@ MeshEdgeSample
 LayeredTrianglePixel
 ViewportVertex
 OceanEnvironment
+OceanSky
 OceanReflection
+OceanCausticRay
+PlanetRay
 Examples

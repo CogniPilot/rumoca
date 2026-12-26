@@ -1,0 +1,9 @@
+Earth base imagery: NASA Earth Observatory, Blue Marble: Next Generation, July 2004, with topography.
+Source: https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography/
+The 5400 × 2700 NASA JPEG was resized to 4096 × 2048 and encoded as WebP.
+
+Cloud coverage: NASA Goddard Space Flight Center, Blue Marble: Clouds, Reto Stöckli with enhancements by Robert Simmon.
+Source: https://science.nasa.gov/earth/earth-observatory/the-blue-marble-true-color-global-imagery-at-1km-resolution/
+Original: https://eoimages.gsfc.nasa.gov/images/imagerecords/57000/57747/cloud_combined_2048.jpg
+The WebP encodes the coverage channel from the lossless alpha mirror at
+https://github.com/MaxwellLee/physics-lab/blob/main/assets/textures/clouds_2048.png

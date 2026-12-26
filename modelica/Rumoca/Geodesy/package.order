@@ -1,4 +1,9 @@
+Wgs84A_m
+Wgs84Flattening
+Wgs84EccentricitySquared
 GeodeticOrigin
+wgs84Ecef
+ecefToEnuRotation
 localNorthEastToLatLon
 latLonToLocalNorthEast
 geodeticToLocalEnu
