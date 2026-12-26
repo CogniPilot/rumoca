@@ -136,6 +136,27 @@ struct ReverseOrderedResistorModel {
     plan: solve::AlgebraicProjectionPlan,
 }
 
+#[test]
+fn selected_residual_scratch_is_overwritten_in_requested_order() {
+    let model = ReverseOrderedResistorModel {
+        voltage: 12.0,
+        resistance: 3.0,
+        plan: Default::default(),
+    };
+    let mut values = [f64::NAN; 3];
+    for (point, expected) in [([1.0, 6.0], [-6.0, 3.0, -6.0]), ([4.0, 12.0], [0.0; 3])] {
+        write_selected_residual_rows(
+            &model,
+            (&point, &[], 0.0),
+            &[1, 0, 1],
+            "selected test rows",
+            &mut values,
+        )
+        .unwrap();
+        assert_eq!(values, expected);
+    }
+}
+
 impl ImplicitProjectionModel for ReverseOrderedResistorModel {
     fn eval_residual(
         &self,

@@ -586,7 +586,8 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         if self.model.eval_block_residual(self.block_index, point, out) {
             #[cfg(debug_assertions)]
             {
-                let rows = self.residual_by_rows(y)?;
+                let mut rows = vec![0.0; out.len()];
+                self.residual_by_rows(y, &mut rows)?;
 
                 super::assert_same_bits(
                     out,
@@ -596,34 +597,30 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             }
             return Ok(());
         }
-        *out = self.residual_by_rows(y)?;
-        Ok(())
+        self.residual_by_rows(y, out)
     }
 
-    fn residual_by_rows(&self, y: &[f64]) -> Result<Vec<f64>, RuntimeSolveError> {
+    fn residual_by_rows(&self, y: &[f64], out: &mut [f64]) -> Result<(), RuntimeSolveError> {
         if let Some(selection) = self
             .structure
             .and_then(solve::ColoredJacobianStructure::residual_output_evaluation)
-        {
-            let mut residual = vec![0.0; self.block.rows.len()];
-            if self.model.eval_implicit_residual_outputs(
+            && self.model.eval_implicit_residual_outputs(
                 self.block_index,
                 selection,
                 y,
                 self.parameters,
                 self.time,
-                &mut residual,
-            )? {
-                return Ok(residual);
-            }
+                out,
+            )?
+        {
+            return Ok(());
         }
-        implicit_selected_residuals(
+        write_selected_residual_rows(
             self.model,
-            y,
-            self.parameters,
-            self.time,
+            (y, self.parameters, self.time),
             &self.block.rows,
             "affine block residual",
+            out,
         )
     }
 

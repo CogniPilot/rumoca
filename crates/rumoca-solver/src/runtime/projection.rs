@@ -1555,22 +1555,33 @@ fn implicit_selected_residuals<M: ImplicitProjectionModel + ?Sized>(
     context: &str,
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let mut selected = vec![0.0; rows.len()];
-    if model.eval_implicit_residual_rows(rows, (y, p, t), &mut selected)? {
-        return Ok(selected);
+    write_selected_residual_rows(model, (y, p, t), rows, context, &mut selected)?;
+    Ok(selected)
+}
+
+fn write_selected_residual_rows<M: ImplicitProjectionModel + ?Sized>(
+    model: &M,
+    (y, p, t): (&[f64], &[f64], f64),
+    rows: &[usize],
+    context: &str,
+    selected: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    assert_eq!(rows.len(), selected.len());
+    if model.eval_implicit_residual_rows(rows, (y, p, t), selected)? {
+        return Ok(());
     }
-    selected.clear();
-    for row in rows {
-        let Some(value) = model.eval_implicit_residual_row(*row, y, p, t)? else {
+    for (slot, &row) in selected.iter_mut().zip(rows) {
+        let Some(value) = model.eval_implicit_residual_row(row, y, p, t)? else {
             let mut residual = vec![0.0; y.len()];
             model.eval_residual(y, p, t, &mut residual)?;
-            return rows
-                .iter()
-                .map(|row| residual_at(&residual, *row, context))
-                .collect();
+            for (slot, &row) in selected.iter_mut().zip(rows) {
+                *slot = residual_at(&residual, row, context)?;
+            }
+            return Ok(());
         };
-        selected.push(value);
+        *slot = value;
     }
-    Ok(selected)
+    Ok(())
 }
 
 fn implicit_selected_jacobian_v_rows(
