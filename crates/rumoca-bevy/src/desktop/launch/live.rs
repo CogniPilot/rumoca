@@ -23,7 +23,6 @@ pub struct Runtime {
     last_reset: u32,
     point: Option<usize>,
     message: String,
-    waiting: bool,
     elapsed: f64,
     heading: Option<f32>,
     reset: bool,
@@ -57,7 +56,6 @@ impl Runtime {
         match Session::open(host, source, point, fields, &world.tiles) {
             Ok(session) => {
                 self.session = Some(session);
-                self.waiting = true;
             }
             Err(e) => self.message = format!("Cannot start Rumoca | {e}"),
         }
@@ -94,7 +92,6 @@ impl Runtime {
         } else {
             self.elapsed = 0.;
         }
-        self.waiting = false;
         let (status, respawn) = self.panel.message(sample.readouts, frame.time);
         self.message = status;
         if respawn {
@@ -110,9 +107,10 @@ impl Runtime {
         links: &mut LinkPoses,
         look: &mut Look,
         keys: &impl rumoca_view::Buttons,
-        dt: f64,
+        elapsed: f64,
+        speed: f64,
     ) -> Result<(), String> {
-        self.elapsed += dt;
+        self.elapsed += elapsed;
         if let Some(frame) = self.session.as_ref().and_then(Session::poll) {
             self.present(frame?, pose, links, look)?;
         }
@@ -123,21 +121,16 @@ impl Runtime {
             self.message = format!("Starting Modelica  |  {:.0} s", self.elapsed);
             return Ok(());
         }
-        if dt > 0. {
-            self.reset |= self.panel.update(keys, dt);
-        }
-        if self.waiting || (!self.reset && (dt == 0. || self.elapsed <= 0.)) {
-            return Ok(());
+        if speed > 0. {
+            self.reset |= self.panel.update(keys, elapsed * speed);
         }
         if let Some(port) = &self.session
-            && port.step(Request {
+            && port.control(Request {
                 inputs: self.panel.inputs(),
-                dt: self.elapsed,
+                speed,
                 reset: self.reset,
             })
         {
-            self.waiting = true;
-            self.elapsed = 0.;
             self.reset = false;
         }
         Ok(())
@@ -195,11 +188,8 @@ pub fn drive(
         &mut links,
         &mut look,
         &super::pad::Inputs(Keyboard(&keys), &pad),
-        if s.paused {
-            0.
-        } else {
-            time.delta_secs_f64() * s.overlay.speed()
-        },
+        time.delta_secs_f64(),
+        if s.paused { 0. } else { s.overlay.speed() },
     ) {
         error!("{e}");
         state.session = None;
