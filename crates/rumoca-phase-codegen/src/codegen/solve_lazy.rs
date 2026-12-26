@@ -745,7 +745,8 @@ fn algebraic_assignment_ownership_complete(problem: &solve::SolveProblem) -> boo
             rows.extend(program.row_owners().iter().copied());
         }
     }
-    assigned == expected_targets && rows.len() == continuous.algebraic_projection_plan.blocks.len()
+    let required_rows = owners.algebraic().rows.iter().map(|row| row.owner_id());
+    assigned == expected_targets && rows == required_rows.collect()
 }
 
 /// One materialized assignment program: its scalar ops, its provenance, and

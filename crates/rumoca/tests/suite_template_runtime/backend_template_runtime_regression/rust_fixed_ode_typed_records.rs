@@ -147,3 +147,46 @@ end Collide;
         "{error:#}"
     );
 }
+
+#[test]
+fn rust_fixed_ode_refreshes_all_rows_of_a_single_record_assignment() {
+    let result = compiled(
+        "Feedback",
+        r#"
+model Feedback
+  record Rates
+    Real inflow;
+    Real outflow[2];
+  end Rates;
+  function rates
+    input Real level;
+    output Rates fluxes;
+  algorithm
+    fluxes.inflow := 2 * level;
+    fluxes.outflow := {3 * level, 4 * level};
+  end rates;
+  parameter Real initialLevel = 1;
+  Real x(start = initialLevel, fixed = true);
+  Rates fluxes;
+equation
+  fluxes = rates(x);
+  der(x) = fluxes.inflow - fluxes.outflow[1];
+end Feedback;
+"#,
+    );
+    run_body(
+        &result,
+        "Feedback",
+        r#"
+    sim.initialize().unwrap();
+    sim.do_step(0.01).unwrap();
+    let mut y = *sim.y();
+    refresh_algebraics(sim.time(), &mut y, sim.p()).unwrap();
+    let x = y[slot(Y_SLOTS, "x").unwrap()];
+    assert!((x - (-0.01_f64).exp()).abs() < 1e-11);
+    assert_eq!(y[slot(Y_SLOTS, "fluxes.inflow").unwrap()], 2.0 * x);
+    let first = slot(Y_SLOTS, "fluxes.outflow").unwrap();
+    assert_eq!(y[first..first+2], [3.0 * x, 4.0 * x]);
+"#,
+    );
+}
