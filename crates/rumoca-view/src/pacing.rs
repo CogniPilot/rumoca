@@ -3,6 +3,9 @@ use std::time::Duration;
 
 const PERIOD: Duration = Duration::from_nanos(16_666_667);
 const FRAME_SECONDS: f64 = 1.0 / 60.0;
+// Release frames at 60 Hz, but tolerate a few missed releases before
+// splitting a solve. Restarting numerical history has a fixed cost.
+const WORK_BUDGET: f64 = 5.0 * FRAME_SECONDS;
 pub(crate) const MAX_INTERVAL: f64 = 1.0;
 
 /// A limit on simulated seconds per host request, learned from completed work.
@@ -73,20 +76,8 @@ impl StepPacer {
         if !advanced.is_finite() || !wall.is_finite() || advanced <= 0. || wall <= 0. {
             return;
         }
-        // A sporadic event or a scheduler interruption can make one job
-        // expensive. Allow some catch-up headroom at accelerated speeds.
-        let budget = if self.speed > 1. {
-            1.25 * FRAME_SECONDS
-        } else {
-            FRAME_SECONDS
-        };
-        let estimate = advanced * budget / wall;
-        let next = if wall >= 2. * budget && estimate < self.limit {
-            estimate
-        } else {
-            self.limit + 0.25 * (estimate.min(5.0 * self.limit) - self.limit)
-        };
-        self.limit = next.clamp(0.0005, MAX_INTERVAL);
+        let estimate = advanced * WORK_BUDGET / wall;
+        self.limit = estimate.clamp(0.0005, (2. * self.limit).min(MAX_INTERVAL));
     }
 }
 
@@ -180,7 +171,7 @@ mod tests {
     fn adapts_to_solver_work_without_speeding_up_slow_motion() {
         let mut pacer = StepPacer::default();
         pacer.observe(0.1, 0.5);
-        assert!((pacer.interval(0.4) - FRAME_SECONDS * 0.2).abs() < 1e-12);
+        assert!((pacer.interval(0.4) - WORK_BUDGET * 0.2).abs() < 1e-12);
         assert_eq!(pacer.interval(0.0001), 0.0001);
         assert_eq!(pacer.interval(0.), 0.);
         for _ in 0..30 {
@@ -189,6 +180,22 @@ mod tests {
         }
         assert_eq!(pacer.interval(1. / 3.), 1. / 3.);
         assert!(pacer.interval(100.) <= MAX_INTERVAL);
+    }
+
+    #[test]
+    fn changing_inputs_with_a_fixed_restart_cost_keeps_up() {
+        let mut pacer = StepPacer::default();
+        let mut now = Duration::ZERO;
+        let mut simulated = pacer.tick(now, 1.);
+        for _ in 0..150 {
+            now += pacer.wait(now);
+            let dt = pacer.tick(now, 1.);
+            let wall = 0.04 + 0.18 * dt;
+            pacer.observe(dt, wall);
+            simulated += dt;
+            now += Duration::from_secs_f64(wall);
+        }
+        assert!(now.as_secs_f64() - simulated < 0.1);
     }
 
     #[test]
