@@ -301,22 +301,15 @@ fn source_block(
             .map(|&row| TensorExpression::Negate(Box::new(rows[&row].affine.offset.clone())))
             .collect(),
     );
-    let mut operands = Vec::new();
-    matrix.operands(&mut operands);
-    rhs.operands(&mut operands);
-    let mut states = BTreeSet::new();
-    for operand in operands {
-        states.extend(sources.value_anchors(operand.expression)?.iter());
-    }
-    Some(AuxiliaryBlock {
-        variable: *variables.first()?,
-        extent: u32::try_from(variables.len()).ok()?,
-        system: AuxiliarySystem::Scalars {
+    AuxiliaryBlock::derive(
+        sources,
+        *variables.first()?,
+        u32::try_from(variables.len()).ok()?,
+        AuxiliarySystem::Scalars {
             variables: variables.iter().copied().collect(),
             residuals: selected.iter().map(|&row| rows[&row].residual).collect(),
             matrix,
             rhs,
         },
-        state_anchors: states.into_iter().collect(),
-    })
+    )
 }

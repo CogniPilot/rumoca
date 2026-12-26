@@ -44,9 +44,9 @@ fn derive_equation_map<'dae>(
         return;
     };
     for (map, value) in [(lhs, rhs), (rhs, lhs)] {
-        let Some(anchors) = sources.value_anchors(value.index()) else {
+        if sources.value_anchors(value.index()).is_none() {
             continue;
-        };
+        }
         let mut candidates = Vec::new();
         traversal.visit_pruned(view, [map], |expression, _| {
             if let Some((variable, size)) = vector_unknown(view, expression)
@@ -78,34 +78,17 @@ fn derive_equation_map<'dae>(
                     Box::new(affine.offset),
                 )
             };
-            let mut leaves = Vec::new();
-            matrix.operands(&mut leaves);
-            rhs.operands(&mut leaves);
-            let mut states = anchors.to_vec();
-            for leaf in leaves {
-                let leaf_expression = view
-                    .expression_id(leaf.expression as usize)
-                    .expect("independent coefficient leaf resolves");
-                states.extend(
-                    sources
-                        .state_anchors(leaf_expression, &leaf.context(view))
-                        .expect("independent coefficient leaf")
-                        .iter()
-                        .copied(),
-                );
-            }
-            states.sort_unstable();
-            states.dedup();
-            blocks[variable as usize] = Some(Arc::new(AuxiliaryBlock {
+            blocks[variable as usize] = AuxiliaryBlock::derive(
+                sources,
                 variable,
-                extent: *extent,
-                system: AuxiliarySystem::Map {
+                *extent,
+                AuxiliarySystem::Map {
                     residual: residual.index(),
                     matrix,
                     rhs,
                 },
-                state_anchors: states.into_boxed_slice(),
-            }));
+            )
+            .map(Arc::new);
         }
     }
 }

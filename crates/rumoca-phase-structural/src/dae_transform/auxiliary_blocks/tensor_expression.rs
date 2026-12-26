@@ -26,6 +26,20 @@ impl SourceValue {
         }
     }
 
+    pub(super) fn state_anchors(
+        &self,
+        sources: &mut super::linear_map::MaterializedSources<'_, '_>,
+    ) -> Option<Arc<[u32]>> {
+        if self.calls.is_empty() {
+            return sources.value_anchors(self.expression);
+        }
+        let view = sources.view;
+        sources.state_anchors(
+            view.expression_id(self.expression as usize)?,
+            &self.context(view),
+        )
+    }
+
     pub(in crate::dae_transform) fn context<'dae>(
         &self,
         view: dae::DaeView<'dae>,
@@ -123,7 +137,7 @@ impl TensorExpression {
                 offset,
                 ..
             } = node
-                && !shared.insert((source.clone(), *variable, *offset))
+                && !shared.insert((source, *variable, *offset))
             {
                 continue;
             }

@@ -126,40 +126,19 @@ fn derive_block<'dae>(
     if rows.len() != extent as usize {
         return None;
     }
-    let mut anchors = Vec::new();
-    for row in &rows {
-        let mut operands = Vec::new();
-        row.coefficient.operands(&mut operands);
-        row.rhs.operands(&mut operands);
-        for operand in operands {
-            anchors.extend(
-                sources
-                    .state_anchors(
-                        view.expression_id(operand.expression as usize)?,
-                        &operand.context(view),
-                    )?
-                    .iter()
-                    .copied(),
-            );
-        }
-    }
-    if anchors.contains(&variable) {
-        return None;
-    }
-    anchors.sort_unstable();
-    anchors.dedup();
     let owners = rows.iter().map(|r| r.residual).collect();
     let (matrix, rhs): (Vec<_>, Vec<_>) = rows.into_iter().map(|r| (r.coefficient, r.rhs)).unzip();
-    Some(AuxiliaryBlock {
+    AuxiliaryBlock::derive(
+        sources,
         variable,
         extent,
-        system: AuxiliarySystem::VectorRows {
+        AuxiliarySystem::VectorRows {
             residuals: owners,
             matrix: TensorExpression::Array(matrix.into_boxed_slice()),
             rhs: TensorExpression::Array(rhs.into_boxed_slice()),
         },
-        state_anchors: anchors.into_boxed_slice(),
-    })
+    )
+    .filter(|block| !block.state_anchors.contains(&variable))
 }
 
 fn collect_rows<'dae>(
