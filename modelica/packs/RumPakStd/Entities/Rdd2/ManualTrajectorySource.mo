@@ -6,39 +6,22 @@ block ManualTrajectorySource
   "Trajectory reference the pilot pushes along SE_2(3) with the sticks"
   import Interfaces = RumPakStd.Entities.Rdd2.ControllerInterfaces;
 
-  parameter Real samplePeriod(unit = "s") = 0.01
-    "Release interval of the manual guidance task";
-  parameter Real stickDeadband(min = 0.0, max = 0.99) = 0.1
-    "Normalized dead band on every stick; PX4 MAN_DEADZONE";
-  parameter Real stickExpo(min = 0.0, max = 1.0) = 0.6
-    "Cubic fraction of the stick curve; the fixed expo in PX4 Sticks.hpp";
-  parameter Real horizontalSpeed_m_s(unit = "m/s", min = 0.0) = 5.0
-    "Reference speed at full horizontal stick; PX4 MPC_VEL_MANUAL";
-  parameter Real climbSpeed_m_s(unit = "m/s", min = 0.0) = 2.0
-    "Reference climb rate at full up throttle; PX4 MPC_Z_VEL_MAX_UP";
-  parameter Real descentSpeed_m_s(unit = "m/s", min = 0.0) = 1.0
-    "Reference sink rate at full down throttle; PX4 MPC_Z_VEL_MAX_DN";
-  parameter Real horizontalAcceleration_m_s2(unit = "m/s2", min = 0.0) = 3.0
-    "Horizontal acceleration bound of the reference; PX4 MPC_ACC_HOR";
-  parameter Real verticalAcceleration_m_s2(unit = "m/s2", min = 0.0) = 3.0
-    "Vertical acceleration bound of the reference; PX4 MPC_ACC_UP_MAX";
-  parameter Real jerk_m_s3(unit = "m/s3", min = 0.0) = 8.0
-    "Jerk bound of the reference; PX4 MPC_JERK_MAX";
-  parameter Real headingRate_rad_s(unit = "rad/s", min = 0.0) = 1.5
-    "Heading rate at full yaw stick; PX4 MPC_MAN_Y_MAX";
-  parameter Real headingRateTimeConstant_s(unit = "s", min = 0.0) = 0.08
-    "First-order lag on the heading rate; PX4 MPC_MAN_Y_TAU";
-  parameter Real horizontalLeash_m(unit = "m", min = 0.0) = 2.0
-    "Bound on the horizontal position block of the pose error log";
-  parameter Real verticalLeash_m(unit = "m", min = 0.0) = 1.0
-    "Bound on the vertical position block of the pose error log";
-  parameter Real horizontalSpeedLeash_m_s(unit = "m/s", min = 0.0) = 2.0
-    "Bound on the horizontal velocity block; ArduPilot loiter velocity
-     correction limit";
-  parameter Real verticalSpeedLeash_m_s(unit = "m/s", min = 0.0) = 1.0
-    "Bound on the vertical velocity block of the pose error log";
-  parameter Real headingLeash_rad(unit = "rad", min = 0.0) = 0.5235987755982988
-    "Bound on the rotation block of the pose error log, 30 degrees";
+  parameter Real samplePeriod(unit = "s") = defaults.samplePeriod;
+  parameter Real stickDeadband(min = 0.0, max = 0.99) = defaults.stickDeadband;
+  parameter Real stickExpo(min = 0.0, max = 1.0) = defaults.stickExpo;
+  parameter Real horizontalSpeed_m_s(unit = "m/s", min = 0.0) = defaults.horizontalSpeed_m_s;
+  parameter Real climbSpeed_m_s(unit = "m/s", min = 0.0) = defaults.climbSpeed_m_s;
+  parameter Real descentSpeed_m_s(unit = "m/s", min = 0.0) = defaults.descentSpeed_m_s;
+  parameter Real horizontalAcceleration_m_s2(unit = "m/s2", min = 0.0) = defaults.horizontalAcceleration_m_s2;
+  parameter Real verticalAcceleration_m_s2(unit = "m/s2", min = 0.0) = defaults.verticalAcceleration_m_s2;
+  parameter Real jerk_m_s3(unit = "m/s3", min = 0.0) = defaults.jerk_m_s3;
+  parameter Real headingRate_rad_s(unit = "rad/s", min = 0.0) = defaults.headingRate_rad_s;
+  parameter Real headingRateTimeConstant_s(unit = "s", min = 0.0) = defaults.headingRateTimeConstant_s;
+  parameter Real horizontalLeash_m(unit = "m", min = 0.0) = defaults.horizontalLeash_m;
+  parameter Real verticalLeash_m(unit = "m", min = 0.0) = defaults.verticalLeash_m;
+  parameter Real horizontalSpeedLeash_m_s(unit = "m/s", min = 0.0) = defaults.horizontalSpeedLeash_m_s;
+  parameter Real verticalSpeedLeash_m_s(unit = "m/s", min = 0.0) = defaults.verticalSpeedLeash_m_s;
+  parameter Real headingLeash_rad(unit = "rad", min = 0.0) = defaults.headingLeash_rad;
 
   input Boolean engaged "The pilot has selected this guidance source";
   Interfaces.PilotInput pilot;
@@ -66,55 +49,25 @@ block ManualTrajectorySource
 
 protected
   discrete Boolean wasEngaged(start = false, fixed = true);
-  discrete Boolean continuing(start = false, fixed = true)
-    "This sample continues an engagement rather than beginning one";
-  discrete Real vehicleEulerB321_rad[3](each start = 0.0, each fixed = true)
-    "{yaw, pitch, roll} of the navigation estimate";
-  discrete Real referenceEulerB321_rad[3](
-    each start = 0.0, each fixed = true);
-  discrete Real vehicleHeadingQuaternion[4](
-    start = {1.0, 0.0, 0.0, 0.0}, each fixed = true);
-  discrete Real vehiclePose[10](
-    start = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0},
-    each fixed = true)
-    "Estimate as an SE_2(3) element with the attitude projected to heading";
-  discrete Real basePose[10](
-    start = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0},
-    each fixed = true);
-  discrete Real baseAcceleration[3](each start = 0.0, each fixed = true);
-  discrete Real baseHeadingRate(start = 0.0, fixed = true);
-  discrete Real baseBodyVelocity[3](each start = 0.0, each fixed = true)
-    "Reference velocity carried into the reference heading frame";
-  discrete Real shapedRoll(start = 0.0, fixed = true);
-  discrete Real shapedPitch(start = 0.0, fixed = true);
-  discrete Real shapedYaw(start = 0.0, fixed = true);
-  discrete Real shapedThrottle(start = 0.0, fixed = true);
-  discrete Real verticalSpeedScale(start = 0.0, fixed = true);
-  discrete Real stickDisc[2](each start = 0.0, each fixed = true)
-    "{forward, left} stick command of unit length or less";
-  discrete Real targetBodyVelocity[3](each start = 0.0, each fixed = true);
-  discrete Real velocityError[3](each start = 0.0, each fixed = true);
-  discrete Real horizontalRateTarget[2](each start = 0.0, each fixed = true);
-  discrete Real verticalRateTarget(start = 0.0, fixed = true);
-  discrete Real horizontalRateStep[2](each start = 0.0, each fixed = true);
-  discrete Real verticalRateStep(start = 0.0, fixed = true);
-  discrete Real commandAcceleration[3](each start = 0.0, each fixed = true);
-  discrete Real commandHeadingRate(start = 0.0, fixed = true);
-  discrete Real stepBodyIncrement[9](each start = 0.0, each fixed = true)
-    "Body-frame se_2(3) increment of one sample, ordered
-     {position, velocity, rotation}";
-  discrete Real unleashedPose[10](
-    start = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0},
-    each fixed = true);
-  discrete Real poseError[9](each start = 0.0, each fixed = true)
-    "log(vehiclePose^-1 * referencePose), the left-invariant error";
-  discrete Real leashedError[9](each start = 0.0, each fixed = true);
-  discrete Real leashedPoseRaw[10](
-    start = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0},
-    each fixed = true);
-  discrete Real leashedPose[10](
-    start = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0},
-    each fixed = true);
+  final parameter ManualSettings defaults = ManualSettings();
+  final parameter Rumoca.Control.Multirotor.Manual.Settings tuning(
+    final samplePeriod = samplePeriod,
+    final stickDeadband = stickDeadband,
+    final stickExpo = stickExpo,
+    final horizontalSpeed_m_s = horizontalSpeed_m_s,
+    final climbSpeed_m_s = climbSpeed_m_s,
+    final descentSpeed_m_s = descentSpeed_m_s,
+    final horizontalAcceleration_m_s2 = horizontalAcceleration_m_s2,
+    final verticalAcceleration_m_s2 = verticalAcceleration_m_s2,
+    final jerk_m_s3 = jerk_m_s3,
+    final headingRate_rad_s = headingRate_rad_s,
+    final headingRateTimeConstant_s = headingRateTimeConstant_s,
+    final horizontalLeash_m = horizontalLeash_m,
+    final verticalLeash_m = verticalLeash_m,
+    final horizontalSpeedLeash_m_s = horizontalSpeedLeash_m_s,
+    final verticalSpeedLeash_m_s = verticalSpeedLeash_m_s,
+    final headingLeash_rad = headingLeash_rad);
+  discrete Real referenceEulerB321_rad[3](each start=0, each fixed=true);
 
 equation
   assert(samplePeriod > 0.0,
@@ -129,147 +82,12 @@ equation
 
 algorithm
   when sample(0.0, samplePeriod) then
-    // Project the navigation estimate onto the level extended pose: position
-    // and velocity in R^3 and heading on the circle. This is the one chart in
-    // the block, taken at the boundary where a full attitude enters, and it
-    // uses the repo's single heading convention so the stick frame, the leash
-    // frame, and the guidance attitude reference all mean the same heading.
-    vehicleEulerB321_rad := Rumoca.LieGroups.SO3.EulerB321.from_Quat(
-      navigation.quaternionWorldBody);
-    vehicleHeadingQuaternion := Rumoca.LieGroups.SO3.EulerB321.to_Quat({
-      vehicleEulerB321_rad[1], 0.0, 0.0});
-    vehiclePose := cat(1,
-      navigation.positionWorldEnu_m,
-      navigation.velocityWorldEnu_m_s,
-      vehicleHeadingQuaternion);
-
-    // Bumpless entry is one assignment. While this source is not selected the
-    // reference IS the estimated extended pose, so on the entry sample the
-    // reference already carries the vehicle's position, its velocity, and its
-    // heading together. Entering at speed needs no separate velocity seeding
-    // because the velocity is part of the group element.
-    continuing := engaged and pre(wasEngaged);
-    basePose := if continuing then pre(extendedPose) else vehiclePose;
-    baseAcceleration := if continuing then pre(bodyAcceleration_m_s2)
-      else zeros(3);
-    baseHeadingRate := if continuing then pre(headingRateCommand_rad_s)
-      else 0.0;
-    baseBodyVelocity := Rumoca.LieGroups.SO3.Quat.rotate(
-      Rumoca.LieGroups.SO3.Quat.inverse(basePose[7:10]), basePose[4:6]);
-
-    // Stick shaping. Dead band first, then expo, so the curve is continuous
-    // at the band edge and still reaches full authority at full stick.
-    shapedRoll := Rumoca.MathUtilities.expo(
-      Rumoca.MathUtilities.deadzone(pilot.stick[1], stickDeadband), stickExpo);
-    shapedPitch := Rumoca.MathUtilities.expo(
-      Rumoca.MathUtilities.deadzone(pilot.stick[2], stickDeadband), stickExpo);
-    shapedYaw := Rumoca.MathUtilities.expo(
-      Rumoca.MathUtilities.deadzone(pilot.stick[3], stickDeadband), stickExpo);
-    shapedThrottle := Rumoca.MathUtilities.expo(
-      Rumoca.MathUtilities.deadzone(
-        2.0 * Rumoca.MathUtilities.clip(pilot.throttle, 0.0, 1.0) - 1.0,
-        stickDeadband),
-      stickExpo);
-    // The square stick gate is limited to the unit disc so a diagonal command
-    // is not faster than an axis command.
-    stickDisc := Rumoca.MathUtilities.limitNorm({shapedPitch, -shapedRoll}, 1.0);
-    verticalSpeedScale := if shapedThrottle >= 0.0 then climbSpeed_m_s
-      else descentSpeed_m_s;
-
-    // The sticks command a velocity in the reference's own frame. No rotation
-    // appears here: the group composition below carries the command into the
-    // world frame, which is what makes the mapping heading-relative by
-    // construction rather than by an explicit yaw rotation.
-    targetBodyVelocity := {
-      horizontalSpeed_m_s * stickDisc[1],
-      horizontalSpeed_m_s * stickDisc[2],
-      shapedThrottle * verticalSpeedScale};
-
-    // Acceleration that closes the velocity error without overshooting once
-    // the jerk bound has to unwind the command.
-    velocityError := targetBodyVelocity - baseBodyVelocity;
-    horizontalRateTarget := Rumoca.MathUtilities.limitNorm(
-      velocityError[1:2] / samplePeriod,
-      min(horizontalAcceleration_m_s2,
-        Rumoca.MathUtilities.squareRootRamp(
-          Rumoca.MathUtilities.norm(velocityError[1:2]),
-          1.0 / samplePeriod,
-          jerk_m_s3)));
-    verticalRateTarget := Rumoca.MathUtilities.clip(
-      Rumoca.MathUtilities.squareRootRamp(
-        velocityError[3], 1.0 / samplePeriod, jerk_m_s3),
-      -verticalAcceleration_m_s2, verticalAcceleration_m_s2);
-    // Hard jerk guard. The ramp above already rides the jerk bound while it
-    // decelerates; this bounds the step a slammed stick can command.
-    horizontalRateStep := Rumoca.MathUtilities.limitNorm(
-      horizontalRateTarget - baseAcceleration[1:2], jerk_m_s3 * samplePeriod);
-    verticalRateStep := Rumoca.MathUtilities.clip(
-      verticalRateTarget - baseAcceleration[3],
-      -jerk_m_s3 * samplePeriod, jerk_m_s3 * samplePeriod);
-    commandAcceleration := cat(1,
-      baseAcceleration[1:2] + horizontalRateStep,
-      {baseAcceleration[3] + verticalRateStep});
-    commandHeadingRate := baseHeadingRate
-      + samplePeriod / (headingRateTimeConstant_s + samplePeriod)
-        * (headingRate_rad_s * shapedYaw - baseHeadingRate);
-
-    // One sample of motion is one exact flow. The body increment carries the
-    // commanded acceleration and heading rate, the world increment is zero
-    // because a reference is not in free fall, and the nilpotent time block
-    // carries the velocity-to-position coupling exactly, so the double
-    // integration a pushed reference needs is one call rather than two
-    // hand-written integrators. This is the same primitive and the same
-    // argument order that Rumoca.Estimation.StrapdownINS.ESKF.predictNominal uses to
-    // propagate the nominal state, with gravity set to zero.
-    stepBodyIncrement := cat(1,
-      zeros(3),
-      commandAcceleration * samplePeriod,
-      {0.0, 0.0, commandHeadingRate * samplePeriod});
-    unleashedPose := Rumoca.LieGroups.SE23.Quat.exp_mixed(
-      basePose,
-      stepBodyIncrement,
-      zeros(9),
-      [0.0, samplePeriod; 0.0, 0.0]);
-
-    // Leash. The bound is applied to the logarithm of the relative transform,
-    // so it is a geodesic projection of the error rather than a clamp of world
-    // coordinates, and the reference is then re-placed by the exponential of
-    // the clamped error from the vehicle's own extended pose. The position
-    // block keeps the reference from running away from a vehicle held back by
-    // wind, a thrust limit, or a saturated tilt; the velocity block keeps its
-    // speed from running away from the same vehicle, which is the anti-windup
-    // of the velocity feed-forward and is only expressible because velocity
-    // lives inside the group element.
-    poseError := Rumoca.LieGroups.SE23.Quat.log_map(
-      Rumoca.LieGroups.SE23.Quat.product(
-        Rumoca.LieGroups.SE23.Quat.inverse(vehiclePose), unleashedPose));
-    leashedError := cat(1,
-      Rumoca.MathUtilities.limitNorm(poseError[1:2], horizontalLeash_m),
-      {Rumoca.MathUtilities.clip(poseError[3], -verticalLeash_m, verticalLeash_m)},
-      Rumoca.MathUtilities.limitNorm(poseError[4:5], horizontalSpeedLeash_m_s),
-      {Rumoca.MathUtilities.clip(
-         poseError[6], -verticalSpeedLeash_m_s, verticalSpeedLeash_m_s),
-       0.0,
-       0.0,
-       Rumoca.MathUtilities.clip(
-         poseError[9], -headingLeash_rad, headingLeash_rad)});
-    leashedPoseRaw := Rumoca.LieGroups.SE23.Quat.product(
-      vehiclePose, Rumoca.LieGroups.SE23.Quat.exp_map(leashedError));
-    leashedPose := cat(1,
-      leashedPoseRaw[1:6],
-      Rumoca.LieGroups.SO3.Quat.normalize(leashedPoseRaw[7:10]));
-
-    // Selecting the accepted reference is an expression rather than a guarded
-    // assignment, so every state of this task is written on exactly one
-    // unconditional path per sample.
-    extendedPose := if engaged then leashedPose else vehiclePose;
-    bodyAcceleration_m_s2 := if engaged then commandAcceleration else zeros(3);
-    headingRateCommand_rad_s := if engaged then commandHeadingRate else 0.0;
-
-    // Publication into the fixed-layout trajectory message. Position and
-    // velocity are group coordinates and need no conversion. The SE_2(3)
-    // velocity block is a world-frame translation, so its derivative is the
-    // rotated body acceleration with no transport term.
+    (extendedPose, bodyAcceleration_m_s2, headingRateCommand_rad_s) :=
+      Rumoca.Control.Multirotor.Manual.advance(
+        tuning, pilot.stick, pilot.throttle, engaged, pre(wasEngaged),
+        navigation.positionWorldEnu_m, navigation.velocityWorldEnu_m_s,
+        navigation.quaternionWorldBody, pre(extendedPose), pre(bodyAcceleration_m_s2),
+        pre(headingRateCommand_rad_s));
     positionWorldEnu_m := extendedPose[1:3];
     velocityWorldEnu_m_s := extendedPose[4:6];
     headingQuaternionWorldBody := extendedPose[7:10];
