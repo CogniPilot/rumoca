@@ -76,6 +76,47 @@ fn a_guarded_loop_with_several_array_targets_defines_each_of_them() {
 }
 
 #[test]
+fn boolean_relations_select_the_branch_that_defines_the_array() {
+    let model = r#"
+    model SelectedLoop
+      constant Boolean enabled = true;
+      function f
+        input Real a[2];
+        output Real y;
+      protected
+        Real x[2];
+      algorithm
+        if enabled == false then
+          y := 0;
+        else
+          for i in 1:2 loop
+            x[i] := 2*a[i];
+          end for;
+          y := a*x;
+        end if;
+      end f;
+      Real y = f({1,2});
+    end SelectedLoop;
+    "#;
+    for (condition, expected) in [("enabled == false", 10.0), ("enabled <> false", 0.0)] {
+        let source = model.replace("enabled == false", condition);
+        let compiled = Compiler::new()
+            .model("SelectedLoop")
+            .compile_str(&source, "SelectedLoop.mo")
+            .unwrap();
+        let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0).unwrap();
+        assert_eq!(solver_value(&probe.report, "y"), expected);
+    }
+    let partial = model.replace("1:2 loop", "1:1 loop");
+    assert!(
+        Compiler::new()
+            .model("SelectedLoop")
+            .compile_str(&partial, "SelectedLoop.mo")
+            .is_err()
+    );
+}
+
+#[test]
 fn a_guarded_loop_that_leaves_elements_undefined_is_refused() {
     let error = Compiler::new()
         .model("Guarded")

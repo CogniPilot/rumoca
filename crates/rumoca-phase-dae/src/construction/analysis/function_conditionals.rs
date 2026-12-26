@@ -489,36 +489,18 @@ fn static_boolean_expression_at_depth(
                 _ => None,
             },
         ),
-        Expression::Binary { op, lhs, rhs, .. }
-            if matches!(
-                op,
-                OpBinary::Eq
-                    | OpBinary::Neq
-                    | OpBinary::Lt
-                    | OpBinary::Le
-                    | OpBinary::Gt
-                    | OpBinary::Ge
-            ) =>
-        {
-            let Some(lhs) =
-                static_shape_integer_expression(lhs, context.static_integers, context.shapes)?
-            else {
+        Expression::Binary { op, lhs, rhs, .. } if op.is_relational() => {
+            if let Some(left) = static_boolean_expression_at_depth(lhs, context, depth + 1)? {
+                return Ok(static_boolean_expression_at_depth(rhs, context, depth + 1)?
+                    .map(|right| static_relation(op, left, right)));
+            }
+            let integer = |operand| {
+                static_shape_integer_expression(operand, context.static_integers, context.shapes)
+            };
+            let Some(left) = integer(lhs)? else {
                 return Ok(None);
             };
-            let Some(rhs) =
-                static_shape_integer_expression(rhs, context.static_integers, context.shapes)?
-            else {
-                return Ok(None);
-            };
-            Ok(Some(match op {
-                OpBinary::Eq => lhs == rhs,
-                OpBinary::Neq => lhs != rhs,
-                OpBinary::Lt => lhs < rhs,
-                OpBinary::Le => lhs <= rhs,
-                OpBinary::Gt => lhs > rhs,
-                OpBinary::Ge => lhs >= rhs,
-                _ => unreachable!("guard admits relational operators"),
-            }))
+            Ok(integer(rhs)?.map(|right| static_relation(op, left, right)))
         }
         // MLS §11.5 evaluates a conditional's branch conditions in order; the
         // guard rewrite renders that same first-true selection as an `if`
@@ -546,6 +528,18 @@ fn static_boolean_expression_at_depth(
             Some(value) => static_boolean_expression_at_depth(value, context, depth + 1),
             None => Ok(None),
         },
+    }
+}
+
+fn static_relation<T: Ord>(op: &OpBinary, lhs: T, rhs: T) -> bool {
+    match op {
+        OpBinary::Eq => lhs == rhs,
+        OpBinary::Neq => lhs != rhs,
+        OpBinary::Lt => lhs < rhs,
+        OpBinary::Le => lhs <= rhs,
+        OpBinary::Gt => lhs > rhs,
+        OpBinary::Ge => lhs >= rhs,
+        _ => unreachable!("guard admits relational operators"),
     }
 }
 
