@@ -157,7 +157,7 @@ fn check_targets(expected: &[f32], held: &[f32], worlds: usize) -> Result<()> {
         if target.iter().any(|v| !v.is_finite()) {
             return Err(format!("nonfinite BAM target on tick {tick}").into());
         }
-        for (lane, row) in target.chunks_exact(MOTORS).enumerate() {
+        for (lane, row) in target.as_chunks::<MOTORS>().0.iter().enumerate() {
             let offset = start + lane * MOTORS;
             verify::same(
                 "delayed BAM target",
@@ -195,7 +195,7 @@ fn check_trajectory(
 ) -> Result<()> {
     let n = batch.samples;
     let advanced = read(driver, batch.advanced, n * ADVANCE)?;
-    for (i, row) in advanced.chunks_exact(ADVANCE).enumerate() {
+    for (i, row) in advanced.as_chunks::<ADVANCE>().0.iter().enumerate() {
         check_sample(row, i)?;
     }
     for (name, width, start, ptr) in [
@@ -206,7 +206,7 @@ fn check_trajectory(
         let states = read(driver, ptr, n * width)?;
         let expected = warmup.then(|| trace.reals(name, n * width)).transpose()?;
         let mut peak = 0_f32;
-        for (i, row) in advanced.chunks_exact(ADVANCE).enumerate() {
+        for (i, row) in advanced.as_chunks::<ADVANCE>().0.iter().enumerate() {
             let actual = &row[start..][..width];
             let next = (i + batch.worlds) * width;
             if next < states.len() {

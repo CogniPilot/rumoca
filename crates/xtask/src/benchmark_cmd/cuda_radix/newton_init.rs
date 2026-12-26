@@ -60,51 +60,8 @@ pub(crate) struct NewtonInitArgs {
     /// Standalone Binary32 binned reduction and publication build.
     #[arg(long, requires = "resident_hessian")]
     binned: Option<PathBuf>,
-    /// Pinned Warp sparse Hessian seed cubin for the launch ABI audit.
-    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_groups"])]
-    reference_hessian_seed: Option<PathBuf>,
-    /// Pinned Warp deterministic grouped Hessian cubin for the launch ABI audit.
-    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_seed"])]
-    reference_hessian_groups: Option<PathBuf>,
-    /// Audit sparse Newton setup, including the two entries in the shared solver module.
-    #[arg(long, value_names = ["DOF_CUBIN", "SOLVER_CUBIN", "GRADIENT_CUBIN"], num_args = 3,
-          requires = "check", conflicts_with = "standalone_rollout")]
-    reference_setup: Vec<PathBuf>,
-    /// Audit the initial sparse products against the pinned deterministic solver.
-    #[arg(long, value_names = ["INERTIA_CUBIN", "JAREF_CUBIN", "INITIAL_ROWS_CUBIN"],
-          num_args = 3, requires_all = ["reference_setup", "reference_row_update"],
-          conflicts_with = "standalone_rollout")]
-    reference_initial_products: Vec<PathBuf>,
-    /// Compare the live mass and Jacobian ray products against these pinned Warp cubins.
-    #[arg(long, value_names = ["MASS_CUBIN", "JACOBIAN_CUBIN"], num_args = 2, requires = "resident_hessian")]
-    reference_ray: Vec<PathBuf>,
-    /// Extend the resident graph through the first line search and check it against pinned Warp.
-    #[arg(long, requires = "reference_ray")]
-    reference_line_search: Option<PathBuf>,
-    /// Compare the row updates with the matching Warp kernel. Use the deterministic
-    /// counter ABI with --row-counter and the ordinary atomic ABI otherwise.
-    #[arg(long, group = "row_mode", requires = "reference_line_search")]
-    reference_row_update: Option<PathBuf>,
-    /// Rebuild the two-pass Newton row updates using this cuda-counter build.
-    #[arg(
-        long,
-        value_name = "DIR",
-        requires_all = ["resident_hessian", "row_mode"],
-        conflicts_with = "compare_atomic_scatter"
-    )]
-    row_counter: Option<PathBuf>,
-    /// Replay the retained and rebuilt gradients and audit the pinned Warp reset kernel.
-    #[arg(long, requires = "reference_row_update")]
-    reference_gradient_update: Option<PathBuf>,
-    /// Replay per-DOF gradients through the deterministic radix and binned reduction.
-    #[arg(long, value_names = ["INITIAL_CUBIN", "STABLE_CUBIN"], num_args = 2, requires = "reference_gradient_update")]
-    reference_gradient_scatter: Vec<PathBuf>,
-    /// Verify the deterministic constraint transpose with one block per world.
-    #[arg(long, value_names = ["SEED_CUBIN", "BLOCK_CUBIN"], num_args = 2, requires = "reference_gradient_scatter")]
-    reference_force_transpose: Vec<PathBuf>,
-    /// Replay the first incremental Hessian and audit the pinned deterministic Warp launch.
-    #[arg(long, requires = "reference_gradient_update")]
-    reference_hessian_update: Option<PathBuf>,
+    #[command(flatten)]
+    audit: NewtonAuditArgs,
     /// Check the second factor and search direction using the live Newton updates.
     #[arg(long, requires = "reference_hessian_update")]
     second_search: bool,
@@ -185,49 +142,8 @@ pub(crate) struct NewtonInitArgs {
     /// Fit scatter budgets in an extra untimed rollout, then verify and time with overflow checks.
     #[arg(long, requires_all = ["warp_gradient", "scatter_capacity", "rollout_samples"])]
     fit_scatter: bool,
-    /// Time warmed rollouts, including any requested policy and PPO updates.
-    #[arg(long, group = "atomic_timing", requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
-    rollout_samples: Option<u32>,
-    /// Independent worlds per timed batch. Each policy decision advances four physics ticks.
-    #[arg(long, default_value_t = DEFAULT_WORLDS as u32, requires = "rollout_samples", value_parser = clap::value_parser!(u32).range(1..=8192))]
-    rollout_worlds: u32,
-    /// Drive the resident plant with the generated velocity task and hosted actor.
-    #[arg(long, requires = "standalone_rollout")]
-    policy_build: Option<PathBuf>,
-    /// Verify one 24-decision MJLab PPO update using a 4.1 model trace and a 4.1 or 4.2 capture.
-    #[arg(long, num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
-        requires_all = ["standalone_rollout", "trace"],
-        conflicts_with_all = ["ppo_epochs", "rollout_samples", "estimate_time", "calibrate_gradient"])]
-    mjlab_update: Vec<PathBuf>,
-    /// Compile the policy, sampler and PPO with Newton. BUILD must be a fresh directory path.
-    #[arg(long, num_args = 2, value_names = ["NVCC12", "CURAND_INCLUDE"], requires = "mjlab_update")]
-    build_mjlab_policy: Vec<PathBuf>,
-    /// Time this many complete MJLab updates after verifying the ordered replay.
-    #[arg(long, groups = ["atomic_learner", "atomic_timing"], requires = "mjlab_update",
-        conflicts_with = "mjlab_recorded_physics", value_parser = clap::value_parser!(u32).range(1..=1000))]
-    mjlab_samples: Option<u32>,
-    /// Consecutive live updates per sample with device RNG. Stay below 1,000 decisions.
-    #[arg(long, requires = "mjlab_samples", value_parser = clap::value_parser!(u32).range(1..=41))]
-    mjlab_updates: Option<u32>,
-    /// Time independent worlds initialized from the captured pose, with live sampling.
-    #[arg(long, requires = "mjlab_updates",
-        value_parser = clap::value_parser!(u32).range(4..=8192))]
-    mjlab_live_worlds: Option<u32>,
-    /// Check same-width MJLab draws and shuffles. Deterministic captures also check ordered physics and PPO.
-    #[arg(long, requires = "mjlab_updates")]
-    mjlab_check_sampling: Option<PathBuf>,
-    /// Diagnose the MJLab update with recorded tick states in place of native Newton.
-    #[arg(long, requires = "mjlab_update")]
-    mjlab_recorded_physics: bool,
-    /// Policy decisions per episode. Choose 6 (24 physics ticks) or 24 (96 ticks).
-    #[arg(long, default_value_t = 6, requires_all = ["policy_build", "rollout_samples"])]
-    rollout_decisions: u32,
-    /// Train the hosted linear policy for this many full-batch PPO epochs per rollout.
-    #[arg(long, group = "atomic_learner", requires = "policy_build", value_parser = clap::value_parser!(u32).range(1..))]
-    ppo_epochs: Option<u32>,
-    /// Consecutive rollout and PPO updates per timed sample, carrying weights and Adam state.
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
-    training_updates: u32,
+    #[command(flatten)]
+    training: TrainingArgs,
     /// Capture and time the stock Warp 4.1 graph in a separate reference process.
     #[arg(long, num_args = 2, value_names = ["PYTHON", "XML"], requires = "rollout_samples", conflicts_with = "trace")]
     compare_warp: Vec<PathBuf>,
@@ -280,22 +196,118 @@ pub(crate) struct NewtonInitArgs {
     replay_stages: Option<PathBuf>,
 }
 
+#[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+struct TrainingArgs {
+    /// Time warmed rollouts, including any requested policy and PPO updates.
+    #[arg(long, group = "atomic_timing", requires = "standalone_rollout", value_parser = clap::value_parser!(u32).range(1..))]
+    rollout_samples: Option<u32>,
+    /// Independent worlds per timed batch. Each policy decision advances four physics ticks.
+    #[arg(long, default_value_t = DEFAULT_WORLDS as u32, requires = "rollout_samples", value_parser = clap::value_parser!(u32).range(1..=8192))]
+    rollout_worlds: u32,
+    /// Drive the resident plant with the generated velocity task and hosted actor.
+    #[arg(long, requires = "standalone_rollout")]
+    policy_build: Option<PathBuf>,
+    /// Verify one 24-decision MJLab PPO update using a 4.1 model trace and a 4.1 or 4.2 capture.
+    #[arg(long, num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
+        requires_all = ["standalone_rollout", "trace"],
+        conflicts_with_all = ["ppo_epochs", "rollout_samples", "estimate_time", "calibrate_gradient"])]
+    mjlab_update: Vec<PathBuf>,
+    /// Compile the policy, sampler and PPO with Newton. BUILD must be a fresh directory path.
+    #[arg(long, num_args = 2, value_names = ["NVCC12", "CURAND_INCLUDE"], requires = "mjlab_update")]
+    build_mjlab_policy: Vec<PathBuf>,
+    /// Time this many complete MJLab updates after verifying the ordered replay.
+    #[arg(long, groups = ["atomic_learner", "atomic_timing"], requires = "mjlab_update",
+        conflicts_with = "mjlab_recorded_physics", value_parser = clap::value_parser!(u32).range(1..=1000))]
+    mjlab_samples: Option<u32>,
+    /// Consecutive live updates per sample with device RNG. Stay below 1,000 decisions.
+    #[arg(long, requires = "mjlab_samples", value_parser = clap::value_parser!(u32).range(1..=41))]
+    mjlab_updates: Option<u32>,
+    /// Time independent worlds initialized from the captured pose, with live sampling.
+    #[arg(long, requires = "mjlab_updates",
+        value_parser = clap::value_parser!(u32).range(4..=8192))]
+    mjlab_live_worlds: Option<u32>,
+    /// Check same-width MJLab draws and shuffles. Deterministic captures also check ordered physics and PPO.
+    #[arg(long, requires = "mjlab_updates")]
+    mjlab_check_sampling: Option<PathBuf>,
+    /// Diagnose the MJLab update with recorded tick states in place of native Newton.
+    #[arg(long, requires = "mjlab_update")]
+    mjlab_recorded_physics: bool,
+    /// Policy decisions per episode. Choose 6 (24 physics ticks) or 24 (96 ticks).
+    #[arg(long, default_value_t = 6, requires_all = ["policy_build", "rollout_samples"])]
+    rollout_decisions: u32,
+    /// Train the hosted linear policy for this many full-batch PPO epochs per rollout.
+    #[arg(long, group = "atomic_learner", requires = "policy_build", value_parser = clap::value_parser!(u32).range(1..))]
+    ppo_epochs: Option<u32>,
+    /// Consecutive rollout and PPO updates per timed sample, carrying weights and Adam state.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+    training_updates: u32,
+}
+
+#[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+struct NewtonAuditArgs {
+    /// Pinned Warp sparse Hessian seed cubin for the launch ABI audit.
+    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_groups"])]
+    reference_hessian_seed: Option<PathBuf>,
+    /// Pinned Warp deterministic grouped Hessian cubin for the launch ABI audit.
+    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_seed"])]
+    reference_hessian_groups: Option<PathBuf>,
+    /// Audit sparse Newton setup, including the two entries in the shared solver module.
+    #[arg(long, value_names = ["DOF_CUBIN", "SOLVER_CUBIN", "GRADIENT_CUBIN"], num_args = 3,
+          requires = "check", conflicts_with = "standalone_rollout")]
+    reference_setup: Vec<PathBuf>,
+    /// Audit the initial sparse products against the pinned deterministic solver.
+    #[arg(long, value_names = ["INERTIA_CUBIN", "JAREF_CUBIN", "INITIAL_ROWS_CUBIN"],
+          num_args = 3, requires_all = ["reference_setup", "reference_row_update"],
+          conflicts_with = "standalone_rollout")]
+    reference_initial_products: Vec<PathBuf>,
+    /// Compare the live mass and Jacobian ray products against these pinned Warp cubins.
+    #[arg(long, value_names = ["MASS_CUBIN", "JACOBIAN_CUBIN"], num_args = 2, requires = "resident_hessian")]
+    reference_ray: Vec<PathBuf>,
+    /// Extend the resident graph through the first line search and check it against pinned Warp.
+    #[arg(long, requires = "reference_ray")]
+    reference_line_search: Option<PathBuf>,
+    /// Compare the row updates with the matching Warp kernel. Use the deterministic
+    /// counter ABI with --row-counter and the ordinary atomic ABI otherwise.
+    #[arg(long, group = "row_mode", requires = "reference_line_search")]
+    reference_row_update: Option<PathBuf>,
+    /// Rebuild the two-pass Newton row updates using this cuda-counter build.
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires_all = ["resident_hessian", "row_mode"],
+        conflicts_with = "compare_atomic_scatter"
+    )]
+    row_counter: Option<PathBuf>,
+    /// Replay the retained and rebuilt gradients and audit the pinned Warp reset kernel.
+    #[arg(long, requires = "reference_row_update")]
+    reference_gradient_update: Option<PathBuf>,
+    /// Replay per-DOF gradients through the deterministic radix and binned reduction.
+    #[arg(long, value_names = ["INITIAL_CUBIN", "STABLE_CUBIN"], num_args = 2, requires = "reference_gradient_update")]
+    reference_gradient_scatter: Vec<PathBuf>,
+    /// Verify the deterministic constraint transpose with one block per world.
+    #[arg(long, value_names = ["SEED_CUBIN", "BLOCK_CUBIN"], num_args = 2, requires = "reference_gradient_scatter")]
+    reference_force_transpose: Vec<PathBuf>,
+    /// Replay the first incremental Hessian and audit the pinned deterministic Warp launch.
+    #[arg(long, requires = "reference_gradient_update")]
+    reference_hessian_update: Option<PathBuf>,
+}
+
 pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     let start = Instant::now();
     let policy = mjlab_policy::training(
         &args.device.compiler,
-        &args.mjlab_update,
-        &args.build_mjlab_policy,
+        &args.training.mjlab_update,
+        &args.training.build_mjlab_policy,
     )?;
     let resolved;
-    let args = if args.mjlab_update.is_empty() {
+    let args = if args.training.mjlab_update.is_empty() {
         args
     } else {
         resolved = rollout_batch::mjlab_args(args)?;
         &resolved
     };
     rollout_batch::validate(args)?;
-    if let Some(directory) = &args.row_counter {
+    if let Some(directory) = &args.audit.row_counter {
         let library = directory.join("librumoca_counter.so");
         ensure!(
             library.is_file(),
@@ -340,7 +352,7 @@ fn prepare_newton<'a>(
     let fixture = root.join("examples/benchmarks/agibot_speed");
     let mut builds = Builds::default();
     builds.prefetch_toolkit(&args.build, &args.device.nvcc);
-    if let Some(nvcc) = args.build_mjlab_policy.first() {
+    if let Some(nvcc) = args.training.build_mjlab_policy.first() {
         builds.prefetch_toolkit(&args.build, nvcc);
     }
     let learner =
@@ -458,7 +470,7 @@ fn verify_newton(
         if args.compare_atomic_scatter {
             replay(Some("--atomic-scatter"))?;
         }
-        if let Some(samples) = args.rollout_samples {
+        if let Some(samples) = args.training.rollout_samples {
             rollout_batch::report(&path, samples, args)?;
         }
     }
@@ -472,25 +484,28 @@ fn append_replay_options(
 ) -> Result<()> {
     // The static model trace must still agree with the capture width. Only the
     // live runner expands the starting pose and sizes its per-world buffers.
-    let worlds = args.mjlab_live_worlds.unwrap_or(args.rollout_worlds);
+    let worlds = args
+        .training
+        .mjlab_live_worlds
+        .unwrap_or(args.training.rollout_worlds);
     args.replay.append(run, worlds);
     run.args(extra);
-    if !args.mjlab_update.is_empty() {
-        run.arg("--mjlab-update").args(&args.mjlab_update);
+    if !args.training.mjlab_update.is_empty() {
+        run.arg("--mjlab-update").args(&args.training.mjlab_update);
     }
     for (flag, value) in [
-        ("--mjlab-samples", args.mjlab_samples),
-        ("--mjlab-updates", args.mjlab_updates),
-        ("--mjlab-live-worlds", args.mjlab_live_worlds),
+        ("--mjlab-samples", args.training.mjlab_samples),
+        ("--mjlab-updates", args.training.mjlab_updates),
+        ("--mjlab-live-worlds", args.training.mjlab_live_worlds),
     ] {
         if let Some(value) = value {
             run.arg(flag).arg(value.to_string());
         }
     }
-    if let Some(path) = &args.mjlab_check_sampling {
+    if let Some(path) = &args.training.mjlab_check_sampling {
         run.arg("--mjlab-check-sampling").arg(path.canonicalize()?);
     }
-    if args.mjlab_recorded_physics {
+    if args.training.mjlab_recorded_physics {
         run.arg("--mjlab-recorded-physics");
     }
     Ok(())
@@ -509,7 +524,7 @@ fn build_initial(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
         root,
         &args.device,
         output,
-        if args.standalone_rollout || !args.reference_force_transpose.is_empty() {
+        if args.standalone_rollout || !args.audit.reference_force_transpose.is_empty() {
             // The separate transpose and gradient scatter stages own these reductions.
             "Agibot089NewtonRows"
         } else {
@@ -534,9 +549,10 @@ fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
         "Agibot089LiveHessian",
         "newton_hessian",
     )?;
-    if let (Some(seed), Some(groups)) =
-        (&args.reference_hessian_seed, &args.reference_hessian_groups)
-    {
+    if let (Some(seed), Some(groups)) = (
+        &args.audit.reference_hessian_seed,
+        &args.audit.reference_hessian_groups,
+    ) {
         machine_code::compare_entry_layout(
             seed,
             "_update_gradient_init_h_sparse__locals__kernel_cbd11649_cuda_kernel_forward",
@@ -550,7 +566,7 @@ fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
             "sonic_newton_hessian_groups",
         )?;
     }
-    if let Some(reference) = &args.reference_hessian_update {
+    if let Some(reference) = &args.audit.reference_hessian_update {
         machine_code::compare_entry_layout(
             reference,
             HESSIAN_UPDATE_ENTRY,
@@ -841,9 +857,9 @@ fn stage_scatter_flags(target: &Path, args: &NewtonInitArgs) -> Result<()> {
 
 fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()> {
     let mut zip = ZipArchive::new(fs::File::open(source)?)?;
-    rollout_batch::check_update_count(&mut zip, args.training_updates)?;
+    rollout_batch::check_update_count(&mut zip, args.training.training_updates)?;
     if args.standalone_rollout || args.native_rollout {
-        rollout_batch::check_horizon(&mut zip, args.rollout_decisions as usize)?;
+        rollout_batch::check_horizon(&mut zip, args.training.rollout_decisions as usize)?;
     }
     fs::create_dir(target)?;
     if args.cooperative_search_throughput {
@@ -867,7 +883,7 @@ fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()
         );
     }
     mass_topology::stage(&mut zip, target, args)?;
-    if args.standalone_rollout || args.reference_line_search.is_some() {
+    if args.standalone_rollout || args.audit.reference_line_search.is_some() {
         stage_line_search_settings(&mut zip, target)?;
     }
     if args.standalone_rollout {
@@ -912,7 +928,7 @@ fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()
             dynamics_trace::stage(&mut zip, target, build, snapshots)?;
         }
     }
-    if !args.mjlab_update.is_empty() {
+    if !args.training.mjlab_update.is_empty() {
         rollout_batch::stage_mjlab_limits(target)?;
     }
     Ok(())
@@ -960,16 +976,16 @@ fn stage_solver_snapshots(
     if args.search {
         stage_search_trace(zip, target)?;
     }
-    if args.reference_line_search.is_some() {
+    if args.audit.reference_line_search.is_some() {
         write_field(zip, target, "initial_inertia_scale", F32, &[SAMPLES])?;
     }
-    if args.reference_row_update.is_some() {
+    if args.audit.reference_row_update.is_some() {
         write_field(zip, target, "type", I32, &[SAMPLES, ROWS])?;
     }
-    if args.reference_gradient_update.is_some() {
+    if args.audit.reference_gradient_update.is_some() {
         stage_gradient_update_trace(zip, target)?;
     }
-    if args.reference_hessian_update.is_some() {
+    if args.audit.reference_hessian_update.is_some() {
         stage_hessian_update_trace(zip, target)?;
     }
     if args.second_search {
@@ -1214,7 +1230,9 @@ fn stage_gradient_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result
 fn truncate_gradient(gradient: &Path) -> Result<()> {
     let payload = fs::read(gradient)?;
     let active = payload
-        .chunks_exact(GRADIENT_STORAGE * size_of::<f32>())
+        .as_chunks::<{ GRADIENT_STORAGE * size_of::<f32>() }>()
+        .0
+        .iter()
         .flat_map(|row| row[..DOFS * size_of::<f32>()].iter().copied())
         .collect::<Vec<_>>();
     fs::write(gradient, active)?;

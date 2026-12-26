@@ -63,7 +63,7 @@ pub(super) fn schedule<'a>(
             "contact_jacobian_owners.cuh",
             &["contact_jacobian_resident.cu", "warp_launch_abi.cuh"],
             "contact_jacobian.cubin",
-            args.mjlab_live_worlds.is_none(),
+            args.training.mjlab_live_worlds.is_none(),
         )
     });
     // The warp entry has a different grid contract from a replayed scalar stage.
@@ -74,7 +74,7 @@ pub(super) fn schedule<'a>(
             "contact_allocation_owners.cuh",
             &["contact_allocation_resident.cu"],
             "contact_allocation.cubin",
-            !args.warp_contact_pack && args.mjlab_live_worlds.is_none(),
+            !args.warp_contact_pack && args.training.mjlab_live_worlds.is_none(),
         )
     });
     let prefix = args.live_constraint_prefix.then(|| {

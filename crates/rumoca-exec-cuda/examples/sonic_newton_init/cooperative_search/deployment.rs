@@ -136,7 +136,9 @@ fn gradient_for_worlds(source: &Source<'_>, field: &str, count: usize) -> Result
     let mut values = Vec::with_capacity(count * PADDED);
     for world in source
         .words::<4>(field, world_count() * DOFS)?
-        .chunks_exact(DOFS)
+        .as_chunks::<DOFS>()
+        .0
+        .iter()
         .cycle()
         .take(count)
     {
@@ -255,8 +257,10 @@ fn compare_results(
             .device
             .copy_bytes_d2h(&mut expected_values, expected[field])?;
         for (index, (output, reference)) in actual_values
-            .chunks_exact(4)
-            .zip(expected_values.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected_values.as_chunks::<4>().0)
             .enumerate()
         {
             let cell = index % width;

@@ -300,7 +300,7 @@ fn read_actions(driver: &CudaDriver, path: &Path, worlds: u32) -> Result<CUdevic
         .map(|&value| f64::from(f32::from_le_bytes(value)))
         .collect();
     let mut batch = Vec::with_capacity(sized_batch(worlds, commands.len())?);
-    for tick in commands.chunks_exact(ACTIONS) {
+    for tick in commands.as_chunks::<ACTIONS>().0 {
         for _ in 0..worlds {
             batch.extend_from_slice(tick);
         }

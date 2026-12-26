@@ -94,7 +94,7 @@ impl Scratch {
         let convex_enabled = source.root.join("convex_gjk.cubin").is_file();
         let mut capsules = BTreeSet::new();
         let mut convex_pairs = BTreeSet::new();
-        for pair in pairs.chunks_exact(2) {
+        for pair in pairs.as_chunks::<2>().0 {
             let mut indices = [pair[0], pair[1]].map(|id| u32::from_le_bytes(id) as usize);
             // Broadphase orders each pair by type before dispatching it.
             indices.sort_by_key(|&id| i32::from_le_bytes(kinds[id]));

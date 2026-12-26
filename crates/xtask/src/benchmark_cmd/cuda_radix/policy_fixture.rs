@@ -36,7 +36,7 @@ fn policy_draws(
                 (0.05 * radius * (std::f64::consts::TAU * uniform()).cos()).to_le_bytes()
             })
             .collect();
-        for row in values.chunks_exact_mut(ACTIONS) {
+        for row in values.as_chunks_mut::<ACTIONS>().0 {
             row[live..].fill([0; 8]);
         }
         values
@@ -109,8 +109,10 @@ mod tests {
         assert_eq!(&weights[..15 * FEATURES], &all_weights[..15 * FEATURES]);
         assert!(weights[15 * FEATURES..].iter().all(|x| *x == [0; 8]));
         for (row, full) in noise
-            .chunks_exact(ACTIONS)
-            .zip(all_noise.chunks_exact(ACTIONS))
+            .as_chunks::<ACTIONS>()
+            .0
+            .iter()
+            .zip(all_noise.as_chunks::<ACTIONS>().0)
         {
             assert_eq!(&row[..15], &full[..15]);
             assert!(row[15..].iter().all(|x| *x == [0; 8]));

@@ -158,16 +158,9 @@ fn active_rows(start: usize, counts: &[i32], rows: &[f32]) -> Result<Vec<usize>>
     for (index, &count) in counts.iter().enumerate() {
         let first = index * ROWS;
         let count = usize::try_from(count)?;
-        let group = &rows[first * STRIDE..(first + ROWS) * STRIDE];
-        let actual = group
-            .chunks_exact(STRIDE)
-            .take_while(|r| r[26] > 0.)
-            .count();
-        if count != actual
-            || group[actual * STRIDE..]
-                .chunks_exact(STRIDE)
-                .any(|r| r[26] != 0.)
-        {
+        let group = &rows.as_chunks::<STRIDE>().0[first..first + ROWS];
+        let actual = group.iter().take_while(|r| r[26] > 0.).count();
+        if count != actual || group[actual..].iter().any(|r| r[26] != 0.) {
             let index = start + index;
             return Err(
                 format!("sample {index} expected {count} active rows, got {actual}").into(),

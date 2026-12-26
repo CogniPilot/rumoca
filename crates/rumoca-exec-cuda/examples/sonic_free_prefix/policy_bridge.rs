@@ -160,7 +160,9 @@ impl Bridge {
         let mut unactuated_controls = self.expected_controls.clone();
         let mut efforts = vec![UNWRITTEN; buffers.worlds * self.ports.y_stride];
         for (row, world) in unactuated_controls
-            .chunks_exact_mut(MOTORS * WORD)
+            .as_chunks_mut::<{ MOTORS * WORD }>()
+            .0
+            .iter_mut()
             .zip(efforts.chunks_exact_mut(self.ports.y_stride))
         {
             for (joint, &motor) in self.mapping.motors.iter().enumerate() {

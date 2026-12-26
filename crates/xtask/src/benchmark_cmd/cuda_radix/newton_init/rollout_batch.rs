@@ -21,7 +21,7 @@ const DECIMATION: usize = 4;
 
 pub(super) fn mjlab_args(args: &NewtonInitArgs) -> Result<NewtonInitArgs> {
     let mut resolved = args.clone();
-    let [build, capture, library] = resolved.mjlab_update.as_mut_slice() else {
+    let [build, capture, library] = resolved.training.mjlab_update.as_mut_slice() else {
         anyhow::bail!("expected --mjlab-update BUILD CAPTURE CUBLAS_LT");
     };
     *build = build.canonicalize().context("locate MJLab policy build")?;
@@ -42,13 +42,13 @@ pub(super) fn mjlab_args(args: &NewtonInitArgs) -> Result<NewtonInitArgs> {
         (4..=32).contains(&worlds),
         "expected 4 to 32 MJLab worlds, found {worlds}"
     );
-    resolved.rollout_worlds = worlds;
-    resolved.rollout_decisions = 24;
+    resolved.training.rollout_worlds = worlds;
+    resolved.training.rollout_decisions = 24;
     Ok(resolved)
 }
 
 pub(super) fn build_mjlab_signals(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<()> {
-    if !args.mjlab_update.is_empty() {
+    if !args.training.mjlab_update.is_empty() {
         // MJLab's captured Modelica task has f64 signal ports but f32 typed
         // function calls, including the body velocity and gravity rotations.
         build_signals(
@@ -77,18 +77,18 @@ pub(super) fn stage_mjlab_limits(target: &Path) -> Result<()> {
 
 pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
     ensure!(
-        matches!(args.rollout_decisions, 6 | 24),
+        matches!(args.training.rollout_decisions, 6 | 24),
         "expected 6 or 24 decisions per rollout"
     );
-    if let Some(epochs) = args.ppo_epochs {
+    if let Some(epochs) = args.training.ppo_epochs {
         ensure!(
-            u64::from(epochs) * u64::from(args.training_updates) <= i32::MAX as u64,
+            u64::from(epochs) * u64::from(args.training.training_updates) <= i32::MAX as u64,
             "the final PPO epoch exceeds the Adam iteration range"
         );
     }
-    if args.training_updates > 1 {
+    if args.training.training_updates > 1 {
         ensure!(
-            args.mjlab_update.is_empty(),
+            args.training.mjlab_update.is_empty(),
             "use --mjlab-updates for continuous MJLab training, not --training-updates"
         );
         ensure!(
@@ -96,11 +96,11 @@ pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
             "atomic scatter comparison requires a single PPO update"
         );
         ensure!(
-            args.ppo_epochs.is_some(),
+            args.training.ppo_epochs.is_some(),
             "multiple --training-updates require --ppo-epochs"
         );
         ensure!(
-            args.rollout_samples.is_some(),
+            args.training.rollout_samples.is_some(),
             "multiple --training-updates require --rollout-samples"
         );
         ensure!(
@@ -149,7 +149,10 @@ pub(super) fn reference(
     let [python, xml] = args.compare_warp.as_slice() else {
         return Ok(None);
     };
-    let samples = args.rollout_samples.context("expected --rollout-samples")?;
+    let samples = args
+        .training
+        .rollout_samples
+        .context("expected --rollout-samples")?;
     let trace = output.join("reference.npz");
     let mut command = Command::new(python);
     command
@@ -158,7 +161,7 @@ pub(super) fn reference(
         .arg("collision")
         .arg(&trace)
         .arg("--worlds")
-        .arg(args.rollout_worlds.to_string())
+        .arg(args.training.rollout_worlds.to_string())
         .args([
             "--rollout-batch",
             "--deterministic",
@@ -180,23 +183,23 @@ pub(super) fn reference(
     if args.compare_warp_ordered {
         command.arg("--time-ordered");
     }
-    if let Some(build) = &args.policy_build {
+    if let Some(build) = &args.training.policy_build {
         stage_policy_updates(
             output,
             ACTIONS,
-            args.rollout_worlds as usize,
-            args.training_updates,
-            args.rollout_decisions as usize,
+            args.training.rollout_worlds as usize,
+            args.training.training_updates,
+            args.training.rollout_decisions as usize,
         )?;
         command
             .arg("--rollout-decisions")
-            .arg(args.rollout_decisions.to_string());
+            .arg(args.training.rollout_decisions.to_string());
         command.arg("--policy-build").arg(build);
-        if let Some(epochs) = args.ppo_epochs {
+        if let Some(epochs) = args.training.ppo_epochs {
             command.arg("--ppo-epochs").arg(epochs.to_string());
             command
                 .arg("--training-updates")
-                .arg(args.training_updates.to_string());
+                .arg(args.training.training_updates.to_string());
         }
     }
     checked(&mut command)?;
@@ -208,21 +211,21 @@ pub(super) fn stage(
     target: &Path,
     args: &NewtonInitArgs,
 ) -> Result<()> {
-    let decisions = args.rollout_decisions as usize;
+    let decisions = args.training.rollout_decisions as usize;
     if decisions != 6 {
         fs::write(
             target.join("rollout_decisions.bin"),
-            args.rollout_decisions.to_le_bytes(),
+            args.training.rollout_decisions.to_le_bytes(),
         )?;
     }
-    stage_initial_slots(zip, target, args.rollout_worlds as usize)?;
+    stage_initial_slots(zip, target, args.training.rollout_worlds as usize)?;
     stage_force_transpose_threads(zip, target, !args.compare_warp.is_empty())?;
-    if !args.mjlab_update.is_empty() {
+    if !args.training.mjlab_update.is_empty() {
         return stage_mjlab_signals(
             zip,
             target,
             &args.device.output,
-            args.rollout_worlds as usize,
+            args.training.rollout_worlds as usize,
         );
     }
     if !zip.file_names().any(|name| name == "batch_ctrl.npy") {
@@ -231,22 +234,22 @@ pub(super) fn stage(
             "--warp-gradient requires a batch trace with initial and final gradients"
         );
         ensure!(
-            args.policy_build.is_none(),
+            args.training.policy_build.is_none(),
             "policy comparison needs independent controls"
         );
         ensure!(
-            args.rollout_samples.is_none(),
+            args.training.rollout_samples.is_none(),
             "timing requires --rollout-batch capture"
         );
         return Ok(());
     }
-    if let Some(build) = &args.policy_build {
+    if let Some(build) = &args.training.policy_build {
         stage_policy(zip, target, build)?;
-        if let Some(epochs) = args.ppo_epochs {
+        if let Some(epochs) = args.training.ppo_epochs {
             stage_update(zip, target, build, epochs, decisions)?;
         }
     }
-    if let Some(samples) = args.rollout_samples {
+    if let Some(samples) = args.training.rollout_samples {
         fs::write(target.join("rollout_samples.bin"), samples.to_le_bytes())?;
         if !args.compare_warp.is_empty() {
             write_field(zip, target, "warp_ns", Format::U64, &[samples as usize])?;
@@ -271,14 +274,14 @@ pub(super) fn stage(
         }
     }
     let attachments = collision_trace::has_attachments(zip)?;
-    if args.training_updates > 1 {
+    if args.training.training_updates > 1 {
         ensure!(
             attachments,
             "multiple training updates require batch site and light outputs"
         );
         fs::write(
             target.join("training_updates.bin"),
-            i64::from(args.training_updates).to_le_bytes(),
+            i64::from(args.training.training_updates).to_le_bytes(),
         )?;
     }
     // Earlier record-based comparisons did not retain these solver boundaries.
@@ -288,15 +291,20 @@ pub(super) fn stage(
         !args.warp_gradient || captured_gradients,
         "recapture with --compare-warp to verify --warp-gradient on a trace with solver gradients"
     );
-    for index in 0..args.training_updates {
-        let mut episode =
-            Episode::new(zip, target, index, args.rollout_worlds as usize, decisions)?;
+    for index in 0..args.training.training_updates {
+        let mut episode = Episode::new(
+            zip,
+            target,
+            index,
+            args.training.rollout_worlds as usize,
+            decisions,
+        )?;
         episode.stage_batch(attachments)?;
         if captured_gradients {
             episode.stage_gradients()?;
         }
-        if args.policy_build.is_some() {
-            episode.stage_policy(args.ppo_epochs.is_some())?;
+        if args.training.policy_build.is_some() {
+            episode.stage_policy(args.training.ppo_epochs.is_some())?;
         }
     }
     Ok(())
@@ -559,12 +567,15 @@ fn rates(worlds: u32, updates: u32, decisions: u32, duration_ns: f64) -> (f64, f
 
 pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Result<()> {
     let native = median_ns(&fs::read(target.join("native_ns.bin"))?, samples)?;
-    let worlds = args.rollout_worlds;
-    let updates = args.training_updates;
-    let decisions = args.rollout_decisions;
+    let worlds = args.training.rollout_worlds;
+    let updates = args.training.training_updates;
+    let decisions = args.training.rollout_decisions;
     let ticks = decisions as usize * DECIMATION;
     let (steps, transitions) = rates(worlds, updates, decisions, native);
-    let workload = match (args.ppo_epochs, args.policy_build.is_some()) {
+    let workload = match (
+        args.training.ppo_epochs,
+        args.training.policy_build.is_some(),
+    ) {
         (Some(epochs), _) if updates > 1 => {
             format!("Hosted linear training, {updates} updates × {epochs} full-batch PPO epochs")
         }
@@ -576,7 +587,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
         "{workload}, {worlds} worlds × {ticks} substeps per rollout, {samples} samples, median submit + sync: Rumoca deterministic reductions {:.3} ms, {steps:.2} world-steps/s",
         native / 1e6,
     );
-    if args.policy_build.is_some() && args.compare_warp.is_empty() {
+    if args.training.policy_build.is_some() && args.compare_warp.is_empty() {
         println!("Rumoca {transitions:.2} policy transitions/s");
     }
     if args.compare_atomic_scatter {
@@ -603,7 +614,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
             reference / 1e6,
             reference / native
         );
-        if args.policy_build.is_some() {
+        if args.training.policy_build.is_some() {
             println!(
                 "{workload} policy transitions/s: Rumoca {transitions:.2}, Warp {ref_transitions:.2}"
             );

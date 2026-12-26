@@ -76,8 +76,8 @@ pub(super) fn schedule<'a>(
         return None;
     }
     let needs_meshes = !args.compare_warp.is_empty()
-        || args.policy_build.is_some()
-        || !args.mjlab_update.is_empty();
+        || args.training.policy_build.is_some()
+        || !args.training.mjlab_update.is_empty();
     let convex =
         (args.live_convex_contacts || needs_meshes || args.convex_cubin.is_some()).then(|| {
             let kernel = builds.submit(move || convex_kernel(root, args, output));

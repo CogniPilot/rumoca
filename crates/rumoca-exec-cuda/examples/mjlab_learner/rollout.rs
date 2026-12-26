@@ -76,7 +76,9 @@ fn check_rollout_tensor(name: &str, data: &[f32], resets: bool) -> Result<()> {
         }
         "noise"
             if data
-                .chunks_exact(ACTIONS as usize)
+                .as_chunks::<{ ACTIONS as usize }>()
+                .0
+                .iter()
                 .any(|row| row.iter().all(|&v| v == 0.0)) =>
         {
             Err("missing PPO action draws".into())

@@ -261,10 +261,10 @@ impl Replay {
         let mut expected = Vec::with_capacity(total);
         for (world, (&count, rows)) in counts
             .iter()
-            .zip(pinned.chunks_exact(PAIRS * 4))
+            .zip(pinned.as_chunks::<{ PAIRS * 4 }>().0)
             .enumerate()
         {
-            for row in rows[..count as usize * 4].chunks_exact(4) {
+            for row in rows[..count as usize * 4].as_chunks::<4>().0 {
                 expected.push([
                     world as i32,
                     i32::from_le_bytes(row[0]),

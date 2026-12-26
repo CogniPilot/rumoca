@@ -144,7 +144,7 @@ pub(super) fn stage(
         (
             "mass",
             args.standalone_rollout
-                || args.reference_line_search.is_some()
+                || args.audit.reference_line_search.is_some()
                 || args.euler_build.is_some(),
         ),
         ("M", args.live_dynamics),

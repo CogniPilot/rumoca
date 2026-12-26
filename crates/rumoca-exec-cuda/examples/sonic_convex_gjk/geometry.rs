@@ -98,11 +98,20 @@ fn pack_support(destination: &mut [u8], graph: &[i32], vertices: &[u8]) {
     let count = graph[0] as usize;
     let (offsets, rest) = graph[2..].split_at(count);
     let (ids, edges) = rest.split_at(count);
-    let rows = destination.chunks_exact_mut(SUPPORT_SLOTS * SLOT_BYTES);
+    let rows = destination
+        .as_chunks_mut::<{ SUPPORT_SLOTS * SLOT_BYTES }>()
+        .0
+        .iter_mut();
     for (vertex, row) in rows.take(count).enumerate() {
         let neighbors = &edges[offsets[vertex] as usize..];
         let ordered = std::iter::once(vertex as i32).chain(neighbors.iter().copied());
-        for (edge, (slot, index)) in row.chunks_exact_mut(SLOT_BYTES).zip(ordered).enumerate() {
+        for (edge, (slot, index)) in row
+            .as_chunks_mut::<SLOT_BYTES>()
+            .0
+            .iter_mut()
+            .zip(ordered)
+            .enumerate()
+        {
             if index == -1 {
                 slot[12..].copy_from_slice(&(-1.0_f32).to_le_bytes());
                 break;
@@ -145,7 +154,7 @@ fn pack_meshes(root: &Path, layout: SupportLayout) -> Result<(Vec<u8>, Vec<u8>)>
         if layout == SupportLayout::Packed {
             pack_support(destination, graph, data);
         } else {
-            for (word, &value) in destination.chunks_exact_mut(8).zip(graph) {
+            for (word, &value) in destination.as_chunks_mut::<8>().0.iter_mut().zip(graph) {
                 word.copy_from_slice(&i64::from(value).to_le_bytes());
             }
         }
@@ -189,19 +198,24 @@ fn adjacency<const ROWS: usize, const WIDTH: usize>(
     let offsets = MeshRows::read(root, name, rows)?;
     let values = ints(root, &format!("mesh_{name}"), 6328)?;
     let mut storage = vec![0; MESHES * ROWS * WIDTH * 8];
-    for mesh in 0..MESHES {
+    for (mesh, &count) in sizes.counts[..MESHES].iter().enumerate() {
         let group = groups.range(mesh, rows)?;
         if group.is_empty() || group.len() > ROWS {
             return Err(format!("unsupported {name} shape").into());
         }
         for (row, index) in group.enumerate() {
             let ids = &values[offsets.range(index, values.len())?];
-            if ids.len() >= WIDTH || ids.iter().any(|&id| id < 0 || id >= sizes.counts[mesh]) {
+            if ids.len() >= WIDTH || ids.iter().any(|&id| id < 0 || id >= count) {
                 return Err(format!("invalid {name} neighborhood").into());
             }
             let offset = (mesh * ROWS + row) * WIDTH * 8;
             let data = std::iter::once(ids.len() as i32).chain(ids.iter().copied());
-            for (word, value) in storage[offset..].chunks_exact_mut(8).zip(data) {
+            for (word, value) in storage[offset..]
+                .as_chunks_mut::<8>()
+                .0
+                .iter_mut()
+                .zip(data)
+            {
                 word.copy_from_slice(&i64::from(value).to_le_bytes());
             }
         }

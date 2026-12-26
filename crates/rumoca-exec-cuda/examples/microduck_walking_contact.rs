@@ -126,7 +126,9 @@ impl Trace<'_> {
             return Err("expected implicit plane and mesh pairs".into());
         }
         let soles: [i32; FEET] = pairs
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .filter(|p| p[0] == 0)
             .map(|p| p[1])
             .collect::<Vec<_>>()

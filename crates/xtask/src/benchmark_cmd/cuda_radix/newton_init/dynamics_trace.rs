@@ -30,9 +30,9 @@ pub(super) fn build_lanes(
     args: &NewtonInitArgs,
     output: &Path,
 ) -> Result<Option<PathBuf>> {
-    if args.mjlab_update.is_empty()
-        || args.mjlab_recorded_physics
-        || !needs_lanes(&args.mjlab_update[1])?
+    if args.training.mjlab_update.is_empty()
+        || args.training.mjlab_recorded_physics
+        || !needs_lanes(&args.training.mjlab_update[1])?
     {
         return Ok(None);
     }

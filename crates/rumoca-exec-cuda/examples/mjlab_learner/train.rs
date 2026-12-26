@@ -86,7 +86,7 @@ impl<'a> Batch<'a> {
             .driver
             .copy_d2h(&mut values, self.metrics.data)?;
         let mut totals = [0.0_f64; METRICS];
-        for (index, batch) in values.chunks_exact(METRICS).enumerate() {
+        for (index, batch) in values.as_chunks::<METRICS>().0.iter().enumerate() {
             if batch.iter().any(|v| !v.is_finite()) {
                 return Err(format!("nonfinite PPO loss or entropy at minibatch {index}").into());
             }

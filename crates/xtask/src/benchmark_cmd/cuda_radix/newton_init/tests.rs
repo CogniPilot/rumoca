@@ -240,7 +240,7 @@ fn paired_timing_generates_its_own_reference_and_requires_samples() {
     );
     cli.retain(|x| !matches!(*x, "--trace" | "capture.npz"));
     let options = Cli::try_parse_from(&cli).unwrap().options;
-    assert_eq!(options.rollout_samples, Some(5));
+    assert_eq!(options.training.rollout_samples, Some(5));
     assert_eq!(options.compare_warp.len(), 2);
     assert!(options.trace.is_empty());
     cli.truncate(cli.len() - 2);
@@ -253,7 +253,7 @@ fn paired_timing_generates_its_own_reference_and_requires_samples() {
 #[test]
 fn world_count_is_bounded_and_requires_timed_standalone_rollouts() {
     let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
-    assert_eq!(parse(&[]).unwrap().options.rollout_worlds, 24);
+    assert_eq!(parse(&[]).unwrap().options.training.rollout_worlds, 24);
     assert_eq!(
         parse(&["--rollout-worlds", "64"]).unwrap_err().kind(),
         ErrorKind::MissingRequiredArgument
@@ -261,8 +261,8 @@ fn world_count_is_bounded_and_requires_timed_standalone_rollouts() {
     let timed = |worlds: &str| parse(&["--rollout-samples", "2", "--rollout-worlds", worlds]);
     for worlds in [1, 4, 24, 4096, 8192] {
         let args = timed(&worlds.to_string()).unwrap().options;
-        assert_eq!(args.rollout_worlds, worlds);
-        assert_eq!(args.rollout_samples, Some(2));
+        assert_eq!(args.training.rollout_worlds, worlds);
+        assert_eq!(args.training.rollout_samples, Some(2));
     }
     assert!(timed("0").is_err());
     assert!(timed("8193").is_err());
@@ -275,10 +275,16 @@ fn joint_policy_build_requires_mjlab_and_both_tool_paths() -> anyhow::Result<()>
     let tools = &["--build-mjlab-policy", "nvcc12", "include"][..];
     assert!(parse(tools).is_err());
     assert!(parse(&[update, &tools[..2]].concat()).is_err());
-    assert!(parse(update)?.options.build_mjlab_policy.is_empty());
+    assert!(
+        parse(update)?
+            .options
+            .training
+            .build_mjlab_policy
+            .is_empty()
+    );
     let args = parse(&[update, tools].concat())?.options;
     assert_eq!(
-        args.build_mjlab_policy,
+        args.training.build_mjlab_policy,
         [PathBuf::from("nvcc12"), PathBuf::from("include")]
     );
     Ok(())
@@ -290,12 +296,12 @@ fn mjlab_update_excludes_hosted_training_and_timing() -> anyhow::Result<()> {
     let policy = ["--policy-build", "signals"];
     let mjlab = ["--mjlab-update", "build", "capture", "library"];
     let base = [&policy[..], &mjlab].concat();
-    assert!(parse(&mjlab)?.options.policy_build.is_none());
+    assert!(parse(&mjlab)?.options.training.policy_build.is_none());
     assert!(parse(&["--mjlab-recorded-physics"]).is_err());
     assert!(parse(&[&policy[..], &mjlab[..3]].concat()).is_err());
     let args = parse(&[&base[..], &["--mjlab-recorded-physics"]].concat())?.options;
-    assert!(args.mjlab_recorded_physics);
-    assert_eq!(args.mjlab_update.len(), 3);
+    assert!(args.training.mjlab_recorded_physics);
+    assert_eq!(args.training.mjlab_update.len(), 3);
     for extra in [
         &["--ppo-epochs", "5"][..],
         &["--rollout-samples", "1"],
@@ -334,7 +340,7 @@ fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::R
     assert!(args.compare_atomic_scatter);
     let legacy = [update, timing, &["--compare-atomic-scatter"], fused].concat();
     assert!(parse(&legacy)?.options.compare_atomic_scatter);
-    assert_eq!(args.mjlab_samples, Some(7));
+    assert_eq!(args.training.mjlab_samples, Some(7));
     let check = &["--mjlab-check-sampling", "witness"][..];
     assert!(parse(&[update, timing, check].concat()).is_err());
     assert!(parse(&[update, &["--mjlab-updates", "2"]].concat()).is_err());
@@ -373,12 +379,12 @@ fn mjlab_replays_a_small_seed_at_the_live_width() -> anyhow::Result<()> {
     fs::write(&library, [])?;
     fs::write(root.join("worlds.bin"), 32_u32.to_le_bytes())?;
     let mut args = Cli::try_parse_from(ROLLOUT)?.options;
-    args.mjlab_update = vec![root.into(), root.into(), library];
-    args.mjlab_samples = Some(1);
-    args.mjlab_updates = Some(2);
-    args.mjlab_live_worlds = Some(8192);
+    args.training.mjlab_update = vec![root.into(), root.into(), library];
+    args.training.mjlab_samples = Some(1);
+    args.training.mjlab_updates = Some(2);
+    args.training.mjlab_live_worlds = Some(8192);
     let args = rollout_batch::mjlab_args(&args)?;
-    assert_eq!(args.rollout_worlds, 32);
+    assert_eq!(args.training.rollout_worlds, 32);
     for option in [None, Some("--atomic-scatter")] {
         let mut command = Command::new("runner");
         append_replay_options(&mut command, &args, option)?;
@@ -401,7 +407,7 @@ fn mjlab_uses_the_capture_width_and_flat_task_limits() -> anyhow::Result<()> {
     let library = root.join("libcublasLt.so");
     fs::write(&library, [])?;
     let mut args = Cli::try_parse_from(ROLLOUT)?.options;
-    args.mjlab_update = vec![root.into(), root.into(), library];
+    args.training.mjlab_update = vec![root.into(), root.into(), library];
     let count = root.join("worlds.bin");
     fs::write(&count, [4])?;
     assert!(rollout_batch::mjlab_args(&args).is_err());
@@ -411,14 +417,23 @@ fn mjlab_uses_the_capture_width_and_flat_task_limits() -> anyhow::Result<()> {
         if (4..=32).contains(&worlds) {
             let resolved = resolved?;
             assert_eq!(
-                (resolved.rollout_worlds, resolved.rollout_decisions),
+                (
+                    resolved.training.rollout_worlds,
+                    resolved.training.rollout_decisions
+                ),
                 (worlds, 24)
             );
         } else {
             assert!(resolved.is_err());
         }
     }
-    assert_eq!((args.rollout_worlds, args.rollout_decisions), (24, 6));
+    assert_eq!(
+        (
+            args.training.rollout_worlds,
+            args.training.rollout_decisions
+        ),
+        (24, 6)
+    );
     fs::write(root.join("implicitfast.bin"), [0])?;
     assert!(rollout_batch::stage_mjlab_limits(root).is_err());
     fs::write(root.join("implicitfast.bin"), [1])?;
@@ -437,7 +452,7 @@ fn mjlab_uses_the_capture_width_and_flat_task_limits() -> anyhow::Result<()> {
 #[test]
 fn policy_horizon_requires_a_timed_policy_and_compiled_extent() {
     let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
-    assert_eq!(parse(&[]).unwrap().options.rollout_decisions, 6);
+    assert_eq!(parse(&[]).unwrap().options.training.rollout_decisions, 6);
     let horizon = ["--rollout-decisions", "24"];
     let timed = ["--rollout-samples", "3"];
     let policy = ["--policy-build", "model"];
@@ -461,7 +476,7 @@ fn policy_horizon_requires_a_timed_policy_and_compiled_extent() {
 #[test]
 fn consecutive_updates_require_timed_deterministic_ppo() {
     let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
-    assert_eq!(parse(&[]).unwrap().options.training_updates, 1);
+    assert_eq!(parse(&[]).unwrap().options.training.training_updates, 1);
     assert!(parse(&["--training-updates", "0"]).is_err());
     let timed = ["--rollout-samples", "3"];
     let policy = ["--policy-build", "model", "--ppo-epochs", "5"];
@@ -479,11 +494,11 @@ fn consecutive_updates_require_timed_deterministic_ppo() {
     options.compare_warp_default = true;
     assert!(super::rollout_batch::validate(&options).is_err());
     options.compare_warp_default = false;
-    options.ppo_epochs = Some(i32::MAX as u32 / 2);
+    options.training.ppo_epochs = Some(i32::MAX as u32 / 2);
     assert!(super::rollout_batch::validate(&options).is_ok());
-    options.ppo_epochs = Some(i32::MAX as u32 / 2 + 1);
+    options.training.ppo_epochs = Some(i32::MAX as u32 / 2 + 1);
     assert!(super::rollout_batch::validate(&options).is_err());
-    options.ppo_epochs = Some(u32::MAX);
+    options.training.ppo_epochs = Some(u32::MAX);
     assert!(super::rollout_batch::validate(&options).is_err());
 }
 
@@ -635,7 +650,7 @@ fn initial_products_require_both_setup_and_row_update() -> anyhow::Result<()> {
         assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{only:?}");
     }
     let args = Cli::try_parse_from(audit.iter().chain(SETUP).chain(&rows))?.options;
-    assert_eq!(args.reference_initial_products.len(), 3);
+    assert_eq!(args.audit.reference_initial_products.len(), 3);
     Ok(())
 }
 
@@ -683,7 +698,7 @@ fn row_counter_requires_a_row_kernel_and_a_counter_library() -> anyhow::Result<(
         "ordered.cubin",
     ]);
     let options = Cli::try_parse_from(&audit)?.options;
-    assert_eq!(options.row_counter.as_deref(), Some(directory.path()));
+    assert_eq!(options.audit.row_counter.as_deref(), Some(directory.path()));
     let error = super::run(directory.path(), &options).unwrap_err();
     assert!(error.to_string().contains("librumoca_counter.so"));
     Ok(())
@@ -692,10 +707,16 @@ fn row_counter_requires_a_row_kernel_and_a_counter_library() -> anyhow::Result<(
 #[test]
 fn ordered_rows_allow_stage_replay_but_exclude_atomic_comparisons() -> anyhow::Result<()> {
     let mut cli = ROLLOUT.to_vec();
-    assert!(Cli::try_parse_from(&cli)?.options.row_counter.is_none());
+    assert!(
+        Cli::try_parse_from(&cli)?
+            .options
+            .audit
+            .row_counter
+            .is_none()
+    );
     cli.extend(["--row-counter", "counter", "--replay-stages", "previous"]);
     let args = Cli::try_parse_from(&cli)?.options;
-    assert_eq!(args.row_counter, Some("counter".into()));
+    assert_eq!(args.audit.row_counter, Some("counter".into()));
     assert_eq!(args.replay_stages, Some("previous".into()));
     cli.extend([
         "--compare-atomic-scatter",
@@ -761,7 +782,7 @@ fn unordered_warp_control_is_additional_to_paired_training() {
     assert!(Cli::try_parse_from(&cli).is_err());
     cli.extend(["--ppo-epochs", "5"]);
     let flags = Cli::try_parse_from(&cli).unwrap().options;
-    assert!(flags.compare_warp_default && flags.ppo_epochs == Some(5));
+    assert!(flags.compare_warp_default && flags.training.ppo_epochs == Some(5));
     assert!(!flags.compare_warp_ordered);
     cli.push("--compare-warp-ordered");
     assert!(

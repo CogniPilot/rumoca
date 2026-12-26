@@ -121,7 +121,7 @@ impl<'a> Deployment<'a> {
             flags.push("-DRMC_CACHE_SEARCH_PANELS=1");
             replay = None;
         }
-        if program.stage == LINE_SEARCH.stage && !args.mjlab_update.is_empty() {
+        if program.stage == LINE_SEARCH.stage && !args.training.mjlab_update.is_empty() {
             ensure!(standalone, "MJLab needs the standalone Newton line search");
             // The pinned Warp 4.1 reference and existing replay cubins use 50 trials.
             device.output = output.join("line-search-mjlab");
@@ -132,7 +132,7 @@ impl<'a> Deployment<'a> {
             flags.push("-DRMC_PACKED_MASS_GATHER=1");
             replay = None;
         }
-        if program.stage == ROW_UPDATE.stage && args.row_counter.is_some() {
+        if program.stage == ROW_UPDATE.stage && args.audit.row_counter.is_some() {
             // Both Warp variants share the symbol, but the counter ABI adds nine arguments.
             flags.push("-DRMC_NEWTON_ORDERED_ROWS=1");
             replay = None;
@@ -363,7 +363,7 @@ impl<'a> Kernels<'a> {
                     args,
                     output,
                     GRADIENT_SCATTER,
-                    &args.reference_gradient_scatter,
+                    &args.audit.reference_gradient_scatter,
                 )
             }
         });
@@ -371,17 +371,20 @@ impl<'a> Kernels<'a> {
             builds.submit(move || Deployment::build(root, args, output, program, references))
         };
         let cooperative_search = deploy(COOPERATIVE_SEARCH, &args.reference_cooperative_search);
-        let ray = deploy(RAY, &args.reference_ray);
-        let line_search = deploy(LINE_SEARCH, args.reference_line_search.as_slice());
-        let row_update = deploy(ROW_UPDATE, args.reference_row_update.as_slice());
-        let force_transpose = deploy(FORCE_TRANSPOSE, &args.reference_force_transpose);
-        let setup = deploy(SETUP, &args.reference_setup);
-        let gradient_update = deploy(GRADIENT_UPDATE, args.reference_gradient_update.as_slice());
+        let ray = deploy(RAY, &args.audit.reference_ray);
+        let line_search = deploy(LINE_SEARCH, args.audit.reference_line_search.as_slice());
+        let row_update = deploy(ROW_UPDATE, args.audit.reference_row_update.as_slice());
+        let force_transpose = deploy(FORCE_TRANSPOSE, &args.audit.reference_force_transpose);
+        let setup = deploy(SETUP, &args.audit.reference_setup);
+        let gradient_update = deploy(
+            GRADIENT_UPDATE,
+            args.audit.reference_gradient_update.as_slice(),
+        );
         let convergence = deploy(CONVERGENCE, &args.reference_convergence);
         move || {
             let kernels = Self {
                 setup: setup.finish()?,
-                initial_products: &args.reference_initial_products,
+                initial_products: &args.audit.reference_initial_products,
                 row_update: row_update.finish()?,
                 ray: ray.finish()?,
                 convergence: convergence.finish()?,
@@ -492,7 +495,7 @@ impl<'a> Kernels<'a> {
     pub(super) fn append(&self, run: &mut Command, args: &NewtonInitArgs) {
         self.ray.append(run);
         self.line_search.append(run);
-        if let Some(counter) = &args.row_counter {
+        if let Some(counter) = &args.audit.row_counter {
             run.arg("--ordered-rows").arg(counter);
         }
         self.row_update.append(run);
@@ -500,7 +503,7 @@ impl<'a> Kernels<'a> {
         if let Some(cubin) = &self.gradient_update.cubin {
             run.arg(cubin);
         }
-        if args.standalone_rollout || args.reference_hessian_update.is_some() {
+        if args.standalone_rollout || args.audit.reference_hessian_update.is_some() {
             run.arg("--incremental-hessian");
         }
         if args.standalone_rollout || args.second_search {
