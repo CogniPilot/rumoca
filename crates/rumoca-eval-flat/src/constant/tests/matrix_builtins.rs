@@ -210,6 +210,43 @@ fn array_and_transparent_builtins_fold_in_a_function_body() {
     }
 }
 
+#[test]
+fn size_reports_every_extent_in_order_and_min_reduces_them() {
+    let matrix = make_matrix(&[&[1, 2], &[3, 4], &[5, 6]]);
+    for (operand, dims) in [
+        (make_vector(&[1, 2]), vec![2]),
+        (matrix.clone(), vec![3, 2]),
+        (array(vec![matrix]), vec![1, 3, 2]),
+        (array(vec![array(Vec::new()); 2]), vec![2, 0]),
+    ] {
+        let size = call(BuiltinFunction::Size, vec![operand]);
+        let expected = Value::Array(dims.iter().copied().map(Value::Integer).collect());
+        assert_eq!(eval_expr(&size, &EvalContext::new()).unwrap(), expected);
+        let minimum = call(BuiltinFunction::Min, vec![size]);
+        let body = body_function(minimum, output_param("Integer", Vec::new()));
+        assert_eq!(
+            fold_body(&body, &EvalLimits::default()).unwrap(),
+            Value::Integer(*dims.iter().min().unwrap())
+        );
+    }
+}
+
+#[test]
+fn size_uses_the_declared_dimensions_without_reading_elements() {
+    let variable = Expression::VarRef {
+        name: "x".into(),
+        subscripts: Vec::new(),
+        span: test_span(),
+    };
+    for dims in [vec![7], vec![0, 4]] {
+        let mut ctx = EvalContext::new();
+        ctx.add_array_dimensions("x", dims.clone());
+        let size = call(BuiltinFunction::Size, vec![variable.clone()]);
+        let expected = Value::Array(dims.into_iter().map(Value::Integer).collect());
+        assert_eq!(eval_expr(&size, &ctx).unwrap(), expected);
+    }
+}
+
 /// MLS 3.7 §10.3.5 gives outerProduct, cross, skew and symmetric Real
 /// arguments, so an Integer argument is converted before the arithmetic: a
 /// product beyond the Integer range is the finite Real product, not an
@@ -275,6 +312,7 @@ fn transpose_keeps_the_trailing_dimensions_of_a_rank_three_array() {
 #[test]
 fn array_builtins_refuse_arguments_outside_their_domain() {
     let refused = [
+        (BuiltinFunction::Size, vec![make_matrix(&[&[1], &[2, 3]])]),
         (BuiltinFunction::Transpose, vec![make_vector(&[1, 2])]),
         (BuiltinFunction::Identity, vec![make_int(-1)]),
         (BuiltinFunction::Identity, vec![real(2.0)]),

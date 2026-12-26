@@ -148,3 +148,60 @@ fn a_table_refuses_an_extrapolation_the_runtime_does_not_have() {
         );
     }
 }
+
+/// Like the friction and gear parameters in MSL, read a table before the
+/// simulation starts. The wrapper's name is independent of the C symbol.
+fn parameter_lookup(source: &str) -> Result<Vec<f64>, rumoca_eval_dae::NumericEvaluationError> {
+    let compiled = Compiler::new()
+        .model("P.M")
+        .compile_str(source, "table_parameter.mo")
+        .expect("the table constructor binds the handle");
+    compiled.dae.inspect(|view| {
+        let (id, _) = view
+            .variables()
+            .find(|(_, variable)| variable.name().as_str() == "initialReading")
+            .unwrap();
+        rumoca_eval_dae::NumericEvaluator::new(view).initial_value(id)
+    })
+}
+
+fn lookup_source() -> String {
+    table_model(ORDINALS, "1", "2")
+        .replace("function value", "pure function value")
+        .replace(
+            "[0, 0; 1, 1; 2, 4; 3, 9], {2}",
+            "[0, 1, 20; 1, 3, 30], {3, 2}",
+        )
+        .replace(
+            "Real y = value(t, 1, time);",
+            "final parameter Real initialReading = value(t, 1, 0.25);
+             Real y = initialReading + value(t, 2, time);",
+        )
+}
+
+#[test]
+fn a_parameter_lookup_uses_the_selected_column_and_interpolation() {
+    let model = lookup_source();
+    assert_eq!(parameter_lookup(&model).unwrap(), [22.5]);
+    let single = model.replace("[0, 1, 20; 1, 3, 30]", "[0, 1, 20]");
+    assert_eq!(parameter_lookup(&single).unwrap(), [20.0]);
+}
+
+#[test]
+fn a_parameter_lookup_rejects_a_bad_column_and_a_different_abi() {
+    let model = lookup_source();
+    let bad_column = model.replace("t, 1, 0.25", "t, 3, 0.25");
+    let fault = parameter_lookup(&bad_column).unwrap_err();
+    assert!(
+        fault
+            .to_string()
+            .contains("invalid external table column 3"),
+        "{fault}"
+    );
+    let reordered = model.replace("getValue(handle, column, u)", "getValue(column, handle, u)");
+    let fault = parameter_lookup(&reordered).unwrap_err();
+    assert_eq!(
+        fault.kind(),
+        rumoca_eval_dae::NumericEvaluationErrorKind::ExternalFunction
+    );
+}

@@ -32,7 +32,7 @@ pub(super) fn construct(
     Ok(value)
 }
 
-fn dimensions(value: &Value, span: Span) -> Result<Vec<usize>, EvalError> {
+pub(super) fn dimensions(value: &Value, span: Span) -> Result<Vec<usize>, EvalError> {
     let Value::Array(elements) = value else {
         return Ok(Vec::new());
     };
@@ -42,7 +42,9 @@ fn dimensions(value: &Value, span: Span) -> Result<Vec<usize>, EvalError> {
         .collect::<Result<Vec<_>, _>>()?;
     ArrayConstructor::Array
         .checked_dimensions(&shapes)
-        .ok_or_else(|| EvalError::function_error("array operand is not rectangular", span))
+        .ok_or_else(|| {
+            EvalError::type_mismatch("rectangular array", "elements of different shapes", span)
+        })
 }
 
 fn append_singleton_dimensions(value: Value, extra: usize) -> Value {

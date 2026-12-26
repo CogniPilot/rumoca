@@ -336,7 +336,7 @@ impl EventIterationSchedule {
         self.relation_surface_window
     }
 
-    /// Relations an iteration that entered a cycle may search jointly for a
+    /// Maximum relations in an exhaustive search over a cycle for a
     /// consistent mode: the cycling relations and every relation reading a
     /// coordinate one of them reads. Each assignment of their sides is
     /// projected, and the first whose relations all agree with the sides
@@ -344,8 +344,9 @@ impl EventIterationSchedule {
     /// crosses a fold that its passes alone cannot reach. When every mode was
     /// searched and none is consistent, each state of the cycle is a fixed
     /// point on a surface where the relations' expression is continuous, so
-    /// the current side is kept and counted as a relation-surface settle. A
-    /// cycle with more relations than this, or with none, is refused.
+    /// the current side is kept and counted as a relation-surface settle.
+    /// Above a positive limit, try only the first joint mode (all false)
+    /// and refuse if it fails. Zero disables the search.
     pub const fn mode_search_relations(&self) -> usize {
         self.mode_search_relations
     }

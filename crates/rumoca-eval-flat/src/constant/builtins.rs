@@ -515,8 +515,15 @@ fn eval_size(args: &[Value], span: Span) -> Result<Value, EvalError> {
         .ok_or_else(|| EvalError::type_mismatch("Array", args[0].type_name(), span))?;
 
     if args.len() == 1 {
-        // Return size as integer (1D case)
-        Ok(Value::Integer(arr.len() as i64))
+        // MLS §10.3.1 gives one Integer per dimension, including a vector's
+        // single dimension. Validate the whole value before reducing its shape.
+        let dimensions = super::array_construction::dimensions(&args[0], span)?;
+        Ok(Value::Array(
+            dimensions
+                .into_iter()
+                .map(|extent| Value::Integer(extent as i64))
+                .collect(),
+        ))
     } else {
         let dim = args[1]
             .as_integer()
@@ -975,7 +982,7 @@ mod tests {
             Value::Integer(3),
         ]);
         let result = eval_builtin("size", std::slice::from_ref(&arr), Span::DUMMY).unwrap();
-        assert_eq!(result.as_integer().unwrap(), 3);
+        assert_eq!(result, Value::Array(vec![Value::Integer(3)]));
 
         let result = eval_builtin("size", &[arr, Value::Integer(1)], Span::DUMMY).unwrap();
         assert_eq!(result.as_integer().unwrap(), 3);

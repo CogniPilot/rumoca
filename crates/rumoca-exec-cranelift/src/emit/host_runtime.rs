@@ -7,7 +7,7 @@ mod tests;
 use cranelift_codegen::ir::LibCall;
 use cranelift_jit::JITBuilder;
 use rumoca_core::ExternalTableData;
-use rumoca_eval_solve::{
+use rumoca_core::table_runtime::{
     eval_table_bound_value_in, eval_table_lookup_slope_value_in, eval_table_lookup_value_in,
     eval_time_table_next_event_value_in,
 };
@@ -160,12 +160,12 @@ thread_local! {
             len: 0,
         })
     };
-    static TABLE_FAULT: RefCell<Option<rumoca_eval_solve::TableRuntimeError>> = const { RefCell::new(None) };
+    static TABLE_FAULT: RefCell<Option<rumoca_core::table_runtime::TableRuntimeError>> = const { RefCell::new(None) };
 }
 
 struct ActiveTableScope {
     tables: ActiveExternalTables,
-    fault: Option<rumoca_eval_solve::TableRuntimeError>,
+    fault: Option<rumoca_core::table_runtime::TableRuntimeError>,
 }
 
 impl Drop for ActiveTableScope {
@@ -192,7 +192,7 @@ pub(super) fn with_active_external_tables<R>(
     f()
 }
 
-pub(super) fn take_table_fault() -> Option<rumoca_eval_solve::TableRuntimeError> {
+pub(super) fn take_table_fault() -> Option<rumoca_core::table_runtime::TableRuntimeError> {
     TABLE_FAULT.with(|cell| cell.borrow_mut().take())
 }
 
@@ -280,7 +280,7 @@ extern "C" fn rumoca_host_powf(x: f64, y: f64) -> f64 {
 
 unsafe fn publish_table_result(
     out: *mut f64,
-    value: Result<f64, rumoca_eval_solve::TableRuntimeError>,
+    value: Result<f64, rumoca_core::table_runtime::TableRuntimeError>,
 ) -> u8 {
     match value {
         Ok(value) => {

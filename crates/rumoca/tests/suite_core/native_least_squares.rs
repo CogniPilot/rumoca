@@ -71,6 +71,24 @@ fn matrices_least_squares_executes_its_lapack_driver() {
     }
 }
 
+/// The parameter evaluator reaches `min(size(A))` in the MSL's least squares
+/// function before the checked LAPACK body can take over.
+#[test]
+fn polynomial_fitting_in_a_parameter_binding() {
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
+    let source = r#"
+model ParameterFit
+  final parameter Real p[3] = Modelica.Math.Polynomials.fitting(
+      {0.0, 1.0, 2.0, 3.0}, {1.0, 6.0, 17.0, 34.0}, 2);
+  Real y = (p[1]*time + p[2])*time + p[3];
+end ParameterFit;
+"#;
+    let result = simulate(source, "ParameterFit", Some(&root));
+    for (&time, &y) in result.times.iter().zip(column(&result, "y")) {
+        assert!((y - (3.0 * time * time + 2.0 * time + 1.0)).abs() < 1e-12);
+    }
+}
+
 /// The MSL `dgelsy_vec` interface, without the MSL.
 const DRIVER_SOURCE: &str = r#"
 model RankCases

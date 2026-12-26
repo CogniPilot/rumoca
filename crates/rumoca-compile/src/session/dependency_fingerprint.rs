@@ -204,6 +204,11 @@ fn direct_class_dependencies(
         return IndexSet::new();
     };
     let mut dependencies = collect_class_dependencies(tree, index, substitutions, class, name);
+    extend_class_dependencies(
+        &mut dependencies,
+        index,
+        rumoca_phase_flatten::external_modelica::implementation(tree, class),
+    );
     match lifecycle_dependency(index, id, class) {
         LifecycleDependency::Complete {
             constructor_def_id,

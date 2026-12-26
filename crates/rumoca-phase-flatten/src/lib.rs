@@ -42,6 +42,7 @@ mod continuous_algebraic;
 mod enum_literals;
 mod equations;
 mod errors;
+pub mod external_modelica;
 mod function_lowering;
 mod function_precollect;
 mod functions;

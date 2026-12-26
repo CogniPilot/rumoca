@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    LinearOp, RootRelationRefreshRole, RuntimeAssignmentRole, ScalarProgramBlock, ScalarSlot,
-    SolveProblem, SolveProblemShapeContractError,
+    IndexIntervals, LinearOp, RootRelationRefreshRole, RuntimeAssignmentRole, ScalarProgramBlock,
+    ScalarSlot, SolveProblem, SolveProblemShapeContractError,
 };
 
 fn validate_count(
@@ -198,27 +198,72 @@ fn dependency_slot(slot: ScalarSlot) -> Option<DependencySlot> {
     }
 }
 
-fn program_dependencies(program: &[LinearOp]) -> Option<BTreeSet<DependencySlot>> {
-    let mut dependencies = BTreeSet::new();
+/// Keep indexed and tensor reads compact during independent replay of
+/// the event plan. Even a single scalar RHS may consume a whole tensor.
+#[derive(Default)]
+struct DependencyReads {
+    y: IndexIntervals,
+    p: IndexIntervals,
+}
+
+impl DependencyReads {
+    fn is_disjoint(&self, slots: &BTreeSet<DependencySlot>) -> bool {
+        let absent = |range| slots.range(range).next().is_none();
+        self.y
+            .intervals()
+            .all(|r| absent(DependencySlot::Y(*r.start())..=DependencySlot::Y(*r.end())))
+            && self
+                .p
+                .intervals()
+                .all(|r| absent(DependencySlot::P(*r.start())..=DependencySlot::P(*r.end())))
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.y = self.y.union(&other.y);
+        self.p = self.p.union(&other.p);
+    }
+}
+
+fn program_dependencies(program: &[LinearOp]) -> Option<DependencyReads> {
+    let mut dependencies = DependencyReads::default();
     for op in program {
         match op {
             LinearOp::LoadY { index, .. } => {
-                dependencies.insert(DependencySlot::Y(*index));
+                dependencies.y.insert(*index);
             }
             LinearOp::LoadP { index, .. } => {
-                dependencies.insert(DependencySlot::P(*index));
+                dependencies.p.insert(*index);
             }
             LinearOp::LoadIndexedP { base, count, .. } => {
                 let end = base.checked_add(*count)?;
-                dependencies.extend((*base..end).map(DependencySlot::P));
+                dependencies.p = dependencies.p.union(&IndexIntervals::range(*base, end));
             }
-            LinearOp::LoadSeed { .. }
+            LinearOp::TensorLoad {
+                input,
+                input_start,
+                count,
+                seed_start: None,
+                ..
+            } => {
+                let end = input_start.checked_add(*count)?;
+                let slots = match input {
+                    crate::TensorInputKind::Y => &mut dependencies.y,
+                    crate::TensorInputKind::P => &mut dependencies.p,
+                };
+                *slots = slots.union(&IndexIntervals::range(*input_start, end));
+            }
+            LinearOp::TensorLoad {
+                seed_start: Some(_),
+                ..
+            }
+            | LinearOp::LoadSeed { .. }
             | LinearOp::LoadIndexedSeed { .. }
             | LinearOp::ImpureRandomInit { .. }
             | LinearOp::ImpureRandom { .. }
             | LinearOp::ImpureRandomInteger { .. } => return None,
             LinearOp::FunctionFold { program, .. }
-            | LinearOp::GuardedFunctionFold { program, .. } => {
+            | LinearOp::GuardedFunctionFold { program, .. }
+            | LinearOp::StoreOutputFunctionFold { program, .. } => {
                 for region in program.regions() {
                     dependencies.extend(program_dependencies(region)?);
                 }
@@ -252,7 +297,6 @@ fn program_dependencies(program: &[LinearOp]) -> Option<BTreeSet<DependencySlot>
             | LinearOp::TensorUpdate { .. }
             | LinearOp::TensorFill { .. }
             | LinearOp::TensorIdentity { .. }
-            | LinearOp::TensorLoad { .. }
             | LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
             | LinearOp::TableLookupSlope { .. }
@@ -268,7 +312,6 @@ fn program_dependencies(program: &[LinearOp]) -> Option<BTreeSet<DependencySlot>
             | LinearOp::PureCallObservation { .. }
             | LinearOp::PureCallDirectional { .. }
             | LinearOp::StoreOutputFoldTensorUpdate { .. }
-            | LinearOp::StoreOutputFunctionFold { .. }
             | LinearOp::StoreOutputRange { .. }
             | LinearOp::StoreOutput { .. } => {}
         }
@@ -279,7 +322,7 @@ fn program_dependencies(program: &[LinearOp]) -> Option<BTreeSet<DependencySlot>
 fn checked_dependencies(
     rhs: &ScalarProgramBlock,
     context: &'static str,
-) -> Result<Vec<BTreeSet<DependencySlot>>, SolveProblemShapeContractError> {
+) -> Result<Vec<DependencyReads>, SolveProblemShapeContractError> {
     rhs.programs()
         .iter()
         .enumerate()
@@ -465,10 +508,7 @@ pub(crate) fn root_outputs_reading_only_fixed_parameters(
     let mut fixed = Vec::with_capacity(roots.stored_output_count());
     for program in roots.programs() {
         let reads_fixed = program_dependencies(program).is_some_and(|dependencies| {
-            dependencies.iter().all(|slot| match slot {
-                DependencySlot::Y(_) => false,
-                DependencySlot::P(index) => !varies(*index),
-            })
+            dependencies.y.is_empty() && !dependencies.p.iter().any(&varies)
         });
         fixed.extend(std::iter::repeat_n(
             reads_fixed,

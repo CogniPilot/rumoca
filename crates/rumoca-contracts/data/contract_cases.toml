@@ -2357,6 +2357,20 @@ outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-013'
+case_id = 'inst_013_locally_inherited_component_is_not_an_enclosing_read'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
+kind = 'Compile'
+outcome = 'Accept'
+
+[[cases]]
+contract_id = 'INST-013'
+case_id = 'inst_013_enclosing_inherited_non_constant_rejected'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
+kind = 'Compile'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'INST-013'
 case_id = 'inst_013_enclosing_non_constant_rejected'
 test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'

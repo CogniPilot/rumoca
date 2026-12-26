@@ -771,16 +771,16 @@ where
                 span,
             )
         })?;
-        // MLS §12.9 external bodies are foreign code. Numeric evaluation owns
-        // no runtime that can execute one: only a SPEC_0040 DAE-C30 native
-        // body executes, and any other external body fails with the call's
-        // exact provenance instead of substituting a plausible value.
+        // MLS §12.9. Keep foreign code out of numeric evaluation. A native
+        // table reads the descriptor already owned by this DAE.
         if let Some(external) = definition.external() {
             if self.discrete_folding_budget.is_some() {
                 return Err(discrete_folding_refusal(span));
             }
             let Some(binding) = external.native_body() else {
-                return Err(external_function_failure(definition.name(), external, span));
+                return native_calls::table_lookup(
+                    self.view, definition, external, &arguments, span,
+                );
             };
             self.function_arguments.push((function, arguments));
             self.scoped_expression_values

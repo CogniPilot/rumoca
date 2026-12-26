@@ -1299,6 +1299,8 @@ fn convert_function<'tree>(
         )?);
     }
 
+    crate::external_modelica::bind(&mut func, tree, class_index, class_def);
+
     // Extract derivative annotations (MLS §12.7.1)
     func.derivatives = lower_derivative_annotations(&class_def.annotation, &func.inputs)?;
 

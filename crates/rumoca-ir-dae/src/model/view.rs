@@ -115,6 +115,10 @@ macro_rules! raw_id_slice_view {
 }
 
 impl<'dae> DaeView<'dae> {
+    pub fn external_tables(self) -> &'dae [ExternalTableData] {
+        self.dae.external_tables()
+    }
+
     pub fn predefined_string_declaration(self) -> Option<rumoca_core::DefId> {
         self.dae.storage.predefined_string_declaration
     }

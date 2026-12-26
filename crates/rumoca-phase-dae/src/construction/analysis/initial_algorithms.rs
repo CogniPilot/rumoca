@@ -273,7 +273,7 @@ fn has_only_initial_definition_reads(
 
 /// Operators whose value is a derivative, a left limit, a delayed value, or a
 /// clocked quantity rather than a function of the current coordinates.
-fn reads_history_or_clock(function: BuiltinFunction) -> bool {
+pub(super) fn reads_history_or_clock(function: BuiltinFunction) -> bool {
     matches!(
         function,
         BuiltinFunction::Der
