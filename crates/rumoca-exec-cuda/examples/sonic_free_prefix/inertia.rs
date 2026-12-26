@@ -15,7 +15,7 @@ use std::{
 
 mod publication;
 
-pub(super) use publication::compare_factors;
+pub(crate) use publication::compare_factors;
 
 const INPUTS: Layout = &[("constraint_mass_acceleration", DOFS)];
 const OUTPUTS: Layout = &[("qacc_smooth", DOFS), ("step_acceleration", DOFS)];
@@ -23,18 +23,18 @@ const STATUS: Layout = &[("smooth_inertia_status", 1), ("damped_inertia_status",
 const PINNED_ENTRY: &str = inertia_abi::ENTRY;
 
 #[derive(Clone, Copy)]
-pub(super) enum Abi {
+pub(crate) enum Abi {
     Resident,
     Pinned,
 }
 
-pub(super) struct Trace {
+pub(crate) struct Trace {
     inputs: BufReader<File>,
     outputs: BufReader<File>,
 }
 
 impl Trace {
-    pub(super) fn open(
+    pub(crate) fn open(
         root: &Path,
         manifest: &serde_json::Value,
         worlds: usize,
@@ -56,11 +56,11 @@ impl Trace {
         }
     }
 
-    pub(super) fn upload(&mut self, driver: &CudaDriver, buffers: &Buffers) -> Result<()> {
+    pub(crate) fn upload(&mut self, driver: &CudaDriver, buffers: &Buffers) -> Result<()> {
         upload_inputs(driver, buffers, &mut self.inputs, INPUTS)
     }
 
-    pub(super) fn check(
+    pub(crate) fn check(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -86,7 +86,7 @@ impl Trace {
     }
 }
 
-pub(super) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
+pub(crate) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
     load_values(driver, root, buffers)?;
     init_state(driver, STATUS, buffers)
 }
@@ -187,7 +187,7 @@ impl ReplayInputs {
     }
 }
 
-pub(super) fn replay(cubins: &Path, archive: &Path, abi: Abi) -> Result<()> {
+pub(crate) fn replay(cubins: &Path, archive: &Path, abi: Abi) -> Result<()> {
     let driver = CudaDriver::new()?;
     let mut inputs = ReplayInputs::new(&driver, archive, abi)?;
     let graph = match abi {
@@ -306,7 +306,7 @@ fn median_micros(times: &mut [Duration; STEPS]) -> f64 {
     (times[mid - 1].as_secs_f64() + times[mid].as_secs_f64()) * 500_000.0
 }
 
-pub(super) fn compare(cubins: &Path, archive: &Path, reference: &Path) -> Result<()> {
+pub(crate) fn compare(cubins: &Path, archive: &Path, reference: &Path) -> Result<()> {
     const WARP_ENTRY: &str =
         "_tile_cholesky_factorize_solve_block__locals__kernel_0251819b_cuda_kernel_forward";
     let driver = CudaDriver::new()?;
@@ -365,7 +365,7 @@ pub(super) fn compare(cubins: &Path, archive: &Path, reference: &Path) -> Result
     Ok(())
 }
 
-pub(super) fn schedule(buffers: &Buffers) -> [Stage; 2] {
+pub(crate) fn schedule(buffers: &Buffers) -> [Stage; 2] {
     let launch = |names: &[&str]| {
         let mut arguments: Vec<_> = names
             .iter()

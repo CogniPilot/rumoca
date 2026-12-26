@@ -6,10 +6,7 @@
 #![allow(unsafe_code)]
 
 mod estimate;
-#[path = "hosted_policy_actor"]
-mod hosted_policy_actor {
-    pub(super) mod learner;
-}
+mod learner;
 mod microduck_walking_contact {
     pub(super) mod advance;
     pub(super) mod branches;
@@ -22,7 +19,6 @@ mod microduck_walking_contact {
 }
 mod resident_limits;
 
-use hosted_policy_actor::learner;
 use microduck_walking_contact::{
     advance, branches, dynamics, episodes, mesh, servo, training, verify,
 };
