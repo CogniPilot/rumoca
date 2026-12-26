@@ -121,7 +121,7 @@ impl<'a> Deployment<'a> {
             flags.push("-DRMC_CACHE_SEARCH_PANELS=1");
             replay = None;
         }
-        if program.stage == LINE_SEARCH.stage && !args.mjlab_update.is_empty() {
+        if program.stage == LINE_SEARCH.stage && !args.mjlab.mjlab_update.is_empty() {
             ensure!(standalone, "MJLab needs the standalone Newton line search");
             // The pinned Warp 4.1 reference and existing replay cubins use 50 trials.
             device.output = output.join("line-search-mjlab");

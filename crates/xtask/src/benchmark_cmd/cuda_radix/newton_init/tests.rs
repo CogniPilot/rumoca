@@ -161,7 +161,7 @@ fn optimized_schedules_require_their_own_build_inputs() -> anyhow::Result<()> {
     let mut check = ROLLOUT[..11].to_vec();
     check.extend(["--live-convex-gjk", "--convex-local-bytes", "256"]);
     assert_eq!(
-        Cli::try_parse_from(&check)?.options.convex_local_bytes,
+        Cli::try_parse_from(&check)?.options.live.convex_local_bytes,
         Some(256)
     );
     check.extend(["--replay-cubin", "archived.cubin"]);
@@ -275,10 +275,10 @@ fn joint_policy_build_requires_mjlab_and_both_tool_paths() -> anyhow::Result<()>
     let tools = &["--build-mjlab-policy", "nvcc12", "include"][..];
     assert!(parse(tools).is_err());
     assert!(parse(&[update, &tools[..2]].concat()).is_err());
-    assert!(parse(update)?.options.build_mjlab_policy.is_empty());
+    assert!(parse(update)?.options.mjlab.build_mjlab_policy.is_empty());
     let args = parse(&[update, tools].concat())?.options;
     assert_eq!(
-        args.build_mjlab_policy,
+        args.mjlab.build_mjlab_policy,
         [PathBuf::from("nvcc12"), PathBuf::from("include")]
     );
     Ok(())
@@ -294,8 +294,8 @@ fn mjlab_update_excludes_hosted_training_and_timing() -> anyhow::Result<()> {
     assert!(parse(&["--mjlab-recorded-physics"]).is_err());
     assert!(parse(&[&policy[..], &mjlab[..3]].concat()).is_err());
     let args = parse(&[&base[..], &["--mjlab-recorded-physics"]].concat())?.options;
-    assert!(args.mjlab_recorded_physics);
-    assert_eq!(args.mjlab_update.len(), 3);
+    assert!(args.mjlab.mjlab_recorded_physics);
+    assert_eq!(args.mjlab.mjlab_update.len(), 3);
     for extra in [
         &["--ppo-epochs", "5"][..],
         &["--rollout-samples", "1"],
@@ -334,7 +334,7 @@ fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::R
     assert!(args.compare_atomic_scatter);
     let legacy = [update, timing, &["--compare-atomic-scatter"], fused].concat();
     assert!(parse(&legacy)?.options.compare_atomic_scatter);
-    assert_eq!(args.mjlab_samples, Some(7));
+    assert_eq!(args.mjlab.mjlab_samples, Some(7));
     let check = &["--mjlab-check-sampling", "witness"][..];
     assert!(parse(&[update, timing, check].concat()).is_err());
     assert!(parse(&[update, &["--mjlab-updates", "2"]].concat()).is_err());
@@ -373,10 +373,10 @@ fn mjlab_replays_a_small_seed_at_the_live_width() -> anyhow::Result<()> {
     fs::write(&library, [])?;
     fs::write(root.join("worlds.bin"), 32_u32.to_le_bytes())?;
     let mut args = Cli::try_parse_from(ROLLOUT)?.options;
-    args.mjlab_update = vec![root.into(), root.into(), library];
-    args.mjlab_samples = Some(1);
-    args.mjlab_updates = Some(2);
-    args.mjlab_live_worlds = Some(8192);
+    args.mjlab.mjlab_update = vec![root.into(), root.into(), library];
+    args.mjlab.mjlab_samples = Some(1);
+    args.mjlab.mjlab_updates = Some(2);
+    args.mjlab.mjlab_live_worlds = Some(8192);
     let args = rollout_batch::mjlab_args(&args)?;
     assert_eq!(args.rollout_worlds, 32);
     for option in [None, Some("--atomic-scatter")] {
@@ -401,7 +401,7 @@ fn mjlab_uses_the_capture_width_and_flat_task_limits() -> anyhow::Result<()> {
     let library = root.join("libcublasLt.so");
     fs::write(&library, [])?;
     let mut args = Cli::try_parse_from(ROLLOUT)?.options;
-    args.mjlab_update = vec![root.into(), root.into(), library];
+    args.mjlab.mjlab_update = vec![root.into(), root.into(), library];
     let count = root.join("worlds.bin");
     fs::write(&count, [4])?;
     assert!(rollout_batch::mjlab_args(&args).is_err());
@@ -592,11 +592,11 @@ fn standalone_rollout_accepts_native_convex_or_a_reused_cubin() {
     let args = Cli::try_parse_from(ROLLOUT.iter().chain(&build))
         .unwrap()
         .options;
-    assert!(args.live_convex_contacts && args.convex_cubin.is_none());
+    assert!(args.live.live_convex_contacts && args.live.convex_cubin.is_none());
     let args = Cli::try_parse_from(ROLLOUT.iter().chain(&reuse))
         .unwrap()
         .options;
-    assert!(!args.live_convex_contacts && args.convex_cubin.is_some());
+    assert!(!args.live.live_convex_contacts && args.live.convex_cubin.is_some());
     let error = Cli::try_parse_from(ROLLOUT.iter().chain(&build).chain(&reuse)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
 }

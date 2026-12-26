@@ -21,7 +21,7 @@ const DECIMATION: usize = 4;
 
 pub(super) fn mjlab_args(args: &NewtonInitArgs) -> Result<NewtonInitArgs> {
     let mut resolved = args.clone();
-    let [build, capture, library] = resolved.mjlab_update.as_mut_slice() else {
+    let [build, capture, library] = resolved.mjlab.mjlab_update.as_mut_slice() else {
         anyhow::bail!("expected --mjlab-update BUILD CAPTURE CUBLAS_LT");
     };
     *build = build.canonicalize().context("locate MJLab policy build")?;
@@ -48,7 +48,7 @@ pub(super) fn mjlab_args(args: &NewtonInitArgs) -> Result<NewtonInitArgs> {
 }
 
 pub(super) fn build_mjlab_signals(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<()> {
-    if !args.mjlab_update.is_empty() {
+    if !args.mjlab.mjlab_update.is_empty() {
         // MJLab's captured Modelica task has f64 signal ports but f32 typed
         // function calls, including the body velocity and gravity rotations.
         build_signals(
@@ -88,7 +88,7 @@ pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
     }
     if args.training_updates > 1 {
         ensure!(
-            args.mjlab_update.is_empty(),
+            args.mjlab.mjlab_update.is_empty(),
             "use --mjlab-updates for continuous MJLab training, not --training-updates"
         );
         ensure!(
@@ -217,7 +217,7 @@ pub(super) fn stage(
     }
     stage_initial_slots(zip, target, args.rollout_worlds as usize)?;
     stage_force_transpose_threads(zip, target, !args.compare_warp.is_empty())?;
-    if !args.mjlab_update.is_empty() {
+    if !args.mjlab.mjlab_update.is_empty() {
         return stage_mjlab_signals(
             zip,
             target,
