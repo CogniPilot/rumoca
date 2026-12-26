@@ -1,3 +1,4 @@
+import widgets,{timeline} from './gui-actions.mjs';
 import {clearWorkerSamples,watchWorkers,workerSnapshot,timingCategories,simulationDeadlineMs} from './worker-profile.mjs';
 const refreshMs=500;
 const networkSampleMs=250;
@@ -54,29 +55,66 @@ function deadlines(cadence,physics,targetMs,simulationRate){
     physicsRoundTrip:deadlineStats(physics,sample=>sample.wallMs,batchBudget)};
 }
 
-const panelMarkup=`<div class="performance-heading"><button type="button" data-move aria-label="Move performance timeline" title="Drag to move, or use arrow keys. Home restores the default position.">↕</button><h2 id="performanceTitle">Performance timeline</h2><button type="button" data-close>Close</button></div>
+const panelMarkup=`<div class="performance-heading"><button type="button" data-move>↕</button><h2 id="performanceTitle"></h2><button type="button" data-close></button></div>
 <output aria-live="off"></output>
-<label>Timing bars <select data-bar-window><option value="0">Live · every frame</option><option value="2000" selected>Worst · last 2 s</option><option value="10000">Worst · last 10 s</option></select></label>
-<label data-peak-control hidden>Peak hold <select data-peak-window><option value="0">Off</option><option value="2000" selected>2 s</option><option value="10000">10 s</option></select></label>
-<div class="frame-legend" role="group" aria-label="Timing categories for all bars"></div>
-<section class="frame-budget" aria-label="Selected frame time breakdown">
-  <header><strong>Main thread · frame time</strong><span data-frame-total>Waiting for a completed draw</span></header>
+<label><span></span> <select data-bar-window></select></label>
+<label data-peak-control hidden><span></span> <select data-peak-window></select></label>
+<div class="frame-legend" role="group"></div>
+<section class="frame-budget">
+  <header><strong></strong><span data-frame-total></span></header>
   <div class="frame-segments" aria-hidden="true"></div>
   <small data-frame-stages></small>
 </section>
-<div data-worker-rows tabindex="0" role="region" aria-label="Worker task timings"></div>
-<div class="performance-actions"><button type="button" data-freeze>Freeze</button><button type="button" data-clear>Clear</button></div>`;
+<div data-worker-rows tabindex="0" role="region"></div>
+<div class="performance-actions"><button type="button" data-freeze></button><button type="button" data-clear></button></div>`;
 
-/** Build the hidden Performance timeline panel that performanceHud drives. */
+function configureRange(select,label,field){
+  select.previousElementSibling.textContent=label;
+  for(const range of timeline.ranges){
+    const selected=range.durationMs===timeline.initialMs;
+    select.add(new Option(range[field],String(range.durationMs),selected,selected));
+  }
+}
+
+function phaseSwatch({phase,pattern,color,label}){
+  const swatch=document.createElement('span');
+  swatch.className='timing-'+phase;
+  if(pattern)swatch.classList.add('pattern-'+pattern);
+  swatch.style.setProperty('--segment','#'+color);
+  swatch.title=label;
+  return swatch;
+}
+
 export function createPerformancePanel(){
   const panel=document.createElement('section');
   panel.id='performanceTimeline';panel.className='hud-panel';panel.hidden=true;
   panel.setAttribute('aria-labelledby','performanceTitle');
   panel.innerHTML=panelMarkup;
+  const find=selector=>panel.querySelector(selector);
+  panel.style.setProperty('--timeline-width',timeline.width+'px');
+  panel.style.setProperty('--idle','#'+timeline.idleColor);
+  find('h2').textContent=widgets.timeline.label;
+  for(const action of ['close','freeze','clear'])find('[data-'+action+']').textContent=widgets[action].label;
+  find('[data-move]').setAttribute('aria-label',timeline.move);
+  find('[data-move]').title=timeline.moveHint;
+  find('.frame-budget').setAttribute('aria-label',timeline.frame);
+  find('.frame-budget strong').textContent=timeline.lane;
+  find('[data-frame-total]').textContent=timeline.waiting;
+  find('[data-worker-rows]').setAttribute('aria-label',timeline.workers);
+  configureRange(find('[data-bar-window]'),timeline.bars,'label');
+  configureRange(find('[data-peak-window]'),timeline.peak,'hold');
+  const legend=find('.frame-legend');
+  legend.setAttribute('aria-label',timeline.legend);
+  const idle={phase:'idle',label:timeline.idle,color:timeline.idleColor};
+  for(const phase of [...timeline.phases,idle]){
+    const swatch=phaseSwatch(phase);
+    swatch.textContent=phase.label;
+    legend.append(swatch);
+  }
   return panel;
 }
 
-export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,state,network,onToggle,simulationRate=()=>1}){
+export function performanceHud(panel,{signal,buttons,targetMs=1000/timeline.targetHz,mode,primaryFmu,state,network,onToggle,simulationRate=()=>1}){
   const status=panel.querySelector('output');
   const barWindow=panel.querySelector('[data-bar-window]');
   const peakWindow=panel.querySelector('[data-peak-window]');
@@ -86,19 +124,10 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
   const move=panel.querySelector('[data-move]');
   const frameTotal=panel.querySelector('[data-frame-total]');
   const frameStages=panel.querySelector('[data-frame-stages]');
-  const legend=panel.querySelector('.frame-legend');
-  for(const [category,label] of [...Object.entries(timingCategories),['idle','Unused budget']]){
-    const swatch=document.createElement('span');
-    swatch.className='timing-'+category;
-    swatch.textContent=label;
-    legend.append(swatch);
-  }
 
   function createSegments(bar){
-    return Object.keys(timingCategories).map(category=>{
-      const segment=document.createElement('span');
-      segment.className='timing-'+category;
-      segment.title=timingCategories[category];
+    return timeline.phases.map(phase=>{
+      const category=phase.phase,segment=phaseSwatch(phase);
       bar.append(segment);
       return {category,segment};
     });
@@ -191,7 +220,7 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
 
   const workerViews=new Map();
   function drawWorkers(rows){
-    const windowSeconds=(Number(barWindow.value)||Number(peakWindow.value)||2000)/1000;
+    const windowSeconds=(Number(barWindow.value)||Number(peakWindow.value)||timeline.initialMs)/1000;
     // A worker appears once it has started a task.
     rows=rows.filter(row=>!row.idle);
     for(const [id,view] of workerViews){
@@ -240,18 +269,19 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
     }
   }
 
-  function drawFrameShares(draw,frame){
+  function drawFrameShares(draw,frame,gpu){
     const breakdown=draw?frameShares(draw):undefined;
     const work=draw?.durationMs;
     const label=breakdown?ms(work)+' / '+ms(targetMs)+(work>targetMs?' · '+ms(work-targetMs)+' over':'')+
       // A page that draws only when something changes has no frame interval: the gap is idle time.
-      (frame&&!frame.onDemand?' · '+ms(frame.gapMs)+' interval':''):'Waiting for a completed draw';
+      (frame&&!frame.onDemand?' · '+ms(frame.gapMs)+' interval':''):timeline.waiting;
     frameTotal.closest('.frame-budget').classList.toggle('at-deadline',work>=targetMs);
     if(frameTotal.textContent!==label)frameTotal.textContent=label;
     const stages=draw?.stages.filter(stage=>stage.wallMs>=.1)
       .sort((a,b)=>b.wallMs-a.wallMs).slice(0,3)
       .map(stage=>stage.name+' '+ms(stage.wallMs)).join(' · ')??'';
-    if(frameStages.textContent!==stages)frameStages.textContent=stages;
+    const detail=[stages,gpu && 'GPU sample '+ms(gpu.gpuMs)].filter(Boolean).join(' · ');
+    if(frameStages.textContent!==detail)frameStages.textContent=detail;
     drawSegments(frameSegments,breakdown??{},Math.max(work??0,targetMs));
   }
 
@@ -278,7 +308,8 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
       if(!window)break;
     }
     const draw=frame && samples.graphics.findLast(s=>s.type==='render-work' && s.startMs===frame.startMs);
-    drawFrameShares(draw,frame);
+    const gpu=samples.graphics.findLast(s=>s.type==='gpu-draw' && s.endMs<=now && s.endMs>=now-1000);
+    drawFrameShares(draw,frame,gpu);
     peakControl.hidden=window!==0;
     const hold=window?0:Number(peakWindow.value);
     let peakWork=0;
@@ -299,7 +330,7 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
   function freezeAt(time){
     frozen={time,workers:barSnapshots(time),details:{cadence:history.cadence.slice(),graphics:history.graphics.slice()},
       state:state(),expired:totalExpiredSteps()};
-    freeze.textContent='Resume';
+    freeze.textContent=widgets.freeze.activeLabel;
   }
 
   function totalExpiredSteps(){
@@ -357,7 +388,7 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
     for(const button of buttons)button.setAttribute('aria-expanded',String(open));
     if(open){
       frozen=undefined;
-      freeze.textContent='Freeze';
+      freeze.textContent=widgets.freeze.label;
       queueUpdate();
       panel.querySelector('[data-close]').focus({preventScroll:true});
     }else{
@@ -380,7 +411,7 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
   freeze.addEventListener('click',()=>{
     if(frozen){
       frozen=undefined;
-      freeze.textContent='Freeze';
+      freeze.textContent=widgets.freeze.label;
     }else freezeAt(performance.now());
     update();
   },{signal});
@@ -393,7 +424,7 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
     expiredSteps.clear();
     for(const key of Object.keys(peaks))delete peaks[key];
     frozen=undefined;
-    freeze.textContent='Freeze';
+    freeze.textContent=widgets.freeze.label;
     update();
   }
 

@@ -1,4 +1,4 @@
-//! Elements of one discrete array written by separate same-tick owners.
+//! Element ownership for algebraic intermediates and discrete arrays at one tick.
 //!
 //! The same-tick schedule keys producer ownership by whole variable, so two
 //! owners of elements of one array cannot be ordered yet. That is a model
@@ -40,4 +40,43 @@ fn two_same_tick_owners_of_one_array_are_refused_as_unsupported() {
         text.contains("v["),
         "the span points at an owner of `v`, got {text:?}"
     );
+}
+
+#[test]
+fn disjoint_affine_slices_of_an_algebraic_intermediate_refresh_on_each_tick() {
+    let source = r#"
+model SampledSlices
+  discrete Real pulse(start=0, fixed=true);
+  discrete output Real total(start=0, fixed=true);
+  Real signal[2], target[10];
+equation
+  when sample(0.125, 0.125) then
+    total = target[3] + 10 * target[8];
+  end when;
+  for k in 1:2 loop
+    signal[k] = k * pulse;
+    target[5*k-4:5*k] = {0, 0, signal[k], 0, 0};
+  end for;
+  when sample(0.125, 0.125) then
+    pulse = pre(pulse) + 1;
+  end when;
+end SampledSlices;
+"#;
+    let compiled = rumoca::Compiler::new()
+        .model("SampledSlices")
+        .compile_str(source, "SampledSlices.mo")
+        .unwrap();
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.375,
+            dt: Some(0.125),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (time, total) in [(0.125, 21.0), (0.25, 42.0), (0.375, 63.0)] {
+        session.advance_to(time).unwrap();
+        assert_eq!(session.state().unwrap().values["total"], total);
+    }
 }

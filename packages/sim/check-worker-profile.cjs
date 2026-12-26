@@ -5,6 +5,7 @@ const {join} = require('node:path');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 
 async function main() {
+  const actions = readFileSync(join(__dirname, 'viewer/gui-actions.mjs'), 'utf8');
   const profile = readFileSync(join(__dirname, 'viewer/worker-profile.mjs'), 'utf8');
   const worker = `
     import {beginWorkerJob,createProfiledWorker} from './worker-profile.mjs';
@@ -24,7 +25,7 @@ async function main() {
       postMessage('done');
     };`;
   const server = createServer((req, res) => {
-    const payload = {'/worker-profile.mjs': profile, '/worker.mjs': worker}[req.url.split('?')[0]];
+    const payload = {'/gui-actions.mjs': actions, '/worker-profile.mjs': profile, '/worker.mjs': worker}[req.url.split('?')[0]];
     res.setHeader('Content-Type', payload ? 'text/javascript' : 'text/html');
     res.end(payload ?? '<title>Worker profiling</title>');
   });

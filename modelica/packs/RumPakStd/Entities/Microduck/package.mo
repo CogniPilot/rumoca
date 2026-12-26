@@ -11,7 +11,7 @@ contact is <a href=\"modelica://Rumoca.MultiBodyLie.Contact\">MultiBodyLie.Conta
 four sole spheres per foot and one sphere per body, against the plane z = 0
 with gravity along -z.</p>
 <p><a href=\"modelica://RumPakStd.Entities.Microduck.Stand\">Stand</a> raises the leg
-servo gains for standing; <a href=\"modelica://RumPakStd.Entities.Microduck.JawLocked\">JawLocked</a>
+position gains for standing on level ground in the world system. <a href=\"modelica://RumPakStd.Entities.Microduck.JawLocked\">JawLocked</a>
 replaces the jaw servo with a rigid joint and folds the jaw inertia into the
 head. <a href=\"modelica://RumPakStd.Entities.Microduck.PolicyInterface\">PolicyInterface</a>
 maps walking-policy observations and actions to servo commands.

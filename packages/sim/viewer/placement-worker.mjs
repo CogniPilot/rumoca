@@ -24,17 +24,17 @@ async function start({entry,version,solids}) {
 
 function sendFrame(dt,info) {
   const start = performance.now();
-  const job = beginWorkerJob('Modelica step',speed ? dt*1000/speed : 0);
+  const job = beginWorkerJob('Modelica step',speed ? dt*1000/speed : 0,{wallClock:true});
   const poses = player.frame(dt);
   job?.phase('Modelica step','solve');
-  job?.finish();
-  const wall = (performance.now() - start) / 1000;
-  player.observe(dt,wall);
   const swept = player.swept_links();
   const detail = start >= nextDetail || !dt ? player.instrument_detail() : undefined;
   if (detail != null) nextDetail = start + 100;
   postMessage({poses,info,solids:player.active_solids(),
     time:player.time(),status:player.status(),swept,detail},[poses.buffer]);
+  job?.phase('Frame transfer','io');
+  job?.finish();
+  player.observe(dt,(performance.now() - start) / 1000);
 }
 
 function fail(error) {

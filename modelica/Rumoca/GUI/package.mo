@@ -58,7 +58,49 @@ package GUI "Shared host actions for simulation viewers"
     parameter String label;
   end Choice;
 
+  record TimingPhase "One category shared across the frame and simulation workers"
+    parameter String phase "Stable timing key";
+    parameter String label;
+    parameter String color "Six-digit sRGB hex";
+    parameter String pattern "Monochrome overlay";
+  end TimingPhase;
+
+  record TimeRange "Zero duration selects the latest observation"
+    parameter Integer durationMs(min=0);
+    parameter String label;
+    parameter String hold;
+  end TimeRange;
+
+  record PerformanceTimeline "Work, wall-clock intervals and missed deadlines"
+    parameter Integer width(min=1)=490;
+    parameter Integer targetHz(min=1)=60;
+    parameter Integer initialMs(min=0)=2000;
+    parameter String bars="Timing bars";
+    parameter String peak="Peak hold";
+    parameter String lane="Main thread · frame time";
+    parameter String waiting="Waiting for a completed draw";
+    parameter String idle="Unused budget";
+    parameter String idleColor="354e60";
+    parameter String move="Move performance timeline";
+    parameter String moveHint="Drag to move, or use arrow keys. Home restores the default position.";
+    parameter String legend="Timing categories for all bars";
+    parameter String frame="Selected frame time breakdown";
+    parameter String workers="Worker task timings";
+    parameter TimeRange live(durationMs=0, label="Live · every frame", hold="Off");
+    parameter TimeRange shortWindow(durationMs=2000, label="Worst · last 2 s", hold="2 s");
+    parameter TimeRange longWindow(durationMs=10000, label="Worst · last 10 s", hold="10 s");
+    parameter TimingPhase setup(phase="input", label="Setup & inputs", color="ffd49b", pattern="vertical");
+    parameter TimingPhase control(phase="control", label="Control & AI", color="d7bcff", pattern="diagonal");
+    parameter TimingPhase solve(phase="solve", label="Physics & solvers", color="f5df80", pattern="grid");
+    parameter TimingPhase waves(phase="waves", label="Water & waves", color="78cfff", pattern="wave");
+    parameter TimingPhase graphics(phase="graphics", label="Graphics & UI", color="89e2bf", pattern="checker");
+    parameter TimingPhase audio(phase="audio", label="Audio", color="ffc4df", pattern="pulse");
+    parameter TimingPhase io(phase="io", label="Readback & network", color="a0dfe5", pattern="dash");
+    parameter TimingPhase other(phase="other", label="Other work", color="d8dfe3", pattern="dots");
+  end PerformanceTimeline;
+
   model Default "Shared session layout. Hosts bind supported actions to their own devices."
+    parameter PerformanceTimeline profile;
     parameter Widget controls(id="controls", label="Controls", role="tab", row=1, key="KeyH");
     parameter Widget instruments(id="instruments", label="Instruments", role="tab", row=2);
     parameter Widget settings(id="settings", label="Settings", role="tab", row=3);

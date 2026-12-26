@@ -104,9 +104,14 @@ export async function openEmptyWorld(canvas, reset) {
 
   function draw(now) {
     frame = undefined;
+    const capture = hud?.begin();
     stepActors(now);
+    capture?.mark('simulation and inputs');
     const {clientWidth: width, clientHeight: height} = canvas;
-    if (!width || !height) return;
+    if (!width || !height) {
+      capture?.end(Number(canvas.dataset.time ?? 0));
+      return;
+    }
     const ratio = environment?.ratio() ?? Math.min(devicePixelRatio,2);
     if (environment?.animate(now,canvas.dataset.session)) redraw();
     if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio)) {
@@ -115,11 +120,12 @@ export async function openEmptyWorld(canvas, reset) {
     }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    const capture = hud?.begin();
     const hidden = cameraPane.draw();
     if (hidden) hidden.visible = false;
+    capture?.mark('camera and sky');
     if (surface && !viewport?.selected) {
       surface.draw(camera, Number(canvas.dataset.time ?? now * .001));
+      capture?.mark('water captures');
       if (!canvas.dataset.session) redraw();
     }
     if (viewport?.selected) {
@@ -127,11 +133,13 @@ export async function openEmptyWorld(canvas, reset) {
       if (!viewport.presented) redraw();
     }
     if (!viewport?.presented) renderer.render(scene, camera);
+    capture?.mark('render');
     if (hidden) hidden.visible = true;
     if (hud) {
       const elapsed = Number(canvas.dataset.time ?? 0);
-      capture?.end(elapsed);
       hud.draw(now,elapsed);
+      capture?.mark('HUD');
+      capture?.end(elapsed);
       if (capture) redraw();
     }
     canvas.dataset.ready = 'true';

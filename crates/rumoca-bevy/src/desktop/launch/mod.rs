@@ -81,6 +81,8 @@ enum Action {
     Color,
     Skin,
     Hud(rumoca_view::actions::Id),
+    Bars,
+    Hold,
     ControlPage(usize),
     Pin(rumoca_view::actions::Id),
     Relocate(usize),
@@ -133,6 +135,14 @@ impl Picker {
             Action::Color => self.color = (self.color + 1) % 5,
             Action::Skin => self.skin = (self.skin + 1) % 3,
             Action::Hud(id) => self.hud(id, catalog),
+            Action::Bars => {
+                self.overlay.window.bars_ms =
+                    rumoca_view::timing::Window::next(self.overlay.window.bars_ms)
+            }
+            Action::Hold => {
+                self.overlay.window.hold_ms =
+                    rumoca_view::timing::Window::next(self.overlay.window.hold_ms)
+            }
             Action::ControlPage(page) => self.overlay.page = page,
             Action::Pin(id) => self.overlay.preferences.switch_pin(id),
             Action::Relocate(point) => {
@@ -299,31 +309,48 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
         .init_resource::<view::Look>()
         .init_resource::<pad::Pad>()
         .init_resource::<instruments::Meter>()
+        .init_resource::<instruments::Offset>()
+        .add_systems(First, instruments::meter::begin)
+        .add_systems(
+            PreUpdate,
+            instruments::meter::inputs.after(bevy::input::InputSystems),
+        )
+        .add_systems(Last, instruments::meter::finish)
         .add_systems(
             PostUpdate,
             (
                 instruments::refresh,
+                instruments::position,
+                instruments::bars::paint,
+                instruments::bars::update,
                 navigation::update,
                 atmosphere::axes,
                 atmosphere::update,
                 preferences::persist.run_if(not(resource_exists::<check::Check>)),
             ),
         )
-        .add_systems(Startup, |mut commands: Commands| {
-            commands.spawn((
-                SimulationCamera,
-                Camera3d::default(),
-                Tonemapping::AcesFitted,
-            ));
-            commands.spawn((
-                DirectionalLight {
-                    illuminance: 6400.,
-                    shadow_maps_enabled: true,
-                    ..default()
-                },
-                Transform::from_xyz(5., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
-            ));
-        })
+        .add_systems(
+            Startup,
+            |mut commands: Commands, mut fonts: ResMut<Assets<Font>>| {
+                let font = Font::from_bytes(rumoca_view::UI_FONT.to_vec());
+                fonts
+                    .insert(AssetId::default(), font)
+                    .expect("default UI font");
+                commands.spawn((
+                    SimulationCamera,
+                    Camera3d::default(),
+                    Tonemapping::AcesFitted,
+                ));
+                commands.spawn((
+                    DirectionalLight {
+                        illuminance: 6400.,
+                        shadow_maps_enabled: true,
+                        ..default()
+                    },
+                    Transform::from_xyz(5., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
+                ));
+            },
+        )
         .add_systems(
             Update,
             (

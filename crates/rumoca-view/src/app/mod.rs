@@ -24,10 +24,7 @@ fn context() -> Context {
     let mut fonts = egui::FontDefinitions::empty();
     fonts.font_data.insert(
         "Liberation Sans".into(),
-        egui::FontData::from_static(include_bytes!(
-            "../../../../assets/fonts/LiberationSans-Regular.ttf"
-        ))
-        .into(),
+        egui::FontData::from_static(crate::UI_FONT).into(),
     );
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         fonts

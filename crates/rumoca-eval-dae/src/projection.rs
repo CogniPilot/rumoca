@@ -539,9 +539,13 @@ impl<'dae> Projection<'_, 'dae> {
             dae::ExpressionOperation::Field { base, field } => {
                 self.record_field(base, &FieldPath::Field(field as usize), scalar_index)
             }
-            dae::ExpressionOperation::Comprehension { domain, body } => {
-                self.comprehension(domain, body, scalar_index)
-            }
+            dae::ExpressionOperation::Comprehension { domain, body } => self
+                .with_comprehension_point(
+                    domain,
+                    self.scalar_count(body),
+                    scalar_index,
+                    |this, component| this.expression(body, component),
+                ),
             dae::ExpressionOperation::FunctionValue { definition, .. } => {
                 self.expression(definition.rhs(), scalar_index)
             }
@@ -1465,17 +1469,17 @@ impl<'dae> Projection<'_, 'dae> {
         self.expression(element, scalar)
     }
 
-    fn comprehension(
+    fn with_comprehension_point<T>(
         &mut self,
         domain: dae::DomainId<'dae>,
-        body: dae::ExprId<'dae>,
+        body_count: usize,
         scalar_index: usize,
-    ) -> Result<(), ProjectionError> {
+        project: impl FnOnce(&mut Self, usize) -> Result<T, ProjectionError>,
+    ) -> Result<T, ProjectionError> {
         let domain_view = self
             .view
             .domain(domain)
             .expect("checked comprehension domain resolves");
-        let body_count = self.scalar_count(body);
         let point_index = scalar_index / body_count;
         let body_index = scalar_index % body_count;
         let point = domain_view
@@ -1484,7 +1488,7 @@ impl<'dae> Projection<'_, 'dae> {
             .expect("checked comprehension domain remains valid")
             .expect("checked comprehension scalar index selects its domain");
         self.domain_contexts.push(domain, point);
-        let result = self.expression(body, body_index);
+        let result = project(self, body_index);
         self.domain_contexts.pop();
         result
     }

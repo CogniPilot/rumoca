@@ -14,6 +14,18 @@ speed taken from their derivatives. A command arriving between exchanges can
 wait up to 40 ms of simulation time. [InteractiveFlightChecks](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Test/InteractiveFlightChecks.mo)
 compares both models on the same timed inputs, including disarm and water impact.
 
+## Launch in Open Ocean
+
+Choose **Boston Whaler 190 helipad**, **Island helipad** or **Island beach**
+to start on the skids. Press **E** to arm and hold **↑** to climb. **Harbor launch** starts
+in a powered hover over water. The committee boat is stationary in this scenario.
+
+[DroneFlight](../../../../modelica/packs/RumPakStd/Worlds/Ocean/DroneFlight.mo)
+uses the world's collision boxes to determine whether a platform supports the
+aircraft. The skids and height readout use the same surface.
+[OceanLandingSites](../../../../modelica/packs/RumPakStd/Tests/OceanLandingSites.mo)
+checks the deck and beach heights, motor state and takeoff.
+
 ## Follow the RDD2 battery
 
 1. [Battery.mo](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Battery.mo) estimates current from the four rotor speeds and avionics. The plant integrates this draw to produce a fraction from 0 to 1.

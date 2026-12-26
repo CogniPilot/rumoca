@@ -41,3 +41,47 @@ pub(super) const WIDGETS: &[Widget] = &[
     },
     {%- endfor %}
 ];
+
+use super::{Pattern, PhaseStyle, TimeRange, TimelineStyle};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    {%- for name, var in flat.variables | items if name[-6:] == ".phase" %}
+    {{ variant(var.binding.Literal.value.String) }},
+    {%- endfor %}
+}
+
+pub const PHASES: &[PhaseStyle] = &[
+    {%- for name, var in flat.variables | items if name[-6:] == ".phase" %}
+    {%- set prefix = name[:-5] %}
+    PhaseStyle {
+        phase: Phase::{{ variant(var.binding.Literal.value.String) }},
+        label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | pprint }},
+        color: 0x{{ flat.variables[prefix ~ "color"].binding.Literal.value.String }},
+        pattern: Pattern::{{ variant(flat.variables[prefix ~ "pattern"].binding.Literal.value.String) }},
+    },
+    {%- endfor %}
+];
+
+pub const RANGES: &[TimeRange] = &[
+    {%- for name, var in flat.variables | items if name[-11:] == ".durationMs" %}
+    {%- set prefix = name[:-10] %}
+    TimeRange {
+        duration_ms: {{ var.binding.Literal.value.Integer }},
+        label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | pprint }},
+        hold: {{ flat.variables[prefix ~ "hold"].binding.Literal.value.String | pprint }},
+    },
+    {%- endfor %}
+];
+
+pub const TIMELINE: TimelineStyle = TimelineStyle {
+    width: {{ flat.variables["profile.width"].binding.Literal.value.Integer }},
+    target_hz: {{ flat.variables["profile.targetHz"].binding.Literal.value.Integer }},
+    initial_ms: {{ flat.variables["profile.initialMs"].binding.Literal.value.Integer }},
+    idle_color: 0x{{ flat.variables["profile.idleColor"].binding.Literal.value.String }},
+    move_label: {{ flat.variables["profile.move"].binding.Literal.value.String | pprint }},
+    move_hint: {{ flat.variables["profile.moveHint"].binding.Literal.value.String | pprint }},
+    {%- for field in ["bars", "peak", "lane", "waiting", "idle", "legend", "frame", "workers"] %}
+    {{ field }}: {{ flat.variables["profile." ~ field].binding.Literal.value.String | pprint }},
+    {%- endfor %}
+};

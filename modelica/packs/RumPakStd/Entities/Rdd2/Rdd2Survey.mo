@@ -124,7 +124,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   input Real deckEnabled,deckState[12];
   parameter Boolean carrierLaunch=false "Initialize on the committee launch";
   parameter Boolean islandLaunch=false "Initialize on the island helipad";
-  final parameter Real islandPad[3]={36,34,Rumoca.Marine.Sailing.Shore.sandHeightUpperBound(36,34,1.5)+.05};
+  parameter Real islandPad[3]={36,34,Rumoca.Marine.Sailing.Shore.sandHeightUpperBound(36,34,1.5)+.05};
   parameter Real airborneStartAltitude=5 "Free-flight starting altitude in ENU metres";
   parameter Real airborneStartQuaternion[4]={1,0,0,0} "Free-flight starting body orientation, WXYZ";
   parameter Real airborneStartVelocity[3]=zeros(3) "Free-flight starting velocity in ENU m/s";

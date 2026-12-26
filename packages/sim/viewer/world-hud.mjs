@@ -30,7 +30,7 @@ export function mountWorldTimeline(options) {
   options.signal.addEventListener('abort', () => panel.remove(), {once:true});
   return performanceHud(panel, {
     buttons:[byId('performanceSettings'), byId('performanceInstrument')].filter(Boolean),
-    targetMs:1000/60, network:() => ({}), ...options,
+    network:() => ({}), ...options,
   });
 }
 

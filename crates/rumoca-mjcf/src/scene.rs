@@ -71,21 +71,25 @@ fn sensor_bindings(tree: &mut Tree, profile: &Profile) -> Result<Vec<Value>> {
                 ensure!(ids.insert(id), "duplicate sensor id {id}");
                 imus.push(mount(node, i + 1, id, "imu")?);
             }
-            if node.has_tag_name("geom")
-                && matches!(node.attribute("class"), Some("visual") | None)
-                && let Some([id, kind]) = node
-                    .attribute("mesh")
-                    .and_then(|name| profile.optics.get(name))
+            if !node.has_tag_name("geom")
+                || !matches!(node.attribute("class"), Some("visual") | None)
             {
-                ensure!(ids.insert(id.as_str()), "duplicate sensor id {id}");
-                optics.push(mount(node, i + 1, id, kind)?);
-                if profile.lidar.as_ref() == Some(id) {
-                    ensure!(
-                        kind == "lidar" && profile.source.is_some(),
-                        "invalid lidar binding {id}"
-                    );
-                    tree.data["lidarIndex"] = json!(optics.len());
-                }
+                continue;
+            }
+            let Some([id, kind]) = node
+                .attribute("mesh")
+                .and_then(|name| profile.optics.get(name))
+            else {
+                continue;
+            };
+            ensure!(ids.insert(id.as_str()), "duplicate sensor id {id}");
+            optics.push(mount(node, i + 1, id, kind)?);
+            if profile.lidar.as_ref() == Some(id) {
+                ensure!(
+                    kind == "lidar" && profile.source.is_some(),
+                    "invalid lidar binding {id}"
+                );
+                tree.data["lidarIndex"] = json!(optics.len());
             }
         }
     }
@@ -107,7 +111,14 @@ fn sensor_bindings(tree: &mut Tree, profile: &Profile) -> Result<Vec<Value>> {
     Ok(imus)
 }
 
-fn visual(geom: Node, body: usize, mesh: Node) -> Result<Value> {
+pub(super) struct Visual<'a> {
+    pub body: usize,
+    pub geom: Node<'a, 'a>,
+    pub file: &'a str,
+    pub scale: [f64; 3],
+}
+
+fn mesh_file<'a>(mesh: Node<'a, 'a>) -> Result<&'a str> {
     let file = attr(mesh, "file")?;
     ensure!(
         !file.is_empty()
@@ -118,11 +129,40 @@ fn visual(geom: Node, body: usize, mesh: Node) -> Result<Value> {
             && !mesh.has_attribute("refquat"),
         "unsupported mesh frame or path {file}"
     );
-    let mut visual = pose(geom, body)?;
-    visual["mesh"] = json!(format!("meshes/{file}"));
-    visual["scale"] = json!(vector(mesh, "scale", [1.; 3])?);
-    visual["color"] = json!(vector(geom, "rgba", [0.5, 0.5, 0.5, 1.])?);
-    Ok(visual)
+    Ok(file)
+}
+
+pub(super) fn visuals<'a>(root: Node<'a, 'a>, tree: &Tree<'a>) -> Result<Vec<Visual<'a>>> {
+    let mut meshes = BTreeMap::new();
+    for mesh in root
+        .children()
+        .filter(|n| n.has_tag_name("asset"))
+        .flat_map(|n| n.children())
+        .filter(|n| n.has_tag_name("mesh"))
+    {
+        let name = attr(mesh, "name")?;
+        ensure!(meshes.insert(name, mesh).is_none(), "duplicate mesh {name}");
+    }
+    let mut visuals = Vec::new();
+    for (i, body) in tree.bodies.iter().enumerate() {
+        for geom in body.children().filter(|n| {
+            n.has_tag_name("geom")
+                && n.has_attribute("mesh")
+                && matches!(n.attribute("class"), Some("visual") | None)
+        }) {
+            let name = attr(geom, "mesh")?;
+            let mesh = meshes
+                .get(name)
+                .with_context(|| format!("unknown visual mesh {name}"))?;
+            visuals.push(Visual {
+                body: i + 1,
+                geom,
+                file: mesh_file(*mesh)?,
+                scale: vector(*mesh, "scale", [1.; 3])?,
+            });
+        }
+    }
+    Ok(visuals)
 }
 
 fn camera_views(interaction: &mut Value, camera: Option<(Node, usize)>) -> Result<()> {
@@ -158,32 +198,16 @@ pub(super) fn build(
     if !export {
         return Ok(Value::Null);
     }
-    let mut meshes = BTreeMap::new();
-    for mesh in root
-        .children()
-        .filter(|n| n.has_tag_name("asset"))
-        .flat_map(|n| n.children())
-        .filter(|n| n.has_tag_name("mesh"))
-    {
-        let name = attr(mesh, "name")?;
-        ensure!(meshes.insert(name, mesh).is_none(), "duplicate mesh {name}");
-    }
     let mut visuals = Vec::new();
     let mut camera = None;
-    for (i, body) in tree.bodies.iter().enumerate() {
-        for geom in body.children().filter(|n| {
-            n.has_tag_name("geom")
-                && n.has_attribute("mesh")
-                && matches!(n.attribute("class"), Some("visual") | None)
-        }) {
-            let name = attr(geom, "mesh")?;
-            let mesh = meshes
-                .get(name)
-                .with_context(|| format!("unknown visual mesh {name}"))?;
-            visuals.push(visual(geom, i + 1, *mesh)?);
-            if Some(name) == profile.camera.as_deref() {
-                camera = Some((geom, i + 1));
-            }
+    for part in self::visuals(root, tree)? {
+        let mut view = pose(part.geom, part.body)?;
+        view["mesh"] = json!(format!("meshes/{}", part.file));
+        view["scale"] = json!(part.scale);
+        view["color"] = json!(vector(part.geom, "rgba", [0.5, 0.5, 0.5, 1.])?);
+        visuals.push(view);
+        if part.geom.attribute("mesh") == profile.camera.as_deref() {
+            camera = Some((part.geom, part.body));
         }
     }
     let mut interaction = profile.interaction.clone();

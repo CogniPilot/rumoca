@@ -115,3 +115,58 @@ fn rejects_ambiguous_and_unsupported_rigs() {
         assert!(err.to_string().contains(why), "{err}");
     }
 }
+
+#[test]
+fn exports_the_hinged_arm_in_its_initial_pose() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("rumoca-arm-preview-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let mut stl = vec![0; 80];
+    stl.extend(1u32.to_le_bytes());
+    stl.extend(
+        [0f32, 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0.]
+            .iter()
+            .flat_map(|n| n.to_le_bytes()),
+    );
+    stl.extend([0; 2]);
+    fs::write(dir.join("sensor.stl"), &stl)?;
+    let source = ARM
+        .replace(
+            "</mujoco>",
+            r#"<keyframe><key qpos="4 5 6 1 0 0 0 0.5 0"/></keyframe></mujoco>"#,
+        )
+        .replace(
+            "<asset>",
+            r#"<asset><material name="blue" rgba="0.2 0.3 1 1"/>"#,
+        )
+        .replace(r#"mesh="scanner""#, r#"mesh="scanner" material="blue""#);
+    let doc = Document::parse(&source)?;
+    let root = doc.root_element();
+    let tree = Tree::read(root)?;
+    let bytes = preview::bake(root, &tree, &dir)?;
+    assert_eq!(bytes, preview::bake(root, &tree, &dir)?);
+    fs::write(dir.join("sensor.stl"), &stl[..132])?;
+    assert!(preview::bake(root, &tree, &dir).is_err());
+    fs::remove_file(dir.join("sensor.stl"))?;
+    fs::remove_dir(dir)?;
+    assert_eq!(&bytes[0..8], b"glTF\x02\0\0\0");
+    let u32_at =
+        |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+    assert_eq!(u32_at(8), bytes.len());
+    let end = 20 + u32_at(12);
+    assert_eq!(&bytes[16..20], b"JSON");
+    assert_eq!(&bytes[end + 4..end + 8], b"BIN\0");
+    assert_eq!(end + 8 + u32_at(end), bytes.len());
+    let glb: Value = serde_json::from_slice(&bytes[20..end])?;
+    assert_eq!(glb["nodes"][1]["translation"], json!([4., 5., 6.]));
+    assert_eq!(glb["nodes"][2]["translation"], json!([0., 1., 0.]));
+    let qx = glb["nodes"][2]["rotation"][0].as_f64().unwrap();
+    assert!((qx - 0.25_f64.sin()).abs() < 1e-12);
+    assert_eq!(glb["nodes"][3]["children"], json!([4]));
+    assert_eq!(glb["nodes"][4]["mesh"], 0);
+    assert_eq!(glb["accessors"][0]["max"], json!([1., 1., 0.]));
+    assert_eq!(
+        glb["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"],
+        json!([0.2, 0.3, 1., 1.])
+    );
+    Ok(())
+}

@@ -1,9 +1,8 @@
-// Shared wire identifiers for the main thread and model workers.
-export const timingCategories = Object.freeze({
-  input: 'Setup & inputs', control: 'Control & AI', solve: 'Physics & solvers',
-  waves: 'Water & waves', graphics: 'Graphics & UI', audio: 'Audio',
-  io: 'Readback & network', other: 'Other work',
-});
+import {timeline} from './gui-actions.mjs';
+
+export const timingCategories = Object.freeze(Object.fromEntries(
+  timeline.phases.map(({phase, label}) => [phase, label]),
+));
 
 // A private port per dedicated worker keeps telemetry out of application message
 // handlers and preserves the identity of individual workers in nested pools.

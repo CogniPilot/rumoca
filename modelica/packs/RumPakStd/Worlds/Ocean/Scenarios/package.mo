@@ -47,7 +47,8 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     input Real rotorWakeTraffic[4,12]=zeros(4,12),droneTraffic[4,14]=zeros(4,14);
     input Real vesselDecks[4,14]=zeros(4,14) "Nearby surface vessel deck pose and twist";
     input Real islandStructures[320,13]=zeros(320,13),islandTrunks[40,7]=zeros(40,7);
-    RumPakStd.Entities.Rdd2.Rdd2Survey drone(autoLand=autoLand,landingCue=landingCue,landingRange=landingRange,vesselDecks=vesselDecks,rotorWakeTraffic=rotorWakeTraffic,droneTraffic=droneTraffic,flightMode=flightMode,gpsDropout=0,sailDeckEnabled=peerDeck[1],isCatamaran=peerDeck[2],sailDeckState=peerDeck[3:14],
+    RumPakStd.Entities.Rdd2.Rdd2Survey drone(islandPad=RumPakStd.Worlds.Ocean.Harbor.islandPad,
+      autoLand=autoLand,landingCue=landingCue,landingRange=landingRange,vesselDecks=vesselDecks,rotorWakeTraffic=rotorWakeTraffic,droneTraffic=droneTraffic,flightMode=flightMode,gpsDropout=0,sailDeckEnabled=peerDeck[1],isCatamaran=peerDeck[2],sailDeckState=peerDeck[3:14],
       movingPanels=world.landing.panels,panelSpeed=world.landing.speed,
       islandStructures=world.collision.islandStructures,islandTrunks=world.collision.islandTrunks,
       deckEnabled=1,deckState=race.deckState,windENU=world.wind.droneWind,currentENU=world.boatWater.velocity,
@@ -344,7 +345,8 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     Rumoca.Marine.Environment.HarborWater droneWater(seaClockOffset=seaClockOffset,seaState=seaState,pos=drone.position,windSpeed=windSpeed,windDirection=windBearing);
     input Real rotorWakeTraffic[4,12]=zeros(4,12),droneTraffic[4,14]=zeros(4,14);
     input Real vesselDecks[4,14]=zeros(4,14) "Nearby surface vessel deck pose and twist";
-    RumPakStd.Entities.Rdd2.Rdd2Survey drone(autoLand=autoLand,landingCue=landingCue,landingRange=landingRange,vesselDecks=vesselDecks,rotorWakeTraffic=rotorWakeTraffic,droneTraffic=droneTraffic,flightMode=flightMode,gpsDropout=0,sailDeckEnabled=1,sailDeckState=boat.landingDeck,isCatamaran=if hobie then 1 else 0,deckEnabled=1,deckState=race.deckState,windENU=world.wind.droneWind,currentENU=droneWater.velocity,waterLevel=droneWater.surface+receiverWater[8],
+    RumPakStd.Entities.Rdd2.Rdd2Survey drone(islandPad=RumPakStd.Worlds.Ocean.Harbor.islandPad,
+      autoLand=autoLand,landingCue=landingCue,landingRange=landingRange,vesselDecks=vesselDecks,rotorWakeTraffic=rotorWakeTraffic,droneTraffic=droneTraffic,flightMode=flightMode,gpsDropout=0,sailDeckEnabled=1,sailDeckState=boat.landingDeck,isCatamaran=if hobie then 1 else 0,deckEnabled=1,deckState=race.deckState,windENU=world.wind.droneWind,currentENU=droneWater.velocity,waterLevel=droneWater.surface+receiverWater[8],
       movingPanels=world.landing.panels,panelSpeed=world.landing.speed,
       islandStructures=world.collision.islandStructures,islandTrunks=world.collision.islandTrunks,
       pilot=flightManual,forward=flightPilot[1],left=flightPilot[2],climb=flightPilot[3],turn=flightPilot[4],

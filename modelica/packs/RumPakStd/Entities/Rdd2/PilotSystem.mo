@@ -46,7 +46,7 @@ algorithm
     first := pre(last);
     release := time;
     last := PilotStep.advance(first, armed, stick, collective,
-      pre(terrain[1]), pre(air[1,:]), ticks, pilot, body, mixer);
+      pre(supportHeight), pre(air[1,:]), ticks, pilot, body, mixer);
   end when;
 equation
   (sites[1,:], velocity) = Ode.hermiteSample(first[1:3], last[1:3],

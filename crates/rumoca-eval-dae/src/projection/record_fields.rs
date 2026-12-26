@@ -227,19 +227,9 @@ impl<'dae> Projection<'_, 'dae> {
         scalar_index: usize,
     ) -> Result<(), ProjectionError> {
         let body_count = self.record_field_scalar_count(body, field);
-        let point_index = scalar_index / body_count;
-        let point = self
-            .view
-            .domain(domain)
-            .expect("checked comprehension domain resolves")
-            .structured()
-            .index_tuple_at(point_index)
-            .expect("checked comprehension domain remains valid")
-            .expect("checked record field scalar selects its domain");
-        self.domain_contexts.push(domain, point);
-        let result = self.record_field(body, field, scalar_index % body_count);
-        self.domain_contexts.pop();
-        result
+        self.with_comprehension_point(domain, body_count, scalar_index, |this, component| {
+            this.record_field(body, field, component)
+        })
     }
 
     pub(super) fn indexed_record_field(

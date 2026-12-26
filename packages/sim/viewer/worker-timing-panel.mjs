@@ -1,5 +1,6 @@
 // The Performance timeline for pages without the harbor HUD: the same main thread bar and the same
 // deadline bar for each worker of the page, behind a Timing button.
+import widgets from './gui-actions.mjs';
 import {createPerformancePanel,performanceHud} from './performance-hud.mjs';
 
 /**
@@ -23,7 +24,7 @@ export function mountWorkerTimingPanel(pageName,{place,side='right',continuous=f
   // harbor's default shows the worst task of the last two seconds.
   panel.querySelector('[data-bar-window]').value='0';
   button.id='performanceInstrument';button.type='button';button.className='timing-toggle';
-  button.textContent='Timing';
+  button.textContent=widgets.timeline.shortcut;
   button.setAttribute('aria-controls',panel.id);button.setAttribute('aria-expanded','false');
   document.body.append(panel);
   if(place){button.classList.add('in-page');place(button);}
@@ -32,7 +33,7 @@ export function mountWorkerTimingPanel(pageName,{place,side='right',continuous=f
   // when something changes.
   let repaint;
   const timeline=performanceHud(panel,{
-    signal:new AbortController().signal,buttons:[button],targetMs:1000/60,mode:pageName,
+    signal:new AbortController().signal,buttons:[button],mode:pageName,
     state:()=>({running:true}),network:()=>({}),
     onToggle(open){
       clearInterval(repaint);

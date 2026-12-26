@@ -1,6 +1,6 @@
 {
   "name": "Scuba Diver",
-  "preview": {"asset":"subsea/scuba-diver.glb","distance":4.2,"groundLift":0.47},
+  "preview": {"distance":4.2,"groundLift":0.47},
   "tags": [
     "Diver"
   ]

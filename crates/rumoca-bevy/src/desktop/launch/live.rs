@@ -15,7 +15,8 @@ use std::f32::consts::FRAC_PI_2;
 
 #[derive(Default, Resource)]
 pub struct Runtime {
-    session: Option<Session>,
+    pub(super) session: Option<Session>,
+    profile: bool,
     panel: Panel,
     link_yaw: f32,
     pub time: f64,
@@ -129,6 +130,7 @@ impl Runtime {
                 inputs: self.panel.inputs(),
                 speed,
                 reset: self.reset,
+                profile: self.profile,
             })
         {
             self.reset = false;
@@ -183,6 +185,7 @@ pub fn drive(
         state.panel.reset();
         state.reset = true;
     }
+    state.profile = s.overlay.timeline;
     if let Err(e) = state.update(
         &mut pose,
         &mut links,

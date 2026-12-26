@@ -10,3 +10,7 @@ MuJoCo Menagerie (https://github.com/google-deepmind/mujoco_menagerie), Copyrigh
 BSD 3-Clause License (see fixtures/mjlab/LICENSE). Its modifications follow the G1
 configuration of mjlab (https://github.com/mujocolab/mjlab), Copyright 2025, The mjlab
 Developers, licensed under the Apache License, Version 2.0.
+
+Visualization/UnitreeG1.glb and preview.webp use the Unitree Robotics visual
+meshes from MuJoCo Menagerie (BSD 3-Clause, see LICENSE), simplified and
+posed for the catalog. Source and conversion instructions are in README.md.

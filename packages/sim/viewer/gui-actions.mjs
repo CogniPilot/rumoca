@@ -309,3 +309,35 @@ export default Object.freeze({
     "shortcut": "Menu"
   }
 });
+
+export const timeline = Object.freeze({
+  width: 490,
+  targetHz: 60,
+  initialMs: 2000,
+  bars: "Timing bars",
+  peak: "Peak hold",
+  lane: "Main thread · frame time",
+  waiting: "Waiting for a completed draw",
+  idle: "Unused budget",
+  idleColor: "354e60",
+  move: "Move performance timeline",
+  moveHint: "Drag to move, or use arrow keys. Home restores the default position.",
+  legend: "Timing categories for all bars",
+  frame: "Selected frame time breakdown",
+  workers: "Worker task timings",
+  phases: [
+    {phase: "input", label: "Setup \u0026 inputs", color: "ffd49b", pattern: "vertical"},
+    {phase: "control", label: "Control \u0026 AI", color: "d7bcff", pattern: "diagonal"},
+    {phase: "solve", label: "Physics \u0026 solvers", color: "f5df80", pattern: "grid"},
+    {phase: "waves", label: "Water \u0026 waves", color: "78cfff", pattern: "wave"},
+    {phase: "graphics", label: "Graphics \u0026 UI", color: "89e2bf", pattern: "checker"},
+    {phase: "audio", label: "Audio", color: "ffc4df", pattern: "pulse"},
+    {phase: "io", label: "Readback \u0026 network", color: "a0dfe5", pattern: "dash"},
+    {phase: "other", label: "Other work", color: "d8dfe3", pattern: "dots"},
+  ],
+  ranges: [
+    {durationMs: 0, label: "Live · every frame", hold: "Off"},
+    {durationMs: 2000, label: "Worst · last 2 s", hold: "2 s"},
+    {durationMs: 10000, label: "Worst · last 10 s", hold: "10 s"},
+  ],
+});
