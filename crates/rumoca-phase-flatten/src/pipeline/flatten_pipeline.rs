@@ -1151,6 +1151,7 @@ pub(crate) fn finalize_flat_model(
             "finalized Flat effective type construction failed: {error:?}"
         ))
     })?;
+    crate::algorithms::discrete_loops::outline(flat);
 
     Ok(())
 }

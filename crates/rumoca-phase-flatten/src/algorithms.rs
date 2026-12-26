@@ -7,6 +7,8 @@
 //! Algorithms are preserved as structured statements through the DAE phase,
 //! with expansion to flat equations deferred to code generation.
 
+pub(crate) mod discrete_loops;
+
 use rumoca_core::SourceMap;
 use rumoca_core::{Span, extract_algorithm_outputs};
 use rumoca_ir_ast as ast;
