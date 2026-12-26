@@ -2,9 +2,10 @@ use super::{
     context,
     description::{DIALOG, FIELDS, Kind, Settings, THEMES},
     dialog::{Display, Layout},
+    raster::Raster,
 };
 use egui::{Context, Event, FullOutput, Id, Pos2, RawInput, Rect, Vec2, vec2};
-use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+use egui_software_backend::ColorFieldOrder;
 use std::path::Path;
 
 fn display(settings: &Settings) -> Display {
@@ -119,18 +120,12 @@ fn cpu_draws_display_options() {
             ..Settings::default()
         };
         let ctx = context();
-        let mut out = frame(&ctx, &mut display(&settings), size, dpi, vec![]);
-        let meshes = ctx.tessellate(out.shapes, dpi);
+        let out = frame(&ctx, &mut display(&settings), size, dpi, vec![]);
         let (w, h) = ((size.x * dpi) as usize, (size.y * dpi) as usize);
         let mut pixels = vec![[0u8; 4]; w * h];
-        let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
-        renderer.render(
-            &mut BufferMutRef::new(&mut pixels, w, h),
-            &meshes,
-            &out.textures_delta,
-            dpi,
-        );
-        out.textures_delta.clear();
+        Raster::new(ColorFieldOrder::Rgba)
+            .draw(&ctx, out, &mut pixels, [w as u32, h as u32], false)
+            .unwrap();
         let accent = theme.accent.to_array();
         assert!(
             pixels.iter().filter(|p| **p == accent).count() > 500,
@@ -145,4 +140,58 @@ fn cpu_draws_display_options() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn incremental_paint_matches_full_redraw() {
+    let ctx = context();
+    let mut panel = display(&Settings::default());
+    let mut raster = Raster::new(ColorFieldOrder::Bgra);
+    let mut reference = Raster::new(ColorFieldOrder::Bgra);
+    let mut pixels = Vec::new();
+    for (size, dpi) in [(vec2(720., 660.), 1.), (vec2(384., 700.), 1.25)] {
+        let [w, h] = [(size.x * dpi) as u32, (size.y * dpi) as u32];
+        pixels.resize((w * h) as usize, [0; 4]);
+        for step in 0..7 {
+            match step {
+                0 => panel.edit(),
+                2 => panel.draft.as_mut().unwrap().stats = true,
+                3 => panel.draft.as_mut().unwrap().scale = "125".into(),
+                4 => panel.draft.as_mut().unwrap().theme = "contrast".into(),
+                5 => panel.draft = None,
+                _ => {}
+            }
+            let frame = frame(&ctx, &mut panel, size, dpi, vec![]);
+            let mut expected = vec![[0u8; 4]; pixels.len()];
+            reference
+                .draw(&ctx, frame.clone(), &mut expected, [w, h], false)
+                .unwrap();
+            let area = raster.draw(&ctx, frame, &mut pixels, [w, h], step != 6);
+            if let Some(i) = pixels.iter().zip(&expected).position(|(a, b)| a != b) {
+                panic!(
+                    "DPI {dpi}, step {step}, mismatch at ({}, {}) after {area:?}",
+                    i as u32 % w,
+                    i as u32 / w
+                );
+            }
+            match step {
+                1 => assert!(area.is_none(), "unchanged frame {area:?}"),
+                2 => assert!(area.unwrap().height.get() < h / 4),
+                0 | 4 | 6 => assert_eq!(area.unwrap().width.get(), w),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn rate_counts_frame_intervals_over_elapsed_time() {
+    let mut rate = super::FrameRate::default();
+    assert_eq!(rate.sample(3.), None);
+    for i in 1..30 {
+        assert_eq!(rate.sample(3. + i as f64 / 60.), None);
+    }
+    assert_eq!(rate.sample(3.5), Some(60));
+    assert_eq!(rate.sample(3.9), Some(60));
+    assert_eq!(rate.sample(4.), Some(4));
 }

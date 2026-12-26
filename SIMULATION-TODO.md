@@ -39,6 +39,8 @@ The authoring API stays in Modelica. `Rumoca.GUI` supplies the interface, `Rumoc
 
 ### Verification log
 
+- 2026-12-26. The CPU dialog redraws changed control regions. The resize test compares incremental frames against full redraws, including theme, scale and buffer replacement. In a Linux browser test with the frame counter on, a 1920 × 1080 viewport reached 59 FPS in Firefox and 48 FPS in Chromium. Full-screen theme changes and moving simulations need separate measurements.
+
 - 2026-12-26. `cargo xtask verify gui` runs the View tests, including 120 resize and text-scale cases and four software-rendered screenshots. The same check is in the Linux, macOS and Windows workflow.
 
 - 2026-12-26. The seven Modelica control panels, 38 shared actions and display form compile to typed Rust in View. The existing browser HUD imports a generated module. An Ocean RDD2 session prepared with only a control flag and entity ID matched all 13 native outputs in Wasm. GUI descriptions no longer use JSON.

@@ -1,13 +1,11 @@
+use super::raster::Raster;
 use egui::{Context, FullOutput};
-use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+use egui_software_backend::ColorFieldOrder;
 use std::{num::NonZeroU32, sync::Arc};
 use winit::window::Window;
 
 pub enum Surface {
-    Cpu(
-        softbuffer::Surface<Arc<Window>, Arc<Window>>,
-        Box<EguiSoftwareRender>,
-    ),
+    Cpu(softbuffer::Surface<Arc<Window>, Arc<Window>>, Box<Raster>),
     #[cfg(feature = "gpu")]
     Gpu(Box<egui_wgpu::winit::Painter>),
 }
@@ -17,7 +15,7 @@ impl Surface {
         let surface = softbuffer::Surface::new(&display, window.clone())?;
         Ok(Self::Cpu(
             surface,
-            Box::new(EguiSoftwareRender::new(ColorFieldOrder::Bgra)),
+            Box::new(Raster::new(ColorFieldOrder::Bgra)),
         ))
     }
     #[cfg(feature = "gpu")]
@@ -54,24 +52,25 @@ impl Surface {
         ctx: &Context,
         output: FullOutput,
     ) -> super::Result<()> {
-        let scale = output.pixels_per_point;
-        let meshes = ctx.tessellate(output.shapes, scale);
         match self {
             Self::Cpu(surface, renderer) => {
                 let mut buffer = surface.buffer_mut()?;
-                let (width, height) = (
-                    buffer.width().get() as usize,
-                    buffer.height().get() as usize,
-                );
-                let mut pixels =
-                    BufferMutRef::new(bytemuck::cast_slice_mut(&mut buffer), width, height);
-                let mut textures = output.textures_delta;
-                renderer.render(&mut pixels, &meshes, &textures, scale);
-                textures.clear();
-                buffer.present()?;
+                let size = [buffer.width().get(), buffer.height().get()];
+                let retained = buffer.age() == 1;
+                if let Some(area) = renderer.draw(
+                    ctx,
+                    output,
+                    bytemuck::cast_slice_mut(&mut buffer),
+                    size,
+                    retained,
+                ) {
+                    buffer.present_with_damage(&[area])?;
+                }
             }
             #[cfg(feature = "gpu")]
             Self::Gpu(p) => {
+                let scale = output.pixels_per_point;
+                let meshes = ctx.tessellate(output.shapes, scale);
                 let mut textures = output.textures_delta;
                 p.paint_and_update_textures(
                     egui::ViewportId::ROOT,

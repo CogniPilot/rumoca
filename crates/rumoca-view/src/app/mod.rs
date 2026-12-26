@@ -2,6 +2,7 @@ mod description;
 mod dialog;
 #[cfg(test)]
 mod layout_tests;
+mod raster;
 mod store;
 mod surface;
 use dialog::Display;
@@ -35,12 +36,33 @@ fn context() -> Context {
     ctx
 }
 
+#[derive(Default)]
+struct FrameRate {
+    start: Option<f64>,
+    frames: u32,
+    fps: Option<u32>,
+}
+
+impl FrameRate {
+    fn sample(&mut self, now: f64) -> Option<u32> {
+        let elapsed = now - *self.start.get_or_insert(now);
+        if elapsed >= 0.5 {
+            self.fps = Some((f64::from(self.frames) / elapsed).round() as u32);
+            self.frames = 0;
+            self.start = Some(now);
+        }
+        self.frames += 1;
+        self.fps
+    }
+}
+
 struct View {
     input: egui_winit::State,
     target: Surface,
     window: Arc<Window>,
     display: Display,
     icon: egui::TextureHandle,
+    rate: FrameRate,
 }
 impl View {
     async fn new(window: Arc<Window>, display: Display) -> Result<Self> {
@@ -86,6 +108,7 @@ impl View {
             window,
             target,
             icon,
+            rate: FrameRate::default(),
             display,
         })
     }
@@ -122,11 +145,12 @@ impl View {
             );
             let mut device = self.target.name().to_owned();
             if settings.stats {
-                device.push_str(&format!(
-                    "   {:.0} FPS",
-                    1. / ui.input(|i| i.stable_dt).max(0.001)
-                ));
+                if let Some(fps) = self.rate.sample(ui.input(|i| i.time)) {
+                    device.push_str(&format!("   {fps} FPS"));
+                }
                 ui.ctx().request_repaint();
+            } else {
+                self.rate = FrameRate::default();
             }
             p.text(
                 rect.right_top() + vec2(-22., 32.),
