@@ -31,18 +31,7 @@ impl<'dae> Projection<'_, 'dae> {
                 dae::DaeLiteral::Integer(value) | dae::DaeLiteral::Enumeration(value),
             ) => Ok(*value),
             dae::ExpressionOperation::Range(range) => {
-                let offset = i64::try_from(scalar_index)
-                    .map_err(|_| ProjectionError::IntegerOverflow { span })?;
-                range
-                    .start()
-                    .value()
-                    .checked_add(
-                        range
-                            .effective_step()
-                            .checked_mul(offset)
-                            .ok_or(ProjectionError::IntegerOverflow { span })?,
-                    )
-                    .ok_or(ProjectionError::IntegerOverflow { span })
+                Self::integer_range(range, scalar_index, span)
             }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Binder(binder)) => {
                 self.binder_reads.push(binder.domain().index());
@@ -127,6 +116,24 @@ impl<'dae> Projection<'_, 'dae> {
             }
             _ => Err(ProjectionError::DynamicSubscript { span }),
         }
+    }
+
+    fn integer_range(
+        range: dae::RangeView<'dae>,
+        scalar_index: usize,
+        span: Span,
+    ) -> Result<i64, ProjectionError> {
+        let overflow = || ProjectionError::IntegerOverflow { span };
+        let offset = i64::try_from(scalar_index).map_err(|_| overflow())?;
+        let delta = range
+            .effective_step()
+            .checked_mul(offset)
+            .ok_or_else(overflow)?;
+        range
+            .start()
+            .value()
+            .checked_add(delta)
+            .ok_or_else(overflow)
     }
 
     /// MLS §3.7.1 and §3.7.2: the Integer value of `div`, `mod`, `rem`,
