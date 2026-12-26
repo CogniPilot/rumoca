@@ -1,5 +1,6 @@
 //! Build standalone, pinned CUDA deployments of the Modelica scatter operators.
 
+use super::cuda_builds::{checked, stage_compiler};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -17,10 +18,11 @@ mod microduck_policy;
 mod mjlab_policy;
 mod newton_init;
 mod policy_actor;
+pub(super) use policy_actor::submit_walking;
 mod policy_fixture;
 mod policy_update;
 pub(super) use policy_fixture::{median_ns, stage_policy_draws};
-mod resident_sources;
+pub(super) mod resident_sources;
 mod sonic_inertia;
 
 pub(super) const NEWTON_TEMPLATES: &str = "crates/rumoca-exec-cuda/templates/newton";
@@ -129,28 +131,20 @@ enum CallPrecision {
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Args {
-    compiler: PathBuf,
-    msl: PathBuf,
-    output: PathBuf,
+    pub(super) compiler: PathBuf,
+    pub(super) msl: PathBuf,
+    pub(super) output: PathBuf,
     #[arg(long)]
-    cccl_include: PathBuf,
+    pub(super) cccl_include: PathBuf,
     #[arg(long)]
-    cudart_dir: PathBuf,
+    pub(super) cudart_dir: PathBuf,
     #[arg(long, default_value = "nvcc")]
-    nvcc: PathBuf,
+    pub(super) nvcc: PathBuf,
     #[arg(long)]
-    check: bool,
+    pub(super) check: bool,
     /// Include the complete Rumoca and MSL trees even for standalone Newton stages.
     #[arg(long)]
-    full_source_roots: bool,
-}
-
-fn checked(command: &mut Command) -> Result<()> {
-    let status = command
-        .status()
-        .with_context(|| format!("start {command:?}"))?;
-    ensure!(status.success(), "{command:?} exited with {status}");
-    Ok(())
+    pub(super) full_source_roots: bool,
 }
 
 fn prepare_target(
@@ -254,7 +248,7 @@ fn nvcc(args: &Args, generated: &Path, overlay: Option<&Path>) -> Command {
     command
 }
 
-fn create_build(args: &Args) -> Result<PathBuf> {
+pub(super) fn create_build(args: &Args) -> Result<PathBuf> {
     let nvcc_version = Command::new(&args.nvcc).arg("--version").output()?;
     ensure!(
         nvcc_version.status.success()
@@ -313,12 +307,17 @@ fn compile_with_roots(
     model: &str,
     roots: &[&Path],
 ) -> Result<()> {
-    let mut command = Command::new(compiler);
+    let entry = resident_sources::local_entry(
+        &fixture.join(format!("{model}.mo")),
+        output,
+        roots.first().copied(),
+    )?;
+    let mut command = stage_compiler(compiler);
     command
         .arg("--cache-dir")
         .arg(output.join("cache"))
         .arg("compile")
-        .arg(fixture.join(format!("{model}.mo")))
+        .arg(entry)
         .args(["--model", model]);
     for source in roots {
         command.arg("--source-root").arg(source);

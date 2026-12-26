@@ -2,8 +2,8 @@
 // Copyright 2026 CogniPilot Foundation.
 
 use super::{
-    Format, NewtonInitArgs, PRECISE_CUDA, ROWS, SAMPLES, ZipArchive, build_resident, fs,
-    write_field,
+    Args, Builds, Format, NewtonInitArgs, PRECISE_CUDA, ROWS, SAMPLES, ZipArchive, build_resident,
+    fs, write_field,
 };
 use anyhow::{Result, ensure};
 use std::collections::BTreeSet;
@@ -66,68 +66,89 @@ pub(super) struct Artifacts {
     convex: Option<(PathBuf, PathBuf)>,
 }
 
-pub(super) fn build(
-    root: &Path,
-    args: &NewtonInitArgs,
-    output: &Path,
-) -> Result<Option<Artifacts>> {
+pub(super) fn schedule<'a>(
+    builds: &mut Builds<'a>,
+    root: &'a Path,
+    args: &'a NewtonInitArgs,
+    output: &'a Path,
+) -> Option<impl FnOnce() -> Result<Artifacts> + use<>> {
     if !args.live_collision_geometry {
-        return Ok(None);
+        return None;
     }
-    let mut device = args.device.clone();
-    device.output = output.join("plane-capsule");
-    let capsule = build_resident(
-        root,
-        (
-            &device,
-            args.replay_stages
-                .as_deref()
-                .filter(|_| !args.warp_contact_pack),
-        ),
-        "Agibot089PlaneCapsule",
-        "plane_capsule_owners.cuh",
-        &["plane_capsule_resident.cu"],
-        "plane_capsule.cubin",
-        PRECISE_CUDA,
-    )?;
     let needs_meshes = !args.compare_warp.is_empty()
         || args.policy_build.is_some()
         || !args.mjlab_update.is_empty();
-    let kernel = if args.live_convex_contacts || (needs_meshes && args.convex_cubin.is_none()) {
-        device.output = output.join("convex-narrowphase");
-        Some(super::convex_trace::build(
+    let convex =
+        (args.live_convex_contacts || needs_meshes || args.convex_cubin.is_some()).then(|| {
+            let kernel = builds.submit(move || convex_kernel(root, args, output));
+            let publication = builds.submit(move || {
+                let device = Args {
+                    output: output.join("convex-publication"),
+                    ..args.device.clone()
+                };
+                build_resident(
+                    root,
+                    (&device, args.replay_stages.as_deref()),
+                    "Agibot089ConvexPublication",
+                    "convex_publication_owners.cuh",
+                    &["convex_publication_resident.cu"],
+                    "convex_publication.cubin",
+                    PRECISE_CUDA,
+                )
+            });
+            (kernel, publication)
+        });
+    let capsule = builds.submit(move || {
+        let device = Args {
+            output: output.join("plane-capsule"),
+            ..args.device.clone()
+        };
+        let replay = args
+            .replay_stages
+            .as_deref()
+            .filter(|_| !args.warp_contact_pack);
+        build_resident(
             root,
-            &device,
-            args.replay_stages.as_deref(),
-        )?)
-    } else {
-        args.convex_cubin.clone()
-    };
-    let convex = if let Some(kernel) = kernel {
-        ensure!(
-            kernel.is_file(),
-            "missing convex narrowphase cubin at {}",
-            kernel.display()
-        );
-        super::machine_code::convex::check(
-            &kernel,
-            args.convex_cubin.is_some() || args.replay_stages.is_some(),
-        )?;
-        device.output = output.join("convex-publication");
-        let publication = build_resident(
-            root,
-            (&device, args.replay_stages.as_deref()),
-            "Agibot089ConvexPublication",
-            "convex_publication_owners.cuh",
-            &["convex_publication_resident.cu"],
-            "convex_publication.cubin",
+            (&device, replay),
+            "Agibot089PlaneCapsule",
+            "plane_capsule_owners.cuh",
+            &["plane_capsule_resident.cu"],
+            "plane_capsule.cubin",
             PRECISE_CUDA,
-        )?;
-        Some((kernel.canonicalize()?, publication))
-    } else {
-        None
+        )
+    });
+    Some(move || {
+        Ok(Artifacts {
+            capsule: capsule.finish()?,
+            convex: match convex {
+                Some((kernel, publication)) => Some((kernel.finish()?, publication.finish()?)),
+                None => None,
+            },
+        })
+    })
+}
+
+fn convex_kernel(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<PathBuf> {
+    let kernel = match &args.convex_cubin {
+        Some(path) if !args.live_convex_contacts => path.clone(),
+        _ => {
+            let device = Args {
+                output: output.join("convex-narrowphase"),
+                ..args.device.clone()
+            };
+            super::convex_trace::build(root, &device, args.replay_stages.as_deref())?
+        }
     };
-    Ok(Some(Artifacts { capsule, convex }))
+    ensure!(
+        kernel.is_file(),
+        "missing convex narrowphase cubin at {}",
+        kernel.display()
+    );
+    super::machine_code::convex::check(
+        &kernel,
+        args.convex_cubin.is_some() || args.replay_stages.is_some(),
+    )?;
+    Ok(kernel.canonicalize()?)
 }
 
 pub(super) fn stage(

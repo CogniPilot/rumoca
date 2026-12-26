@@ -4,8 +4,9 @@
 //! Run the Pollen velocity2 release checkpoint against a MuJoCo Warp 4.1 overlay.
 
 use super::{
+    cuda_builds::checked,
     git, is_checkout_root,
-    microduck_cuda::{checked, cuda_runtime, hash},
+    microduck_cuda::{cuda_runtime, hash},
 };
 use anyhow::{Context, Result, ensure};
 use std::{

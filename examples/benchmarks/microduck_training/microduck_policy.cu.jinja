@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
+#define RMC_CUDA_KEEP_LONG_FOLDS
 #include "microduck_policy_owners.cuh"
+#undef RMC_CUDA_KEEP_LONG_FOLDS
 
 namespace {
 constexpr unsigned positions = {{ solve.layout.shapes["position"][0] }};

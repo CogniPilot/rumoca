@@ -24,7 +24,9 @@ pub use graph::{
 };
 pub use graph_timer::{CudaGraphTimer, CudaSubmissionCost};
 pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
-pub use pointwise_map::{CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage};
+pub use pointwise_map::{
+    CudaKernelResources, CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage, CudaSmLimits,
+};
 
 use std::cell::RefCell;
 use std::ffi::{CString, c_void};

@@ -149,21 +149,6 @@ void MicroDuckWalkingContact(const int* soles, const float* position, const floa
     if (error) atomicExch(status, 5);
 }
 
-namespace walking {
-template<auto operation, int assertions = 0, int failure = 10, typename T, typename... Ptr>
-__device__ inline void apply(int* status, T* result, Ptr... inputs)
-{
-    const void* in[] = {inputs...};
-    bool predicates[1 + assertions];
-    void* out[1 + assertions] = {result};
-    for (int k = 0; k < assertions; ++k) out[k+1] = predicates+k;
-    int error = operation(in, out, nullptr);
-    for (int k = 0; k < assertions; ++k) error = error || !predicates[k];
-    if (error) atomicExch(status, failure);
-}
-
-} // namespace walking
-
 // One warp per world. Compact body zero is the floor, one is the floating base.
 // The base subtree must finish before the floor moment and all motion axes.
 extern "C" __global__ __launch_bounds__(32)
@@ -314,8 +299,10 @@ __device__ void contact_rows(unsigned lane, int64_t foot, const float* spatial,
         #pragma unroll
         for (unsigned offset = 16; offset; offset >>= 1) {
             const float other = __shfl_down_sync(0xffffffffu, product, offset);
-            if (lane < offset && lane + offset < 24)
-                product = rumoca_line::add(product, other);
+            if (lane < offset && lane + offset < 24) {
+                const float local = product;
+                apply<RMC_SOLE_ADD, 0, 9>(status, &product, &local, &other);
+            }
         }
         const float total = __shfl_sync(0xffffffffu, product, 0);
         if (lane == i) speed = total;
@@ -364,10 +351,4 @@ void MicroDuckRows(const float* spatial, const float* qpos, const float* velocit
     walking::contact_rows(lane, sole + 1, spatial + 21 * 26 * world, velocity + 21 * world,
         points + 14*warp, material + 28*world + 14*sole, bodyWeight + 2*(world*BODIES + 1),
         ratio, timestep, table + 28*row, status);
-}
-
-// A graph edge ensures all readers have finished before the next substep.
-extern "C" __global__ void MicroDuckNext(unsigned* cursor, unsigned worlds)
-{
-    if (blockIdx.x == 0 && threadIdx.x == 0) *cursor += worlds;
 }

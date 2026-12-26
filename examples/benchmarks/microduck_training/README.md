@@ -237,8 +237,10 @@ nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
 ```
 
 Repeat `--walking-contact DIR` to check several traces against the same
-binary. Add `--replay-walking` to reuse `walking-contact.cubin` in the
-output directory. If the cubin lacks `MicroDuckGradientNorm` or the
+build. Add `--replay-walking` to reuse `walking-contact.cubin` and
+`newton/walking-newton.cubin` together in the output directory. The
+runner also accepts older single-module builds. If the solver lacks
+`MicroDuckGradientNorm` or the
 `RmcNewtonFrameBytes` descriptor, rerun without `--replay-walking` in a
 fresh output directory. Use a fresh `--walking-servo-build` directory
 or reuse the existing servo with `--walking-servo-cubin PATH`. Omitting
@@ -277,7 +279,7 @@ ticks and the host checks the resulting trace after the final tick.
 * `MicroDuckWalkingContact.mo` computes body and joint poses, transforms 73
   geometries, and finds ordered contacts on the two sole meshes. Each
   branch recomputes its shared prefix and only the first publishes it.
-  The solve uses the packed mass matrix, generalized forces, dry friction,
+* `MicroDuckWalkingNewton.mo` uses the packed mass matrix, generalized forces, dry friction,
   joint limits and pyramidal contact constraints. The Newton line search
   rounds the reciprocal before a fused subtraction. Damped Euler produces
   the next position and velocity.
@@ -337,6 +339,8 @@ nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
   --ppo-epochs 5 --timing-samples 5
 ```
 
+The example reuses the policy build. To time a build including the hosted
+policy, use the [training kernel build options](../robot-rl.md#measure-the-training-kernels).
 The checkpoint initializes the reference environment. Both runners start
 from the same grounded state after settling with zero actions at seed 17.
 They share generated Modelica kernels for the observations, linear Gaussian

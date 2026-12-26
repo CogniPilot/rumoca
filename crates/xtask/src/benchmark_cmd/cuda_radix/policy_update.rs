@@ -3,12 +3,18 @@
 
 //! Compile the ordered full-batch PPO owners next to the resident actor.
 
-use super::{Args, CallPrecision, checked, compile_with_roots, nvcc, prepare_resident_target};
+use super::{
+    Args, CallPrecision, checked, compile_with_roots, nvcc, prepare_resident_target,
+    resident_sources,
+};
 use anyhow::Result;
 use std::{fs, path::Path};
 
 pub(super) fn build(root: &Path, args: &Args, output: &Path) -> Result<()> {
-    build_horizon(root, args, output, "HostedPolicyUpdate", "update")?;
+    build_horizon(root, args, output, "HostedPolicyUpdate", "update")
+}
+
+pub(super) fn build24(root: &Path, args: &Args, output: &Path) -> Result<()> {
     build_horizon(root, args, output, "HostedPolicyUpdate24", "update24")
 }
 
@@ -30,7 +36,12 @@ fn build_horizon(
         "policy_update_owners.cuh",
         &["policy_update.cu"],
     )?;
-    let rumoca = root.join("modelica/Rumoca");
+    let library = root.join("modelica/Rumoca");
+    let rumoca = if args.full_source_roots {
+        library
+    } else {
+        resident_sources::hosted(&library, &update, false)?
+    };
     let base = fixture.join("HostedPolicyUpdate.mo");
     let mut roots = vec![rumoca.as_path()];
     if model != "HostedPolicyUpdate" {

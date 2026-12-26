@@ -602,6 +602,8 @@ pub(crate) enum VerifyCommand {
     GpuExecutionTime(bench::gpu_execution_time::Args),
     /// Run the pinned MicroDuck CUDA replay and optionally compare it against Warp.
     MicroduckCuda(Box<bench::microduck_cuda::MicroduckCudaArgs>),
+    /// Run a pinned external Unitree G1 physics or motion tracking reference.
+    Nabla(bench::nabla::Args),
     /// Run the pinned MicroDuck CPU replay and compare it against MuJoCo.
     MicroduckCpu(bench::microduck_cpu::Args),
     /// Report the archived paired MicroDuck CPU timings.
@@ -854,6 +856,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::EphemerisBenchmark(args) => bench::ephemeris::run(root, &args),
         VerifyCommand::GpuExecutionTime(args) => bench::gpu_execution_time::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),
+        VerifyCommand::Nabla(args) => bench::nabla::run(&args),
         VerifyCommand::MicroduckCpu(args) => bench::microduck_cpu::run(root, &args),
         VerifyCommand::MicroduckCpuHistory => bench::microduck_cpu::historical(root),
         VerifyCommand::HobieReplay(args) => bench::hobie_replay::run(&args),

@@ -162,18 +162,35 @@ extern "C" __global__ void MicroDuckScale(WALKING_ARGS)
     if (RMC_NEWTON_GRADIENT_UPDATE(in, out, nullptr)) atomicExch(status, 12);
 }
 
+__device__ __forceinline__ float gradient_square(
+    Newton& s, const Sample& sample, const float* smooth, unsigned axis, int* status)
+{
+    float square = 0;
+    const void* in[] = {smooth + 198 + axis, sample.constraint + axis, s.ma + axis};
+    void* out[] = {s.gradient + axis, &square};
+    if (RMC_NEWTON_GRADIENT_SCATTER_CONTRIBUTION(in, out, nullptr)) atomicExch(status, 14);
+    return square;
+}
+
 extern "C" __global__ void MicroDuckGradientNorm(WALKING_ARGS)
 {
     WALKING_WORLD(blockIdx.x);
     if (s.done || !s.refresh) return;
     const int axis = threadIdx.x;
-    float square = 0;
-    if (axis < nv) {
-        const void* in[] = {smooth + 219*world + 198 + axis, sample.constraint + axis, s.ma + axis};
-        void* out[] = {s.gradient + axis, &square};
-        if (RMC_NEWTON_GRADIENT_SCATTER_CONTRIBUTION(in, out, nullptr)) atomicExch(status, 14);
-    }
+    const float square = axis < nv ? gradient_square(s, sample, smooth + 219*world, axis, status) : 0.0f;
     rumoca_warp_sum::accumulate<nv>(axis, square, norm + batch);
+}
+
+// MuJoCo Warp 4.1.0 _update_gradient_grad uses one worker per physical axis.
+// Init clears the first norm. On a refresh, NewtonStages.update clears the
+// norm in MicroDuckScale before any axis can publish a new contribution.
+extern "C" __global__ void MicroDuckGradientNormAtomic(WALKING_ARGS)
+{
+    const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
+    WALKING_WORLD(tid / nv);
+    if (s.done || !s.refresh) return;
+    const float square = gradient_square(s, sample, smooth + 219*world, tid % nv, status);
+    atomicAdd(norm + batch, square);
 }
 
 extern "C" __global__ void MicroDuckHessian(WALKING_ARGS)
@@ -317,3 +334,9 @@ extern "C" __global__ void MicroDuckIntegrate(WALKING_ARGS)
 
 #undef WALKING_WORLD
 #undef WALKING_ARGS
+
+// A graph edge ensures all readers have finished before the next substep.
+extern "C" __global__ void MicroDuckNext(unsigned* cursor, unsigned worlds)
+{
+    if (blockIdx.x == 0 && threadIdx.x == 0) *cursor += worlds;
+}

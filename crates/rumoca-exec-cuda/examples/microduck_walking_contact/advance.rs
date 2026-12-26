@@ -91,6 +91,14 @@ impl<'a> Solver<'a> {
         }))
     }
 
+    fn gradient_norm(&self, after: &'static [usize]) -> Result<Stage<'_>> {
+        if crate::resident_limits::config().atomic_scatter {
+            self.lanes("MicroDuckGradientNormAtomic", 21, after)
+        } else {
+            self.tile("MicroDuckGradientNorm", 32, 0, after)
+        }
+    }
+
     pub(crate) fn iteration(&self) -> Result<Vec<Stage<'_>>> {
         Ok(vec![
             self.lanes("MicroDuckRay", 21, &[])?,
@@ -99,7 +107,7 @@ impl<'a> Solver<'a> {
             self.lanes("MicroDuckChangeHessian", 231, &[2])?,
             self.lanes("MicroDuckTranspose", 21, &[2])?,
             self.lanes("MicroDuckScale", 1, &[4])?,
-            self.tile("MicroDuckGradientNorm", 32, 0, &[5])?,
+            self.gradient_norm(&[5])?,
             self.tile("MicroDuckSearch", 32, 2512, &[3, 6])?,
             self.lanes("MicroDuckDone", 1, &[7])?,
         ])
@@ -122,7 +130,7 @@ impl<'a> Solver<'a> {
             self.lanes("MicroDuckMomentum", 21, &[2])?,
             self.lanes("MicroDuckConstraint", 64, &[3])?,
             self.lanes("MicroDuckTranspose", 21, &[5])?,
-            self.tile("MicroDuckGradientNorm", 32, 0, &[4, 6])?,
+            self.gradient_norm(&[4, 6])?,
             self.tile("MicroDuckHessian", 128, 7744, &[5])?,
             self.tile("MicroDuckSearch", 32, 2512, &[7, 8])?,
             Stage::While {

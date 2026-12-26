@@ -1,9 +1,19 @@
 //! Build a resident Newton graph from Modelica, with optional pinned Warp witnesses.
 
+mod collision_trace;
+mod contact_trace;
+mod convex_trace;
+mod dynamics_trace;
+mod mass_topology;
+mod rollout_batch;
+mod solver;
+
 use super::{
     Args, CallPrecision, checked, compile_resident_model as compile_model, create_build,
-    machine_code, nvcc, policy_fixture::DEFAULT_WORLDS, prepare_resident_target, prepare_target,
+    machine_code, mjlab_policy, nvcc, policy_fixture::DEFAULT_WORLDS, prepare_resident_target,
+    prepare_target,
 };
+use crate::benchmark_cmd::cuda_builds::{self as builds, BuildOptions, Builds};
 use anyhow::{Context, Result, ensure};
 use std::{
     env, fs,
@@ -13,14 +23,6 @@ use std::{
     time::Instant,
 };
 use zip::ZipArchive;
-
-mod collision_trace;
-mod contact_trace;
-mod convex_trace;
-mod dynamics_trace;
-mod mass_topology;
-mod rollout_batch;
-mod solver;
 
 const SAMPLES: usize = 24;
 const DOFS: usize = 61;
@@ -37,6 +39,8 @@ pub(crate) struct NewtonInitArgs {
     device: Args,
     #[command(flatten)]
     replay: super::super::CudaReplayArgs,
+    #[command(flatten)]
+    build: BuildOptions,
     /// Existing Warp NPZ capture from the SONIC 089 sparse Newton solver.
     #[arg(long, requires = "check")]
     trace: Vec<PathBuf>,
@@ -195,6 +199,9 @@ pub(crate) struct NewtonInitArgs {
         requires_all = ["standalone_rollout", "trace"],
         conflicts_with_all = ["ppo_epochs", "rollout_samples", "estimate_time", "calibrate_gradient"])]
     mjlab_update: Vec<PathBuf>,
+    /// Compile the policy, sampler and PPO with Newton. BUILD must be a fresh directory path.
+    #[arg(long, num_args = 2, value_names = ["NVCC12", "CURAND_INCLUDE"], requires = "mjlab_update")]
+    build_mjlab_policy: Vec<PathBuf>,
     /// Time this many complete MJLab updates after verifying the ordered replay.
     #[arg(long, groups = ["atomic_learner", "atomic_timing"], requires = "mjlab_update",
         conflicts_with = "mjlab_recorded_physics", value_parser = clap::value_parser!(u32).range(1..=1000))]
@@ -274,6 +281,12 @@ pub(crate) struct NewtonInitArgs {
 }
 
 pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
+    let start = Instant::now();
+    let policy = mjlab_policy::training(
+        &args.device.compiler,
+        &args.mjlab_update,
+        &args.build_mjlab_policy,
+    )?;
     let resolved;
     let args = if args.mjlab_update.is_empty() {
         args
@@ -300,23 +313,92 @@ pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     if args.live_convex_gjk {
         return convex_trace::verify(root, args);
     }
-    verify_newton(root, args)
+    let start = if policy.is_some() {
+        start
+    } else {
+        Instant::now()
+    };
+    verify_newton(root, args, policy.as_ref(), start)
 }
 
-fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
-    let start = Instant::now();
-    let cubin = build_initial(root, args)?;
-    let output = args.device.output.canonicalize()?;
-    rollout_batch::build_mjlab_signals(root, args, &output)?;
-    let lanes = dynamics_trace::build_lanes(root, args, &output)?;
-    let contact_rows = contact_trace::build(root, args, &output)?;
-    let collision = collision_trace::build(root, args, &output)?;
-    let resident = solver::Kernels::prepare(root, args, &output)?;
+struct Build<'a> {
+    cubin: PathBuf,
+    lanes: Option<PathBuf>,
+    contact_rows: Option<contact_trace::Artifacts>,
+    collision: Option<collision_trace::Artifacts>,
+    resident: solver::Kernels<'a>,
+    hessian: Option<PathBuf>,
+    search: SearchBuild,
+}
+
+fn prepare_newton<'a>(
+    root: &Path,
+    args: &'a NewtonInitArgs,
+    output: &Path,
+    policy: Option<&mjlab_policy::PolicyArgs>,
+) -> Result<Build<'a>> {
+    let fixture = root.join("examples/benchmarks/agibot_speed");
+    let mut builds = Builds::default();
+    builds.prefetch_toolkit(&args.build, &args.device.nvcc);
+    if let Some(nvcc) = args.build_mjlab_policy.first() {
+        builds.prefetch_toolkit(&args.build, nvcc);
+    }
+    let learner =
+        policy.map(|policy| mjlab_policy::schedule_agibot(&mut builds, root, policy, &fixture));
+    let signals = builds.submit(|| rollout_batch::build_mjlab_signals(root, args, output));
+    let collision = collision_trace::schedule(&mut builds, root, args, output);
+    let resident = solver::Kernels::schedule(&mut builds, root, args, output);
+    let contact_rows = contact_trace::schedule(&mut builds, root, args, output);
+    let cubin = builds.submit(|| build_initial(root, args, output));
+    let lanes = builds.submit(|| dynamics_trace::build_lanes(root, args, output));
     let hessian = args
         .resident_hessian
-        .then(|| build_hessian(root, args, &output.join("hessian")))
-        .transpose()?;
-    let search = SearchBuild::prepare(root, args, &output)?;
+        .then(|| builds.submit(|| build_hessian(root, args, &output.join("hessian"))));
+    let search = builds.submit(|| SearchBuild::prepare(root, args, output));
+    builds.run(&args.build, args.device.full_source_roots);
+
+    let cubin = cubin.finish()?;
+    if let Some(finish) = learner {
+        finish()?;
+    }
+    signals.finish()?;
+    Ok(Build {
+        cubin,
+        lanes: lanes.finish()?,
+        contact_rows: contact_rows.map(|finish| finish()).transpose()?,
+        collision: collision.map(|finish| finish()).transpose()?,
+        resident: resident()?,
+        hessian: hessian.map(builds::Job::finish).transpose()?,
+        search: search.finish()?,
+    })
+}
+
+fn verify_newton(
+    root: &Path,
+    args: &NewtonInitArgs,
+    policy: Option<&mjlab_policy::PolicyArgs>,
+    start: Instant,
+) -> Result<()> {
+    let output = if let Some(cubin) = &args.replay_cubin {
+        ensure!(
+            cubin.is_file(),
+            "CUDA replay artifact does not exist: {}",
+            cubin.display()
+        );
+        fs::create_dir(&args.device.output)?;
+        args.device.output.canonicalize()?
+    } else {
+        create_build(&args.device)?
+    };
+    let Build {
+        cubin,
+        lanes,
+        contact_rows,
+        collision,
+        resident,
+        hessian,
+        search,
+    } = prepare_newton(root, args, &output, policy)?;
     println!(
         "Newton CUDA build {:.3} s (excludes prebuilt inputs, reference and replay)",
         start.elapsed().as_secs_f64()
@@ -414,23 +496,19 @@ fn append_replay_options(
     Ok(())
 }
 
-fn build_initial(root: &Path, args: &NewtonInitArgs) -> Result<PathBuf> {
+fn build_initial(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<PathBuf> {
     if let Some(cubin) = &args.replay_cubin {
-        ensure!(
-            cubin.is_file(),
-            "CUDA replay artifact does not exist: {}",
-            cubin.display()
-        );
-        fs::create_dir(&args.device.output)?;
         return Ok(cubin.canonicalize()?);
     }
     let mut flags = PRECISE_CUDA.to_vec();
     if args.packed_mass_gather {
         flags.push("-DRMC_PACKED_MASS_GATHER=1");
     }
-    build_resident(
+    let source = "newton_init_resident.cu";
+    generate_in(
         root,
-        (&args.device, None),
+        &args.device,
+        output,
         if args.standalone_rollout || !args.reference_force_transpose.is_empty() {
             // The separate transpose and gradient scatter stages own these reductions.
             "Agibot089NewtonRows"
@@ -438,10 +516,10 @@ fn build_initial(root: &Path, args: &NewtonInitArgs) -> Result<PathBuf> {
             "Agibot089ResidentNewtonInit"
         },
         "newton_init_owners.cuh",
-        &["newton_init_resident.cu"],
-        "newton_init.cubin",
-        &flags,
-    )
+        &[source],
+        None,
+    )?;
+    compile_kernel(&args.device, output, source, "newton_init.cubin", &flags)
 }
 
 fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<PathBuf> {
@@ -568,8 +646,21 @@ fn generate_resident(
     sources: &[&str],
     local_bytes: Option<u32>,
 ) -> Result<PathBuf> {
-    let fixture = root.join("examples/benchmarks/agibot_speed");
     let output = create_build(device)?;
+    generate_in(root, device, &output, model, bindings, sources, local_bytes)?;
+    Ok(output)
+}
+
+fn generate_in(
+    root: &Path,
+    device: &Args,
+    output: &Path,
+    model: &str,
+    bindings: &str,
+    sources: &[&str],
+    local_bytes: Option<u32>,
+) -> Result<()> {
+    let fixture = root.join("examples/benchmarks/agibot_speed");
     let target = output.join("target");
     prepare_resident_target(
         root,
@@ -595,8 +686,7 @@ fn generate_resident(
         });
     manifest.remove("completion_message");
     fs::write(manifest_path, toml::to_string(&manifest)?)?;
-    compile_model(root, device, &output, &fixture, model)?;
-    Ok(output)
+    compile_model(root, device, output, &fixture, model)
 }
 
 enum SearchBuild {

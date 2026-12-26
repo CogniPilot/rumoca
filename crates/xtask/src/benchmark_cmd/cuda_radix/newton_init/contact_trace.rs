@@ -2,8 +2,8 @@
 // Copyright 2026 CogniPilot Foundation.
 
 use super::{
-    Format, NewtonInitArgs, PRECISE_CUDA, ROWS, SAMPLES, ZipArchive, build_resident, fs,
-    write_field,
+    Args, Builds, Format, NewtonInitArgs, PRECISE_CUDA, ROWS, SAMPLES, ZipArchive, build_resident,
+    builds::Job, fs, write_field,
 };
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -15,101 +15,98 @@ pub(super) struct Artifacts {
     prefix: Option<[PathBuf; 2]>,
 }
 
-pub(super) fn build(
-    root: &Path,
-    args: &NewtonInitArgs,
-    output: &Path,
-) -> Result<Option<Artifacts>> {
+pub(super) fn schedule<'a>(
+    builds: &mut Builds<'a>,
+    root: &'a Path,
+    args: &'a NewtonInitArgs,
+    output: &'a Path,
+) -> Option<impl FnOnce() -> Result<Artifacts> + use<>> {
     if !args.live_contact_rows {
-        return Ok(None);
+        return None;
     }
-    let mut device = args.device.clone();
-    device.output = output.join("contact-rows");
-    let rows = build_resident(
-        root,
-        (&device, args.replay_stages.as_deref()),
+    let mut submit = |stage: &'static str,
+                      model: &'static str,
+                      owners: &'static str,
+                      sources: &'static [&'static str],
+                      artifact: &'static str,
+                      allow_replay: bool| {
+        builds.submit(move || {
+            let device = Args {
+                output: output.join(stage),
+                ..args.device.clone()
+            };
+            let replay = args.replay_stages.as_deref().filter(|_| allow_replay);
+            build_resident(
+                root,
+                (&device, replay),
+                model,
+                owners,
+                sources,
+                artifact,
+                PRECISE_CUDA,
+            )
+        })
+    };
+    let rows = submit(
+        "contact-rows",
         "Agibot089ContactRows",
         "contact_row_owners.cuh",
         &["contact_row_resident.cu", "warp_launch_abi.cuh"],
         "contact_rows.cubin",
-        PRECISE_CUDA,
-    )?;
-    let jacobian = args
-        .live_contact_jacobian
-        .then(|| {
-            device.output = output.join("contact-jacobian");
-            // Archived kernels assume a physical lane for each resident slot.
-            let replay = args
-                .replay_stages
-                .as_deref()
-                .filter(|_| args.mjlab_live_worlds.is_none());
-            build_resident(
-                root,
-                (&device, replay),
-                "Agibot089ContactJacobian",
-                "contact_jacobian_owners.cuh",
-                &["contact_jacobian_resident.cu", "warp_launch_abi.cuh"],
-                "contact_jacobian.cubin",
-                PRECISE_CUDA,
-            )
+        true,
+    );
+    // Archived kernels assume a physical lane for each resident slot.
+    let jacobian = args.live_contact_jacobian.then(|| {
+        submit(
+            "contact-jacobian",
+            "Agibot089ContactJacobian",
+            "contact_jacobian_owners.cuh",
+            &["contact_jacobian_resident.cu", "warp_launch_abi.cuh"],
+            "contact_jacobian.cubin",
+            args.mjlab_live_worlds.is_none(),
+        )
+    });
+    // The warp entry has a different grid contract from a replayed scalar stage.
+    let allocation = args.live_contact_allocation.then(|| {
+        submit(
+            "contact-allocation",
+            "Agibot089ContactLayout",
+            "contact_allocation_owners.cuh",
+            &["contact_allocation_resident.cu"],
+            "contact_allocation.cubin",
+            !args.warp_contact_pack && args.mjlab_live_worlds.is_none(),
+        )
+    });
+    let prefix = args.live_constraint_prefix.then(|| {
+        let joints = submit(
+            "joint-rows",
+            "Agibot089JointRows",
+            "joint_row_owners.cuh",
+            &["joint_row_resident.cu"],
+            "joint_rows.cubin",
+            true,
+        );
+        let connect = submit(
+            "connect-rows",
+            "Agibot089ConnectRows",
+            "connect_row_owners.cuh",
+            &["connect_row_resident.cu"],
+            "connect_rows.cubin",
+            !args.warp_contact_pack,
+        );
+        (joints, connect)
+    });
+    Some(move || {
+        Ok(Artifacts {
+            rows: rows.finish()?,
+            jacobian: jacobian.map(Job::finish).transpose()?,
+            allocation: allocation.map(Job::finish).transpose()?,
+            prefix: match prefix {
+                Some((joints, connect)) => Some([joints.finish()?, connect.finish()?]),
+                None => None,
+            },
         })
-        .transpose()?;
-    let allocation = args
-        .live_contact_allocation
-        .then(|| {
-            device.output = output.join("contact-allocation");
-            // The warp entry has a different grid contract from a replayed scalar stage.
-            let replay = args
-                .replay_stages
-                .as_deref()
-                .filter(|_| !args.warp_contact_pack && args.mjlab_live_worlds.is_none());
-            build_resident(
-                root,
-                (&device, replay),
-                "Agibot089ContactLayout",
-                "contact_allocation_owners.cuh",
-                &["contact_allocation_resident.cu"],
-                "contact_allocation.cubin",
-                PRECISE_CUDA,
-            )
-        })
-        .transpose()?;
-    Ok(Some(Artifacts {
-        rows,
-        jacobian,
-        allocation,
-        prefix: args
-            .live_constraint_prefix
-            .then(|| {
-                device.output = output.join("joint-rows");
-                let joints = build_resident(
-                    root,
-                    (&device, args.replay_stages.as_deref()),
-                    "Agibot089JointRows",
-                    "joint_row_owners.cuh",
-                    &["joint_row_resident.cu"],
-                    "joint_rows.cubin",
-                    PRECISE_CUDA,
-                )?;
-                device.output = output.join("connect-rows");
-                let connect = build_resident(
-                    root,
-                    (
-                        &device,
-                        args.replay_stages
-                            .as_deref()
-                            .filter(|_| !args.warp_contact_pack),
-                    ),
-                    "Agibot089ConnectRows",
-                    "connect_row_owners.cuh",
-                    &["connect_row_resident.cu"],
-                    "connect_rows.cubin",
-                    PRECISE_CUDA,
-                )?;
-                Ok::<_, anyhow::Error>([joints, connect])
-            })
-            .transpose()?,
-    }))
+    })
 }
 
 pub(super) fn stage(

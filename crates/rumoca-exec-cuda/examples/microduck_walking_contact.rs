@@ -327,20 +327,28 @@ fn kernel<'a>(
 }
 
 fn main() -> Result<()> {
-    if resident_limits::config().atomic_scatter {
-        return Err(
-            "MicroDuck uses dense Hessian and transpose kernels without indexed scatter".into(),
-        );
-    }
     let args: Vec<_> = resident_limits::args().collect();
     if !matches!(args.len(), 2 | 3 | 5) {
-        return Err("usage: microduck_walking_contact CUBIN TRACE_DIRECTORY [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());
+        return Err("usage: microduck_walking_contact [--walking-newton PATH] CUBIN TRACE_DIRECTORY [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());
     }
     let trace = Trace(Path::new(&args[1]));
+    if resident_limits::config().atomic_scatter {
+        let count = args
+            .get(4)
+            .ok_or("atomic comparison requires a timed policy update")?;
+        training::require_baseline(
+            &trace,
+            count.to_str().ok_or("expected a timing count")?.parse()?,
+        )?;
+    }
     let driver = resident_limits::driver()?;
     let module = driver.load_cubin(Path::new(&args[0]))?;
+    let newton = match resident_limits::config().walking_newton.as_deref() {
+        Some(path) => driver.load_cubin(path)?,
+        None => module,
+    };
     let batch = Buffers::new(&driver, &trace, args.get(2).map(Path::new), args.len() == 5)?;
-    with_stages(&driver, module, &batch, &trace, |stages| {
+    with_stages(&driver, module, newton, &batch, &trace, |stages| {
         if let Some(build) = args.get(3) {
             let samples = args[4].to_str().ok_or("expected a timing count")?.parse()?;
             return training::run(&driver, &trace, &batch, &stages, Path::new(build), samples);
@@ -417,6 +425,7 @@ struct PhysicsStages<'a> {
 fn with_stages(
     driver: &CudaDriver,
     module: rumoca_exec_cuda::CUmodule,
+    newton: rumoca_exec_cuda::CUmodule,
     batch: &Buffers,
     trace: &Trace,
     replay: impl FnOnce(PhysicsStages<'_>) -> Result<()>,
@@ -427,7 +436,7 @@ fn with_stages(
     let spatial = dynamics::spatial(batch, driver, trace)?;
     let smooth = dynamics::smooth(batch, driver, trace)?;
     let rows = dynamics::rows(batch, driver, trace)?;
-    let solver = advance::Solver::new(driver, module, batch, trace)?;
+    let solver = advance::Solver::new(driver, newton, batch, trace)?;
     let body = solver.iteration()?;
     let forward = solver.solve(&body)?;
     let n = batch.worlds;

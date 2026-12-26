@@ -4,7 +4,7 @@
 //! Optional paired training measurements for the pinned flat walking task.
 
 use super::{Benchmark, MicroduckCudaArgs, checked, cuda_runtime, hash};
-use crate::benchmark_cmd::cuda_radix::{median_ns, stage_policy_draws};
+use crate::benchmark_cmd::cuda_radix::{self, median_ns, stage_policy_draws};
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path, process::Command};
 
@@ -26,7 +26,17 @@ pub(super) fn validate(args: &MicroduckCudaArgs) -> Result<()> {
     if let Some(servo) = &args.walking_servo_cubin {
         ensure!(servo.is_file(), "missing servo {}", servo.display());
     }
-    if let Some(build) = &args.walking_policy_build {
+    if args.build_walking_policy {
+        let output = args
+            .walking_policy_build
+            .as_ref()
+            .context("missing policy output")?;
+        ensure!(args.cuda_arch == "sm_86", "walking policy requires sm_86");
+        ensure!(
+            !output.try_exists()?,
+            "expected a fresh --walking-policy-build directory"
+        );
+    } else if let Some(build) = &args.walking_policy_build {
         for name in [
             "microduck_policy.cubin",
             "policy_actor.cubin",
@@ -40,6 +50,33 @@ pub(super) fn validate(args: &MicroduckCudaArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn new_policy(
+    benchmark: &Benchmark,
+    args: &MicroduckCudaArgs,
+) -> Result<Option<cuda_radix::Args>> {
+    if !args.build_walking_policy {
+        return Ok(None);
+    }
+    let mut policy = cuda_radix::Args {
+        compiler: benchmark.compiler.clone(),
+        msl: benchmark.msl.clone(),
+        output: args
+            .walking_policy_build
+            .clone()
+            .context("missing policy output")?,
+        cccl_include: args
+            .cccl_include
+            .clone()
+            .context("missing --cccl-include")?,
+        cudart_dir: args.cudart_dir.clone().context("missing --cudart-dir")?,
+        nvcc: benchmark.nvcc.clone().into(),
+        full_source_roots: benchmark.full_source_roots,
+        check: false,
+    };
+    policy.output = cuda_radix::create_build(&policy)?;
+    Ok(Some(policy))
 }
 
 pub(super) fn prepare(
@@ -159,6 +196,14 @@ pub(super) fn report(trace: &Path, count: u32, args: &MicroduckCudaArgs) -> Resu
         );
     };
     show("Rumoca deterministic reductions", native);
+    if args.compare_nondeterministic {
+        let atomic = median_ns(&fs::read(trace.join("atomic_ns.bin"))?, count)?;
+        show("Rumoca nondeterministic reductions", atomic);
+        println!(
+            "Rumoca nondeterministic / deterministic throughput {:.4}×",
+            native / atomic
+        );
+    }
     if !args.walking_reference.is_empty() {
         let warp = median_ns(&fs::read(trace.join("warp_ns.bin"))?, count)?;
         show("MuJoCo Warp deterministic ALL", warp);
@@ -190,6 +235,51 @@ mod tests {
     }
 
     #[test]
+    fn walking_policy_build_requires_toolkit_and_a_fresh_directory() -> Result<()> {
+        let trace = tempfile::tempdir()?;
+        let policy = trace.path().join("policy");
+        let base = [
+            "microduck",
+            "compiler",
+            "msl",
+            "out",
+            "--walking-contact",
+            trace.path().to_str().unwrap(),
+            "--walking-servo-build",
+            "servo",
+            "--walking-policy-build",
+            policy.to_str().unwrap(),
+        ];
+        let parse = |flags: &[&str]| Cli::try_parse_from(base.iter().chain(flags));
+        let reuse = parse(&[])?.args;
+        assert!(validate(&reuse).is_err());
+        assert!(parse(&["--build-walking-policy"]).is_err());
+        assert!(parse(&["--cccl-include", "include", "--cudart-dir", "lib"]).is_err());
+        let flags = [
+            "--build-walking-policy",
+            "--cccl-include",
+            "include",
+            "--cudart-dir",
+            "lib",
+        ];
+        let build = parse(&flags)?.args;
+        validate(&build)?;
+        let mut wrong_arch = build.clone();
+        wrong_arch.cuda_arch = "sm_90".into();
+        assert!(validate(&wrong_arch).is_err());
+        fs::create_dir_all(policy.join("update"))?;
+        assert!(validate(&build).is_err());
+        for file in [
+            "policy_actor.cubin",
+            "microduck_policy.cubin",
+            "update/policy_update.cubin",
+        ] {
+            fs::write(policy.join(file), [])?;
+        }
+        validate(&reuse)
+    }
+
+    #[test]
     fn walking_worlds_is_bounded_and_specific_to_hosted_rollouts() {
         let base = [
             "microduck",
@@ -206,6 +296,12 @@ mod tests {
             "policy",
         ];
         let parse = |flags: &[&str]| Cli::try_parse_from(base.iter().chain(flags));
+        assert!(parse(&["--compare-nondeterministic"]).is_err());
+        let mut both = policy.to_vec();
+        both.push("--compare-nondeterministic");
+        assert!(parse(&both).is_err());
+        both.extend(["--timing-samples", "1"]);
+        assert!(parse(&both).unwrap().args.compare_nondeterministic);
         assert_eq!(parse(&[]).unwrap().args.walking_worlds, 24);
         assert_eq!(parse(&policy).unwrap().args.walking_worlds, 24);
         assert_eq!(

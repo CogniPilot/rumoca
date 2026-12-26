@@ -72,28 +72,34 @@ training builds below assemble additional kernels and reuse some inputs.
 
 ### Measure the training kernels
 
-Use new output directories for each build. For AgiBot, read the
-`Newton CUDA build` line before replay. Record all prebuilt inputs,
-including `--replay-stages`. For MicroDuck, use `--walking-servo-build`
-and omit `--replay-walking`. Add the `microduck/walking-contact` and
-`microduck/walking-servo` totals. The reference trainer and policy
-replay are outside these timers.
+Use a fresh output directory for each invocation. Read `Newton CUDA build`
+for AgiBot and `Walking CUDA build` for MicroDuck. These wall times cover
+the requested stages, which can overlap. Adding individual stage times
+would double count work. Record any prebuilt dynamics, reduction headers,
+collision modules, controller and policy inputs. Reference capture, replay,
+graph initialization and building the Rust tools are outside these timers.
 
-One run with the optimized `msl-fast` compiler, CUDA 13.4.92 and
-four Rayon threads on an RTX 3090 host gave these wall times.
-Concurrent CPU work affected this run. Treat the results as a diagnostic.
+* For AgiBot, omit `--replay-stages`. To include the learner, pass
+  `--build-mjlab-policy /absolute/path/to/nvcc /absolute/path/to/include`
+  and supply a fresh policy directory to `--mjlab-update`.
+* For MicroDuck, omit `--replay-walking` and use a new
+  `--walking-servo-build` directory. To include the hosted task and PPO
+  kernels, use a new `--walking-policy-build` directory and add
+  `--build-walking-policy --cccl-include "$CUDA/include/cccl" --cudart-dir "$CUDA/lib"`.
 
-| Native training component | Time | Inputs already built |
-|---|---:|---|
-| AgiBot Newton, task signals and live constraint kernels | 75.2 s | Selected dynamics stages, inertia, convex collision, reductions and PPO |
-| MicroDuck walking contacts and dynamics | 43.2 s | Reduction headers and hosted policy |
-| MicroDuck BAM servo | 28.5 s | Compiled separately from the contact model |
+The default worker count is half the logical CPUs rounded up, capped at 16.
+`--full-source-roots` defaults to one worker to limit peak memory. Pass
+`--build-jobs 1` to serialize stage builds for diagnosis.
 
-The MicroDuck source exports took 25.0 and 25.5 seconds respectively.
-The corresponding NVIDIA compiler intervals were about 18.2 and 3.0
-seconds from the build logs. The first two rows cover different portions
-of the training stack. Measuring a full cold start also requires building
-the remaining inputs and timing initialization and graph capture.
+For incremental measurements, add `--build-cache "$BUILD/stage-cache"`
+to both runs, keeping the same cache and changing the output directories.
+Use absolute paths to the compiler and nvcc. The first run populates a
+trusted local cache. Modelica hits reuse generated files for an unchanged
+compiler, isolated package inputs and target templates. Full source roots
+bypass this part. CUDA hits reuse a cubin after preprocessing with the
+selected architecture and checking the compiler tools and flags. Count
+the `Modelica cache hit` and `CUDA cache hit` lines separately. Omit
+`--build-cache` for fresh builds without cache lookup or publication.
 
 ## Resume a MicroDuck walking policy
 

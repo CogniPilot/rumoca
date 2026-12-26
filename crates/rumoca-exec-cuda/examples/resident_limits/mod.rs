@@ -37,9 +37,12 @@ pub(crate) struct Config {
     /// Record capacity requirements before the timed process.
     #[arg(long)]
     pub(crate) calibrate_scatter: bool,
-    /// AgiBot throughput control with ordinary Hessian and force atomics.
+    /// Compare unordered FP32 additions for AgiBot scatter or MicroDuck gradient norms.
     #[arg(long, conflicts_with = "calibrate_scatter")]
     pub(crate) atomic_scatter: bool,
+    /// Separate MicroDuck Newton cubin. Omit for a combined walking contact replay.
+    #[arg(long, value_name = "PATH", conflicts_with = "mjlab_update")]
+    pub(crate) walking_newton: Option<PathBuf>,
     /// Verify one MJLab PPO update with the supplied generated modules and capture.
     #[arg(long, group = "learner", num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
         conflicts_with_all = ["estimate_time", "calibrate_gradient", "calibrate_scatter"])]
@@ -99,6 +102,26 @@ pub(crate) fn frame_budget() -> Result<usize> {
         .get()
         .checked_mul(1 << 20)
         .ok_or_else(|| "CUDA frame budget overflow".into())
+}
+
+#[test]
+fn walking_solver_path_preserves_positional_contact_and_trace() {
+    let args = Config::try_parse_from([
+        "test",
+        "--walking-newton",
+        "solver",
+        "--atomic-scatter",
+        "contact",
+        "trace",
+    ])
+    .unwrap();
+    assert_eq!(args.walking_newton, Some(PathBuf::from("solver")));
+    assert!(args.atomic_scatter);
+    assert_eq!(args.replay, ["contact", "trace"].map(OsString::from));
+    let old = Config::try_parse_from(["test", "combined", "trace"]).unwrap();
+    assert!(old.walking_newton.is_none());
+    assert_eq!(old.replay[0], "combined");
+    assert!(Config::try_parse_from(["test", "--walking-newton"]).is_err());
 }
 
 #[test]

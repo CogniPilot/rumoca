@@ -53,7 +53,8 @@ adjustment, contact reduction, sparse rigid-contact and joint constraint assembl
 contact and sparse row ordering,
 sparse Newton initialization, gradient and force updates, and the Newton
 line search. The MicroDuck walking port in
-examples/benchmarks/microduck_training/MicroDuckWalkingContact.mo adapts
+examples/benchmarks/microduck_training/ (MicroDuckWalkingContact.mo and
+MicroDuckWalkingNewton.mo) adapts
 MuJoCo Warp's collision_primitive.py, collision_core.py, sort.py, smooth.py,
 constraint.py and solver.py.
 

@@ -6,7 +6,7 @@
 
 use super::super::binned::stage_gradient_headers;
 use super::{
-    NewtonInitArgs, PRECISE_CUDA, build_resident, build_scatter_producer, compile_kernel,
+    Builds, NewtonInitArgs, PRECISE_CUDA, build_resident, build_scatter_producer, compile_kernel,
     generate_resident, machine_code,
 };
 use anyhow::{Context, Result, ensure};
@@ -343,12 +343,61 @@ pub(super) struct Kernels<'a> {
 }
 
 impl<'a> Kernels<'a> {
-    pub(super) fn prepare(root: &Path, args: &'a NewtonInitArgs, output: &Path) -> Result<Self> {
-        let deploy = |program, references: &'a [PathBuf]| {
-            Deployment::build(root, args, output, program, references)
+    pub(super) fn schedule<'work>(
+        builds: &mut Builds<'work>,
+        root: &'work Path,
+        args: &'a NewtonInitArgs,
+        output: &'work Path,
+    ) -> impl FnOnce() -> Result<Self> + use<'a>
+    where
+        'a: 'work,
+    {
+        // Start the largest translation units first. Collection order below
+        // still follows the dependencies checked by the replay.
+        let gradient_scatter = builds.submit(move || {
+            if args.warp_gradient {
+                Deployment::warp_gradient(root, args, output)
+            } else {
+                Deployment::build(
+                    root,
+                    args,
+                    output,
+                    GRADIENT_SCATTER,
+                    &args.reference_gradient_scatter,
+                )
+            }
+        });
+        let mut deploy = |program, references: &'a [PathBuf]| {
+            builds.submit(move || Deployment::build(root, args, output, program, references))
         };
-        let setup = deploy(SETUP, &args.reference_setup)?;
-        if let (Some(cubin), [_, solver, _]) = (&setup.cubin, setup.references) {
+        let cooperative_search = deploy(COOPERATIVE_SEARCH, &args.reference_cooperative_search);
+        let ray = deploy(RAY, &args.reference_ray);
+        let line_search = deploy(LINE_SEARCH, args.reference_line_search.as_slice());
+        let row_update = deploy(ROW_UPDATE, args.reference_row_update.as_slice());
+        let force_transpose = deploy(FORCE_TRANSPOSE, &args.reference_force_transpose);
+        let setup = deploy(SETUP, &args.reference_setup);
+        let gradient_update = deploy(GRADIENT_UPDATE, args.reference_gradient_update.as_slice());
+        let convergence = deploy(CONVERGENCE, &args.reference_convergence);
+        move || {
+            let kernels = Self {
+                setup: setup.finish()?,
+                initial_products: &args.reference_initial_products,
+                row_update: row_update.finish()?,
+                ray: ray.finish()?,
+                convergence: convergence.finish()?,
+                gradient_scatter: gradient_scatter.finish()?,
+                force_transpose: force_transpose.finish()?,
+                cooperative_search: cooperative_search.finish()?,
+                gradient_update: gradient_update.finish()?,
+                line_search: line_search.finish()?,
+            };
+            kernels.check_products()?;
+            Ok(kernels)
+        }
+    }
+
+    fn check_products(&self) -> Result<()> {
+        if let (Some(cubin), [_, solver, _]) = (&self.setup.cubin, self.setup.references) {
             machine_code::compare_entry_layout(
                 solver,
                 "_solve_skip_empty_efc_c41bbb12_cuda_kernel_forward",
@@ -356,9 +405,7 @@ impl<'a> Kernels<'a> {
                 "sonic_newton_skip_empty",
             )?;
         }
-        let row_update = deploy(ROW_UPDATE, args.reference_row_update.as_slice())?;
-        let ray = deploy(RAY, &args.reference_ray)?;
-        if let (Some(cubin), [_, solver, _]) = (&row_update.cubin, setup.references) {
+        if let (Some(cubin), [_, solver, _]) = (&self.row_update.cubin, self.setup.references) {
             machine_code::compare_entry_layout(
                 solver,
                 "_zero_change_counters_1e273adc_cuda_kernel_forward",
@@ -366,9 +413,17 @@ impl<'a> Kernels<'a> {
                 "sonic_newton_reset_row_changes",
             )?;
         }
-        if let [scale, jacobian, rows] = args.reference_initial_products.as_slice() {
-            let ray_cubin = ray.cubin.as_ref().context("missing sparse ray kernels")?;
-            let row_cubin = row_update.cubin.as_ref().context("missing row kernels")?;
+        if let [scale, jacobian, rows] = self.initial_products {
+            let ray_cubin = self
+                .ray
+                .cubin
+                .as_ref()
+                .context("missing sparse ray kernels")?;
+            let row_cubin = self
+                .row_update
+                .cubin
+                .as_ref()
+                .context("missing row kernels")?;
             machine_code::compare_entry_layout(
                 scale,
                 "_inertia_scale__locals__kernel_7b89b123_cuda_kernel_forward",
@@ -388,22 +443,7 @@ impl<'a> Kernels<'a> {
                 "sonic_newton_initial_rows",
             )?;
         }
-        Ok(Self {
-            setup,
-            initial_products: &args.reference_initial_products,
-            convergence: deploy(CONVERGENCE, &args.reference_convergence)?,
-            gradient_scatter: if args.warp_gradient {
-                Deployment::warp_gradient(root, args, output)?
-            } else {
-                deploy(GRADIENT_SCATTER, &args.reference_gradient_scatter)?
-            },
-            force_transpose: deploy(FORCE_TRANSPOSE, &args.reference_force_transpose)?,
-            cooperative_search: deploy(COOPERATIVE_SEARCH, &args.reference_cooperative_search)?,
-            gradient_update: deploy(GRADIENT_UPDATE, args.reference_gradient_update.as_slice())?,
-            row_update,
-            line_search: deploy(LINE_SEARCH, args.reference_line_search.as_slice())?,
-            ray,
-        })
+        Ok(())
     }
 
     pub(super) fn stage(&self, trace: &Path) -> Result<()> {

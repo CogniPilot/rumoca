@@ -3,8 +3,9 @@
 
 //! Generate shared task signals for the two MicroDuck training graphs.
 
+use super::resident_sources::{modelica, subset};
 use super::{Args, CallPrecision, checked, compile_with_roots, nvcc, prepare_resident_target};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -38,30 +39,16 @@ const PACK: &[&str] = &[
     "Entities/Microduck/FlatWalking.mo",
 ];
 
-fn subset(source: &Path, destination: &Path, files: &[&str]) -> Result<()> {
-    for name in files {
-        let output = destination.join(name);
-        fs::create_dir_all(output.parent().context("package directory")?)?;
-        fs::copy(source.join(name), output)
-            .with_context(|| format!("stage policy source {name}"))?;
-    }
-    Ok(())
-}
-
 fn sources(root: &Path, args: &Args, build: &Path) -> Result<[PathBuf; 3]> {
     let rumoca = root.join("modelica/Rumoca");
     let pack = root.join("modelica/packs/RumPakStd");
-    let library = [
-        args.msl.join("Modelica 4.1.0"),
-        args.msl.join("Modelica"),
-        args.msl.clone(),
-    ]
-    .into_iter()
-    .find(|path| path.join("Icons.mo").is_file());
+    let icons = &["package.mo", "Icons.mo"];
+    let library = modelica(&args.msl, icons);
     let Some(library) = library.filter(|_| !args.full_source_roots) else {
         return Ok([rumoca, pack, args.msl.clone()]);
     };
     let inputs = build.join("sources");
+    fs::create_dir(&inputs)?;
     let paths = [
         inputs.join("Rumoca"),
         inputs.join("RumPakStd"),
@@ -69,7 +56,7 @@ fn sources(root: &Path, args: &Args, build: &Path) -> Result<[PathBuf; 3]> {
     ];
     subset(&rumoca, &paths[0], RUMOCA)?;
     subset(&pack, &paths[1], PACK)?;
-    subset(&library, &paths[2], &["package.mo", "Icons.mo"])?;
+    subset(&library, &paths[2], icons)?;
     Ok(paths)
 }
 

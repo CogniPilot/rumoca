@@ -151,7 +151,10 @@ def measure(args, worlds):
         for key in ("cnn_cfg", "distribution_cfg", "rnn_type", "rnn_hidden_dim", "rnn_num_layers"):
             if key in network and (key.startswith("rnn_") or network[key] is None):
                 network.pop(key)
+    # Measure the robot separately from Python imports, framework startup and PPO.
+    model_start = perf_counter()
     model = load(args.xml)
+    model_loaded = perf_counter()
     task.sim.mujoco.apply(model)
     pose = start_state(model, "collision")
     pose.qvel[:] = 0
@@ -170,6 +173,10 @@ def measure(args, worlds):
             sim = Simulation(worlds, task.sim, model, device="cuda:0")
         if not sim.use_cuda_graph or sim.step_graph is None or sim.reset_graph is None:
             raise RuntimeError("MJLab did not capture its CUDA graphs")
+        wp.synchronize_stream(stream)
+        physics_ready = perf_counter()
+        print(f"AgiBot {worlds} worlds, MJCF load and compile {model_loaded - model_start:.6f} s, "
+              f"through GPU physics graph setup {physics_ready - model_start:.6f} s", flush=True)
         signals = PolicySignals(args.signals, worlds, pose, motors,
                                 model.jnt_qposadr[joints], model.jnt_dofadr[joints])
         try:

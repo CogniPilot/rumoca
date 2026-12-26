@@ -1,6 +1,6 @@
 use super::{NewtonInitArgs, append_replay_options, rollout_batch};
 use clap::{Parser, error::ErrorKind};
-use std::{fs, process::Command};
+use std::{fs, path::PathBuf, process::Command};
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -266,6 +266,22 @@ fn world_count_is_bounded_and_requires_timed_standalone_rollouts() {
     }
     assert!(timed("0").is_err());
     assert!(timed("8193").is_err());
+}
+
+#[test]
+fn joint_policy_build_requires_mjlab_and_both_tool_paths() -> anyhow::Result<()> {
+    let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
+    let update = &["--mjlab-update", "build", "capture", "library"][..];
+    let tools = &["--build-mjlab-policy", "nvcc12", "include"][..];
+    assert!(parse(tools).is_err());
+    assert!(parse(&[update, &tools[..2]].concat()).is_err());
+    assert!(parse(update)?.options.build_mjlab_policy.is_empty());
+    let args = parse(&[update, tools].concat())?.options;
+    assert_eq!(
+        args.build_mjlab_policy,
+        [PathBuf::from("nvcc12"), PathBuf::from("include")]
+    );
+    Ok(())
 }
 
 #[test]

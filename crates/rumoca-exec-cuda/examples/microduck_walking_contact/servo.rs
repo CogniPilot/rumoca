@@ -133,29 +133,65 @@ impl Actuation {
         ]
     }
 
-    pub(crate) fn compare(&self, driver: &CudaDriver, trace: &Trace, n: usize) -> Result<()> {
-        let Some(servo) = &self.servo else {
-            return Ok(());
-        };
-        for (key, ptr, width) in [
+    fn fields(&self, servo: &Servo) -> [(&'static str, CUdeviceptr, usize); 6] {
+        [
             ("bam_target", servo.target, 15),
             ("bam_history", servo.history, 45),
             ("bam_load", servo.load, 1),
             ("ctrl", self.control, 15),
             ("dof_frictionloss", self.dry, 21),
             ("dof_damping", self.damping, 21),
-        ] {
+        ]
+    }
+
+    pub(crate) fn check_atomic(
+        &self,
+        driver: &CudaDriver,
+        trace: &Trace,
+        batch: &Buffers,
+        warmup: bool,
+    ) -> Result<()> {
+        let servo = self
+            .servo
+            .as_ref()
+            .ok_or("atomic training requires BAM actuation")?;
+        for (key, ptr, width) in self.fields(servo) {
+            let count = batch.samples * width;
+            let actual = read(driver, ptr, count)?;
+            if let Some(i) = actual.iter().position(|v| !v.is_finite()) {
+                return Err(format!("nonfinite atomic {key}[{i}]").into());
+            }
+            // The first motor tick precedes any differences in solver reductions.
+            if warmup {
+                let first = batch.worlds * width;
+                let expected = trace.real_range(key, count, 0..first)?;
+                check_rows(key, width, &expected, &actual[..first])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn compare(&self, driver: &CudaDriver, trace: &Trace, n: usize) -> Result<()> {
+        let Some(servo) = &self.servo else {
+            return Ok(());
+        };
+        for (key, ptr, width) in self.fields(servo) {
             let actual = read(driver, ptr, n * width)?;
             let expected = trace.reals(key, n * width)?;
-            for (i, (target, value)) in expected
-                .chunks_exact(width)
-                .zip(actual.chunks_exact(width))
-                .enumerate()
-            {
-                super::verify::same(key, i, target, value)?;
-            }
+            check_rows(key, width, &expected, &actual)?;
             println!("{} {key} values matched bitwise", expected.len());
         }
         Ok(())
     }
+}
+
+fn check_rows(key: &str, width: usize, expected: &[f32], actual: &[f32]) -> Result<()> {
+    for (lane, (target, value)) in expected
+        .chunks_exact(width)
+        .zip(actual.chunks_exact(width))
+        .enumerate()
+    {
+        super::verify::same(key, lane, target, value)?;
+    }
+    Ok(())
 }

@@ -47,7 +47,9 @@ def drive(
     applied[world,joint+6] = torque - friction + stop + (damping_value-0.053)*v
 
 @contextmanager
-def workload(scene):
+def workload(scene, worlds=WORLDS, *, zero_constraints=False):
+    if zero_constraints and scene != "free":
+        raise ValueError("zero constraint capacity requires free motion")
     fixture = Path(__file__).with_name("fixture")
     model_name = {"free": "MuJoCoMicroDuckFree", "contact": "MuJoCoMicroDuckCollision"}[scene]
     models = fixture.parents[3] / "modelica/Rumoca/Benchmarks/MuJoCo/Examples"
@@ -73,13 +75,16 @@ def workload(scene):
 
     model = mujoco.MjModel.from_xml_string(xml.tostring(scene_xml, encoding="unicode"))
     model.opt.solver = mujoco.mjtSolver.mjSOL_NEWTON
-    worlds, ticks = WORLDS, TICKS
+    ticks = TICKS
     wp.init()
     with wp.ScopedDevice("cuda:0"):
         gpu = mjw.put_model(model)
         gpu.opt.run_collision_detection = scene == "contact"
         gpu.dof_damping = wp.array(np.tile(model.dof_damping, (worlds, 1)), dtype=wp.float32)
-        data = mjw.put_data(model, mujoco.MjData(model), nworld=worlds, nconmax=1, njmax=8)
+        contacts, rows = (0, 0) if zero_constraints else (1, 8)
+        data = mjw.put_data(model, mujoco.MjData(model), nworld=worlds, nconmax=contacts, njmax=rows)
+        if data.njmax != rows:
+            raise RuntimeError(f"requested {rows} constraint rows, got {data.njmax}")
         actions = wp.array(np.fromfile(fixture / "commands.f32", dtype="<f4").reshape(ticks, 15))
         home, lower, upper = [
             wp.array(vector(rf"parameter Real {name}\[15\] = \{{([^}}]+)}}"))
@@ -104,9 +109,9 @@ def workload(scene):
         yield model, gpu, data, reset, advance
 
 
-def run(scene, trace_path):
-    worlds, ticks = WORLDS, TICKS
-    with workload(scene) as (_, _, data, reset, advance):
+def run(scene, trace_path, worlds=WORLDS, *, zero_constraints=False):
+    ticks = TICKS
+    with workload(scene, worlds, zero_constraints=zero_constraints) as (_, _, data, reset, advance):
         reset()
         trace, contacts = [], []
         for tick in range(ticks):
@@ -136,8 +141,11 @@ def run(scene, trace_path):
             wp.record_event(stop)
             wp.synchronize()
             timings.append(wp.get_event_elapsed_time(start, stop) * 1000 / ticks)
-        print(json.dumps({"worlds": worlds, "steps": ticks, "contacts": contacts, "timings_us": timings}))
+        print(json.dumps({"worlds": worlds, "steps": ticks, "contacts": contacts, "timings_us": timings,
+                          "njmax": data.njmax, "mujoco": mujoco.__version__,
+                          "mujoco_warp": mjw.__version__, "warp": wp.__version__}))
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], sys.argv[2])
+    run(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else WORLDS,
+        zero_constraints=sys.argv[4:] == ["--zero-constraints"])

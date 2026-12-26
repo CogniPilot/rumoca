@@ -5,6 +5,7 @@
 
 import argparse
 from pathlib import Path
+from time import perf_counter
 from unittest.mock import patch
 
 import numpy as np
@@ -12,6 +13,30 @@ import torch
 import warp as wp
 
 from verify_walking_step import DeterminismType, check_gpu_versions, walking_environment
+
+
+def timed_walking_environment(args):
+    """Time the reference model separately from loading the saved policy."""
+    from mjlab.scene import Scene
+    from mjlab.sim.sim import Simulation
+
+    compile_scene, init = Scene.compile, Simulation.__init__
+
+    def compile_model(scene):
+        start = perf_counter()
+        model = compile_scene(scene)
+        print(f"MicroDuck scene compile {perf_counter() - start:.6f} s", flush=True)
+        return model
+
+    def init_sim(sim, *params, **kwargs):
+        start = perf_counter()
+        init(sim, *params, **kwargs)
+        wp.synchronize_device(sim.wp_device)
+        print(f"MicroDuck {args.worlds} worlds, GPU physics setup including graphs "
+              f"{perf_counter() - start:.6f} s", flush=True)
+
+    with patch.object(Scene, "compile", compile_model), patch.object(Simulation, "__init__", init_sim):
+        return walking_environment(args)
 
 STATIC = (
     "qpos0", "body_parentid", "body_mocapid", "body_jntnum", "body_jntadr", "body_pos",
@@ -212,7 +237,7 @@ def main():
                                   or args.ppo_epochs is not None or args.timing_samples is not None):
         parser.error("select --policy-build to run the hosted comparison")
     check_gpu_versions()
-    env, policy = walking_environment(args)
+    env, policy = timed_walking_environment(args)
     try:
         with torch.inference_mode(), wp.ScopedDevice(env.unwrapped.sim.wp_device):
             capture(args, env, policy)

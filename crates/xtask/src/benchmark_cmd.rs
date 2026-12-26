@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, fs, path::Path, process::Command, time::Instant
 
 pub(crate) mod agibot_speed;
 pub(crate) mod agibot_warp_replay;
+mod cuda_builds;
 pub(crate) mod cuda_map_stages;
 pub(crate) mod cuda_radix;
 pub(crate) mod ephemeris;
@@ -15,6 +16,7 @@ pub(crate) mod microduck_cuda;
 pub(crate) mod microduck_pollen;
 pub(crate) mod microduck_speed;
 pub(crate) mod mjlab_agibot;
+pub(crate) mod nabla;
 pub(crate) mod neural;
 pub(crate) mod python_reference;
 
@@ -195,8 +197,8 @@ mod tests {
         use clap::Parser;
         #[derive(Parser)]
         enum Cli {
-            Agi(agibot_speed::Args),
-            Duck(microduck_cuda::MicroduckCudaArgs),
+            Agi(Box<agibot_speed::Args>),
+            Duck(Box<microduck_cuda::MicroduckCudaArgs>),
         }
         for command in [
             "test agi compiler msl assets output",

@@ -3,6 +3,8 @@
 
 //! Six live decisions and one hosted PPO update over the walking integration graphs.
 
+mod atomic;
+
 use crate::{
     Arg, Buffers, CUdeviceptr, CudaDriver, PhysicsStages, Result, Trace,
     episodes::Episodes,
@@ -10,6 +12,7 @@ use crate::{
     learner::{DECISIONS, Learner, clear, enqueue, transitions},
     read, upload, verify,
 };
+pub(crate) use atomic::require_baseline;
 use rumoca_exec_cuda::{CUmodule, CudaGraph};
 use std::{fs, path::Path, time::Instant};
 
@@ -287,6 +290,7 @@ struct Training<'d> {
     decisions: Vec<Decision<'d>>,
     reset: CudaGraph<'d>,
     learner: Learner<'d>,
+    atomic: Option<atomic::Audit<'d>>,
 }
 
 impl<'d> Training<'d> {
@@ -310,6 +314,10 @@ impl<'d> Training<'d> {
             (ports.observations, ports.rewards),
             1,
         )?;
+        let atomic = crate::resident_limits::config()
+            .atomic_scatter
+            .then(|| atomic::Audit::new(driver, trace, task, actor, &ports))
+            .transpose()?;
         // The first pose, warm start and BAM history are immutable input slots.
         // Every subsequent slot is overwritten by the preceding integration.
         let reset =
@@ -319,6 +327,7 @@ impl<'d> Training<'d> {
             decisions,
             reset,
             learner,
+            atomic,
         })
     }
 
@@ -345,6 +354,26 @@ impl<'d> Training<'d> {
         let elapsed = start.elapsed();
         batch.check_execution(driver)?;
         Ok(elapsed.as_nanos().try_into()?)
+    }
+
+    fn check(
+        &self,
+        driver: &CudaDriver,
+        trace: &Trace,
+        batch: &Buffers,
+        warmup: bool,
+    ) -> Result<()> {
+        if let Some(audit) = &self.atomic {
+            audit.check(driver, trace, batch, &self.ports, warmup)?;
+            return self.learner.check_atomic_update(warmup);
+        }
+        if warmup {
+            self.ports.check(driver, trace)?;
+            crate::compare(driver, trace, batch)?;
+        } else {
+            check_final(driver, trace, batch)?;
+        }
+        self.learner.check_at(0, warmup)
     }
 }
 
@@ -388,25 +417,30 @@ pub(crate) fn run(
 ) -> Result<()> {
     let training = Training::new(driver, trace, batch, physics, build)?;
     training.sample(driver, batch)?;
-    training.ports.check(driver, trace)?;
-    crate::compare(driver, trace, batch)?;
-    training.learner.check_at(0, true)?;
+    training.check(driver, trace, batch, true)?;
     if samples == 0 {
         return Ok(());
     }
     crate::estimate::predict(driver, 1, || training.reset(), || training.update())?;
+    let (output, message) = if training.atomic.is_some() {
+        (
+            "atomic_ns.bin",
+            "atomic gradient norm, controls and numerical checks passed",
+        )
+    } else {
+        ("native_ns.bin", "final state and PPO verified")
+    };
     let mut times = Vec::new();
     for sample in 1..=samples {
         let ns = training.sample(driver, batch)?;
-        check_final(driver, trace, batch)?;
-        training.learner.check_at(0, false)?;
+        training.check(driver, trace, batch, false)?;
         times.extend_from_slice(&ns.to_le_bytes());
         println!(
-            "MicroDuck training sample {sample}: {:.6} ms, final state and PPO verified",
+            "MicroDuck training sample {sample}: {:.6} ms, {message}",
             ns as f64 / 1e6
         );
     }
-    fs::write(trace.0.join("native_ns.bin"), times)?;
+    fs::write(trace.0.join(output), times)?;
     Ok(())
 }
 

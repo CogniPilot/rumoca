@@ -8,6 +8,26 @@ use super::{
 };
 use crate::CudaError;
 
+/// Device limits used to estimate the residency of alternative builds.
+#[derive(Clone, Copy, Debug)]
+pub struct CudaSmLimits {
+    pub warp_size: u32,
+    pub threads: u32,
+    pub blocks: u32,
+    pub registers: u32,
+    pub shared_bytes: u32,
+    /// Driver overhead charged separately for each resident block.
+    pub reserved_bytes_per_block: u32,
+}
+
+/// Resources of a compiled kernel before adding any dynamic shared memory.
+#[derive(Clone, Copy, Debug)]
+pub struct CudaKernelResources {
+    pub registers_per_thread: u32,
+    pub shared_bytes_per_block: u32,
+    pub local_bytes_per_thread: u32,
+}
+
 /// Launch fields from a compiled CUDA Map's dispatch manifest.
 pub struct CudaMapEntry<'symbol> {
     pub symbol: &'symbol str,
@@ -43,6 +63,55 @@ pub struct CudaMap<'device> {
 }
 
 impl CudaDriver {
+    /// Hardware ceilings for one SM. Use `resident_blocks` for actual occupancy.
+    pub fn sm_limits(&self) -> Result<CudaSmLimits, CudaError> {
+        self.in_context(|| {
+            let attribute = |key| -> Result<u32, CudaError> {
+                let mut value = 0;
+                cuda_check(
+                    unsafe { (self.device_attribute)(&mut value, key, self.device) },
+                    "cuDeviceGetAttribute",
+                )?;
+                Ok(value.max(0) as u32)
+            };
+            // CUdevice_attribute values from cuda.h.
+            Ok(CudaSmLimits {
+                warp_size: attribute(10)?,
+                threads: attribute(39)?,
+                blocks: attribute(106)?,
+                registers: attribute(82)?,
+                shared_bytes: attribute(81)?,
+                reserved_bytes_per_block: attribute(111)?,
+            })
+        })
+    }
+
+    /// Query a kernel loaded by this driver while its module is alive.
+    /// Local memory includes stack storage as well as register spills.
+    pub fn kernel_resources(&self, function: CUfunction) -> Result<CudaKernelResources, CudaError> {
+        type Lookup = unsafe extern "C" fn(*mut i32, i32, super::CUfunctionRaw) -> super::CUresult;
+        let lookup: libloading::Symbol<'_, Lookup> = unsafe {
+            self._lib.get(b"cuFuncGetAttribute\0")
+        }
+        .map_err(|error| CudaError::MissingSymbol(format!("cuFuncGetAttribute: {error}")))?;
+        self.in_context(|| {
+            let attribute = |key| -> Result<u32, CudaError> {
+                let mut value = 0;
+                cuda_check(
+                    unsafe { lookup(&mut value, key, function.0) },
+                    "cuFuncGetAttribute",
+                )?;
+                Ok(value.max(0) as u32)
+            };
+            // CUfunction_attribute values from cuda.h.
+            Ok(CudaKernelResources {
+                registers_per_thread: attribute(4)?,
+                shared_bytes_per_block: attribute(1)?,
+                local_bytes_per_thread: attribute(3)?,
+            })
+        })
+    }
+
     /// Bind the entry and size the launch using its compiled GPU occupancy.
     ///
     /// # Safety

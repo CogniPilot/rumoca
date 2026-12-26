@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Invoke upstream G1 benchmarks in their own environments, outside compilation.
+
+use super::{cuda_builds::checked, git, is_checkout_root};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{
+    fs,
+    path::{Path, PathBuf, absolute},
+    process::Command,
+};
+
+const ENGINE: &str = "ac6f419878f4da47dfe6859a8316b5a409fbd656";
+const MIMIC: &str = "98ff672828bdadd88753cb9eb3e40e76d7b8e7b6";
+
+#[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Args {
+    /// Local checkout of sailab-ai/NablaEngine or sailab-ai/NablaMimic.
+    checkout: PathBuf,
+    /// New output directory for the reference results.
+    output: PathBuf,
+    /// Interpreter in the corresponding upstream environment.
+    #[arg(long)]
+    python: PathBuf,
+    /// Validate an existing result in OUTPUT without running either Python program.
+    #[arg(long)]
+    report_only: bool,
+    #[command(subcommand)]
+    benchmark: Benchmark,
+}
+
+#[derive(clap::Subcommand, Clone, Debug, Eq, PartialEq)]
+enum Benchmark {
+    /// 4096-world G1 forward and adjoint timings on both paper corpora.
+    Engine,
+    /// Short first-order tracking run with 64-step windows, including optimizer updates.
+    Mimic {
+        #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u32).range(1..))]
+        worlds: u32,
+        #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(3..))]
+        updates: u32,
+    },
+}
+
+fn invoke(args: &Args) -> Result<()> {
+    let (rev, paths) = match args.benchmark {
+        Benchmark::Engine => (
+            ENGINE,
+            &["scripts/paper_bench", "fixtures", "benchmarks/data", "src"][..],
+        ),
+        Benchmark::Mimic { .. } => (MIMIC, &["configs/lafan1_tracking.toml"][..]),
+    };
+    let dir = args.checkout.canonicalize()?;
+    let output = absolute(&args.output)?;
+    let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
+    status.extend_from_slice(paths);
+    ensure!(
+        is_checkout_root(&dir)?
+            && git(&dir, &["rev-parse", "HEAD"])? == rev
+            && git(&dir, &status)?.is_empty(),
+        "expected unchanged reference sources at {rev}"
+    );
+    ensure!(!output.try_exists()?, "expected a fresh output directory");
+    let mut cmd = Command::new(absolute(&args.python)?);
+    cmd.current_dir(&dir)
+        .env_remove("PYTHONPATH")
+        .env("PYTHONNOUSERSITE", "1");
+    match args.benchmark {
+        Benchmark::Engine => {
+            fs::create_dir_all(&output)?;
+            cmd.env("DK_ENGINE", "tree")
+                .env("DK_FIXTURES", dir.join("fixtures/mjlab"));
+            cmd.args([
+                "scripts/paper_bench/ours.py",
+                "--corpora",
+                "mf_s0,mf_s1",
+                "--sweep",
+                "",
+                "--no-jac",
+                "--out",
+            ])
+            .arg(output.join("engine.json"));
+        }
+        Benchmark::Mimic { worlds, updates } => {
+            cmd.args([
+                "-m",
+                "nablapo.cli.train",
+                "configs/lafan1_tracking.toml",
+                "--out",
+            ])
+            .arg(output)
+            .args(["--set", "run.seed=0", "run.log_every=1"])
+            .arg(format!("run.updates={updates}"))
+            .arg(format!("learner.num_envs={worlds}"));
+        }
+    }
+    checked(&mut cmd)
+}
+
+pub(crate) fn run(args: &Args) -> Result<()> {
+    if !args.report_only {
+        invoke(args)?;
+    }
+    match args.benchmark {
+        Benchmark::Engine => report_engine(&args.output),
+        Benchmark::Mimic { worlds, updates } => {
+            let done =
+                fs::read_to_string(args.output.join("DONE")).context("training did not finish")?;
+            ensure!(
+                done.trim().parse::<u32>()? == updates,
+                "incomplete training run"
+            );
+            let log = fs::read_to_string(args.output.join("log.jsonl"))?;
+            let rate = training_rate(&log, worlds, updates)?;
+            println!(
+                "{worlds} G1 worlds, {} measured updates, {rate:.1} environment steps/s (2 warmups)",
+                updates - 2
+            );
+            Ok(())
+        }
+    }
+}
+
+fn report_engine(output: &Path) -> Result<()> {
+    let data: serde_json::Value = serde_json::from_slice(&fs::read(output.join("engine.json"))?)?;
+    let engine = &data["provenance"]["nablaengine"];
+    ensure!(
+        engine["commit"] == ENGINE[..7]
+            && engine["dirty"] == false
+            && data["provenance"]["environment"]["DK_ENGINE"] == "tree"
+            && data["nworld"] == 4096
+            && data["iterations"] == 10
+            && data["substeps"] == 4
+            && data["errors"]
+                .as_object()
+                .is_some_and(|errors| errors.is_empty()),
+        "unexpected G1 engine revision, settings or errors"
+    );
+    for corpus in ["mf_s0/nw4096", "mf_s1/nw4096"] {
+        let cell = &data["cells"][corpus];
+        let forward = cell["fwd"]["ms"]["median"]
+            .as_f64()
+            .context("missing forward")?;
+        let vjp = cell["exact"]["vjp"]["ms"]["median"]
+            .as_f64()
+            .context("missing VJP")?;
+        ensure!(
+            cell["finite_fwd"] == true
+                && cell["exact"]["finite_bwd"] == true
+                && cell["forward_info"]["unsupported_worlds"] == 0
+                && forward > 0.
+                && vjp > 0.,
+            "invalid G1 physics result for {corpus}"
+        );
+        println!("{corpus}: forward {forward} ms, forward + exact adjoint {vjp} ms");
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Update {
+    update: u32,
+    env_steps: u64,
+    wall_s: f64,
+    actor_loss: f64,
+    critic_loss: f64,
+    physics_diag: Diagnostics,
+}
+
+#[derive(Deserialize)]
+struct Diagnostics {
+    nonfinite_rows: u64,
+    nonfinite_cotangent_rows: u64,
+    replay_mismatch_worlds: u64,
+}
+
+fn training_rate(log: &str, worlds: u32, updates: u32) -> Result<f64> {
+    let mut wall = 0.;
+    let mut warm = 0.;
+    let mut count = 0_u32;
+    let steps = 64 * u64::from(worlds);
+    ensure!(
+        steps != 0 && steps.checked_mul(u64::from(updates)).is_some(),
+        "invalid rollout size"
+    );
+    for line in log.lines() {
+        let u: Update = serde_json::from_str(line)?;
+        let d = u.physics_diag;
+        ensure!(
+            count < updates
+                && u.update == count
+                && u.env_steps == steps * (1 + u64::from(count))
+                && u.wall_s > wall
+                && u.actor_loss.is_finite()
+                && u.critic_loss.is_finite()
+                && d.nonfinite_rows == 0
+                && d.nonfinite_cotangent_rows == 0
+                && d.replay_mismatch_worlds == 0,
+            "invalid G1 training update {count}"
+        );
+        count += 1;
+        wall = u.wall_s;
+        if count == 2 {
+            warm = wall;
+        }
+    }
+    ensure!(count == updates && count > 2, "incomplete G1 training log");
+    Ok((steps * u64::from(updates - 2)) as f64 / (wall - warm))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::training_rate;
+
+    fn log() -> String {
+        [5., 8., 8.2, 8.5]
+            .iter()
+            .enumerate()
+            .map(|(i, wall)| {
+                serde_json::json!({
+                "update": i, "wall_s": wall, "env_steps": (i+1)*64*3,
+                "actor_loss": 1, "critic_loss": 2,
+                "physics_diag": {
+                    "nonfinite_rows": 0, "nonfinite_cotangent_rows": 0, "replay_mismatch_worlds": 0
+                }
+            }).to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn uses_elapsed_training_time_after_two_complete_warmups() {
+        assert_eq!(training_rate(&log(), 3, 4).unwrap(), 768.);
+    }
+
+    #[test]
+    fn rejects_incomplete_mismatched_or_invalid_rollouts() {
+        let log = log();
+        assert!(training_rate(&log, 3, 5).is_err());
+        assert!(training_rate(&log, 4, 4).is_err());
+        let mismatch = log.replace(
+            "\"replay_mismatch_worlds\":0",
+            "\"replay_mismatch_worlds\":1",
+        );
+        assert!(training_rate(&mismatch, 3, 4).is_err());
+        assert!(training_rate(&log.replace("8.5", "8.1"), 3, 4).is_err());
+    }
+}

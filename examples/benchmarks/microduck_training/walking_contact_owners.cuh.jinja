@@ -2,7 +2,9 @@
    Copyright 2026 CogniPilot Foundation #}
 {%- set real_format = "binary32" %}
 {%- set prefix = "RMC_SOLE" %}
+{%- set scalar_binary_operators = {"ADD": "add"} %}
 {%- set signatures = [
+    ("ADD", ["real", "real"], [[], []], "real", [], false),
     ("BODY", ["real","real","real","real","real","real","real","real","integer"],
         [[3],[4],[3],[4],[3],[3],[7],[],[]], "real", [13], true),
     ("CENTER", ["real","real","real"], [[3],[4],[3]], "real", [3], false),
@@ -32,20 +34,4 @@
         [[21,26],[14],[14],[21],[],[]], "real", [8], false),
     ("TAIL", ["real","real","real","real","real","real","integer"],
         [[14],[14],[17,2],[],[],[],[]], "real", [4], false),
-    ("COUNT", ["real"], [[64,28]], "integer", [], true),
-    ("TRACE", ["real"], [[219]], "real", [], false),
-    ("INERTIA", ["real","integer","integer"], [[219],[],[]], "real", [], false),
-    ("DAMPED", ["real","real"], [[2],[]], "real", [], false),
-    ("SEED", ["real","real","integer","boolean","boolean"], [[],[],[],[],[]], "real", [], false),
-    ("MASS", ["real","real","integer"], [[219],[21],[]], "real", [], true),
-    ("PROJECT", ["real","real","boolean"], [[28],[21],[]], "real", [], false),
-    ("TRANSPOSE", ["real","real","integer","integer"], [[64,28],[64],[],[]], "real", [], false),
-    ("HESSIAN", ["real","real","real","integer","integer","integer"],
-       [[219],[64,28],[64],[],[],[]], "real", [], false),
-    ("CHANGE", ["real","real","real","real","integer","integer","integer"],
-       [[],[64,28],[64],[64],[],[],[]], "real", [], false),
-    ("TERMS", ["real","real"], [[],[]], "real", [3], false),
-    ("INTEGRATE", ["real","real","real","real"], [[22],[21],[21],[]], "real", [43], true),
 ] %}
-{%- set newton_line_device_only = true %}
-{%- set dense_factor = true %}
