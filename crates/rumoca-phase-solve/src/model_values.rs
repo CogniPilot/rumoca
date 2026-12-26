@@ -605,24 +605,11 @@ where
         Ok(values)
     }
 
-    /// Seed the initialization guess of every aliased coordinate from the class
-    /// member that carries the `fixed = true` start.
-    ///
-    /// MLS 3.6 §8.6 turns a `fixed = true` start into the initialization
-    /// equation `vc = vc.start`, and a chain of exact equalities `vc = a`,
-    /// `a = b` states that value about `a` and `b` as well. Index reduction
-    /// keeps the pinned member as the defined alias and selects one of the
-    /// unpinned members as the coordinate it integrates, and that integrated
-    /// coordinate has no start of its own, so its guess defaults to zero. An
-    /// algebraic law singular at the origin, such as point gravity
-    /// `-(mu/(r*r)) * r/|r|`, then evaluates a non-finite residual at that guess
-    /// and no initialization solve can leave it. Carrying the pinned start
-    /// across the whole equivalence class makes the first residual evaluation
-    /// finite; the value seeded is a guess the initialization system still
-    /// recomputes, never a substitute for the stated equation. When two members
-    /// of one class carry different `fixed = true` starts, the class is left
-    /// untouched: structural preparation reports that contradiction, and this
-    /// seeding never resolves it by silently choosing one.
+    /// A selected state can have no start even though an exact copy has
+    /// one. Seed the whole signed class before evaluating any residuals,
+    /// including domain-restricted functions. Fixed starts are equations
+    /// (MLS §8.6). Otherwise use the strongest unambiguous guess (§8.6.2).
+    /// This never removes an equation or makes an unfixed start binding.
     fn seed_alias_class_starts(
         &self,
         columns: &mut RuntimeColumns,
@@ -663,8 +650,8 @@ where
         classes
     }
 
-    /// The pinned value of each alias class root, flagged when two members carry
-    /// contradicting `fixed = true` starts.
+    /// The best start in root coordinates. Equal-priority conflicts leave
+    /// the class untouched, independent of the declaration order.
     fn alias_class_anchors(
         &self,
         classes: &SignedUnionFind,
@@ -687,10 +674,24 @@ where
         initial_y: &solve::SolveInitialValues,
         anchors: &mut [Option<AliasAnchor>],
     ) {
-        if variable.fixed_scalar(scalar) != Some(true) {
+        let Some(index) = y_slot_index(self.problem, variable, scalar) else {
+            return;
+        };
+        let (root, sign) = classes.find(index);
+        if classes.size[root] == 1 {
             return;
         }
-        let Some(index) = y_slot_index(self.problem, variable, scalar) else {
+        let priority = if variable.fixed_scalar(scalar) == Some(true) {
+            AliasStartPriority::Fixed
+        } else if !self.overrides.is_empty()
+            && variable
+                .scalar_name(scalar)
+                .is_some_and(|name| self.overrides.contains_key(&name))
+        {
+            AliasStartPriority::Override
+        } else if let Some(confidence) = variable.start_confidence(scalar) {
+            AliasStartPriority::Guess(confidence)
+        } else {
             return;
         };
         let Some(value) = initial_y.value(index) else {
@@ -699,8 +700,7 @@ where
         if !value.is_finite() {
             return;
         }
-        let (root, sign) = classes.find(index);
-        merge_alias_anchor(&mut anchors[root], value * sign);
+        merge_alias_anchor(&mut anchors[root], value * sign, priority);
     }
 
     fn visible_attributes(
@@ -785,21 +785,20 @@ fn is_visible_role(role: dae::VariableRole) -> bool {
     )
 }
 
-/// Resolve a causal definition that is a whole-coordinate alias, returning the
-/// sign the equality carries and the referenced algebraic coordinate.
-///
-/// Only an exact `+other` or `-other` over a whole algebraic coordinate counts:
-/// the class members are then element-aligned, so the start of one seeds the
-/// other scalar for scalar without resolving subscripts. A definition that adds
-/// a displacement or reads more than one coordinate is not a plain alias and is
-/// left for the initialization solve.
-/// Tolerance on agreement between two `fixed = true` starts in one alias class.
+/// Agreement tolerance for starts at the same priority.
 const ALIAS_START_EPS: f64 = 1.0e-9;
 
-/// The value one alias equivalence class is pinned to, plus whether two of its
-/// `fixed = true` members disagree on it.
+/// Strongest first, as for `StartConfidence` itself.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AliasStartPriority {
+    Fixed,
+    Override,
+    Guess(rumoca_core::StartConfidence),
+}
+
 #[derive(Clone, Copy)]
 struct AliasAnchor {
+    priority: AliasStartPriority,
     value: f64,
     conflicting: bool,
 }
@@ -855,22 +854,20 @@ impl SignedUnionFind {
     }
 }
 
-/// Fold one `fixed = true` member's value into its class anchor, marking the
-/// anchor conflicting when a second member states a different value.
-fn merge_alias_anchor(anchor: &mut Option<AliasAnchor>, root_value: f64) {
-    match anchor {
-        None => {
-            *anchor = Some(AliasAnchor {
-                value: root_value,
-                conflicting: false,
-            });
+fn merge_alias_anchor(anchor: &mut Option<AliasAnchor>, value: f64, priority: AliasStartPriority) {
+    if let Some(existing) = anchor
+        && existing.priority <= priority
+    {
+        if existing.priority == priority && (existing.value - value).abs() > ALIAS_START_EPS {
+            existing.conflicting = true;
         }
-        Some(existing) => {
-            if (existing.value - root_value).abs() > ALIAS_START_EPS {
-                existing.conflicting = true;
-            }
-        }
+        return;
     }
+    *anchor = Some(AliasAnchor {
+        priority,
+        value,
+        conflicting: false,
+    });
 }
 
 /// The solver Y slot of one scalar of a variable, when it has one.

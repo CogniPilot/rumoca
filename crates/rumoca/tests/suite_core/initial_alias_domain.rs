@@ -92,3 +92,36 @@ fn preferred_coordinate_uses_the_initial_equation_before_evaluating_its_logarith
         }
     }
 }
+
+#[test]
+fn an_unfixed_alias_start_seeds_the_state_without_pinning_it() {
+    let source = r#"
+    model SignedGuess
+      Real x(stateSelect=StateSelect.prefer);
+      Real a;
+      Real b(start=-4);
+    initial equation
+      (if x < 1 then 1 else x) = 5;
+    equation
+      der(x) = -x;
+      a = x;
+      b = -a;
+    end SignedGuess;
+    "#;
+    let compiled = Compiler::new()
+        .model("SignedGuess")
+        .compile_str(source, "signed_guess.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.001,
+            ..SimOptions::default()
+        },
+    )
+    .expect("a signed guess leaves the constant branch before projection");
+    for (name, expected) in [("x", 5.0), ("a", 5.0), ("b", -5.0)] {
+        let column = result.names.iter().position(|n| n == name).unwrap();
+        assert!((result.data[column][0] - expected).abs() < 1e-9);
+    }
+}
