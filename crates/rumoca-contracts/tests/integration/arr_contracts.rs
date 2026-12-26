@@ -492,6 +492,43 @@ fn arr_012_size_index_in_range_accepted() {
 }
 
 #[test]
+fn arr_012_package_dimensions_bound_nested_comprehensions() {
+    let result = expect_success(
+        r#"
+        package Layout
+          constant Real items[3,2]=[1,2;3,4;5,6];
+        end Layout;
+        model Service
+          parameter Integer n=0;
+          parameter Integer keys[n]={i for i in 1:n};
+        end Service;
+        model Domain
+          replaceable model Provider = Service;
+          Provider slots(final n=count);
+          parameter Integer count=0;
+        end Domain;
+        model Site
+          extends Domain(final count=size(Layout.items,1));
+        end Site;
+        model M
+          inner Site world;
+          Domain other(count=size(Layout.items,2));
+        end M;
+        "#,
+        "M",
+    );
+    for (name, count) in [("world.slots.keys", 3), ("other.slots.keys", 2)] {
+        let (_, keys) = result
+            .flat
+            .variables
+            .iter()
+            .find(|(id, _)| id.as_str() == name)
+            .expect("provider member exists");
+        assert_eq!(keys.dims, [count]);
+    }
+}
+
+#[test]
 fn arr_012_size_index_out_of_range_rejected() {
     expect_failure_in_phase_with_code(
         r#"
@@ -574,6 +611,33 @@ fn arr_016_matrix_of_wide_3d_array_rejected() {
 // =============================================================================
 // ARR-021: cat dimension addresses an existing dimension (MLS §10.4.2)
 // =============================================================================
+
+#[test]
+fn arr_021_empty_vector_concatenation_keeps_its_operand_type() {
+    let result = expect_success(
+        r#"
+        model M
+          parameter Integer n=0;
+          parameter Integer ids[n]={i for i in 1:n};
+          parameter Integer empty[0]=fill(1,0);
+          parameter Integer rows[n]=cat(1,ids,empty);
+          parameter Boolean flags[0]=fill(true,0);
+          parameter Boolean both[0]=cat(1,flags,flags);
+          output Real y=sum(rows);
+        end M;
+        "#,
+        "M",
+    );
+    for name in ["rows", "both"] {
+        let (_, row) = result
+            .flat
+            .variables
+            .iter()
+            .find(|(key, _)| key.as_str() == name)
+            .unwrap();
+        assert_eq!(row.dims, [0]);
+    }
+}
 
 #[test]
 fn arr_021_cat_beyond_ndims_rejected() {

@@ -6,6 +6,7 @@ mod declared_axis;
 mod dependent_formals;
 mod derivatives;
 mod expression_rules;
+mod inherited_facts;
 mod integer_bounds;
 pub(in crate::construction) mod mat_read;
 mod record_fields;
@@ -122,7 +123,7 @@ const SPECIALIZATION_DEPTH_LIMIT: usize = 256;
 /// **Evidence.** `function_shapes/tests/value_proven_shapes.rs`.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ShapeEnvironment {
-    shapes: HashMap<VarName, FunctionValueShape>,
+    shapes: inherited_facts::InheritedFacts<FunctionValueShape>,
     tuple_extents: HashMap<VarName, Vec<TupleExtentCheck>>,
     source_comprehension_binders: HashSet<DefId>,
     /// Conservative finite bounds for scalar Integer values whose exact value
@@ -167,7 +168,7 @@ pub(super) struct ShapeEnvironment {
     /// conservative Integer intervals may inspect these immutable extents.
     /// They remain separate from [`Self::values`]: an interval proof never
     /// publishes a settled value or materializes a compact loop's points.
-    dimension_extents: HashMap<VarName, Vec<i64>>,
+    dimension_extents: inherited_facts::InheritedFacts<Vec<i64>>,
     /// Whether this scope is one function specialization rather than the model.
     ///
     /// MLS §12.2 makes a function body's translation-time constants a property
@@ -204,7 +205,7 @@ pub(super) struct ShapeEnvironment {
 impl ShapeEnvironment {
     pub(super) fn with_capacity(capacity: usize) -> Self {
         Self {
-            shapes: HashMap::with_capacity(capacity),
+            shapes: inherited_facts::InheritedFacts::with_capacity(capacity),
             tuple_extents: HashMap::new(),
             source_comprehension_binders: HashSet::new(),
             integer_bounds: HashMap::with_capacity(capacity),
@@ -216,7 +217,7 @@ impl ShapeEnvironment {
             record_array_fields: None,
             values: EvalContext::with_capacity(capacity, 0, 0),
             functions: None,
-            dimension_extents: HashMap::with_capacity(capacity),
+            dimension_extents: inherited_facts::InheritedFacts::with_capacity(capacity),
             specialized: false,
             attribute_scope: false,
             evaluable: None,
@@ -694,7 +695,7 @@ pub(in crate::construction) fn proven_conditional_branch(
 struct ShapeAwareValues<'a> {
     values: &'a EvalContext,
     functions: Option<&'a EvalContext>,
-    dimension_extents: &'a HashMap<VarName, Vec<i64>>,
+    dimension_extents: &'a inherited_facts::InheritedFacts<Vec<i64>>,
     source_comprehension_binders: &'a HashSet<DefId>,
 }
 
@@ -854,6 +855,8 @@ impl FunctionShapeAnalysis {
             SelectedFamilies::mandatory(&flat.initial_structured_equations),
         )?);
         let mut model_values = concrete_model_shapes(flat, constants)?;
+        model_values.shapes.inherit_for_children();
+        model_values.dimension_extents.inherit_for_children();
         model_values.functions = Some(Arc::new(function_table(constants)));
         model_values.evaluable = evaluable.map(|evaluable| Arc::new(evaluable.clone()));
         model_values.retain_parameter_guards = options.retain_parameter_guards;

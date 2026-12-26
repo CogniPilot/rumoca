@@ -908,26 +908,8 @@ pub(crate) fn process_connections_with_connector_quantity_policy(
     // Build prefix-to-children index once for O(1) sub-variable lookups
     let prefix_children = build_prefix_children(flat);
 
-    // Collect all connections from class instances, excluding disabled components.
-    // MLS §5.4: Redirect outer-prefixed connection paths to their inner equivalents.
-    let mut owned_connections: Vec<ast::InstanceConnection> = Vec::new();
-
-    for (_def_id, class_data) in &overlay.classes {
-        // SPEC_0032 §1: compact connection families stay authoritative in the
-        // instance overlay; derive their scalar members lazily here instead of
-        // materializing a second copy of the whole overlay up front.
-        for conn in rumoca_eval_ast::connection::scalar_connection_view(&class_data.connections) {
-            let conn = conn.map_err(crate::structured_connection_error)?;
-            // MLS §4.8: Skip connections involving disabled conditional components
-            if connection_involves_disabled(&conn, &overlay.disabled_components) {
-                continue;
-            }
-            let redirected = redirect_connection_for_inner_outer(&conn, overlay);
-            owned_connections.push(redirected);
-        }
-    }
-
-    let all_connections: Vec<&ast::InstanceConnection> = owned_connections.iter().collect();
+    let connections = active_connections(overlay).collect::<Result<Vec<_>, _>>()?;
+    let all_connections: Vec<_> = connections.iter().map(|conn| conn.as_ref()).collect();
     let var_index = ConnectionVarIndex::new(flat);
     let endpoint_index = ConnectionEndpointIndex::new(overlay);
 
@@ -1435,103 +1417,6 @@ fn find_unconnected_interface_flows(
     result
 }
 
-/// Redirect a ast::QualifiedName if its flat string starts with an outer prefix (MLS §5.4).
-///
-/// When outer components are not instantiated, connection paths like
-/// `initialStep.stateGraphRoot.resume` must be redirected to `stateGraphRoot.resume`.
-fn redirect_qualified_name(
-    qn: &mut ast::QualifiedName,
-    outer_to_inner: &ast::AstIndexMap<rumoca_core::ComponentPath, rumoca_core::ComponentPath>,
-) {
-    if outer_to_inner.is_empty() {
-        return;
-    }
-    let path = qn.to_component_path();
-    for (outer_prefix, inner_prefix) in outer_to_inner {
-        if let Some(relative) = path.strip_prefix(outer_prefix) {
-            *qn = ast::QualifiedName::from_dotted(inner_prefix.join(&relative).as_str());
-            return;
-        }
-    }
-}
-
-fn bridge_scope_matches_connection_scope(
-    inner_outer_prefix: &rumoca_core::ComponentPath,
-    connection_scope: &str,
-) -> bool {
-    let bridge_scope = inner_outer_prefix.parent().unwrap_or_default();
-    bridge_scope == rumoca_core::ComponentPath::from_flat_path(connection_scope)
-}
-
-fn redirect_inner_outer_bridge_for_scope(
-    qn: &mut ast::QualifiedName,
-    inner_outer_to_parent_inner: &ast::AstIndexMap<
-        rumoca_core::ComponentPath,
-        rumoca_core::ComponentPath,
-    >,
-    connection_scope: &str,
-) {
-    if inner_outer_to_parent_inner.is_empty() {
-        return;
-    }
-    let path = qn.to_component_path();
-    for (inner_outer_prefix, parent_inner_prefix) in inner_outer_to_parent_inner {
-        if !bridge_scope_matches_connection_scope(inner_outer_prefix, connection_scope) {
-            continue;
-        }
-        if let Some(relative) = path.strip_prefix(inner_outer_prefix) {
-            *qn = ast::QualifiedName::from_dotted(parent_inner_prefix.join(&relative).as_str());
-            return;
-        }
-    }
-}
-
-/// MLS §5.4: Apply outer→inner and inner-outer bridge redirects to a connection.
-///
-/// First pass: redirect pure `outer` component references to their matching `inner`.
-/// Second pass: if no redirect happened, redirect same-level `inner outer`
-/// component references to the parent's inner for correct flow equation scoping.
-/// In both cases, reset the scope to root so flow sums merge properly.
-fn redirect_connection_for_inner_outer(
-    conn: &ast::InstanceConnection,
-    overlay: &ast::InstanceOverlay,
-) -> ast::InstanceConnection {
-    let mut redirected = conn.clone();
-    let a_before = redirected.a.to_flat_string();
-    let b_before = redirected.b.to_flat_string();
-
-    // First pass: redirect pure outer→inner
-    redirect_qualified_name(&mut redirected.a, &overlay.outer_prefix_to_inner);
-    redirect_qualified_name(&mut redirected.b, &overlay.outer_prefix_to_inner);
-    let a_after = redirected.a.to_flat_string();
-    let b_after = redirected.b.to_flat_string();
-
-    if a_before != a_after || b_before != b_after {
-        redirected.scope = String::new();
-        return redirected;
-    }
-
-    // Second pass: inner outer bridge redirect (only when first pass had no effect)
-    if !overlay.inner_outer_to_parent_inner.is_empty() {
-        redirect_inner_outer_bridge_for_scope(
-            &mut redirected.a,
-            &overlay.inner_outer_to_parent_inner,
-            &conn.scope,
-        );
-        redirect_inner_outer_bridge_for_scope(
-            &mut redirected.b,
-            &overlay.inner_outer_to_parent_inner,
-            &conn.scope,
-        );
-        let a_bridged = a_after != redirected.a.to_flat_string();
-        let b_bridged = b_after != redirected.b.to_flat_string();
-        if a_bridged || b_bridged {
-            redirected.scope = String::new();
-        }
-    }
-    redirected
-}
-
 /// MLS §9.3: "Constants or parameters in connected components yield the
 /// appropriate assert-statements to check that they have the same value."
 /// Each connected pair of constants or parameters is asserted equal once, at
@@ -1581,27 +1466,6 @@ fn assert_connected_structural_members(
 #[cfg(test)]
 mod equation_generation_tests {
     use super::is_single_identifier_relative_path;
-    use super::*;
-
-    fn conn(a: &str, b: &str, scope: &str) -> ast::InstanceConnection {
-        ast::InstanceConnection {
-            a: ast::QualifiedName::from_dotted(a),
-            b: ast::QualifiedName::from_dotted(b),
-            connector_type: None,
-            span: rumoca_core::Span::DUMMY,
-            scope: scope.to_string(),
-            family: None,
-        }
-    }
-
-    fn overlay_with_inner_outer_bridge() -> ast::InstanceOverlay {
-        let mut overlay = ast::InstanceOverlay::default();
-        overlay.inner_outer_to_parent_inner.insert(
-            rumoca_core::ComponentPath::from_flat_path("tankController.makeProduct.stateGraphRoot"),
-            rumoca_core::ComponentPath::from_flat_path("stateGraphRoot"),
-        );
-        overlay
-    }
 
     #[test]
     fn single_identifier_relative_path_ignores_dot_inside_subscript_expression() {
@@ -1613,49 +1477,5 @@ mod equation_generation_tests {
     fn single_identifier_relative_path_rejects_top_level_member_access() {
         assert!(!is_single_identifier_relative_path("plug.p"));
         assert!(!is_single_identifier_relative_path("plug[data.medium].p"));
-    }
-
-    #[test]
-    fn inner_outer_bridge_redirects_same_scope_connection_to_parent_inner() {
-        let overlay = overlay_with_inner_outer_bridge();
-        let input = conn(
-            "tankController.makeProduct.outerState.subgraphStatePort",
-            "tankController.makeProduct.stateGraphRoot.subgraphStatePort",
-            "tankController.makeProduct",
-        );
-
-        let redirected = redirect_connection_for_inner_outer(&input, &overlay);
-
-        assert_eq!(
-            redirected.a.to_flat_string(),
-            "tankController.makeProduct.outerState.subgraphStatePort"
-        );
-        assert_eq!(
-            redirected.b.to_flat_string(),
-            "stateGraphRoot.subgraphStatePort"
-        );
-        assert_eq!(redirected.scope, "");
-    }
-
-    #[test]
-    fn inner_outer_bridge_keeps_child_scope_connection_on_local_inner() {
-        let overlay = overlay_with_inner_outer_bridge();
-        let input = conn(
-            "tankController.makeProduct.fillTank1.outerStatePort.subgraphStatePort",
-            "tankController.makeProduct.stateGraphRoot.subgraphStatePort",
-            "tankController.makeProduct.fillTank1",
-        );
-
-        let redirected = redirect_connection_for_inner_outer(&input, &overlay);
-
-        assert_eq!(
-            redirected.a.to_flat_string(),
-            "tankController.makeProduct.fillTank1.outerStatePort.subgraphStatePort"
-        );
-        assert_eq!(
-            redirected.b.to_flat_string(),
-            "tankController.makeProduct.stateGraphRoot.subgraphStatePort"
-        );
-        assert_eq!(redirected.scope, "tankController.makeProduct.fillTank1");
     }
 }

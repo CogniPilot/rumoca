@@ -6,6 +6,14 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
+/// One dependency path, including substitutions across derivative and event rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ActiveDefinition<'dae> {
+    /// Only a proven scalar order permits re-entry at another scalar.
+    Current(u32, Option<usize>),
+    Derivative(dae::StateId<'dae>, usize),
+}
+
 type DefinitionFacts =
     BTreeMap<u32, Result<(bool, bool), rumoca_phase_structural::SameTickOrderError>>;
 
@@ -78,11 +86,13 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         self.program(expression, scalar)
     }
 
-    pub(super) fn inherit_current_definitions(&mut self, parent: &Self) {
+    pub(super) fn inherit_definitions(&mut self, parent: &Self) {
         self.same_tick_definitions = parent.same_tick_definitions.clone();
         self.project_current_definitions = parent.project_current_definitions;
-        self.active_current_definitions = parent.active_current_definitions.clone();
-        self.active_current_scalars = parent.active_current_scalars.clone();
+        self.active_definitions = parent.active_definitions.clone();
+        self.derivative_definitions = parent.derivative_definitions;
+        self.affine_derivative_systems = parent.affine_derivative_systems;
+        self.derivative_seeds = parent.derivative_seeds.clone();
     }
 
     pub(super) fn current_definition(
@@ -114,14 +124,56 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         Ok(Some((variable, definition)))
     }
 
-    fn begin_current_definition(&mut self, variable: u32, span: Span) -> Result<(), LowerError> {
-        if self.active_current_definitions.contains(&variable) {
-            return Err(LowerError::non_computable(
-                "same-tick algebraic definitions require a coupled owner",
-                span,
-            ));
+    fn current_cycle(&self, variable: u32, scalar: Option<usize>, span: Span) -> LowerError {
+        let name = |id| {
+            self.same_tick_definitions
+                .as_ref()
+                .and_then(|owner| owner.definitions.variable_id(id))
+                .and_then(|id| self.view.variable(id))
+                .map(|v| v.name().to_string())
+                .unwrap_or_else(|| format!("coordinate {id}"))
+        };
+        let edge = ActiveDefinition::Current(variable, scalar);
+        let path = self
+            .active_definitions
+            .iter()
+            .skip_while(|&&key| key != edge)
+            .copied()
+            .chain(std::iter::once(edge))
+            .map(|step| match step {
+                ActiveDefinition::Current(id, Some(n)) => {
+                    format!("{} (element {})", name(id), n + 1)
+                }
+                ActiveDefinition::Current(id, None) => name(id),
+                ActiveDefinition::Derivative(state, n) => {
+                    let state = self
+                        .view
+                        .variable(state.into())
+                        .expect("derivative state resolves");
+                    format!("der({}) (element {})", state.name(), n + 1)
+                }
+            })
+            .collect::<Vec<_>>();
+        LowerError::non_computable(
+            format!(
+                "same-tick algebraic definitions require a coupled owner ({})",
+                path.join(" -> ")
+            ),
+            span,
+        )
+    }
+
+    fn begin_current_definition(
+        &mut self,
+        variable: u32,
+        scalar: Option<usize>,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let key = ActiveDefinition::Current(variable, scalar);
+        if self.active_definitions.contains(&key) {
+            return Err(self.current_cycle(variable, scalar, span));
         }
-        self.active_current_definitions.push(variable);
+        self.active_definitions.push(key);
         Ok(())
     }
 
@@ -185,25 +237,10 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if reusable && let Some(&value) = self.current_definition_values.get(&(variable, scalar)) {
             return Ok(value);
         }
-        let value = if self.has_scalar_order(variable) {
-            // Its rows read other scalars of the same coordinate, in an issued
-            // acyclic order, so only re-entering the same scalar is a loop.
-            if self.active_current_scalars.contains(&(variable, scalar)) {
-                return Err(LowerError::non_computable(
-                    "same-tick algebraic definitions require a coupled owner",
-                    span,
-                ));
-            }
-            self.active_current_scalars.push((variable, scalar));
-            let value = self.current_definition_scalar(variable, scalar, span);
-            self.active_current_scalars.pop();
-            value
-        } else {
-            self.begin_current_definition(variable, span)?;
-            let value = self.current_definition_scalar(variable, scalar, span);
-            self.active_current_definitions.pop();
-            value
-        };
+        let element = self.has_scalar_order(variable).then_some(scalar);
+        self.begin_current_definition(variable, element, span)?;
+        let value = self.current_definition_scalar(variable, scalar, span);
+        self.active_definitions.pop();
         if reusable && let Ok(value) = value {
             self.current_definition_values
                 .insert((variable, scalar), value);
@@ -225,7 +262,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let Some((variable, definition)) = self.current_definition(coordinate)? else {
             return Ok(None);
         };
-        self.begin_current_definition(variable, span)?;
+        self.begin_current_definition(variable, None, span)?;
         let split = self.same_tick_definitions.as_ref().is_some_and(|owner| {
             owner
                 .definitions
@@ -249,7 +286,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         } else {
             self.pack_expression(definition)
         };
-        self.active_current_definitions.pop();
+        self.active_definitions.pop();
         value.map(Some)
     }
 

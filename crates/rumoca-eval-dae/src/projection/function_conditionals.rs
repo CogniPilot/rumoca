@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Ordered checked sources of a conditional value, shared across scalar visits.
+pub(super) type ConditionalInputs<'dae> = HashMap<
+    (dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>),
+    Arc<[dae::ExprId<'dae>]>,
+>;
+
 impl<'dae> Projection<'_, 'dae> {
     pub(super) fn function_conditional_dependency(
         &mut self,
@@ -18,7 +24,7 @@ impl<'dae> Projection<'_, 'dae> {
         // them execute: a later condition or an unselected branch may hold an
         // index that is only invalid on a path never taken.
         self.with_activation(Activation::Conditional, |projection| {
-            inputs.into_iter().try_for_each(|input| {
+            inputs.iter().copied().try_for_each(|input| {
                 projection.function_conditional_input(node, input, field, scalar_index)
             })
         })
@@ -47,11 +53,15 @@ impl<'dae> Projection<'_, 'dae> {
     }
 
     fn function_conditional_inputs(
-        &self,
+        &mut self,
         conditional: dae::FunctionConditionalId<'dae>,
         value: dae::FunctionValueId<'dae>,
         span: Span,
-    ) -> Result<Vec<dae::ExprId<'dae>>, ProjectionError> {
+    ) -> Result<Arc<[dae::ExprId<'dae>]>, ProjectionError> {
+        let key = (conditional, value);
+        if let Some(inputs) = self.cache.conditional_inputs.get(&key) {
+            return Ok(Arc::clone(inputs));
+        }
         let conditional = self
             .view
             .function_conditional(conditional)
@@ -60,6 +70,10 @@ impl<'dae> Projection<'_, 'dae> {
         if !conditional.visit_value_inputs(value, |input| inputs.push(input)) {
             return Err(ProjectionError::FunctionRecursion { span });
         }
+        let inputs = Arc::from(inputs);
+        self.cache
+            .conditional_inputs
+            .insert(key, Arc::clone(&inputs));
         Ok(inputs)
     }
 }

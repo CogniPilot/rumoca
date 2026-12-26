@@ -9,10 +9,11 @@ use super::*;
 /// that when `friction` is later instantiated, the modification `useHeatPort=true`
 /// is visible via `shift_modifications_down` and `populate_modification_environment`.
 pub(super) fn merge_nested_extends_modifications(
+    tree: &ast::ClassTree,
     target: &mut InheritedContent,
     extend: &ast::Extend,
-) {
-    walk_extend_modifications(extend, |modification| {
+) -> InstantiateResult<()> {
+    for modification in &extend.modifications {
         // Extract target name and nested modifications from the expression.
         // Three formats exist:
         //   1. ClassModification { target: comp_name, modifications: [...] }
@@ -24,11 +25,11 @@ pub(super) fn merge_nested_extends_modifications(
         //      For: extends Foo(k(min=0) = 5); the binding is a value modification.
         let Some((target_name, nested)) = extend_nested_target_modifications(extend, modification)
         else {
-            return;
+            continue;
         };
         // `a.b(c = 1)` modifies `b` of the inherited `a`, also in `extends P.a(a.b(c = 1))`.
         let Some(reference) = modification.expr.modification_target() else {
-            return;
+            continue;
         };
         let path = reference.parts.iter().map(|part| part.ident.text.as_ref());
         let target_name = match path.clone().next() {
@@ -41,7 +42,7 @@ pub(super) fn merge_nested_extends_modifications(
             .map(|part| format!("{part}."))
             .collect();
         let Some(comp) = target.components.get_mut(&target_name) else {
-            return;
+            continue;
         };
         let ast::Expression::ClassModification {
             modifications,
@@ -51,7 +52,7 @@ pub(super) fn merge_nested_extends_modifications(
             ..
         } = nested
         else {
-            return;
+            continue;
         };
         if modifications.iter().any(expression_contains_redeclare)
             || enclosing_component_of_nested_redeclare(modification).is_some()
@@ -61,7 +62,7 @@ pub(super) fn merge_nested_extends_modifications(
         for (index, nested_mod) in modifications.iter().enumerate() {
             let each = modification.each || each_flags.get(index).copied().unwrap_or(false);
             let final_ = modification.final_ || final_flags.get(index).copied().unwrap_or(false);
-            insert_nested_modification(comp, &nested_prefix, nested_mod, each, final_);
+            insert_nested_modification(tree, comp, &nested_prefix, nested_mod, each, final_)?;
             if nested_prefix.is_empty() && redeclare_flags.get(index).copied().unwrap_or(false) {
                 preserve_nested_source_argument(
                     comp,
@@ -72,7 +73,8 @@ pub(super) fn merge_nested_extends_modifications(
                 );
             }
         }
-    });
+    }
+    Ok(())
 }
 
 fn extend_nested_target_modifications<'a>(
@@ -104,16 +106,17 @@ fn extend_nested_target_modifications<'a>(
 
 /// Preserve nested modifier values and their MLS §7.2.5/7.2.6 prefixes together.
 pub(crate) fn insert_nested_modification(
+    tree: &ast::ClassTree,
     comp: &mut ast::Component,
     nested_prefix: &str,
     nested_mod: &ast::Expression,
     each: bool,
     final_: bool,
-) {
+) -> InstantiateResult<()> {
     let (name, value) = match nested_mod {
         ast::Expression::Modification { target, value, .. } => {
             let Some(part) = target.parts.first() else {
-                return;
+                return Ok(());
             };
             (part.ident.text.to_string(), value.as_ref())
         }
@@ -122,13 +125,23 @@ pub(crate) fn insert_nested_modification(
         }
         ast::Expression::ClassModification { .. } => {
             let Some(name) = extract_modification_target(nested_mod) else {
-                return;
+                return Ok(());
             };
             (name, nested_mod)
         }
-        _ => return,
+        _ => return Ok(()),
     };
     let name = format!("{nested_prefix}{name}");
+    let mut stated = value.clone();
+    if let Some(lower) = comp.modifications.get(&name) {
+        let class = comp.type_def_id.and_then(|id| tree.get_class_by_def_id(id));
+        let refused = if comp.final_attributes.contains(&name) {
+            Some(ast::MergeRefusal::Final(name.clone()))
+        } else {
+            merge_element_modifier(tree, class, &name, &mut stated, lower)
+        };
+        check_modifier_merge(&comp.name.to_string(), refused, nested_mod)?;
+    }
     if each {
         comp.each_modifications.insert(name.clone());
     } else {
@@ -137,7 +150,8 @@ pub(crate) fn insert_nested_modification(
     if final_ {
         comp.final_attributes.insert(name.clone());
     }
-    comp.modifications.insert(name, value.clone());
+    comp.modifications.insert(name, stated);
+    Ok(())
 }
 
 /// Keep the source argument and its prefixes at the same component boundary

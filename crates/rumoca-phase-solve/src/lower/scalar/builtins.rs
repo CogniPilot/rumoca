@@ -378,20 +378,29 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 span,
             ));
         }
+        if dimensions.contains(&0) {
+            return Ok(self.next_register);
+        }
         let mut sources = Vec::with_capacity(arguments.len());
         for argument in arguments.iter() {
-            let start = self.pack_expression(argument)?;
             let argument_dimensions = self.node(argument).value_type().dimensions();
+            // Empty operands contribute to the checked shape but own no registers.
+            if argument_dimensions.contains(&0) {
+                continue;
+            }
             let mut promoted = vec![1_u32; dimensions.len()];
             promoted[..argument_dimensions.len()].copy_from_slice(argument_dimensions);
             sources.push(solve::TensorConcatenateSource {
-                start,
+                start: self.pack_expression(argument)?,
                 dimensions: promoted.into_boxed_slice(),
             });
         }
         let count = dimensions
             .iter()
             .try_fold(1usize, |count, extent| count.checked_mul(*extent as usize));
+        if let [source] = sources.as_slice() {
+            return Ok(source.start);
+        }
         let count =
             count.ok_or_else(|| LowerError::contract("concatenation extent overflow", span))?;
         let dst_start = self.register_range(count, span)?;

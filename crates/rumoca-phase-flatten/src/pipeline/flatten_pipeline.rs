@@ -342,7 +342,10 @@ struct ImportContextBuild<'a, 'tree> {
 fn binding_import_context_for_instance(
     request: ImportContextBuild<'_, '_>,
 ) -> Result<Arc<qualify::ImportMap>, FlattenError> {
-    if !(request.instance.binding_from_modification && request.binding_expr.is_some()) {
+    if request.binding_expr.is_none()
+        || (!request.instance.binding_from_modification
+            && request.instance.binding_scope().is_none())
+    {
         return Ok(Arc::clone(request.declaration));
     }
     let binding_scope = request.instance.binding_scope().ok_or_else(|| {
@@ -919,23 +922,6 @@ pub(crate) fn prepare_context_for_equation_flattening(
     outer_refs::redirect_outer_variable_refs(flat, &overlay.outer_prefix_to_inner);
     compute_transitive_alias_closure(&mut ctx.record_aliases);
     array_comprehension::extract_component_array_dimensions(ctx, overlay);
-    let expanded_array_comprehension_bindings =
-        if array_comprehension::has_expandable_array_comprehension_bindings(overlay) {
-            ctx.build_parameter_lookup(flat, tree);
-            array_comprehension::expand_array_comprehension_bindings(
-                ctx,
-                flat,
-                scope_index,
-                tree,
-                class_index,
-                component_override_map,
-            )?
-        } else {
-            false
-        };
-    if expanded_array_comprehension_bindings {
-        ctx.build_parameter_lookup(flat, tree);
-    }
     ctx.seed_flat_parameter_constant_keys(flat);
     inject_model_nested_class_constants(tree, class_index, model_name, ctx);
     inject_model_extends_redeclare_constants(tree, class_index, model_name, ctx);
@@ -952,6 +938,20 @@ pub(crate) fn prepare_context_for_equation_flattening(
     // so the parameters reading it are evaluated again before a dimension
     // reads them.
     ctx.build_parameter_lookup(flat, tree);
+    // Comprehension ranges can depend on the same qualified constants as
+    // dimensions. Reconcile both from the fully populated parameter context.
+    if array_comprehension::has_expandable_array_comprehension_bindings(overlay)
+        && array_comprehension::expand_array_comprehension_bindings(
+            ctx,
+            flat,
+            scope_index,
+            tree,
+            class_index,
+            component_override_map,
+        )?
+    {
+        ctx.build_parameter_lookup(flat, tree);
+    }
     if ctx.recompute_symbolic_component_dimensions(flat, overlay, tree)? {
         ctx.build_parameter_lookup(flat, tree);
     }

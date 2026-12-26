@@ -954,3 +954,46 @@ fn a_bound_top_level_input_is_refused_where_a_structural_value_is_needed() {
         );
     }
 }
+
+#[test]
+fn projected_call_reused_by_short_circuit_guards_keeps_its_assertion() {
+    let source = r#"
+model GuardedSample
+  function checked
+    input Real u;
+    output Real v;
+  algorithm
+    assert(u < 3, "sample out of range");
+    v := u;
+  end checked;
+  discrete Real u(start=0,fixed=true);
+  Real w=checked(u);
+  output Real a(start=0,fixed=true);
+equation
+  when sample(.25,.25) then u=pre(u)+1; end when;
+  when sample(.125,.125) then
+    a=if w<.5 or 1<w then 1 elseif w>.7 and w<1.2 then -1 else pre(a);
+  end when;
+end GuardedSample;
+"#;
+    let model = Compiler::new()
+        .model("GuardedSample")
+        .compile_str(source, "GuardedSample.mo")
+        .unwrap();
+    let mut session = rumoca_sim::SimulationSession::new(
+        &model.dae,
+        rumoca_sim::SimOptions {
+            solver_mode: rumoca_sim::SimSolverMode::RkLike,
+            t_end: 1.,
+            dt: Some(0.125),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (time, expected) in [(0.125, 1.), (0.25, -1.), (0.375, -1.), (0.5, 1.)] {
+        session.advance_to(time).unwrap();
+        assert_eq!(session.state().unwrap().values["a"], expected);
+    }
+    let err = session.advance_to(0.875).unwrap_err();
+    assert!(err.to_string().contains("sample out of range"), "{err}");
+}

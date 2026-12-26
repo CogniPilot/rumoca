@@ -24,13 +24,13 @@ pub(super) type Context = Vec<(u32, Vec<i64>)>;
 
 /// Projection-local identities for checked lexical environments, never IR data.
 ///
-/// Point order and repeated domains remain significant. Changing the active
-/// stack invalidates its derived lookup; equal sequences reuse an identity.
+/// Point order and repeated domains remain significant. Each active prefix
+/// caches its derived lookups, and equal sequences reuse an identity.
 #[derive(Default)]
 pub(super) struct DomainContexts<'dae> {
     pub(super) points: Vec<DomainPoint<'dae>>,
     lexical_domains: HashMap<u32, Vec<u32>>,
-    current: HashMap<u32, DomainContextId>,
+    frames: Vec<HashMap<u32, DomainContextId>>,
     interned: HashMap<Arc<Context>, DomainContextId>,
     contexts: Vec<Arc<Context>>,
     empty: Arc<Context>,
@@ -48,16 +48,19 @@ impl<'dae> DomainContexts<'dae> {
 
     pub(super) fn push(&mut self, domain: dae::DomainId<'dae>, point: Vec<i64>) {
         self.points.push((domain, point));
-        self.current.clear();
+        if let Some(frame) = self.frames.get_mut(self.points.len()) {
+            frame.clear();
+        }
     }
 
     pub(super) fn pop(&mut self) {
         self.points.pop();
-        self.current.clear();
     }
 
     pub(super) fn replace(&mut self, points: Vec<DomainPoint<'dae>>) -> Vec<DomainPoint<'dae>> {
-        self.current.clear();
+        for frame in &mut self.frames {
+            frame.clear();
+        }
         std::mem::replace(&mut self.points, points)
     }
 
@@ -77,12 +80,12 @@ impl<'dae> DomainContexts<'dae> {
         let Some(domain) = domain else {
             return DomainContextId::default();
         };
-        if let Some(context) = self.current.get(&domain.index()) {
-            return *context;
+        let depth = self.points.len();
+        if self.frames.len() <= depth {
+            self.frames.resize_with(depth + 1, HashMap::default);
         }
-        #[cfg(test)]
-        {
-            self.builds += 1;
+        if let Some(context) = self.frames[depth].get(&domain.index()) {
+            return *context;
         }
         let lexical_domains = self
             .lexical_domains
@@ -99,6 +102,17 @@ impl<'dae> DomainContexts<'dae> {
                 }
                 domains
             });
+        if let Some((point_domain, _)) = self.points.last()
+            && !lexical_domains.contains(&point_domain.index())
+            && let Some(&identity) = self.frames[depth - 1].get(&domain.index())
+        {
+            self.frames[depth].insert(domain.index(), identity);
+            return identity;
+        }
+        #[cfg(test)]
+        {
+            self.builds += 1;
+        }
         let context = self
             .points
             .iter()
@@ -106,7 +120,7 @@ impl<'dae> DomainContexts<'dae> {
             .map(|(domain, point)| (domain.index(), point.clone()))
             .collect::<Context>();
         let identity = self.intern(context);
-        self.current.insert(domain.index(), identity);
+        self.frames[depth].insert(domain.index(), identity);
         identity
     }
 

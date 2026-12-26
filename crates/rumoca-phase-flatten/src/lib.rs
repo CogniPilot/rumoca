@@ -511,6 +511,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
         ctx.simulated_root_name = Some(crate::path_utils::leaf_segment(model_name).to_string());
     }
     let class_index = ast::ClassDefIndex::from_tree(tree);
+    ctx.declared_constants = class_index.declared_constants().clone();
     ctx.predefined_string_declaration = class_index.predefined().string();
     ctx.predefined_intrinsics = class_index.predefined().intrinsics();
     ctx.class_def_ids = std::sync::Arc::new(class_index.def_ids().collect());
@@ -640,30 +641,6 @@ fn reject_nonuniform_parameter_fixed(flat: &flat::Model) -> Result<(), FlattenEr
         }
     }
     Ok(())
-}
-
-/// Connection-set construction is intentionally scalar today, but the
-/// instantiate IR keeps regular vectorized connects compact and authoritative
-/// (SPEC_0032 §1). Each consumer boundary derives the scalar projection view
-/// on demand through `rumoca_eval_ast::connection::scalar_connection_view`
-/// instead of materializing a second copy of the whole overlay.
-/// Only classes that actually carry a compact family pay for a materialized
-/// scalar list; everything else borrows the stored slice.
-pub(crate) fn scalar_connections_of(
-    class_data: &ast::ClassInstanceData,
-) -> Result<std::borrow::Cow<'_, [ast::InstanceConnection]>, FlattenError> {
-    if !class_data
-        .connections
-        .iter()
-        .any(|connection| connection.family.is_some())
-    {
-        return Ok(std::borrow::Cow::Borrowed(&class_data.connections));
-    }
-    let mut connections = Vec::new();
-    for member in rumoca_eval_ast::connection::scalar_connection_view(&class_data.connections) {
-        connections.push(member.map_err(structured_connection_error)?.into_owned());
-    }
-    Ok(std::borrow::Cow::Owned(connections))
 }
 
 pub(crate) fn structured_connection_error(reason: String) -> FlattenError {

@@ -136,6 +136,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             // Materialized only where a fork reads it: the region itself runs
             // only when it holds.
             selected.activation_path.push(ActivationGuard {
+                definition_depth: selected.active_definitions.len(),
                 condition: ActivationCondition::GuardedAssignment {
                     clock: None,
                     periodic: false,
@@ -449,16 +450,14 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let mut compiler = Self::new(self.view, self.layout, None);
         compiler.call_use = self.call_use;
         compiler.active_clock = clock;
-        compiler.derivative_definitions = self.derivative_definitions;
-        compiler.affine_derivative_systems = self.affine_derivative_systems;
-        compiler.active_derivatives = self.active_derivatives.clone();
-        compiler.derivative_seeds = self.derivative_seeds.clone();
-        compiler.same_tick_definitions = self.same_tick_definitions.clone();
+        compiler.inherit_definitions(self);
+        compiler.project_current_definitions = false;
         compiler.function_conditional_owners = self.function_conditional_owners;
         compiler.activation_path = path
             .iter()
             .copied()
             .map(|(condition, expected)| ActivationGuard {
+                definition_depth: 0,
                 condition,
                 register: None,
                 expected,

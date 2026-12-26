@@ -15,6 +15,7 @@ mod contiguous_ranges;
 mod coordinates;
 pub(in crate::lower) use coordinates::integer_is_exact_binary64;
 mod current_definitions;
+use current_definitions::ActiveDefinition;
 mod issued_constants;
 pub(in crate::lower) use current_definitions::DefinitionOwner;
 mod family_calls;
@@ -183,6 +184,8 @@ enum ActivationCondition<'dae> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ActivationGuard<'dae> {
+    /// Definitions enclosing this condition, before its arms are entered.
+    definition_depth: usize,
     condition: ActivationCondition<'dae>,
     register: Option<solve::Reg>,
     expected: bool,
@@ -401,13 +404,9 @@ pub(super) struct ScalarCompiler<'layout, 'dae> {
     sampled_source: bool,
     same_tick_definitions: Option<current_definitions::DefinitionOwner<'dae>>,
     project_current_definitions: bool,
-    active_current_definitions: Vec<u32>,
-    /// Scalars of coordinates whose rows read one another, being projected;
-    /// such a coordinate is guarded per scalar (see `SameTickDefinitions::scalar_order`).
-    active_current_scalars: Vec<(u32, usize)>,
+    active_definitions: Vec<ActiveDefinition<'dae>>,
     derivative_definitions: Option<&'layout ContinuousRowIndex<'dae>>,
     affine_derivative_systems: Option<&'layout AffineDerivativeSystems<'dae>>,
-    active_derivatives: Vec<(u32, usize)>,
     derivative_seeds: Option<HashMap<(u32, usize), f64>>,
     affine_derivative_cache: HashMap<usize, (solve::Reg, solve::Reg, usize)>,
     parameter_substitutions: Option<&'layout ParameterBindingSubstitutions<'dae>>,
@@ -498,11 +497,9 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             sampled_source: false,
             same_tick_definitions: None,
             project_current_definitions: false,
-            active_current_definitions: Vec::new(),
-            active_current_scalars: Vec::new(),
+            active_definitions: Vec::new(),
             derivative_definitions: None,
             affine_derivative_systems: None,
-            active_derivatives: Vec::new(),
             derivative_seeds: None,
             affine_derivative_cache: HashMap::new(),
             parameter_substitutions: None,
@@ -591,6 +588,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             expected,
         });
         self.activation_path.push(ActivationGuard {
+            definition_depth: self.active_definitions.len(),
             condition,
             register: Some(register),
             expected,

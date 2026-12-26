@@ -415,3 +415,34 @@ end Shapes;
         );
     }
 }
+
+#[test]
+fn inherited_extent_combines_lexical_array_size_and_instance_parameter() {
+    let source = r#"
+partial model Window
+  parameter Integer slots=0;
+  input Real page[slots,3]=zeros(slots,3);
+end Window;
+package Factory
+  package Layout
+    constant Real cells[2,3]=[1,2,3;4,5,6];
+  end Layout;
+  model Process
+    extends Window(slots=4);
+    Real active[size(Layout.cells,1)+slots,3]=cat(1,Layout.cells,page);
+  end Process;
+end Factory;
+model Inherited
+  extends Factory.Process;
+end Inherited;
+model Pair
+  Factory.Process a(slots=0);
+  Factory.Process b(slots=3);
+end Pair;
+"#;
+    let single = flatten_source(source, "Inherited");
+    assert_eq!(dims_of(&single, "active"), vec![6, 3]);
+    let pair = flatten_source(source, "Pair");
+    assert_eq!(dims_of(&pair, "a.active"), vec![2, 3]);
+    assert_eq!(dims_of(&pair, "b.active"), vec![5, 3]);
+}

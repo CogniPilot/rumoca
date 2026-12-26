@@ -5,7 +5,7 @@
 //! component's own modifiers. Carrying `m` on the declaration gives it that
 //! scope, the way the constraining clause's modifiers are carried (§7.3.2).
 
-use super::{merge_constrained, refuse_constrained};
+use super::{check_modifier_merge, merge_element_modifier};
 use crate::errors::{InstantiateError, InstantiateResult};
 use rumoca_ir_ast as ast;
 
@@ -183,8 +183,8 @@ fn adopt_level(
     let each = !comp.shape_expr.is_empty() || !comp.shape.is_empty();
     for (target, value) in written.modifications {
         if let Some(stated) = comp.modifications.get_mut(&target) {
-            let refused = merge_constrained(tree, Some(short), &target, stated, &value);
-            refuse_constrained(&comp.name.to_string(), refused, stated)?;
+            let refused = merge_element_modifier(tree, Some(short), &target, stated, &value);
+            check_modifier_merge(&comp.name.to_string(), refused, stated)?;
             continue;
         }
         comp.modifications.insert(target.clone(), value);

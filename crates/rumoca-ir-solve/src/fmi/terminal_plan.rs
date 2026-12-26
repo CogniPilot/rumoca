@@ -17,14 +17,14 @@ pub struct FmiTerminalError {
 /// The XML names of one terminal, validated against the same variable
 /// inventory that prints modelDescription.xml. Type, value reference and
 /// extents remain on those variable entries.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(super) struct TerminalPlan {
     name: String,
     kind: String,
     members: Vec<Member>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct Member {
     name: String,
     variable: String,

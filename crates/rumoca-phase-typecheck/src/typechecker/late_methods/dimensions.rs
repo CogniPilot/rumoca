@@ -5,6 +5,43 @@
 
 use super::*;
 
+fn referenced_declarations(expression: &Expression) -> impl Iterator<Item = DefId> {
+    rumoca_ir_ast::visitor::collect_component_refs(expression)
+        .into_iter()
+        .filter_map(|reference| reference.root_def_id())
+}
+
+fn dimension_depends_on_function_input(
+    component: &rumoca_ir_ast::InstanceData,
+    declarations: &HashMap<DefId, &rumoca_ir_ast::InstanceData>,
+) -> bool {
+    let mut pending = component
+        .dims_expr
+        .iter()
+        .filter_map(|dimension| match dimension {
+            rumoca_ir_ast::Subscript::Expression(expression) => Some(expression),
+            _ => None,
+        })
+        .flat_map(referenced_declarations)
+        .collect::<Vec<_>>();
+    let mut visited = HashSet::new();
+    while let Some(declaration) = pending.pop() {
+        if !visited.insert(declaration) {
+            continue;
+        }
+        let Some(data) = declarations.get(&declaration) else {
+            continue;
+        };
+        if matches!(data.causality, rumoca_core::Causality::Input(_)) {
+            return true;
+        }
+        if let Some(binding) = &data.binding {
+            pending.extend(referenced_declarations(binding));
+        }
+    }
+    false
+}
+
 impl TypeChecker {
     /// Single pass of explicit (non-colon) dimension evaluation.
     ///
@@ -450,6 +487,16 @@ impl TypeChecker {
         use rumoca_core::Variability;
         use rumoca_ir_ast as ast;
 
+        // A standalone function body has no actual arguments. MLS §12.2
+        // permits those arguments to determine its array dimensions.
+        let function_declarations =
+            (overlay.class_type == rumoca_core::ClassType::Function).then(|| {
+                overlay
+                    .components
+                    .values()
+                    .filter_map(|data| Some((data.component_ref.as_ref()?.target_def_id(), data)))
+                    .collect::<HashMap<_, _>>()
+            });
         for (_def_id, instance_data) in &overlay.components {
             // Only check primitives with dimension expressions
             if !instance_data.is_primitive || instance_data.dims_expr.is_empty() {
@@ -483,6 +530,14 @@ impl TypeChecker {
                 continue;
             }
 
+            let negative_dimension = self.negative_dimension_value(instance_data);
+            if negative_dimension.is_none()
+                && function_declarations.as_ref().is_some_and(|declarations| {
+                    dimension_depends_on_function_input(instance_data, declarations)
+                })
+            {
+                continue;
+            }
             let var_name = instance_data.qualified_name.to_flat_string();
             let base_reason = match (has_colon_dim, instance_data.binding.is_none()) {
                 (true, true) => {
@@ -496,7 +551,7 @@ impl TypeChecker {
                 // diagnosed as invalid, not as "could not be evaluated" —
                 // the wrong diagnosis sends the user hunting an evaluation
                 // problem that doesn't exist.
-                (false, _) => match self.negative_dimension_value(instance_data) {
+                (false, _) => match negative_dimension {
                     Some(value) => format!(
                         "dimension expression evaluates to {value}, but array \
                          dimensions must be non-negative (MLS §10.1)"
@@ -507,8 +562,7 @@ impl TypeChecker {
                     ),
                 },
             };
-            let invalid_value =
-                !has_colon_dim && self.negative_dimension_value(instance_data).is_some();
+            let invalid_value = !has_colon_dim && negative_dimension.is_some();
             let reason = base_reason;
 
             let Some(span) =

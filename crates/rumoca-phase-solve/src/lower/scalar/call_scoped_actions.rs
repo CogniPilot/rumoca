@@ -348,6 +348,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 .iter()
                 .copied()
                 .map(|guard| ActivationGuard {
+                    definition_depth: 0,
                     register: None,
                     ..guard
                 })
@@ -854,7 +855,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
     /// A deferred call-action compiler cannot reuse the original registers. A
     /// guard must not guard its own definition, but erasing the prefix would
     /// eagerly execute expensive or failing work from an inactive outer arm.
-    fn materialize_activation_guards(&mut self, _span: Span) -> Result<(), LowerError> {
+    fn materialize_activation_guards(&mut self, span: Span) -> Result<(), LowerError> {
         if self
             .activation_path
             .iter()
@@ -866,7 +867,13 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             if self.activation_path[index].register.is_some() {
                 continue;
             }
-            let condition = self.activation_path[index].condition;
+            let guard = self.activation_path[index];
+            if guard.definition_depth > self.active_definitions.len() {
+                return Err(LowerError::contract(
+                    "activation lost its enclosing definitions",
+                    span,
+                ));
+            }
             let full_path = std::mem::take(&mut self.activation_path);
             let frame_activation_bases: Vec<_> = self
                 .function_arguments
@@ -880,7 +887,11 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 frame.activation_base = frame.activation_base.min(index);
             }
             self.activation_path.extend_from_slice(&full_path[..index]);
-            let result = self.materialize_activation_condition(condition, _span);
+            // A deferred condition may itself use a value being projected in its arm.
+            // Only definitions enclosing the condition belong to its dependency path.
+            let arm = self.active_definitions.split_off(guard.definition_depth);
+            let result = self.materialize_activation_condition(guard.condition, span);
+            self.active_definitions.extend(arm);
             self.activation_path = full_path;
             debug_assert_eq!(
                 self.function_arguments.len(),
@@ -938,11 +949,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         compiler.function_arguments = self.function_arguments.clone();
         compiler.active_clock = self.active_clock;
         compiler.sampled_source = self.sampled_source;
-        compiler.inherit_current_definitions(self);
-        compiler.derivative_definitions = self.derivative_definitions;
-        compiler.affine_derivative_systems = self.affine_derivative_systems;
-        compiler.active_derivatives = self.active_derivatives.clone();
-        compiler.derivative_seeds = self.derivative_seeds.clone();
+        compiler.inherit_definitions(self);
         compiler.parameter_substitutions = self.parameter_substitutions;
         compiler.active_parameters = self.active_parameters.clone();
         compiler.activation_path = self

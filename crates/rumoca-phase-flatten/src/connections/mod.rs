@@ -91,12 +91,14 @@ use rustc_hash::FxHashMap;
 use crate::errors::FlattenError;
 use crate::path_utils::{segments as path_segments_of, strip_array_index};
 
+mod active;
 mod endpoint_subscripts;
 mod equation_generation;
 mod member_matching;
 mod member_pairing;
 mod path_index;
 mod stream_operators;
+pub(crate) use active::active_connections;
 use endpoint_subscripts::*;
 #[cfg(test)]
 use equation_generation::process_connections;

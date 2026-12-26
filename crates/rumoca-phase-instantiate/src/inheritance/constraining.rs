@@ -61,7 +61,7 @@ pub(super) fn constrained_extend(
         let refused = if lower.final_ {
             Some(ast::MergeRefusal::Final(target.clone()))
         } else {
-            merge_constrained(
+            merge_element_modifier(
                 tree,
                 Some(base_class),
                 &target,
@@ -69,13 +69,13 @@ pub(super) fn constrained_extend(
                 &lower.expr,
             )
         };
-        refuse_constrained(class.name.text.as_ref(), refused, &stated.expr)?;
+        check_modifier_merge(class.name.text.as_ref(), refused, &stated.expr)?;
     }
     Ok(Some(extend))
 }
 
-/// The error for a refused constraining-clause merge into `owner`.
-pub(super) fn refuse_constrained(
+/// Report a failed modifier merge at the statement that tried to override the default.
+pub(super) fn check_modifier_merge(
     owner: &str,
     refused: Option<ast::MergeRefusal>,
     stated: &ast::Expression,
@@ -89,16 +89,16 @@ pub(super) fn refuse_constrained(
         Some(ast::MergeRefusal::Unclassified(name)) => {
             Err(Box::new(InstantiateError::redeclare_error(
                 format!("{owner}.{name}"),
-                "a declared binding meets constraining-clause modifiers whose element type is not resolved",
+                "a binding meets nested modifiers whose element type is not resolved",
                 stated.span(),
             )))
         }
     }
 }
 
-/// Merge the constraining clause's `value` for `target` below the stated one,
+/// Merge a lower-priority value for `target` below the stated one,
 /// classifying bound elements by their type in `class`.
-pub(super) fn merge_constrained(
+pub(super) fn merge_element_modifier(
     tree: &ast::ClassTree,
     class: Option<&ast::ClassDef>,
     target: &str,

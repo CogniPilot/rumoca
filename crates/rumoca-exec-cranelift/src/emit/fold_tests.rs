@@ -1798,3 +1798,58 @@ fn outlined_assignment_slices_preserve_commits_and_stop_at_first_fault() {
     schedule.call(&mut values, &[], 0.0).unwrap();
     assert_eq!(values, [11.0, 11.0, 11.0, 11.0, 11.0, 1.0, 11.0]);
 }
+
+#[test]
+fn nested_branch_expansion_is_bounded_without_eager_seed_reads() {
+    use rumoca_ir_solve::FunctionConditionalProgram;
+    let condition = vec![
+        LinearOp::LoadP { dst: 0, index: 0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let fallback = vec![
+        LinearOp::LoadSeed { dst: 0, index: 0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let branch = |result| {
+        let program = FunctionConditionalProgram::checked(
+            0,
+            [1],
+            [(condition.clone(), result)],
+            fallback.clone(),
+        )
+        .unwrap();
+        vec![
+            LinearOp::FunctionConditional {
+                dst_start: 0,
+                capture_start: 0,
+                program: Arc::new(program),
+            },
+            LinearOp::StoreOutput { src: 0 },
+        ]
+    };
+    let end = RESIDUAL_CHUNK_THRESHOLD as u32;
+    let mut active: Vec<_> = (0..end)
+        .map(|dst| LinearOp::LoadSeed { dst, index: 1 })
+        .collect();
+    active.push(LinearOp::StoreOutput { src: end - 1 });
+    let row = branch(branch(active));
+    let compiled = compile_jacobian_rows(&[row]).unwrap();
+    assert!(
+        compiled
+            ._module
+            .declarations()
+            .get_functions()
+            .any(|(_, decl)| {
+                decl.name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("rumoca_directional_conditional_"))
+            })
+    );
+    let mut output = [0.0];
+    for (flag, expected) in [(0.0, 3.0), (1.0, 7.0)] {
+        compiled
+            .call(&[], &[flag], 0.0, &[3.0, 7.0], &mut output)
+            .unwrap();
+        assert_eq!(output, [expected]);
+    }
+}

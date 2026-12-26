@@ -70,6 +70,7 @@ pub struct FmiNativeDeploymentView {
     root: RetainedAssertionRoot,
     capabilities: FmiDeploymentCapabilities,
     carried: Vec<FmiCarryPair>,
+    terminals: Vec<super::terminal_plan::TerminalPlan>,
 }
 
 impl FmiNativeDeploymentView {
@@ -99,8 +100,18 @@ impl FmiNativeDeploymentView {
             root: root.clone(),
             capabilities,
             carried: Vec::new(),
+            terminals: Vec::new(),
         })
     }
+    /// Resolve terminal members against the same inventory as the public getters.
+    pub fn with_terminal_declarations(
+        mut self,
+        declarations: &[rumoca_core::simulation_terminal::TerminalDeclaration],
+    ) -> Result<Self, super::FmiTerminalError> {
+        self.terminals = super::terminal_plan::lower(declarations, self.variables())?;
+        Ok(self)
+    }
+
     /// This view with the carry `pairs` the package declares, and the carried
     /// state they pair in `schedule`'s storage (SOLVE-C101). Each pair names an
     /// output and an input by value reference with the same value type and
@@ -185,6 +196,7 @@ impl FmiNativeDeploymentView {
         entries.serialize_entry("enumerations", &self.root.metadata().enumerations())?;
         entries.serialize_entry("event_indicator_roots", &[] as &[usize])?;
         entries.serialize_entry("accepted_assertions", &false)?;
+        entries.serialize_entry("terminals", &self.terminals)?;
         entries.serialize_entry("carried", &self.carried)?;
         entries.serialize_entry(
             "derivative_value_reference_base_fmi3",

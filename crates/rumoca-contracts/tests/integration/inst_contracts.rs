@@ -64,6 +64,40 @@ fn flat_var_dims(
 // =============================================================================
 
 #[test]
+fn inst_001_inherited_modifier_keeps_its_own_package_scope() {
+    let result = expect_success(
+        r#"
+        package Root
+          model Service
+            parameter Integer n=0;
+            parameter Integer keys[n]={i for i in 1:n};
+          end Service;
+          model Domain
+            replaceable model Provider = Service;
+            Provider slots(final n=count);
+            parameter Integer count=0;
+            parameter Real rows[count,2]=zeros(count,2);
+          end Domain;
+          package Town
+            package Layout
+              constant Real items[3,2]=[1,2;3,4;5,6];
+            end Layout;
+            model Site
+              extends Domain(final count=size(Layout.items,1),final rows=Layout.items);
+            end Site;
+          end Town;
+        end Root;
+        model M
+          extends Root.Town.Site;
+        end M;
+        "#,
+        "M",
+    );
+    assert_eq!(flat_var_dims(&result, "rows"), Some(vec![3, 2]));
+    assert_eq!(flat_var_dims(&result, "slots.keys"), Some(vec![3]));
+}
+
+#[test]
 fn inst_001_modification_context() {
     // Parameter modification should apply in context of instantiation
     expect_balanced(
@@ -79,6 +113,40 @@ fn inst_001_modification_context() {
         end Test;
     "#,
         "Test",
+    );
+}
+
+#[test]
+fn inst_001_composite_members_can_share_builtin_attribute_names() {
+    let result = expect_balanced(
+        r#"
+        model Setting
+            parameter Integer level = 2;
+        end Setting;
+        model Element
+            Setting fixed;
+            parameter Integer stateSelect = 3;
+            Real x[fixed.level + stateSelect](each start=1, each fixed=true);
+        equation
+            der(x) = -x;
+        end Element;
+        model Test
+            Element element(fixed(level=4), stateSelect=7);
+        end Test;
+        "#,
+        "Test",
+    );
+    let (_, x) = result
+        .flat
+        .variables
+        .iter()
+        .find(|(name, _)| name.as_str() == "element.x")
+        .expect("array on the composite");
+    assert_eq!(x.dims, [11]);
+    assert!(
+        x.fixed
+            .as_ref()
+            .is_some_and(|flags| !flags.is_empty() && flags.iter().all(|flag| *flag))
     );
 }
 

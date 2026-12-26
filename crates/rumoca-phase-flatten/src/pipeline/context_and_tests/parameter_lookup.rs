@@ -29,7 +29,7 @@ impl Context {
     pub(crate) fn new() -> Self {
         Self {
             declared_dimensions: std::sync::Arc::default(),
-            declared_constants: std::cell::OnceCell::new(),
+            declared_constants: Default::default(),
             values: Default::default(),
             resource_roots: rumoca_core::resource_roots::ResourceRoots::new(),
             declared_enumeration_literals: Default::default(),

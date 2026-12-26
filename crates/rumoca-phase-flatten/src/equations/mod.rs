@@ -129,7 +129,7 @@ pub(crate) fn build_qualified_name(
 /// - `filter` → "filter"
 /// - `filter[1]` → "filter[1]"
 /// - `matrix[1,2]` → "matrix[1,2]"
-fn format_component_ref_part(part: &ast::ComponentRefPart) -> String {
+pub(crate) fn format_component_ref_part(part: &ast::ComponentRefPart) -> String {
     let name = part.ident.text.to_string();
     match &part.subs {
         Some(subs) if !subs.is_empty() => {
@@ -1512,47 +1512,15 @@ fn expand_if_equation(
         &mut else_simple_eqs,
     );
 
-    // Check if all branches have the same number of equations
-    let num_equations = expanded_branches[0].1.len();
-    let all_same_count = expanded_branches
-        .iter()
-        .all(|(_, eqs)| eqs.len() == num_equations)
-        && match else_block {
-            Some(_) => else_simple_eqs.len() == num_equations,
-            None => num_equations == 0,
-        };
-
-    if all_same_count {
-        if_equation_alignment::align_branches_by_assigned_target(
-            &mut expanded_branches,
-            &mut else_simple_eqs,
-        );
-        let mut result = FlattenedEquations::default();
-        let eq_context = ConditionalEquationContext {
-            ctx,
-            prefix,
-            span,
-            origin,
-            imports: &ctx.current_imports,
-            def_map,
-        };
-        for eq_idx in 0..num_equations {
-            let flattened = create_conditional_equation_from_simple(
-                &expanded_branches,
-                &else_simple_eqs,
-                eq_idx,
-                &eq_context,
-            )?;
-            result.append(flattened);
-        }
-        result.append(if_equation_multi_output::lower_multi_output_rows(
-            &multi_output_rows,
-            &eq_context,
-        )?);
-        Ok(result)
-    } else {
-        // MLS §8.3.4: Branches with different equation counts require parameter conditions.
-        // Try harder to evaluate conditions using all parameter values (not just structural).
+    let eq_context = ConditionalEquationContext {
+        ctx,
+        prefix,
+        span,
+        origin,
+        imports: &ctx.current_imports,
+        def_map,
+    };
+    let mismatch = || {
         try_select_branch_for_mismatched_if(
             ctx,
             cond_blocks,
@@ -1562,7 +1530,43 @@ fn expand_if_equation(
             origin,
             def_map,
         )
+    };
+    if expanded_branches
+        .iter()
+        .any(|(_, rows)| rows.len() != else_simple_eqs.len())
+    {
+        return mismatch();
     }
+
+    if_equation_alignment::align_branches_by_assigned_target(
+        &mut expanded_branches,
+        &mut else_simple_eqs,
+    );
+    // MLS §8.3.4 counts scalar equations. One tuple or array row can
+    // require the same parameter selection as several separate equations.
+    let Some(widths) = (0..else_simple_eqs.len())
+        .map(|index| {
+            conditional_row_width(&expanded_branches, &else_simple_eqs, index, &eq_context)
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return mismatch();
+    };
+    let mut result = FlattenedEquations::default();
+    for (index, width) in widths.into_iter().enumerate() {
+        result.append(create_conditional_equation_from_simple(
+            &expanded_branches,
+            &else_simple_eqs,
+            index,
+            width,
+            &eq_context,
+        )?);
+    }
+    result.append(if_equation_multi_output::lower_multi_output_rows(
+        &multi_output_rows,
+        &eq_context,
+    )?);
+    Ok(result)
 }
 
 /// Try to select a branch based on constant condition evaluation.
@@ -1702,13 +1706,18 @@ fn mismatched_if_equation_description(
     prefix: &ast::QualifiedName,
     span: rumoca_core::Span,
 ) -> Result<String, FlattenError> {
+    let scalar_count = |eqs: Vec<SimpleEquation>| -> usize {
+        eqs.iter()
+            .map(|row| infer_simple_equation_scalar_count(&row.lhs, &row.rhs, prefix, ctx))
+            .sum()
+    };
     let mut counts = cond_blocks
         .iter()
-        .map(|block| expand_to_simple_equations(ctx, &block.eqs, prefix, span).map(|eqs| eqs.len()))
+        .map(|block| expand_to_simple_equations(ctx, &block.eqs, prefix, span).map(scalar_count))
         .collect::<Result<Vec<_>, _>>()?;
     let else_count = else_block
         .as_ref()
-        .map(|eqs| expand_to_simple_equations(ctx, eqs, prefix, span).map(|eqs| eqs.len()))
+        .map(|eqs| expand_to_simple_equations(ctx, eqs, prefix, span).map(scalar_count))
         .transpose()?;
     if let Some(count) = else_count {
         counts.push(count);

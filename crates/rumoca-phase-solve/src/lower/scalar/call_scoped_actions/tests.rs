@@ -33,6 +33,7 @@ fn unclocked_guarded_call_assertion_uses_active_only_program() {
         let condition = view.expression_id(0).unwrap();
         let mut compiler = ScalarCompiler::new(view, &layout, None);
         compiler.activation_path.push(ActivationGuard {
+            definition_depth: 0,
             condition: ActivationCondition::GuardedAssignment {
                 clock: None,
                 periodic: false,

@@ -41,6 +41,27 @@ impl<'dae> ExpressionAt<'_, 'dae> {
         self.insert(ExprNode::Array { operands }, ty, variability, binder_domain)
     }
 
+    /// MLS §10.4.2. Even when no element survives concatenation, every
+    /// operand participates in the common element type.
+    pub fn concatenate_empty_vectors(
+        self,
+        operands: &[ExprId<'dae>],
+    ) -> Result<ExprId<'dae>, DaeConstructionError> {
+        let at = self.provenance;
+        let Some((&first, rest)) = operands.split_first() else {
+            return Err(invalid_arity(1, 0, at));
+        };
+        let mut ty = self.storage.expr_type(first, at)?.clone();
+        if ty.dimensions() != [0] {
+            return Err(DaeConstructionError::ShapeMismatch { span: at.span() });
+        }
+        for &operand in rest {
+            ty = common_value_type(&ty, self.storage.expr_type(operand, at)?, at)?;
+        }
+        let value_type = self.storage.intern_type(ty, at)?;
+        self.empty_array(value_type)
+    }
+
     /// Construct an empty array using its context-proven value type.
     ///
     /// An empty literal has no element expression from which to derive its

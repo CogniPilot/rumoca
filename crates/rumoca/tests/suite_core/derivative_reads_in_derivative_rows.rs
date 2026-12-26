@@ -19,6 +19,20 @@ package DerRead
     der(x) = cos(time);
     der(y) = smooth(0, noEvent(if der(x) > 0.5 then 0.5 else der(x)));
   end SlewRate;
+  model GuardedRate
+    function checked
+      input Real u;
+      output Real v;
+    algorithm
+      assert(u < 3, "sample out of range");
+      v := u;
+    end checked;
+    Real x(start = 0, fixed = true);
+    Real y(start = 0, fixed = true);
+  equation
+    der(x) = checked(time);
+    der(y) = if der(x) < 0.5 then 1 else der(x);
+  end GuardedRate;
   model Affine
     Real x(start = 0, fixed = true);
     Real y(start = 0, fixed = true);
@@ -56,6 +70,12 @@ fn final_y(model: &str) -> f64 {
 fn an_explicit_row_reads_another_states_derivative() {
     // cos(t) > 0.5 until t = pi/3, so y(1) = 0.5.
     assert!((final_y("DerRead.SlewRate") - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn an_asserting_derivative_can_be_read_in_both_the_guard_and_its_arm() {
+    // Integrate 1 to t = 0.5, then t to t = 1.
+    assert!((final_y("DerRead.GuardedRate") - 0.875).abs() < 1e-5);
 }
 
 #[test]

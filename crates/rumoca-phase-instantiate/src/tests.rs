@@ -587,6 +587,14 @@ fn test_validate_final_type_attribute_requires_override_span() {
     ));
 }
 
+fn builtin_type_info(name: &str) -> TypeInfo<'static> {
+    TypeInfo {
+        class_def: None,
+        is_primitive: true,
+        is_discrete: name != "Real",
+    }
+}
+
 #[test]
 fn test_parameter_declaration_binding_promotes_builtin_default_start() {
     let mut comp = make_component("p", "Real", None);
@@ -598,8 +606,9 @@ fn test_parameter_declaration_binding_promotes_builtin_default_start() {
     let mod_env = ast::ModificationEnvironment::new();
     let effective_components = IndexMap::default();
     let eval_ctx = make_eval_ctx(&tree, &mod_env, &effective_components);
-    let result = extract_component_attrs_and_binding(&comp, &mod_env, &eval_ctx, &[])
-        .expect("valid attributes should extract");
+    let result =
+        extract_component_attrs_and_binding(&comp, &builtin_type_info("Real"), &eval_ctx, &[])
+            .expect("valid attributes should extract");
 
     assert_eq!(
         result.attrs.start.as_ref().map(terminal_text),
@@ -621,8 +630,9 @@ fn test_parameter_declaration_binding_does_not_override_explicit_start() {
     let mod_env = ast::ModificationEnvironment::new();
     let effective_components = IndexMap::default();
     let eval_ctx = make_eval_ctx(&tree, &mod_env, &effective_components);
-    let result = extract_component_attrs_and_binding(&comp, &mod_env, &eval_ctx, &[])
-        .expect("valid attributes should extract");
+    let result =
+        extract_component_attrs_and_binding(&comp, &builtin_type_info("Real"), &eval_ctx, &[])
+            .expect("valid attributes should extract");
 
     assert_eq!(
         result.attrs.start.as_ref().map(terminal_text),
@@ -1561,17 +1571,21 @@ fn input_default_start_does_not_issue_authored_presence() {
         let empty = ast::ModificationEnvironment::new();
         let effective = IndexMap::default();
         let eval = make_eval_ctx(&tree, &empty, &effective);
-        let ordinary = extract_component_attrs_and_binding(&comp, &empty, &eval, &[]).unwrap();
+        let ordinary =
+            extract_component_attrs_and_binding(&comp, &builtin_type_info(ty), &eval, &[]).unwrap();
         assert_eq!(ordinary.attrs.start, Some(default.clone()));
         comp.causality = rumoca_core::Causality::Input(make_token("input"));
-        let missing = extract_component_attrs_and_binding(&comp, &empty, &eval, &[]).unwrap();
+        let missing =
+            extract_component_attrs_and_binding(&comp, &builtin_type_info(ty), &eval, &[]).unwrap();
         assert!(missing.attrs.start.is_none());
         comp.binding = Some(default.clone());
-        let bound = extract_component_attrs_and_binding(&comp, &empty, &eval, &[]).unwrap();
+        let bound =
+            extract_component_attrs_and_binding(&comp, &builtin_type_info(ty), &eval, &[]).unwrap();
         assert_eq!(bound.binding, Some(default.clone()));
         assert!(bound.attrs.start.is_none());
         comp.modifications.insert("start".into(), default.clone());
-        let explicit = extract_component_attrs_and_binding(&comp, &empty, &eval, &[]).unwrap();
+        let explicit =
+            extract_component_attrs_and_binding(&comp, &builtin_type_info(ty), &eval, &[]).unwrap();
         assert_eq!(explicit.attrs.start, Some(default.clone()));
         assert!(explicit.attrs.start_is_explicit);
         comp.modifications.clear();
@@ -1582,7 +1596,7 @@ fn input_default_start_does_not_issue_authored_presence() {
         );
         let eval = make_eval_ctx(&tree, &modifications, &effective);
         let inherited =
-            extract_component_attrs_and_binding(&comp, &modifications, &eval, &[]).unwrap();
+            extract_component_attrs_and_binding(&comp, &builtin_type_info(ty), &eval, &[]).unwrap();
         assert_eq!(inherited.attrs.start, Some(default));
         assert!(inherited.attrs.start_is_explicit);
     }
