@@ -221,6 +221,13 @@ fn assert_clock_wire_round_trip(dae: &Dae) {
     });
 
     let mut forged: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    forged["storage"]["clocks"][0]["kind"]["periodic"]["lattice"]["period_shift"] = 75.into();
+    assert!(matches!(
+        serde_json::from_value::<Dae>(forged),
+        Err(error) if error.to_string().contains("invalid exact DAE clock value")
+    ));
+
+    let mut forged: serde_json::Value = serde_json::from_str(&encoded).unwrap();
     forged["storage"]["clocks"][0]["kind"]["periodic"]["lattice"]["period"]["den"] = 0.into();
     assert!(matches!(
         serde_json::from_value::<Dae>(forged),

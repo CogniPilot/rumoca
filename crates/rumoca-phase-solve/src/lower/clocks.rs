@@ -528,7 +528,10 @@ pub(super) fn clocks_share_a_tick(
     if phase_delta.is_zero() {
         return true;
     }
-    let Some(period_gcd) = rational_gcd(lattice_a.period(), lattice_b.period()) else {
+    let (Ok(period_a), Ok(period_b)) = (lattice_a.period(), lattice_b.period()) else {
+        return false;
+    };
+    let Some(period_gcd) = rational_gcd(period_a, period_b) else {
         return false;
     };
     match phase_delta.checked_div(period_gcd) {

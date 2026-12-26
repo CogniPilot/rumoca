@@ -537,6 +537,7 @@ impl ClockRationalWire {
 pub(super) struct ClockLatticeWire {
     pub(super) period: ClockRationalWire,
     pub(super) phase: ClockRationalWire,
+    pub(super) period_shift: u16,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -577,12 +578,15 @@ impl ClockLatticeWire {
         self,
         at: DaeProvenance,
     ) -> Result<rumoca_core::ClockLattice, DaeConstructionError> {
-        rumoca_core::ClockLattice::new(self.period.checked(at)?, self.phase.checked(at)?).map_err(
-            |source| DaeConstructionError::InvalidClockLattice {
-                source,
-                span: at.span(),
-            },
+        rumoca_core::ClockLattice::from_scaled_period(
+            self.period.checked(at)?,
+            self.phase.checked(at)?,
+            self.period_shift,
         )
+        .map_err(|source| DaeConstructionError::InvalidClockLattice {
+            source,
+            span: at.span(),
+        })
     }
 }
 

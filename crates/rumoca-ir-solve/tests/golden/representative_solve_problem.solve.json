@@ -1,5 +1,5 @@
 {
-  "schema_version": 107,
+  "schema_version": 108,
   "layout": {
     "bindings": {
       "x": {
@@ -739,7 +739,8 @@
           "phase": {
             "num": 0,
             "den": 1
-          }
+          },
+          "period_shift": 0
         },
         "anchor": "absolute"
       }

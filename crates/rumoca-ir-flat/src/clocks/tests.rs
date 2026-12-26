@@ -42,7 +42,7 @@ fn periodic_base_clock_stores_the_exact_rational_interval() {
     assert_eq!(interval.exact_period(), Ok(rational(1, 10)));
     assert_eq!(interval.seconds(), 0.1);
     assert_eq!(
-        clock.lattice().map(ClockLattice::period),
+        clock.lattice().expect("exact periodic lattice").period(),
         Ok(rational(1, 10))
     );
 }
@@ -199,10 +199,7 @@ fn base_clock_wire_decodes_through_checked_construction() {
     let valid = BaseClock::periodic(0.125, span()).expect("positive periodic clock");
     let encoded = serde_json::to_string(&valid).expect("clock serializes");
     let decoded: BaseClock = serde_json::from_str(&encoded).expect("clock decodes");
-    assert_eq!(
-        decoded.lattice().map(ClockLattice::period),
-        valid.lattice().map(ClockLattice::period)
-    );
+    assert_eq!(decoded.lattice(), valid.lattice());
     assert_eq!(decoded.source_span(), span());
 
     let invalid = encoded.replace("0.125", "-0.125");
@@ -268,7 +265,7 @@ fn composed_sub_clock_keeps_source_order_and_operation_provenance() {
     let derived = clock
         .derive(base)
         .expect("composition has an exact lattice");
-    assert_eq!(derived.period(), rational(6, 25));
+    assert_eq!(derived.period(), Ok(rational(6, 25)));
     assert_eq!(derived.phase(), rational(1, 25));
 
     let failing = clock
@@ -296,10 +293,7 @@ fn sub_clock_wire_decodes_through_checked_operations() {
         .expect("positive period")
         .lattice()
         .expect("exact base lattice");
-    assert_eq!(
-        decoded.derive(base).map(ClockLattice::period),
-        clock.derive(base).map(ClockLattice::period)
-    );
+    assert_eq!(decoded.derive(base), clock.derive(base));
 
     let invalid = encoded.replace("\"resolution\":4", "\"resolution\":0");
     let error = serde_json::from_str::<SubClock>(&invalid)

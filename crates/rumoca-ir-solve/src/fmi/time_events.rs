@@ -68,7 +68,10 @@ pub(super) fn derive(problem: &SolveProblem) -> Result<TimeEvents, &'static str>
                 );
             }
             let lattice = schedule.lattice();
-            let (period, phase) = (lattice.period(), lattice.phase());
+            let phase = lattice.phase();
+            let period = lattice
+                .period()
+                .map_err(|_| "a clock tick is not an exactly representable ratio")?;
             let exact = |value: Option<i128>| {
                 value
                     .filter(|value| value.abs() <= EXACT_INTEGER_LIMIT)

@@ -109,9 +109,15 @@ end GatedSample;
 
 #[test]
 fn a_held_relation_cannot_reactivate_an_unrelated_slow_clock() {
-    let source = r#"
+    verify_slow_pulse("1e20");
+    verify_slow_pulse("1e60");
+}
+
+fn verify_slow_pulse(interval: &str) {
+    let source = format!(
+        r#"
 model SlowPulse
-  parameter Real period = 1e20;
+  parameter Real period = {interval};
   Real stamped(start=-1,fixed=true);
   Integer count(start=0,fixed=true);
   Real y;
@@ -122,10 +128,11 @@ equation
   end when;
   y = if time < stamped + 0.1 then 1 else 0;
 end SlowPulse;
-"#;
+"#
+    );
     let compiled = Compiler::new()
         .model("SlowPulse")
-        .compile_str(source, "SlowPulse.mo")
+        .compile_str(&source, "SlowPulse.mo")
         .unwrap();
     let result = simulate_dae(
         &compiled.dae,

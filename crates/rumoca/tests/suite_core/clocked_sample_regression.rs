@@ -581,11 +581,17 @@ end NamedSampleOwner;
             panic!("a named sample clock must be periodic");
         };
         assert_eq!(
-            lattice.period().numerator(),
+            lattice.period().expect("bounded clock period").numerator(),
             1,
             "sample(u, slow) must adopt the named 0.2 s clock, not the 0.05 s one"
         );
-        assert_eq!(lattice.period().denominator(), 5);
+        assert_eq!(
+            lattice
+                .period()
+                .expect("bounded clock period")
+                .denominator(),
+            5
+        );
     });
 }
 
@@ -911,8 +917,17 @@ fn assert_periodic_clock_period(model: &rumoca_ir_dae::Dae, numerator: i128, den
         let rumoca_ir_dae::ClockOperation::Periodic(lattice) = clock.operation() else {
             panic!("the model's clock must be periodic");
         };
-        assert_eq!(lattice.period().numerator(), numerator);
-        assert_eq!(lattice.period().denominator(), denominator);
+        assert_eq!(
+            lattice.period().expect("bounded clock period").numerator(),
+            numerator
+        );
+        assert_eq!(
+            lattice
+                .period()
+                .expect("bounded clock period")
+                .denominator(),
+            denominator
+        );
     });
 }
 

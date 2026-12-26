@@ -168,6 +168,8 @@ anyhow = "1.0"
 mimalloc = "0.1"
 libmimalloc-sys = "0.1"
 num_cpus = "1.17"
+num-rational = "0.4.2"
+num-traits = "0.2.19"
 blake3 = "1.5"
 clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"

@@ -387,7 +387,11 @@ fn inferred_transfer(
         InferredFactor::SubSample => (target, source),
         InferredFactor::SuperSample => (source, target),
     };
-    let ratio = coarse.period().checked_div(fine.period()).ok()?;
+    let ratio = coarse
+        .period()
+        .ok()?
+        .checked_div(fine.period().ok()?)
+        .ok()?;
     if ratio.denominator() != 1 || ratio.numerator() < 1 {
         return None;
     }

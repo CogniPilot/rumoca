@@ -4534,6 +4534,8 @@ dependencies = [
  "bincode",
  "indexmap 2.14.0",
  "miette",
+ "num-rational",
+ "num-traits",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
