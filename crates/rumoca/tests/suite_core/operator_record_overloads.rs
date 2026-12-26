@@ -224,6 +224,14 @@ package Ops
     parameter C k[2] = fill(C(1, 2), 2);
     Real y = k[2].im*time;
   end Filled;
+  model Columns
+    parameter Real b[:] = {1,2,3};
+    C a[size(b,1)];
+    Real x = sum(a.re);
+    Real y = sum(a.im);
+  equation
+    a = {b[i]*time^(size(b,1)-i)*C(i,i^2) for i in 1:size(b,1)};
+  end Columns;
   model Powers
     C c[2] = {C(1 + time, 1), C(2, time)};
     Real scalar = scalarPower(c);
@@ -586,4 +594,11 @@ end RecordProjections;
     ] {
         assert_eq!(final_value(&result, name), expected, "{name}");
     }
+}
+
+#[test]
+fn dimension_queries_in_a_power_select_the_scalar_record_operator() {
+    let result = simulate("Ops.Columns");
+    assert_eq!(final_value(&result, "x"), 14.0);
+    assert_eq!(final_value(&result, "y"), 36.0);
 }

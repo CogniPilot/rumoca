@@ -546,6 +546,17 @@ impl Resolver<'_, '_, '_> {
             Expression::If { branches, .. } => branches
                 .first()
                 .map_or(OperandType::Other, |(_, value)| self.operand_type(value)),
+            // MLS §10.3.1. Only the two-argument size selects one
+            // extent. The one-argument form is itself a vector.
+            Expression::BuiltinCall {
+                function: rumoca_core::BuiltinFunction::Size,
+                args,
+                ..
+            } if args.len() == 2 => OperandType::Numeric { integer: true },
+            Expression::BuiltinCall {
+                function: rumoca_core::BuiltinFunction::Ndims,
+                ..
+            } => OperandType::Numeric { integer: true },
             Expression::BuiltinCall { function, .. } if scalar_real_builtin(*function) => {
                 OperandType::Numeric { integer: false }
             }

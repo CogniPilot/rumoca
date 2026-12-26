@@ -55,6 +55,14 @@ package V
   equation
     y = {Pair(i, i*time) for i in 1:3};
   end ComprehendedValues;
+  model Compact
+    parameter Real lengths[:] = {2,3,4};
+    Pair y[size(lengths,1)];
+    Real x = sum(y.re);
+    Real z = sum(y.im);
+  equation
+    y = {polar(i*time,0) for i in 1:size(lengths,1)};
+  end Compact;
 end V;
 "#;
 
@@ -155,4 +163,9 @@ fn a_comprehension_of_record_values_equates_each_element() {
         &values,
         &[1.0, 1.0, 2.0, 2.0, 3.0, 3.0],
     );
+}
+
+#[test]
+fn a_compact_record_family_projects_each_field_across_the_call_array() {
+    assert_eq!(final_values("V.Compact", &["x", "z"]), [6.0, 0.0]);
 }
