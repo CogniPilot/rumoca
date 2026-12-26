@@ -25,6 +25,8 @@ const LOAD_PHASE: &str = "SourceRootLoad";
 /// The native build of the lowered model. A model that needs none has no
 /// such phase, and it costs nothing.
 const BUILD_PHASE: &str = "SimBuild";
+/// The phase the worker's simulation-build clock starts with.
+const SOLVE_PHASE: &str = "Solve";
 
 /// The worker's own span for one model's compile: from the end of the library
 /// load to the DAE, target resolution included.
@@ -235,10 +237,15 @@ pub(crate) struct PhaseCost {
 /// What one counted run cost.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RunCost {
+    /// The instructions of what the compile-time line times: the worker's
+    /// [`COMPILE_SPAN`], and then Solve to the end of the last compared
+    /// phase. This is the cost two binaries are compared on. The library
+    /// load before it is shared by the models of a worker, and what follows
+    /// (the initialization, the simulation) is no compile cost and is not
+    /// the same from one run to the next.
+    pub(crate) line: u64,
     /// The instructions from the run's start to the end of its last compared
-    /// phase: the cost two binaries are compared on. What follows (the
-    /// initialization, the simulation) is no compile cost, and it is not the
-    /// same from one run to the next.
+    /// phase.
     pub(crate) total: u64,
     /// Every instruction of the run.
     pub(crate) whole: u64,
@@ -254,7 +261,7 @@ pub(crate) struct RunCost {
 /// The cost of one run, from its `perf stat -I` output and progress file.
 /// A run that did not finish every compared phase up to Solve has none; what
 /// happens after the build (initialization, the simulation) does not matter
-/// and is not in the run's total.
+/// and is in neither the run's `line` nor its `total`.
 pub(crate) fn run_cost(perf_csv: &str, progress: &str) -> Result<RunCost> {
     let slices = parse_slices(perf_csv)?;
     let Progress {
@@ -290,7 +297,13 @@ pub(crate) fn run_cost(perf_csv: &str, progress: &str) -> Result<RunCost> {
         .iter()
         .filter(|window| COMPARED_PHASES.contains(&window.phase.as_str()))
         .fold(0.0_f64, |end, window| end.max(window.end));
+    let build_start = windows
+        .iter()
+        .find(|window| window.phase == SOLVE_PHASE)
+        .map_or(compared_end, |window| window.start);
+    let build = instructions_between(&slices, build_start, compared_end);
     Ok(RunCost {
+        line: (compile.instructions + build).round() as u64,
         total: instructions_between(&slices, 0.0, compared_end).round() as u64,
         whole: slices.iter().map(|slice| slice.instructions).sum(),
         compile,
@@ -301,7 +314,7 @@ pub(crate) fn run_cost(perf_csv: &str, progress: &str) -> Result<RunCost> {
 
 /// The index of the run with the median total, when every run's total is
 /// within `tolerance` (a fraction) of the lowest. The totals are the runs'
-/// costs up to the end of their last compared phase. Runs that disagree by more
+/// costs of what the compile-time line times. Runs that disagree by more
 /// give no result.
 pub(crate) fn agreed_run(totals: &[u64], tolerance: f64) -> Option<usize> {
     let lowest = *totals.iter().min()?;
@@ -527,7 +540,9 @@ mod tests {
             full_progress() + &event("IC", "started", 6.5) + &event("IC", "failed", 6.75);
         let perf = "9.0,900,,instructions:u,1,100.00,,\n";
         let cost = run_cost(perf, &progress).unwrap();
-        // The build ends at 8.5 s of the 9 s the run took.
+        // The build ends at 8.5 s of the 9 s the run took. The line times
+        // the Compile span, 2.002 s to 6.5 s, and Solve's start to there.
+        assert_eq!(cost.line, 650);
         assert_eq!(cost.total, 850);
         assert_eq!(cost.whole, 900);
         assert_eq!(cost.phases.len(), COMPARED_PHASES.len());
@@ -579,6 +594,7 @@ mod tests {
             .collect();
         let cost = run_cost(&perf, &full_progress()).unwrap();
         // The build ends at 8.5 s; the Compile span is 2.002 s to 6.5 s.
+        assert_eq!(cost.line, 1300);
         assert_eq!(cost.total, 1700);
         assert_eq!(cost.whole, 1800);
         assert!(

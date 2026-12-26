@@ -6,6 +6,9 @@ use std::fmt::Write as _;
 
 use super::phases::{COMPARED_PHASES, COMPILE_SPAN, PhaseCost};
 
+/// The row of what the compile-time line times, named as the gate adds it.
+const LINE_ROW: &str = "compile + build";
+
 /// A phase that ran for less than this in either binary has its instructions
 /// printed without a change: a phase is good to one 10 ms slice at each
 /// edge, which is 2% of a phase this long and more of a shorter one.
@@ -22,10 +25,14 @@ pub(crate) struct Build {
 /// What one binary's counted runs of a model cost.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct SideCost {
-    /// Each counted run's instructions up to the end of its last compared
-    /// phase, in the order the runs were made.
+    /// Each counted run's instructions of what the compile-time line times,
+    /// in the order the runs were made.
     pub(crate) runs: Vec<u64>,
-    /// The median of `runs`; everything below is that run's.
+    /// The median of `runs`: the worker's Compile span, and then Solve to
+    /// the end of the last compared phase. Everything below is that run's.
+    pub(crate) line: u64,
+    /// The instructions from that run's start to the end of its last
+    /// compared phase, the library load included.
     pub(crate) total: u64,
     /// Every instruction of that run, what follows its last phase included.
     pub(crate) whole: u64,
@@ -127,7 +134,8 @@ pub(crate) fn render(report: &Report) -> String {
     let _ = writeln!(text, "{}; {}", report.build.rustc, report.build.perf);
     let _ = writeln!(
         text,
-        "`to build end` is every instruction from the run's start to the end of the last phase; \
+        "`{LINE_ROW}` is what the compile-time line times, the `{COMPILE_SPAN}` span and then \
+         Solve to the end of the last phase, without the library load; \
          `{COMPILE_SPAN}` is the worker's own span, the end of the library load to the DAE; \
          phases: {}",
         report.phases.join(", ")
@@ -158,13 +166,13 @@ pub(crate) fn render(report: &Report) -> String {
             "  {:<16}{:>12}{:>12}{:>10}",
             "phase", "base G", "head G", "change"
         );
-        let (base_total, head_total) = (base.total as f64, head.total as f64);
+        let (base_line, head_line) = (base.line as f64, head.line as f64);
         row(
             &mut text,
-            "to build end",
-            base_total,
-            head_total,
-            Some(percent_change(base_total, head_total)),
+            LINE_ROW,
+            base_line,
+            head_line,
+            Some(percent_change(base_line, head_line)),
         );
         for (index, phase) in COMPARED_PHASES.iter().enumerate() {
             let (base, head) = (base.phases[index], head.phases[index]);
@@ -212,7 +220,8 @@ mod tests {
         phases[0] = phase(first, seconds);
         SideCost {
             runs: vec![total, total + 1, total + 2],
-            total: total + 1,
+            line: total + 1,
+            total: total + 7,
             whole: 2 * total,
             compile: phase(first + 4.0 * giga, 4.0 * seconds),
             phases,
@@ -266,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_gives_the_cost_to_the_builds_end_each_phase_and_the_compile_span() {
+    fn the_table_gives_what_the_line_times_each_phase_and_the_compile_span() {
         let model = compared(
             side(4.0, 2.0, 1.5, 20_000_000_000),
             side(5.0, 2.0, 1.5, 21_000_000_000),
@@ -280,7 +289,7 @@ mod tests {
         assert_eq!(lines[8], "  stage files: DAE same, Solve model differs");
         assert_eq!(
             lines[10],
-            "  to build end          20.000      21.000     +5.0%"
+            "  compile + build       20.000      21.000     +5.0%"
         );
         assert_eq!(
             lines[11],
@@ -303,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn a_short_span_is_printed_without_a_change_but_the_cost_to_the_builds_end_has_one() {
+    fn a_short_span_is_printed_without_a_change_but_what_the_line_times_has_one() {
         let model = compared(
             side(0.04, 0.02, 0.2, 300_000_000),
             side(0.05, 0.02, 0.2, 330_000_000),
@@ -312,13 +321,14 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines[5],
-            "`to build end` is every instruction from the run's start to the end of the last \
-             phase; `Compile` is the worker's own span, the end of the library load to the DAE; \
+            "`compile + build` is what the compile-time line times, the `Compile` span and then \
+             Solve to the end of the last phase, without the library load; `Compile` is the \
+             worker's own span, the end of the library load to the DAE; \
              phases: SourceRootLoad, Instantiate, Typecheck, Flatten, ToDae, Solve, SimBuild"
         );
         assert_eq!(
             lines[10],
-            "  to build end           0.300       0.330    +10.0%"
+            "  compile + build        0.300       0.330    +10.0%"
         );
         assert_eq!(
             lines[11],
@@ -368,7 +378,8 @@ mod tests {
         assert_eq!(record["phases"][5], "Solve");
         assert_eq!(record["models"][0]["outcome"], "compared");
         assert_eq!(record["models"][0]["base"]["runs"][2], 22);
-        assert_eq!(record["models"][0]["head"]["total"], 31);
+        assert_eq!(record["models"][0]["head"]["line"], 31);
+        assert_eq!(record["models"][0]["head"]["total"], 37);
         assert_eq!(record["models"][0]["head"]["phases"][0]["seconds"], 1.5);
         assert_eq!(record["models"][0]["stages"][1]["head"], "33");
         assert_eq!(record["models"][1]["outcome"], "no_result");

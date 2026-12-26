@@ -7,7 +7,9 @@
 //! builds both model workers itself, with one command, each into a folder
 //! named for its commit, and counts user instructions. Each model gets
 //! [`RUNS`] cold runs per binary, each with one job, one worker thread and
-//! its own empty cache. A run's cost ends with its last compared phase: the
+//! its own empty cache. A run's cost is what the compile-time line times: the
+//! worker's Compile span, and then Solve to the end of the last compared
+//! phase. The library load before it is shared by a worker's models, and the
 //! simulation that follows is no compile cost and differs from run to run.
 //! The run with the median cost is the binary's result, and runs that
 //! disagree by more than [`TOLERANCE`] are none.
@@ -364,7 +366,7 @@ impl Runner<'_> {
                 .with_context(|| format!("run {run}"))?;
             costs.push(cost);
         }
-        let runs: Vec<u64> = costs.iter().map(|cost| cost.total).collect();
+        let runs: Vec<u64> = costs.iter().map(|cost| cost.line).collect();
         let Some(median) = agreed_run(&runs, TOLERANCE) else {
             bail!(
                 "its runs disagree by more than {}%: {runs:?}",
@@ -377,6 +379,7 @@ impl Runner<'_> {
         let cost = costs.swap_remove(median);
         let side = SideCost {
             runs,
+            line: cost.line,
             total: cost.total,
             whole: cost.whole,
             compile: cost.compile,
@@ -703,7 +706,9 @@ mod tests {
             panic!("{outcome:?}");
         };
         // 100 instructions a second for 9 s; the last phase ends at 8 s.
-        assert_eq!(base.runs, [800, 800, 800]);
+        // The line times the Compile span's 4 s and the 2 s from Solve on.
+        assert_eq!(base.runs, [600, 600, 600]);
+        assert_eq!(base.line, 600);
         assert_eq!(base.total, 800);
         assert_eq!(base.whole, 900);
         assert!((base.compile.instructions - 400.0).abs() < 1e-9);
@@ -876,7 +881,7 @@ mod tests {
         let Outcome::Compared { base, head, stages } = &report.models[0].outcome else {
             panic!("{report:?}");
         };
-        assert_eq!(base.total, 800);
+        assert_eq!(base.line, 600);
         assert_eq!(base, head);
         assert!(stages.iter().all(|stage| stage.base == stage.head));
         let builds = args.work.join("build");
