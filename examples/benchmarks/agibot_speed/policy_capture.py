@@ -33,7 +33,7 @@ def require_match(actual, expected, label):
         raise RuntimeError(f"Bitwise mismatch in {label}")
 
 
-def normalizer_state(module, expected_count):
+def normalizer_state(module, expected_count, width=32):
     if module.count.dtype != torch.int64 or module.count.ndim != 0:
         raise RuntimeError("Expected a scalar int64 observation count")
     count = module.count.item()
@@ -41,7 +41,7 @@ def normalizer_state(module, expected_count):
         raise RuntimeError(f"Expected {expected_count} normalized observations, got {count}")
     state = {}
     for key, initial in (("mean", 0), ("var", 1), ("std", 1)):
-        value = snapshot(getattr(module, f"_{key}").squeeze(0), (32,))
+        value = snapshot(getattr(module, f"_{key}").squeeze(0), (width,))
         if not count:
             require_match(value, torch.full_like(value, initial), f"initial normalizer {key}")
         state[key] = value
@@ -70,7 +70,10 @@ class PhysicsCapture:
                 raise RuntimeError(f"Unexpected Warp {key}: {view.dtype} {view.shape}")
             self.views[key] = view
             count = 97 if key in self.state else 96
-            self.frames[key] = view.new_empty((count, *shape))
+            # A full-width rollout would consume another 4 GiB on the GPU.
+            # These reference-only copies run outside any training timer.
+            device = "cpu" if worlds > 32 else view.device
+            self.frames[key] = view.new_empty((count, *shape), device=device)
 
     def record(self, fields, index):
         for key in fields:
@@ -104,8 +107,10 @@ class PhysicsCapture:
 class Rollout:
     """Chronological storage plus the permutation used to gather all PPO epochs."""
 
-    def __init__(self, worlds):
+    def __init__(self, worlds, groups=(("policy", 32), ("policy", 32)), actions=29):
         self.worlds = worlds
+        self.groups = groups
+        self.actions = actions
         self.states = []
         self.permutation = None
 
@@ -125,14 +130,17 @@ class Rollout:
 
     def batches(self, storage, iterator):
         shape = (24, self.worlds)
-        self.observations = snapshot(storage.observations["policy"], (*shape, 32))
+        self.observations = {
+            name: snapshot(storage.observations[group], (*shape, width))
+            for name, (group, width) in zip(("actor", "critic"), self.groups, strict=True)
+        }
         self.data = {
             "rewards": snapshot(storage.rewards.squeeze(-1), shape),
             "dones": snapshot(storage.dones.squeeze(-1).float(), shape),
             "returns": snapshot(storage.returns.squeeze(-1), shape),
             "advantages": snapshot(storage.advantages.squeeze(-1), shape),
             "old_log_prob": snapshot(storage.actions_log_prob.squeeze(-1), shape),
-            "actions": snapshot(storage.actions, (*shape, 29)),
+            "actions": snapshot(storage.actions, (*shape, self.actions)),
         }
         # RSL-RL draws once, lazily when the first minibatch is requested.
         with patch.object(torch, "randperm", partial(self.randperm, torch.randperm)):
@@ -167,14 +175,15 @@ class Rollout:
             raise RuntimeError("Invalid PPO permutation")
         for name, network in (("actor", actor), ("critic", critic)):
             chronological = torch.stack([call["input"] for call in network.calls[:24]])
-            require_match(chronological, self.observations, f"{name} observations vs storage")
-            self.check_batches(self.observations, network.calls[network.rollout:], "input")
+            require_match(chronological, self.observations[name], f"{name} observations vs storage")
+            self.check_batches(self.observations[name], network.calls[network.rollout:], "input")
         for key in ("actions", "returns", "advantages", "old_log_prob"):
             self.check_batches(self.data[key], inputs, key)
         self.data["noise"] = self.noise(actor)
         path.mkdir()
         for name, network in (("actor", actor), ("critic", critic)):
-            state, count = normalizer_state(network.normalizer, 24 * self.worlds)
+            state, count = normalizer_state(network.normalizer, network.initial_count + 24 * self.worlds,
+                                            network.widths[0])
             save_floats(path, {f"{name}_{key}": value for key, value in state.items()})
             (path / f"{name}_count.bin").write_bytes(pack("<q", count))
         save_floats(path, self.data)
@@ -196,21 +205,24 @@ def activation(call, name, tensor, shape):
 
 
 class ForwardCalls:
-    def __init__(self, worlds, outputs, bootstrap):
-        self.widths = (32, 512, 256, 128, outputs)
+    def __init__(self, worlds, outputs, bootstrap, inputs=32):
+        self.widths = (inputs, 512, 256, 128, outputs)
         self.rollout = 24 + bootstrap
         self.batches = [worlds] * self.rollout + [24 * worlds // 4] * 20
         self.calls = []
         self.parameters = {}
 
-    def attach(self, stack, network):
+    def attach(self, stack, network, resumed=False):
         normalizer = network.obs_normalizer
         if normalizer.eps != 0.01 or len(network.mlp) != 7:
             raise RuntimeError("Expected pinned RSL-RL normalizer and four affine layers")
-        normalizer_state(normalizer, 0)
+        self.initial_count = normalizer.count.item() if resumed else 0
+        if resumed and self.initial_count <= 0:
+            raise RuntimeError("Expected saved observation statistics")
+        self.initial_stats, _ = normalizer_state(normalizer, self.initial_count, self.widths[0])
         self.normalizer = normalizer
         stack.enter_context(normalizer.register_forward_hook(self.normalized))
-        if self.widths[-1] == 29:
+        if self.widths[-1] > 1:
             self.parameters["std_param"] = network.distribution.std_param
         for index, layer in enumerate(network.mlp):
             if index % 2:
@@ -232,15 +244,15 @@ class ForwardCalls:
         gradient(self.calls[-1], name, grad)
 
     def normalized(self, module, inputs, output):
-        size = (self.batches[len(self.calls)], 32)
+        size = (self.batches[len(self.calls)], self.widths[0])
         self.calls.append({
             "input": snapshot(inputs[0], size),
-            "mean": snapshot(module.mean, (32,)),
-            "std": snapshot(module.std, (32,)),
+            "mean": snapshot(module.mean, (self.widths[0],)),
+            "std": snapshot(module.std, (self.widths[0],)),
             "normalized": snapshot(output, size),
         })
         if "std_param" in self.parameters:
-            self.calls[-1]["std_param"] = snapshot(self.parameters["std_param"], (29,))
+            self.calls[-1]["std_param"] = snapshot(self.parameters["std_param"], (self.widths[-1],))
 
     def affine(self, index, module, inputs, output):
         rows = self.batches[len(self.calls) - 1]
@@ -272,7 +284,7 @@ class ForwardCalls:
     def write(self, path, rates):
         if len(self.calls) != len(self.batches):
             raise RuntimeError(f"Incomplete {path.name} capture ({len(self.calls)} forwards)")
-        actor = self.widths[-1] == 29
+        actor = self.widths[-1] > 1
         # Each minibatch has seven activation gradients and five tensors
         # per trainable parameter, plus the actor's seven sampled PPO inputs.
         backward = 7 + 5 * (8 + actor) + 7 * actor
@@ -288,12 +300,12 @@ class ForwardCalls:
 
 
 class PolicyCapture(ExitStack):
-    def __init__(self, worlds):
+    def __init__(self, worlds, groups=(("policy", 32), ("policy", 32)), actions=29):
         super().__init__()
         self.worlds = worlds
-        self.actor = ForwardCalls(worlds, 29, bootstrap=False)
-        self.critic = ForwardCalls(worlds, 1, bootstrap=True)
-        self.rollout = Rollout(worlds)
+        self.actor = ForwardCalls(worlds, actions, bootstrap=False, inputs=groups[0][1])
+        self.critic = ForwardCalls(worlds, 1, bootstrap=True, inputs=groups[1][1])
+        self.rollout = Rollout(worlds, groups, actions)
         self.physics = None
         self.rates = []
         self.inputs = []
@@ -303,15 +315,15 @@ class PolicyCapture(ExitStack):
         advance = partial(self.physics.advance, environment.advance_physics)
         self.enter_context(patch.object(environment, "advance_physics", advance))
 
-    def attach(self, learner):
+    def attach(self, learner, resumed=False):
         if learner.num_learning_epochs != 5 or learner.num_mini_batches != 4:
             raise RuntimeError("Expected five PPO epochs of four minibatches each")
         if learner.normalize_advantage_per_mini_batch or learner.symmetry:
             raise RuntimeError("Expected unchanged PPO minibatch inputs")
         if not isinstance(learner.optimizer, torch.optim.Adam) or len(learner.optimizer.param_groups) != 1:
             raise RuntimeError("Expected one shared Adam parameter group")
-        self.actor.attach(self, learner.actor)
-        self.critic.attach(self, learner.critic)
+        self.actor.attach(self, learner.actor, resumed)
+        self.critic.attach(self, learner.critic, resumed)
         self.enter_context(learner.optimizer.register_step_pre_hook(self.before_step))
         self.enter_context(learner.optimizer.register_step_post_hook(self.after_step))
         distribution = learner.actor.distribution
@@ -326,13 +338,13 @@ class PolicyCapture(ExitStack):
         for batch in self.rollout.batches(storage, original(*args, **kwargs)):
             mean, std = batch.old_distribution_params
             self.inputs.append({
-                "actions": snapshot(batch.actions, (rows, 29)),
+                "actions": snapshot(batch.actions, (rows, self.rollout.actions)),
                 "advantages": snapshot(batch.advantages, (rows, 1)),
                 "returns": snapshot(batch.returns, (rows, 1)),
                 "old_values": snapshot(batch.values, (rows, 1)),
                 "old_log_prob": snapshot(batch.old_actions_log_prob, (rows, 1)),
-                "old_mean": snapshot(mean, (rows, 29)),
-                "old_std": snapshot(std, (rows, 29)),
+                "old_mean": snapshot(mean, (rows, self.rollout.actions)),
+                "old_std": snapshot(std, (rows, self.rollout.actions)),
             })
             yield batch
 

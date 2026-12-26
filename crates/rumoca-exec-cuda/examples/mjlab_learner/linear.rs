@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Runtime bindings to the cuBLAS 13 entry points measured on the reference
+//! Runtime bindings to the cuBLAS 12/13 entry points measured on the reference
 //! stream. Matrices are row-major, with one row of weights per output.
 //! Bind one set of handles to the current CUDA context for graph construction.
 
@@ -103,7 +103,11 @@ pub(super) struct Libraries {
 
 impl Libraries {
     pub(super) fn open(lt: &Path) -> Result<Self> {
-        let classic = lt.with_file_name("libcublas.so.13");
+        let classic = if lt.ends_with("libcublasLt.so.12") {
+            lt.with_file_name("libcublas.so.12")
+        } else {
+            lt.with_file_name("libcublas.so.13")
+        };
         // Both libraries come from the same user-supplied CUDA distribution.
         unsafe {
             Ok(Self {

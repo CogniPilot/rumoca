@@ -12,6 +12,7 @@ pub(crate) mod hobie_replay;
 pub(crate) mod manifest;
 pub(crate) mod microduck_cpu;
 pub(crate) mod microduck_cuda;
+pub(crate) mod microduck_pollen;
 pub(crate) mod microduck_speed;
 pub(crate) mod mjlab_agibot;
 pub(crate) mod neural;

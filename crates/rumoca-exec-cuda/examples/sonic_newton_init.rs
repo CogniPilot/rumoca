@@ -45,6 +45,7 @@ mod sonic_newton_init {
     pub(super) mod scatter_capacity;
     pub(super) mod search;
     pub(super) mod setup;
+    pub(super) mod warp_release;
 }
 
 use hosted_policy_actor::learner;
@@ -60,7 +61,7 @@ use sonic_free_prefix::{
 use sonic_newton_init::{
     actuation, collision, contact_rows, convergence, cooperative_search, dynamics, euler,
     force_transpose, gradient, gradient_scatter, gradient_update, hessian, iteration, line, policy,
-    ray, rollout, row_update, scatter_capacity, search, setup,
+    ray, rollout, row_update, scatter_capacity, search, setup, warp_release::WarpRelease,
 };
 use std::{error::Error, ffi::OsString, fs, path::Path};
 
@@ -94,6 +95,7 @@ struct Source<'a> {
     root: &'a Path,
     device: &'a CudaDriver,
     standalone: bool,
+    warp_release: WarpRelease,
     atomic_scatter: bool,
     capacities: scatter_capacity::Capacities,
     peaks: Option<CUdeviceptr>,
@@ -109,6 +111,7 @@ impl<'a> Source<'a> {
     ) -> Result<Self> {
         let standalone = root.join("standalone_rollout").try_exists()?;
         let config = resident_limits::config();
+        let warp_release = WarpRelease::for_run(config)?;
         let atomic_scatter = config.atomic_scatter;
         if atomic_scatter {
             // xtask submits MJLab atomic samples only after the ordered process
@@ -145,6 +148,7 @@ impl<'a> Source<'a> {
             root,
             device,
             standalone,
+            warp_release,
             atomic_scatter,
             capacities,
             peaks: None,

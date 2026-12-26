@@ -4,7 +4,7 @@
 //! Each network owns its running statistics. RSL-RL updates them only
 //! after the final minibatch, using the unshuffled rollout observations.
 
-use super::{Buffer, INPUTS, Result, launch};
+use super::{Buffer, Result, launch};
 use rumoca_exec_cuda::{CUfunction, CUstream, CudaDriver};
 use std::{fs, path::Path};
 
@@ -16,8 +16,8 @@ pub(super) struct Normalizer<'a> {
 }
 
 impl<'a> Normalizer<'a> {
-    pub(super) fn initial(driver: &'a CudaDriver) -> Result<Self> {
-        let feature = || Buffer::matrix(driver, 1, INPUTS[0]);
+    pub(super) fn initial(driver: &'a CudaDriver, width: u32) -> Result<Self> {
+        let feature = || Buffer::matrix(driver, 1, width);
         let result = Self {
             mean: feature()?,
             deviation: feature()?,
@@ -35,7 +35,7 @@ impl<'a> Normalizer<'a> {
             (&self.deviation, 1.0),
             (&self.variance, 1.0),
         ] {
-            driver.copy_h2d(tensor.data, &[value; INPUTS[0] as usize])?;
+            driver.copy_h2d(tensor.data, &vec![value; tensor.count])?;
         }
         driver.copy_bytes_h2d(self.count.data, &0i64.to_le_bytes())?;
         Ok(())
@@ -73,7 +73,7 @@ impl<'a> Normalizer<'a> {
             return Err("incomplete observation update".into());
         }
         for field in [&self.mean, &self.deviation, &self.variance] {
-            let mut values = [0.0f32; INPUTS[0] as usize];
+            let mut values = vec![0.0f32; field.count];
             field.driver.copy_d2h(&mut values, field.data)?;
             if values
                 .iter()

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Generate the Modelica learner and verify a full captured MJLab PPO update.
+//! Generate the Modelica learner and verify a captured MJLab PPO update
+//! or Pollen's actor and critic forwards.
 
 use super::{
     CallPrecision, checked, compile_with_roots, prepare_resident_target, resident_sources,
@@ -19,10 +20,10 @@ pub(crate) struct PolicyArgs {
     /// Use the CUDA compiler from the project's ci-template-cuda shell.
     #[arg(long, default_value = "nvcc")]
     nvcc: PathBuf,
-    /// Compare all actor and critic layers, gradients and Adam steps.
+    /// Compare all actor and critic layers, plus gradients and Adam for AgiBot.
     #[arg(long, requires_all = ["capture", "cublas_lt"])]
     check: bool,
-    /// PPO tensors saved with mjlab-agibot --capture-policy.
+    /// Tensors from mjlab-agibot --capture-policy or microduck-pollen --capture.
     #[arg(long, requires = "check")]
     capture: Option<PathBuf>,
     /// cuBLASLt shared library used by the pinned comparison.
@@ -92,6 +93,88 @@ fn compile_reverse_stage(
     compile(policy, &build, &stem)
 }
 
+fn compile_pollen(root: &Path, policy: &PolicyArgs, fixture: &Path, output: &Path) -> Result<()> {
+    anyhow::ensure!(
+        policy.curand_include.is_none(),
+        "Pollen forward checks do not build a sampler"
+    );
+    for (network, width) in [("actor", 61), ("critic", 76)] {
+        let build = output.join(network);
+        std::fs::create_dir(&build)?;
+        prepare_resident_target(
+            root,
+            fixture,
+            &build.join("target"),
+            CallPrecision::Binary32,
+            "mlp_owners.cuh",
+            &["mlp.cu"],
+        )?;
+        let model = format!("PollenPolicy{width}");
+        std::fs::write(
+            build.join(format!("{model}.mo")),
+            format!(
+                "within;\nmodel {model}\n  extends MjlabPolicy(observationWidth={width});\nend {model};\n"
+            ),
+        )?;
+        compile_with_roots(
+            &policy.compiler,
+            &build,
+            &build,
+            &model,
+            &[&fixture.join("MjlabPolicy.mo")],
+        )?;
+        compile(policy, &build, "mlp")?;
+    }
+    Ok(())
+}
+
+fn compile_agibot(root: &Path, policy: &PolicyArgs, fixture: &Path, output: &Path) -> Result<()> {
+    prepare_resident_target(
+        root,
+        fixture,
+        &output.join("target"),
+        CallPrecision::Binary32,
+        "mlp_owners.cuh",
+        &["mlp.cu", "mlp_sampling.cu"],
+    )?;
+    compile_with_roots(&policy.compiler, output, fixture, "MjlabPolicy", &[])?;
+    compile(policy, output, "mlp")?;
+    if policy.curand_include.is_some() {
+        compile(policy, output, "mlp_sampling")?;
+    }
+    compile_reverse_stage(
+        root,
+        policy,
+        fixture,
+        output,
+        "MjlabGradient",
+        "gradient",
+        &["mlp_clip.cuh", "mlp_rollout.cuh"],
+    )?;
+    compile_reverse_stage(
+        root,
+        policy,
+        fixture,
+        output,
+        "MjlabReturns",
+        "returns",
+        &[],
+    )?;
+    let sched = output.join("schedule");
+    std::fs::create_dir(&sched)?;
+    prepare_resident_target(
+        root,
+        fixture,
+        &sched.join("target"),
+        CallPrecision::Binary64,
+        "mlp_schedule_owners.cuh",
+        &["mlp_schedule.cu"],
+    )?;
+    compile_with_roots(&policy.compiler, &sched, fixture, "MjlabSchedule", &[])?;
+    compile(policy, &sched, "mlp_schedule")?;
+    Ok(())
+}
+
 pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
     let version = Command::new(&policy.nvcc).arg("--version").output()?;
     anyhow::ensure!(
@@ -101,49 +184,13 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
     std::fs::create_dir(&policy.output)?;
     let output = policy.output.canonicalize()?;
     let fixture = root.join("examples/benchmarks/agibot_speed");
-    prepare_resident_target(
-        root,
-        &fixture,
-        &output.join("target"),
-        CallPrecision::Binary32,
-        "mlp_owners.cuh",
-        &["mlp.cu", "mlp_sampling.cu"],
-    )?;
-    compile_with_roots(&policy.compiler, &output, &fixture, "MjlabPolicy", &[])?;
-    compile(policy, &output, "mlp")?;
-    if policy.curand_include.is_some() {
-        compile(policy, &output, "mlp_sampling")?;
+    if let Some(capture) = &policy.capture
+        && capture.join("pollen_3750.txt").try_exists()?
+    {
+        compile_pollen(root, policy, &fixture, &output)?;
+    } else {
+        compile_agibot(root, policy, &fixture, &output)?;
     }
-    compile_reverse_stage(
-        root,
-        policy,
-        &fixture,
-        &output,
-        "MjlabGradient",
-        "gradient",
-        &["mlp_clip.cuh", "mlp_rollout.cuh"],
-    )?;
-    compile_reverse_stage(
-        root,
-        policy,
-        &fixture,
-        &output,
-        "MjlabReturns",
-        "returns",
-        &[],
-    )?;
-    let sched = output.join("schedule");
-    std::fs::create_dir(&sched)?;
-    prepare_resident_target(
-        root,
-        &fixture,
-        &sched.join("target"),
-        CallPrecision::Binary64,
-        "mlp_schedule_owners.cuh",
-        &["mlp_schedule.cu"],
-    )?;
-    compile_with_roots(&policy.compiler, &sched, &fixture, "MjlabSchedule", &[])?;
-    compile(policy, &sched, "mlp_schedule")?;
     if let (Some(capture), Some(library)) = (&policy.capture, &policy.cublas_lt) {
         checked(
             Command::new("cargo")

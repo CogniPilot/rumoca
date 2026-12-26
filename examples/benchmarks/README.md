@@ -32,6 +32,9 @@ needs that shell. Keep environment-specific setup out of the benchmark's
 numerical comparison, and keep the same Cargo entry point available with
 equivalent dependencies installed outside Nix.
 
+Start with [two PPO walkthroughs on MuJoCo Warp 4.1](robot-rl.md) to compare
+Pollen's released MicroDuck checkpoint and the AgiBot SONIC 089 task.
+
 ## MicroDuck training
 
 [MicroDuck training benchmark](microduck_training/README.md) runs the pinned

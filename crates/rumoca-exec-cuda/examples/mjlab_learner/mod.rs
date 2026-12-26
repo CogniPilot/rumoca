@@ -12,6 +12,7 @@ pub(crate) mod environment;
 mod linear;
 mod network;
 mod normalization;
+mod pollen;
 mod rollout;
 mod sampling;
 mod train;
@@ -133,14 +134,14 @@ struct Operators<'a> {
 }
 
 impl<'a> Operators<'a> {
-    fn new(driver: &'a CudaDriver, module: CUmodule) -> Result<Self> {
+    fn new(driver: &'a CudaDriver, module: CUmodule, inputs: [u32; 4]) -> Result<Self> {
         let (ptr, bytes) = driver.module_global(module, "MlpWidthsV1")?;
         let mut widths = [0u8; size_of_val(&INPUTS)];
         if bytes != widths.len() {
             return Err("invalid Modelica policy layer count".into());
         }
         driver.copy_bytes_d2h(&mut widths, ptr)?;
-        if widths != INPUTS.map(u32::to_le_bytes).as_flattened() {
+        if widths != inputs.map(u32::to_le_bytes).as_flattened() {
             return Err("the compiled Modelica widths differ from the pinned network".into());
         }
         Ok(Self {
@@ -181,6 +182,7 @@ struct Layer<'a> {
 }
 
 struct Pass<'a> {
+    widths: [u32; 4],
     observations: Buffer<'a>,
     normalizer: Rc<Normalizer<'a>>,
     normalized: Buffer<'a>,
@@ -190,10 +192,19 @@ struct Pass<'a> {
 
 impl<'a> Pass<'a> {
     fn new(driver: &'a CudaDriver, rows: u32, outputs: u32) -> Result<Self> {
+        Self::with_inputs(driver, rows, INPUTS, outputs)
+    }
+
+    fn with_inputs(
+        driver: &'a CudaDriver,
+        rows: u32,
+        widths: [u32; 4],
+        outputs: u32,
+    ) -> Result<Self> {
         let buffer = |n, width| Buffer::matrix(driver, n, width);
         let mut layers = Vec::new();
-        for (index, &inputs) in INPUTS.iter().enumerate() {
-            let hidden = INPUTS.get(index + 1);
+        for (index, &inputs) in widths.iter().enumerate() {
+            let hidden = widths.get(index + 1);
             let width = hidden.copied().unwrap_or(outputs);
             layers.push(Layer {
                 weight: Rc::new(buffer(width, inputs)?),
@@ -203,9 +214,10 @@ impl<'a> Pass<'a> {
             });
         }
         Ok(Self {
-            observations: buffer(rows, INPUTS[0])?,
-            normalizer: Rc::new(Normalizer::initial(driver)?),
-            normalized: buffer(rows, INPUTS[0])?,
+            widths,
+            observations: buffer(rows, widths[0])?,
+            normalizer: Rc::new(Normalizer::initial(driver, widths[0])?),
+            normalized: buffer(rows, widths[0])?,
             layers,
             rows,
         })
@@ -238,9 +250,10 @@ impl<'a> Pass<'a> {
             });
         }
         Ok(Self {
-            observations: Buffer::matrix(driver, rows, INPUTS[0])?,
+            widths: self.widths,
+            observations: Buffer::matrix(driver, rows, self.widths[0])?,
             normalizer: Rc::clone(&self.normalizer),
-            normalized: Buffer::matrix(driver, rows, INPUTS[0])?,
+            normalized: Buffer::matrix(driver, rows, self.widths[0])?,
             layers,
             rows,
         })
@@ -258,7 +271,7 @@ impl<'a> Pass<'a> {
         };
         Ok(Linear {
             rows: self.rows,
-            inputs: INPUTS[index],
+            inputs: self.widths[index],
             outputs: layer.bias.count.try_into()?,
             weight: layer.weight.data,
             bias: layer.bias.data,
@@ -314,7 +327,6 @@ fn world_count(
     samples: Option<u32>,
     updates: Option<u32>,
     live_worlds: Option<u32>,
-    witness: Option<&Path>,
 ) -> Result<usize> {
     let Some(n) = live_worlds else {
         return Ok(captured);
@@ -322,11 +334,8 @@ fn world_count(
     if !(4..=MAX_LIVE_WORLDS).contains(&n)
         || samples.unwrap_or_default() == 0
         || updates.unwrap_or_default() == 0
-        || witness.is_some()
     {
-        return Err(
-            "live worlds require 4..8192 worlds, timed updates and no replay witness".into(),
-        );
+        return Err("live worlds require 4..8192 worlds and timed updates".into());
     }
     Ok(n as usize)
 }
@@ -343,15 +352,8 @@ pub(crate) fn run(
     let [build, capture, library] = paths else {
         return Err("expected generated modules, MJLab capture and cuBLASLt library".into());
     };
-    let worlds = world_count(
-        verify::worlds(capture)?,
-        samples,
-        updates,
-        live_worlds,
-        witness,
-    )?;
+    let worlds = world_count(verify::worlds(capture)?, samples, updates, live_worlds)?;
     let seed_only = live_worlds.is_some();
-    let ops = Operators::new(driver, driver.load_cubin(&build.join("mlp.cubin"))?)?;
     let libraries = Libraries::open(library)?;
     let scratch = Buffer::matrix(
         driver,
@@ -359,6 +361,18 @@ pub(crate) fn run(
         (linear::WORKSPACE / size_of::<f32>()).try_into()?,
     )?;
     let blas = Blas::new(&libraries, scratch.data)?;
+    if verify::is_pollen(capture)? {
+        if environment.is_some()
+            || samples.is_some()
+            || updates.is_some()
+            || witness.is_some()
+            || atomic
+        {
+            return Err("Pollen captures support standalone forward checks only".into());
+        }
+        return pollen::verify(driver, &blas, build, capture, worlds);
+    }
+    let ops = Operators::new(driver, driver.load_cubin(&build.join("mlp.cubin"))?, INPUTS)?;
     let modules = [
         driver.load_cubin(&build.join("gradient/mlp_gradient.cubin"))?,
         driver.load_cubin(&build.join("schedule/mlp_schedule.cubin"))?,
@@ -396,14 +410,13 @@ mod tests {
 
     #[test]
     fn live_dimensions_are_explicit_and_timing_only() {
-        assert_eq!(world_count(32, None, None, None, None).unwrap(), 32);
+        assert_eq!(world_count(32, None, None, None).unwrap(), 32);
         let live = Some(8192);
-        let count = world_count(32, Some(1), Some(1), live, None).unwrap();
+        let count = world_count(32, Some(1), Some(1), live).unwrap();
         assert_eq!(count * STEPS, 196_608);
         assert_eq!(count * STEPS / MINIBATCHES, 49_152);
-        assert!(world_count(32, None, Some(1), live, None).is_err());
-        assert!(world_count(32, Some(1), None, live, None).is_err());
-        assert!(world_count(32, Some(1), Some(1), Some(8193), None).is_err());
-        assert!(world_count(32, Some(1), Some(1), live, Some(Path::new("witness"))).is_err());
+        assert!(world_count(32, None, Some(1), live).is_err());
+        assert!(world_count(32, Some(1), None, live).is_err());
+        assert!(world_count(32, Some(1), Some(1), Some(8193)).is_err());
     }
 }

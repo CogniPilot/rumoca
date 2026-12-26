@@ -54,6 +54,9 @@ pub(crate) enum CudaCommand {
     /// Verify and time the resident Modelica policy action used by hosted PPO.
     #[command(name = "cuda-policy-actor")]
     PolicyActor(Args),
+    /// Build the SONIC 089 task signals shared by MJLab and native PPO.
+    #[command(name = "cuda-mjlab-signals")]
+    MjlabSignals(Args),
     /// Check a Modelica PPO update against the pinned MJLab actor, critic and optimizer.
     #[command(name = "cuda-mjlab-policy")]
     MjlabPolicy(mjlab_policy::PolicyArgs),
@@ -77,6 +80,16 @@ impl CudaCommand {
             Self::SonicInertia(args) => sonic_inertia::run(root, args),
             Self::SonicInertiaReplay(args) => sonic_inertia::run_replay(root, args),
             Self::PolicyActor(args) => policy_actor::run(root, args),
+            Self::MjlabSignals(args) => {
+                ensure!(!args.check, "use mjlab-agibot to exercise the task signals");
+                let build = create_build(args)?;
+                policy_actor::build_signals(
+                    root,
+                    args,
+                    &build.join("signals"),
+                    CallPrecision::Binary32Wide,
+                )
+            }
             Self::MjlabPolicy(args) => mjlab_policy::run(root, args),
             Self::MassLayout(args) => mass_layout::run(root, args),
             Self::SonicNewtonInit(args) => newton_init::run(root, args),

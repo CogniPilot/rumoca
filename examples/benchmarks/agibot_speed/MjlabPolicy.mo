@@ -30,8 +30,10 @@ model MjlabPolicy "Per-channel operators of the normalized MJLab actor and criti
     y := row * x + bias;
   end affine;
 
+  parameter Integer observationWidth(min=1) = 32 annotation(Evaluate=true);
   input Real x = 0, mean = 0, deviation = 1, bias = 0;
-  input Real observation[32] = zeros(32), observationRow[32] = zeros(32);
+  input Real observation[observationWidth] = zeros(observationWidth);
+  input Real observationRow[observationWidth] = zeros(observationWidth);
   input Real first[512] = zeros(512), firstRow[512] = zeros(512);
   input Real second[256] = zeros(256), secondRow[256] = zeros(256);
   input Real third[128] = zeros(128), thirdRow[128] = zeros(128);

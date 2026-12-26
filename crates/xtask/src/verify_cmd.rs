@@ -608,6 +608,8 @@ pub(crate) enum VerifyCommand {
     MicroduckCpuHistory,
     /// Verify the retained renderer-free Hobie physics and shore replays.
     HobieReplay(bench::hobie_replay::Args),
+    /// Run Pollen's alpha_walking release trainer with MuJoCo Warp 4.1.
+    MicroduckPollen(bench::microduck_pollen::Args),
     /// Compile and compare the pinned AgiBot free and collision physics steps.
     AgibotSpeed(bench::agibot_speed::Args),
     /// Replay the captured SONIC 089 collision graphs with four worlds.
@@ -855,6 +857,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::MicroduckCpu(args) => bench::microduck_cpu::run(root, &args),
         VerifyCommand::MicroduckCpuHistory => bench::microduck_cpu::historical(root),
         VerifyCommand::HobieReplay(args) => bench::hobie_replay::run(&args),
+        VerifyCommand::MicroduckPollen(args) => bench::microduck_pollen::run(root, &args),
         VerifyCommand::AgibotSpeed(args) => bench::agibot_speed::run(root, &args),
         VerifyCommand::AgibotWarpReplay(args) => bench::agibot_warp_replay::run(root, &args),
         VerifyCommand::MjlabAgibot(args) => bench::mjlab_agibot::run(root, &args),

@@ -18,6 +18,18 @@ fn bytes(path: &Path, size: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+pub(super) fn is_pollen(root: &Path) -> Result<bool> {
+    let path = root.join("pollen_3750.txt");
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    let expected = b"4.1.0\n";
+    if bytes(&path, expected.len())?.as_slice() != expected {
+        return Err(format!("{}: expected Pollen 3750 on Warp 4.1.0", path.display()).into());
+    }
+    Ok(true)
+}
+
 pub(super) fn worlds(root: &Path) -> Result<usize> {
     let marker = bytes(&root.join("worlds.bin"), 4)?;
     let count = u32::from_le_bytes(marker.as_slice().try_into()?) as usize;
@@ -132,11 +144,22 @@ impl Checks {
     }
 
     pub(super) fn finish(self, worlds: usize, outputs: u32) -> Result<()> {
-        if !(4..=32).contains(&worlds) || !matches!(outputs, 1 | 29) {
-            return Err("expected 4 to 32 worlds and 1 critic or 29 actor outputs".into());
+        self.finish_with_features(worlds, INPUTS[0], outputs)
+    }
+
+    pub(super) fn finish_with_features(
+        self,
+        worlds: usize,
+        features: u32,
+        outputs: u32,
+    ) -> Result<()> {
+        if !(4..=32).contains(&worlds)
+            || !matches!((features, outputs), (32, 1 | 29) | (61, 14) | (76, 1))
+        {
+            return Err("expected 4 to 32 worlds and a pinned actor or critic shape".into());
         }
         let stages = [
-            ("normalized", INPUTS[0]),
+            ("normalized", features),
             ("affine0", INPUTS[1]),
             ("elu0", INPUTS[1]),
             ("affine1", INPUTS[2]),
@@ -251,10 +274,14 @@ mod tests {
     }
 
     fn complete(outputs: u32) -> Checks {
+        complete_width(32, outputs)
+    }
+
+    fn complete_width(features: usize, outputs: u32) -> Checks {
         let mut checks = Checks::default();
         let rollout = if outputs == 1 { 25 } else { 24 };
         for (name, width) in [
-            ("normalized", 32),
+            ("normalized", features),
             ("affine0", 512),
             ("elu0", 512),
             ("affine1", 256),
@@ -269,6 +296,42 @@ mod tests {
             layer.exact = layer.sizes.iter().sum();
         }
         checks
+    }
+
+    #[test]
+    fn pollen_marker_pins_the_warp_release() -> Result<()> {
+        fixture("pollen", |root| {
+            assert!(!is_pollen(root)?);
+            let marker = root.join("pollen_3750.txt");
+            fs::write(&marker, b"4.2.0\n")?;
+            assert!(is_pollen(root).is_err());
+            fs::write(&marker, b"4.1.0\n")?;
+            assert!(is_pollen(root)?);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn pollen_shapes_require_the_matching_rollout_and_minibatch_widths() -> Result<()> {
+        for (width, outputs) in [(61, 14), (76, 1)] {
+            complete_width(width as usize, outputs).finish_with_features(4, width, outputs)?;
+            assert!(
+                complete(outputs)
+                    .finish_with_features(4, width, outputs)
+                    .is_err()
+            );
+            assert!(
+                complete_width(width as usize, outputs)
+                    .finish(4, outputs)
+                    .is_err()
+            );
+        }
+        assert!(
+            complete_width(61, 1)
+                .finish_with_features(4, 61, 1)
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]

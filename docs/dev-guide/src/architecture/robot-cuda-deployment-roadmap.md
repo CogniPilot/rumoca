@@ -1408,6 +1408,26 @@ was heavily loaded. Default MJLab rates spanned 146–241, 107–167 and
 include framework overhead. Peak throughput, instruction parity,
 reset behavior after a fall and time to learn a gait remain open.
 
+#### Replaying the two learners on MuJoCo Warp 4.1
+
+The [PPO walkthrough](../../../../examples/benchmarks/robot-rl.md) pins
+the same physics release for both robots. It preserves each trainer's
+network shapes and observation timing. The 32-world SONIC 089 ordered
+check reproduced two consecutive MJLab updates on SM86, including the
+sampled actions, physics, rewards, returns, optimizer and normalization
+state. The large-width sampler separately reproduced two updates of draws
+and shuffles at 8,192 worlds on the earlier 4.2 configuration. This does
+not establish large-width trajectory parity.
+
+Pollen's released MicroDuck velocity2 task has 14 actions, distinct
+actor and critic observations, and resumes saved Adam moments. The
+four-world check reproduces the network forward passes from the
+checkpoint and minibatch captures. The next checks must advance the
+statistics after each environment step, reproduce the resumed optimizer
+and run the same rough terrain and backlash model before timing the
+two trainers against one another. Keep the linear walking measurements
+below separate from this case.
+
 #### Training throughput at 8,192 worlds
 
 The [live batch benchmark](../../../../examples/benchmarks/agibot_speed/README.md#measure-a-larger-training-batch)

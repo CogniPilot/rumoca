@@ -10,13 +10,30 @@ use std::path::{Path, PathBuf};
 const BODIES: usize = 47;
 const JOINTS: usize = 44;
 
+// Omit the extra build only for an explicit 4.1 capture. The native
+// driver checks the release again when binding the solver and witnesses.
+fn needs_lanes(capture: &Path) -> Result<bool> {
+    let marker = capture.join("mujoco_warp.txt");
+    if !marker.try_exists()? {
+        return Ok(true);
+    }
+    match fs::read(marker)?.as_slice() {
+        b"4.1.0" | b"4.1.0\n" => Ok(false),
+        b"4.2.0" | b"4.2.0\n" => Ok(true),
+        _ => anyhow::bail!("unsupported MuJoCo Warp release in {}", capture.display()),
+    }
+}
+
 /// Keep the 4.2 joint-lane kernel separate from replayed 4.1 branch kernels.
 pub(super) fn build_lanes(
     root: &Path,
     args: &NewtonInitArgs,
     output: &Path,
 ) -> Result<Option<PathBuf>> {
-    if args.mjlab_update.is_empty() || args.mjlab_recorded_physics {
+    if args.mjlab_update.is_empty()
+        || args.mjlab_recorded_physics
+        || !needs_lanes(&args.mjlab_update[1])?
+    {
         return Ok(None);
     }
     let mut device = args.device.clone();
@@ -97,4 +114,23 @@ pub(super) fn stage(
         fs::copy(build.join(&name), target.join(name))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Result, fs, needs_lanes};
+
+    #[test]
+    fn only_warp41_omits_the_joint_lane_build() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let marker = root.path().join("mujoco_warp.txt");
+        assert!(needs_lanes(root.path())?);
+        fs::write(&marker, b"4.1.0\n")?;
+        assert!(!needs_lanes(root.path())?);
+        fs::write(&marker, b"4.2.0\n")?;
+        assert!(needs_lanes(root.path())?);
+        fs::write(&marker, b"4.1")?;
+        assert!(needs_lanes(root.path()).is_err());
+        Ok(())
+    }
 }

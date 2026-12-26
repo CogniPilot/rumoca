@@ -330,7 +330,7 @@ fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::R
 }
 
 #[test]
-fn mjlab_live_worlds_require_unchecked_live_timing() {
+fn mjlab_live_worlds_require_timing_and_allow_a_sampling_check() {
     let base = &["--mjlab-update", "build", "capture", "library"][..];
     let timed = &["--mjlab-samples", "1"][..];
     let live = &["--mjlab-updates", "2"][..];
@@ -340,7 +340,7 @@ fn mjlab_live_worlds_require_unchecked_live_timing() {
     assert!(parse(&[base, live, width].concat()).is_err());
     assert!(parse(&[timed, live, width].concat()).is_err());
     let check = &["--mjlab-check-sampling", "witness"][..];
-    assert!(parse(&[base, timed, live, width, check].concat()).is_err());
+    assert!(parse(&[base, timed, live, width, check].concat()).is_ok());
     for count in ["3", "4", "8192", "8193"] {
         let flags = [base, timed, live, &["--mjlab-live-worlds", count]].concat();
         assert_eq!(parse(&flags).is_ok(), matches!(count, "4" | "8192"));

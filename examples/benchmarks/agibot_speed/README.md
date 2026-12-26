@@ -1,5 +1,8 @@
 # AgiBot step speed
 
+For a complete rollout and PPO update, start with the
+[AgiBot walkthrough](../robot-rl.md#train-an-agibot-velocity-controller).
+
 The gate measures 24 consecutive 5 ms steps of the pinned A3 Ultra fixtures.
 It compares CPU time on one logical CPU and CUDA event time for one world.
 The gate measures the production launch by default. Use
@@ -4046,9 +4049,9 @@ The atomic run checks finite state, completed updates and changes to both
 networks. Measure policy decisions across worlds per wall second, counting
 each group of four physics ticks once.
 
-The exact sampling check supports 4–32 worlds and 1–41 updates per sample. This
-keeps each permutation within a single block and the longest rollout below
-the 1,000-decision episode timeout. The task resets fallen worlds on the
+The full ordered check supports 4–32 worlds and 1–41 updates per sample.
+The longest rollout stays below the 1,000-decision episode timeout.
+The task resets fallen worlds on the
 device. A run with zero falls provides no evidence for that branch.
 
 ### Measure a larger training batch
@@ -4070,13 +4073,18 @@ nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
   --python path/to/mjlab-venv/bin/python --worlds 8192 --updates 2 --repeats 5
 ```
 
-`--mjlab-live-worlds` takes 4–8,192 worlds and excludes
-`--mjlab-check-sampling`. This option measures throughput only.
+`--mjlab-live-worlds` takes 4–8,192 worlds. Optionally pass
+`--mjlab-check-sampling` with a separate capture at the live width and
+update count. Omit `--deterministic` on this large reference capture to
+avoid recording all intermediate physics. In live mode this comparison
+covers the Gaussian draws and permutations only. Use the smaller ordered
+check above for physics, reward and optimizer comparisons.
 The 8,192-world case collects 196,608 transitions per update and
 trains on 49,152 transitions per minibatch. Beyond 32 worlds the
 sampler sorts random keys in tiles and merges the tiles across the
-entire rollout. Random number assignment and floating-point reduction
-order can differ from PyTorch. Both native modes check that the
+entire rollout. The CUDA generator reserves counters for the unused
+minibatch samples and breaks ties in the random keys. Floating-point
+reduction order can still differ. Both native modes check that the
 permutation visits every row once, the networks update, and the
 rollout and Adam state stay finite. The live run reports worlds
 that hit the solver or line search iteration budget. Other status

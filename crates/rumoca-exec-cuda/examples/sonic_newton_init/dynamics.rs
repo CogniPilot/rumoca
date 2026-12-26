@@ -4,8 +4,8 @@
 //! Bind resident kinematics, inertia, and force stages to the Newton state.
 
 use crate::{
-    CUdeviceptr, CUmodule, Result, Source, State, collision, iteration::Kernel, resident,
-    resident_limits::config, world_count, worlds,
+    CUdeviceptr, CUmodule, Result, Source, State, WarpRelease, collision, iteration::Kernel,
+    resident, resident_limits::config, world_count, worlds,
 };
 use std::collections::BTreeMap;
 
@@ -42,7 +42,8 @@ pub(crate) fn prepare(source: &Source<'_>, state: &State) -> Result<Prepared> {
     let mut buffers = bind_buffers(source, state)?;
     let collision = collision::Replay::prepare(source, &mut buffers)?;
     let mut schedule = resident::prepare_kernels(&buffers, true);
-    if !config().mjlab_update.is_empty() && !config().mjlab_recorded_physics {
+    // The optional module also selects the matching position integrator.
+    if source.warp_release == WarpRelease::Warp42 && !config().mjlab_recorded_physics {
         use_kinematics_lanes(source, &mut schedule[0][0])?;
     }
     let mut modules = BTreeMap::new();

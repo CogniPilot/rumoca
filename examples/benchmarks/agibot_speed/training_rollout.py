@@ -14,6 +14,7 @@ from math import ceil
 from pathlib import Path
 from statistics import median
 from time import perf_counter
+import tomllib
 
 import mujoco_warp as mjw
 import torch
@@ -30,25 +31,42 @@ def tensor_pointer(tensor):
     return ct.c_uint64(tensor.data_ptr())
 
 
+def signal_layout(cubin):
+    if cubin.name == "policy_signals.cubin":
+        table = tomllib.loads((cubin.parent / "generated/policy_signals_layout.toml").read_text())
+
+        def slots(name, kind, size):
+            start = table[name]
+            if not 0 <= start <= table[f"{kind.lower()}_stride"] - size:
+                raise RuntimeError(f"Out-of-bounds signal {name}")
+            return slice(start, start + size)
+
+        return table["y_stride"], table["p_stride"], table["workspace"], slots
+    # Earlier external captures used the full layout manifest.
+    manifest = json.loads(cubin.with_name("layout.json").read_text())
+    layout = manifest["layout"]
+    return (layout["y_scalars"], layout["p_scalars"], manifest["workspace_bytes"],
+            lambda *args: slot_range(layout, *args))
+
+
 class PolicySignals:
     """Exchange simulator arrays with the compiled Modelica policy signals."""
 
     def __init__(self, cubin, worlds, initial, motor_ids, joint_position, joint_velocity):
-        manifest = json.loads(cubin.with_name("layout.json").read_text())
-        layout = manifest["layout"]
+        y_stride, p_stride, workspace, slots = signal_layout(cubin)
         self.device = torch.device("cuda", wp.get_device().ordinal)
-        self.y = torch.empty((worlds, layout["y_scalars"]), dtype=torch.float64, device=self.device)
-        self.p = torch.empty((worlds, layout["p_scalars"]), dtype=torch.float64, device=self.device)
+        self.y = torch.empty((worlds, y_stride), dtype=torch.float64, device=self.device)
+        self.p = torch.empty((worlds, p_stride), dtype=torch.float64, device=self.device)
         self.status = torch.empty(worlds, dtype=torch.int32, device=self.device)
-        self.workspace = torch.empty(worlds * manifest["workspace_bytes"], dtype=torch.uint8, device=self.device)
+        self.workspace = torch.empty(worlds * workspace, dtype=torch.uint8, device=self.device)
         self.kernel = Kernel(cubin, f"{SIGNALS}_refresh_batch")
         self.launch = dimensions(ceil(worlds / 128), 128)
-        self.inputs = {name: slot_range(layout, name, "P", size) for name, size in (
+        self.inputs = {name: slots(name, "P", size) for name, size in (
             ("command", 3), ("rootQuat", 4), ("worldVelocity", 3), ("rootAngularVelocity", 3),
             ("jointPosition", 29), ("jointVelocity", 29), ("standingPosition", 29), ("action", 29),
             ("gaitTime", 1), ("rootHeight", 1),
         )}
-        self.outputs = {name: slot_range(layout, name, "Y", size) for name, size in (
+        self.outputs = {name: slots(name, "Y", size) for name, size in (
             ("observation", 32), ("trainingReward", 1), ("terminal", 1), ("motorEffort", 29),
         )}
         self.lanes = (ct.c_int(self.y.shape[1]), ct.c_int(self.p.shape[1]), ct.c_int(worlds))

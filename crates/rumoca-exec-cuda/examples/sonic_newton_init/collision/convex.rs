@@ -8,6 +8,7 @@ use super::{
     Arg, Buffers, CUdeviceptr, Kernel, ROWS, Result, Source, capsule_inputs, contact_capacity,
 };
 use crate::{
+    WarpRelease,
     sonic_convex_gjk::{geometry, launch},
     world_count, worlds,
 };
@@ -32,16 +33,17 @@ pub(super) fn bind(
         .device
         .load_cubin_or_baseline(&source.root.join("convex_gjk.cubin"), launch::LEGACY)?;
     if !crate::resident_limits::config().mjlab_update.is_empty() {
-        // MJLab pins 4.2. Older cubins implement polygon clipping for edges
-        // and can silently diverge after the first mesh contact.
+        // Require the selectable cubin so that an archive cannot silently
+        // use the wrong polygon rule after the first mesh contact.
         let (flag, bytes) = source
             .device
             .module_global(narrowphase, "SonicConvexWarp42")
-            .map_err(|e| format!("rebuild --convex-cubin with Warp 4.2 edge clipping: {e}"))?;
+            .map_err(|e| format!("rebuild --convex-cubin with selectable Warp clipping: {e}"))?;
         if bytes != size_of::<u32>() {
             return Err("invalid convex clipping selector".into());
         }
-        source.device.copy_bytes_h2d(flag, &1_u32.to_le_bytes())?;
+        let warp42 = u32::from(source.warp_release == WarpRelease::Warp42);
+        source.device.copy_bytes_h2d(flag, &warp42.to_le_bytes())?;
     }
     let publication = source
         .device

@@ -96,19 +96,46 @@ impl CudaDriver {
         self.in_context(|| self.resident_map_blocks(function, threads, shared_bytes))
     }
 
+    /// Size a logical grid from the device thread limit alone. Use this
+    /// when the assignment of items to threads is part of the algorithm.
+    /// Use `resident_blocks` for compiled kernel occupancy.
+    pub fn thread_capacity_blocks(&self, threads: u32) -> Result<u32, CudaError> {
+        const MAX_THREADS_PER_MULTIPROCESSOR: i32 = 39;
+        self.in_context(|| {
+            let mut limit = 0;
+            cuda_check(
+                unsafe {
+                    (self.device_attribute)(&mut limit, MAX_THREADS_PER_MULTIPROCESSOR, self.device)
+                },
+                "cuDeviceGetAttribute(MAX_THREADS_PER_MULTIPROCESSOR)",
+            )?;
+            thread_grid(self.multiprocessors()?, limit.max(0) as u32, threads).ok_or_else(|| {
+                CudaError::InvalidInput {
+                    operation: "thread_capacity_blocks",
+                    message: "invalid device thread capacity or block size".into(),
+                }
+            })
+        })
+    }
+
+    fn multiprocessors(&self) -> Result<u32, CudaError> {
+        const MULTIPROCESSOR_COUNT: i32 = 16;
+        let mut processors = 0;
+        cuda_check(
+            unsafe { (self.device_attribute)(&mut processors, MULTIPROCESSOR_COUNT, self.device) },
+            "cuDeviceGetAttribute(MULTIPROCESSOR_COUNT)",
+        )?;
+        Ok(processors.max(0) as u32)
+    }
+
     fn resident_map_blocks(
         &self,
         function: CUfunction,
         threads: u32,
         shared_bytes: u32,
     ) -> Result<u64, CudaError> {
-        const MULTIPROCESSOR_COUNT: i32 = 16;
-        let mut processors = 0;
+        let processors = self.multiprocessors()?;
         let mut blocks = 0;
-        cuda_check(
-            unsafe { (self.device_attribute)(&mut processors, MULTIPROCESSOR_COUNT, self.device) },
-            "cuDeviceGetAttribute(MULTIPROCESSOR_COUNT)",
-        )?;
         cuda_check(
             unsafe {
                 (self.occupancy)(
@@ -120,7 +147,7 @@ impl CudaDriver {
             },
             "cuOccupancyMaxActiveBlocksPerMultiprocessor",
         )?;
-        Ok(processors.max(0) as u64 * blocks.max(0) as u64)
+        Ok(u64::from(processors) * blocks.max(0) as u64)
     }
 
     /// Build a resident graph from the checked Map composition.
@@ -221,6 +248,11 @@ impl CudaMap<'_> {
     }
 }
 
+fn thread_grid(processors: u32, limit: u32, threads: u32) -> Option<u32> {
+    let blocks = limit.checked_div(threads)?.checked_mul(processors)?;
+    (blocks > 0 && threads <= 1024).then_some(blocks)
+}
+
 fn map_grid(entry: &CudaMapEntry<'_>, worlds: u32, resident: Option<u64>) -> Option<(u32, usize)> {
     let block = u64::from(entry.block_threads);
     let workers = u64::from(worlds) * u64::from(entry.workers_per_world);
@@ -244,6 +276,16 @@ fn map_grid(entry: &CudaMapEntry<'_>, worlds: u32, resident: Option<u64>) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logical_grid_counts_whole_blocks_per_processor() {
+        assert_eq!(thread_grid(82, 1536, 256), Some(492));
+        assert_eq!(thread_grid(82, 1536, 1024), Some(82));
+        assert_eq!(thread_grid(0, 1536, 256), None);
+        assert_eq!(thread_grid(82, 1536, 0), None);
+        assert_eq!(thread_grid(82, 1536, 1025), None);
+        assert_eq!(thread_grid(u32::MAX, 1536, 256), None);
+    }
 
     #[test]
     fn map_grid_caps_physical_threads_and_sizes_workspace() {

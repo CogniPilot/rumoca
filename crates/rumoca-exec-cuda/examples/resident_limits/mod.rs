@@ -53,7 +53,7 @@ pub(crate) struct Config {
     #[arg(long, requires = "mjlab_samples", value_parser = clap::value_parser!(u32).range(1..=41))]
     pub(crate) mjlab_updates: Option<u32>,
     /// Use only the checkpoint and initial state, with independent live trajectories.
-    #[arg(long, requires = "mjlab_updates", conflicts_with = "mjlab_check_sampling",
+    #[arg(long, requires = "mjlab_updates",
         value_parser = clap::value_parser!(u32).range(4..=8192))]
     pub(crate) mjlab_live_worlds: Option<u32>,
     /// Check random streams and ordered task signals against a separate MJLab run.

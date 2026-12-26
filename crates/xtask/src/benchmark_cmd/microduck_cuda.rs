@@ -103,7 +103,7 @@ enum CudaTarget {
     Servo,
 }
 
-fn checked(command: &mut Command) -> Result<()> {
+pub(super) fn checked(command: &mut Command) -> Result<()> {
     let status = command
         .status()
         .with_context(|| format!("start {command:?}"))?;
@@ -117,7 +117,7 @@ fn log(command: &mut Command, path: &Path) -> Result<()> {
     checked(command).with_context(|| format!("see {}", path.display()))
 }
 
-fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
+pub(super) fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
     command.env("CUDA_VISIBLE_DEVICES", "0");
     let driver = Path::new(NIX_CUDA_DRIVER);
     if driver.join("libcuda.so.1").exists() {
@@ -128,7 +128,7 @@ fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
     Ok(command)
 }
 
-fn hash(path: &Path) -> Result<String> {
+pub(super) fn hash(path: &Path) -> Result<String> {
     let mut digest = Sha256::new();
     std::io::copy(&mut File::open(path)?, &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))

@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use std::{
+    env,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -14,6 +15,9 @@ pub(crate) struct Args {
     /// Interpreter in the locked MJLab reference environment.
     #[arg(long)]
     python: PathBuf,
+    /// Compare MuJoCo and MuJoCo Warp 4.1.0 from this overlay with the pinned MJLab learner.
+    #[arg(long)]
+    warp41_libraries: Option<PathBuf>,
     #[arg(long, num_args = 1.., required = true, value_parser = clap::value_parser!(u32).range(1..))]
     worlds: Vec<u32>,
     #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
@@ -47,10 +51,10 @@ fn validate_capture(args: &Args) -> Result<()> {
     }
     if let Some(dir) = &args.capture_sampling {
         ensure!(
-            matches!(args.worlds.as_slice(), [4..=32])
+            matches!(args.worlds.as_slice(), [4..=8192])
                 && (1..=41).contains(&args.updates)
                 && args.repeats == 1,
-            "sampling capture requires --updates 1..=41 --repeats 1 and one world count from 4 to 32"
+            "sampling capture requires --updates 1..=41 --repeats 1 and one world count from 4 to 8192"
         );
         ensure!(
             !dir.try_exists()?,
@@ -60,30 +64,33 @@ fn validate_capture(args: &Args) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
-    validate_capture(args)?;
-    ensure!(
-        super::is_checkout_root(&args.mjlab)?
-            && super::git(&args.mjlab, &["rev-parse", "HEAD"])? == MJLAB_REVISION
-            && super::git(
-                &args.mjlab,
-                &["status", "--porcelain", "--untracked-files=no"]
-            )?
-            .is_empty(),
-        "expected a clean MJLab checkout at {MJLAB_REVISION}"
-    );
-    let fixture = root.join("examples/benchmarks/agibot_speed");
-    super::agibot_speed::fixture_protocol(&fixture, &args.assets)?;
+fn reference_command(fixture: &Path, args: &Args) -> Result<Command> {
+    // An overlay can also contain an older MJLab. Keep the checked source
+    // ahead of it, and let the reference check the imported physics modules.
+    let source = args.mjlab.join("src");
+    let paths = std::iter::once(&source).chain(args.warp41_libraries.iter());
     let mut command = Command::new(&args.python);
     command
         .env("MUJOCO_GL", "disable")
-        .env("PYTHONPATH", args.mjlab.join("src"))
+        .env("PYTHONPATH", env::join_paths(paths)?)
         .arg("-u")
         .arg(fixture.join("mjlab_reference.py"))
         .arg(args.assets.join("a3_089_rigid_foot_loop.xml"))
         .arg(&args.policy_signals)
+        .arg("--mjlab-source")
+        .arg(&source)
         .arg("--repeats")
         .arg(args.repeats.to_string());
+    if let Some(libraries) = &args.warp41_libraries {
+        for package in ["mujoco", "mujoco_warp"] {
+            ensure!(
+                libraries.join(package).join("__init__.py").is_file(),
+                "missing {package} in 4.1 overlay {}",
+                libraries.display()
+            );
+        }
+        command.arg("--warp41-libraries").arg(libraries);
+    }
     if let Some(steps) = args.rollout_steps {
         command.arg("--rollout-steps").arg(steps.to_string());
     } else {
@@ -101,9 +108,27 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     if args.deterministic {
         command.arg("--deterministic");
     }
-    let status = command
+    command
         .arg("--worlds")
-        .args(args.worlds.iter().map(u32::to_string))
+        .args(args.worlds.iter().map(u32::to_string));
+    Ok(command)
+}
+
+pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
+    validate_capture(args)?;
+    ensure!(
+        super::is_checkout_root(&args.mjlab)?
+            && super::git(&args.mjlab, &["rev-parse", "HEAD"])? == MJLAB_REVISION
+            && super::git(
+                &args.mjlab,
+                &["status", "--porcelain", "--untracked-files=no"]
+            )?
+            .is_empty(),
+        "expected a clean MJLab checkout at {MJLAB_REVISION}"
+    );
+    let fixture = root.join("examples/benchmarks/agibot_speed");
+    super::agibot_speed::verify_mjlab_assets(&fixture, &args.assets)?;
+    let status = reference_command(&fixture, args)?
         .status()
         .context("start the MJLab CUDA training reference")?;
     ensure!(
@@ -117,6 +142,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
 mod tests {
     use super::*;
     use clap::Parser;
+    use std::{ffi::OsStr, fs};
 
     #[derive(Parser)]
     struct Cli {
@@ -133,6 +159,40 @@ mod tests {
         Ok(cli.args)
     }
 
+    fn search_path(command: &Command) -> Vec<PathBuf> {
+        command
+            .get_envs()
+            .find(|(key, _)| *key == "PYTHONPATH")
+            .and_then(|(_, value)| value)
+            .map(|value| env::split_paths(value).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn warp_overlay_preserves_the_pinned_mjlab_checkout() -> Result<()> {
+        let fixture = Path::new("fixture");
+        let source = Path::new("mjlab").join("src");
+        let default = reference_command(fixture, &parse(&[])?)?;
+        assert_eq!(search_path(&default), std::slice::from_ref(&source));
+        assert!(!default.get_args().any(|arg| arg == "--warp41-libraries"));
+        let overlay = tempfile::tempdir()?;
+        let path = overlay.path();
+        let args = parse(&["--warp41-libraries", &path.to_string_lossy()])?;
+        for name in ["mujoco", "mujoco_warp"] {
+            assert!(reference_command(fixture, &args).is_err());
+            fs::create_dir(path.join(name))?;
+            fs::write(path.join(name).join("__init__.py"), "")?;
+        }
+        let command = reference_command(fixture, &args)?;
+        assert_eq!(search_path(&command), [source, path.to_path_buf()]);
+        let argv: Vec<_> = command.get_args().collect();
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair == [OsStr::new("--warp41-libraries"), path.as_os_str()])
+        );
+        Ok(())
+    }
+
     #[test]
     fn sampling_preserves_one_continuous_run() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -145,6 +205,11 @@ mod tests {
         assert_eq!(args.capture_sampling.as_deref(), Some(target.as_path()));
         assert!(args.deterministic);
         assert!(sample(&["--updates", "42"]).is_err());
+        let mut wide = args;
+        wide.worlds = vec![8192];
+        validate_capture(&wide)?;
+        wide.worlds = vec![8193];
+        assert!(validate_capture(&wide).is_err());
         assert!(parse(&["--capture-sampling", &path]).is_err());
         assert!(parse(&[&["8"][..], &capture].concat()).is_err());
         std::fs::create_dir(&target)?;

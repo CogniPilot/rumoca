@@ -6,7 +6,7 @@
 import argparse
 import os
 from dataclasses import asdict
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 import json
 from pathlib import Path
 from statistics import median
@@ -14,17 +14,41 @@ from time import perf_counter
 
 import torch
 import warp as wp
+import mujoco
+import mujoco_warp
 from mujoco_warp import DeterminismType, OverflowType
+import mjlab
 from mjlab.sim import Simulation
 from mjlab.tasks.velocity.config.g1.env_cfgs import unitree_g1_flat_env_cfg
 from mjlab.tasks.velocity.config.g1.rl_cfg import unitree_g1_ppo_runner_cfg
 from mjlab.utils.torch import configure_torch_backends
+import rsl_rl
 from rsl_rl.algorithms import PPO
 
 from reference import load, start_state
 from training_rollout import PolicySignals, Sonic089Rollout, TrainingProfile, train
 
-VERSIONS = {"mujoco-core": "4.2.0", "mujoco-warp": "4.2.0", "rsl-rl-lib": "5.5.2", "warp-lang": "1.20.1"}
+
+def verify_reference(source, libraries):
+    """Reject stale modules even when version metadata on sys.path looks correct."""
+    release = "4.1.0" if libraries is not None else "4.2.0"
+    core = "mujoco" if libraries is not None else "mujoco-core"
+    if source is not None and Path(mjlab.__file__).resolve().parent != (source / "mjlab").resolve():
+        raise RuntimeError(f"Expected MJLab from {source}, found {mjlab.__file__}")
+    for name, module, expected in (
+        (core, mujoco, release), ("mujoco-warp", mujoco_warp, release),
+        ("rsl-rl-lib", rsl_rl, "5.5.2"), ("warp-lang", wp, "1.20.1"),
+    ):
+        package = distribution(name)
+        actual = Path(module.__file__).resolve().parent
+        installed = Path(package.locate_file(module.__name__)).resolve()
+        if package.version != expected or actual != installed:
+            raise RuntimeError(f"Expected {name} {expected} at {installed}, found {package.version} and {actual}")
+        if libraries is not None and name in (core, "mujoco-warp"):
+            if actual != (libraries / module.__name__).resolve():
+                raise RuntimeError(f"Expected {name} from {libraries}, found {actual}")
+    if (mujoco.mj_versionString(), mujoco_warp.__version__, wp.__version__) != (release, release, "1.20.1"):
+        raise RuntimeError(f"Expected MuJoCo and MuJoCo Warp {release} with Warp 1.20.1")
 
 
 class CaptureSimulation(Simulation):
@@ -186,7 +210,8 @@ def measure(args, worlds):
                 measurement="rollout" if args.rollout_steps else "rollout and PPO", decision_seconds=seconds,
                 physics=asdict(task.sim.mujoco), policy=config,
                 transitions_per_second=median(row["transitions_per_wall_second"] for row in samples),
-                samples=samples, device=torch.cuda.get_device_name(), simulator="MJLab CUDA graph",
+                samples=samples, device=torch.cuda.get_device_name(),
+                simulator="MJLab CUDA graph" if args.warp41_libraries is None else "MJLab Warp 4.1 compatibility",
                 mujoco_warp=version("mujoco-warp"), rsl_rl=version("rsl-rl-lib"))
 
 
@@ -194,6 +219,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xml", type=Path)
     parser.add_argument("signals", type=Path)
+    parser.add_argument("--mjlab-source", type=Path)
+    parser.add_argument("--warp41-libraries", type=Path)
     parser.add_argument("--worlds", nargs="+", required=True, type=int)
     parser.add_argument("--updates", type=int, default=3)
     parser.add_argument("--repeats", type=int, default=3)
@@ -206,6 +233,7 @@ def main():
     args = parser.parse_args()
     if args.deterministic and args.capture_policy is None and args.capture_sampling is None:
         parser.error("--deterministic requires --capture-policy or --capture-sampling")
+    verify_reference(args.mjlab_source, args.warp41_libraries)
     if args.capture_policy is not None:
         if args.updates != 1 or args.repeats != 1 or args.profile or args.rollout_steps is not None:
             parser.error("--capture-policy requires --updates 1 --repeats 1 without --profile or --rollout-steps")
@@ -215,18 +243,18 @@ def main():
     if args.capture_sampling is not None:
         if not 1 <= args.updates <= 41 or args.repeats != 1 or args.profile or args.rollout_steps is not None:
             parser.error("--capture-sampling requires --updates 1..41 --repeats 1 without --profile or --rollout-steps")
-        if len(args.worlds) != 1 or not 4 <= args.worlds[0] <= 32:
-            parser.error("--capture-sampling requires one --worlds count from 4 to 32")
+        if len(args.worlds) != 1 or not 4 <= args.worlds[0] <= 8192:
+            parser.error("--capture-sampling requires one --worlds count from 4 to 8192")
         args.capture_sampling.mkdir(parents=True)
-    versions = {name: version(name) for name in VERSIONS}
-    if versions != VERSIONS:
-        raise RuntimeError(f"Expected locked reference packages {VERSIONS}, found {versions}")
     configure_torch_backends()
     wp.init()
     for worlds in args.worlds:
         result = measure(args, worlds)
         if result is not None:
             print(json.dumps(result), flush=True)
+        else:
+            directory = args.capture_policy or args.capture_sampling
+            (directory / "mujoco_warp.txt").write_text(f"{mujoco_warp.__version__}\n", encoding="ascii")
 
 
 if __name__ == "__main__":

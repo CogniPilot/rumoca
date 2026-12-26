@@ -1,5 +1,10 @@
 # MicroDuck training benchmark
 
+To resume Pollen's released rough-terrain walking policy at iteration 3750,
+follow the [PPO walkthrough](../robot-rl.md#resume-a-microduck-walking-policy).
+It pins the trainer that produced the bundle. The broader task survey below
+uses a different revision.
+
 The target is a cold Rumoca export in 10 seconds or less, followed by
 training at least 10 times faster than MuJoCo Warp to the same held-out
 policy score.

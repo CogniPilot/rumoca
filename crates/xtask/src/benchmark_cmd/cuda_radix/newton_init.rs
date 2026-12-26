@@ -188,7 +188,7 @@ pub(crate) struct NewtonInitArgs {
     /// Drive the resident plant with the generated velocity task and hosted actor.
     #[arg(long, requires = "standalone_rollout")]
     policy_build: Option<PathBuf>,
-    /// Verify one 24-decision MJLab PPO update using a 4.1 model trace and 4.2 policy capture.
+    /// Verify one 24-decision MJLab PPO update using a 4.1 model trace and a 4.1 or 4.2 capture.
     #[arg(long, num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
         requires_all = ["standalone_rollout", "trace"],
         conflicts_with_all = ["ppo_epochs", "rollout_samples", "estimate_time", "calibrate_gradient"])]
@@ -201,13 +201,13 @@ pub(crate) struct NewtonInitArgs {
     #[arg(long, requires = "mjlab_samples", value_parser = clap::value_parser!(u32).range(1..=41))]
     mjlab_updates: Option<u32>,
     /// Time independent worlds initialized from the captured pose, with live sampling.
-    #[arg(long, requires = "mjlab_updates", conflicts_with = "mjlab_check_sampling",
+    #[arg(long, requires = "mjlab_updates",
         value_parser = clap::value_parser!(u32).range(4..=8192))]
     mjlab_live_worlds: Option<u32>,
     /// Check random streams and ordered task signals against a separate MJLab run.
     #[arg(long, requires = "mjlab_updates")]
     mjlab_check_sampling: Option<PathBuf>,
-    /// Diagnose the MJLab update with recorded 4.2 tick states in place of native Newton.
+    /// Diagnose the MJLab update with recorded tick states in place of native Newton.
     #[arg(long, requires = "mjlab_update")]
     mjlab_recorded_physics: bool,
     /// Policy decisions per episode. Choose 6 (24 physics ticks) or 24 (96 ticks).

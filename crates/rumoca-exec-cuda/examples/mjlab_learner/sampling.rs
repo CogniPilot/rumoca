@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! ATen Philox stream layout for small batches and a scalable timing sampler.
+//! ATen Philox stream layout for both captured and live batches.
 //! The only random inputs consumed by the graph are generated on device.
+
+mod plan;
 
 use super::{
     Buffer, EPOCHS, MAX_LIVE_WORLDS, MINIBATCHES, Result, STEPS, launch,
     rollout::{ACTIONS, Rollout},
     update_checks::check_tensor,
 };
+use plan::{Plan, THREADS};
 use rumoca_exec_cuda::{CUfunction, CUstream, CudaDriver};
 use std::{
     fs,
@@ -21,42 +24,10 @@ const MINIBATCH_DRAWS: u32 = (EPOCHS * MINIBATCHES) as u32;
 const TILE: u32 = 1024;
 const _: () = assert!(MAX_LIVE_WORLDS * DRAWS < (1 << 18));
 
-// Every CUDA distribution call in this shape range reserves four words
-// per subsequence. RSL-RL also samples (and discards) a Gaussian at each
-// optimizer step. The equal-key shuffle reserves another 'rows' words.
-fn base_offset(rows: u32, update: u32) -> u32 {
-    update * (4 * (DRAWS + 1 + MINIBATCH_DRAWS) + rows)
-}
-
-fn verify_offsets(states: &[u8], rows: u32, updates: u32) -> Result<()> {
-    let calls = DRAWS + MINIBATCH_DRAWS;
-    let (pairs, rest) = states.as_chunks::<16>();
-    if !rest.is_empty() || pairs.len() != (calls * updates) as usize {
-        return Err("incorrect number of MJLab RNG states".into());
-    }
-    for (i, pair) in pairs.iter().enumerate() {
-        let call = i as u32 % calls;
-        let shuffle = if call < DRAWS { 0 } else { 4 + rows };
-        let offset = base_offset(rows, i as u32 / calls) + 4 * call + shuffle;
-        let expected = [u64::from(SEED), u64::from(offset)].map(u64::to_le_bytes);
-        if pair != expected.as_flattened() {
-            return Err(format!("unexpected MJLab seed or Philox offset at draw {i}").into());
-        }
-    }
-    Ok(())
-}
-
-// Match the collision budget of ATen's CUDA randperm (Randperm.cu).
-fn key_bits(rows: u32) -> u32 {
-    let n = f64::from(rows);
-    (n - (6.0 * n * n + 1.0) / (12.0 * 0.9_f64.ln()))
-        .log2()
-        .ceil() as u32
-}
-
 pub(super) struct Sampler {
     pub(super) updates: u32,
     pub(super) seed_only: bool,
+    plan: Plan,
     noise: CUfunction,
     shuffle: CUfunction,
     merge: Option<(CUfunction, CUfunction)>,
@@ -80,14 +51,18 @@ impl Sampler {
         if !(1..=41).contains(&updates) || !(4..=limit).contains(&worlds) {
             return Err("unsupported MJLab sampling dimensions".into());
         }
+        let plan = Plan::new(worlds as u32, driver.thread_capacity_blocks(THREADS)?);
+        let witness = witness
+            .map(|dir| Witness::load(dir, &plan, updates, seed_only))
+            .transpose()?;
         let module = driver.load_cubin(&build.join("mlp_sampling.cubin"))?;
         let (noise, shuffle, merge) = if worlds > 32 {
             (
-                "mlp_noise_grid",
-                "mlp_shuffle_tiles",
+                "mlp_noise_strided",
+                "mlp_shuffle_strided_tiles",
                 Some((
                     driver.get_function(module, "mlp_shuffle_merge")?,
-                    driver.get_function(module, "mlp_shuffle_ids")?,
+                    driver.get_function(module, "mlp_shuffle_runs")?,
                 )),
             )
         } else {
@@ -96,19 +71,21 @@ impl Sampler {
         Ok(Self {
             updates,
             seed_only,
+            plan,
             noise: driver.get_function(module, noise)?,
             shuffle: driver.get_function(module, shuffle)?,
             merge,
-            witness: witness
-                .map(|dir| Witness::load(dir, worlds, updates))
-                .transpose()?,
+            witness,
         })
     }
 
     pub(super) fn fill(&self, rollout: &Rollout<'_>, update: u32) -> Result<()> {
         let driver = rollout.noise.driver;
         let count = DRAWS * rollout.worlds;
-        let offset = base_offset(count, update);
+        if count != self.plan.rows || update >= self.updates {
+            return Err("unexpected live sample dimensions or update".into());
+        }
+        let offset = self.plan.base(update);
         if let Some((merge, ids)) = self.merge {
             return self.fill_live(rollout, offset, count, merge, ids);
         }
@@ -117,7 +94,7 @@ impl Sampler {
             self.noise,
             CUstream::null(),
             DRAWS,
-            256,
+            THREADS,
             &[&rollout.noise],
             &[SEED, offset, rollout.worlds * ACTIONS],
         )?;
@@ -126,9 +103,9 @@ impl Sampler {
             self.shuffle,
             CUstream::null(),
             1,
-            256,
+            THREADS,
             &[&rollout.permutation],
-            &[SEED, offset + 4 * DRAWS, count, key_bits(count)],
+            &[SEED, self.plan.keys_at(offset), count, self.plan.bits],
         )
     }
 
@@ -151,21 +128,27 @@ impl Sampler {
             driver,
             self.noise,
             stream,
-            DRAWS * width.div_ceil(256),
-            256,
+            self.plan.noise_blocks(),
+            THREADS,
             &[&rollout.noise],
-            &[SEED, offset, width, DRAWS],
+            &[SEED, offset, width, DRAWS, self.plan.noise_words()],
         )?;
         launch(
             driver,
             self.shuffle,
             stream,
             count.div_ceil(TILE),
-            256,
+            THREADS,
             &[a],
-            &[SEED, offset + 4 * DRAWS, count],
+            &[
+                SEED,
+                self.plan.keys_at(offset),
+                count,
+                self.plan.key_stride(),
+                self.plan.bits,
+            ],
         )?;
-        let grid = count.div_ceil(256);
+        let grid = count.div_ceil(THREADS);
         let (mut source, mut target) = (a, b);
         let mut span = TILE;
         while span < count {
@@ -174,7 +157,7 @@ impl Sampler {
                 merge,
                 stream,
                 grid,
-                256,
+                THREADS,
                 &[source, target],
                 &[count, span],
             )?;
@@ -186,9 +169,9 @@ impl Sampler {
             ids,
             stream,
             grid,
-            256,
+            THREADS,
             &[source, &rollout.permutation],
-            &[count],
+            &[count, SEED, self.plan.ties_at(offset)],
         )
     }
 
@@ -213,9 +196,8 @@ impl Sampler {
         atomic: bool,
     ) -> Result<()> {
         if self.seed_only {
-            return rollout.audit_permutation();
-        }
-        if update == 0 {
+            rollout.audit_permutation()?;
+        } else if update == 0 {
             let dir = capture.join("rollout");
             rollout.noise.verify(&dir, "noise")?;
             permutation(
@@ -249,29 +231,36 @@ struct Witness {
 }
 
 impl Witness {
-    fn load(dir: &Path, worlds: usize, updates: u32) -> Result<Self> {
-        let rows = worlds * STEPS * updates as usize;
-        verify_offsets(
-            &fs::read(dir.join("states.bin"))?,
-            (worlds * STEPS) as u32,
-            updates,
-        )?;
+    fn load(dir: &Path, plan: &Plan, updates: u32, seed_only: bool) -> Result<Self> {
+        let rows = plan.rows as usize * updates as usize;
+        let worlds = plan.rows / DRAWS;
+        plan.verify(&fs::read(dir.join("states.bin"))?, updates)?;
         let permutation = fs::read(dir.join("permutation.bin"))?;
         let mode = fs::read(dir.join("deterministic.bin"))?;
-        if fs::read(dir.join("worlds.bin"))? != (worlds as u32).to_le_bytes()
+        if fs::read(dir.join("worlds.bin"))? != worlds.to_le_bytes()
             || fs::read(dir.join("updates.bin"))? != updates.to_le_bytes()
             || permutation.len() != rows * 4
             || !matches!(mode.as_slice(), [0] | [1])
         {
             return Err("invalid MJLab sampling capture".into());
         }
+        // The live launch uses a smaller policy checkpoint. Only the RNG
+        // inputs are comparable to a sampling witness at the larger width.
+        let ordered = !seed_only && mode == [1];
+        let signals = |name| {
+            if seed_only {
+                Ok(Vec::new())
+            } else {
+                super::verify::load(dir, name, rows)
+            }
+        };
         Ok(Self {
             root: dir.to_path_buf(),
             noise: super::verify::load(dir, "noise", rows * ACTIONS as usize)?,
             permutation,
-            rewards: super::verify::load(dir, "rewards", rows)?,
-            dones: super::verify::load(dir, "dones", rows)?,
-            ordered: mode == [1],
+            rewards: signals("rewards")?,
+            dones: signals("dones")?,
+            ordered,
         })
     }
 
@@ -302,35 +291,5 @@ impl Witness {
             i + 1
         );
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reserve_every_rsl_draw_and_collision_shuffle() {
-        assert_eq!(base_offset(96, 0), 0);
-        assert_eq!(base_offset(96, 1), 276);
-        assert_eq!(base_offset(768, 2), 1896);
-        assert_eq!(key_bits(96), 16);
-        assert_eq!(key_bits(768), 22);
-    }
-
-    #[test]
-    fn detect_drift_even_in_discarded_minibatch_draws() {
-        let mut states = Vec::new();
-        for base in [0u64, 276] {
-            for offset in (0..96).step_by(4).chain((196..276).step_by(4)) {
-                states.extend(42u64.to_le_bytes());
-                states.extend((base + offset).to_le_bytes());
-            }
-        }
-        assert!(verify_offsets(&states, 96, 2).is_ok());
-        assert!(verify_offsets(&states, 768, 2).is_err());
-        assert!(verify_offsets(&states[1..], 96, 2).is_err());
-        states[16 * 43 + 8] ^= 4;
-        assert!(verify_offsets(&states, 96, 2).is_err());
     }
 }

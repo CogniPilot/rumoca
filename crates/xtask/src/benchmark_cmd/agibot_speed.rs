@@ -118,10 +118,19 @@ fn median(mut samples: Vec<f64>) -> Result<f64> {
     Ok((samples[index] + samples[(samples.len() - 1) / 2]) * 0.5)
 }
 
-pub(super) fn fixture_protocol(fixture: &Path, assets: &Path) -> Result<String> {
-    let pins = fs::read_to_string(fixture.join("SHA256SUMS"))?;
+fn verify_assets(pins: &str, assets: &Path, include_modelica: bool) -> Result<()> {
+    let mut has_mjcf = false;
     for line in pins.lines() {
         let (expected, relative) = line.split_once("  ").context("invalid SHA256SUMS row")?;
+        if !include_modelica
+            && matches!(
+                relative,
+                "AgibotA3UltraP1.mo" | "Sonic089CollisionGeometry.mo"
+            )
+        {
+            continue;
+        }
+        has_mjcf |= relative == "a3_089_rigid_foot_loop.xml";
         let path = assets.join(relative);
         let mut digest = Sha256::new();
         std::io::copy(
@@ -134,6 +143,18 @@ pub(super) fn fixture_protocol(fixture: &Path, assets: &Path) -> Result<String> 
             path.display()
         );
     }
+    ensure!(has_mjcf, "missing AgiBot MJCF pin");
+    Ok(())
+}
+
+pub(super) fn verify_mjlab_assets(fixture: &Path, assets: &Path) -> Result<()> {
+    let pins = fs::read_to_string(fixture.join("SHA256SUMS"))?;
+    verify_assets(&pins, assets, false)
+}
+
+fn fixture_protocol(fixture: &Path, assets: &Path) -> Result<String> {
+    let pins = fs::read_to_string(fixture.join("SHA256SUMS"))?;
+    verify_assets(&pins, assets, true)?;
     Ok(format!(
         "a3-089-5ms-24-steps-1-world-v1:{:x}",
         Sha256::digest(pins)
@@ -585,6 +606,30 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mjlab_requires_the_pinned_mjcf_and_meshes_only() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path();
+        let mut pins = String::new();
+        for name in [
+            "a3_089_rigid_foot_loop.xml",
+            "mesh.STL",
+            "AgibotA3UltraP1.mo",
+        ] {
+            pins.push_str(&format!("{:x}  {name}\n", Sha256::digest(name)));
+            if !name.ends_with(".mo") {
+                fs::write(path.join(name), name)?;
+            }
+        }
+        fs::write(path.join("SHA256SUMS"), pins)?;
+        verify_mjlab_assets(path, path)?;
+        assert!(fixture_protocol(path, path).is_err());
+        fs::write(path.join("mesh.STL"), "changed")?;
+        assert!(verify_mjlab_assets(path, path).is_err());
+        assert!(verify_assets("", path, false).is_err());
+        Ok(())
+    }
 
     #[test]
     fn speed_gate_rejects_losses_and_regressions_separately() {
