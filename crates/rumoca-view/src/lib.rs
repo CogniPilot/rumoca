@@ -10,6 +10,7 @@ pub use motion::Tachometers;
 mod pacing;
 pub use pacing::StepPacer;
 pub mod actions;
+pub mod chart;
 pub const UI_FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf");
 mod generated;
 mod outputs;

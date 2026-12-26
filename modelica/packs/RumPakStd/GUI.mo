@@ -1,5 +1,17 @@
 within RumPakStd;
-package GUI "Control layouts shared by standard entities"
+package GUI "Standard world instruments and entity controls"
+  model Charts "Survey extents of the standard worlds in their local east and north axes"
+    import Rumoca.GUI.ChartLayer;
+    parameter Rumoca.GUI.MapStyle style;
+    parameter ChartLayer ocean(span=350, bathymetry=true, world="RumPakStd.Worlds.Ocean.World", west=-250, south=-250, east=250, north=250);
+    parameter ChartLayer airport(span=2500, world="RumPakStd.Worlds.PurdueAirport.World", west=-2500, south=-1850, east=2500, north=1850);
+    parameter ChartLayer city(span=80, world="RumPakStd.Worlds.City.World", west=-72, south=-48, east=72, north=48);
+    parameter ChartLayer farm(span=360, world="RumPakStd.Worlds.Farm.World", west=-640, south=-520, east=520, north=640);
+    parameter ChartLayer park(span=380, world="RumPakStd.Worlds.McAllisterPark.World", west=-640, south=-520, east=520, north=640);
+    parameter ChartLayer basin(span=45, world="RumPakStd.Worlds.IihrWaveBasin.Basin", west=-8, south=-14, east=40, north=14);
+    parameter ChartLayer tunnel(span=24, world="RumPakStd.Worlds.AucklandTwistedWindTunnel.TestSection", west=-12, south=-8, east=12, north=8);
+  end Charts;
+
   model Powerboat "Shared single-lever helm"
     import Rumoca.GUI.Control;
     import Rumoca.GUI.Readout;

@@ -1,5 +1,6 @@
 use super::{Action, Catalog, Panel, Picker, Screen, lobby};
 use bevy::{picking::hover::Hovered, prelude::*};
+use rumoca_view::actions::{LAYOUT, TIMELINE};
 
 pub const BASE: Color = Color::srgb_u8(7, 29, 39);
 pub(super) const CARD: Color = Color::srgb_u8(14, 43, 56);
@@ -270,23 +271,67 @@ pub(super) fn heading(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
     }
     super::instruments::readouts(p, s);
 }
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Viewport {
+    pub size: Vec2,
+    pub rows: usize,
+    pub stacked: bool,
+}
+
+impl Viewport {
+    pub fn fit(window: Vec2, map: bool, timeline: bool) -> (Self, f32) {
+        let gap = LAYOUT.margin;
+        let body = if timeline {
+            Vec2::new(TIMELINE.width as f32, LAYOUT.min_timeline_height)
+        } else if map {
+            Vec2::new(LAYOUT.dock_width, LAYOUT.min_map_height)
+        } else {
+            Vec2::new(LAYOUT.dock_width, 320.)
+        };
+        let minimum = body + Vec2::new(gap * 2., LAYOUT.dock_height + 3. * gap);
+        let scale = (window / minimum).min_element().clamp(0.5, 1.);
+        let size = window / scale;
+        let stacked = size.x < LAYOUT.dock_width + body.x + gap * 3.;
+        let rows = ((size.y - 236.) / 48.).clamp(2., 9.) as usize;
+        (
+            Self {
+                size,
+                stacked,
+                rows,
+            },
+            scale,
+        )
+    }
+}
+
 pub fn refresh(
     mut commands: Commands,
     s: Res<Picker>,
     c: Res<Catalog>,
     browser: Res<lobby::Browser>,
+    server: Res<AssetServer>,
     runtime: Res<super::live::Runtime>,
-    mut previous: Local<Option<(bool, usize)>>,
+    mut previous: Local<Option<(bool, Viewport)>>,
+    mut scale: ResMut<UiScale>,
     windows: Query<&Window>,
     old: Query<Entity, With<Panel>>,
 ) {
     let controls = runtime.controls();
     let ready = controls.is_some();
-    let size = windows
+    let window = windows
         .iter()
         .next()
-        .map_or(6, |w| ((w.height() - 236.) / 48.).clamp(2., 9.) as usize);
-    let layout = Some((ready, size));
+        .map_or(Vec2::new(1180., 760.), |w| Vec2::new(w.width(), w.height()));
+    let (viewport, ratio) = Viewport::fit(window, s.overlay.map, s.overlay.timeline);
+    let ratio = if s.screen == Screen::Running {
+        ratio
+    } else {
+        (window.x / 660.).min(window.y / 540.).clamp(0.5, 1.)
+    };
+    if scale.0 != ratio {
+        scale.0 = ratio;
+    }
+    let layout = Some((ready, viewport));
     if !s.is_changed()
         && *previous == layout
         && !(s.screen == Screen::Rooms && browser.is_changed())
@@ -322,7 +367,7 @@ pub fn refresh(
         ))
         .with_children(|root| {
             if run {
-                super::overlay::render(root, &s, &c, controls, size);
+                super::overlay::render(root, &s, &c, controls, viewport, &server);
                 return;
             }
             root.spawn((
@@ -359,4 +404,28 @@ pub fn refresh(
                 _ => list(p, &s, &c),
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_viewports_reserve_space_for_the_dock() {
+        for window in [
+            Vec2::new(600., 386.),
+            Vec2::new(390., 715.),
+            Vec2::new(844., 390.),
+        ] {
+            let (view, ratio) = Viewport::fit(window, true, false);
+            assert!(
+                view.size.y + 0.1
+                    >= LAYOUT.min_map_height + LAYOUT.dock_height + 3. * LAYOUT.margin
+            );
+            assert!(view.size.x + 0.1 >= LAYOUT.dock_width + 2. * LAYOUT.margin);
+            assert!(ratio <= 1.);
+        }
+        assert!(Viewport::fit(Vec2::new(600., 386.), true, false).0.stacked);
+        assert!(!Viewport::fit(Vec2::new(1180., 760.), true, false).0.stacked);
+    }
 }

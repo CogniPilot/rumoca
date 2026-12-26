@@ -5,6 +5,12 @@
 use super::{Choice, Role, Widget};
 use serde::{Deserialize, Serialize};
 
+pub const LAYOUT: super::SessionLayout = super::SessionLayout {
+    {%- for field, rust in [["headingWidth","heading_width"],["dockWidth","dock_width"],["margin","margin"],["dockHeight","dock_height"],["panelInset","panel_inset"],["tabHeight","tab_height"],["tabGap","tab_gap"],["minMapHeight","min_map_height"],["minTimelineHeight","min_timeline_height"]] %}
+    {{ rust }}: {{ flat.variables["layout." ~ field].binding.Literal.value.Integer }}.0,
+    {%- endfor %}
+};
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialOrd, Ord, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Id {

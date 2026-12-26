@@ -1,4 +1,4 @@
-import widgets from './gui-actions.mjs';
+import widgets, {layout} from './gui-actions.mjs';
 import {localTimeline} from './world-hud.mjs';
 import {acceptsSceneKey} from './presentation-system.mjs';
 import {preferences, section} from './session-controls.mjs';
@@ -37,6 +37,8 @@ function keyGuide(panel) {
 }
 
 export function sessionHud({canvas, signal, camera, gl, redraw, placement, environment}) {
+  const main = document.querySelector('main');
+  for (const [name,value] of Object.entries(layout)) main.style.setProperty('--'+name, value/16+'rem');
   const header = document.querySelector('.heading'), dock = document.querySelector('.camera');
   const renderer = byId('sceneRenderer'), reset = byId('resetView');
   const initial = renderer.value;

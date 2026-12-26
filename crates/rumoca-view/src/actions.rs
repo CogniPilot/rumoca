@@ -1,7 +1,19 @@
 //! Shared commands, menu hierarchy and shortcuts from Rumoca.GUI.Default.
 mod generated;
 use generated::WIDGETS;
-pub use generated::{Id, PHASES, Phase, RANGES, TIMELINE};
+pub use generated::{Id, LAYOUT, PHASES, Phase, RANGES, TIMELINE};
+
+pub struct SessionLayout {
+    pub heading_width: f32,
+    pub dock_width: f32,
+    pub margin: f32,
+    pub dock_height: f32,
+    pub panel_inset: f32,
+    pub tab_height: f32,
+    pub tab_gap: f32,
+    pub min_map_height: f32,
+    pub min_timeline_height: f32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pattern {

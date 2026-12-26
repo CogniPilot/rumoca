@@ -63,6 +63,18 @@ fn shared() -> Vec<Projection> {
         template,
         output,
     })
+    .chain([
+        Projection {
+            model: String::from("RumPakStd.GUI.Charts"),
+            template: "charts.mjs",
+            output: format!("{VIEWER}/gui-charts.mjs"),
+        },
+        Projection {
+            model: String::from("RumPakStd.GUI.Charts"),
+            template: "charts.rs",
+            output: format!("{VIEW}/chart/generated.rs"),
+        },
+    ])
     .collect()
 }
 

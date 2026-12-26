@@ -5,8 +5,8 @@ use super::{
     ui::{self, CARD, EDGE, FIELD, MINT, SELECT, TEXT, button, full},
 };
 use bevy::prelude::*;
-use rumoca_view::Panel;
 use rumoca_view::actions::Id;
+use rumoca_view::{Panel, actions::LAYOUT};
 
 #[derive(Default)]
 pub(super) struct Display {
@@ -17,6 +17,7 @@ pub(super) struct Display {
     pub sticks: bool,
     pub compass: bool,
     pub map: bool,
+    pub chart: rumoca_view::chart::View,
     pub physics: bool,
     pub timeline: bool,
     pub freeze: bool,
@@ -48,6 +49,7 @@ impl Display {
         self.timeline = false;
         self.freeze = false;
         self.window = default();
+        self.chart = default();
         self.clear += 1;
         self.reset_view();
     }
@@ -84,7 +86,10 @@ impl Picker {
                 d.compact = false;
             }
             Id::Compass => d.compass = !d.compass,
-            Id::Map => d.map = !d.map,
+            Id::Map => {
+                d.map = !d.map;
+                d.section = None;
+            }
             Id::Physics => d.physics = !d.physics,
             Id::Quality | Id::Speed | Id::Sky | Id::Wind | Id::Volume => d.preferences.advance(id),
             Id::Sound | Id::Radio => {}
@@ -189,7 +194,7 @@ pub(super) fn card(width: f32) -> (Node, BackgroundColor, BorderColor) {
             width: px(width),
             max_width: percent(96),
             flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(12)),
+            padding: UiRect::all(px(LAYOUT.panel_inset)),
             row_gap: px(6),
             border: UiRect {
                 left: px(3),
@@ -211,18 +216,32 @@ pub(super) fn render(
     s: &Picker,
     c: &Catalog,
     controls: Option<&Panel>,
-    size: usize,
+    viewport: ui::Viewport,
+    server: &AssetServer,
 ) {
-    root.spawn(card(404.)).with_children(|p| {
-        ui::heading(p, s, c);
-        drawer::shortcuts(p, s, c, controls);
-    });
-    navigation::render(root, s, c);
+    let drawer = s.overlay.section.is_some();
+    let stacked = viewport.stacked;
+    let timeline = s.overlay.timeline && !(stacked && drawer);
+    let navigation = !drawer || !stacked;
+    let occupied = drawer || timeline || s.overlay.map;
+    if !(occupied && stacked) {
+        root.spawn(card(LAYOUT.heading_width)).with_children(|p| {
+            ui::heading(p, s, c);
+            drawer::shortcuts(p, s, c, controls);
+        });
+    }
+    if navigation
+        && (!timeline
+            || viewport.size.y
+                > LAYOUT.min_map_height + LAYOUT.min_timeline_height + 3. * LAYOUT.margin)
+    {
+        navigation::render(root, s, c, server);
+    }
     root.spawn(Node {
         position_type: PositionType::Absolute,
-        left: px(16),
-        bottom: px(16),
-        width: px(432),
+        left: px(LAYOUT.margin),
+        bottom: px(LAYOUT.margin),
+        width: px(LAYOUT.dock_width),
         max_width: percent(96),
         row_gap: px(5),
         flex_direction: FlexDirection::Column,
@@ -230,21 +249,28 @@ pub(super) fn render(
     })
     .with_children(|dock| {
         if let Some(id) = s.overlay.section {
-            dock.spawn(card(432.))
-                .with_children(|p| drawer::render(p, s, c, controls, size, id));
+            dock.spawn(card(LAYOUT.dock_width))
+                .with_children(|p| drawer::render(p, s, c, controls, viewport.rows, id));
         }
-        let (mut base, bg, border) = card(432.);
+        let (mut base, bg, border) = card(LAYOUT.dock_width);
         base.flex_direction = FlexDirection::Row;
         base.padding = UiRect::all(px(5));
-        base.column_gap = px(3);
+        base.column_gap = px(LAYOUT.tab_gap);
         dock.spawn((base, bg, border)).with_children(|tabs| {
             for id in Id::Root.children() {
                 let tint = if s.active(id) { SELECT } else { CARD };
-                button(tabs, id.widget().label, Action::Hud(id), tint, TEXT, 38.);
+                button(
+                    tabs,
+                    id.widget().label,
+                    Action::Hud(id),
+                    tint,
+                    TEXT,
+                    LAYOUT.tab_height,
+                );
             }
         });
     });
-    if s.overlay.timeline {
+    if timeline {
         instruments::timeline(root, s);
     }
 }

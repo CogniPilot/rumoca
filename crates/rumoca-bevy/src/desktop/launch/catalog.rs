@@ -98,6 +98,8 @@ pub struct Item {
     #[serde(skip)]
     pub files: Vec<String>,
     #[serde(skip)]
+    pub chart: Option<String>,
+    #[serde(skip)]
     pub links: Vec<String>,
     #[serde(skip)]
     pub tiles: Vec<Tile>,
@@ -298,6 +300,14 @@ fn read_item(host: &Host, path: &Path, dir: &Path, package: &str) -> Result<Item
         .as_ref()
         .map(|p| sim.join(p))
         .unwrap_or_else(|| path.join("Resources/Visualization"));
+    if let Some(layer) = rumoca_view::chart::layer(&item.model) {
+        let source = visuals.join(layer.file);
+        if source.is_file() {
+            let file = format!("{}-{}", item.id, layer.file);
+            fs::copy(source, dir.join(&file))?;
+            item.chart = Some(file);
+        }
+    }
     let manifest = visuals.join("manifest.json");
     if manifest.is_file() {
         item.surfaces = serde_json::from_slice(&fs::read(manifest)?)?;

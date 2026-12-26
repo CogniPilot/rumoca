@@ -2,6 +2,18 @@
 use super::{Choice, Role, Widget};
 use serde::{Deserialize, Serialize};
 
+pub const LAYOUT: super::SessionLayout = super::SessionLayout {
+    heading_width: 404.0,
+    dock_width: 432.0,
+    margin: 16.0,
+    dock_height: 52.0,
+    panel_inset: 12.0,
+    tab_height: 38.0,
+    tab_gap: 3.0,
+    min_map_height: 400.0,
+    min_timeline_height: 420.0,
+};
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialOrd, Ord, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Id {
