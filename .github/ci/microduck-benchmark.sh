@@ -3,6 +3,8 @@
 #   prepare  build Pollen's reference app and install the comparison's packages
 #   capture  record Pollen's constraint reference from the served app
 #   compile  compile the suite's FMUs with RUMOCA_BIN (and BASELINE_BIN if set)
+#            (BASELINE_BIN must be built from a commit that has the fmi-ls-wasm-kernel
+#            target: an older compiler does not know the name)
 #   compare  run the suite's comparison against MuJoCo
 # Every phase reads its paths and flags from the same functions, so no state
 # passes between steps except the files under $RUNNER_TEMP.
@@ -96,10 +98,10 @@ HASHES
     unzip -q "$bench/msl.zip" -d "$msl"
     for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
       "$RUMOCA_BIN" compile "$world/$model.mo" --model "RumPakStd.Worlds.Ocean.$model" \
-        --source-root "$library" --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+        --source-root "$library" --source-root "$msl" --target fmi-ls-wasm-kernel -o "$bench/fmu"
     done
     "$RUMOCA_BIN" compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
-      --source-root "$library" --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+      --source-root "$library" --source-root "$msl" --target fmi-ls-wasm-kernel -o "$bench/fmu"
     if [[ -n "${BASELINE_BIN:-}" ]]; then
       local baseline=.deps/winning-rumoca/modelica source package
       for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
@@ -110,7 +112,7 @@ HASHES
         fi
         package=$(sed -n 's/^within \([[:alnum:]_.]*\);.*/\1/p' "$source")
         "$BASELINE_BIN" compile "$source" --model "${package:+$package.}$model" \
-          --source-root "$baseline" --source-root "$msl" --target fmi-ls-wasm -o "$bench/baseline"
+          --source-root "$baseline" --source-root "$msl" --target fmi-ls-wasm-kernel -o "$bench/baseline"
       done
     fi
     return
@@ -121,7 +123,7 @@ HASHES
     MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckPackedGroundConstraintProbe \
     MicroDuckPrimalStepProbe MicroDuckGroundStepProbe "${interval_models[@]}" MicroDuckArenaPolicyProbe; do
     "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
-      --source-root "$library" --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
+      --source-root "$library" --source-root "$fixture" --target fmi-ls-wasm-kernel -o "$bench/fmu"
   done
 }
 

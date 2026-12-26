@@ -60,6 +60,7 @@ templates/
   fmi3/                # FMI 3 interface, container, and shared FMI rendering
   fmi-ls-dae/          # FMI 3 DAE profile manifest and profile-specific files
   fmi-ls-wasm/         # FMI 3 Wasm profile manifest and profile-specific files
+  fmi-ls-wasm-kernel/  # FMI 3 Wasm profile compiling the shared FMI 3 C kernel
   galec/               # eFMI Algorithm Code container
   galec-production/    # eFMI Production Code container
   embedded-c-galec/    # standalone embedded C with the checked block interface
@@ -75,7 +76,7 @@ templates/
 | `mlir` | Keep the textual export for inspection and tooling. Migrate its current runtime consumers before changing the template interface. |
 | `casadi-ode`, `jax-ode` | Keep distinct framework interfaces. Share preparation and capability proofs for operations they both support. |
 | `fmi2`, `fmi3` | Keep the versioned manifests and external contracts. Share the numerical renderer. |
-| `fmi-ls-dae`, `fmi-ls-wasm` | Group them as FMI 3 profiles. Retain their specific manifests and artifacts while their contracts differ. |
+| `fmi-ls-dae`, `fmi-ls-wasm`, `fmi-ls-wasm-kernel` | Group them as FMI 3 profiles. Retain their specific manifests and artifacts while their contracts differ. |
 | `galec`, `galec-production`, `embedded-c-galec` | Keep distinct deliverables under the same eFMI and embedded family. Derive Production Code and standalone C from the same checked Solve algorithm block. |
 
 `-ode` describes an ODE evaluator product, typically a right-hand-side

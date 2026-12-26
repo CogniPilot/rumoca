@@ -293,7 +293,7 @@ fn every_fmi_model_description_starts_with_its_xml_declaration() {
         );
         rendered_targets.push(target.name);
     }
-    for target in ["fmi2", "fmi3", "fmi-ls-wasm"] {
+    for target in ["fmi2", "fmi3", "fmi-ls-wasm", "fmi-ls-wasm-kernel"] {
         assert!(rendered_targets.contains(&target));
     }
 }
@@ -301,18 +301,20 @@ fn every_fmi_model_description_starts_with_its_xml_declaration() {
 #[test]
 fn layered_wasm_metadata_does_not_inherit_c_derivative_capabilities() {
     let renderer = SolveTemplateRenderer::new_owned_with_fmi(component(false, false)).unwrap();
-    let xml = renderer
-        .render_with_name_and_artifact(
-            builtin_template("fmi-ls-wasm", "modelDescription.xml.jinja"),
-            "BindingExecutionFixture",
-            &artifact_identities(),
-        )
-        .expect("the layered adapter metadata renders with its own capabilities");
-    for flag in [
-        "providesDirectionalDerivatives",
-        "providesAdjointDerivatives",
-    ] {
-        assert!(!xml.contains(&format!("{flag}=\"true\"")));
+    for target in ["fmi-ls-wasm", "fmi-ls-wasm-kernel"] {
+        let xml = renderer
+            .render_with_name_and_artifact(
+                builtin_template(target, "modelDescription.xml.jinja"),
+                "BindingExecutionFixture",
+                &artifact_identities(),
+            )
+            .expect("the layered adapter metadata renders with its own capabilities");
+        for flag in [
+            "providesDirectionalDerivatives",
+            "providesAdjointDerivatives",
+        ] {
+            assert!(!xml.contains(&format!("{flag}=\"true\"")), "{target}");
+        }
     }
 }
 

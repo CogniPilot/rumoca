@@ -57,3 +57,25 @@ fn packaging_refuses_raw_templates_and_targets_without_a_package() {
             .contains("does not declare a package")
     );
 }
+
+/// The direct Wasm target evaluates a value schedule: a model with a state is
+/// refused there with the reason, and packaged by the general target.
+#[test]
+fn the_direct_wasm_target_refuses_a_state_that_the_general_target_packages() {
+    let result = Compiler::new()
+        .model("Tank")
+        .compile_str(
+            "model Tank output Real x(start = 1, fixed = true); equation der(x) = -x; end Tank;",
+            "Tank.mo",
+        )
+        .unwrap();
+    let error = prepare_packaged_target(&result, "Tank", "fmi-ls-wasm")
+        .err()
+        .expect("Tank has a state");
+    assert!(
+        format!("{error:#}").contains("unsupported-feature:continuous_states"),
+        "{error:#}"
+    );
+    prepare_packaged_target(&result, "Tank", "fmi-ls-wasm-kernel").unwrap();
+    prepare_packaged_target(&decay(), "Decay", "fmi-ls-wasm").unwrap();
+}

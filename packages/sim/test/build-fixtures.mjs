@@ -16,7 +16,7 @@ await mkdir(out, {recursive: true});
 
 const work = await mkdtemp(join(tmpdir(), 'rumoca-sim-fixture-'));
 try {
-  execFileSync(cli, ['compile', source, '-m', 'StandIn', '--target', 'fmi-ls-wasm', '-o', work], {stdio: ['ignore', 'ignore', 'inherit']});
+  execFileSync(cli, ['compile', source, '-m', 'StandIn', '--target', 'fmi-ls-wasm-kernel', '-o', work], {stdio: ['ignore', 'ignore', 'inherit']});
   await copyFile(join(work, 'StandIn.fmu'), join(out, 'StandIn.fmu'));
 } finally {
   await rm(work, {recursive: true, force: true});
