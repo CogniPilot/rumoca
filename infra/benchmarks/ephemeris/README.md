@@ -10,7 +10,7 @@ nix develop .#julia --command julia --compiled-modules=existing \
 nix develop .#full --command cargo xtask verify ephemeris-benchmark
 ```
 
-To opt into the Rumoca-generated `c-ode` evaluator, pass a built Rumoca CLI. The performance gate includes the time to read and decode the record window, amortized over all 20,000 queries, and compares it to the warmed Julia query. Printed results also give the native time with the already decoded window.
+To opt into the Rumoca-generated `rust-ode` evaluator, pass a built Rumoca CLI. The performance gate includes the time to read and decode the record window, amortized over all 20,000 queries, and compares it to the warmed Julia query. Printed results also give the native time with the already decoded window.
 
 ```sh
 nix develop .#full --command cargo xtask verify ephemeris-benchmark \
@@ -32,9 +32,9 @@ On one Ryzen 9 5950X logical CPU, Rumoca 0.11.1, OpenModelica `a96aa1a-cmake`, a
 | Cached query, Modelica compiled with OpenModelica | 1,318 ns |
 | Uncached query, Modelica compiled with OpenModelica | 28,266 ns |
 | Cached query, Ephemerides.jl 1.2.1 | 179 ns |
-| Cached query, Rumoca-generated native evaluator | 79 ns |
-| Rumoca-generated native query with amortized Modelica record preload | 125 ns |
+| Cached query, previous Rumoca-generated C evaluator | 79 ns |
+| Previous Rumoca-generated C query with amortized Modelica record preload | 125 ns |
 
-Reading and decoding the lunar record window took 916 µs. The native query with that cost included was 1.43× as fast as the warmed Julia query on this workload.
+These historical results used the C backend. The current benchmark measures generated Rust and needs a fresh run for comparison. Reading and decoding the lunar record window took 916 µs. The native query with that cost included was 1.43× as fast as the warmed Julia query on this workload.
 
 The Julia package is an MIT-licensed benchmark reference. Both readers use JPL's original kernel under NAIF's redistribution terms. [Ephemerides.jl v1.2.1 license](https://github.com/JuliaSpaceMissionDesign/Ephemerides.jl/blob/v1.2.1/LICENSE), [NAIF kernel rules](https://naif.jpl.nasa.gov/naif/rules.html), [Park et al. (2021)](https://doi.org/10.3847/1538-3881/abd414), [Acton (1996)](https://doi.org/10.1016/0032-0633%2895%2900107-7)

@@ -1,22 +1,11 @@
-use std::ffi::{CStr, c_char, c_int};
+#[path = "Rumoca_Astronomy_Type2StateQuery_ode.rs"]
+mod query;
+use query::{P_LEN, Y_LEN};
 use std::hint::black_box;
 use std::time::Instant;
 
-include!("layout.rs");
-
 const COUNT: usize = 20_000;
 const COEFFICIENTS: usize = 3 * 13;
-
-unsafe extern "C" {
-    static Rumoca_Astronomy_Type2StateQuery_default_p: [f64; P_LEN];
-    fn Rumoca_Astronomy_Type2StateQuery_refresh_algebraics(
-        time: f64,
-        y: *mut f64,
-        p: *const f64,
-    ) -> c_int;
-    fn Rumoca_Astronomy_Type2StateQuery_y_slot(name: *const c_char) -> c_int;
-    fn Rumoca_Astronomy_Type2StateQuery_p_slot(name: *const c_char) -> c_int;
-}
 
 struct Layout {
     epoch: usize,
@@ -28,20 +17,14 @@ struct Layout {
 
 impl Layout {
     fn read() -> Self {
-        let p = |name: &CStr| {
-            let slot = unsafe { Rumoca_Astronomy_Type2StateQuery_p_slot(name.as_ptr()) };
-            usize::try_from(slot).expect("native query parameter slot")
-        };
-        let y = |name: &CStr| {
-            let slot = unsafe { Rumoca_Astronomy_Type2StateQuery_y_slot(name.as_ptr()) };
-            usize::try_from(slot).expect("native query output slot")
-        };
+        let p = |name| query::p_slot(name).expect("native query parameter slot");
+        let y = |name| query::y_slot(name).expect("native query output slot");
         let layout = Self {
-            epoch: p(c"tdb"),
-            midpoint: p(c"midpoint"),
-            radius: p(c"radius"),
-            coefficients: p(c"coefficients"),
-            state: [y(c"px"), y(c"py"), y(c"pz"), y(c"vx"), y(c"vy"), y(c"vz")],
+            epoch: p("tdb"),
+            midpoint: p("midpoint"),
+            radius: p("radius"),
+            coefficients: p("coefficients"),
+            state: [y("px"), y("py"), y("pz"), y("vx"), y("vy"), y("vz")],
         };
         assert!(
             [layout.epoch, layout.midpoint, layout.radius]
@@ -69,7 +52,7 @@ impl Record {
                 .expect("valid record field")
         };
         let epoch = next();
-        let mut parameters = unsafe { Rumoca_Astronomy_Type2StateQuery_default_p };
+        let mut parameters = query::DEFAULT_P;
         parameters[layout.midpoint] = next();
         parameters[layout.radius] = next();
         let start = layout.coefficients;
@@ -82,14 +65,7 @@ impl Record {
 
     fn evaluate(&mut self, epoch: f64, slot: usize, state: &mut [f64; Y_LEN]) {
         self.parameters[slot] = epoch;
-        let success = unsafe {
-            Rumoca_Astronomy_Type2StateQuery_refresh_algebraics(
-                epoch,
-                state.as_mut_ptr(),
-                self.parameters.as_ptr(),
-            )
-        };
-        assert_eq!(success, 0);
+        query::refresh_algebraics(epoch, state, &self.parameters).expect("evaluate Type 2 state");
     }
 }
 
