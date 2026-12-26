@@ -434,3 +434,32 @@ fn a_prepared_strict_plan_serves_compiles_until_the_sources_change() {
     );
     assert!(!session.strict_compile_plan_ready());
 }
+
+#[test]
+fn strict_flat_targets_keep_separate_library_dependencies() {
+    for order in [["First", "Second", "First"], ["Second", "First", "Second"]] {
+        let mut session = Session::default();
+        session
+            .add_document("Lib/package.mo", "package Lib end Lib;")
+            .unwrap();
+        session
+            .add_document(
+                "Lib/Host.mo",
+                "within Lib; model Host Real x = time; end Host;",
+            )
+            .unwrap();
+        session
+            .add_document(
+                "Scenes.mo",
+                "model First extends Lib.Host; end First;
+             model Second extends Lib.Host; end Second;",
+            )
+            .unwrap();
+        for target in order {
+            let flat = session
+                .compile_flat_inspected(target, |_| {})
+                .unwrap_or_else(|failure| panic!("target {target} after {order:?}: {failure:?}"));
+            assert_eq!(flat.variables.len(), 1);
+        }
+    }
+}

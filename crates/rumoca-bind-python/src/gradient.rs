@@ -107,39 +107,41 @@ impl GradientResult {
     }
 
     /// The gradient as a `{parameter: d(objective)/d(parameter)}` dict.
-    fn to_dict(&self, py: Python<'_>) -> PyObject {
-        let dict = PyDict::new_bound(py);
+    fn to_dict(&self, py: Python<'_>) -> Py<PyAny> {
+        let dict = PyDict::new(py);
         for (name, value) in self.param_names.iter().zip(&self.values) {
             let _ = dict.set_item(name, *value);
         }
-        dict.into_py(py)
+        dict.into_any().unbind()
     }
 
     /// The gradient as a 1-D numpy array in `names` order. Falls back to a plain
     /// `list[float]` when numpy (`pip install rumoca[data]`) is absent, so the
     /// call never fails on a missing optional dependency.
-    fn to_numpy(&self, py: Python<'_>) -> PyObject {
-        if let Ok(np) = py.import_bound("numpy")
+    fn to_numpy(&self, py: Python<'_>) -> Py<PyAny> {
+        if let Ok(np) = py.import("numpy")
             && let Ok(arr) = np.call_method1("asarray", (self.values.clone(),))
         {
-            return arr.into_py(py);
+            return arr.into_any().unbind();
         }
-        PyList::new_bound(py, self.values.iter().copied()).into_py(py)
+        PyList::new(py, self.values.iter().copied())
+            .expect("numeric column converts to a Python list")
+            .into_any().unbind()
     }
 
     /// Stack `(names, gradient)` into a pandas `Series` indexed by parameter name.
     /// Requires pandas (`pip install rumoca[data]`).
-    fn to_series(&self, py: Python<'_>) -> ApiResult<PyObject> {
-        let pd = py.import_bound("pandas").map_err(|_| {
+    fn to_series(&self, py: Python<'_>) -> ApiResult<Py<PyAny>> {
+        let pd = py.import("pandas").map_err(|_| {
             ApiError::Py(PyImportError::new_err(
                 "to_series requires pandas: pip install rumoca[data]",
             ))
         })?;
-        let kwargs = PyDict::new_bound(py);
+        let kwargs = PyDict::new(py);
         kwargs.set_item("index", self.param_names.clone())?;
         kwargs.set_item("name", &self.objective)?;
         let series = pd.call_method("Series", (self.values.clone(),), Some(&kwargs))?;
-        Ok(series.into_py(py))
+        Ok(series.into_any().unbind())
     }
 
     fn __repr__(&self) -> String {

@@ -19,7 +19,11 @@ EXPECTED_PUBLIC = {
     "version",
     "targets",
     "solvers",
+    "fetch_library",
     "Model",
+    "ModelicaClass",
+    "ModelicaFunction",
+    "ModelicaLibrary",
     "Session",
     "SimConfig",
     "VarView",
@@ -30,6 +34,7 @@ EXPECTED_PUBLIC = {
     "Result",
     "ScenarioResult",
     "GradientResult",
+    "Linearization",
     "CodegenResult",
     "GeneratedFile",
     "Target",
@@ -376,6 +381,64 @@ def test_objective_gradient_honors_param_override() -> None:
     assert abs(grad["u"] - 0.25) < 1e-6
 
 
+def test_linearize_uses_named_operating_point() -> None:
+    model = _loads(
+        """
+        model LinearizationFixture
+          parameter Real damping = 2;
+          input Real u;
+          Real x(start=1, fixed=true);
+          output Real y = x*x + 3*u;
+        equation
+          der(x) = -damping*x + u;
+        end LinearizationFixture;
+        """,
+        model="LinearizationFixture",
+    ).with_params(damping=4).with_start(x=2)
+    linear = model.linearize(at={"u": 5}, t=0.25)
+    assert isinstance(linear, rm.Linearization)
+    assert (linear.states, linear.inputs, linear.outputs) == (["x"], ["u"], ["y"])
+    assert (linear.state_values, linear.input_values, linear.t) == ([2.0], [5.0], 0.25)
+    assert (linear.A, linear.B, linear.C, linear.D) == ([[-4.0]], [[1.0]], [[4.0]], [[3.0]])
+    assert model.linearize(at={"x": 3, "u": 5}).C == [[6.0]]
+    try:
+        model.linearize()
+    except rm.SimulationError:
+        pass
+    else:
+        raise AssertionError("unbound operating input should raise")
+
+
+def test_modelica_library_exports_functions_and_constructors() -> None:
+    library = rm.Session().loads_library(
+        """
+        package FlightFixture
+          function scale "Scale a pitch command"
+            input Real command;
+            input Real gain = 2;
+            output Real y;
+          algorithm
+            y := command*gain;
+          end scale;
+          package Examples
+            model Servo
+              parameter Real tau = 1;
+              Real x(start=1, fixed=true);
+            equation
+              der(x) = -x/tau;
+            end Servo;
+          end Examples;
+        end FlightFixture;
+        """
+    )
+    assert {"scale", "Examples"} <= set(dir(library))
+    assert "Scale a pitch command" in library.scale.__doc__
+    assert library.scale(1.5) == 3.0
+    assert library.scale(2.5) == 5.0
+    assert library.scale(2.5, gain=4) == 10.0
+    assert library.Examples.Servo(tau=2).linearize().A == [[-0.5]]
+
+
 def test_objective_gradient_errors_are_typed() -> None:
     m = _loads(STEADY, model="Steady")
     # An objective that is not a solver-y variable surfaces as SimulationError,
@@ -635,6 +698,8 @@ def main() -> None:
     test_session_run_scenario_reuses_session_surface()
     test_codegen_file_helper()
     test_run_codegen_scenario()
+    test_linearize_uses_named_operating_point()
+    test_modelica_library_exports_functions_and_constructors()
     test_structure_blt()
     test_errors_teach_did_you_mean()
     test_subscripted_lookup_falls_back_to_base()

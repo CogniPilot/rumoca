@@ -21,6 +21,14 @@ rumoca = { workspace = true, features = ["fmi"] }
 rumoca-core = { workspace = true }
 rumoca-tool-build-info = { workspace = true }
 rumoca-ir-dae = { workspace = true }
+rumoca-sim = { workspace = true, features = ["solver-rk45"] }
+rumoca-compile = { workspace = true }
+rumoca-tool-fmt = { workspace = true }
+rumoca-tool-lint = { workspace = true }
+pyo3 = { version = "0.27", features = ["extension-module"] }
+serde_json = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rumoca-sim = { workspace = true, features = [
     "scheduled-sim",
     "scenario-config",
@@ -32,18 +40,14 @@ rumoca-sim = { workspace = true, features = [
     "solver-diffsol",
     "solver-rk45",
 ] }
-rumoca-compile = { workspace = true }
-rumoca-tool-fmt = { workspace = true }
-rumoca-tool-lint = { workspace = true }
 # `abi3-py310` builds against CPython's stable ABI: one wheel per platform works
 # on every CPython >= 3.10 (and future releases), instead of one wheel per
 # Python minor version. Cuts the wheel matrix and avoids source builds when a
 # user is on a Python version we didn't pre-build.
-pyo3 = { version = "0.22", features = ["extension-module", "abi3-py310"] }
-serde_json = { workspace = true }
+pyo3 = { version = "0.27", features = ["abi3-py310"] }
 
 [build-dependencies]
-pyo3-build-config = "0.22"
+pyo3-build-config = "0.27"
 
 [lints]
 workspace = true

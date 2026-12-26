@@ -63,6 +63,7 @@ impl SimConfig {
 use crate::codegen::CodegenResult;
 use crate::error::{ApiError, ApiResult};
 use crate::gradient::GradientResult;
+use crate::linearization::Linearization;
 use crate::metadata::{ParamView, ParameterInfo, VarView, VariableInfo};
 use crate::result::Result as SimPyResult;
 use crate::{PyRuntimeStringError, render_target_files};
@@ -373,7 +374,7 @@ impl Model {
         &self,
         py: Python<'_>,
         stage: &str,
-    ) -> std::result::Result<PyObject, PyRuntimeStringError> {
+    ) -> std::result::Result<Py<PyAny>, PyRuntimeStringError> {
         let value = self.stage_value(stage)?;
         Ok(crate::json_value_to_py(py, &value))
     }
@@ -399,7 +400,7 @@ impl Model {
         path: &Bound<'_, PyAny>,
         stage: &str,
     ) -> std::result::Result<(), PyRuntimeStringError> {
-        let path = crate::scenario::path_string(path)
+        let path = crate::path_string(path)
             .map_err(|error| PyRuntimeStringError(format!("{error}")))?;
         let text = self.to_json(stage, true)?;
         std::fs::write(&path, text)
@@ -410,7 +411,7 @@ impl Model {
     /// request from the compile's resolved tree: a list of dicts with `path`,
     /// `class_name`, `declared_class`, `class_file`, `extends`, `redeclared`,
     /// `redeclare_modifiers`, `class_overrides`, `modifiers` and `parameters`.
-    fn provenance(&self, py: Python<'_>) -> std::result::Result<PyObject, PyRuntimeStringError> {
+    fn provenance(&self, py: Python<'_>) -> std::result::Result<Py<PyAny>, PyRuntimeStringError> {
         let records =
             rumoca_compile::compile::component_provenance(self.result.resolved.inner(), &self.name)
                 .map_err(PyRuntimeStringError)?;
@@ -465,13 +466,13 @@ impl Model {
         opts.param_overrides = param_overrides;
         opts.start_overrides = start_overrides;
 
-        // Release the GIL for the solve; `with_gil` is cheap when already held.
+        // Release the GIL for the solve; `attach` is cheap when already held.
         // Bind `&Dae` before the closure so it captures a `Send` reference, not
         // the `!Send` `Rc`. The solver-neutral dispatcher honors `solver_mode`
         // (auto/bdf via diffsol, rk-like via rk45), applying overrides identically.
         let dae = &self.result.dae;
         let started = Instant::now();
-        let sim = Python::with_gil(|py| py.allow_threads(|| simulate_with_diagnostics(dae, &opts)))
+        let sim = Python::attach(|py| py.detach(|| simulate_with_diagnostics(dae, &opts)))
             .map_err(|e| ApiError::Sim(format!("{e}")))?;
         let simulate_seconds = started.elapsed().as_secs_f64();
         Ok(SimPyResult::from_sim(
@@ -480,6 +481,53 @@ impl Model {
             None,
             Some(simulate_seconds),
         ))
+    }
+
+    /// Linearize the compiled model at named state and input values.
+    #[pyo3(signature = (*, at=None, t=0.0))]
+    fn linearize(&self, at: Option<HashMap<String, f64>>, t: f64) -> ApiResult<Linearization> {
+        let point = merge_overrides(&self.start_overrides, &to_pairs(at));
+        if !t.is_finite() || point.iter().any(|(_, value)| !value.is_finite()) {
+            return Err(ApiError::Sim(
+                "linearization time and operating values must be finite".to_string(),
+            ));
+        }
+        self.validate_param_overrides(&self.param_overrides)?;
+        let opts = SimOptions {
+            param_overrides: self.param_overrides.clone(),
+            ..SimOptions::default()
+        };
+        let dae = &self.result.dae;
+        let matrices = Python::attach(|py| {
+            py.detach(|| rumoca_sim::linearization_for_dae(dae, &opts, &point, t))
+        })
+        .map_err(|error| ApiError::Sim(format!("{error}")))?;
+        Ok(Linearization::new(self.name.clone(), matrices))
+    }
+
+    /// Evaluate the generated stateless Modelica function call at its sole point.
+    fn _function_values(
+        &self,
+        inputs: HashMap<String, f64>,
+    ) -> ApiResult<std::collections::BTreeMap<String, f64>> {
+        let dae = &self.result.dae;
+        let options = SimOptions {
+            initial_inputs: to_pairs(Some(inputs)),
+            ..SimOptions::default()
+        };
+        let probe = Python::attach(|py| {
+            py.detach(|| rumoca_sim::eval_dae_at(dae, &options, &[], 0.0))
+        })
+        .map_err(|error| ApiError::Sim(error.to_string()))?;
+        if let Some(error) = probe.report.error {
+            return Err(ApiError::Sim(error));
+        }
+        Ok(probe
+            .report
+            .solver_y
+            .into_iter()
+            .map(|slot| (slot.name, slot.value))
+            .collect())
     }
 
     /// Steady-state gradient `d(objective)/dp` of a solver-y variable (a state or
@@ -561,12 +609,12 @@ impl Model {
     // ── live symbolic exports — both consume the checked Solve program. The
     // removed DAE-template schema is not reconstructed for language backends.
     #[pyo3(signature = ())]
-    fn to_casadi(&self) -> ApiResult<PyObject> {
+    fn to_casadi(&self) -> ApiResult<Py<PyAny>> {
         self.live_export("build_casadi", "casadi-ode", "solve")
     }
 
     #[pyo3(signature = ())]
-    fn to_jax(&self) -> ApiResult<PyObject> {
+    fn to_jax(&self) -> ApiResult<Py<PyAny>> {
         self.live_export("build_jax", "jax-ode", "solve")
     }
 
@@ -730,13 +778,13 @@ impl Model {
 
     /// Render a python codegen target in memory and hand its source to the
     /// `rumoca._export` builder, which exec+wraps it into a live typed object.
-    fn live_export(&self, builder: &str, target: &str, form: &str) -> ApiResult<PyObject> {
+    fn live_export(&self, builder: &str, target: &str, form: &str) -> ApiResult<Py<PyAny>> {
         let files = render_target_files(&self.result, &self.name, target)?;
         let content = CodegenResult::new(target.to_string(), files).joined_content();
-        Python::with_gil(|py| {
-            let module = py.import_bound("rumoca._export")?;
+        Python::attach(|py| {
+            let module = py.import("rumoca._export")?;
             let obj = module.call_method1(builder, (content, self.name.clone(), form))?;
-            Ok(obj.into_py(py))
+            Ok(obj.into_any().unbind())
         })
     }
 

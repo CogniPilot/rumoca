@@ -17,6 +17,9 @@ Grammar::
     %%modelica export TARGET [-m MODEL] [-n VAR] [-q]
     <modelica source>                       # -> CodegenResult
 
+    %%modelica library [-n VAR] [-q]
+    <Modelica package>                      # -> ModelicaLibrary
+
 Two notebook-only flags layer on top:
 
 * ``--name VAR`` / ``-n VAR`` — also bind the result into the notebook namespace.
@@ -30,55 +33,14 @@ only needed when :func:`load_ipython_extension` actually registers the magic.
 from __future__ import annotations
 
 import argparse
-import shlex
 from typing import Any
 
 from . import _native
+from ._magic_args import ModelicaMagicError, parse_line
 
 # The cell body stands in for a real ``.mo`` file so model-name inference and
 # diagnostic spans behave like a file on disk.
 _CELL_FILENAME = "cell.mo"
-
-
-class ModelicaMagicError(Exception):
-    """A user-facing error from the ``%%modelica`` magic.
-
-    Raised by the IPython-independent core so the IPython wrapper can render it
-    as a clean ``UsageError`` without this module importing IPython at all.
-    """
-
-
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    parser.add_argument("subcommand", nargs="?", default="compile")
-    parser.add_argument("export_target", nargs="?", default=None)
-    parser.add_argument("--model", "-m", default=None)
-    parser.add_argument("--roots", default=None)
-    parser.add_argument("--name", "-n", default=None)
-    parser.add_argument("--quiet", "-q", action="store_true")
-    parser.add_argument("--t-end", dest="t_end", type=float, default=None)
-    parser.add_argument("--dt", type=float, default=None)
-    parser.add_argument("--solver", default="auto")
-    parser.add_argument("--rtol", type=float, default=None)
-    parser.add_argument("--atol", type=float, default=None)
-    return parser
-
-
-def _parse_line(line: str) -> argparse.Namespace:
-    parser = _build_parser()
-    try:
-        args, extra = parser.parse_known_args(shlex.split(line))
-    except SystemExit as error:  # argparse calls sys.exit on bad input
-        raise ModelicaMagicError(f"could not parse magic line: {line!r}") from error
-    if extra:
-        raise ModelicaMagicError(f"unknown argument(s): {' '.join(extra)}")
-    # `export` takes the target as its single positional; for `compile`/`sim`
-    # there is no second positional.
-    if args.subcommand != "export" and args.export_target is not None:
-        raise ModelicaMagicError(
-            f"unexpected argument {args.export_target!r} for '{args.subcommand}'"
-        )
-    return args
 
 
 def _roots(args: argparse.Namespace) -> list[str] | None:
@@ -94,14 +56,17 @@ def run_modelica_cell(user_ns: dict[str, Any], line: str, cell: str) -> Any:
     binding ``--name`` and honouring ``--quiet``. Raises
     :class:`ModelicaMagicError` for user-facing failures.
     """
-    args = _parse_line(line)
+    args = parse_line(line)
 
     try:
         session = _native.Session(roots=_roots(args))
-        model = session.loads(cell, model=args.model, filename=_CELL_FILENAME)
-        if args.subcommand == "compile":
+        if args.subcommand == "library":
+            result = session.loads_library(cell)
+        elif args.subcommand == "compile":
+            model = session.loads(cell, model=args.model, filename=_CELL_FILENAME)
             result: Any = model
         elif args.subcommand == "sim":
+            model = session.loads(cell, model=args.model, filename=_CELL_FILENAME)
             config = _native.SimConfig(
                 solver=args.solver, rtol=args.rtol, atol=args.atol
             )
@@ -109,6 +74,7 @@ def run_modelica_cell(user_ns: dict[str, Any], line: str, cell: str) -> Any:
         elif args.subcommand == "export":
             if not args.export_target:
                 raise ModelicaMagicError("export needs a target, e.g. `export casadi`")
+            model = session.loads(cell, model=args.model, filename=_CELL_FILENAME)
             # The symbolic backends return a *live* typed object; any other
             # target returns its generated files (CodegenResult).
             live = {
@@ -118,7 +84,7 @@ def run_modelica_cell(user_ns: dict[str, Any], line: str, cell: str) -> Any:
             result = live() if live else model.codegen(args.export_target)
         else:
             raise ModelicaMagicError(
-                f"unknown subcommand {args.subcommand!r}; expected compile/sim/export"
+                f"unknown subcommand {args.subcommand!r}; expected compile/sim/export/library"
             )
     except ModelicaMagicError:
         raise

@@ -244,7 +244,7 @@ fn model_parameter_metadata_in_session(
     serde_json::to_string(&metadata).map_err(|e| WasmError::new(format!("JSON error: {e}")))
 }
 
-fn parse_parameter_overrides(json: &str) -> Result<Vec<(String, f64)>, WasmError> {
+pub(super) fn parse_parameter_overrides(json: &str) -> Result<Vec<(String, f64)>, WasmError> {
     let trimmed = json.trim();
     if trimmed.is_empty() || trimmed == "{}" || trimmed == "null" {
         return Ok(Vec::new());

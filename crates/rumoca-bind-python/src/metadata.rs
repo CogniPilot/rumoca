@@ -261,9 +261,9 @@ impl VarView {
     }
 
     fn __iter__(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let objs: Vec<PyObject> = slf.items.iter().map(|v| v.clone().into_py(py)).collect();
-        let py_list = pyo3::types::PyList::new_bound(py, objs);
-        Ok(py_list.as_any().iter()?.into_py(py))
+        let items = slf.items.iter().cloned().map(|item| Py::new(py, item)).collect::<PyResult<Vec<_>>>()?;
+        let py_list = pyo3::types::PyList::new(py, items)?;
+        Ok(py_list.as_any().try_iter()?.into_any().unbind())
     }
 
     fn __contains__(&self, key: &str) -> bool {
@@ -322,9 +322,9 @@ impl ParamView {
     }
 
     fn __iter__(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let objs: Vec<PyObject> = slf.items.iter().map(|v| v.clone().into_py(py)).collect();
-        let py_list = pyo3::types::PyList::new_bound(py, objs);
-        Ok(py_list.as_any().iter()?.into_py(py))
+        let items = slf.items.iter().cloned().map(|item| Py::new(py, item)).collect::<PyResult<Vec<_>>>()?;
+        let py_list = pyo3::types::PyList::new(py, items)?;
+        Ok(py_list.as_any().try_iter()?.into_any().unbind())
     }
 
     fn __contains__(&self, key: &str) -> bool {

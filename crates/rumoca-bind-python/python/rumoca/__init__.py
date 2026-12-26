@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from . import _native
 from ._export import SolveExport
+from ._library import ModelicaClass, ModelicaFunction, ModelicaLibrary
+from ._library_sources import fetch_library
 from ._magic import load_ipython_extension, unload_ipython_extension
 
 # ── module-level stateless tools ────────────────────────────────────────────
@@ -48,8 +50,8 @@ StructuralInfo = _native.StructuralInfo
 
 # ── results & codegen ───────────────────────────────────────────────────────
 Result = _native.Result
-ScenarioResult = _native.ScenarioResult
 GradientResult = _native.GradientResult
+Linearization = _native.Linearization
 CodegenResult = _native.CodegenResult
 GeneratedFile = _native.GeneratedFile
 Target = _native.Target
@@ -74,9 +76,13 @@ __all__ = [
     "version",
     "targets",
     "solvers",
+    "fetch_library",
     # hub & session
     "Model",
     "Session",
+    "ModelicaClass",
+    "ModelicaFunction",
+    "ModelicaLibrary",
     "SimConfig",
     # views & metadata
     "VarView",
@@ -86,8 +92,8 @@ __all__ = [
     "StructuralInfo",
     # results & codegen
     "Result",
-    "ScenarioResult",
     "GradientResult",
+    "Linearization",
     "CodegenResult",
     "GeneratedFile",
     "Target",
@@ -105,6 +111,10 @@ __all__ = [
     "load_ipython_extension",
     "unload_ipython_extension",
 ]
+
+if hasattr(_native, "ScenarioResult"):
+    ScenarioResult = _native.ScenarioResult
+    __all__.append("ScenarioResult")
 
 
 def _register_magic_if_in_ipython() -> None:

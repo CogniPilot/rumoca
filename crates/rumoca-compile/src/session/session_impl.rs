@@ -709,29 +709,39 @@ impl Session {
         )
     }
 
+    pub(in crate::session) fn qualified_target_name<'a>(
+        &mut self,
+        name: &'a str,
+    ) -> std::borrow::Cow<'a, str> {
+        if !rumoca_core::has_top_level_dot(name)
+            && let Some(key) = self.model_key_query(name)
+        {
+            return key.qualified_name().into();
+        }
+        name.into()
+    }
+
     fn select_strict_model_closure(
         &mut self,
         tree: &ast::ClassTree,
         model_name: &str,
     ) -> ReachableModelClosure {
+        let name = self.qualified_target_name(model_name);
         if self
             .query_state
             .resolved
             .dependency_fingerprints
             .strict_compile_recovery
-            .is_some()
+            .as_ref()
+            .is_some_and(|cache| cache.covers(&name))
         {
             return self.reachable_model_closure_query(
                 tree,
                 ResolveBuildMode::StrictCompileRecovery,
-                model_name,
+                &name,
             );
         }
-        let qualified_name = (!rumoca_core::has_top_level_dot(model_name))
-            .then(|| self.model_key_query(model_name))
-            .flatten()
-            .map(|key| key.qualified_name());
-        select_model_closure(tree, qualified_name.as_deref().unwrap_or(model_name))
+        select_model_closure(tree, &name)
     }
 
     fn resolve_strict_target_from_tree(
@@ -1237,13 +1247,45 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<rumoca_ir_flat::Model, Box<StrictCompileFailure>> {
+        self.strict_flat_query(model_name, |session, tree, mode| {
+            session.flat_model_query_impl(tree, mode, model_name, false)
+        })
+    }
+
+    /// Inspect the typed occurrences that feed a strict Flat compile. The view
+    /// and Flat share a resolution and a single instantiation. Consume the
+    /// inspection only on success, since flattening can still reject the model.
+    pub fn compile_flat_inspected(
+        &mut self,
+        model_name: &str,
+        inspect: impl FnOnce(ComponentClasses<'_>),
+    ) -> std::result::Result<flat::Model, Box<StrictCompileFailure>> {
+        self.strict_flat_query(model_name, |session, tree, mode| {
+            let typed = session.typed_model_query_impl(tree, mode, model_name, false);
+            if let TypedModelOutcome::Success(overlay) = &typed {
+                inspect(ComponentClasses::new(tree, overlay));
+            }
+            let (outcome, warnings) =
+                session.flatten_typed_model(tree, mode, model_name, typed, false);
+            session
+                .connector_quantity_warnings_by_model
+                .insert(model_name.to_string(), warnings);
+            outcome
+        })
+    }
+
+    fn strict_flat_query(
+        &mut self,
+        model_name: &str,
+        query: impl FnOnce(&mut Self, &ast::ClassTree, ResolveBuildMode) -> FlatModelOutcome,
+    ) -> std::result::Result<flat::Model, Box<StrictCompileFailure>> {
         self.clear_policy_warnings(model_name);
         let target = self
             .resolve_strict_compilation_target(model_name)
             .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
         self.retain_strict_target_proof(model_name, &target);
         let tree = target.resolved.inner();
-        let outcome = self.flat_model_query_impl(tree, target.query_mode, model_name, false);
+        let outcome = query(self, tree, target.query_mode);
         let failed = match flat_artifact_or_failure(outcome) {
             Ok(artifact) => return Ok(artifact.flat),
             Err(failure) => dae_phase_result_from_dae(tree, model_name, failure),
@@ -1683,11 +1725,13 @@ impl Session {
         mode: ResolveBuildMode,
         model_name: &str,
     ) -> Fingerprint {
+        let name = self.qualified_target_name(model_name);
         self.query_state
             .resolved
             .dependency_fingerprints
             .get_or_insert_with(mode, || DependencyFingerprintCache::from_tree(tree))
-            .model_fingerprint(model_name)
+            .for_target(tree, &name)
+            .model_fingerprint(&name)
     }
 
     fn compile_models_with_cache(
@@ -1709,15 +1753,14 @@ impl Session {
             return vec![(name, result)];
         }
 
-        let dep_cache = self
-            .query_state
-            .resolved
-            .dependency_fingerprints
-            .get_or_insert_with(mode, || DependencyFingerprintCache::from_tree(tree));
-
         let models_with_fingerprints: Vec<(String, Fingerprint)> = model_names
             .iter()
-            .map(|name| (name.clone(), dep_cache.model_fingerprint(name)))
+            .map(|name| {
+                (
+                    name.clone(),
+                    self.model_dependency_fingerprint(tree, mode, name),
+                )
+            })
             .collect();
 
         let misses: Vec<(String, Fingerprint)> = models_with_fingerprints

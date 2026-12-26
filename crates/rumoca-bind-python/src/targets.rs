@@ -24,7 +24,7 @@ pub struct Target {
 impl Target {
     /// Declared capability flags (events, AD, initialization, ...) as a dict.
     #[getter]
-    fn capabilities(&self, py: Python<'_>) -> PyObject {
+    fn capabilities(&self, py: Python<'_>) -> Py<PyAny> {
         // Re-parse lazily so the hot listing path stays cheap; targets are few.
         let caps = builtin_targets()
             .iter()
@@ -51,8 +51,8 @@ fn ir_str(ir: TargetTemplateIr) -> &'static str {
     }
 }
 
-fn capabilities_dict(py: Python<'_>, caps: Option<&TargetCapabilities>) -> PyObject {
-    let dict = PyDict::new_bound(py);
+fn capabilities_dict(py: Python<'_>, caps: Option<&TargetCapabilities>) -> Py<PyAny> {
+    let dict = PyDict::new(py);
     if let Some(c) = caps {
         let pairs: [(&str, Option<bool>); 8] = [
             ("events", c.events),
@@ -70,7 +70,7 @@ fn capabilities_dict(py: Python<'_>, caps: Option<&TargetCapabilities>) -> PyObj
             }
         }
     }
-    dict.into_py(py)
+    dict.into_any().unbind()
 }
 
 /// One solver available in THIS build (feature-gated).

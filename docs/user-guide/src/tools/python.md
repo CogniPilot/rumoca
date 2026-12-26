@@ -91,6 +91,26 @@ Views behave like sequences: `len(m.states)`, `m.states[0]`, `m.states["x"]`,
 `for v in m.states`, `m.states.names`. An unknown name raises a `KeyError` that
 suggests the closest match.
 
+## Call a Modelica library from Python
+
+Load a package directory or a `package.mo` file with `Session.load_library`. Tab completion lists the public packages, functions, and model classes after loading. Use `help()` or `inspect.signature()` to see the declared function arguments.
+
+```python
+import numpy as np
+import rumoca
+
+session = rumoca.Session()
+msl = session.load_library("/path/to/Modelica/package.mo")
+solve = msl.Math.Matrices.solve
+A = np.array([[2.0, -1.0], [0.0, 3.0]])
+b = np.array([3.0, 1.0])
+x = solve(A, b)
+```
+
+`Session.loads_library(source)` accepts inline Modelica. In an IPython notebook, `%%modelica library --name flight` compiles calls against the package declared in the cell and binds its namespace to `flight`. A model class in the namespace is a constructor. For example, `flight.Examples.Servo(timeConstant=0.5)` returns a compiled `Model`.
+
+The library interface currently supports pure functions with numeric and Boolean scalars and arrays. NumPy is used for arrays. Each Modelica external function needs a supported implementation in the selected Rumoca runtime. The Python binding reuses the compiled function wrapper for repeated `Real` inputs of the same shape.
+
 ## Parameter sweeps
 
 Tunable parameters change without recompiling, so a sweep compiles once:
@@ -213,6 +233,14 @@ model Decay Real x(start=1); equation der(x) = -x; end Decay;
 
 `%%modelica sim ...` returns a `Result`; `%%modelica export casadi ...` returns a
 `SolveExport`. `--name VAR` also binds the result into the notebook namespace.
+
+Call `model.linearize(at={"x": 2.0, "u": 1.0})` on a compiled model to get a
+typed `Linearization` with named axes, operating values, and the four matrices
+`A`, `B`, `C`, and `D`. Use `at` for scalar state and input values. Any
+omitted state keeps its model start value, and each input without a default
+requires a value. `with_params` and `with_start` apply to the linearization.
+The [F-16 control lab](../simulation/f16-control-design.md) uses this workflow
+with python-control.
 
 ## Diagnostics
 
