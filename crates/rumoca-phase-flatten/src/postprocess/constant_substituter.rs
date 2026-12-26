@@ -120,7 +120,7 @@ impl FallibleExpressionRewriter for KnownConstantSubstituter<'_> {
             }
             other => self
                 .walk_expression(other)
-                .map(fold_literal_string_relation),
+                .map(|expression| literal_string_relation(&expression).unwrap_or(expression)),
         }
     }
 
@@ -142,26 +142,28 @@ impl FallibleExpressionRewriter for KnownConstantSubstituter<'_> {
 /// Selection/substitution establishes the exact elements first; the shared
 /// interpreter owns operator semantics. Concatenations remain intact outside
 /// the relation, preserving assertion-message operand projections.
-fn fold_literal_string_relation(expression: rumoca_core::Expression) -> rumoca_core::Expression {
+pub(super) fn literal_string_relation(
+    expression: &rumoca_core::Expression,
+) -> Option<rumoca_core::Expression> {
     use rumoca_core::{Expression, Literal};
     use rumoca_eval_flat::constant::{EvalContext, Value, eval_expr};
 
-    let Expression::Binary { op, lhs, rhs, span } = &expression else {
-        return expression;
+    let Expression::Binary { op, lhs, rhs, span } = expression else {
+        return None;
     };
     if !op.is_relational()
         || !is_literal_string_expression(lhs)
         || !is_literal_string_expression(rhs)
     {
-        return expression;
+        return None;
     }
-    let Ok(Value::Bool(value)) = eval_expr(&expression, &EvalContext::new()) else {
-        return expression;
+    let Ok(Value::Bool(value)) = eval_expr(expression, &EvalContext::new()) else {
+        return None;
     };
-    Expression::Literal {
+    Some(Expression::Literal {
         value: Literal::Boolean(value),
         span: *span,
-    }
+    })
 }
 
 /// Recognize literal-only String syntax without evaluating live reads or calls.

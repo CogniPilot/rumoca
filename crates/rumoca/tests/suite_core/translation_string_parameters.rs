@@ -38,6 +38,14 @@ package Lib
   equation
     der(n) = (if hit then 1 else 0) + (if miss then 10 else 0);
   end BuiltIn;
+  model Mixed
+    parameter Real voltage = 400;
+    parameter String primary = "D";
+    parameter String secondary = "y";
+    final parameter Real line = voltage/(if primary == "D" then 1 else 3);
+    final parameter Real phase = line*(if secondary <> "d" then 2 else 1);
+    Real y = phase;
+  end Mixed;
   model Called
     parameter String wanted = "CO2";
     constant String names[3] = {"N2", "CO2", "H2O"};
@@ -109,4 +117,28 @@ fn a_parameter_decided_by_a_string_is_not_tunable() {
     };
     assert!(!tunable("hit"), "hit is decided at translation");
     assert!(!tunable("miss"), "miss is decided at translation");
+}
+
+#[test]
+fn a_fixed_string_condition_leaves_the_numeric_dependency_tunable() {
+    let compiled = Compiler::new()
+        .model("Lib.Mixed")
+        .compile_str(PACKAGE, "Lib.mo")
+        .expect("mixed string and numeric binding compiles");
+    for (overrides, expected) in [
+        (vec![], 800.0),
+        (vec![("voltage".to_owned(), 240.0)], 480.0),
+    ] {
+        let result = simulate_dae(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 0.01,
+                param_overrides: overrides,
+                ..SimOptions::default()
+            },
+        )
+        .expect("the numeric parameter can still be changed");
+        let column = result.names.iter().position(|name| name == "y").unwrap();
+        assert!(result.data[column].iter().all(|&value| value == expected));
+    }
 }
