@@ -94,9 +94,9 @@ export function hasEmptyDrive() {
 
 let purdueFlight;
 export function hasPurdueFlight() {
-  return purdueFlight ??= fetch(new URL('./runtime/purdue-airport/manifest.json', root), {
-    method: 'HEAD', signal: AbortSignal.timeout(3000),
-  }).then(response => response.ok).catch(() => false);
+  // Read like the empty drive's: a browser counts a HEAD whose answer nobody
+  // reads as an aborted request, though the page has its answer.
+  return purdueFlight ??= read('./runtime/purdue-airport/manifest.json').then(()=>true).catch(()=>false);
 }
 
 function withRooms(world, table) {
