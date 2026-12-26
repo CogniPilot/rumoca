@@ -3920,6 +3920,51 @@ The check compares each mean, population variance, deviation and count
 against RSL-RL. It synchronizes and reads back intermediate tensors for
 verification. It excludes environment simulation and throughput measurement.
 
+### Check MJLab motor commands and native physics
+
+Add `--deterministic` to the `mjlab-agibot` capture command above. This
+sets Warp 4.2.0 to `DeterminismType.ALL` before MJLab captures its CUDA
+graphs. Repeat the `cuda-mjlab-policy` command with that new capture. The
+following check also uses the four-world, 24-decision `implicitfast`
+archive from [standalone GPU training](#standalone-gpu-training). The
+archive supplies the SONIC 089 model and checks its batch shape. The
+4.2.0 capture supplies the reset state, network parameters, Gaussian
+draws, permutation and comparison tensors.
+
+```bash
+check_mjlab=(
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDART_DIR"
+  --check --gradient --search --resident-hessian
+  --radix "$BUILD/radix" --binned "$BUILD/binned"
+  --euler-build "$FREE_PREFIX_BUILD" --euler-inertia "$INERTIA_BUILD/inertia_abi.cubin"
+  --live-actuation --live-dynamics --live-contact-rows --live-contact-jacobian
+  --live-contact-allocation --live-collision-geometry --live-contact-publication
+  --live-constraint-prefix --live-convex-contacts --standalone-rollout
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024
+  --warp-gradient --direct-scatter --packed-mass-gather --warp-contact-pack
+  --fused-scatter --cache-search-panels --trace "$BUILD/long/reference.npz"
+  --mjlab-update "$BUILD/mlp-replay" "$BUILD/mlp-reference" "$BLAS/libcublasLt.so.13"
+)
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/motor-check" "${check_mjlab[@]}" --mjlab-recorded-physics
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/physics-check" "${check_mjlab[@]}"
+```
+
+The first command replaces each physics step with its recorded result to
+isolate the policy and motor controller. Both commands run the generated
+velocity task, including its binary32 quaternion calls. The actor's raw
+Gaussian sample is retained for PPO. Only the command sent to the task
+is clipped. Every decision holds for four ticks, with fresh motor efforts
+computed from the state at each tick.
+
+The second command runs native Newton from the initial state. It checks
+the body poses, packed inertia, smooth force and acceleration, constraint
+force, integrated state, warm start, solver iterations, active rows and
+status flags on each tick. A mismatch aborts the run. Both checks require
+one uninterrupted episode with no resets or overflow. They synchronize
+and compare intermediate results and cannot be used for timing.
+
 ## Run locally
 
 Prepare the MSL 4.1.0 source root and a directory with the inputs listed in

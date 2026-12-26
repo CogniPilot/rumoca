@@ -3,7 +3,9 @@
 
 //! Optional independent per-world controls and outputs for the chained replay.
 
-use super::super::{median_ns, policy_fixture::stage_policy_updates};
+use super::super::{
+    CallPrecision, median_ns, policy_actor::build_signals, policy_fixture::stage_policy_updates,
+};
 use super::{DOFS, Format, NewtonInitArgs, checked, collision_trace, read_field, write_field};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -17,6 +19,62 @@ const ACTIONS: usize = 29;
 const FEATURES: usize = 32;
 const DECIMATION: usize = 4;
 
+pub(super) fn mjlab_args(args: &NewtonInitArgs) -> Result<NewtonInitArgs> {
+    let mut resolved = args.clone();
+    let [build, capture, library] = resolved.mjlab_update.as_mut_slice() else {
+        anyhow::bail!("expected --mjlab-update BUILD CAPTURE CUBLAS_LT");
+    };
+    *build = build.canonicalize().context("locate MJLab policy build")?;
+    *capture = capture.canonicalize().context("locate MJLab capture")?;
+    *library = library.canonicalize().context("locate cuBLASLt library")?;
+    ensure!(
+        build.is_dir() && library.is_file(),
+        "invalid MJLab build or cuBLASLt library"
+    );
+    let bytes = fs::read(capture.join("worlds.bin")).context("read MJLab capture world count")?;
+    let worlds = u32::from_le_bytes(
+        bytes
+            .as_slice()
+            .try_into()
+            .context("invalid MJLab worlds.bin")?,
+    );
+    ensure!(
+        (4..=32).contains(&worlds),
+        "expected 4 to 32 MJLab worlds, found {worlds}"
+    );
+    resolved.rollout_worlds = worlds;
+    resolved.rollout_decisions = 24;
+    Ok(resolved)
+}
+
+pub(super) fn build_mjlab_signals(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<()> {
+    if !args.mjlab_update.is_empty() {
+        // MJLab's captured Modelica task has f64 signal ports but f32 typed
+        // function calls, including the body velocity and gravity rotations.
+        build_signals(
+            root,
+            &args.device,
+            &output.join("signals"),
+            CallPrecision::Binary32Wide,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn stage_mjlab_limits(target: &Path) -> Result<()> {
+    ensure!(
+        fs::read(target.join("implicitfast.bin"))? == [1],
+        "--mjlab-update requires a 4.1 implicitfast trace"
+    );
+    // The flat velocity preset has smaller Newton and line-search limits than the XML.
+    fs::write(target.join("iteration_limit.bin"), 10_i64.to_le_bytes())?;
+    fs::write(
+        target.join("line_iteration_limit.bin"),
+        20_i64.to_le_bytes(),
+    )?;
+    Ok(())
+}
+
 pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
     ensure!(
         matches!(args.rollout_decisions, 6 | 24),
@@ -29,6 +87,10 @@ pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
         );
     }
     if args.training_updates > 1 {
+        ensure!(
+            args.mjlab_update.is_empty(),
+            "--mjlab-update verifies a single update"
+        );
         ensure!(
             !args.compare_atomic_scatter,
             "atomic scatter comparison requires a single PPO update"
@@ -155,6 +217,14 @@ pub(super) fn stage(
     }
     stage_initial_slots(zip, target, args.rollout_worlds as usize)?;
     stage_force_transpose_threads(zip, target, !args.compare_warp.is_empty())?;
+    if !args.mjlab_update.is_empty() {
+        return stage_mjlab_signals(
+            zip,
+            target,
+            &args.device.output,
+            args.rollout_worlds as usize,
+        );
+    }
     if !zip.file_names().any(|name| name == "batch_ctrl.npy") {
         ensure!(
             !args.warp_gradient,
@@ -420,13 +490,41 @@ fn stage_update(
 }
 
 fn stage_policy(zip: &mut ZipArchive<File>, target: &Path, build: &Path) -> Result<()> {
+    stage_signals(target, build)?;
+    fs::copy(
+        build.join("policy_actor.cubin"),
+        target.join("policy_actor.cubin"),
+    )?;
+    write_field(
+        zip,
+        target,
+        "policy_weights",
+        Format::F64,
+        &[ACTIONS, FEATURES],
+    )
+}
+
+fn stage_mjlab_signals(
+    zip: &mut ZipArchive<File>,
+    target: &Path,
+    build: &Path,
+    worlds: usize,
+) -> Result<()> {
+    // Check the model archive's batch extent without installing 4.1 controls,
+    // trajectories, or the hosted linear actor in the MJLab replay.
+    read_field(
+        zip,
+        "batch_ctrl",
+        Format::F32,
+        &[24 * DECIMATION, worlds, 31],
+    )?;
+    stage_signals(target, build)
+}
+
+fn stage_signals(target: &Path, build: &Path) -> Result<()> {
     let signals = build.join("signals");
-    for (directory, name) in [
-        (build, "policy_actor.cubin"),
-        (signals.as_path(), "policy_signals.cubin"),
-        (signals.as_path(), "policy_signals_bridge.cubin"),
-    ] {
-        fs::copy(directory.join(name), target.join(name))?;
+    for name in ["policy_signals.cubin", "policy_signals_bridge.cubin"] {
+        fs::copy(signals.join(name), target.join(name))?;
     }
     let layout: toml::Table =
         fs::read_to_string(signals.join("generated/policy_signals_layout.toml"))?.parse()?;
@@ -450,13 +548,7 @@ fn stage_policy(zip: &mut ZipArchive<File>, target: &Path, build: &Path) -> Resu
         fields.push(u32::try_from(value)?.to_le_bytes());
     }
     fs::write(target.join("policy_layout.bin"), fields.as_flattened())?;
-    write_field(
-        zip,
-        target,
-        "policy_weights",
-        Format::F64,
-        &[ACTIONS, FEATURES],
-    )
+    Ok(())
 }
 
 fn rates(worlds: u32, updates: u32, decisions: u32, duration_ns: f64) -> (f64, f64) {
@@ -583,6 +675,43 @@ mod tests {
             )?;
         }
         Ok(ZipArchive::new(writer.finish()?)?)
+    }
+
+    #[test]
+    fn mjlab_stages_only_signal_modules_at_the_captured_width() -> Result<()> {
+        let build = tempfile::tempdir()?;
+        let signals = build.path().join("signals");
+        fs::create_dir_all(signals.join("generated"))?;
+        for name in ["policy_signals.cubin", "policy_signals_bridge.cubin"] {
+            fs::write(signals.join(name), name)?;
+        }
+        fs::write(
+            signals.join("generated/policy_signals_layout.toml"),
+            "y_stride=65\np_stride=80\nworkspace=472\nobservation=0\naction=0\nmotorEffort=32\ntrainingReward=61\nterminal=62\ncommand=29\nstandingPosition=32\n",
+        )?;
+        let target = tempfile::tempdir()?;
+        let directory = target.path();
+        let mut writer = ZipWriter::new(tempfile::tempfile()?);
+        put(
+            &mut writer,
+            "batch_ctrl",
+            "<f4",
+            "96, 4, 31",
+            &vec![0; 96 * 4 * 31 * 4],
+        )?;
+        let mut archive = ZipArchive::new(writer.finish()?)?;
+        assert!(stage_mjlab_signals(&mut archive, directory, build.path(), 8).is_err());
+        assert!(!directory.join("policy_layout.bin").exists());
+        stage_mjlab_signals(&mut archive, directory, build.path(), 4)?;
+        let layout = fs::read(directory.join("policy_layout.bin"))?;
+        assert_eq!(layout.len(), 40);
+        assert_eq!(layout[8..12], 472_u32.to_le_bytes());
+        assert!(directory.join("policy_signals.cubin").is_file());
+        assert!(directory.join("policy_signals_bridge.cubin").is_file());
+        for name in ["policy_actor.cubin", "batch_ctrl.bin", "policy_weights.bin"] {
+            assert!(!directory.join(name).exists());
+        }
+        Ok(())
     }
 
     #[test]

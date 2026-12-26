@@ -90,7 +90,9 @@ pub(super) fn build(
         "plane_capsule.cubin",
         PRECISE_CUDA,
     )?;
-    let needs_meshes = !args.compare_warp.is_empty() || args.policy_build.is_some();
+    let needs_meshes = !args.compare_warp.is_empty()
+        || args.policy_build.is_some()
+        || !args.mjlab_update.is_empty();
     let kernel = if args.live_convex_contacts || (needs_meshes && args.convex_cubin.is_none()) {
         device.output = output.join("convex-narrowphase");
         Some(super::convex_trace::build(

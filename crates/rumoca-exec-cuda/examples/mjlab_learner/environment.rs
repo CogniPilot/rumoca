@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Exchange device pointers with the compiled Modelica task at 50 Hz.
+
+use super::{
+    INPUTS, Result, STEPS, launch_addresses,
+    rollout::{ACTIONS, Rollout},
+};
+use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver};
+
+pub(crate) struct Ports {
+    pub observation: CUdeviceptr,
+    pub reward: CUdeviceptr,
+    pub done: CUdeviceptr,
+    pub action: CUdeviceptr,
+    pub output_stride: u32,
+    pub parameter_stride: u32,
+    pub worlds: u32,
+}
+
+/// Both calls publish the current observation. Each advance reads the
+/// held action and publishes one reward and termination flag.
+pub(crate) trait Environment {
+    fn start(&mut self) -> Result<Ports>;
+    fn advance(&mut self, step: usize) -> Result<()>;
+}
+
+pub(super) struct Bridge<'e> {
+    environment: &'e mut dyn Environment,
+    ports: Ports,
+    publish: CUfunction,
+    collect: CUfunction,
+}
+
+impl<'e> Bridge<'e> {
+    pub(super) fn start(
+        environment: &'e mut dyn Environment,
+        driver: &CudaDriver,
+        module: CUmodule,
+        rollout: &Rollout<'_>,
+    ) -> Result<Self> {
+        let ports = environment.start()?;
+        if ports.worlds != rollout.worlds
+            || ports.output_stride < INPUTS[0]
+            || ports.parameter_stride < ACTIONS
+        {
+            return Err("policy and environment shape mismatch".into());
+        }
+        let bridge = Self {
+            environment,
+            ports,
+            publish: driver.get_function(module, "mlp_publish_action")?,
+            collect: driver.get_function(module, "mlp_collect_signals")?,
+        };
+        bridge.observe(rollout, 0)?;
+        Ok(bridge)
+    }
+
+    fn observe(&self, rollout: &Rollout<'_>, step: u32) -> Result<()> {
+        let p = &self.ports;
+        launch_addresses(
+            rollout.observations.driver,
+            self.collect,
+            CUstream::null(),
+            rollout.worlds,
+            INPUTS[0],
+            &[
+                p.observation,
+                p.reward,
+                p.done,
+                rollout.observations.data,
+                rollout.rewards.data,
+                rollout.dones.data,
+            ],
+            &[p.output_stride, step],
+        )
+    }
+
+    pub(super) fn advance(&mut self, rollout: &Rollout<'_>, step: usize) -> Result<()> {
+        if step >= STEPS {
+            return Err("actor exceeded the recorded horizon".into());
+        }
+        let p = &self.ports;
+        launch_addresses(
+            rollout.actions.driver,
+            self.publish,
+            CUstream::null(),
+            rollout.worlds,
+            ACTIONS,
+            &[rollout.actions.data, p.action],
+            &[p.parameter_stride, step as u32],
+        )?;
+        self.environment.advance(step)?;
+        self.observe(rollout, step as u32 + 1)
+    }
+}

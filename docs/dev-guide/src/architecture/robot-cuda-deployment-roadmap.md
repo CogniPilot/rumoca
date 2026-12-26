@@ -1298,6 +1298,32 @@ The environment and random streams still come from the capture. None of
 the 1,056 transitions carried a terminal flag, so the termination branch
 and successive closed-loop updates remain unverified.
 
+#### One native MJLab update from reset
+
+The [four-world check](../../../../examples/benchmarks/agibot_speed/README.md#check-mjlab-motor-commands-and-native-physics)
+uses the flat velocity preset with deterministic Warp 4.2.0, ten Newton
+iterations and twenty line-search trials. The 4.1.0 archive supplies the
+model constants and launch layout. The 4.2.0 reset, initial weights,
+Gaussian draws and shuffle are external inputs. Recorded observations,
+rewards, controls and subsequent states serve only as witnesses.
+
+The controller-only replay caught a precision mismatch after four ticks.
+The Modelica task uses binary64 signal ports and binary32 quaternion
+functions. The live check then caught a difference in the first body
+orientations. Warp 4.2.0 composes joint poses in four parallel rounds,
+using ancestors one, two, four and eight links away. Serial composition
+changes the low bits throughout the mass matrix. Also, 4.2.0 multiplies
+velocity by its scale before a fused scalar joint position update.
+The separate 4.1.0 branch and integration order remain available.
+
+On the RTX 3090 the native solver matched all 384 world ticks, including
+11,904 control words, the checked intermediate fields, integrated state
+and iteration counts. The same uninterrupted rollout produced 96 policy
+transitions and 20 PPO minibatches with all 38,348,700 checked learner
+words equal. This establishes numerical parity for the first deterministic
+update with no resets. It does not establish identical instructions,
+default Warp arithmetic, timing or parity across multiple updates.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

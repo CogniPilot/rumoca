@@ -121,6 +121,13 @@ impl<'a> Deployment<'a> {
             flags.push("-DRMC_CACHE_SEARCH_PANELS=1");
             replay = None;
         }
+        if program.stage == LINE_SEARCH.stage && !args.mjlab_update.is_empty() {
+            ensure!(standalone, "MJLab needs the standalone Newton line search");
+            // The pinned Warp 4.1 reference and existing replay cubins use 50 trials.
+            device.output = output.join("line-search-mjlab");
+            flags.push("-DRMC_NEWTON_MJLAB_LINE=1");
+            replay = None;
+        }
         if program.stage == RAY.stage && args.packed_mass_gather {
             flags.push("-DRMC_PACKED_MASS_GATHER=1");
             replay = None;

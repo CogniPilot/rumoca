@@ -31,7 +31,7 @@ pub(crate) struct Step<'a> {
     state: &'a State,
     contacts: &'a contact_rows::Replay<'a>,
     geometry: &'a collision::Replay,
-    controls: CUdeviceptr,
+    frames: crate::dynamics::ContactFrames,
     initial: &'a crate::Initialization<'a>,
     gradient: &'a gradient::Replay,
     scatter: &'a gradient_scatter::Replay,
@@ -58,7 +58,7 @@ impl<'a> Step<'a> {
             state,
             contacts: live.contacts.ok_or("missing live constraints")?,
             geometry: dynamics.collision().ok_or("missing live collision")?,
-            controls: dynamics.frames().ok_or("missing live dynamics")?.controls,
+            frames: dynamics.frames().ok_or("missing live dynamics")?,
             initial,
             gradient,
             scatter: gradient
@@ -292,9 +292,13 @@ impl<'a> Step<'a> {
     ) -> Result<()> {
         validate_inputs(source, routing)?;
         let [_, _, _, _, acceleration, mass] = self.iteration.line.convergence_inputs();
-        let euler = euler::Replay::prepare(source, self.state, acceleration, mass)?
-            .ok_or("native rollout needs Euler integration")?;
+        let euler =
+            euler::Replay::prepare(source, self.state, acceleration, mass, self.frames.lanes)?
+                .ok_or("native rollout needs Euler integration")?;
         let (physics, force) = self.physics(source, &euler, sparse.active_word)?;
+        if !crate::resident_limits::config().mjlab_update.is_empty() {
+            return self.mjlab(source, &euler, &physics, sparse.active_word, force);
+        }
         let mut history = self.history(source, routing, sparse, &euler, force)?;
         let batch = source.root.join("batch_ctrl.bin").is_file();
         let mut controller = None;
@@ -305,11 +309,11 @@ impl<'a> Step<'a> {
                 pose.position,
                 pose.velocity,
                 euler.rollout_fields()[0],
-                self.controls,
+                self.frames.controls,
             )?);
             history.push(Field {
                 name: "ctrl",
-                ptr: self.controls,
+                ptr: self.frames.controls,
                 width: MOTORS,
                 output: source.output(ticks() * world_count() * MOTORS)?,
             });
@@ -335,7 +339,7 @@ impl<'a> Step<'a> {
             let controls = if let Some(targets) = &targets {
                 let width = world_count() * MOTORS;
                 let row = &targets[step * width..(step + 1) * width];
-                let transfer = copy(source.upload(row, 0)?, self.controls, width * WORD);
+                let transfer = copy(source.upload(row, 0)?, self.frames.controls, width * WORD);
                 Some(unsafe { source.device.build_graph(&[transfer])? })
             } else {
                 None
@@ -353,6 +357,54 @@ impl<'a> Step<'a> {
         self.verify_schedule(source, &replay, &history, batch)?;
         if source.peaks.is_none() && source.root.join("rollout_samples.bin").is_file() {
             self.measure(source, &replay, &history)?;
+        }
+        Ok(())
+    }
+
+    fn mjlab(
+        &self,
+        source: &Source<'_>,
+        euler: &euler::Replay,
+        physics: &CudaGraph<'_>,
+        nefc: CUdeviceptr,
+        force: CUdeviceptr,
+    ) -> Result<()> {
+        let pose = self
+            .state
+            .pose
+            .ok_or("MJLab needs live positions and velocities")?;
+        let [time, overflow, _, status] = euler.rollout_fields();
+        let [_, flags, iterations] = self.iteration.convergence.live_status();
+        let addresses = crate::policy::Addresses {
+            position: pose.position,
+            velocity: pose.velocity,
+            warmstart: self.state.warmstart,
+            time,
+            controls: self.frames.controls,
+            iterations,
+            nefc,
+            overflow,
+            stages: [
+                self.frames.positions,
+                self.frames.orientations,
+                self.state.mass_matrix,
+                self.state.smooth_force,
+                self.state.smooth_acceleration,
+                force,
+            ],
+            statuses: [
+                ("collision", self.geometry.status()),
+                ("constraints", self.contacts.status()),
+                ("solver", flags),
+                ("Euler", status),
+            ],
+        };
+        source
+            .device
+            .copy_bytes_h2d(flags, &vec![0; world_count() * WORD])?;
+        crate::policy::verify_update(source, addresses, physics)?;
+        if !crate::resident_limits::config().mjlab_recorded_physics {
+            self.check_faults(source)?;
         }
         Ok(())
     }

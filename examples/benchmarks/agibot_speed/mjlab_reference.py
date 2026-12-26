@@ -14,7 +14,7 @@ from time import perf_counter
 
 import torch
 import warp as wp
-from mujoco_warp import OverflowType
+from mujoco_warp import DeterminismType, OverflowType
 from mjlab.sim import Simulation
 from mjlab.tasks.velocity.config.g1.env_cfgs import unitree_g1_flat_env_cfg
 from mjlab.tasks.velocity.config.g1.rl_cfg import unitree_g1_ppo_runner_cfg
@@ -25,6 +25,26 @@ from reference import load, start_state
 from training_rollout import PolicySignals, Sonic089Rollout, TrainingProfile, train
 
 VERSIONS = {"mujoco-core": "4.2.0", "mujoco-warp": "4.2.0", "rsl-rl-lib": "5.5.2", "warp-lang": "1.20.1"}
+
+
+class CaptureSimulation(Simulation):
+    """Verify the Warp kernel mode at the point MJLab captures its CUDA graphs."""
+
+    def __init__(self, *args, deterministic, **kwargs):
+        self.expected = DeterminismType.ALL if deterministic else DeterminismType.NONE
+        self.captured_mode = None
+        super().__init__(*args, **kwargs)
+        if self.captured_mode != self.expected or self.wp_model.opt.deterministic != self.expected:
+            raise RuntimeError("MJLab did not capture the requested Warp determinism mode")
+
+    def create_graph(self):
+        options = self.wp_model.opt
+        if self.expected == DeterminismType.ALL:
+            options.deterministic = int(DeterminismType.ALL)
+        self.captured_mode = options.deterministic
+        if self.captured_mode != self.expected:
+            raise RuntimeError(f"Expected Warp determinism {self.expected}, got {self.captured_mode}")
+        super().create_graph()
 
 
 class MjlabSonic089(Sonic089Rollout):
@@ -117,7 +137,10 @@ def measure(args, worlds):
         raise RuntimeError(f"Expected four 5 ms physics substeps per action, got {seconds} s")
     stream = wp.Stream("cuda:0")
     with wp.ScopedStream(stream), torch.cuda.stream(wp.stream_to_torch(stream)):
-        sim = Simulation(worlds, task.sim, model, device="cuda:0")
+        if args.capture_policy is not None:
+            sim = CaptureSimulation(worlds, task.sim, model, device="cuda:0", deterministic=args.deterministic)
+        else:
+            sim = Simulation(worlds, task.sim, model, device="cuda:0")
         if not sim.use_cuda_graph or sim.step_graph is None or sim.reset_graph is None:
             raise RuntimeError("MJLab did not capture its CUDA graphs")
         signals = PolicySignals(args.signals, worlds, pose, motors,
@@ -130,6 +153,8 @@ def measure(args, worlds):
                 if agent.num_steps_per_env != 24:
                     raise RuntimeError("Expected a 24-decision MJLab rollout")
                 with PolicyCapture(worlds) as capture:
+                    if args.deterministic:
+                        capture.watch_physics(environment, sim.captured_mode == DeterminismType.ALL)
                     train(environment, agent.num_steps_per_env, 1, agent.seed, config, capture=capture)
             elif args.rollout_steps is None:
                 train(environment, agent.num_steps_per_env, 1, agent.seed, config)
@@ -163,7 +188,10 @@ def main():
     parser.add_argument("--rollout-steps", type=int)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--capture-policy", type=Path)
+    parser.add_argument("--deterministic", action="store_true")
     args = parser.parse_args()
+    if args.deterministic and args.capture_policy is None:
+        parser.error("--deterministic requires --capture-policy")
     if args.capture_policy is not None:
         if args.updates != 1 or args.repeats != 1 or args.profile or args.rollout_steps is not None:
             parser.error("--capture-policy requires --updates 1 --repeats 1 without --profile or --rollout-steps")

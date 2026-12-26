@@ -4,7 +4,8 @@
 //! Bind resident kinematics, inertia, and force stages to the Newton state.
 
 use crate::{
-    CUdeviceptr, Result, Source, State, collision, iteration::Kernel, resident, world_count,
+    CUdeviceptr, CUmodule, Result, Source, State, collision, iteration::Kernel, resident,
+    resident_limits::config, world_count, worlds,
 };
 use std::collections::BTreeMap;
 
@@ -16,6 +17,7 @@ pub(crate) type Output = (&'static str, CUdeviceptr, usize);
 
 #[derive(Clone, Copy)]
 pub(crate) struct ContactFrames {
+    pub(crate) lanes: Option<CUmodule>,
     pub(crate) controls: CUdeviceptr,
     pub(crate) roots: CUdeviceptr,
     pub(crate) dof_count: CUdeviceptr,
@@ -39,7 +41,10 @@ pub(crate) struct Prepared {
 pub(crate) fn prepare(source: &Source<'_>, state: &State) -> Result<Prepared> {
     let mut buffers = bind_buffers(source, state)?;
     let collision = collision::Replay::prepare(source, &mut buffers)?;
-    let schedule = resident::prepare_kernels(&buffers, true);
+    let mut schedule = resident::prepare_kernels(&buffers, true);
+    if !config().mjlab_update.is_empty() && !config().mjlab_recorded_physics {
+        use_kinematics_lanes(source, &mut schedule[0][0])?;
+    }
     let mut modules = BTreeMap::new();
     for kernel in schedule.iter().flatten() {
         if let std::collections::btree_map::Entry::Vacant(entry) = modules.entry(kernel.module) {
@@ -70,6 +75,7 @@ pub(crate) fn prepare(source: &Source<'_>, state: &State) -> Result<Prepared> {
         .map(|&(name, width)| (name, buffers[name], width))
         .collect();
     let frames = ContactFrames {
+        lanes: modules.get("kinematics_lanes").copied(),
         controls: buffers["ctrl"],
         roots: buffers["body_rootid"],
         dof_count: buffers["body_dofnum"],
@@ -88,6 +94,58 @@ pub(crate) fn prepare(source: &Source<'_>, state: &State) -> Result<Prepared> {
         frames,
         collision,
     })
+}
+
+fn use_kinematics_lanes(source: &Source<'_>, kernel: &mut resident::Kernel) -> Result<()> {
+    let read = |name| -> Result<Vec<i32>> {
+        Ok(source
+            .words(name, resident::BODIES)?
+            .into_iter()
+            .map(i32::from_le_bytes)
+            .collect())
+    };
+    validate_lanes(
+        &read("body_parentid")?,
+        &read("body_jntnum")?,
+        &read("body_jntadr")?,
+    )?;
+    kernel.module = "kinematics_lanes";
+    kernel.symbol = "Agibot089KinematicsLanes";
+    kernel.block = (resident::BODIES - 1).try_into()?;
+    kernel.grid = worlds();
+    Ok(())
+}
+
+/// Each non-world body owns one lane and up to one joint. Four doubling
+/// rounds can compose paths of up to sixteen poses including the root.
+fn validate_lanes(parent: &[i32], count: &[i32], start: &[i32]) -> Result<()> {
+    if [parent.len(), count.len(), start.len()] != [resident::BODIES; 3]
+        || parent[0] != 0
+        || count[0] != 0
+    {
+        return Err("unexpected kinematics body layout".into());
+    }
+    let mut depths = [0; resident::BODIES];
+    let mut joints = 0;
+    for body in 1..resident::BODIES {
+        let previous = usize::try_from(parent[body])?;
+        if previous >= body || (previous == 0) != (body == 1) {
+            return Err("expected one parent-first kinematics tree".into());
+        }
+        depths[body] = depths[previous] + 1;
+        if depths[body] > 16 {
+            return Err("kinematics tree exceeds four pointer jumps".into());
+        }
+        match count[body] {
+            0 if start[body] == -1 => (),
+            1 if start[body] == joints => joints += 1,
+            _ => return Err("expected at most one ordered joint per body".into()),
+        }
+    }
+    if joints as usize != resident::JOINTS {
+        return Err("unexpected kinematics joint count".into());
+    }
+    Ok(())
 }
 
 fn bind_buffers(source: &Source<'_>, state: &State) -> Result<resident::Buffers> {
@@ -119,4 +177,30 @@ fn bind_buffers(source: &Source<'_>, state: &State) -> Result<resident::Buffers>
         .filter(|&&(name, _)| !matches!(name, "M" | "qfrc_smooth"));
     resident::init_state(source.device, output, &mut buffers)?;
     Ok(buffers)
+}
+
+#[test]
+fn lanes_require_one_parent_first_tree_and_a_bounded_path() {
+    let mut parent = [1; resident::BODIES];
+    parent[..2].fill(0);
+    let mut count = [0; resident::BODIES];
+    count[1..=resident::JOINTS].fill(1);
+    let mut start = [-1; resident::BODIES];
+    for (index, joint) in start[1..=resident::JOINTS].iter_mut().enumerate() {
+        *joint = index as i32;
+    }
+    assert!(validate_lanes(&parent, &count, &start).is_ok());
+    count[1] = 2;
+    assert!(validate_lanes(&parent, &count, &start).is_err());
+    count[1] = 1;
+    for invalid in [-1, 0, 2] {
+        parent[2] = invalid;
+        assert!(validate_lanes(&parent, &count, &start).is_err());
+    }
+    for (index, p) in parent[2..=16].iter_mut().enumerate() {
+        *p = (index + 1) as i32;
+    }
+    assert!(validate_lanes(&parent, &count, &start).is_ok());
+    parent[17] = 16;
+    assert!(validate_lanes(&parent, &count, &start).is_err());
 }

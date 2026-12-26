@@ -6,9 +6,12 @@
 use crate::CudaError;
 use object::elf::{EM_CUDA, ET_EXEC, SHF_EXECINSTR};
 use object::read::elf::{ElfFile64, FileHeader, SectionHeader};
-use object::{LittleEndian, Object, ObjectSection, ObjectSymbol, SectionFlags, SymbolKind};
+use object::{
+    LittleEndian, Object, ObjectSection, ObjectSymbol, SectionFlags, SymbolFlags, SymbolKind,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
+const STO_CUDA_ENTRY: u8 = 0x10;
 const EIATTR_FRAME_SIZE: u8 = 0x11;
 const EIATTR_MIN_STACK_SIZE: u8 = 0x12;
 const EIATTR_REGCOUNT: u8 = 0x2f;
@@ -42,8 +45,12 @@ fn entry_name<'a>(
     section: &str,
     symbol: &'a str,
     global: bool,
+    weak: bool,
+    other: u8,
 ) -> Result<Option<&'a str>, CudaError> {
-    if !global {
+    // nvcc also emits weak device helpers inside a kernel section. ELF
+    // considers them global, but only kernels carry the CUDA entry flag.
+    if !global || (weak && other & STO_CUDA_ENTRY == 0) {
         return Ok(None);
     }
     if symbol != section {
@@ -84,7 +91,16 @@ fn functions<'a>(file: &ElfFile64<'a, LittleEndian>) -> Result<Functions<'a>, Cu
             .copied()
             .ok_or_else(|| invalid("CUDA function outside executable section"))?;
         let name = symbol.name().map_err(invalid)?;
-        let entry = entry_name(section, name, symbol.is_global())?;
+        let SymbolFlags::Elf { st_other, .. } = symbol.flags() else {
+            return Err(invalid("missing CUDA function flags"));
+        };
+        let entry = entry_name(
+            section,
+            name,
+            symbol.is_global(),
+            symbol.is_weak(),
+            st_other,
+        )?;
         if entry.is_some() && !names.remove(name) {
             return Err(invalid(format!("duplicate CUDA entry symbol {name}")));
         }
@@ -254,9 +270,17 @@ mod tests {
 
     #[test]
     fn matches_global_functions_to_their_own_entry_sections() {
-        assert_eq!(entry_name("seed", "seed", true).unwrap(), Some("seed"));
-        assert_eq!(entry_name("seed", "$seed$helper", false).unwrap(), None);
-        assert!(entry_name("seed", "solve", true).is_err());
+        assert_eq!(
+            entry_name("seed", "seed", true, false, STO_CUDA_ENTRY).unwrap(),
+            Some("seed")
+        );
+        assert_eq!(
+            entry_name("seed", "$seed$helper", false, false, 0).unwrap(),
+            None
+        );
+        assert_eq!(entry_name("seed", "div", true, true, 0).unwrap(), None);
+        assert!(entry_name("seed", "solve", true, true, STO_CUDA_ENTRY).is_err());
+        assert!(entry_name("seed", "solve", true, false, 0).is_err());
         assert!(usage(&Functions::new(), 4096).is_err());
     }
 

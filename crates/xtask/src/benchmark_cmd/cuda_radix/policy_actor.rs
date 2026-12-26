@@ -29,7 +29,7 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             .arg(&cubin),
     )?;
     let signals = output.join("signals");
-    build_signals(root, args, &fixture, &signals)?;
+    build_signals(root, args, &signals, CallPrecision::Binary64)?;
     super::policy_update::build(root, args, &output)?;
     super::microduck_policy::build(root, args, &output)?;
     if args.check {
@@ -85,15 +85,21 @@ pub(super) fn layout_argument_values(layout: &toml::Table, fields: &[&str]) -> R
         .collect()
 }
 
-fn build_signals(root: &Path, args: &Args, fixture: &Path, output: &Path) -> Result<()> {
+pub(super) fn build_signals(
+    root: &Path,
+    args: &Args,
+    output: &Path,
+    precision: CallPrecision,
+) -> Result<()> {
+    let fixture = root.join("examples/benchmarks/agibot_speed");
     fs::create_dir(output)?;
     let target = output.join("target");
     prepare_target(
         root,
-        fixture,
+        &fixture,
         &target,
         &["policy_signals_layout.toml", "policy_signals_bridge.cu"],
-        CallPrecision::Binary64,
+        precision,
     )?;
     let generated = output.join("generated");
     checked(

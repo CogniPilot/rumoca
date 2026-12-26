@@ -8,6 +8,7 @@
 #![allow(unsafe_code)]
 
 mod clip;
+pub(crate) mod environment;
 mod linear;
 mod network;
 mod normalization;
@@ -16,6 +17,7 @@ mod train;
 mod update_checks;
 mod verify;
 
+use environment::Environment;
 use linear::{Blas, Libraries, Linear};
 use normalization::Normalizer;
 use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraphSection};
@@ -87,9 +89,22 @@ fn launch(
     buffers: &[&Buffer<'_>],
     sizes: &[u32],
 ) -> Result<()> {
-    let mut args: Vec<*mut c_void> = buffers
+    let pointers: Vec<_> = buffers.iter().map(|b| b.data).collect();
+    launch_addresses(driver, kernel, stream, grid, block, &pointers, sizes)
+}
+
+fn launch_addresses(
+    driver: &CudaDriver,
+    kernel: CUfunction,
+    stream: CUstream,
+    grid: u32,
+    block: u32,
+    pointers: &[CUdeviceptr],
+    sizes: &[u32],
+) -> Result<()> {
+    let mut args: Vec<*mut c_void> = pointers
         .iter()
-        .map(|b| ptr::from_ref(&b.data).cast_mut().cast())
+        .map(|p| ptr::from_ref(p).cast_mut().cast())
         .chain(sizes.iter().map(|n| ptr::from_ref(n).cast_mut().cast()))
         .collect();
     // CUDA snapshots the argument words on submission. The enclosing graph
@@ -281,30 +296,27 @@ impl<'a> Pass<'a> {
     }
 }
 
-fn main() -> Result<()> {
-    let [module, gradient, schedule, returns, capture, library]: [PathBuf; 6] = std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| "expected four generated modules, MJLab capture and cuBLASLt library")?;
-    let worlds = verify::worlds(&capture)?;
-    let driver = CudaDriver::new()?;
-    let ops = Operators::new(&driver, driver.load_cubin(&module)?)?;
-    let libraries = Libraries::open(&library)?;
+pub(crate) fn verify(
+    driver: &CudaDriver,
+    paths: &[PathBuf],
+    environment: Option<&mut dyn Environment>,
+) -> Result<()> {
+    let [build, capture, library] = paths else {
+        return Err("expected generated modules, MJLab capture and cuBLASLt library".into());
+    };
+    let worlds = verify::worlds(capture)?;
+    let ops = Operators::new(driver, driver.load_cubin(&build.join("mlp.cubin"))?)?;
+    let libraries = Libraries::open(library)?;
     let scratch = Buffer::matrix(
-        &driver,
+        driver,
         1,
         (linear::WORKSPACE / size_of::<f32>()).try_into()?,
     )?;
     let blas = Blas::new(&libraries, scratch.data)?;
-    train::verify_update(
-        &ops,
-        &blas,
-        driver.load_cubin(&gradient)?,
-        driver.load_cubin(&schedule)?,
-        driver.load_cubin(&returns)?,
-        &capture,
-        worlds,
-    )
+    let modules = [
+        driver.load_cubin(&build.join("gradient/mlp_gradient.cubin"))?,
+        driver.load_cubin(&build.join("schedule/mlp_schedule.cubin"))?,
+        driver.load_cubin(&build.join("returns/mlp_returns.cubin"))?,
+    ];
+    train::verify_update(&ops, &blas, modules, capture, worlds, environment)
 }

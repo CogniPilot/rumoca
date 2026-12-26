@@ -1,11 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-use super::{DOFS, Format, Result, SAMPLES, ZipArchive, fs, write_field};
-use std::path::Path;
+use super::{
+    DOFS, Format, NewtonInitArgs, PRECISE_CUDA, Result, SAMPLES, ZipArchive, build_resident, fs,
+    write_field,
+};
+use std::path::{Path, PathBuf};
 
 const BODIES: usize = 47;
 const JOINTS: usize = 44;
+
+/// Keep the 4.2 joint-lane kernel separate from replayed 4.1 branch kernels.
+pub(super) fn build_lanes(
+    root: &Path,
+    args: &NewtonInitArgs,
+    output: &Path,
+) -> Result<Option<PathBuf>> {
+    if args.mjlab_update.is_empty() || args.mjlab_recorded_physics {
+        return Ok(None);
+    }
+    let mut device = args.device.clone();
+    device.output = output.join("kinematics-lanes");
+    build_resident(
+        root,
+        (&device, None),
+        "Agibot089KinematicsLanes",
+        "kinematics_lanes_owners.cuh",
+        &["kinematics_lanes_resident.cu"],
+        "kinematics_lanes.cubin",
+        PRECISE_CUDA,
+    )
+    .map(Some)
+}
 
 pub(super) fn stage(
     zip: &mut ZipArchive<fs::File>,

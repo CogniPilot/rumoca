@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
+import warp as wp
 
 
 def snapshot(tensor, shape):
@@ -45,6 +46,54 @@ def normalizer_state(module, expected_count):
             require_match(value, torch.full_like(value, initial), f"initial normalizer {key}")
         state[key] = value
     return state, count
+
+
+class PhysicsCapture:
+    """Copy raw graph inputs and outputs on the simulation's current stream."""
+
+    state = ("qpos", "qvel", "time", "qacc_warmstart")
+    diagnostics = ("solver_niter", "nefc", "overflow")
+    stages = {"xpos": (47, 3), "xquat": (47, 4), "M": (654,),
+              "qfrc_smooth": (61,), "qacc_smooth": (61,), "qfrc_constraint": (61,)}
+
+    def __init__(self, data, worlds, deterministic):
+        self.deterministic = deterministic
+        self.views = {}
+        self.frames = {}
+        self.tick = 0
+        shapes = {"qpos": (68,), "qvel": (61,), "qacc_warmstart": (61,), "ctrl": (31,), **self.stages}
+        for key in (*self.state, "ctrl", *self.diagnostics, *self.stages):
+            view = wp.to_torch(getattr(data, key))
+            shape = (worlds, *shapes.get(key, ()))
+            dtype = torch.int32 if key in self.diagnostics else torch.float32
+            if view.shape != shape or view.dtype != dtype:
+                raise RuntimeError(f"Unexpected Warp {key}: {view.dtype} {view.shape}")
+            self.views[key] = view
+            count = 97 if key in self.state else 96
+            self.frames[key] = view.new_empty((count, *shape))
+
+    def record(self, fields, index):
+        for key in fields:
+            self.frames[key][index].copy_(self.views[key])
+
+    def advance(self, original):
+        if self.tick == 0:
+            self.record(self.state, 0)
+        self.record(("ctrl",), self.tick)
+        original()
+        self.record((*self.diagnostics, *self.stages), self.tick)
+        self.tick += 1
+        self.record(self.state, self.tick)
+
+    def write(self, path, dones):
+        if self.tick != 96 or dones.any():
+            raise RuntimeError("Expected 96 uninterrupted MJLab physics ticks with no resets")
+        path.mkdir()
+        save_floats(path, {key: self.frames[key] for key in (*self.state, "ctrl", *self.stages)})
+        for key in self.diagnostics:
+            values = np.ascontiguousarray(self.frames[key].cpu().numpy(), dtype="<i4")
+            values.tofile(path / f"{key}.bin")
+        (path / "deterministic.bin").write_bytes(pack("<B", self.deterministic))
 
 
 class Rollout:
@@ -240,8 +289,14 @@ class PolicyCapture(ExitStack):
         self.actor = ForwardCalls(worlds, 29, bootstrap=False)
         self.critic = ForwardCalls(worlds, 1, bootstrap=True)
         self.rollout = Rollout(worlds)
+        self.physics = None
         self.rates = []
         self.inputs = []
+
+    def watch_physics(self, environment, deterministic):
+        self.physics = PhysicsCapture(environment.data, self.worlds, deterministic)
+        advance = partial(self.physics.advance, environment.advance_physics)
+        self.enter_context(patch.object(environment, "advance_physics", advance))
 
     def attach(self, learner):
         if learner.num_learning_epochs != 5 or learner.num_mini_batches != 4:
@@ -292,6 +347,8 @@ class PolicyCapture(ExitStack):
     def write(self, root):
         if len(self.rates) != 20 or len(self.inputs) != 20:
             raise RuntimeError("Expected 20 captured Adam steps and PPO minibatches")
+        if self.physics is not None:
+            self.physics.write(root / "physics", self.rollout.data["dones"])
         self.rollout.write(root / "rollout", self.actor, self.critic, self.inputs)
         for call, inputs in zip(self.actor.calls[self.actor.rollout:], self.inputs, strict=True):
             call.update(inputs)

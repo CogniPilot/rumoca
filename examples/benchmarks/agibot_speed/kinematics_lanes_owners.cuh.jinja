@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_LANES" %}
+{%- set signatures = [
+    ("LOCAL", ["real", "real", "real", "real", "real", "real", "integer"],
+        [[3], [4], [3], [3], [7], [], []], "real", [13], true),
+    ("COMPOSE", ["real", "real"], [[7], [7]], "real", [7], false),
+    ("FINISH", ["real"], [[7]], "real", [4], false),
+    ("ATTACH", ["real", "real"], [[7], [6]], "real", [6], false),
+    ("POSITION", ["real", "real", "real", "real", "integer"], [[7], [6], [], [], []], "real", [7], false),
+] %}

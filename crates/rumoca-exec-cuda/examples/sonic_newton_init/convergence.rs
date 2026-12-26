@@ -332,6 +332,9 @@ impl Options {
         let [gradient, grad_dot, scale] = inputs.gradient.convergence_inputs();
         let tolerance = f64::from_le_bytes(source.words("tolerance", 1)?[0]) as f32;
         let limit = u32::try_from(i64::from_le_bytes(source.words("iteration_limit", 1)?[0]))?;
+        if !crate::resident_limits::config().mjlab_update.is_empty() && limit != 10 {
+            return Err(format!("MJLab requires 10 Newton iterations, got {limit}").into());
+        }
         if !tolerance.is_finite() || tolerance <= 0.0 || !(1..=i32::MAX as u32).contains(&limit) {
             return Err("invalid Newton convergence options".into());
         }

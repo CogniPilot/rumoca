@@ -6,6 +6,7 @@ mod common {
     pub(super) mod scatter;
 }
 mod estimate;
+mod mjlab_learner;
 mod hosted_policy_actor {
     pub(super) mod learner;
 }
@@ -1188,19 +1189,35 @@ fn main() -> Result<()> {
         .ok_or("missing Newton initialization trace")?;
     let trace = Path::new(&trace);
     let horizon = trace.join("rollout_decisions.bin");
-    if horizon.try_exists()? {
+    let mjlab = !resident_limits::config().mjlab_update.is_empty();
+    if mjlab
+        && (!horizon.try_exists()?
+            || !trace.join("standalone_rollout").is_file()
+            || !trace.join("policy_signals.cubin").is_file()
+            || !(4..=32).contains(&world_count()))
+    {
+        return Err("MJLab requires a 24-decision standalone SONIC task with 4–32 worlds".into());
+    }
+    if horizon.try_exists()? && !mjlab {
         if !trace.join("standalone_rollout").is_file()
             || !trace.join("batch_ctrl.bin").is_file()
             || !trace.join("policy_actor.cubin").is_file()
         {
             return Err("an extended horizon requires a standalone policy batch".into());
         }
-        let word = std::fs::read(horizon)?
+        let word = std::fs::read(&horizon)?
             .try_into()
             .map_err(|_| "invalid rollout decision count")?;
         learner::set_decisions(u32::from_le_bytes(word) as usize)?;
     }
-    if world_count() != rollout::STEPS
+    if mjlab {
+        if fs::read(horizon)? != 24u32.to_le_bytes() {
+            return Err("MJLab requires 24 decisions".into());
+        }
+        learner::set_decisions(24)?;
+    }
+    if !mjlab
+        && world_count() != rollout::STEPS
         && !(trace.join("standalone_rollout").is_file() && trace.join("batch_ctrl.bin").is_file())
     {
         return Err("custom world counts require a standalone batch trace".into());

@@ -4,6 +4,11 @@
 //! Bind the generated policy to live SONIC state and motor controls.
 //! Decisions occur at 50 Hz. The Modelica drive runs at 200 Hz using the held action.
 
+mod mjlab;
+mod witness;
+pub(crate) use mjlab::verify_update;
+pub(crate) use witness::Addresses;
+
 use crate::{
     Arg::{Address, Float64, Unsigned},
     CUdeviceptr, CUmodule, CUstream, CudaGraphStage, Result, Source, WORD,
@@ -118,7 +123,7 @@ impl Signals {
         )
     }
 
-    fn initialize(source: &Source<'_>, mapping: &Mapping) -> Result<Self> {
+    fn initialize(source: &Source<'_>, mapping: &Mapping, pose: &[f32]) -> Result<Self> {
         let device = source.device;
         let layout = Layout::read(source)?;
         let module = device.load_cubin(&source.root.join("policy_signals.cubin"))?;
@@ -155,12 +160,11 @@ impl Signals {
                 .enqueue(CUstream::null())?;
         }
         // Keep generated defaults (e.g. actionScale) and override only task inputs at startup.
-        let pose = source.words::<WORD>("euler_input_qpos", STEPS * QPOS)?;
         let mut initial = vec![0.0; layout.p];
         device.copy_d2h(&mut initial, p)?;
         initial[layout.command..layout.command + 3].copy_from_slice(&[0.25, 0.0, 0.0]);
         for (joint, &coordinate) in mapping.position.iter().enumerate() {
-            initial[layout.standing + joint] = f64::from(f32::from_le_bytes(pose[coordinate]));
+            initial[layout.standing + joint] = f64::from(pose[coordinate]);
         }
         device.copy_h2d(p, &initial.repeat(world_count()))?;
         Ok(Self {
@@ -170,6 +174,23 @@ impl Signals {
             p,
             status: source.output(world_count() * refreshes())?,
         })
+    }
+
+    fn check(&self, device: &rumoca_exec_cuda::CudaDriver, count: usize) -> Result<()> {
+        let mut status = vec![[0; WORD]; world_count() * count];
+        device.copy_bytes_d2h(status.as_flattened_mut(), self.status)?;
+        for (index, word) in status.into_iter().enumerate() {
+            let code = i32::from_le_bytes(word);
+            if code != 0 {
+                return Err(format!(
+                    "policy refresh {} lane {} returned {code}",
+                    index / world_count(),
+                    index % world_count()
+                )
+                .into());
+            }
+        }
+        Ok(())
     }
 
     fn refresh(&self, source: &Source<'_>, index: usize, parent: usize) -> Result<Kernel> {
@@ -192,6 +213,77 @@ impl Signals {
             ],
             &[parent],
         )
+    }
+}
+
+struct Drive {
+    signals: Signals,
+    gather: Kernel,
+    held: Kernel,
+    updated: Kernel,
+}
+
+impl Drive {
+    fn new(
+        source: &Source<'_>,
+        position: CUdeviceptr,
+        velocity: CUdeviceptr,
+        time: CUdeviceptr,
+        controls: CUdeviceptr,
+        pose: &[f32],
+    ) -> Result<Self> {
+        let device = source.device;
+        let mapping = Mapping::from_archive(source.root)?;
+        let signals = Signals::initialize(source, &mapping, pose)?;
+        let bridge = device.load_cubin(&source.root.join("policy_signals_bridge.cubin"))?;
+        let gather = Kernel::linear(
+            source,
+            bridge,
+            "sonic_policy_gather_state",
+            1,
+            BLOCK,
+            vec![
+                Address(signals.p),
+                Address(position),
+                Address(velocity),
+                Address(time),
+                Address(upload_indices(device, &mapping.position)?),
+                Address(upload_indices(device, &mapping.velocity)?),
+                Unsigned(worlds()),
+                Unsigned(QPOS as u32),
+                Unsigned(DOFS as u32),
+            ],
+            &[],
+        )?;
+        // The remaining two motors have no policy output. Nothing else writes these controls.
+        let idle = vec![0.0f32; world_count() * MOTORS];
+        device.copy_h2d(controls, &idle)?;
+        let motors = upload_indices(device, &mapping.motors)?;
+        let scatter = |parent| {
+            Kernel::linear(
+                source,
+                bridge,
+                "sonic_policy_scatter_motor",
+                ACTIONS as u32,
+                BLOCK,
+                vec![
+                    Address(signals.y),
+                    Address(controls),
+                    Address(motors),
+                    Unsigned(worlds()),
+                    Unsigned(MOTORS as u32),
+                ],
+                &[parent],
+            )
+        };
+        let held = scatter(1)?;
+        let updated = scatter(3)?;
+        Ok(Self {
+            signals,
+            gather,
+            held,
+            updated,
+        })
     }
 }
 
@@ -259,53 +351,19 @@ impl<'device> Controller<'device> {
         time: CUdeviceptr,
         controls: CUdeviceptr,
     ) -> Result<Self> {
-        let device = source.device;
-        let mapping = Mapping::from_archive(source.root)?;
-        let signals = Signals::initialize(source, &mapping)?;
+        let initial = source.words::<WORD>("euler_input_qpos", STEPS * QPOS)?;
+        let pose: Vec<_> = initial[..QPOS]
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect();
+        let Drive {
+            signals,
+            gather,
+            held,
+            updated,
+        } = Drive::new(source, position, velocity, time, controls, &pose)?;
         let actor = Actor::load(source)?;
-        let bridge = device.load_cubin(&source.root.join("policy_signals_bridge.cubin"))?;
-        let gather = Kernel::linear(
-            source,
-            bridge,
-            "sonic_policy_gather_state",
-            1,
-            BLOCK,
-            vec![
-                Address(signals.p),
-                Address(position),
-                Address(velocity),
-                Address(time),
-                Address(upload_indices(device, &mapping.position)?),
-                Address(upload_indices(device, &mapping.velocity)?),
-                Unsigned(worlds()),
-                Unsigned(QPOS as u32),
-                Unsigned(DOFS as u32),
-            ],
-            &[],
-        )?;
-        // The remaining two motors have no policy output. Nothing else writes these controls.
-        let idle = vec![0.0f32; world_count() * MOTORS];
-        device.copy_h2d(controls, &idle)?;
-        let motors = upload_indices(device, &mapping.motors)?;
-        let scatter = |parent| {
-            Kernel::linear(
-                source,
-                bridge,
-                "sonic_policy_scatter_motor",
-                ACTIONS as u32,
-                BLOCK,
-                vec![
-                    Address(signals.y),
-                    Address(controls),
-                    Address(motors),
-                    Unsigned(worlds()),
-                    Unsigned(MOTORS as u32),
-                ],
-                &[parent],
-            )
-        };
-        let held = scatter(1)?;
-        let updated = scatter(3)?;
         let history = signals.history(source)?;
         let mut steps = Vec::with_capacity(ticks());
         let mut transitions = Vec::with_capacity(decisions());
@@ -396,21 +454,6 @@ impl<'device> Controller<'device> {
     }
 
     pub(crate) fn check(&self, source: &Source<'_>) -> Result<()> {
-        let mut status = vec![[0; WORD]; world_count() * refreshes()];
-        source
-            .device
-            .copy_bytes_d2h(status.as_flattened_mut(), self.signals.status)?;
-        for (index, word) in status.into_iter().enumerate() {
-            let code = i32::from_le_bytes(word);
-            if code != 0 {
-                return Err(format!(
-                    "policy refresh {} lane {} returned {code}",
-                    index / world_count(),
-                    index % world_count()
-                )
-                .into());
-            }
-        }
-        Ok(())
+        self.signals.check(source.device, refreshes())
     }
 }

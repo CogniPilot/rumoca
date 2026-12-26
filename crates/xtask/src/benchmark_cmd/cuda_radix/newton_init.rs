@@ -188,6 +188,15 @@ pub(crate) struct NewtonInitArgs {
     /// Drive the resident plant with the generated velocity task and hosted actor.
     #[arg(long, requires = "standalone_rollout")]
     policy_build: Option<PathBuf>,
+    /// Verify one 24-decision MJLab PPO update using a 4.1 model trace and 4.2 policy capture.
+    #[arg(long, num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
+        requires_all = ["standalone_rollout", "trace"],
+        conflicts_with_all = ["ppo_epochs", "rollout_samples", "compare_atomic_scatter",
+                              "estimate_time", "calibrate_gradient"])]
+    mjlab_update: Vec<PathBuf>,
+    /// Diagnose the MJLab update with recorded 4.2 tick states in place of native Newton.
+    #[arg(long, requires = "mjlab_update")]
+    mjlab_recorded_physics: bool,
     /// Policy decisions per episode. Choose 6 (24 physics ticks) or 24 (96 ticks).
     #[arg(long, default_value_t = 6, requires_all = ["policy_build", "rollout_samples"])]
     rollout_decisions: u32,
@@ -250,6 +259,13 @@ pub(crate) struct NewtonInitArgs {
 }
 
 pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
+    let resolved;
+    let args = if args.mjlab_update.is_empty() {
+        args
+    } else {
+        resolved = rollout_batch::mjlab_args(args)?;
+        &resolved
+    };
     rollout_batch::validate(args)?;
     if let Some(directory) = &args.row_counter {
         let library = directory.join("librumoca_counter.so");
@@ -275,6 +291,8 @@ pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
 fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     let cubin = build_initial(root, args)?;
     let output = args.device.output.canonicalize()?;
+    rollout_batch::build_mjlab_signals(root, args, &output)?;
+    let lanes = dynamics_trace::build_lanes(root, args, &output)?;
     let contact_rows = contact_trace::build(root, args, &output)?;
     let collision = collision_trace::build(root, args, &output)?;
     let resident = solver::Kernels::prepare(root, args, &output)?;
@@ -287,6 +305,9 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     for (index, trace) in args.trace.iter().chain(&reference).enumerate() {
         let path = output.join(format!("trace-{index}"));
         stage_trace(trace, &path, args).with_context(|| format!("read {}", trace.display()))?;
+        if let Some(kernel) = &lanes {
+            fs::copy(kernel, path.join("kinematics_lanes.cubin"))?;
+        }
         resident.stage_fixture(
             trace,
             &path,
@@ -310,6 +331,12 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
             ]);
             args.replay.append(&mut run, args.rollout_worlds);
             run.args(extra);
+            if !args.mjlab_update.is_empty() {
+                run.arg("--mjlab-update").args(&args.mjlab_update);
+            }
+            if args.mjlab_recorded_physics {
+                run.arg("--mjlab-recorded-physics");
+            }
             run.arg(&cubin).arg(&path);
             search.append(&mut run);
             if let Some(hessian) = &hessian {
@@ -750,6 +777,9 @@ fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()
         if args.live_dynamics {
             dynamics_trace::stage(&mut zip, target, build, snapshots)?;
         }
+    }
+    if !args.mjlab_update.is_empty() {
+        rollout_batch::stage_mjlab_limits(target)?;
     }
     Ok(())
 }

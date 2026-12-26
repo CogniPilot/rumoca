@@ -96,8 +96,8 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
         &["mlp.cu"],
     )?;
     compile_with_roots(&policy.compiler, &output, &fixture, "MjlabPolicy", &[])?;
-    let cubin = compile(policy, &output, "mlp")?;
-    let gradient = compile_reverse_stage(
+    compile(policy, &output, "mlp")?;
+    compile_reverse_stage(
         root,
         policy,
         &fixture,
@@ -106,7 +106,7 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
         "gradient",
         &["mlp_clip.cuh", "mlp_rollout.cuh"],
     )?;
-    let returns = compile_reverse_stage(
+    compile_reverse_stage(
         root,
         policy,
         &fixture,
@@ -126,7 +126,7 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
         &["mlp_schedule.cu"],
     )?;
     compile_with_roots(&policy.compiler, &sched, &fixture, "MjlabSchedule", &[])?;
-    let schedule = compile(policy, &sched, "mlp_schedule")?;
+    compile(policy, &sched, "mlp_schedule")?;
     if let (Some(capture), Some(library)) = (&policy.capture, &policy.cublas_lt) {
         checked(
             Command::new("cargo")
@@ -142,10 +142,7 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
                     "mjlab_policy",
                     "--",
                 ])
-                .arg(cubin)
-                .arg(gradient)
-                .arg(schedule)
-                .arg(returns)
+                .arg(output)
                 .arg(capture)
                 .arg(library),
         )?;

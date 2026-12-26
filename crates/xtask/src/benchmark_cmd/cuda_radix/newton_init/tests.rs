@@ -1,5 +1,6 @@
-use super::NewtonInitArgs;
+use super::{NewtonInitArgs, rollout_batch};
 use clap::{Parser, error::ErrorKind};
+use std::fs;
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -266,6 +267,76 @@ fn world_count_is_bounded_and_requires_timed_standalone_rollouts() {
     }
     assert!(timed("0").is_err());
     assert!(timed("8193").is_err());
+}
+
+#[test]
+fn mjlab_update_excludes_hosted_training_and_timing() -> anyhow::Result<()> {
+    let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
+    let policy = ["--policy-build", "signals"];
+    let mjlab = ["--mjlab-update", "build", "capture", "library"];
+    let base = [&policy[..], &mjlab].concat();
+    assert!(parse(&mjlab)?.options.policy_build.is_none());
+    assert!(parse(&["--mjlab-recorded-physics"]).is_err());
+    assert!(parse(&[&policy[..], &mjlab[..3]].concat()).is_err());
+    let args = parse(&[&base[..], &["--mjlab-recorded-physics"]].concat())?.options;
+    assert!(args.mjlab_recorded_physics);
+    assert_eq!(args.mjlab_update.len(), 3);
+    for extra in [
+        &["--ppo-epochs", "5"][..],
+        &["--rollout-samples", "1"],
+        &["--compare-atomic-scatter"],
+        &["--estimate-time"],
+        &["--calibrate-gradient"],
+    ] {
+        assert!(parse(&[&base[..], extra].concat()).is_err(), "{extra:?}");
+    }
+    let multiple = parse(&[&base[..], &["--training-updates", "2"]].concat())?.options;
+    assert!(rollout_batch::validate(&multiple).is_err());
+    let missing_trace = ROLLOUT
+        .iter()
+        .filter(|&&arg| !matches!(arg, "--trace" | "capture.npz"));
+    assert!(Cli::try_parse_from(missing_trace.chain(&base)).is_err());
+    Ok(())
+}
+
+#[test]
+fn mjlab_uses_the_capture_width_and_flat_task_limits() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let library = root.join("libcublasLt.so");
+    fs::write(&library, [])?;
+    let mut args = Cli::try_parse_from(ROLLOUT)?.options;
+    args.mjlab_update = vec![root.into(), root.into(), library];
+    let count = root.join("worlds.bin");
+    fs::write(&count, [4])?;
+    assert!(rollout_batch::mjlab_args(&args).is_err());
+    for worlds in [3_u32, 4, 8, 32, 33] {
+        fs::write(&count, worlds.to_le_bytes())?;
+        let resolved = rollout_batch::mjlab_args(&args);
+        if (4..=32).contains(&worlds) {
+            let resolved = resolved?;
+            assert_eq!(
+                (resolved.rollout_worlds, resolved.rollout_decisions),
+                (worlds, 24)
+            );
+        } else {
+            assert!(resolved.is_err());
+        }
+    }
+    assert_eq!((args.rollout_worlds, args.rollout_decisions), (24, 6));
+    fs::write(root.join("implicitfast.bin"), [0])?;
+    assert!(rollout_batch::stage_mjlab_limits(root).is_err());
+    fs::write(root.join("implicitfast.bin"), [1])?;
+    rollout_batch::stage_mjlab_limits(root)?;
+    assert_eq!(
+        fs::read(root.join("iteration_limit.bin"))?,
+        10_i64.to_le_bytes()
+    );
+    assert_eq!(
+        fs::read(root.join("line_iteration_limit.bin"))?,
+        20_i64.to_le_bytes()
+    );
+    Ok(())
 }
 
 #[test]

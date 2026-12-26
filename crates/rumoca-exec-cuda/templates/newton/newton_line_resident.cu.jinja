@@ -33,7 +33,11 @@ namespace {
 using sonic_warp::Launch;
 using sonic_warp::Tensor;
 constexpr int lanes = 32;
+#ifdef RMC_NEWTON_MJLAB_LINE
+constexpr int iterations = 20;
+#else
 constexpr int iterations = 50;
+#endif
 constexpr int search_iteration_overflow = 1 << 10;
 
 template<typename T>
@@ -207,7 +211,11 @@ __device__ Step solve(AxisView const& axes, RowView const& rows, float* qacc, fl
 {% else %}
 }
 
+#ifdef RMC_NEWTON_MJLAB_LINE
+extern "C" __global__ void sonic_newton_line_search_20(
+#else
 extern "C" __global__ void sonic_newton_line_search(
+#endif
     Launch dim, int nv, Tensor<float> tolerance, Tensor<float> line_tolerance,
     Tensor<float> /* cone scale */, Tensor<int> ne, Tensor<int> nf, Tensor<int> nefc,
     Tensor<float> smooth, Tensor<float> /* contact friction */, Tensor<int> /* contact dimension */,

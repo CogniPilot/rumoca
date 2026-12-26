@@ -15,10 +15,10 @@ pub(super) struct Rollout<'a> {
     pub(super) rows: u32,
     permutation: Buffer<'a>,
     noise: Buffer<'a>,
-    observations: Buffer<'a>,
-    rewards: Buffer<'a>,
-    dones: Buffer<'a>,
-    actions: Buffer<'a>,
+    pub(super) observations: Buffer<'a>,
+    pub(super) rewards: Buffer<'a>,
+    pub(super) dones: Buffer<'a>,
+    pub(super) actions: Buffer<'a>,
     means: Buffer<'a>,
     deviations: Buffer<'a>,
     old_log: Buffer<'a>,
@@ -72,6 +72,7 @@ impl<'a> Rollout<'a> {
         gae: CUmodule,
         capture: &Path,
         worlds: u32,
+        live: bool,
     ) -> Result<Self> {
         let storage = capture.join("rollout");
         let dir = &storage;
@@ -84,13 +85,21 @@ impl<'a> Rollout<'a> {
         let noise = tensor(ACTIONS)?;
         noise.load(dir, "noise")?;
         let rewards = tensor(1)?;
-        rewards.load(dir, "rewards")?;
         let dones = tensor(1)?;
         let flags = verify::load(dir, "dones", dones.count)?;
         if !flags.iter().all(|&v| v == 0.0 || v == 1.0) {
             return Err("expected binary termination flags".into());
         }
-        driver.copy_h2d(dones.data, &flags)?;
+        let observations = if live {
+            if flags.iter().any(|&v| v != 0.0) {
+                return Err("live PPO check requires an uninterrupted rollout".into());
+            }
+            Buffer::matrix(driver, count + worlds, INPUTS[0])?
+        } else {
+            rewards.load(dir, "rewards")?;
+            driver.copy_h2d(dones.data, &flags)?;
+            observations(driver, capture, worlds)?
+        };
         Ok(Self {
             worlds,
             rows: count / MINIBATCHES as u32,
@@ -98,7 +107,7 @@ impl<'a> Rollout<'a> {
             noise,
             rewards,
             dones,
-            observations: observations(driver, capture, worlds)?,
+            observations,
             actions: tensor(ACTIONS)?,
             means: tensor(ACTIONS)?,
             deviations: tensor(ACTIONS)?,
@@ -205,6 +214,8 @@ impl<'a> Rollout<'a> {
             &[self.returns.count.try_into()?],
         )?;
         driver.synchronize()?;
+        self.rewards.verify(dir, "rewards")?;
+        self.dones.verify(dir, "dones")?;
         self.actions.verify(dir, "actions")?;
         self.old_log.verify(dir, "old_log_prob")?;
         self.returns.verify(dir, "returns")?;

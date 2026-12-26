@@ -198,6 +198,15 @@ both inner products first.</p>
       roundFirstXSquare = false, roundScaledVector = false);
   end transformDirection;
 
+  function composeDirection "Warp 4.2 lane composition rounds the scaled vector before adding the projection"
+    input Real orientation[4];
+    input Real local[3];
+    output Real world[3];
+  algorithm
+    world := rotateVector(orientation, local,
+      roundFirstXSquare = false, roundScaledVector = true);
+  end composeDirection;
+
   function axisAngle "Form a scalar-first quaternion from a unit axis and half angle"
     input Real axis[3];
     input Real halfAngle;

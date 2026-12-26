@@ -98,6 +98,10 @@ impl Replay {
         artifact: &Path,
         args: &mut impl Iterator<Item = OsString>,
     ) -> Result<Self> {
+        let entry = line_entry(
+            !crate::resident_limits::config().mjlab_update.is_empty(),
+            i64::from_le_bytes(source.words("line_iteration_limit", 1)?[0]),
+        )?;
         let arguments = base_arguments(source, &inputs)?;
         let reference = source.reference(|| {
             let reference = args
@@ -111,12 +115,7 @@ impl Replay {
             Kernel::new(source, Path::new(&reference), reference_entry, &arguments)
         })?;
         Ok(Self {
-            candidate: Kernel::new(
-                source,
-                artifact,
-                "sonic_newton_line_search".into(),
-                &arguments,
-            )?,
+            candidate: Kernel::new(source, artifact, entry.into(), &arguments)?,
             reference,
             initial: [
                 inputs.state.acceleration,
@@ -178,6 +177,16 @@ impl Replay {
         total += compare_flags(source, &self.candidate, reference)?;
         println!("Newton line search: {total} bitwise values, {bracketed} accepted bracket steps");
         Ok(total)
+    }
+}
+
+// The loop bound is compiled into the kernel. Distinct entry points also reject
+// a stale cubin if the fixture was restaged for a different solver configuration.
+fn line_entry(mjlab: bool, iterations: i64) -> Result<&'static str> {
+    match (mjlab, iterations) {
+        (true, 20) => Ok("sonic_newton_line_search_20"),
+        (false, 50) => Ok("sonic_newton_line_search"),
+        _ => Err(format!("unexpected line-search limit {iterations} for mjlab={mjlab}").into()),
     }
 }
 
@@ -396,4 +405,12 @@ fn compare_flags(source: &Source<'_>, got: &Kernel, expected: &Kernel) -> Result
         world_count(),
     )?;
     Ok(world_count() + exhausted.iter().filter(|&&word| word != [0xff]).count())
+}
+
+#[test]
+fn line_search_rejects_mixed_solver_settings() -> Result<()> {
+    assert_ne!(line_entry(false, 50)?, line_entry(true, 20)?);
+    assert!(line_entry(true, 50).is_err());
+    assert!(line_entry(false, 20).is_err());
+    Ok(())
 }

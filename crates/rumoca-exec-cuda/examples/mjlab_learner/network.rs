@@ -4,8 +4,8 @@
 //! Persistent parameters, reverse pass and Adam state for one network.
 
 use super::{
-    Blas, Buffer, Checks, CudaGraphSection, Operators, Pass, Result, STEPS, clip::Clip, launch,
-    rollout::Rollout, update_checks::UpdateChecks,
+    Blas, Buffer, Checks, CudaGraphSection, Operators, Pass, Result, STEPS, clip::Clip,
+    environment::Bridge, launch, rollout::Rollout, update_checks::UpdateChecks,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::path::Path;
@@ -104,6 +104,7 @@ impl<'a> Network<'a> {
         dir: &Path,
         rollout: &Rollout<'_>,
         outputs: u32,
+        mut bridge: Option<Bridge<'_>>,
     ) -> Result<Self> {
         let driver = ops.driver;
         let mut pass = Pass::new(driver, rollout.worlds, outputs)?;
@@ -117,26 +118,28 @@ impl<'a> Network<'a> {
             scale = Some(sigma);
         }
         let mut checks = Checks::default();
-        {
-            // This graph outlives no input or activation. It is retired before
-            // the batch allocation changes to the PPO minibatch size.
-            let graph = unsafe {
-                driver.build_graph_with_capture(&[CudaGraphSection::Capture], |_, s| {
-                    pass.forward(ops, blas, s)
-                })?
-            };
-            for call in 0..STEPS + usize::from(outputs == 1) {
-                let input = dir.join(format!("{call:03}"));
-                rollout.feed(&pass, call)?;
-                unsafe {
-                    graph.enqueue(CUstream::null())?;
-                }
-                rollout.record(&pass, scale.as_ref(), call)?;
-                driver.synchronize()?;
-                pass.observations.verify(&input, "input")?;
-                pass.check(&input, &mut checks)?;
+        // This graph outlives no input or activation. It is retired before
+        // the batch allocation changes to the PPO minibatch size.
+        let graph = unsafe {
+            driver.build_graph_with_capture(&[CudaGraphSection::Capture], |_, s| {
+                pass.forward(ops, blas, s)
+            })?
+        };
+        for call in 0..STEPS + usize::from(outputs == 1) {
+            let input = dir.join(format!("{call:03}"));
+            rollout.feed(&pass, call)?;
+            unsafe {
+                graph.enqueue(CUstream::null())?;
+            }
+            rollout.record(&pass, scale.as_ref(), call)?;
+            driver.synchronize()?;
+            pass.observations.verify(&input, "input")?;
+            pass.check(&input, &mut checks)?;
+            if let Some(env) = &mut bridge {
+                env.advance(rollout, call)?;
             }
         }
+        drop(graph);
         let rows = rollout.rows;
         pass.resize_batch(rows)?;
         let mut grad_affine = Vec::new();

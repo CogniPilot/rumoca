@@ -9,6 +9,7 @@ use rumoca_exec_cuda::CudaDriver;
 use std::{
     ffi::OsString,
     num::{NonZeroU32, NonZeroUsize},
+    path::PathBuf,
     sync::OnceLock,
 };
 
@@ -39,6 +40,13 @@ pub(crate) struct Config {
     /// AgiBot throughput control with ordinary Hessian and force atomics.
     #[arg(long, conflicts_with = "calibrate_scatter")]
     pub(crate) atomic_scatter: bool,
+    /// Verify one MJLab PPO update with the supplied generated modules and capture.
+    #[arg(long, num_args = 3, value_names = ["BUILD", "CAPTURE", "CUBLAS_LT"],
+        conflicts_with_all = ["estimate_time", "calibrate_gradient", "calibrate_scatter", "atomic_scatter"])]
+    pub(crate) mjlab_update: Vec<PathBuf>,
+    /// Replay captured physics ticks for MJLab policy diagnostics.
+    #[arg(long, requires = "mjlab_update")]
+    pub(crate) mjlab_recorded_physics: bool,
     /// Ordered paths and stage selectors supplied by cargo xtask.
     #[arg(value_name = "REPLAY")]
     replay: Vec<OsString>,
@@ -76,6 +84,44 @@ pub(crate) fn frame_budget() -> Result<usize> {
         .get()
         .checked_mul(1 << 20)
         .ok_or_else(|| "CUDA frame budget overflow".into())
+}
+
+#[test]
+fn mjlab_options_precede_the_ordered_stage_paths() {
+    let args = Config::try_parse_from([
+        "test",
+        "--worlds",
+        "4",
+        "--mjlab-update",
+        "build",
+        "capture",
+        "library",
+        "--mjlab-recorded-physics",
+        "image",
+        "trace",
+        "--cooperative-search",
+    ])
+    .unwrap();
+    assert_eq!(args.worlds, 4);
+    assert_eq!(
+        args.mjlab_update,
+        ["build", "capture", "library"].map(PathBuf::from)
+    );
+    assert!(args.mjlab_recorded_physics);
+    assert_eq!(args.replay[0], "image");
+    assert_eq!(args.replay[2], "--cooperative-search");
+    assert!(Config::try_parse_from(["test", "--mjlab-recorded-physics"]).is_err());
+    assert!(
+        Config::try_parse_from([
+            "test",
+            "--mjlab-update",
+            "build",
+            "capture",
+            "library",
+            "--atomic-scatter"
+        ])
+        .is_err()
+    );
 }
 
 #[test]

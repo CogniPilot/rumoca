@@ -287,7 +287,7 @@ impl Inputs<'_> {
         state: &State,
     ) -> Result<usize> {
         let [_, _, _, _, acceleration, mass] = self.line.convergence_inputs();
-        let euler = euler::Replay::prepare(source, state, acceleration, mass)?;
+        let euler = euler::Replay::prepare(source, state, acceleration, mass, None)?;
         let (iterations, recovered) = self.run(source, hessian, euler.as_ref())?;
         let [force, state] = self.rows.outputs();
         let [_, _, niter] = self.convergence.live_status();

@@ -4,7 +4,9 @@
 //! A single minibatch graph reused for every epoch, with a shared KL schedule.
 
 use super::{
-    Blas, Buffer, CudaGraphSection, EPOCHS, MINIBATCHES, Operators, Result, STEPS, launch,
+    Blas, Buffer, CudaGraphSection, EPOCHS, MINIBATCHES, Operators, Result, STEPS,
+    environment::{Bridge, Environment},
+    launch,
     network::{Network, Reverse},
     rollout::{ACTIONS, Rollout},
     update_checks::UpdateChecks,
@@ -139,20 +141,37 @@ impl<'a> Batch<'a> {
 pub(super) fn verify_update(
     ops: &Operators<'_>,
     blas: &Blas<'_>,
-    gradient: CUmodule,
-    schedule: CUmodule,
-    returns: CUmodule,
+    [gradient, schedule, returns]: [CUmodule; 3],
     capture: &Path,
     worlds: usize,
+    environment: Option<&mut dyn Environment>,
 ) -> Result<()> {
     let driver = ops.driver;
     let dir = capture.join("rollout");
-    let rollout = Rollout::new(driver, gradient, returns, capture, worlds.try_into()?)?;
+    let rollout = Rollout::new(
+        driver,
+        gradient,
+        returns,
+        capture,
+        worlds.try_into()?,
+        environment.is_some(),
+    )?;
+    let bridge = environment
+        .map(|env| Bridge::start(env, driver, gradient, &rollout))
+        .transpose()?;
     let rows = rollout.rows;
     let rev = Reverse::new(driver, gradient)?;
     let batch = Batch::new(driver, gradient, schedule, rows)?;
-    let mut actor = Network::start(ops, blas, &rev, &capture.join("actor"), &rollout, ACTIONS)?;
-    let mut critic = Network::start(ops, blas, &rev, &capture.join("critic"), &rollout, 1)?;
+    let mut actor = Network::start(
+        ops,
+        blas,
+        &rev,
+        &capture.join("actor"),
+        &rollout,
+        ACTIONS,
+        bridge,
+    )?;
+    let mut critic = Network::start(ops, blas, &rev, &capture.join("critic"), &rollout, 1, None)?;
     rollout.prepare(&dir)?;
     let mut checks = UpdateChecks::default();
     // The graph retains fixed device addresses. All parameters, moments and

@@ -245,6 +245,7 @@ impl Replay {
         state: &State,
         acceleration: CUdeviceptr,
         mass_acceleration: CUdeviceptr,
+        lanes: Option<CUmodule>,
     ) -> Result<Option<Self>> {
         let Some(pose) = state.pose else {
             return Ok(None);
@@ -252,24 +253,25 @@ impl Replay {
         Ok(Some(Self::bind(
             source,
             Buffers::new(source, state, acceleration, mass_acceleration, pose)?,
+            lanes,
         )?))
     }
 
-    fn bind(source: &Source<'_>, buffers: Buffers) -> Result<Self> {
+    fn bind(source: &Source<'_>, buffers: Buffers, lanes: Option<CUmodule>) -> Result<Self> {
         use Arg::{Address, Boolean, Float32, Unsigned};
         let euler = source.device.load_cubin(&source.root.join("euler.cubin"))?;
         let field = |name, cells| source.field::<4>(name, cells);
         let timestep = field("euler_timestep", 1)?;
         let warn = source.words::<1>("euler_warn_badqacc", 1)?[0][0] != 0;
-        let stage = |entry, width, mut arguments: Vec<Arg>, parents: &[usize]| {
+        let stage = |(module, entry), width, mut arguments: Vec<Arg>, parents: &[usize]| {
             arguments.push(Unsigned(worlds()));
-            Kernel::linear(source, euler, entry, width, BLOCK, arguments, parents)
+            Kernel::linear(source, module, entry, width, BLOCK, arguments, parents)
         };
         let damping = Damping::bind(source, euler, &buffers, timestep.clone())?;
         let solve_stage = damping.stages(&buffers).len();
         let damped_solve = buffers.bind_damped_solve(source, solve_stage - 1)?;
         let velocity = stage(
-            "Agibot089EulerVelocity",
+            (euler, "Agibot089EulerVelocity"),
             DOFS as u32,
             vec![
                 timestep.clone(),
@@ -287,7 +289,10 @@ impl Replay {
             &[solve_stage],
         )?;
         let position = stage(
-            "Agibot089EulerPosition",
+            match lanes {
+                Some(module) => (module, "Agibot089LanesPosition"),
+                None => (euler, "Agibot089EulerPosition"),
+            },
             JOINTS as u32,
             vec![
                 timestep.clone(),
@@ -305,7 +310,7 @@ impl Replay {
             &[solve_stage + 1],
         )?;
         let time = stage(
-            "Agibot089EulerTime",
+            (euler, "Agibot089EulerTime"),
             1,
             vec![
                 timestep,

@@ -29,6 +29,9 @@ pub(crate) struct Args {
     /// Record actor and critic tensors for one complete update outside timing.
     #[arg(long, conflicts_with_all = ["profile", "rollout_steps"])]
     capture_policy: Option<PathBuf>,
+    /// Enable all MuJoCo Warp determinism options for the physics witness.
+    #[arg(long, requires = "capture_policy")]
+    deterministic: bool,
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
@@ -71,6 +74,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     }
     if let Some(dir) = &args.capture_policy {
         command.arg("--capture-policy").arg(dir);
+    }
+    if args.deterministic {
+        command.arg("--deterministic");
     }
     let status = command
         .arg("--worlds")
