@@ -1,6 +1,9 @@
 {
   "sessionModel": "Flight",
-  "preview": {"asset":"rdd2.glb","distance":2,"lift":0.3,"height":0},
+  "preview": {"asset":"rdd2.glb","distance":2,"lift":0.3,"height":0,"yaw":0},
+  "visualization": {
+    "links": ["RDD2_Prop_0", "RDD2_Prop_1", "RDD2_Prop_2", "RDD2_Prop_3"]
+  },
   "name": "RDD2",
   "scenarioAdapters": ["Standalone"],
   "tags": [

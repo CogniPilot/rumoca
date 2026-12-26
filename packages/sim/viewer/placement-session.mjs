@@ -15,7 +15,7 @@ function frameBinding({body,entity}, entry) {
   });
   const update = bindCables(body, entity.visualization?.cables ?? []);
   const link = new T.Object3D(), inverse = new T.Quaternion();
-  const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),glbForward);
+  const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),entity.preview?.yaw ?? glbForward);
   return values => {
     linkToScene(values,0,body);
     for (let row = 1; row * 7 < values.length; row++) {

@@ -11,8 +11,10 @@ package Rdd2 "RDD2 vehicle configuration and flight-control models"
       -effectiveMomentArm_m, -effectiveMomentArm_m, 0.0;
       -effectiveMomentArm_m,  effectiveMomentArm_m, 0.0;
        effectiveMomentArm_m,  effectiveMomentArm_m, 0.0];
-    Real yawMomentPerThrust_m[4] =
-      rotorTorqueRatio_m * {-1.0, 1.0, -1.0, 1.0};
+    final parameter Real spinDirection[4] = {1, -1, 1, -1}
+      "Right-hand rotation about body up, positive counterclockwise from above";
+    Real yawMomentPerThrust_m[4] = -rotorTorqueRatio_m * spinDirection
+      "Reaction on the airframe opposes shaft rotation";
   end RotorGeometry;
   annotation(Documentation(info = "<html>
     <h4>RDD2 multirotor</h4>

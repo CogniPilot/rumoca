@@ -969,7 +969,7 @@ equation
   (rotorWakeWind,rotorWakeWrench)=rotorWake(position,quaternion,rotorSpeed,windENU,rotorWakeTraffic,
     aircraft.rotorGeometry.positionBodyFlu_m,aircraft.thrustCoefficient_N_s2,aircraft.hoverRotorSpeed_rad_s,
     aircraft.omegaMax,propellerRadius,washThrustSensitivity);
-  der(rotorAngle)={1,-1,1,-1}.*rotorSpeed;
+  der(rotorAngle)=aircraft.rotorGeometry.spinDirection.*rotorSpeed;
   when sample(0,.02) then
     estimator=if onCarrier>.5 then
       cat(1,{position[1],velocityENU[1]},navigationPrior[2:8],{position[2],velocityENU[2]},navigationPrior[2:8],

@@ -17,7 +17,7 @@ use std::f32::consts::FRAC_PI_2;
 pub struct Runtime {
     session: Option<Session>,
     panel: Panel,
-    articulated: bool,
+    link_yaw: f32,
     pub time: f64,
     last_reset: u32,
     point: Option<usize>,
@@ -42,7 +42,7 @@ impl Runtime {
         item: &Item,
         world: &Item,
     ) {
-        self.articulated = !item.links.is_empty();
+        self.link_yaw = item.link_yaw();
         let preset = match source {
             Binding::Preset { .. } => {
                 self.panel = item.panel.clone().unwrap_or_default();
@@ -76,22 +76,15 @@ impl Runtime {
         let sample = self.panel.sample(&frame.values)?;
         self.time = frame.time;
         let root = *sample.pose;
-        *pose = if self.articulated {
-            glb_pose(&root)?
-        } else {
-            body_pose(&root)?
-        };
+        *pose = asset_pose(&root, self.link_yaw)?;
         links.0.clear();
         for row in sample.links {
-            links.0.push(relative_pose(pose, glb_pose(row)?));
+            links
+                .0
+                .push(relative_pose(pose, asset_pose(row, self.link_yaw)?));
         }
         self.frame = Some((root, sample.links.to_vec()));
-        let back = pose.rotation
-            * if self.articulated {
-                Vec3::Z
-            } else {
-                Vec3::NEG_X
-            };
+        let back = -forward(pose, self.link_yaw);
         let yaw = back.x.atan2(back.z);
         if let Some(last) = self.heading.replace(yaw) {
             let delta = yaw - last;
@@ -221,8 +214,12 @@ pub fn drive(
     }
 }
 
-// Linked glTF assets face -Z. The ENU body frame faces +X.
+// Standard glTF forward is -Z. A model exported with FLU axes can override the yaw.
 pub const GLB_FORWARD: f32 = -FRAC_PI_2;
+
+pub fn forward(pose: &Transform, yaw: f32) -> Vec3 {
+    pose.rotation * Quat::from_rotation_y(-yaw) * Vec3::X
+}
 
 fn body_pose(row: &[f64]) -> Result<Transform, String> {
     EntityPose::from_enu_row(1., 1., row)
@@ -231,8 +228,12 @@ fn body_pose(row: &[f64]) -> Result<Transform, String> {
 }
 
 pub fn glb_pose(row: &[f64]) -> Result<Transform, String> {
+    asset_pose(row, GLB_FORWARD)
+}
+
+fn asset_pose(row: &[f64], yaw: f32) -> Result<Transform, String> {
     let mut p = body_pose(row)?;
-    p.rotation *= Quat::from_rotation_y(GLB_FORWARD);
+    p.rotation *= Quat::from_rotation_y(yaw);
     Ok(p)
 }
 

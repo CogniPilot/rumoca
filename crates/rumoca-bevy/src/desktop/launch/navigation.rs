@@ -129,8 +129,8 @@ pub(super) fn render(root: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
     });
 }
 
-pub(super) fn heading(pose: &Transform, linked: bool) -> f32 {
-    let forward = pose.rotation * if linked { Vec3::NEG_Z } else { Vec3::X };
+pub(super) fn heading(pose: &Transform, yaw: f32) -> f32 {
+    let forward = super::live::forward(pose, yaw);
     forward.x.atan2(-forward.z).to_degrees().rem_euclid(360.)
 }
 
@@ -172,7 +172,7 @@ pub(super) fn update(
     let here = Vec2::new(pose.translation.x, pose.translation.z);
     let points = &c.worlds[s.world].spawn_points;
     let origin = position(points[s.point].position);
-    let hdg = heading(pose, !c.entities[s.entity].links.is_empty());
+    let hdg = heading(pose, c.entities[s.entity].link_yaw());
     let mut lo = here;
     let mut hi = here;
     for p in points {
@@ -226,8 +226,8 @@ mod tests {
                 yaw + super::super::live::GLB_FORWARD,
             ));
             assert_eq!(
-                compass(heading(&direct, false)),
-                compass(heading(&glb, true))
+                compass(heading(&direct, 0.)),
+                compass(heading(&glb, super::super::live::GLB_FORWARD))
             );
         }
     }

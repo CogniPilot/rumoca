@@ -1,9 +1,10 @@
 within Rumoca.Simulation.Robotics;
-partial model SampledBody "Rigid entity with the first field sample at its origin"
+partial model SampledBody "Entity with its first field sample at the body origin"
   extends PartialSystem;
-  extends Body(rendered(final maxLinks=0));
+  parameter Integer linkCount(min=0)=0 "Rendered parts with their own poses";
+  extends Body(rendered(final maxLinks=linkCount));
 equation
   rendered.pose.r=sites[1,:];
-  rendered.nLinks=0;
-  annotation(Documentation(info="<html><p>Supply the first site in ENU metres and the scalar-first FLU-to-ENU quaternion in rendered.pose.q. Additional sites can sample the environment independently. Articulated bodies and off-centre probes can use PartialSystem directly.</p></html>"));
+  rendered.nLinks=linkCount;
+  annotation(Documentation(info="<html><p>Supply the first site in ENU metres and the scalar-first FLU-to-ENU quaternion in rendered.pose.q. Supply a world-space linkPose for each moving part. Additional sites sample the environment independently. Use PartialSystem for an off-centre first probe.</p></html>"));
 end SampledBody;

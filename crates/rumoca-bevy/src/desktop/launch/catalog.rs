@@ -49,7 +49,7 @@ pub struct Preview {
     pub height: Option<f32>,
     pub lift: f32,
     pub ground_lift: Option<f32>,
-    pub yaw: f32,
+    pub yaw: Option<f32>,
     pub wardrobe_scene: Option<usize>,
     pub z_up: bool,
     pub scale: Option<f32>,
@@ -105,6 +105,16 @@ pub struct Item {
     pub surfaces: crate::terrain::Surfaces,
     #[serde(skip)]
     pub rig: Option<super::rig::Setup>,
+}
+
+impl Item {
+    pub fn link_yaw(&self) -> f32 {
+        if self.links.is_empty() {
+            0.
+        } else {
+            self.preview.yaw.unwrap_or(super::live::GLB_FORWARD)
+        }
+    }
 }
 
 #[derive(Resource)]

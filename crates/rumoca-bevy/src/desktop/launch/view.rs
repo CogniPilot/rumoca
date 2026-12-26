@@ -171,11 +171,7 @@ pub fn spawn(
         preview.ground_lift.unwrap_or(preview.lift)
     };
     origin.y += lift + point.surface_offset;
-    let heading = if item.links.is_empty() {
-        yaw
-    } else {
-        yaw + super::live::GLB_FORWARD
-    };
+    let heading = yaw + item.link_yaw();
 
     let mut subject = commands.spawn((
         Content,
@@ -211,7 +207,11 @@ pub fn attach_model(
     item: &super::catalog::Item,
     server: &AssetServer,
 ) {
-    let rotation = item.preview.yaw;
+    let rotation = if item.links.is_empty() {
+        item.preview.yaw.unwrap_or_default()
+    } else {
+        0.
+    };
     let scale = item.preview.scale.unwrap_or(1.);
     let mut rotation = Quat::from_rotation_y(rotation);
     if item.preview.z_up {
@@ -305,12 +305,7 @@ pub fn navigate(
     let preset = (s.overlay.view, s.overlay.camera_reset);
     if !editor && look.preset != preset {
         let point = &catalog.worlds[s.world].spawn_points[s.point];
-        let back = pose.rotation
-            * if entity.links.is_empty() {
-                Vec3::NEG_X
-            } else {
-                Vec3::Z
-            };
+        let back = -super::live::forward(&pose, entity.link_yaw());
         let yaw = back.x.atan2(back.z);
         let distance = entity.preview.distance.unwrap_or(9.);
         look.preset = preset;

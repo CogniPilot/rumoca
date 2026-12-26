@@ -43,7 +43,7 @@ model RotorVibration
      the unbalance mark is, so it takes the same spread by default";
   parameter Real unbalanceScale[4] = ones(4)
     "Per-rotor unbalance magnitude, a manufacturing tolerance in practice";
-  parameter Real spinDirection[4] = {1.0, 1.0, -1.0, -1.0}
+  parameter Real spinDirection[4] = rotorGeometry.spinDirection
     "Rotor spin sense in command order, setting the torque-ripple yaw sign";
 
   final parameter Real rotorRadius_m[4](each unit = "m") = {

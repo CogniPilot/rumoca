@@ -34,11 +34,7 @@ pub(super) fn axes(
     let item = &c.entities[s.entity];
     let length = item.preview.distance.unwrap_or(9.) * 0.32;
     let mesh = meshes.add(Cuboid::new(length, length * 0.012, length * 0.012));
-    let align = if item.links.is_empty() {
-        Quat::IDENTITY
-    } else {
-        Quat::from_rotation_y(-super::live::GLB_FORWARD)
-    };
+    let align = Quat::from_rotation_y(-item.link_yaw());
     let mut axes = commands.spawn((
         Axes,
         ChildOf(owner),
