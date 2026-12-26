@@ -21,7 +21,9 @@ partial model HarborAtmosphere "Harbor wind, terrain and static jetty shared by 
   input Real windSpeed(unit="m/s")=10*1852/3600,windBearing(unit="rad")=prevailingBearing;
   input Real focus[3]=zeros(3) "The point the sea grid and the wind follow, ENU [m]";
   input Real windProbe[2]=focus[1:2] "Where the wind's second sample is taken, ENU [m]";
-  Rumoca.Marine.Environment.MarineWind wind(phaseOffset=seaClockOffset,advectionAnchor=windAnchor,
+  replaceable model Wind = Rumoca.Marine.Environment.MarineWind
+    constrainedby Rumoca.Marine.Environment.WindAdvection;
+  Wind wind(phaseOffset=seaClockOffset,advectionAnchor=windAnchor,
     meanEast=windSpeed*cos(windBearing),meanNorth=windSpeed*sin(windBearing),
     east=focus[1],north=focus[2],droneEast=windProbe[1],droneNorth=windProbe[2]);
 end HarborAtmosphere;

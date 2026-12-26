@@ -1,7 +1,9 @@
 seaDensity
 SpectralSea
 sampleWind
+WindAdvection
 MarineWind
+WindProbe
 HullWindage
 MooringLoads
 HullWake

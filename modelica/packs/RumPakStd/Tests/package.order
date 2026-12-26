@@ -11,6 +11,7 @@ F16LieParity
 F16CanopyContact
 F16ConfigurationLoads
 HullWindageTests
+WindProbeTest
 IndianaWorldFields
 MarinePhysicsTests
 MicroDuckLoadsTests
