@@ -21,6 +21,8 @@ Updated 2026-12-26. Checked items have a repeatable check or a confirmed result.
 - [x] Save and reopen all 396 placements with the required world services in solo and multiplayer modes.
 - [ ] Step every supported placement and system variant with the Rust runtime. Check initial pose, quaternion, elapsed time and telemetry.
 - [ ] Verify old flight runtimes and check motion and contact separately from launch.
+- [ ] Add opt-in sleeping for connected groups of dynamic rigid bodies. Keep settled groups queryable. Wake the group on impact, moving support, changed forces, controls or constraints. Preserve sleep state across save and replay. Test 1,000 resting marbles, a parked vehicle and a moving deck against the always-awake run.
+- [ ] Keep Ocean peer contacts local to each vehicle. Test for duplicate applied loads, delayed samples, and momentum drift. Check the separate drone-to-deck reaction path.
 - [ ] Compare matching scenes with Avian, MuJoCo and Rapier. Report correctness, time step, timing distributions and memory for collision queries and dynamics separately. Check high-speed impacts, rest and wake-up.
 
 ## Shared simulation and hosts
@@ -45,11 +47,15 @@ Updated 2026-12-26. Checked items have a repeatable check or a confirmed result.
 - [ ] Audit every standard world, entity, standalone component, and system for ECS ownership and compatibility. Cover alternate adapters, partial classes, sensors, and launchable pairs. Share field sampling, poses, and discovery.
 - [ ] Put GUI definitions and vehicle extensions in Modelica. Use one default layout and action contract across hosts. Evaluate Jinja generation and test equivalent actions and readouts.
 - [ ] Bring Ocean navigation, settings, instruments, performance history and shortcuts to every world. Hide unavailable controls and keep touch, keyboard, and focus behavior consistent.
-- [ ] Deliver a native Rust package in crates/rumsim-bevy with executable rumsim. Match the browser launcher, worlds, assets, controls, and telemetry.
+- [ ] Deliver lightweight Rumoca Sim using rumoca-view in native Rust and web Wasm. Share the launcher, worlds, assets, controls and telemetry. Support notebook and VS Code sessions without the editor or Bevy.
+- [ ] Embed the same viewer in Rumoca Lab with source editing, compiler diagnostics, build and run.
+- [ ] Extend Rumoca.GUI with responsive layout, fonts, themes and checked bindings. Exercise CPU and GPU drawing, keyboard, touch, focus and accessible semantics. Measure frame times and idle redraws.
+- [ ] Share cross-platform input and audio adapters. Stop held actions and release audio on session exit.
 - [x] Switch between Three.js, Bevy and Modelica raster and ray tracing in the web City scene. Drive the Defender with the native Modelica renderer and switch modes with F6.
 - [ ] Check the same four modes across all launchable scenes and rebuild the browser modules in CI. Prefer Modelica for behavior, collision and visuals, Rust for host tools. Minimize handwritten Three.js, C and Python.
 - [ ] Remove the generated C → Wasm export and exercise direct FMI-LS Wasm packages across both hosts, including continuous dynamics. Keep independent native FMI targets.
 - [ ] Give LunCoSim a Bevy 0.20 plugin with stable entity IDs, shared commands and complete snapshots. Run an identical multi-vehicle join, leave and rejoin trace in both hosts. See issue #1109.
+- [ ] Keep Bevy integration optional. Check independent renderer and collision adapters with an existing host clock, scalar FMI ports, mixed collider handling and an unchanged host UI.
 - [ ] Document one-model simulations, co-simulation, component and system ownership, multiplayer, viewer integration and the Bevy plugin in the developer guide.
 - [x] Refresh all 32 world and entity thumbnails, including the optional Cities pack.
 - [x] Open the same saved Modelica session in the native host and the direct Rust Wasm worker. Verify Defender motion and reset on the Farm and Actor motion in City.

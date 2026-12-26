@@ -84,10 +84,13 @@ composition diagnostics, and inspection of one compiled scenario.
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
-| Use the Ocean World overlay as the starting implementation for one shared `rumoca/sim` viewport overlay. The launcher owns the shell and navigation. | Simulator launcher | Existing controls and layout carry over to other worlds. |
+| Use Ocean World as the interaction reference for the shared viewer in Rumoca Sim and Lab. Keep it usable by an attached client without an editor, compiler or second simulation clock. | Viewer and session owner | One viewer supports standalone, authoring and externally driven sessions. |
 | Supply world-specific panels from the scenario's typed command and observation bindings. The overlay consumes the same committed frame as any renderer. | Scenario and overlay | Panels work with local and host-owned simulation. |
 | Describe control roles, bindings, units, limits, and action semantics in Modelica. Validate those declarations against the compiled scenario before template rendering. | GUI description and export validation | Every backend receives the same checked interface. |
-| Generate per-backend widget declarations and binding code from the same read-only view. Hosts implement focus, accessibility, input delivery, widget lifecycle, and layout. | Jinja targets and GUI hosts | Platform behavior stays at the platform boundary. |
+| Publish one read-only view of the Modelica GUI with layout constraints, text roles, palettes, defaults and named actions. Share layout, interaction and accessible semantics across native and web viewers. | Jinja targets and viewer | Templates project data. The viewer measures text and resolves layout against its usable viewport. |
+| Allow CPU or GPU overlay drawing independently of the scene renderer. Preserve focus, pending edits and the simulation session across changes. | Viewer | Device choice leaves model behavior and input ownership unchanged. |
+| Keep the native Rust application independent of engine plugins. Share the session and scenario catalog with adapters such as the Bevy plugin. | Native host and engine adapters | A user can operate the simulator without linking a game engine. |
+| Keep local presentation changes and preview state separate from simulation commands. Release captured controls when a dialog takes focus. | GUI host | Cancel, resize, or focus loss cannot leave an actuator held. |
 | Replay the same snapshots and user actions through each GUI backend. Compare displayed values, emitted commands, and unsupported-control diagnostics. | GUI interoperability tests | Backend parity can be verified without pixel equality. |
 
 ### 6. Current source and first increment
@@ -120,7 +123,7 @@ The first increment can use existing connectors and exporters.
 
 - [Simulation pack roadmap](../docs/dev-guide/src/runtime/simulation-pack-roadmap.md)
 - [Simulation system composition literature review](../docs/dev-guide/src/runtime/system-composition-review.md)
-- [Shared Rumoca GUI proposal](../docs/dev-guide/src/runtime/gui-overlay-proposal.md)
+- [Rumoca Sim, Rumoca Lab and the Modelica GUI](../docs/dev-guide/src/runtime/gui-overlay-proposal.md)
 - [Modelica 3.6 connectors and connections](https://specification.modelica.org/maint/3.6/connectors-and-connections.html)
 - [Modelica 3.6 synchronous language elements](https://specification.modelica.org/maint/3.6/synchronous-language-elements.html)
 - [FMI 3.0.2](https://fmi-standard.org/docs/3.0.2/)
