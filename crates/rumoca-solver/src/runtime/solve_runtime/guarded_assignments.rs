@@ -1,4 +1,5 @@
 use super::ScalarExecutionView;
+use super::support::publish_changed_range;
 use rumoca_eval_solve as solve_eval;
 use rumoca_ir_solve as solve;
 
@@ -280,19 +281,6 @@ impl ScalarExecutionView<'_> {
                 ))
             })
     }
-}
-
-/// Copy `source` into `target` when any lane's bits differ, and say whether
-/// they did.
-fn publish_changed_range(target: &mut [f64], source: &[f64]) -> bool {
-    let changed = target
-        .iter()
-        .zip(source)
-        .any(|(target, source)| target.to_bits() != source.to_bits());
-    if changed {
-        target.copy_from_slice(source);
-    }
-    changed
 }
 
 fn guarded_destination_range<'a>(

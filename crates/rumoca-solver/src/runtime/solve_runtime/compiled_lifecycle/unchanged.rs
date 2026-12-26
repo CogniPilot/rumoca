@@ -1,8 +1,9 @@
 //! Reuse complete results of independent numeric programs at an identical
 //! input coordinate. Reads include guards and discarded computations.
 
+use super::super::support::publish_changed_range;
 use super::*;
-use std::sync::Arc;
+use std::ops::Range;
 
 #[derive(Clone)]
 pub(super) struct Unchanged {
@@ -21,8 +22,8 @@ struct Extent {
 #[derive(Clone)]
 struct Owner {
     code: CompiledProgram,
-    y: Arc<solve::IndexIntervals>,
-    p: Arc<solve::IndexIntervals>,
+    y: Box<[ReadRange]>,
+    p: Box<[ReadRange]>,
     time: bool,
 }
 
@@ -33,20 +34,42 @@ struct Snapshot {
     outputs: Vec<f64>,
 }
 
-impl Extent {
-    fn include(&mut self, reads: &Owner) -> Option<()> {
-        for (end, slots) in [(&mut self.y, &reads.y), (&mut self.p, &reads.p)] {
-            if let Some(last) = slots.intervals().last() {
-                *end = (*end).max(last.end().checked_add(1)?);
-            }
-            self.packed = self.packed.checked_add(slots.len())?;
-        }
-        Some(())
+/// One complete read range and the corresponding private snapshot slots.
+#[derive(Clone)]
+struct ReadRange {
+    source: Range<usize>,
+    saved: Range<usize>,
+}
+
+impl ReadRange {
+    fn pack(
+        indices: &solve::IndexIntervals,
+        end: &mut usize,
+        packed: &mut usize,
+    ) -> Option<Box<[Self]>> {
+        indices
+            .intervals()
+            .map(|range| {
+                let source = *range.start()..range.end().checked_add(1)?;
+                *end = (*end).max(source.end);
+                let saved = *packed..packed.checked_add(source.len())?;
+                *packed = saved.end;
+                Some(Self { source, saved })
+            })
+            .collect()
+    }
+
+    fn update(&self, data: &[f64], saved: &mut [f64]) -> bool {
+        publish_changed_range(&mut saved[self.saved.clone()], &data[self.source.clone()])
     }
 }
 
 impl Owner {
-    fn prepare(program: &[solve::LinearOp], code: &CompiledProgram) -> Option<Self> {
+    fn prepare(
+        program: &[solve::LinearOp],
+        code: &CompiledProgram,
+        extent: &mut Extent,
+    ) -> Option<Self> {
         use solve::StructuralPattern as Pattern;
         let span = Some(code.span);
         if !matches!(code.expression, ProgramExecution::Numeric(_))
@@ -55,44 +78,26 @@ impl Owner {
         {
             return None;
         }
+        let y = Pattern::derive_execution_y_dependency_ranges(program, span).ok()?;
+        let p = Pattern::derive_execution_p_dependency_ranges(program, span).ok()?;
         Some(Self {
             code: code.clone(),
-            y: Pattern::derive_execution_y_dependency_ranges(program, span).ok()?,
-            p: Pattern::derive_execution_p_dependency_ranges(program, span).ok()?,
+            y: ReadRange::pack(&y, &mut extent.y, &mut extent.packed)?,
+            p: ReadRange::pack(&p, &mut extent.p, &mut extent.packed)?,
             time: Pattern::execution_reads_time(program, span).ok()?,
         })
     }
 
-    fn update_key(
-        &self,
-        point: RowEvalPoint<'_>,
-        time: u64,
-        inputs: &mut [f64],
-        pos: &mut usize,
-    ) -> bool {
+    fn update_key(&self, point: RowEvalPoint<'_>, time: u64, inputs: &mut [f64]) -> bool {
         let mut changed = self.time && time != point.t.to_bits();
-        for (indices, values) in [(&self.y, point.y), (&self.p, point.p)] {
-            for range in indices.intervals() {
-                let current = &values[range];
-                let key = &mut inputs[*pos..*pos + current.len()];
-                changed |= replace_bits(key, current);
-                *pos += current.len();
-            }
+        for read in &self.y {
+            changed |= read.update(point.y, inputs);
+        }
+        for read in &self.p {
+            changed |= read.update(point.p, inputs);
         }
         changed
     }
-}
-
-fn replace_bits(key: &mut [f64], current: &[f64]) -> bool {
-    if key
-        .iter()
-        .zip(current)
-        .all(|(a, b)| a.to_bits() == b.to_bits())
-    {
-        return false;
-    }
-    key.copy_from_slice(current);
-    true
 }
 
 impl Unchanged {
@@ -108,9 +113,7 @@ impl Unchanged {
         let programs = indices
             .into_iter()
             .map(|index| {
-                let owner = Owner::prepare(&block.programs()[index], &code.programs[index])?;
-                extent.include(&owner)?;
-                Some(owner)
+                Owner::prepare(&block.programs()[index], &code.programs[index], &mut extent)
             })
             .collect::<Option<Box<[_]>>>()?;
         Some(Self {
@@ -147,12 +150,11 @@ impl Unchanged {
             };
             (first, false)
         };
-        let mut pos = 0;
         let mut outputs = snapshot.outputs.as_mut_slice();
         for owner in &self.programs {
             let (tuple, rest) = outputs.split_at_mut(owner.code.output_count);
             outputs = rest;
-            let changed = owner.update_key(point, snapshot.time, &mut snapshot.inputs, &mut pos);
+            let changed = owner.update_key(point, snapshot.time, &mut snapshot.inputs);
             if refresh && changed {
                 owner.code.call(point, tables, tuple)?;
             }
