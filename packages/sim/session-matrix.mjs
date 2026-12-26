@@ -27,7 +27,8 @@ export async function checkSessions(sites, {jobs = 1, report}, execute) {
         try {
           Object.assign(row, await execute(test,directory));
         } catch (error) {
-          row.error = error.message;
+          const message = typeof error === 'string' ? error : error?.message;
+          row.error = message || 'Session failed without a message';
         }
         results[slot] = row;
         checkpoint();
@@ -39,7 +40,7 @@ export async function checkSessions(sites, {jobs = 1, report}, execute) {
   }
   checkpoint();
   await Promise.all(Array.from({length:Math.min(workers,sites.length)}, run));
-  const failures = results.filter(row => row.error);
+  const failures = results.filter(row => Object.hasOwn(row, 'error'));
   console.log(results.length + ' sessions, ' + failures.length + ' failed');
   assert.equal(failures.length, 0);
 }
