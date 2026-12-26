@@ -1293,18 +1293,36 @@ fn cuda_ode_typed_function_arrays_stay_off_the_stack() {
         kernel.content.contains("_typed_workspace_attach"),
         "the typed function uses the workspace"
     );
-    let bytes = kernel
+    let (macro_name, bytes) = kernel
         .content
-        .split("_TYPED_WORKSPACE_BYTES ((size_t)")
-        .nth(1)
-        .and_then(|rest| rest.split(')').next())
-        .and_then(|bytes| bytes.parse::<usize>().ok())
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix("#define ")?;
+            let (name, value) = rest.split_once(' ')?;
+            name.ends_with("_TYPED_WORKSPACE_BYTES")
+                .then_some((name, value))
+        })
+        .and_then(|(name, value)| {
+            let bytes = value.strip_prefix("((size_t)")?.strip_suffix(')')?;
+            Some((name, bytes.parse::<usize>().ok()?))
+        })
         .expect("the lane's workspace bytes");
     assert_eq!(bytes % 8, 0, "{bytes}");
     assert!(bytes >= 40_000 * 8, "{bytes}");
+    // Each lane's frames start at its own base and the stride between bases
+    // is exactly the bytes the host allocates per lane, so no two lanes
+    // overlap. The calling scope supplies arguments, results and status.
     assert!(
-        kernel.content.contains(&format!("* {bytes}u")),
+        kernel
+            .content
+            .contains(&format!("_typed_workspace + lane_index * {macro_name} }};")),
         "the lane stride is the issued lane bytes"
+    );
+    assert!(
+        kernel
+            .content
+            .contains("#define RMC_TYPED_WORKSPACE_OFFSET 0\n"),
+        "a lane's typed frames start at its base"
     );
     // `x` is 40000 cells: no device function declares it as a local array.
     assert!(
