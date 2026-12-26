@@ -29,6 +29,7 @@ pub(super) fn derive_scalar_definitions<'dae>(
     whole: &HashMap<u32, dae::ExprId<'dae>>,
     closed: &HashSet<u32>,
     whole_event_held: &HashSet<u32>,
+    buffered: &HashSet<u32>,
     already_consumed: &HashSet<u32>,
 ) -> (
     ScalarDefinitionMap<'dae>,
@@ -61,11 +62,7 @@ pub(super) fn derive_scalar_definitions<'dae>(
             variable,
             scalar,
             value,
-            !dependencies.has_continuous_source
-                && dependencies
-                    .algebraic
-                    .iter()
-                    .all(|id| whole_event_held.contains(id)),
+            dependencies.event_held(view, value, whole_event_held, buffered),
         ));
     }
     candidates.retain(|(_, variable, scalar, _, _)| counts[&(variable.index(), *scalar)] == 1);

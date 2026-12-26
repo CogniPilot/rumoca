@@ -59,3 +59,50 @@ fn a_relation_over_a_held_sample_value_owns_its_crossing() {
         );
     }
 }
+
+#[test]
+fn a_buffered_time_guard_holds_only_event_valued_branches() {
+    let source = r#"
+model GatedSample
+  parameter Real startTime(fixed=false);
+  parameter Boolean enabled = true;
+  discrete Real r(start=0, fixed=true);
+  Real gated;
+  Real copy;
+  Real ramp;
+  Real literalGuard;
+  Real drift;
+initial equation
+  startTime = 0.25;
+equation
+  when sample(0, 0.1) then
+    r = time;
+  end when;
+  gated = if not enabled or time < startTime then 0 else r;
+  copy = gated;
+  ramp = if time < startTime then 0 else time;
+  literalGuard = if noEvent(time > startTime + 0.1) then r else 0;
+  drift = gated + time;
+end GatedSample;
+"#;
+    let compiled = Compiler::new()
+        .model("GatedSample")
+        .compile_str(source, "GatedSample.mo")
+        .unwrap();
+    let names = ["gated", "copy", "ramp", "literalGuard", "drift"].map(String::from);
+    let meta = rumoca_sim::build_variable_meta(&compiled.dae, &names).unwrap();
+    for (entry, expected) in meta.iter().zip([
+        "event-discontinuous",
+        "event-discontinuous",
+        "continuous-time",
+        "continuous-time",
+        "continuous-time",
+    ]) {
+        assert_eq!(
+            entry.time_domain.as_deref(),
+            Some(expected),
+            "{}",
+            entry.name
+        );
+    }
+}
