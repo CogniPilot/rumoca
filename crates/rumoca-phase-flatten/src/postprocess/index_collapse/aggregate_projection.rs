@@ -33,35 +33,44 @@ impl RecordFields {
             let Some(layout) = model.record_types.get(&record.type_def_id) else {
                 continue;
             };
-            for field in &layout.fields {
-                let key = (record.instance_id, field.def_id);
-                if record.dims == [0] {
-                    fields.empty.insert(key);
-                    continue;
-                }
-                let Some(PathCursor::At(id)) = occurrences.select_member(
-                    PathCursor::At(record.instance_id),
-                    field.def_id,
-                    &[],
-                ) else {
-                    continue;
-                };
-                let Some(variable) = variables
-                    .get(&id)
-                    .and_then(|v| model.variables.get(v.reference.var_name()))
-                else {
-                    continue;
-                };
-                if variable
-                    .dims
-                    .iter()
-                    .eq(record.dims.iter().chain(&field.dims))
-                {
-                    fields.retained.insert(key, (id, record.dims.len()));
-                }
-            }
+            fields.collect_record(record, layout, model, occurrences, variables);
         }
         fields
+    }
+
+    fn collect_record(
+        &mut self,
+        record: &flat::RecordInstance,
+        layout: &flat::RecordType,
+        model: &flat::Model,
+        occurrences: &OccurrenceGraph,
+        variables: &FxHashMap<InstanceId, derivatives::Variable>,
+    ) {
+        for field in &layout.fields {
+            let key = (record.instance_id, field.def_id);
+            if record.dims == [0] {
+                self.empty.insert(key);
+                continue;
+            }
+            let Some(PathCursor::At(id)) =
+                occurrences.select_member(PathCursor::At(record.instance_id), field.def_id, &[])
+            else {
+                continue;
+            };
+            let Some(variable) = variables
+                .get(&id)
+                .and_then(|v| model.variables.get(v.reference.var_name()))
+            else {
+                continue;
+            };
+            if variable
+                .dims
+                .iter()
+                .eq(record.dims.iter().chain(&field.dims))
+            {
+                self.retained.insert(key, (id, record.dims.len()));
+            }
+        }
     }
 }
 

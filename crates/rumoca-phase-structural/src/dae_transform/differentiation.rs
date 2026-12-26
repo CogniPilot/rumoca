@@ -193,6 +193,28 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         differentiated
     }
 
+    fn differentiate_unary(
+        &mut self,
+        operator: dae::UnaryOperator,
+        operand: dae::ExprId<'source>,
+        order: u8,
+        provenance: dae::DaeProvenance,
+    ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
+        let derivative = self.differentiate_order(operand, order, provenance)?;
+        match (operator, derivative) {
+            (_, Derivative::Zero) => Ok(Derivative::Zero),
+            (dae::UnaryOperator::Plus, derivative) => Ok(derivative),
+            (dae::UnaryOperator::Negate, Derivative::Expression(operand)) => self
+                .target
+                .at(provenance)
+                .unary(dae::UnaryOperator::Negate, operand)
+                .map(Derivative::Expression),
+            (dae::UnaryOperator::Not, _) => {
+                unreachable!("differentiability preflight rejects Boolean negation")
+            }
+        }
+    }
+
     fn differentiate_order_scoped(
         &mut self,
         source_id: dae::ExprId<'source>,
@@ -210,22 +232,16 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         {
             return self.differentiate_order(element, order, provenance);
         }
-        if let Some(selected) = super::function_derivatives::select_derivative(
+        let supplied = super::function_derivatives::select_derivative(
             self.source,
             &self.function_context,
             source_id,
             order,
-        ) {
-            if self.formal_products.is_none()
-                && self
-                    .facts
-                    .expression_is_zero(self.source, source_id, &self.function_context)
-            {
-                return Ok(Derivative::Zero);
-            }
-            return self.differentiate_supplied_function(selected, provenance);
-        }
-        if let Some((result, nested)) = self.function_context.call_result(self.source, source_id) {
+        );
+        if supplied.is_none()
+            && let Some((result, nested)) =
+                self.function_context.call_result(self.source, source_id)
+        {
             let previous = std::mem::replace(&mut self.function_context, nested);
             let differentiated = self.differentiate_order(result, order, provenance);
             self.function_context = previous;
@@ -237,6 +253,9 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 .expression_is_zero(self.source, source_id, &self.function_context)
         {
             return Ok(Derivative::Zero);
+        }
+        if let Some(selected) = supplied {
+            return self.differentiate_supplied_function(selected, provenance);
         }
         let source = self
             .source
@@ -263,19 +282,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.differentiate_coordinate(coordinate, order, provenance)
             }
             dae::ExpressionOperation::Unary { operator, operand } => {
-                let derivative = self.differentiate_order(operand, order, provenance)?;
-                match (operator, derivative) {
-                    (_, Derivative::Zero) => Ok(Derivative::Zero),
-                    (dae::UnaryOperator::Plus, derivative) => Ok(derivative),
-                    (dae::UnaryOperator::Negate, Derivative::Expression(operand)) => self
-                        .target
-                        .at(provenance)
-                        .unary(dae::UnaryOperator::Negate, operand)
-                        .map(Derivative::Expression),
-                    (dae::UnaryOperator::Not, _) => {
-                        unreachable!("differentiability preflight rejects Boolean negation")
-                    }
-                }
+                self.differentiate_unary(operator, operand, order, provenance)
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
                 self.differentiate_binary(operator, lhs, rhs, order, provenance)

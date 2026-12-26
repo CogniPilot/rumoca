@@ -928,6 +928,26 @@ struct StructuredEquationRows<'scope, 'dae> {
     initialization: bool,
 }
 
+impl StructuredEquationRows<'_, '_> {
+    fn already_owned(
+        &self,
+        flat: &flat::Model,
+        index: usize,
+        family: &flat::StructuredEquationFamily,
+    ) -> bool {
+        self.excluded_families.contains(&index)
+            || self.environment.is_some_and(|environment| {
+                materialized_discrete_real_family(family, environment.roles)
+                    || materialized_discrete_value_rows(
+                        flat,
+                        family,
+                        self.equations,
+                        environment.roles,
+                    )
+            })
+    }
+}
+
 /// Refuse a scheduled time-event relation in a family body whose scalar views
 /// do not own its instants: its lowering skips the root on that proof.
 fn refuse_unowned_time_events(
@@ -962,17 +982,7 @@ fn lower_structured_equations<'dae>(
 ) -> Result<(), dae::DaeConstructionError> {
     let mut scopes = BinderScopes::over(functions.shapes.model_values());
     for (family_index, family) in rows.families.iter().enumerate() {
-        if rows.excluded_families.contains(&family_index)
-            || rows.environment.is_some_and(|environment| {
-                materialized_discrete_real_family(&family, environment.roles)
-                    || materialized_discrete_value_rows(
-                        functions.flat,
-                        &family,
-                        rows.equations,
-                        environment.roles,
-                    )
-            })
-        {
+        if rows.already_owned(functions.flat, family_index, &family) {
             continue;
         }
         let owner = equation_owner_provenance(&family.origin, family.span)?;

@@ -1104,22 +1104,7 @@ pub(crate) fn finalize_flat_model(
         mark_record_constructor_calls(flat, tree)?;
         collapse_index_refs_to_known_varrefs(flat)?;
     }
-    functions::canonicalize_collected_function_calls(flat, class_index)?;
-    if crate::external_modelica::bind_initialization_inputs(flat, tree, class_index)? {
-        functions::collect_functions(flat, overlay, tree, class_index, Some(model_name))?;
-        functions::canonicalize_collected_function_calls(flat, class_index)?;
-    }
-    // Materialize source-level defaults while record inputs still have their
-    // source signatures. Record-field bindings belong to the constructor and
-    // must not be copied onto the scalar ABI parameters created below.
-    functions::materialize_flat_function_call_args(flat)?;
-    functions::specialize_function_arguments(flat)?;
-    functions::thread_foreign_state(flat)?;
-    // Record parameter signatures and every call site must change together.
-    // Run this only after the rewrite fixed point: earlier lowering allowed a
-    // later rewrite to reintroduce source-shaped record arguments against an
-    // already decomposed signature.
-    functions::lower_record_function_params(flat)?;
+    lower_collected_functions(flat, overlay, tree, class_index, model_name)?;
     // Record argument decomposition introduces field projections over arrays
     // and cat operands. Resolve their exact occurrences before shape analysis.
     collapse_index_refs_to_known_varrefs(flat)?;
@@ -1158,6 +1143,31 @@ pub(crate) fn finalize_flat_model(
     crate::algorithms::discrete_loops::outline(flat);
 
     Ok(())
+}
+
+fn lower_collected_functions(
+    flat: &mut flat::Model,
+    overlay: &ast::InstanceOverlay,
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    model_name: &str,
+) -> Result<(), FlattenError> {
+    functions::canonicalize_collected_function_calls(flat, class_index)?;
+    if crate::external_modelica::bind_initialization_inputs(flat, tree, class_index)? {
+        functions::collect_functions(flat, overlay, tree, class_index, Some(model_name))?;
+        functions::canonicalize_collected_function_calls(flat, class_index)?;
+    }
+    // Materialize source-level defaults while record inputs still have their
+    // source signatures. Record-field bindings belong to the constructor and
+    // must not be copied onto the scalar ABI parameters created below.
+    functions::materialize_flat_function_call_args(flat)?;
+    functions::specialize_function_arguments(flat)?;
+    functions::thread_foreign_state(flat)?;
+    // Record parameter signatures and every call site must change together.
+    // Run this only after the rewrite fixed point: earlier lowering allowed a
+    // later rewrite to reintroduce source-shaped record arguments against an
+    // already decomposed signature.
+    functions::lower_record_function_params(flat)
 }
 
 /// Collect the functions the model calls, resolving MLS §14 operator-record

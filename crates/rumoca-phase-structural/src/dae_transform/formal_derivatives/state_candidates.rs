@@ -81,6 +81,16 @@ impl<'source, 'formal> FormalDerivativeView<'_, 'source, 'formal> {
             == dae::VariableRole::State
     }
 
+    /// Whole retained states precede the appended aggregate in storage.
+    /// A stable sort leaves the other coordinates in selection order.
+    fn storage_order(self, coordinate: &FormalStateCoordinate<'formal>) -> (bool, u32, u32) {
+        if self.retains(coordinate.value) {
+            (false, coordinate.value.index(), coordinate.scalar)
+        } else {
+            (true, 0, 0)
+        }
+    }
+
     /// Select a source scalar at a formal order with an existing successor.
     pub fn state_coordinate(
         &self,
@@ -159,15 +169,9 @@ impl<'source> FormalDerivativeSystem<'source> {
         let (selection, retained, charts) = self.inspect(|view| {
             let mut chosen = select(view)?;
             check_selection(&view, &chosen.coordinates)?;
-            // Whole retained states precede the appended aggregate in storage.
-            // Leave the remaining coordinates in the proposed selection order.
-            chosen.coordinates.sort_by_key(|coordinate| {
-                if view.retains(coordinate.value) {
-                    (false, coordinate.value.index(), coordinate.scalar)
-                } else {
-                    (true, 0, 0)
-                }
-            });
+            chosen
+                .coordinates
+                .sort_by_key(|coordinate| view.storage_order(coordinate));
             let retained = chosen
                 .coordinates
                 .partition_point(|c| view.retains(c.value));

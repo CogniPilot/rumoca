@@ -128,20 +128,19 @@ impl ProgramLowerer<'_, '_> {
                 let distance = self.builder.ins().imul_imm(base, stride as i64);
                 origin = self.builder.ins().iadd(origin, distance);
             }
-            if let Some(extent) = extent {
-                let Some((&size, step)) = packed.next() else {
-                    return Err(view_shape_error());
-                };
-                if size != extent {
-                    return Err(view_shape_error());
-                }
-                if extent > 1 {
-                    coordinates.push(ViewCoordinate {
-                        extent: i64::from(size),
-                        packed: step as i64,
-                        tensor: stride as i64,
-                    });
-                }
+            let Some(extent) = extent else { continue };
+            let Some((&size, step)) = packed.next() else {
+                return Err(view_shape_error());
+            };
+            if size != extent {
+                return Err(view_shape_error());
+            }
+            if extent > 1 {
+                coordinates.push(ViewCoordinate {
+                    extent: i64::from(size),
+                    packed: step as i64,
+                    tensor: stride as i64,
+                });
             }
         }
         if packed.next().is_some() {

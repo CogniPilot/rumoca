@@ -1340,23 +1340,6 @@ fn validate_variable_storage_runs(
                 "storage role or kind disagrees with its immutable declaration",
             ));
         }
-        if declaration.initialization_input().is_some() {
-            let ScalarSlot::P { index, .. } = storage.base else {
-                return Err(variable_storage_contract(
-                    variable,
-                    "host input requires P storage",
-                ));
-            };
-            if storage.scalar_count != 1 || index >= problem.solve_layout.parameter_count {
-                return Err(variable_storage_contract(
-                    variable,
-                    "host input must own one parameter slot",
-                ));
-            }
-            runtime_flags::validate_writers(problem, index).map_err(|_| {
-                variable_storage_contract(variable, "host input has an equation writer")
-            })?;
-        }
         let role_uses_p = matches!(
             storage.role,
             SolveVariableStorageRole::Parameter
@@ -1380,6 +1363,9 @@ fn validate_variable_storage_runs(
                 variable,
                 "storage column disagrees with its typed variable role",
             ));
+        }
+        if declaration.initialization_input().is_some() {
+            validate_host_parameter(problem, variable, base, storage.scalar_count)?;
         }
         let kind_matches_role = match storage.role {
             SolveVariableStorageRole::State
@@ -1421,6 +1407,24 @@ fn validate_variable_storage_runs(
         }
     }
     Ok(())
+}
+
+/// The declaration already requires an Integer parameter and the storage
+/// proof has established P membership. Only the host can write this slot.
+fn validate_host_parameter(
+    problem: &SolveProblem,
+    variable: usize,
+    index: usize,
+    scalar_count: usize,
+) -> Result<(), SolveProblemShapeContractError> {
+    if scalar_count != 1 || index >= problem.solve_layout.parameter_count {
+        return Err(variable_storage_contract(
+            variable,
+            "host input must own one parameter slot",
+        ));
+    }
+    runtime_flags::validate_writers(problem, index)
+        .map_err(|_| variable_storage_contract(variable, "host input has an equation writer"))
 }
 
 fn variable_time_domain_matches_role(

@@ -207,10 +207,11 @@ fn derive_structural_artifacts(
             implicit.as_ref(),
             &problem.continuous.algebraic_projection_plan,
         )?;
+        let scalar_implicit = to_scalar_program_block(&problem.continuous.implicit_rhs)?;
         let algebraic_invalidates_earlier = derive_algebraic_reverse_invalidations_with_execution(
             implicit.as_ref(),
             &problem.continuous.algebraic_projection_plan,
-            Some(&to_scalar_program_block(&problem.continuous.implicit_rhs)?),
+            Some(&scalar_implicit),
         )?;
         let manifold_projection = derive_y_projection_patterns(
             manifold.as_ref(),
@@ -230,7 +231,7 @@ fn derive_structural_artifacts(
         )
         .with_algebraic_output_evaluations(
             &problem.continuous.algebraic_projection_plan,
-            &to_scalar_program_block(&problem.continuous.implicit_rhs)?,
+            &scalar_implicit,
             &to_scalar_program_block(&artifacts.continuous.implicit_jacobian_v)?,
             &artifacts.continuous.implicit_jacobian_v_scalar,
         )
@@ -250,6 +251,15 @@ fn derive_structural_artifacts(
         problem.solve_layout.state_scalar_count,
         solver_columns,
     ));
+    let initialization = derive_initialization_artifacts(problem, artifacts, solver_columns)?;
+    Ok((continuous, initialization))
+}
+
+fn derive_initialization_artifacts(
+    problem: &rumoca_ir_solve::SolveProblem,
+    artifacts: &rumoca_ir_solve::SolveArtifacts,
+    solver_columns: usize,
+) -> Result<rumoca_ir_solve::InitializationStructuralArtifacts, EvalSolveError> {
     let initialization_columns = solver_columns
         .checked_add(problem.layout.p_scalars())
         .ok_or_else(|| {
@@ -275,11 +285,10 @@ fn derive_structural_artifacts(
             ));
         }
     };
-    let initialization = rumoca_ir_solve::InitializationStructuralArtifacts::derived(
+    Ok(rumoca_ir_solve::InitializationStructuralArtifacts::derived(
         initialization_residual,
         initialization_projection,
-    );
-    Ok((continuous, initialization))
+    ))
 }
 
 /// Issue the Solve IR kinematic state partition over the scalar rows the

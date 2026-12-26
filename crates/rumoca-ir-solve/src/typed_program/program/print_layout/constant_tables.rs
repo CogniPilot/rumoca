@@ -81,9 +81,8 @@ impl ConstantTables {
             let op = issued.operation();
             op.visit_input_registers(|register| {
                 readers[register.index()] += 1;
-                if let Placement::Borrow = placement {
-                    immutable[register.index()] &= reads_without_taking_storage(op, register);
-                }
+                immutable[register.index()] &= matches!(placement, Placement::Copy)
+                    || reads_without_taking_storage(op, register);
             });
         }
 

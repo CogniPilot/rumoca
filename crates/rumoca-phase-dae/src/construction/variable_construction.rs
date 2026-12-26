@@ -276,21 +276,19 @@ fn lower_variable_attributes<'dae>(
     let is_native_table_handle = context.native_table_ids.contains_key(&variable.flat.name);
     let start = if is_native_table_handle {
         None
+    } else if variable.flat.start.is_none() && needs_default_start(variable) {
+        Some(default_start_expression(
+            construction,
+            variable.scalar_type,
+            variable.flat.source_span,
+        )?)
     } else {
-        match variable.flat.start.as_ref() {
-            Some(start) => Some(lower_variable_attribute_expression(
-                construction,
-                context,
-                variable,
-                start,
-            )?),
-            None if needs_default_start(variable) => Some(default_start_expression(
-                construction,
-                variable.scalar_type,
-                variable.flat.source_span,
-            )?),
-            None => None,
-        }
+        lower_optional_variable_attribute(
+            construction,
+            context,
+            variable,
+            variable.flat.start.as_ref(),
+        )?
     };
     let min = lower_optional_variable_attribute(
         construction,

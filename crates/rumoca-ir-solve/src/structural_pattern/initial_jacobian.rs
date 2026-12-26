@@ -90,6 +90,20 @@ struct SeedLayout {
 }
 
 impl SeedLayout {
+    fn block_inputs(self, block_rows: &[usize], rows: &[Vec<usize>]) -> Result<Vec<usize>, Error> {
+        let mut inputs = BTreeSet::new();
+        for &row in block_rows {
+            let reads = rows.get(row).ok_or_else(|| {
+                dependency_error(
+                    format!("algebraic projection row {row} has no initialization tangent"),
+                    Some(self.span),
+                )
+            })?;
+            inputs.extend(reads.iter().copied());
+        }
+        Ok(inputs.into_iter().collect())
+    }
+
     fn column(self, slot: ScalarSlot) -> Result<usize, Error> {
         let column = match slot {
             ScalarSlot::Y { index, .. } if index < self.solver => Some(index),
@@ -136,32 +150,24 @@ impl Definitions {
             }
         }
         let plan = &problem.continuous.algebraic_projection_plan;
-        if !plan.blocks.is_empty() {
-            let implicit = &artifacts.continuous.implicit_jacobian_v_scalar;
-            let rows = derive_scalar_jvp_row_dependencies(
-                implicit,
-                implicit.output_count(),
-                layout.columns,
-                layout.span,
-            )?;
-            for block in plan.blocks.scalar_blocks() {
-                let mut inputs = BTreeSet::new();
-                for &row in &block.rows {
-                    let reads = rows.get(row).ok_or_else(|| {
-                        dependency_error(
-                            format!("algebraic projection row {row} has no initialization tangent"),
-                            Some(layout.span),
-                        )
-                    })?;
-                    inputs.extend(reads.iter().copied());
-                }
-                let targets = block
-                    .y_indices
-                    .iter()
-                    .map(|&index| layout.column(crate::scalar_slot_y(index)))
-                    .collect::<Result<Vec<_>, _>>()?;
-                definitions.add(targets, inputs.into_iter().collect());
-            }
+        if plan.blocks.is_empty() {
+            return Ok(Some(definitions));
+        }
+        let implicit = &artifacts.continuous.implicit_jacobian_v_scalar;
+        let rows = derive_scalar_jvp_row_dependencies(
+            implicit,
+            implicit.output_count(),
+            layout.columns,
+            layout.span,
+        )?;
+        for block in plan.blocks.scalar_blocks() {
+            let inputs = layout.block_inputs(&block.rows, &rows)?;
+            let targets = block
+                .y_indices
+                .iter()
+                .map(|&index| layout.column(crate::scalar_slot_y(index)))
+                .collect::<Result<Vec<_>, _>>()?;
+            definitions.add(targets, inputs);
         }
         Ok(Some(definitions))
     }
@@ -186,10 +192,9 @@ impl Definitions {
             if !seen.insert(column) {
                 continue;
             }
-            for &writer in self.writers.get(&column).into_iter().flatten() {
-                if expanded.insert(writer) {
-                    pending.extend_from_slice(&self.inputs[writer]);
-                }
+            let writers = self.writers.get(&column).into_iter().flatten().copied();
+            for writer in writers.filter(|&writer| expanded.insert(writer)) {
+                pending.extend_from_slice(&self.inputs[writer]);
             }
         }
         seen

@@ -191,15 +191,14 @@ impl<'dae> FormalDerivativeView<'_, 'dae, '_> {
             else {
                 continue;
             };
-            for (lhs, rhs) in [(a, b), (b, a)] {
-                if let Some(target) = neutral_coordinate(view, lhs)
-                    && is_time_invariant(view, rhs)
-                {
-                    guesses
-                        .entry(target.id().index())
-                        .and_modify(|slot| *slot = None)
-                        .or_insert(Some((target, rhs)));
-                }
+            for (target, rhs) in [(a, b), (b, a)].into_iter().filter_map(|(lhs, rhs)| {
+                let target = neutral_coordinate(view, lhs)?;
+                is_time_invariant(view, rhs).then_some((target, rhs))
+            }) {
+                guesses
+                    .entry(target.id().index())
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some((target, rhs)));
             }
         }
         guesses.into_values().flatten()

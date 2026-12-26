@@ -95,18 +95,22 @@ impl<'dae> SignedUnionFind<'dae> {
     fn collect(view: dae::DaeView<'dae>) -> Self {
         let mut classes = Self::default();
         for owner in view.continuous_owners() {
-            match owner {
-                dae::ContinuousOwnerView::Residual { equation, .. } => {
-                    union_alias_equation(view, equation.residual(), &mut classes);
-                }
-                dae::ContinuousOwnerView::Structured { family, .. } => {
-                    for body in family.bodies().iter() {
-                        union_alias_equation(view, body, &mut classes);
-                    }
+            classes.collect_owner(view, owner);
+        }
+        classes
+    }
+
+    fn collect_owner(&mut self, view: dae::DaeView<'dae>, owner: dae::ContinuousOwnerView<'dae>) {
+        match owner {
+            dae::ContinuousOwnerView::Residual { equation, .. } => {
+                union_alias_equation(view, equation.residual(), self);
+            }
+            dae::ContinuousOwnerView::Structured { family, .. } => {
+                for body in family.bodies().iter() {
+                    union_alias_equation(view, body, self);
                 }
             }
         }
-        classes
     }
 
     fn intern(&mut self, member: Member<'dae>) -> usize {

@@ -56,20 +56,17 @@ fn reject_unrepresented_sequential_reads(
 ) -> Result<(), ToDaeError> {
     let mut earlier_when_writes = HashSet::new();
     for (index, statement) in statements.iter().enumerate() {
-        let later_writes = || {
+        let suffix_writes = |start: usize| {
             let mut later = scope.later_writes.clone();
-            collect_algorithm_writes(&statements[index + 1..], &mut later);
+            collect_algorithm_writes(&statements[start..], &mut later);
             later
         };
-        // The current statement itself can replace the value read by its
-        // right-hand side or guard. Only inspect the suffix for history reads.
+        // Include the current statement when checking history. Its assignment
+        // can replace the value read by its own right-hand side or guard.
+        let pending = || suffix_writes(index);
         let check_history = |expression: &Expression, guard: bool| {
             if scope.event_guarded && !written.is_empty() {
-                reject_intermediate_history_reads(flat, expression, guard, written, || {
-                    let mut pending = later_writes();
-                    collect_algorithm_writes(std::slice::from_ref(statement), &mut pending);
-                    pending
-                })?;
+                reject_intermediate_history_reads(flat, expression, guard, written, pending)?;
             }
             Ok::<_, ToDaeError>(())
         };
@@ -112,7 +109,7 @@ fn reject_unrepresented_sequential_reads(
                     written,
                     unrepresented,
                     SequentialScope {
-                        later_writes: &later_writes(),
+                        later_writes: &suffix_writes(index + 1),
                         ..scope
                     },
                 )?;
@@ -123,7 +120,7 @@ fn reject_unrepresented_sequential_reads(
                     blocks,
                     written,
                     unrepresented,
-                    &later_writes(),
+                    &suffix_writes(index + 1),
                     &earlier_when_writes,
                 )?;
                 collect_algorithm_writes(std::slice::from_ref(statement), &mut earlier_when_writes);
@@ -172,6 +169,43 @@ fn reject_intermediate_history_reads(
     Ok(())
 }
 
+struct CoordinateReads<'a> {
+    calls: rumoca_core::CallResultWalk<'a>,
+    outside_ssa: bool,
+    names: Vec<VarName>,
+}
+
+impl rumoca_core::ExpressionVisitor for CoordinateReads<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
+    fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
+        if self.outside_ssa {
+            self.names.push(name.var_name().clone());
+        }
+        self.walk_var_ref(name, subscripts);
+    }
+
+    fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
+        if matches!(
+            function,
+            BuiltinFunction::Pre | BuiltinFunction::Edge | BuiltinFunction::Change
+        ) && let Some((name, subscripts)) = args.first().and_then(derivative_reference)
+        {
+            if *function != BuiltinFunction::Pre {
+                self.names.push(name.var_name().clone());
+            }
+            // In pre(a[i]) only a is a previous coordinate.
+            self.walk_var_ref(name, subscripts);
+            return;
+        }
+        self.walk_builtin_call(function, args);
+    }
+}
+
 /// Reads of the final coordinate, as distinct from reads of a reaching
 /// definition. The environment is fixed for the entire walk, including
 /// indices of history operands, so each shared call is visited once.
@@ -180,44 +214,7 @@ fn coordinate_reads(
     expression: &Expression,
     outside_ssa: bool,
 ) -> Vec<VarName> {
-    struct Reads<'a> {
-        calls: rumoca_core::CallResultWalk<'a>,
-        outside_ssa: bool,
-        names: Vec<VarName>,
-    }
-
-    impl rumoca_core::ExpressionVisitor for Reads<'_> {
-        fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
-            if let Some(call) = self.calls.first_visit(id) {
-                self.visit_expression(call);
-            }
-        }
-
-        fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
-            if self.outside_ssa {
-                self.names.push(name.var_name().clone());
-            }
-            self.walk_var_ref(name, subscripts);
-        }
-
-        fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
-            if matches!(
-                function,
-                BuiltinFunction::Pre | BuiltinFunction::Edge | BuiltinFunction::Change
-            ) && let Some((name, subscripts)) = args.first().and_then(derivative_reference)
-            {
-                if *function != BuiltinFunction::Pre {
-                    self.names.push(name.var_name().clone());
-                }
-                // In pre(a[i]) only a is a previous coordinate.
-                self.walk_var_ref(name, subscripts);
-                return;
-            }
-            self.walk_builtin_call(function, args);
-        }
-    }
-
-    let mut reads = Reads {
+    let mut reads = CoordinateReads {
         calls: rumoca_core::CallResultWalk::new(flat),
         outside_ssa,
         names: Vec::new(),

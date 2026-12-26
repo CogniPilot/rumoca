@@ -442,21 +442,15 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .source
             .expression(source_id)
             .expect("instantiated expression resolves");
-        if let dae::ExpressionOperation::Call { arguments, .. } = source.operation() {
-            if source.function_scope().is_none() && source.binder_domain().is_none() {
-                return self.rebuild(source_id);
-            }
-            let arguments = arguments
-                .iter()
-                .map(|argument| self.rebuild_instantiated(argument))
-                .collect::<Result<Vec<_>, _>>()?;
-            return self.rebuild_call_value(source_id, &arguments, source.provenance());
-        }
         if source.function_scope().is_none() && source.binder_domain().is_none() {
             return self.rebuild(source_id);
         }
         let provenance = source.provenance();
         match source.operation() {
+            dae::ExpressionOperation::Call { arguments, .. } => {
+                let arguments = self.rebuild_instantiated_operands(arguments)?;
+                self.rebuild_call_value(source_id, &arguments, provenance)
+            }
             dae::ExpressionOperation::Literal(literal) => self.rebuild_literal(literal, provenance),
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Binder(_)) => {
                 self.rebuild(source_id)
@@ -480,10 +474,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.target.at(provenance).binary(operator, lhs, rhs)
             }
             dae::ExpressionOperation::Array(elements) => {
-                let elements = elements
-                    .iter()
-                    .map(|element| self.rebuild_instantiated(element))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let elements = self.rebuild_instantiated_operands(elements)?;
                 self.target.at(provenance).array(elements)
             }
             dae::ExpressionOperation::Comprehension { domain, body } => {
@@ -491,10 +482,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.close_comprehension(domain, body, provenance)
             }
             dae::ExpressionOperation::Record(fields) => {
-                let fields = fields
-                    .iter()
-                    .map(|field| self.rebuild_instantiated(field))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let fields = self.rebuild_instantiated_operands(fields)?;
                 let value_type = self.types[source.value_type_id().index() as usize];
                 self.target.at(provenance).record(value_type, fields)
             }
@@ -521,10 +509,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.target.at(provenance).index(base, subscripts)
             }
             dae::ExpressionOperation::Builtin { builtin, arguments } => {
-                let arguments = arguments
-                    .iter()
-                    .map(|argument| self.rebuild_instantiated(argument))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let arguments = self.rebuild_instantiated_operands(arguments)?;
                 self.target.at(provenance).builtin(builtin, arguments)
             }
             // A supplied derivative (MLS 3.7 §12.7.1) hands its function's
@@ -548,6 +533,16 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             _ if source.function_scope().is_none() => self.rebuild(source_id),
             _ => unreachable!("instantiation preflight rejects this function expression"),
         }
+    }
+
+    fn rebuild_instantiated_operands(
+        &mut self,
+        operands: dae::ExpressionOperands<'source>,
+    ) -> Result<Vec<dae::ExprId<'target>>, dae::DaeConstructionError> {
+        operands
+            .iter()
+            .map(|operand| self.rebuild_instantiated(operand))
+            .collect()
     }
 
     /// An instantiated forward of a call result's field. It stays a forward

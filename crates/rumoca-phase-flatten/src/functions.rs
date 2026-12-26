@@ -208,17 +208,7 @@ pub(crate) fn collect_functions(
             caller_scope.as_deref(),
             type_catalog,
         )? {
-            if is_executable_flat_function(&resolved.1) {
-                Some(resolved)
-            } else {
-                lookup_function_in_known_packages(
-                    tree,
-                    class_index,
-                    &request.name,
-                    &inserted,
-                    type_catalog,
-                )?
-            }
+            is_executable_flat_function(&resolved.1).then_some(resolved)
         } else {
             flat.functions
                 .get(&rumoca_core::VarName::new(request.name.clone()))
@@ -250,11 +240,7 @@ pub(crate) fn collect_functions(
             continue;
         }
 
-        for dep in collect_function_dep_requests(&flat_func) {
-            if !request_seen_in_scope(&requested, &dep, Some(&qualified_name)) {
-                pending.push((dep, Some(qualified_name.clone())));
-            }
-        }
+        queue_unseen_function_dependencies(&mut pending, &requested, &qualified_name, &flat_func);
         insert_unique_name(&mut inserted, &qualified_name);
         if existing_executable_flat_function(flat, flat_func.name.as_str()).is_some() {
             continue;

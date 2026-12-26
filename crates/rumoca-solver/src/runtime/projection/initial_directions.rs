@@ -87,15 +87,15 @@ impl<'a> InitialDirections<'a> {
         direction: usize,
         mut record: impl FnMut(usize, usize) -> Result<(), RuntimeSolveError>,
     ) -> Result<(), RuntimeSolveError> {
-        if let Some(structure) = self.structure {
-            for column in self.columns(direction) {
-                for &row in &structure.column_rows()[column] {
-                    record(row, column)?;
-                }
-            }
-        } else {
+        let Some(structure) = self.structure else {
             for row in 0..self.rows.unwrap_or_default().len() {
                 record(row, direction)?;
+            }
+            return Ok(());
+        };
+        for column in self.columns(direction) {
+            for &row in &structure.column_rows()[column] {
+                record(row, column)?;
             }
         }
         Ok(())

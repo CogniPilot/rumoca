@@ -41,27 +41,37 @@ impl<'flat> DependentDefinitions<'flat> {
     ) -> Result<(), ToDaeError> {
         while !self.pending.is_empty() {
             let before = definitions.len();
-            for candidate in std::mem::take(&mut self.pending) {
-                let value = InitialReads {
-                    flat,
-                    roles,
-                    definitions,
-                }
-                .rewrite_expression(candidate.value);
-                if !has_only_initial_definition_reads(flat, &value, roles, definitions) {
-                    self.pending.push(candidate);
-                    continue;
-                }
-                let definition = InitialDiscreteValue {
-                    value,
-                    span: candidate.span,
-                };
-                insert_initial_definition(definitions, candidate.target, definition)?;
-                claimed.insert(candidate.row);
-            }
+            self.claim_pass(flat, roles, definitions, claimed)?;
             if definitions.len() == before {
                 break;
             }
+        }
+        Ok(())
+    }
+    fn claim_pass(
+        &mut self,
+        flat: &flat::Model,
+        roles: &HashMap<VarName, PlannedRole>,
+        definitions: &mut InitialDefinitions,
+        claimed: &mut HashSet<usize>,
+    ) -> Result<(), ToDaeError> {
+        for candidate in std::mem::take(&mut self.pending) {
+            let value = InitialReads {
+                flat,
+                roles,
+                definitions,
+            }
+            .rewrite_expression(candidate.value);
+            if !has_only_initial_definition_reads(flat, &value, roles, definitions) {
+                self.pending.push(candidate);
+                continue;
+            }
+            let definition = InitialDiscreteValue {
+                value,
+                span: candidate.span,
+            };
+            insert_initial_definition(definitions, candidate.target, definition)?;
+            claimed.insert(candidate.row);
         }
         Ok(())
     }

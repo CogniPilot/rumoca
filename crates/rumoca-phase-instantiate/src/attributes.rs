@@ -414,21 +414,22 @@ fn final_type_attribute_names(
     let mut derived_modifications = IndexMap::<String, &ast::Expression>::default();
     let mut single_base_chain = true;
     for class in type_chain(tree, class_def) {
-        for layer in type_attribute_layers(class, type_overrides) {
-            for modification in layer {
-                let Some(name) = type_attribute_modification_name(&modification.expr) else {
-                    continue;
-                };
-                if modification.final_ {
-                    if single_base_chain && let Some(expr) = derived_modifications.get(&name) {
-                        return Err(final_override_error(name, expr));
-                    }
-                    final_attrs.insert(name.clone());
-                }
-                derived_modifications
-                    .entry(name)
-                    .or_insert(&modification.expr);
+        for modification in type_attribute_layers(class, type_overrides).flatten() {
+            let Some(name) = type_attribute_modification_name(&modification.expr) else {
+                continue;
+            };
+            if modification.final_
+                && single_base_chain
+                && let Some(expr) = derived_modifications.get(&name)
+            {
+                return Err(final_override_error(name, expr));
             }
+            if modification.final_ {
+                final_attrs.insert(name.clone());
+            }
+            derived_modifications
+                .entry(name)
+                .or_insert(&modification.expr);
         }
         single_base_chain &= class.extends.len() <= 1;
     }
