@@ -296,20 +296,68 @@ fn loop_tensor_bodies_preserve_binder_prefix_and_row_major_axes() {
 }
 
 #[test]
-fn map_scoped_assertions_are_refused_instead_of_discarded() {
+fn an_asserting_map_checks_each_point_in_the_primal_and_directional_fold() {
+    use rumoca_eval_solve::{
+        TypedProgramEvalError, eval_pure_call_checked, eval_pure_call_directional_checked,
+    };
     let source = compile(
-        "function positive input Real u; output Real y; algorithm assert(u>0, \"positive\"); y:=u*u; end positive; model LoopAssertion Real x[3]; equation for i in 1:3 loop der(x[i])=positive(x[i]); end for; end LoopAssertion;",
+        r#"function positive
+             input Real u;
+             output Real y;
+           algorithm
+             assert(u > 0, "positive");
+             y := u*u;
+           end positive;
+           model LoopAssertion
+             Real x[3];
+           equation
+             for i in 1:3 loop
+               der(x[i]) = positive(x[i]);
+             end for;
+           end LoopAssertion;"#,
         "LoopAssertion",
     );
     let formal = construct_formal_derivatives(&source).unwrap();
     formal.inspect(|formal| {
-        let Err(rumoca_phase_solve::CallLoweringError::Construction(
-            rumoca_ir_solve::SolveProgramConstructionError::InvalidCallInterface { provenance },
-        )) = lower_formal_derivative_stages(formal)
-        else {
-            panic!("map assertion execution needs a checked region owner");
-        };
-        assert_ne!(provenance, rumoca_core::Span::DUMMY);
+        let kernels = lower_formal_derivative_stages(formal).unwrap();
+        let equation = &kernels.stages()[1].equations()[0];
+        let site = equation.site();
+        assert!(site.has_source_assertion_flow());
+        let assertion = &equation.assertions()[0];
+        assert_eq!(
+            assertion.message().literal(formal.view).as_deref(),
+            Some("positive")
+        );
+        for broken in [None, Some(0), Some(1), Some(2)] {
+            let mut inputs = Vec::new();
+            let mut directions = Vec::new();
+            for (&coordinate, kind) in equation.inputs().iter().zip(site.inputs()) {
+                let (_, order) = source_coordinate(formal, variable(coordinate).unwrap());
+                let mut entries = vec![if order == 0 { 2. } else { 5. }; 3];
+                if let (0, Some(i)) = (order, broken) {
+                    entries[i] = -2.;
+                }
+                let primal = value(kind, entries);
+                inputs.push(primal.clone());
+                directions.extend([primal, value(kind, vec![1.; 3])]);
+            }
+            let primal = eval_pure_call_checked(kernels.table(), site.owner(), &inputs);
+            let ad = eval_pure_call_directional_checked(kernels.table(), site.owner(), &directions);
+            if broken.is_some() {
+                for result in [primal, ad] {
+                    let Err(TypedProgramEvalError::AssertionFailed { failure }) = result else {
+                        panic!("point {broken:?} did not stop the call: {result:?}");
+                    };
+                    assert_eq!(failure.source_span(), assertion.provenance().span());
+                }
+            } else {
+                let primal = primal.unwrap();
+                let ad = ad.unwrap();
+                assert_eq!(reals(&primal[0]), [1.; 3]);
+                assert_eq!(ad[0], primal[0]);
+                assert_eq!(reals(&ad[1]), [-3.; 3]);
+            }
+        }
     });
 }
 

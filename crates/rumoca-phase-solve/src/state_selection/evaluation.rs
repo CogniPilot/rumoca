@@ -4,7 +4,8 @@ use crate::{FormalDerivativePrograms, FormalResidualProgram, FormalStageProgram}
 use rumoca_eval_dae::{NumericEvaluationErrorKind, NumericEvaluator};
 use rumoca_eval_solve::dense_basis::DenseStageMatrix;
 use rumoca_eval_solve::{
-    TypedValue, directional_error_bounds, eval_pure_call, eval_pure_call_directional,
+    TypedValue, directional_error_bounds, eval_pure_call_checked,
+    eval_pure_call_directional_checked,
 };
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
@@ -79,8 +80,11 @@ impl TrialPoint {
                 .zip(program.site.inputs())
                 .map(|(&coordinate, kind)| self.argument(coordinate, kind))
                 .collect::<Result<Vec<_>, _>>()?;
-            let outputs = eval_pure_call(programs.table(), program.site.owner(), &arguments)
-                .map_err(failure)?;
+            // A check inside an iteration can stop the invocation before
+            // the enclosing owner returns its inactive diagnostic cells.
+            let outputs =
+                eval_pure_call_checked(programs.table(), program.site.owner(), &arguments)
+                    .map_err(failure)?;
             check_assertions(program.site.outputs(), &outputs)?;
             self.values[guess.target.index() as usize] =
                 Some(real_outputs(&outputs[..program.value_outputs])?);
@@ -257,8 +261,9 @@ impl TrialPoint {
             .collect::<Result<Vec<_>, _>>()?;
         for equation in stage.equations() {
             let arguments = self.arguments(equation)?;
-            let outputs = eval_pure_call(programs.table(), equation.site().owner(), &arguments)
-                .map_err(failure)?;
+            let outputs =
+                eval_pure_call_checked(programs.table(), equation.site().owner(), &arguments)
+                    .map_err(failure)?;
             check_assertions(equation.site().outputs(), &outputs)?;
             let values = real_outputs(&outputs[..equation.residual_outputs()])?;
             let count = values.len();
@@ -426,8 +431,8 @@ pub(super) fn equation_jacobian(
 ) -> Result<Vec<f64>, StructuralError> {
     let owner = equation.site().owner();
     equation_block(equation, arguments, columns, rows, |directions| {
-        let outputs =
-            eval_pure_call_directional(programs.table(), owner, directions).map_err(failure)?;
+        let outputs = eval_pure_call_directional_checked(programs.table(), owner, directions)
+            .map_err(failure)?;
         real_outputs(&residual_tangents(equation, outputs))
     })
 }

@@ -151,7 +151,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             )?,
         };
         crate::lower::fold_carry::retain(self.builder);
-        self.publish_inactive_fold_assertions(&assertions, provenance)?;
+        self.publish_inactive_assertions(&assertions, provenance)?;
         let values = carried_layout
             .iter()
             .map(|(_, value_type, range)| {
@@ -162,26 +162,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         Ok(values)
     }
 
-    fn publish_inactive_fold_assertions(
-        &mut self,
-        assertions: &[usize],
-        provenance: rumoca_core::Span,
-    ) -> Result<(), solve::SolveProgramConstructionError> {
-        for slot in assertions {
-            let value = self.inactive_slot(*slot, provenance)?;
-            let published = self
-                .predicate_values
-                .get_mut(*slot)
-                .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?;
-            if published.replace(value).is_some() {
-                return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
-            }
-        }
-        Ok(())
-    }
-
     /// Find the external diagnostic outputs whose observations issue in this loop.
-    fn fold_assertion_slots(
+    pub(super) fn fold_assertion_slots(
         &self,
         roots: &[dae::ExprId<'dae>],
         source: Option<&super::assertions::LoopStatements<'dae>>,

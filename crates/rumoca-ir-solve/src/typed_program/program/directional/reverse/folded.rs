@@ -24,7 +24,7 @@
 //! predicate also may not depend on the carry. The reverse then starts from
 //! the last pass that ran.
 
-use super::super::mapped::{ordinal_domain, source_binders};
+use super::super::super::collected_fold::{ordinal_domain, source_binders};
 use super::*;
 
 /// One fold, as the operation states it.
