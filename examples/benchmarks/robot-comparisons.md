@@ -53,12 +53,19 @@ The second covers the forward evaluation and exact reverse pass together.
 |---|---|---:|---:|
 | NablaEngine tree | mf_s0 | 3.368 | 4.874 |
 | NablaEngine tree | mf_s1 | 3.317 | 4.900 |
-| MuJoCo Warp 3.17 procedure | mf_s0 | pending | — |
-| MuJoCo Warp 3.17 procedure | mf_s1 | pending | — |
+| MuJoCo Warp 3.17 procedure | mf_s0 | 12.869 | — |
+| MuJoCo Warp 3.17 procedure | mf_s1 | 12.983 | — |
 | Rumoca | both | pending | pending |
 
-The paper's Warp control uses 3.17.0. Keep it separate from the 4.1
-training comparisons. The [RumPakStd G1 plant](../../modelica/packs/RumPakStd/Entities/UnitreeG1/README.md)
+The paper's procedure uses MuJoCo and MuJoCo Warp 3.17.0 with warp-lang
+1.18.0, 94,687 contacts across the batch and 128 rows per world. Both
+corpora had 4,096 finite final velocities and zero reported capacity
+overflows. Solver and line-search iteration limits occurred. Five rounds
+were retained after JIT compilation. NablaEngine achieved 3.82× and
+3.91× the forward throughput of this Warp configuration. These ratios
+compare the two references. Keep them separate from the 4.1 PPO results.
+
+The [RumPakStd G1 plant](../../modelica/packs/RumPakStd/Entities/UnitreeG1/README.md)
 has verified free motion and a compliant ground response. Matching
 Newton contacts, joint limits, and the contact pullback is still open.
 Record errors in state, control gradients and solver diagnostics before
@@ -78,7 +85,7 @@ The tracking run used nablapo 0.1.0 and nablaengine 1.0.5. Keep motion
 data and trained checkpoints outside the repository.
 
 ```bash
-export CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_PREALLOCATE=false
+export CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.86
 out=$(mktemp -d)
 cargo xtask verify nabla "$ENGINE" "$out/tree" --python "$ENGINE_PY" engine
@@ -95,3 +102,23 @@ the subcommand to check saved results without starting the reference again.
 For new entries retain the Git revisions, hardware, driver, raw timing
 samples, memory, compilation times and failed checks alongside the results.
 Never average speedups across robots, algorithms or physics-only tests.
+
+## What to try in the scheduler
+
+* [NablaEngine's G1 deployment](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/host.py)
+  splits work around the active constraint set. Test ordering the heaviest
+  worlds first against the cost of counting rows and dispatching buckets.
+  Keep world identity stable for random draws, learner inputs and resets.
+* [Ampere occupancy limits](https://docs.nvidia.com/cuda/ampere-tuning-guide/index.html#occupancy)
+  allow 16 blocks and 48 warps per SM on compute capability 8.6.
+  A single warp per block can fill only 16 warp slots. Sweep worlds per
+  block together with registers and shared memory. Require independent
+  scratch and synchronization before combining worlds. Check the compiled
+  resource counts and the last partial wave on each target.
+* [Welder](https://www.usenix.org/conference/osdi23/presentation/shi)
+  models traffic across memory levels. Charge stores, reloads and lost
+  residency when choosing where to split the solve. [Mirage](https://www.usenix.org/conference/osdi25/presentation/wu-mengdi)
+  prunes candidate graphs before code generation. Reject illegal
+  dependencies and layouts first, then time the surviving schedules
+  on held-out states. Include states that exceed the fast path's row
+  budget and verify their full fallback.
