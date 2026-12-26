@@ -293,26 +293,205 @@ fn a_signature_extent_takes_the_calling_package_value() {
         ("ThroughAlias", &[("w", 4.0)][..]),
         ("ThroughComponent", &[("w", 4.0), ("v.z", 2.0)][..]),
     ] {
-        let compiled = Compiler::new()
-            .model(model)
-            .compile_str(SHAPE_SOURCE, "Shapes.mo")
-            .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
-        let result = simulate_dae_with_diagnostics(
-            &compiled.dae,
-            &SimOptions {
-                t_end: 1.0,
-                ..SimOptions::default()
-            },
-        )
-        .unwrap_or_else(|error| panic!("{model} simulates: {error}"));
-        for (name, value) in expected {
-            let column = result
-                .names
-                .iter()
-                .position(|candidate| candidate == name)
-                .unwrap_or_else(|| panic!("{model}.{name} is recorded"));
-            let last = *result.data[column].last().expect("samples");
-            assert!((last - value).abs() < 1e-12, "{model}.{name}(1) = {last}");
-        }
+        check_final_values(SHAPE_SOURCE, model, expected);
     }
+}
+
+fn check_final_values(source: &str, model: &str, expected: &[(&str, f64)]) {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, "Shapes.mo")
+        .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("{model} simulates: {error}"));
+    for (name, value) in expected {
+        let column = result
+            .names
+            .iter()
+            .position(|candidate| candidate == name)
+            .unwrap_or_else(|| panic!("{model}.{name} is recorded"));
+        let last = *result.data[column].last().expect("samples");
+        assert!((last - value).abs() < 1e-12, "{model}.{name}(1) = {last}");
+    }
+}
+
+#[test]
+fn unqualified_calls_in_inherited_equations_use_the_instance_type_package() {
+    let source = r#"
+    model MixedAlias
+     partial package Base
+      constant Real a;
+      function f
+       input Real x;
+       output Real y;
+      algorithm
+       y := a*x;
+      end f;
+      model Props
+       Real z;
+      equation
+       z = f(time);
+      end Props;
+     end Base;
+     package A
+      extends Base(a=2);
+     end A;
+     package B
+      extends Base(a=3);
+     end B;
+     package One = A;
+     package Two = B;
+     One.Props left;
+     Two.Props right;
+    end MixedAlias;
+    "#;
+    check_final_values(source, "MixedAlias", &[("left.z", 2.0), ("right.z", 3.0)]);
+}
+
+#[test]
+fn a_nested_helper_takes_the_extent_from_its_enclosing_package() {
+    let source = r#"
+    model NestedShapes
+      partial package Base
+        constant String names[:]={"x"};
+        constant Integer n = size(names,1);
+        constant Integer count=n;
+      end Base;
+      package Two
+        extends Base(names={"a","b"});
+        package Helpers
+          function f
+            input Real x[:];
+            output Real y;
+          protected
+            Real z[count] = x;
+          algorithm
+            y := z[2];
+          end f;
+        end Helpers;
+      end Two;
+      package One
+        extends Base(names={"c"});
+        function g
+          input Real x;
+          output Real y;
+        algorithm
+          y := n*x;
+        end g;
+      end One;
+      Real x=Two.Helpers.f({time,5});
+      Real y=One.g(time);
+    end NestedShapes;
+    "#;
+    check_final_values(source, "NestedShapes", &[("x", 5.0), ("y", 1.0)]);
+}
+
+const SIZED_STATES: &str = r"
+model SizedStates
+  partial package Base
+    constant Integer n;
+    record State
+      Real X[n];
+    end State;
+    function setState
+      input Real u;
+      output State state;
+    algorithm
+      state.X := {i*u for i in 1:n};
+    end setState;
+  end Base;
+  package A
+    extends Base(n=2);
+  end A;
+  package B
+    extends Base(n=3);
+  end B;
+  package One = A;
+  package Two = B;
+  One.State left;
+  Two.State right;
+equation
+  left = One.setState(time);
+  right = Two.setState(time);
+end SizedStates;
+";
+
+#[test]
+fn a_shared_record_declaration_keeps_both_package_instance_layouts() {
+    check_final_values(
+        SIZED_STATES,
+        "SizedStates",
+        &[("left.X[2]", 2.0), ("right.X[3]", 3.0)],
+    );
+}
+
+#[test]
+fn record_equations_reject_constructor_shapes_from_another_instance() {
+    let source = SIZED_STATES.replace("Two.State right", "One.State right");
+    let error = Compiler::new()
+        .model("SizedStates")
+        .compile_str(&source, "SizedStates.mo")
+        .expect_err("right expects two elements and the function returns three");
+    assert!(
+        error
+            .to_string()
+            .contains("record field and constructor layouts disagree"),
+        "{error}"
+    );
+}
+
+/// The record instance's type is read by its bare name inside an inherited
+/// model. Both the record and that model are redeclared in the extension.
+#[test]
+fn nested_redeclared_records_take_their_own_packages_start_values() {
+    let source = r#"
+model RedeclaredStart
+  partial package Base
+    constant String names[:]={"unknown"};
+    final constant Integer n=size(names,1);
+    constant Real defaults[n]=fill(1/n,n);
+    replaceable record State
+    end State;
+    replaceable partial model Props
+      State state;
+    end Props;
+  end Base;
+  partial package Extended
+    extends Base;
+    redeclare record extends State
+      Real X[n](start=defaults,each fixed=true);
+    end State;
+    redeclare model extends Props
+    equation
+      der(state.X)=zeros(n);
+    end Props;
+  end Extended;
+  package A
+    extends Extended(names={"a","b"},defaults={1,2});
+  end A;
+  package B
+    extends Extended(names={"c","d","e"},defaults={4,5,6});
+  end B;
+  package One = A;
+  package Two = B;
+  One.Props left;
+  Two.Props right;
+end RedeclaredStart;
+"#;
+    check_final_values(
+        source,
+        "RedeclaredStart",
+        &[
+            ("left.state.X[1]", 1.0),
+            ("left.state.X[2]", 2.0),
+            ("right.state.X[1]", 4.0),
+            ("right.state.X[3]", 6.0),
+        ],
+    );
 }

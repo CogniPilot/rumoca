@@ -51,6 +51,12 @@ fn process_class_instance_body(
     // the receiver falls back to its bare spelling and reads a same-named
     // top-level element or the outer class's defaults.
     let component_members = std::sync::Arc::clone(&ctx.component_members);
+    // A bare call in an inherited model belongs to the package through
+    // which this instance acquired its type (MLS §7.3). Two such instances
+    // can share the model declaration and select distinct package constants.
+    let package = class_data
+        .owner_component_id
+        .and_then(|owner| ctx.component_constant_package(owner));
     let rewrite_ctx = FunctionOverrideRewriteContext::new(
         tree,
         class_index,
@@ -58,6 +64,7 @@ fn process_class_instance_body(
         &override_functions,
     )
     .with_active_scope(class_scope.clone())
+    .with_lexical_package_def_id(package)
     .with_component_member_scope(&component_members)
     .with_component_overrides(component_override_map);
     let override_package_names = override_package_names(&override_packages);

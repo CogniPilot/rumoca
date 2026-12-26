@@ -278,10 +278,10 @@ pub(super) fn exact_override_package_for_source_package<'a>(
     // the alias name (`redeclare package Medium = Medium`) and so is not an
     // active override of its own; an enclosing scope's alias selecting the
     // same source package is a different binding.
-    let prefix_alias = reference
+    let prefix = reference
         .component_ref()
-        .and_then(|component_ref| component_ref.component_scope().prefix_parts().last())
-        .map(|prefix| prefix.ident.as_str());
+        .and_then(|component_ref| component_ref.component_scope().prefix_parts().last());
+    let prefix_alias = prefix.map(|part| part.ident.as_str());
     let mut by_alias = inherited
         .iter()
         .filter(|package| Some(package.alias.as_str()) == prefix_alias);
@@ -303,22 +303,12 @@ pub(super) fn exact_override_package_for_source_package<'a>(
     // (`P.Gas.scale`, as a selection respells it) has made its selection: it
     // stays with that package when another alias in scope selects a different
     // one.
-    if let Some(prefix) = reference
-        .component_ref()
-        .and_then(|component_ref| component_ref.component_scope().prefix_parts().last())
-        && let Some(package) = candidates
-            .iter()
-            .find(|package| selected(package.def_id) == selected(prefix.def_id))
-    {
-        return Ok(Some(*package));
-    }
-    if !has_active
-        && let Some(lexical_package) = ctx.lexical_package_def_id
-        && candidates
-            .iter()
-            .any(|package| package.def_id == lexical_package)
-    {
-        candidates.retain(|package| package.def_id == lexical_package);
+    let lexical = ctx.lexical_package_def_id.filter(|_| !has_active);
+    for package in prefix.map(|part| part.def_id).into_iter().chain(lexical) {
+        let selection = selected(package);
+        if let Some(candidate) = candidates.iter().find(|p| selected(p.def_id) == selection) {
+            return Ok(Some(*candidate));
+        }
     }
     match candidates.as_slice() {
         [] => Ok(None),

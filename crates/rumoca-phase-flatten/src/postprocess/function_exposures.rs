@@ -158,7 +158,17 @@ pub(super) fn exposed_constant_value<'a>(
 ) -> Result<Option<&'a Expression>, FlattenError> {
     let scoped = exposures
         .iter()
-        .map(|package| ctx.constant_values_by_scope.get(&(package.clone(), target)))
+        .map(|package| {
+            // A nested helper package can read a constant modified by its
+            // enclosing package. Keep the resolved declaration identity while
+            // walking the lexical scopes of each independent exposure.
+            std::iter::once(package.as_str())
+                .chain(crate::path_utils::enclosing_scopes(package))
+                .find_map(|scope| {
+                    ctx.constant_values_by_scope
+                        .get(&(scope.to_owned(), target))
+                })
+        })
         .collect::<Vec<_>>();
     if scoped.iter().all(Option::is_none) {
         return Ok(None);
@@ -259,6 +269,20 @@ mod tests {
         let packages = packages.iter().map(ToString::to_string).collect::<Vec<_>>();
         exposed_constant_value(&ctx, &packages, target, "k", Span::DUMMY)
             .map(|value| value.cloned())
+    }
+
+    #[test]
+    fn nested_exposures_keep_the_nearest_binding_of_the_resolved_declaration() {
+        let (mut ctx, target) = context();
+        ctx.constant_values_by_scope
+            .insert(("A.Inner".to_string(), target), real(4.0));
+        let scopes = ["A.Inner.Utilities".to_string()];
+        let value = exposed_constant_value(&ctx, &scopes, target, "k", Span::DUMMY).unwrap();
+        assert_eq!(value, Some(&real(4.0)));
+        assert!(matches!(
+            exposed(&["A.Inner", "C.Inner"]),
+            Err(FlattenError::ConflictingExposedConstant { .. })
+        ));
     }
 
     #[test]

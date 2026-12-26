@@ -140,7 +140,7 @@ impl<'a> FunctionOverrideRewriteContext<'a> {
         self
     }
 
-    pub(super) fn with_lexical_package_def_id(
+    pub(in crate::pipeline) fn with_lexical_package_def_id(
         mut self,
         lexical_package_def_id: Option<rumoca_core::DefId>,
     ) -> Self {

@@ -481,7 +481,9 @@ struct StaticInjectResult {
 fn inject_cached_component_static_constants(
     mut request: ComponentStaticInjectCtx<'_, '_>,
 ) -> StaticInjectResult {
-    let constant_package = component_constant_package(request.comp, request.ctx);
+    let constant_package = request
+        .ctx
+        .component_constant_package(request.comp.instance_id);
     let Some(cache_key) =
         component_static_cache_key(request.comp, request.class_def, constant_package)
     else {
@@ -643,24 +645,6 @@ fn inject_component_static_constants(
     );
 }
 
-/// The package a component's class reads its package constants from (MLS 3.7
-/// section 7.3): the package its type name is spelled through outright
-/// (`PureMedium.BaseProperties medium`), else the package its owner selects for
-/// the replaceable slot the type is spelled through (`Medium.BaseProperties
-/// medium` in a pipe instantiated with `redeclare package Medium = Smooth`).
-/// Every instance of one declaration answers alike, whichever is visited first.
-fn component_constant_package(
-    comp: &rumoca_ir_ast::InstanceData,
-    ctx: &Context,
-) -> Option<rumoca_core::DefId> {
-    if let Some(package) = ctx.component_type_alias_packages.get(&comp.instance_id) {
-        return Some(*package);
-    }
-    let (slot, owner) = ctx.component_type_slots.get(&comp.instance_id)?;
-    ctx.selected_package(*slot, *owner)
-        .map(|(package, _)| package)
-}
-
 /// The class context whose enclosing package gives a component's class its
 /// package constants, when the component's type is spelled through a package
 /// that inherits the class rather than the one declaring it
@@ -672,7 +656,7 @@ fn spelled_package_class_context(
     class_context: &str,
     ctx: &Context,
 ) -> Option<String> {
-    let package = component_constant_package(comp, ctx)?;
+    let package = ctx.component_constant_package(comp.instance_id)?;
     let package_name = ctx.target_def_names.get(&package)?;
     let declaring_package = crate::path_utils::enclosing_scope(class_context)?;
     (package_name != declaring_package).then(|| {
