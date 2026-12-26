@@ -601,17 +601,30 @@ impl RowMeasure {
             row,
             matching_pattern(jacobian, structure),
             &mut |column, value| {
-                let value = value.abs();
-                if value.is_finite() {
-                    measure.magnitude = measure.magnitude.max(value);
-                }
-                let contribution = value * valid_variable_scale(variable_scales[column]);
-                if contribution.is_finite() {
-                    measure.contribution = measure.contribution.max(contribution);
-                }
+                let entry = Self::entry(value, variable_scales[column]);
+                measure.magnitude = measure.magnitude.max(entry.magnitude);
+                measure.contribution = measure.contribution.max(entry.contribution);
             },
         );
         measure
+    }
+
+    /// The contribution of one stored coefficient at this direction's scale.
+    pub(super) fn entry(coefficient: f64, scale: f64) -> Self {
+        let magnitude = coefficient.abs();
+        let contribution = magnitude * valid_variable_scale(scale);
+        Self {
+            magnitude: if magnitude.is_finite() {
+                magnitude
+            } else {
+                0.0
+            },
+            contribution: if contribution.is_finite() {
+                contribution
+            } else {
+                0.0
+            },
+        }
     }
 
     /// The row's scale: its largest contribution, or `fallback` when none

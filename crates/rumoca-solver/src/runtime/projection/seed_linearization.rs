@@ -17,6 +17,8 @@ use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_ke
 pub(crate) struct SeedBlockLinearization {
     solver: SeedSolver,
     jacobian: BlockJacobian,
+    /// Only the fixed matrix coefficient is shared, never a direction's scale.
+    singleton_magnitude: Option<f64>,
     #[cfg(rumoca_qualification)]
     qualification: (usize, f64),
 }
@@ -96,9 +98,14 @@ impl SeedBlockLinearization {
             }
             _ => SeedSolver::Dense(jacobian.as_dense().into_owned().lu()),
         };
+        let singleton_magnitude = (jacobian.shape() == (1, 1)).then(|| {
+            let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
+            scaling::RowMeasure::of(&jacobian, 0, &[1.0], pattern).magnitude()
+        });
         Ok(Self {
             solver,
             jacobian,
+            singleton_magnitude,
             #[cfg(rumoca_qualification)]
             qualification: (block_index, args.time),
         })
@@ -115,16 +122,16 @@ impl SeedBlockLinearization {
         seed: &[f64],
         out: &mut Vec<f64>,
     ) {
-        let structure = model.algebraic_projection_block_structure(block_index);
-        let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
-        if let [index] = block.y_indices.as_slice() {
+        if let ([index], Some(magnitude)) = (block.y_indices.as_slice(), self.singleton_magnitude) {
             let scale = model_variable_scale(model, *index, seed[*index]);
-            let measure = scaling::RowMeasure::of(&self.jacobian, 0, &[scale], pattern);
+            let measure = scaling::RowMeasure::entry(magnitude, scale);
             if measure.derived() {
                 out.push(measure.scale(scale));
                 return;
             }
         }
+        let structure = model.algebraic_projection_block_structure(block_index);
+        let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
         out.extend(algebraic_block_scales(model, seed, (block, owner), &self.jacobian, pattern).0)
     }
 
