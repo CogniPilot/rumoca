@@ -15,7 +15,7 @@ partial model PilotSession "Pilot commands, instruments and water contact for a 
   input Real climb(min=-1,max=1)=0;
   input Real yaw(min=-1,max=1)=0;
   output Real height(unit="m")=system.sites[1,3]-
-    (if waterPresent then max(waterLevel,system.terrain[1]) else system.terrain[1]);
+    (if waterPresent then max(waterLevel,system.supportHeight) else system.supportHeight);
   output Real speed(unit="m/s");
   output Real thrust(unit="N");
   output Real stateOfCharge(unit="1",min=0,max=1);

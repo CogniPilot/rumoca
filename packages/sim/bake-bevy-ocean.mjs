@@ -43,6 +43,9 @@ try {
   for (const [key,value] of Object.entries({oceanBake:'1',renderer:'three',gui:'html',control:'whaler',view:'cove',quality:'balanced'})) {
     url.searchParams.set(key, value);
   }
+  const start = requestedAssets.includes('race-start') && JSON.parse(await readFile(new URL(
+    '../../modelica/packs/RumPakStd/Worlds/Ocean/model.json',import.meta.url),'utf8'))
+    .spawnPoints.find(p=>p.id==='committee-pad');
   const assets=catalog ? Object.keys(entityPoses) : requestedAssets.length ? requestedAssets : ['harbor','whaler','mark','committee','agibot','contacts'];
   const poses = [...Object.keys(entityPoses),'onrt'];
   const standalone = assets.every(name => poses.includes(name));
@@ -61,7 +64,7 @@ try {
       continue;
     }
     const download = page.waitForEvent('download',{timeout: 180000});
-    const capture = page.evaluate(async ({asset, pose}) => {
+    const capture = page.evaluate(async ({asset, pose, start}) => {
       const {sceneGlb} = await import('./__ocean-bake/bake.mjs');
       let sources;
       if(asset==='agibot'){
@@ -93,6 +96,13 @@ try {
         await ready;
         if (asset === 'agibot-pose') group.position.z -= new T.Box3().setFromObject(group,true).min.z;
         sources = [{roots:[group],samplePose:true}];
+      } else if (asset === 'race-start') {
+        const {origin} = await window.oceanBakeScene('committee');
+        const hull = origin.clone();
+        hull.rotation.set(0,0,start.heading);
+        const pad = hull.getObjectByName('Helipad marking');
+        hull.position.fromArray(start.positionENU).sub(pad.position.clone().applyQuaternion(hull.quaternion));
+        sources = [{roots:[hull]}];
       } else sources=[await window.oceanBakeScene(asset)];
       const textures = new Set();
       for (const {roots} of sources) for (const root of roots) root?.traverseVisible(node => {
@@ -104,7 +114,7 @@ try {
         }
       });
       await Promise.all(Array.from(textures, image => image.decode()));
-      const {bytes,...statistics} = await sceneGlb(sources, asset === 'harbor' ? 512 : 1024);
+      const {bytes,...statistics} = await sceneGlb(sources, ['harbor','race-start'].includes(asset) ? 512 : 1024);
       if (!statistics.triangles) throw Error('No visible geometry for ' + asset);
       const url = URL.createObjectURL(new Blob([bytes], {type:'model/gltf-binary'}));
       const link = document.createElement('a');
@@ -113,7 +123,7 @@ try {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 3000);
       return {...statistics, bytes:bytes.byteLength};
-    }, {asset,pose:poses.includes(asset)});
+    }, {asset,pose:poses.includes(asset), start});
     const [file, statistics] = await Promise.all([download,capture]);
     if (catalog) {
       const entity = entityPoses[asset];

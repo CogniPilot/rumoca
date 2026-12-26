@@ -1,10 +1,11 @@
 within RumPakStd.Worlds.Ocean;
 partial model HarborAtmosphere "Harbor wind, terrain and static jetty shared by flight and marine scenarios"
   extends Rumoca.Simulation.Robotics.EarthWorld(
-    nObstacles=8,obstacles=fixedJetty[3:10,:],
+    nObstacles=size(piles,1)+size(landings,1),obstacles=cat(1,piles,landings),
     redeclare function air=localWind,
     redeclare function terrain=bed);
-  final parameter Real fixedJetty[18,7]=Harbor.jetty();
+  final parameter Real piles[8,7]=Harbor.jettyPiles();
+  final parameter Real landings[3,7]=Harbor.landingSites();
   function localWind "Local air velocity at the focus of the moving ocean patch"
     extends Rumoca.Simulation.Core.Fields.VectorField;
   algorithm
