@@ -2,6 +2,24 @@
 
 Updated 2026-12-26. Checked items have a repeatable check or a confirmed result. Open items include work that is implemented but still needs verification.
 
+## GUI delivery roadmap
+
+[Design, ownership and review](docs/dev-guide/src/runtime/gui-overlay-proposal.md) · [Ocean task inventory](docs/ocean-world-todo.md)
+
+- [x] **Baseline.** Run the same Modelica display dialog on desktop and in the browser. Switch between software and GPU painting. The prototype still has hard-coded dialog structure.
+- [ ] **1. Separate the viewer.** Put the standalone Rumoca Sim player in `rumoca-view`. Keep `rumoca-sim` headless. Check that the attached viewer has no compiler, solver, editor or Bevy dependency. Keep existing launch paths working.
+- [ ] **2. Make the interface declarative.** Define defaults, extensions, layout, typography, themes, instruments and bindings in `Rumoca.GUI`. Validate IDs, ownership, roles, ranges, units and ports. Export one versioned description. Change order, labels and choices in a second dialog without changing host code.
+- [ ] **3. Share interaction and painting.** Check Apply, Cancel, Escape, focus and capture, text and accessibility, touch, high DPI and resizing. Test CPU and GPU drawing independently of the scene. Recover from device loss without losing edits.
+- [ ] **4. Close the control loop.** Exercise a command and readout locally and with a notebook. Check generation, authority, acknowledgment, reset, detach, reconnect and replay. Release held inputs and stop audio. Reuse the contract for a composed model, co-simulation and multiplayer.
+- [ ] **5. Restore Ocean.** Start with the full timing history and chart imagery. Cover real spawns, progress and retry, training, vehicle controls, cameras, weather, water, audio, graphics, shortcuts, racing, helm, sensors and missions. Retire each old panel only after its replacement passes.
+- [ ] **6. Prove reuse.** Replay the same actions and observations on desktop and web. Inspect screenshots and moving parts for Ocean with RDD2, then another world and vehicle. Expand to the catalog, renderer choices and optional Bevy integration.
+- [ ] **7. Embed in Lab.** Edit and compile, navigate to a diagnostic, repair the model and swap the session. Keep a good run alive on build failure. Test lightweight Jupyter and VS Code attachments.
+- [ ] **8. Qualify releases.** Test Linux, macOS, Windows, browser and mobile. Measure cold start, bundle size, memory, idle work, input latency, dropped frames and p50/p95/p99 frame times. Check 60 FPS and 10× simulation speed separately and together on named hardware.
+
+### Verification log
+
+- 2026-12-26. The display options prototype runs with three themes, text sizing and a frame counter. Chromium ran the F-16 JupyterLite notebook through all 14 code cells and seven plots. The notebook uses its existing viewer. Integration with the shared viewer is still open.
+
 ## Ocean interface and motion
 
 - [ ] Restore the original performance timeline on both hosts, including per-thread work, frame budgets, peaks over time, freeze, clear and timing detail.
@@ -29,7 +47,6 @@ Updated 2026-12-26. Checked items have a repeatable check or a confirmed result.
 
 - [x] Generate the launcher and the Controls, Instruments, Settings and Menu tabs from the Modelica GUI definition.
 - [x] Package the F-16 control lab, Modelica notebooks and the Python wheel for JupyterLite.
-- [ ] Complete the Ocean panel migration, verify both hosts with screenshots and keep every supported control reachable on mobile.
 - [ ] Compare native and web RDD2 flight with the island, pier and weather station in view.
 - [ ] Track the remaining Ocean and notebook checks in [Ocean World requests](docs/ocean-world-todo.md).
 
@@ -45,12 +62,6 @@ Updated 2026-12-26. Checked items have a repeatable check or a confirmed result.
 - [x] Rename the character entity to Actor, retain Walker and Rider roles, and open Character Studio from the picker before spawning the edited character.
 
 - [ ] Audit every standard world, entity, standalone component, and system for ECS ownership and compatibility. Cover alternate adapters, partial classes, sensors, and launchable pairs. Share field sampling, poses, and discovery.
-- [ ] Put GUI definitions and vehicle extensions in Modelica. Use one default layout and action contract across hosts. Evaluate Jinja generation and test equivalent actions and readouts.
-- [ ] Bring Ocean navigation, settings, instruments, performance history and shortcuts to every world. Hide unavailable controls and keep touch, keyboard, and focus behavior consistent.
-- [ ] Deliver lightweight Rumoca Sim using rumoca-view in native Rust and web Wasm. Share the launcher, worlds, assets, controls and telemetry. Support notebook and VS Code sessions without the editor or Bevy.
-- [ ] Embed the same viewer in Rumoca Lab with source editing, compiler diagnostics, build and run.
-- [ ] Extend Rumoca.GUI with responsive layout, fonts, themes and checked bindings. Exercise CPU and GPU drawing, keyboard, touch, focus and accessible semantics. Measure frame times and idle redraws.
-- [ ] Share cross-platform input and audio adapters. Stop held actions and release audio on session exit.
 - [x] Switch between Three.js, Bevy and Modelica raster and ray tracing in the web City scene. Drive the Defender with the native Modelica renderer and switch modes with F6.
 - [ ] Check the same four modes across all launchable scenes and rebuild the browser modules in CI. Prefer Modelica for behavior, collision and visuals, Rust for host tools. Minimize handwritten Three.js, C and Python.
 - [ ] Remove the generated C → Wasm export and exercise direct FMI-LS Wasm packages across both hosts, including continuous dynamics. Keep independent native FMI targets.
