@@ -126,7 +126,7 @@ test('stand-in FMU: build output is bound to its inputs and byte-identical', nee
   assert.equal(index.fmu.sha256, sha256(fmu));
   assert.equal(index.component.sha256, sha256(standIn.component));
   assert.deepEqual(index.transpiler, {package: '@bytecodealliance/jco-transpile', version: '0.23.0', options: TRANSPILE_OPTIONS});
-  assert.ok(index.imports.includes('wasi:cli/stderr@0.2.6') && index.imports.every(name => /@/.test(name)));
+  assert.ok(index.imports.includes('wasi:cli/stderr@0.2.12') && index.imports.every(name => /@/.test(name)));
   assert.equal(sha256(files.get(indexFile)), indexSha256);
   assert.match(indexFile, new RegExp(`^StandIn\\.fmu\\.${indexSha256.slice(0, 16)}\\.json$`));
   const component = readZip(fmu).get(standIn.binary);

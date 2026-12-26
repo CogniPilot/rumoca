@@ -27,8 +27,10 @@ wit-directory = "wit"
 world = "co-simulation-fmu"
 # Compiler/standard-library imports are separate from the retained FMI contract.
 # The adapter validates these exact interface IDs; their types come from the
-# decoded Rust artifact. A toolchain adding other imports requires a policy edit.
-allowed-extra-imports = '["wasi:clocks/wall-clock@0.2.6", "wasi:filesystem/types@0.2.6", "wasi:filesystem/preopens@0.2.6", "wasi:io/poll@0.2.6", "wasi:io/error@0.2.6", "wasi:io/streams@0.2.6", "wasi:cli/environment@0.2.6", "wasi:cli/exit@0.2.6", "wasi:cli/stdin@0.2.6", "wasi:cli/stdout@0.2.6", "wasi:cli/stderr@0.2.6", "wasi:cli/terminal-input@0.2.6", "wasi:cli/terminal-output@0.2.6", "wasi:cli/terminal-stdin@0.2.6", "wasi:cli/terminal-stdout@0.2.6", "wasi:cli/terminal-stderr@0.2.6"]'
+# decoded Rust artifact. They are the standard-library imports of components
+# built with nightly-2026-12-25, the toolchain rust-toolchain.toml pins; a
+# toolchain change that adds or renews one requires a policy edit.
+allowed-extra-imports = '["wasi:clocks/monotonic-clock@0.2.12", "wasi:clocks/wall-clock@0.2.12", "wasi:filesystem/types@0.2.12", "wasi:filesystem/preopens@0.2.12", "wasi:io/poll@0.2.12", "wasi:io/error@0.2.12", "wasi:io/streams@0.2.12", "wasi:cli/environment@0.2.12", "wasi:cli/exit@0.2.12", "wasi:cli/stdin@0.2.12", "wasi:cli/stdout@0.2.12", "wasi:cli/stderr@0.2.12", "wasi:cli/terminal-input@0.2.12", "wasi:cli/terminal-output@0.2.12", "wasi:cli/terminal-stdin@0.2.12", "wasi:cli/terminal-stdout@0.2.12", "wasi:cli/terminal-stderr@0.2.12"]'
 
 [package.archive]
 path = "{{ model_name }}.fmu"
