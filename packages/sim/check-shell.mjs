@@ -86,7 +86,7 @@ async function served(path) {
 
 // The server writes the site's version into every module address a page or
 // module loads (site.mjs). A file is compared as stored, before that.
-const version = /sailing-live\.mjs\?v=([0-9a-f]{16})"/.exec((await served('ocean.html')).bytes.toString('utf8'))?.[1];
+const version = /ocean-entry\.mjs\?v=([0-9a-f]{16})"/.exec((await served('ocean.html')).bytes.toString('utf8'))?.[1];
 assert.ok(version, 'the Ocean page carries the site version');
 // A page or module is served with the site's version in its addresses (site.mjs, withVersion).
 const stored = (path, bytes) => versioned(path) ? Buffer.from(withVersion(path, bytes.toString('utf8'), version), 'utf8') : bytes;
@@ -117,7 +117,7 @@ for (const path of moved) {
   assert.equal(response.source, 'sim', path + ' is served from this package');
   if (!composed.has(path)) assert.ok(response.bytes.equals(stored(path, here)), path + ' is served as stored');
 }
-for (const path of ['index.html', 'sailing-live.mjs', 'fleet.mjs']) assert.ok(imported.has(path), path + ' is this package\'s');
+for (const path of ['index.html', 'ocean-entry.mjs', 'fleet.mjs']) assert.ok(imported.has(path), path + ' is this package\'s');
 assert.match((await served('ocean.html')).bytes.toString('utf8'), /id="scenario-download"/, 'the Ocean page carries the setup controls');
 assert.deepEqual([...edits.keys()].filter(path => !moved.includes(path)), [], 'every declared edit is of a file in this package');
 console.log('Shell passed: ' + moved.length + ' files are served only from this package: ' + count.unchanged

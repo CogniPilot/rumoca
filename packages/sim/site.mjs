@@ -96,7 +96,7 @@ export async function oceanPage(viewer) {
   page = replaceOnce(page, '<body>', '<body data-default-runtime="world">', 'body');
   page = replaceOnce(page, '</details></div>\n<div class="entry-actions">', '</details>' + controls + '</div>\n<div class="entry-actions">', 'entry controls');
   page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./setup.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
-  page = replaceOnce(page, '<script type="module" src="sailing-live.mjs', '<script type="module" src="./setup.mjs"></script><script type="module" src="sailing-live.mjs', 'entry module');
+  page = replaceOnce(page, '<script type="module" src="ocean-entry.mjs', '<script type="module" src="./setup.mjs"></script><script type="module" src="ocean-entry.mjs', 'entry module');
   return replaceOnce(page, 'name="ocean-electrode-url" content=""', 'name="ocean-electrode-url" content="./electrode/"', 'electrode address');
 }
 
@@ -119,7 +119,7 @@ export async function cityPage(viewer, world = 'city') {
   page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="' + title + ' simulation"', 'canvas label');
   page = replaceOnce(page, oceanSceneScripts, '', 'scene scripts');
   const module = world === 'empty' ? 'empty-entry' : 'city';
-  return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>',
+  return replaceOnce(page, '<script type="module" src="ocean-entry.mjs?hud=4"></script>',
     '<script type="module" src="./worlds/city/' + module + '.mjs"></script>', 'module');
 }
 

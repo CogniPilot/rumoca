@@ -317,7 +317,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     raceMarks=[race.pinEast,race.pinNorth;race.markEast[1],race.markNorth[1];race.markEast[2],race.markNorth[2]];
   end Race;
 
-  model HobieSurvey "Single-clock marine world, with onboard perception and guidance"
+  model MultiVehicleSurvey "Sailboat, Piccard and RDD2 sharing one ocean, contact reactions and survey clock"
     extends Race(world(collision(
       nIslandStructures=size(islandStructures,1),nIslandTrunks=size(islandTrunks,1),
       islandStructures=islandStructures,islandTrunks=islandTrunks)));
@@ -373,7 +373,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       end for;
       priorWake=if initial() then sampledWake else pre(sampledWake);
     end when;
-  end HobieSurvey;
+  end MultiVehicleSurvey;
 
   model HobieRace "A local Hobie 16 with shared wind, water and race physics"
     extends Race;

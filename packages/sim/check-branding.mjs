@@ -10,7 +10,7 @@ const basin = ['assets/onrt/geometry.bin', 'assets/onrt/parts.json', 'assets/onr
   'assets/onrt/ONRT_1.1-2_EFD.dat', 'assets/onrt/materials/epoxy-diff.webp', 'assets/onrt/rumoca-logo-color.svg'];
 const unpublished = ['onrt-propeller.html', 'yru-tunnel.html', 'assets/onrt/open-water.json', 'assets/onrt/port-surface.bin.gz',
   'assets/onrt/startup-rumoca/turn-velocity.bin.gz', 'assets/onrt/blade-normal/turn-velocity.bin', 'assets/yru-tunnel/'];
-const modules = ['sailing-live.mjs', 'wreck-volume.mjs', 'fleet-repository-catalog.mjs', 'setup.mjs'];
+const modules = ['ocean-entry.mjs', 'wreck-volume.mjs', 'fleet-repository-catalog.mjs', 'setup.mjs'];
 
 async function get(path) {
   const response = await fetch(new URL(path, base));
