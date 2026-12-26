@@ -19,7 +19,7 @@ pub(super) fn prepared_flat(
     }
     let mut bindings = ParameterBindings::evaluate(flat)?;
     register_deferred_parameters(flat, &mut bindings.constants);
-    let folded = super::fold_structural_call_bindings(Cow::Borrowed(flat), &mut bindings);
+    let folded = super::fold_structural_call_bindings(Cow::Borrowed(flat), &bindings);
     let shapes = FunctionShapeAnalysis::analyze_model(
         folded.as_ref(),
         &bindings.constants,

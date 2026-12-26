@@ -4,18 +4,32 @@ use super::*;
 
 pub(super) struct ParameterBindings {
     pub(super) constants: EvalContext,
+    /// Final and annotated bindings, with their evaluable dependents. WD001
+    /// identifies each ordinary parameter by comparing against this set.
+    pub(super) declared_evaluable: HashSet<VarName>,
+    /// Includes the binding closure of the structural uses recorded by Flat.
     pub(super) evaluable: HashSet<VarName>,
 }
 
 impl ParameterBindings {
     pub(super) fn evaluate(flat: &flat::Model) -> Result<Self, ToDaeError> {
+        let constants = fold_parameter_bindings(flat)?;
+        let mut declared_evaluable = evaluable_parameters(flat);
+        declared_evaluable.extend(super::slice_bound_parameters::slice_bound_parameters(flat));
+        // MLS §§10.1, 11.2.2. An extent already fixed by Flat is fixed for
+        // every consumer, including loops replayed before guard selection.
+        let mut evaluable =
+            folded_guards::recorded_structural_parameters(flat, &declared_evaluable);
+        evaluable.extend(declared_evaluable.iter().cloned());
         Ok(Self {
-            constants: fold_parameter_bindings(flat)?,
-            evaluable: evaluable_parameters(flat)
-                .into_iter()
-                .chain(super::slice_bound_parameters::slice_bound_parameters(flat))
-                .collect(),
+            constants,
+            declared_evaluable,
+            evaluable,
         })
+    }
+
+    pub(super) fn is_structural(&self, name: &VarName) -> bool {
+        self.evaluable.contains(name) && !self.declared_evaluable.contains(name)
     }
 }
 

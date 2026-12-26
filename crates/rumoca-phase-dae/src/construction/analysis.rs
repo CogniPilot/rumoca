@@ -744,8 +744,8 @@ pub(super) fn analyze_prepared_model(
     let (prepared, bindings) = match bindings {
         Some(bindings) => (prepared, bindings),
         None => {
-            let mut bindings = ParameterBindings::evaluate(prepared.as_ref())?;
-            let prepared = fold_structural_call_bindings(prepared, &mut bindings);
+            let bindings = ParameterBindings::evaluate(prepared.as_ref())?;
+            let prepared = fold_structural_call_bindings(prepared, &bindings);
             (prepared, bindings)
         }
     };
@@ -769,21 +769,17 @@ pub(super) fn analyze_prepared_model(
 /// though nothing would run it. A size computed by a function whose `while`
 /// loop leaves through `break` (`realFFTsamplePoints`) has no lowering. With
 /// its value as the binding, the call has no site. The parameters the folded
-/// binding read stay structural (they fixed its value), so they are recorded
-/// evaluable here, where the binding that shows it is replaced. A `start` that restates the
-/// binding (flatten writes one for an Integer parameter) is the same value. A
-/// binding whose value is not known here, or has no literal form, stays as
-/// written.
+/// binding read remain in the structural closure computed before the rewrite.
+/// When Flatten copies an Integer binding into `start`, both use the folded
+/// value. A binding without a known literal form stays as written.
 fn fold_structural_call_bindings<'flat>(
     mut flat: Cow<'flat, flat::Model>,
-    bindings: &mut ParameterBindings,
+    bindings: &ParameterBindings,
 ) -> Cow<'flat, flat::Model> {
-    let structural =
-        folded_guards::recorded_structural_parameters(flat.as_ref(), &bindings.evaluable);
     let folded = flat
         .variables
         .iter()
-        .filter(|(name, _)| structural.contains(*name))
+        .filter(|(name, _)| bindings.is_structural(name))
         .filter(|(_, variable)| matches!(variable.variability, Variability::Parameter(_)))
         .filter_map(|(name, variable)| {
             let binding = variable.binding.as_ref()?;
@@ -795,12 +791,6 @@ fn fold_structural_call_bindings<'flat>(
             Some((name.clone(), value.to_expression(span)?))
         })
         .collect::<Vec<_>>();
-    let read = folded_guards::binding_closure(
-        flat.as_ref(),
-        &bindings.evaluable,
-        folded.iter().map(|(name, _)| name.clone()),
-    );
-    bindings.evaluable.extend(read);
     for (name, value) in folded {
         if let Some(variable) = flat.to_mut().variables.get_mut(&name) {
             if variable.start.as_ref().is_some_and(|start| {
@@ -837,6 +827,7 @@ fn analyze_with_bindings(
     // dimensions can depend on the settled parameter values from MLS §4.5.
     let ParameterBindings {
         mut constants,
+        declared_evaluable,
         mut evaluable,
     } = match prepared_bindings {
         Some(bindings) => bindings,
@@ -928,7 +919,7 @@ fn analyze_with_bindings(
         &aggregate_discrete_connections,
     )?;
     let (folded, structural_selections) =
-        folded_guards::folded_guard_parameters(flat, &function_shapes, &evaluable);
+        folded_guards::folded_guard_parameters(flat, &function_shapes, &declared_evaluable);
     evaluable.extend(folded);
     function_shapes.set_evaluable_parameters(&evaluable);
     Ok(Analysis {
