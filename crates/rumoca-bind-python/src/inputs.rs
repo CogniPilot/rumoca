@@ -173,4 +173,49 @@ mod tests {
         load(&mut inputs).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+
+    /// A file that is a source root and is also loaded by path is one
+    /// document, however the root's path is spelled. The inline model is the
+    /// first source that needs the root, so the root is loaded beside the
+    /// copy the earlier load left.
+    #[test]
+    fn a_file_loaded_by_path_and_as_a_source_root_is_one_document() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("rumoca-py-root-{}-{stamp}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let library = root.join("Lib.mo");
+        let text = "package Lib\n  function twice\n    input Real u;\n    output Real y;\n  \
+                    algorithm\n    y := 2*u;\n  end twice;\n  model Part\n    Real x;\n  \
+                    equation\n    x = Lib.twice(1);\n  end Part;\nend Lib;\n";
+        fs::write(&library, text).unwrap();
+        let user = "model Use\n  Lib.Part part;\nend Use;\n";
+        // The same file, spelled so that it differs from its canonical path.
+        let spelled = root.join(".").join("Lib.mo");
+        for root_path in [&library, &spelled] {
+            let roots = [root_path.to_str().unwrap().to_string()];
+            let mut inputs = CompileSession::new(SessionConfig::default());
+            compile_source_in_session(
+                &mut inputs,
+                text,
+                Some("Lib.Part"),
+                Source::File(library.to_str().unwrap()),
+                &roots,
+            )
+            .unwrap();
+            let (_, name) = compile_source_in_session(
+                &mut inputs,
+                user,
+                Some("Use"),
+                Source::Inline("input.mo"),
+                &roots,
+            )
+            .unwrap_or_else(|error| panic!("root {}: {}", root_path.display(), error.0));
+            assert_eq!(name, "Use");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }
