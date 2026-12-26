@@ -328,10 +328,83 @@ end StructuredInitialAlias;
     );
 }
 
+fn projection_columns(source: &str, model: &str) -> Vec<Vec<Vec<usize>>> {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, "settled_initialization.mo")
+        .unwrap();
+    let solve =
+        rumoca_sim::lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).unwrap();
+    solve
+        .artifacts
+        .initialization
+        .structural
+        .projection()
+        .iter()
+        .map(|block| block.column_rows().to_vec())
+        .collect()
+}
+
+#[test]
+fn an_initial_projection_carries_each_state_through_the_other_rows_algebraic() {
+    let source = r#"
+model SettledInitial
+  Real x(start=1, fixed=false), y(start=1, fixed=false), a, b;
+initial equation
+  x+a=2006;
+  y+b=2006;
+equation
+  a=(1000+y)*y;
+  b=(1000+x)*x;
+  der(x)=-x;
+  der(y)=-y;
+end SettledInitial;
+"#;
+    // The stored partial has only one state per row. At the start point
+    // the other state contributes 1002 through the reconstructed algebraic.
+    assert_eq!(
+        projection_columns(source, "SettledInitial"),
+        vec![vec![vec![0, 1], vec![0, 1]]],
+    );
+    check_trace(source, "SettledInitial", &[("x", 2.0), ("y", 2.0)]);
+}
+
+#[test]
+fn settled_initial_columns_preserve_sparsity_around_a_ring() {
+    let source = r#"
+model InitialRing
+  Real x[6](each start=1, each fixed=false);
+  Real a[6];
+initial equation
+  for i in 1:6 loop
+    x[i] + a[i] = if i < 6 then 5*i+4 else 10;
+  end for;
+equation
+  a=4*{x[2],x[3],x[4],x[5],x[6],x[1]};
+  der(x)=-x;
+end InitialRing;
+"#;
+    let blocks = projection_columns(source, "InitialRing");
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].len(), 6);
+    assert!(blocks[0].iter().all(|rows| rows.len() == 2));
+    check_trace(
+        source,
+        "InitialRing",
+        &[
+            ("x[1]", 1.0),
+            ("x[2]", 2.0),
+            ("x[3]", 3.0),
+            ("x[4]", 4.0),
+            ("x[5]", 5.0),
+            ("x[6]", 6.0),
+        ],
+    );
+}
+
 #[test]
 fn an_algebraic_initial_equation_solves_a_parameter_through_its_bound_dependent() {
-    check_trace(
-        r#"
+    let source = r#"
 model InitialAlgebraicParameter
   parameter Real p(start=1, fixed=false);
   parameter Real q=2*p;
@@ -342,7 +415,13 @@ equation
   der(x)=-x;
   a=q*x;
 end InitialAlgebraicParameter;
-"#,
+"#;
+    assert_eq!(
+        projection_columns(source, "InitialAlgebraicParameter"),
+        vec![vec![vec![0]]],
+    );
+    check_trace(
+        source,
         "InitialAlgebraicParameter",
         &[("x", 4.0), ("a", 24.0)],
     );

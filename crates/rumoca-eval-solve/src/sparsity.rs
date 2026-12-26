@@ -263,11 +263,18 @@ fn derive_structural_artifacts(
         problem.initialization.residual().len()?,
         initialization_columns,
     )?;
-    let initialization_projection = derive_initial_projection_patterns(
-        initialization_residual.as_ref(),
-        problem.initialization.projection_plan(),
-        solver_columns,
-    )?;
+    let initialization_projection = match &initialization_residual {
+        Some(source) => source
+            .initial_projections(problem, artifacts)
+            .map_err(|error| from_pattern_error(error, Some(source.provenance().span())))?,
+        None if problem.initialization.projection_plan().is_empty() => Vec::new(),
+        None => {
+            return Err(sparsity_error(
+                "initial projection plan has blocks but its Jacobian structure is unavailable",
+                None,
+            ));
+        }
+    };
     let initialization = rumoca_ir_solve::InitializationStructuralArtifacts::derived(
         initialization_residual,
         initialization_projection,
@@ -317,50 +324,6 @@ fn derive_y_projection_patterns(
             .iter()
             .map(|block| (block.rows.as_slice(), block.y_indices.clone())),
     )
-}
-
-fn derive_initial_projection_patterns(
-    source: Option<&StructuralPattern>,
-    plan: &rumoca_ir_solve::InitializationProjectionPlan,
-    solver_columns: usize,
-) -> Result<Vec<StructuralPattern>, EvalSolveError> {
-    if source.is_none() && !plan.blocks.is_empty() {
-        return Err(sparsity_error(
-            "initial projection plan has blocks but its Jacobian structure is unavailable",
-            None,
-        ));
-    }
-    let Some(source) = source else {
-        return Ok(Vec::new());
-    };
-    plan.blocks
-        .iter()
-        .map(|block| {
-            let columns = initial_projection_columns(&block.unknowns, solver_columns, source)?;
-            derive_projection_pattern(source, &block.rows, &columns)
-        })
-        .collect()
-}
-
-fn initial_projection_columns(
-    unknowns: &[rumoca_ir_solve::ScalarSlot],
-    solver_columns: usize,
-    source: &StructuralPattern,
-) -> Result<Vec<usize>, EvalSolveError> {
-    let span = source.provenance().span();
-    unknowns
-        .iter()
-        .map(|slot| match *slot {
-            rumoca_ir_solve::ScalarSlot::Y { index, .. } => Ok(index),
-            rumoca_ir_solve::ScalarSlot::P { index, .. } => solver_columns
-                .checked_add(index)
-                .ok_or_else(|| sparsity_error("initial projection column overflows", Some(span))),
-            _ => Err(sparsity_error(
-                format!("initial projection unknown {slot:?} is neither Y nor P storage"),
-                Some(span),
-            )),
-        })
-        .collect()
 }
 
 fn derive_projection_patterns<'a>(

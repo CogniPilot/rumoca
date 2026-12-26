@@ -2,6 +2,7 @@
 mod execution_reads;
 #[cfg(test)]
 pub(crate) mod execution_reads_tests;
+mod initial_jacobian;
 mod jacobian_product;
 pub use jacobian_product::{
     StateJacobianCompactConstruction, StateJacobianCompactInput, StateJacobianProduct,
