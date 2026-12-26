@@ -177,14 +177,6 @@ cargo test --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-f
 
 The tests render the actual form with the bundled fonts, resize a live context through eight viewport sizes at five densities and check that action hit areas remain visible at every declared text size. The CPU renderer writes four previews to `target/gui-layout/`. The operating system test matrix publishes those previews for visual review. These checks cover layout and rasterization. Window events, WebGPU, mobile browser chrome and touch input still need live browser or device checks.
 
-## Delivery order and exit tests
-
-1. **Prove the viewer boundary.** Move the dialog into the lightweight viewer. Feed it a second declaration with changed order, choices and text. Test Apply, Cancel, Escape, invalid settings, resizing and recovery on both devices. Inspect the dependency tree for compiler, solver and engine dependencies in attached mode.
-2. **Prove a human control loop.** Connect a command and a readout to a prepared scenario. Run locally and under notebook control. Compare accepted command traces, including reset during a pending action. Test repeated attach and detach.
-3. **Recover Ocean functionality.** Port chart and detailed timing first. Check the task matrix before retiring an existing panel. Reuse it on a second world and entity with different capabilities.
-4. **Embed in Lab.** Edit, compile and run a model. Introduce a compile error, navigate to it, fix it and replace the session. Verify unaffected runs and correct source diagnostics.
-5. **Measure release readiness.** Test Linux, macOS, Windows and browser builds, including a phone, keyboard-only and screen-reader use. Record cold start, bundle size, memory, dropped frames, idle work and p50/p95/p99 frame times. Target 60 presented frames per second on declared hardware. Measure 10× simulation throughput separately and together with rendering. Report missed targets.
-
-### Optional engine integration
+## Optional engine integration
 
 Keep Bevy compatibility as a check on clean boundaries. A host can consume the description and submit its own committed samples. For example, [LunCoSim's existing FMI importer](https://github.com/LunCoSim/lunco-sim/blob/8cbe939df45cf7c81cd98c1aacd47025bf70dfb2/crates/lunco-fmi/src/session.rs#L181-L199) would benefit from an optional unclocked scalar Float64 export of the same typed interface. Keep its worker and clock. Offer rendering and collision queries independently so a host can retain its UI and integrator. A contact provider may supply geometry to the host solver or return forces in a separately declared coupling. Never apply both responses to one body for the same contact. See the [Bevy host example](./bevy-native-host.md).

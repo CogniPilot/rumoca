@@ -18,6 +18,7 @@ _native.cpython*
 .codex/
 .vscode/
 /dev/
+/.dev/
 gh-pages/
 docs/*/book/
 *.fmu
