@@ -134,7 +134,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut session = Session::default();
-    load(&mut session, &root.join("modelica/Rumoca/GUI.mo"))?;
+    load(&mut session, &root.join("modelica/Rumoca/GUI/package.mo"))?;
     load(&mut session, &root.join(PACK).join("GUI.mo"))?;
     let mut targets = panels(&root, &mut session, args.entity.as_deref())?;
     let (index, registry) = registry(&root, &targets)?;
