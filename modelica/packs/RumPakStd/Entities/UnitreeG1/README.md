@@ -5,7 +5,8 @@ in NablaEngine revision `ac6f419878f4da47dfe6859a8316b5a409fbd656`.
 The source was `fixtures/mjlab/g1_train.mjb`, SHA-256
 `757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379`.
 MuJoCo 3.17.0 was used to read the binary and check the conversion offline.
-The Modelica data are self-contained.
+The Modelica data are self-contained. The [catalog preview](Resources/README.md)
+uses the same starting pose.
 
 ## Run ten steps
 

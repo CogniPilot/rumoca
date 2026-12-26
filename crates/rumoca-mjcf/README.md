@@ -19,8 +19,8 @@ intersect the limits on that coordinate.
 Provide one free root with at least one hinged child. Give each body a unique
 name, mass and principal inertias. Use quaternions for rotations, an explicit
 radian compiler setting and named hinges at the body origin with zero reference.
-Expand joint defaults, fixed links and robot includes first. The importer reads
-the supplied XML file only. It does not resolve external files or run MuJoCo.
+Expand joint defaults, fixed links and robot includes first. By default the importer
+reads only the supplied XML file. It does not run MuJoCo.
 
 The optional JSON manifest records local mesh transforms and scales, body
 indices, sensor mounts and contact spheres. Mesh files remain separate under
@@ -28,6 +28,16 @@ indices, sensor mounts and contact spheres. Mesh files remain separate under
 viscous damping and armature into the tree. Actuator control, friction laws,
 other contact shapes, execution timing and terrain belong to the receiving
 simulation. The generated tree alone does not reproduce a complete MJCF scene.
+
+## Catalog preview
+
+Pass `--preview Robot.glb --mesh-dir ./assets` to also build a self-contained
+glTF file for both hosts. Only this option reads mesh data. Each visual mesh
+must be a binary STL in the named directory. The importer keeps the local
+transforms, scales and solid colors and computes the initial pose from the
+first keyframe or the model defaults. It simplifies the visual triangles and
+rebuilds normals offline. Collision and inertia data keep their original
+precision. See the [G1 example](../../modelica/packs/RumPakStd/Entities/UnitreeG1/Resources/README.md).
 
 ## Package bindings
 

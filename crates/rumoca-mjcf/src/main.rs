@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 mod coordinates;
+mod preview;
 mod scene;
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,12 @@ struct Args {
     /// Write a renderer-independent mesh, sensor and link manifest.
     #[arg(long)]
     visual_manifest: Option<PathBuf>,
+    /// Bake local binary STL visuals to a Y-up GLB in the initial pose.
+    #[arg(long, requires = "mesh_dir")]
+    preview: Option<PathBuf>,
+    /// Read only mesh files under this directory. No automatic meshdir lookup.
+    #[arg(long, requires = "preview")]
+    mesh_dir: Option<PathBuf>,
 }
 
 #[derive(Default, Deserialize)]
@@ -317,20 +324,41 @@ fn modelica(name: &str, profile: &Profile, data: &Value, digest: &str) -> Result
     Ok(text + &format!("end {name};\n"))
 }
 
+fn file_identity(path: &std::path::Path) -> Result<PathBuf> {
+    if path.try_exists()? {
+        return Ok(path.canonicalize()?);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    Ok(parent
+        .canonicalize()?
+        .join(path.file_name().context("expected a file name")?))
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     ensure!(
         args.output.extension().is_some_and(|e| e == "mo"),
         "expected an output .mo file"
     );
-    ensure!(
-        args.mjcf != args.output
-            && args
-                .visual_manifest
-                .as_ref()
-                .is_none_or(|p| p != &args.output && p != &args.mjcf),
-        "input and output files must be distinct"
-    );
+    let mut paths = std::collections::BTreeSet::new();
+    for path in [
+        Some(&args.mjcf),
+        args.profile.as_ref(),
+        Some(&args.output),
+        args.visual_manifest.as_ref(),
+        args.preview.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        ensure!(
+            paths.insert(file_identity(path)?),
+            "input and output files must be distinct"
+        );
+    }
     let raw = fs::read_to_string(&args.mjcf)?;
     let digest = format!("{:x}", Sha256::digest(raw.as_bytes()));
     let profile = match args.profile {
@@ -353,6 +381,14 @@ fn main() -> Result<()> {
         .and_then(|x| x.to_str())
         .context("expected output package file")?;
     let text = modelica(name, &profile, &tree.data, &digest)?;
+    if let (Some(out), Some(dir)) = (&args.preview, &args.mesh_dir) {
+        ensure!(
+            out.extension().is_some_and(|e| e == "glb"),
+            "expected a .glb output"
+        );
+        let bytes = preview::bake(root, &tree, dir)?;
+        fs::write(out, bytes)?;
+    }
     fs::write(args.output, text)?;
     if let Some(file) = args.visual_manifest {
         fs::write(file, serde_json::to_string_pretty(&scene)? + "\n")?;
