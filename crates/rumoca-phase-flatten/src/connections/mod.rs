@@ -1002,8 +1002,9 @@ fn reject_expandable_connector_augmentation(
         let subs_a = find_sub_variables_indexed(&path_a, prefix_children, var_index);
         let subs_b = find_sub_variables_indexed(&path_b, prefix_children, var_index);
         if subs_a.is_empty() || subs_b.is_empty() {
-            if endpoint_index.needs_expandable_augmentation(&conn.a)
-                || endpoint_index.needs_expandable_augmentation(&conn.b)
+            if (endpoint_index.needs_expandable_augmentation(&conn.a)
+                || endpoint_index.needs_expandable_augmentation(&conn.b))
+                && !member_matching::declared_leaf_arrays(flat, &path_a, &path_b, var_index)
             {
                 return Err(FlattenError::unsupported_expandable_connector_augmentation(
                     path_a, path_b, conn.span,
@@ -1195,25 +1196,22 @@ fn connect_array_output_variables(
     // Case 0: Neither side is primitive - both expand to array element variables
     // E.g., connect(positiveThreshold.y, timerPositive.u) where both are on array components
     // Expands to positiveThreshold[i].y = timerPositive[i].u
-    if !ctx.a_is_primitive && !ctx.b_is_primitive {
-        let mut expanded_a = find_exact_match_with_array_expansion(ctx.path_a, var_index);
-        let mut expanded_b = find_exact_match_with_array_expansion(ctx.path_b, var_index);
-        if !expanded_a.is_empty() && expanded_a.len() == expanded_b.len() {
-            expanded_a.sort_by(|a, b| compare_path_index_order(a.as_str(), b.as_str()));
-            expanded_b.sort_by(|a, b| compare_path_index_order(a.as_str(), b.as_str()));
-            for (va, vb) in expanded_a.iter().zip(expanded_b.iter()) {
-                connect_primitive_vars(
-                    va,
-                    vb,
-                    flat,
-                    flow_pairs,
-                    potential_uf,
-                    stream_uf,
-                    structural_pairs,
-                )?;
-            }
-            return Ok(());
+    if !ctx.a_is_primitive
+        && !ctx.b_is_primitive
+        && let Some(pairs) = member_matching::expanded_leaf_pairs(ctx.path_a, ctx.path_b, var_index)
+    {
+        for (va, vb) in pairs {
+            connect_primitive_vars(
+                &va,
+                &vb,
+                flat,
+                flow_pairs,
+                potential_uf,
+                stream_uf,
+                structural_pairs,
+            )?;
         }
+        return Ok(());
     }
 
     // Case 1: A is an array variable, B expands to multiple scalar variables
