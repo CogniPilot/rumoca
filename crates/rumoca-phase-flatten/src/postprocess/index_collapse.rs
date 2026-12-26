@@ -382,10 +382,13 @@ impl KnownFlatVars {
                 name, subscripts, ..
             } => {
                 let scope = name.instance_id()?;
-                // Only a class-body occurrence scopes a written path. A
-                // reference this pass already collapsed carries the occurrence
-                // it names instead, and its parts spell the whole flat path
-                // rather than a path relative to that occurrence.
+                // Rewriting the inner selection may already have reached a
+                // scalarized record. Continue at that exact occurrence without
+                // walking its qualified path a second time.
+                if subscripts.is_empty() && self.records_by_occurrence.get(&scope) == Some(name) {
+                    return Some(occurrence_graph::PathCursor::At(scope));
+                }
+                // Only a class-body occurrence scopes a written path.
                 if self.occurrences.kind(scope)? != flat::InstanceKind::Class {
                     return None;
                 }
@@ -661,9 +664,8 @@ impl ExpressionRewriter for CollapseIndexRewriter<'_> {
             // A source-scoped attribute can retain the class body's rendered
             // name even though its exact occurrence identity selects a member
             // of the concrete instance. Canonicalize that direct selection to
-            // the coordinate the Flat model owns. `path_cursor` rejects
-            // already-canonical and unresolved references, so this never
-            // guesses from spelling.
+            // the coordinate the Flat model owns. An already canonical
+            // record reference resolves to itself.
             if let Some(collapsed) = self
                 .known_flat_vars
                 .path_cursor(expr)

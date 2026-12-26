@@ -72,6 +72,30 @@ fn project_element(
     span: Span,
     known: &KnownFlatVars,
 ) -> Option<Expression> {
+    // MLS §§3.7, 10.5. A selection on a conditional record array
+    // belongs to the chosen arm. Keep the original guard and require an
+    // exact member in every arm before replacing the aggregate selection.
+    if let Expression::If {
+        branches,
+        else_branch,
+        ..
+    } = record
+    {
+        let select = |arm: &Expression| project_element(arm, indices, field, span, known);
+        return Some(Expression::If {
+            branches: branches
+                .iter()
+                .map(|(guard, arm)| Some((guard.clone(), select(arm)?)))
+                .collect::<Option<_>>()?,
+            else_branch: Box::new(select(else_branch)?),
+            span,
+        });
+    }
+    if let Some(element) = known.indexed_occurrence_expression(record, indices, span)
+        && let Some(member) = known.field_occurrence_expression(&element, field, span)
+    {
+        return Some(member);
+    }
     let Expression::VarRef {
         name, subscripts, ..
     } = record

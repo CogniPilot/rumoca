@@ -341,3 +341,55 @@ end TrailingGrid;
         .value;
     assert_eq!(der_x, 123.0 + 1_000.0 * 12.0 + 1_000_000.0 * 122.0);
 }
+
+#[test]
+fn a_projected_record_member_retains_its_nested_array_instance() {
+    let model = r#"
+model ProjectedSections
+  record Part
+    parameter Real g;
+  end Part;
+  record Data
+    parameter Integer n;
+    parameter Part parts[n];
+  end Data;
+  record Bank
+    parameter Integer selected = 1;
+    parameter Data first;
+    parameter Data second;
+    parameter Data entries[2] = {if i == selected then first else second for i in 1:2};
+  end Bank;
+  model Load
+    parameter Real g;
+    Real value = g;
+  end Load;
+  model Circuit
+    parameter Data data;
+    Load loads[data.n](g=data.parts.g);
+    Real total = sum(loads.value);
+  end Circuit;
+  parameter Data original(n=2,parts={Part(7),Part(11)});
+  parameter Data replacement(n=2,parts={Part(3),Part(5)});
+  parameter Bank config(first=replacement,second=original);
+  Circuit circuit[2](data=config.entries);
+  Real x(start=0, fixed=true);
+equation
+  der(x) = circuit[1].total + 100*circuit[2].total;
+end ProjectedSections;
+"#;
+    let compiled = Compiler::new()
+        .model("ProjectedSections")
+        .compile_str(model, "ProjectedSections.mo")
+        .expect("the materialized record owns the array of parts");
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0)
+        .expect("nested member values should be available at t=0");
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    let der_x = probe
+        .report
+        .derivatives
+        .iter()
+        .find(|slot| slot.name == "der(x)")
+        .unwrap()
+        .value;
+    assert_eq!(der_x, (3.0 + 5.0) + 100.0 * (7.0 + 11.0));
+}
