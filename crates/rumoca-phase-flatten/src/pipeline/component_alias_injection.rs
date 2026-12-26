@@ -309,7 +309,9 @@ pub(crate) fn inject_component_instance_nested_class_constants(
         let prev = component_constant_footprint(ctx);
 
         for (comp_scope_path, comp_scope, comp) in &component_scopes {
-            if comp_scope.is_empty() {
+            // Only a class instance introduces a scope. A primitive still
+            // participates in resolving its parent's selected package below.
+            if comp_scope.is_empty() || comp.is_primitive {
                 continue;
             }
             let type_name = comp.type_name.to_string();
@@ -977,12 +979,7 @@ pub(crate) fn inject_component_enclosing_class_constants(
 
     const MAX_PASSES: usize = 5;
     for _pass in 0..MAX_PASSES {
-        let prev = ctx.values.integers().len()
-            + ctx.values.dimensions().len()
-            + ctx.values.booleans().len()
-            + ctx.values.reals().len()
-            + ctx.values.enumerations().len()
-            + ctx.constant_values.len();
+        let prev = component_constant_footprint(ctx);
 
         // MLS 3.7 section 7.2.4: the outer modification wins. Only the
         // package's own extends clauses are outer; each one's chain walk gives
@@ -1016,13 +1013,7 @@ pub(crate) fn inject_component_enclosing_class_constants(
             );
         }
 
-        let new = ctx.values.integers().len()
-            + ctx.values.dimensions().len()
-            + ctx.values.booleans().len()
-            + ctx.values.reals().len()
-            + ctx.values.enumerations().len()
-            + ctx.constant_values.len();
-        if new == prev {
+        if component_constant_footprint(ctx) == prev {
             break;
         }
     }
@@ -1054,132 +1045,115 @@ pub(crate) fn inject_alias_constants_from_specialized_child_components(
         .get(request.comp_scope_path)
         .map(|inst| &inst.class_overrides);
 
+    let mut previous: Option<(String, rumoca_core::DefId)> = None;
     for (child_name, child_comp) in &request.scan_class.components {
         let declared_type = child_comp.type_name.to_string();
-        let Some((alias_name, declared_tail)) = split_alias_declared_type(&declared_type) else {
+        let Some((alias, tail)) = split_alias_declared_type(&declared_type) else {
             continue;
         };
-
-        let child_scope_path =
-            request
-                .comp_scope_path
-                .join(&rumoca_core::ComponentPath::from_parts(
-                    [child_name.clone()],
-                ));
-        let child_scope = child_scope_path.to_flat_string();
-        let Some(child_inst) = request.component_index.get(&child_scope_path) else {
+        let child_path = request
+            .comp_scope_path
+            .join_part_slice(std::slice::from_ref(child_name));
+        let Some(&child) = request.component_index.get(&child_path) else {
             continue;
         };
-
-        // Prefer explicit parent instance class-overrides for alias package resolution.
-        // MLS §7.3: component-level redeclare bindings define effective alias packages
-        // even when child type_def_id remains the inherited base member class.
-        if let Some(class_override) = parent_class_overrides
-            .and_then(|overrides| class_override_by_alias(overrides, alias_name))
-        {
-            let package_def_id = class_override.target_def_id;
-            if let Some(package_class) = request.class_index.get(package_def_id)
-                && matches!(package_class.class_type, rumoca_core::ClassType::Package)
-            {
-                let alias_scope = format!("{}.{alias_name}", request.comp_scope);
-                let package_context = request
-                    .tree
-                    .def_map
-                    .get(&package_def_id)
-                    .cloned()
-                    .unwrap_or_else(|| request.scan_context.to_string());
-                inject_alias_package_constants(
-                    AliasPackageConstantCtx {
-                        tree: request.tree,
-                        class_index: request.class_index,
-                        comp_scope: request.comp_scope,
-                        child_scope: &child_scope,
-                        alias_scope: &alias_scope,
-                        package_context: &package_context,
-                        ctx: &mut *request.ctx,
-                    },
-                    package_class,
-                );
-                continue;
-            }
-        }
-
-        let actual_type_name = child_inst
-            .type_def_id
-            .and_then(|def_id| request.tree.def_map.get(&def_id).cloned())
-            .unwrap_or_else(|| child_inst.type_name.clone());
-
-        let Some(package_name) = strip_declared_suffix(&actual_type_name, declared_tail) else {
-            continue;
-        };
-
-        let package_class = resolve_class_in_scope_indexed(
+        let selected = parent_class_overrides
+            .and_then(|overrides| class_override_by_alias(overrides, alias))
+            .map(|class_override| class_override.target_def_id);
+        let Some((package, context)) = specialized_child_package(
+            request.tree,
             request.class_index,
-            &package_name,
             request.scan_context,
-        )
-        .0
-        .or_else(|| request.class_index.get_by_qualified_name(&package_name));
-        let Some(package_class) = package_class else {
+            child,
+            tail,
+            selected,
+        ) else {
             continue;
         };
-        if !matches!(package_class.class_type, rumoca_core::ClassType::Package) {
+        // The parent and its alias expose a single selected package across
+        // consecutive siblings. A different selection must write both again.
+        let shared = previous
+            .as_ref()
+            .is_some_and(|(name, id)| name == alias && Some(*id) == package.def_id);
+        if !shared {
+            previous = package.def_id.map(|id| (alias.to_owned(), id));
+        }
+        if shared && child.is_primitive {
             continue;
         }
-        let package_context = package_class
-            .def_id
-            .and_then(|id| request.tree.def_map.get(&id).cloned())
-            .unwrap_or_else(|| package_name.clone());
-
-        let alias_scope = format!("{}.{alias_name}", request.comp_scope);
+        let alias_scope = (!shared).then(|| format!("{}.{alias}", request.comp_scope));
+        let child_scope = (!child.is_primitive).then(|| child_path.to_flat_string());
+        let scopes = [
+            alias_scope.as_deref(),
+            (!shared).then_some(request.comp_scope),
+            child_scope.as_deref(),
+        ];
         inject_alias_package_constants(
-            AliasPackageConstantCtx {
-                tree: request.tree,
-                class_index: request.class_index,
-                comp_scope: request.comp_scope,
-                child_scope: &child_scope,
-                alias_scope: &alias_scope,
-                package_context: &package_context,
-                ctx: &mut *request.ctx,
-            },
-            package_class,
+            &mut *request.ctx,
+            request.tree,
+            request.class_index,
+            scopes,
+            package,
+            &context,
         );
     }
 }
 
-struct AliasPackageConstantCtx<'a, 'tree> {
-    tree: &'a ClassTree,
-    class_index: &'a rumoca_ir_ast::ClassDefIndex<'tree>,
-    comp_scope: &'a str,
-    child_scope: &'a str,
-    alias_scope: &'a str,
-    package_context: &'a str,
-    ctx: &'a mut Context,
+/// MLS §7.3: the parent's explicit replacement selects the package even
+/// when the child still names a member inherited from its base class.
+fn specialized_child_package<'a>(
+    tree: &ClassTree,
+    class_index: &'a rumoca_ir_ast::ClassDefIndex<'a>,
+    scan_context: &str,
+    child: &rumoca_ir_ast::InstanceData,
+    tail: &str,
+    selected: Option<rumoca_core::DefId>,
+) -> Option<(&'a ClassDef, String)> {
+    if let Some(package) = selected.and_then(|id| class_index.get(id))
+        && package.class_type == rumoca_core::ClassType::Package
+    {
+        return Some((
+            package,
+            ancestor_resolve_context(tree, package, scan_context),
+        ));
+    }
+    let actual = child
+        .type_def_id
+        .and_then(|id| tree.def_map.get(&id))
+        .unwrap_or(&child.type_name);
+    let name = strip_declared_suffix(actual, tail)?;
+    let package = resolve_class_in_scope_indexed(class_index, &name, scan_context).0?;
+    (package.class_type == rumoca_core::ClassType::Package)
+        .then(|| (package, ancestor_resolve_context(tree, package, &name)))
 }
 
 fn inject_alias_package_constants(
-    request: AliasPackageConstantCtx<'_, '_>,
-    package_class: &ClassDef,
+    ctx: &mut Context,
+    tree: &ClassTree,
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    scopes: [Option<&str>; 3],
+    package: &ClassDef,
+    package_context: &str,
 ) {
-    for scope in [request.alias_scope, request.comp_scope, request.child_scope] {
+    for scope in scopes.into_iter().flatten() {
         extract_constants_from_class_with_prefix_and_imports(
-            request.tree,
-            request.class_index,
+            tree,
+            class_index,
             scope,
-            package_class,
-            request.package_context,
-            &mut *request.ctx,
+            package,
+            package_context,
+            ctx,
         );
     }
-    for ext in &package_class.extends {
-        for scope in [request.alias_scope, request.comp_scope, request.child_scope] {
+    for ext in &package.extends {
+        for scope in scopes.into_iter().flatten() {
             apply_extends_constants_for_scope(
-                request.tree,
-                request.class_index,
+                tree,
+                class_index,
                 scope,
-                (package_class, ext),
-                request.package_context,
-                &mut *request.ctx,
+                (package, ext),
+                package_context,
+                ctx,
             );
         }
     }
@@ -1284,6 +1258,10 @@ mod component_redeclare_tests {
     const SOURCE: &str = r"
 package Constraint
   constant Real k = 10.0;
+  type Value = Real;
+  model Cell
+    Real z = k;
+  end Cell;
 end Constraint;
 
 package Good
@@ -1309,6 +1287,18 @@ model ComponentModifierUse
   Inner b(redeclare package Medium = Good(k = 30.0));
   Inner unmodified(redeclare package Medium = Good);
 end ComponentModifierUse;
+
+model Mixed
+  replaceable package Medium = Constraint constrainedby Constraint;
+  Medium.Value x = Medium.k;
+  Medium.Value y = Medium.k;
+  Medium.Cell child;
+end Mixed;
+
+model MixedUse
+  Mixed a(redeclare package Medium = Good);
+  Mixed b;
+end MixedUse;
 ";
 
     fn flatten_source(model: &str) -> flat::Model {
@@ -1351,6 +1341,16 @@ end ComponentModifierUse;
 
         assert_eq!(real_binding(&component, "i.y"), 20.0);
         assert_eq!(real_binding(&extends, "y"), 20.0);
+    }
+
+    #[test]
+    fn primitive_siblings_share_the_parent_package_and_keep_nested_instance_scopes() {
+        let model = flatten_source("MixedUse");
+        for (parent, expected) in [("a", 20.0), ("b", 10.0)] {
+            for field in ["x", "y", "child.z"] {
+                assert_eq!(real_binding(&model, &format!("{parent}.{field}")), expected);
+            }
+        }
     }
 
     #[test]
