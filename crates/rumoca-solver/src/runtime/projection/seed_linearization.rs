@@ -104,7 +104,7 @@ impl SeedBlockLinearization {
         })
     }
 
-    pub(super) fn row_scales(
+    fn extend_row_scales(
         &self,
         model: &dyn ImplicitProjectionModel,
         block_index: usize,
@@ -113,19 +113,22 @@ impl SeedBlockLinearization {
             Option<&solve::ProjectionBlocks>,
         ),
         seed: &[f64],
-    ) -> Vec<f64> {
+        out: &mut Vec<f64>,
+    ) {
         let structure = model.algebraic_projection_block_structure(block_index);
-        algebraic_block_scales(
-            model,
-            seed,
-            (block, owner),
-            &self.jacobian,
-            structure.map(solve::ColoredJacobianStructure::pattern),
-        )
-        .0
+        let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
+        if let [index] = block.y_indices.as_slice() {
+            let scale = model_variable_scale(model, *index, seed[*index]);
+            let measure = scaling::RowMeasure::of(&self.jacobian, 0, &[scale], pattern);
+            if measure.derived() {
+                out.push(measure.scale(scale));
+                return;
+            }
+        }
+        out.extend(algebraic_block_scales(model, seed, (block, owner), &self.jacobian, pattern).0)
     }
 
-    pub(super) fn solve(&self, rhs: &DVector<f64>) -> Option<DVector<f64>> {
+    pub(super) fn solve_into(&self, rhs: &DVector<f64>, solution: &mut DVector<f64>) -> bool {
         #[cfg(rumoca_qualification)]
         let _qualification = crate::qualification::enter(
             "algebraic-seed",
@@ -134,7 +137,13 @@ impl SeedBlockLinearization {
             0,
         );
         let seed = match &self.solver {
-            SeedSolver::Dense(factor) => return factor.solve(rhs),
+            SeedSolver::Dense(factor) => {
+                if solution.len() != rhs.len() {
+                    *solution = DVector::zeros(rhs.len());
+                }
+                solution.copy_from(rhs);
+                return factor.solve_mut(solution);
+            }
             SeedSolver::Structured(seed) => seed,
         };
         let StructuredSeed {
@@ -154,12 +163,18 @@ impl SeedBlockLinearization {
                 cache.solve_scaled(&self.jacobian, rhs, unit, unit, pattern)
             }
         };
-        structured.or_else(|| {
+        let result = structured.or_else(|| {
             note_block_fallback(*site, ProjectionFallback::SeedDense);
             dense
                 .get_or_init(|| self.jacobian.as_dense().into_owned().lu())
                 .solve(rhs)
-        })
+        });
+        if let Some(result) = result {
+            *solution = result;
+            true
+        } else {
+            false
+        }
     }
 
     pub(super) fn trace_singular(
@@ -197,7 +212,98 @@ impl SeedBlockLinearization {
     }
 }
 
-pub(super) fn certify_with_refinement<M: ImplicitProjectionModel>(
+/// Block `block_index`'s rows' directional derivatives along `v`, in
+/// block row order: the fused block entry when the model has one, else the
+/// per-row evaluation.
+fn write_block_direction(
+    model: &dyn ImplicitProjectionModel,
+    (y, p, t): (&[f64], &[f64], f64),
+    v: &[f64],
+    (block_index, block): (usize, &solve::AlgebraicProjectionBlock),
+    context: &str,
+    out: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    assert_eq!(out.len(), block.rows.len());
+    out.fill(0.0);
+    if model.eval_block_jacobian_v(block_index, (y, p, t), v, out) {
+        #[cfg(debug_assertions)]
+        {
+            let rows = implicit_selected_jacobian_v_rows(model, y, p, t, v, &block.rows, context)?;
+
+            assert_same_bits(
+                out,
+                &rows,
+                "a fused block directional derivative is its rows' bit for bit",
+            );
+        }
+        return Ok(());
+    }
+    write_selected_jacobian_rows(model, (y, p, t), v, &block.rows, context, out)
+}
+
+/// Keep one pair of buffers for successive blocks of the same size. A
+/// direction always evaluates its own right-hand sides, row scales and
+/// complete residual, even when the block factors are shared.
+pub(super) fn solve_direction<M: ImplicitProjectionModel>(
+    model: &M,
+    plan: &solve::AlgebraicProjectionPlan,
+    y: &[f64],
+    (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
+    seed: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    let mut row_scales = Vec::new();
+    let mut rhs = DVector::zeros(0);
+    let mut solution = DVector::zeros(0);
+    for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
+        if block.rows.len() != rhs.len() {
+            rhs = DVector::zeros(block.rows.len());
+        }
+        write_block_direction(
+            model,
+            (y, args.parameters, args.time),
+            seed,
+            (block_index, block),
+            "algebraic seed projection",
+            rhs.as_mut_slice(),
+        )?;
+        let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
+        rhs.neg_mut();
+        if !linearization.solve_into(&rhs, &mut solution) {
+            linearization.trace_singular(model, block_index, block, y, args, &rhs);
+            if let Some((unknowns, mode)) = singular_mode(block, args.parameters) {
+                return Err(RuntimeSolveError::SingularActiveMode { unknowns, mode });
+            }
+            return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
+                reason: singular_block_reason(model, block),
+            });
+        }
+        for (y_index, value) in block
+            .y_indices
+            .iter()
+            .copied()
+            .zip(solution.iter().copied())
+        {
+            if !value.is_finite() {
+                return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
+                    reason: format!(
+                        "algebraic projection produced a non-finite sensitivity for y[{y_index}]"
+                    ),
+                });
+            }
+            seed[y_index] = value;
+        }
+        linearization.extend_row_scales(
+            model,
+            block_index,
+            (block, Some(&plan.blocks)),
+            seed,
+            &mut row_scales,
+        );
+    }
+    certify_with_refinement(model, plan, y, args, seed, row_scales)
+}
+
+fn certify_with_refinement<M: ImplicitProjectionModel>(
     model: &M,
     plan: &solve::AlgebraicProjectionPlan,
     y: &[f64],
@@ -205,17 +311,20 @@ pub(super) fn certify_with_refinement<M: ImplicitProjectionModel>(
     seed: &mut [f64],
     mut row_scales: Vec<f64>,
 ) -> Result<(), RuntimeSolveError> {
-    let rows = projection_rows(plan);
+    let mut residual = vec![0.0; row_scales.len()];
     for iteration in 0..=2 {
-        let mut residual = Vec::with_capacity(rows.len());
+        let mut remaining = residual.as_mut_slice();
         for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-            residual.extend(block_jacobian_v_rows(
+            let (output, tail) = remaining.split_at_mut(block.rows.len());
+            write_block_direction(
                 model,
                 (y, args.parameters, args.time),
                 seed,
                 (index, block),
                 "algebraic projection sensitivity",
-            )?);
+                output,
+            )?;
+            remaining = tail;
         }
         if scaled_residual_converged(&residual, &row_scales, args.tolerance) {
             return Ok(());
@@ -224,7 +333,7 @@ pub(super) fn certify_with_refinement<M: ImplicitProjectionModel>(
             return Err(projection_error_for_rows(
                 model,
                 "algebraic projection sensitivity did not satisfy the selected residual system",
-                &rows,
+                &projection_rows(plan),
                 &residual,
                 &row_scales,
                 args.tolerance,
@@ -234,12 +343,13 @@ pub(super) fn certify_with_refinement<M: ImplicitProjectionModel>(
         for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
             let linearization = model.algebraic_seed_linearization(index, block, y, args)?;
             refine_direction(model, (index, block), &linearization, y, args, seed)?;
-            row_scales.extend(linearization.row_scales(
+            linearization.extend_row_scales(
                 model,
                 index,
                 (block, Some(&plan.blocks)),
                 seed,
-            ));
+                &mut row_scales,
+            );
         }
     }
     unreachable!("bounded refinement returns its final residual check")
@@ -259,13 +369,15 @@ fn refine_direction<M: ImplicitProjectionModel>(
     }
     // Refine the same assembled linear system, not an inconsistent combined
     // JVP. Later blocks see corrected predecessor directions in their RHS.
-    let base = DVector::from_vec(block_jacobian_v_rows(
+    let mut base = DVector::zeros(block.rows.len());
+    write_block_direction(
         model,
         (y, args.parameters, args.time),
         &inputs,
         (block_index, block),
         "algebraic sensitivity refinement rhs",
-    )?);
+        base.as_mut_slice(),
+    )?;
     let values = DVector::from_iterator(
         block.y_indices.len(),
         block.y_indices.iter().map(|&index| seed[index]),
@@ -274,11 +386,12 @@ fn refine_direction<M: ImplicitProjectionModel>(
     if residual.iter().all(|&value| value == 0.0) {
         return Ok(());
     }
-    let correction = linearization.solve(&(-residual)).ok_or_else(|| {
-        RuntimeSolveError::DirectionalDerivativeUnavailable {
+    let mut correction = values;
+    if !linearization.solve_into(&(-residual), &mut correction) {
+        return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
             reason: "algebraic projection sensitivity matrix is singular during refinement".into(),
-        }
-    })?;
+        });
+    }
     for (&index, correction) in block.y_indices.iter().zip(correction.iter()) {
         let value = seed[index] + correction;
         if !value.is_finite() {

@@ -24,7 +24,8 @@ fn seed_solve(zero_pivots: &[usize]) -> (DVector<f64>, DVector<f64>, u64, u64) {
     )
     .unwrap();
     let rhs = DVector::from_fn(DIMENSION, |row, _| (row as f64 * 0.37).sin() + 0.5);
-    let solution = linearization.solve(&rhs).expect("the cycle is invertible");
+    let mut solution = DVector::zeros(0);
+    assert!(linearization.solve_into(&rhs, &mut solution));
     let reference = model.matrix.clone().lu().solve(&rhs).unwrap();
     let counts = projection_fallbacks()
         .sites

@@ -674,52 +674,7 @@ fn project_algebraic_seed_with_plan_inner<M: ImplicitProjectionModel>(
             seed[y_index] = 0.0;
         }
     }
-    let mut row_scales = Vec::new();
-    for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-        let block_residual = block_jacobian_v_rows(
-            model,
-            (y, args.parameters, args.time),
-            seed,
-            (block_index, block),
-            "algebraic seed projection",
-        )?;
-        let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
-        let rhs = DVector::from_iterator(
-            block.rows.len(),
-            block_residual.into_iter().map(|value| -value),
-        );
-        let Some(solution) = linearization.solve(&rhs) else {
-            linearization.trace_singular(model, block_index, block, y, args, &rhs);
-            if let Some((unknowns, mode)) = singular_mode(block, args.parameters) {
-                return Err(RuntimeSolveError::SingularActiveMode { unknowns, mode });
-            }
-            return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
-                reason: singular_block_reason(model, block),
-            });
-        };
-        for (y_index, value) in block
-            .y_indices
-            .iter()
-            .copied()
-            .zip(solution.iter().copied())
-        {
-            if !value.is_finite() {
-                return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
-                    reason: format!(
-                        "algebraic projection produced a non-finite sensitivity for y[{y_index}]"
-                    ),
-                });
-            }
-            seed[y_index] = value;
-        }
-        row_scales.extend(linearization.row_scales(
-            model,
-            block_index,
-            (block, Some(&plan.blocks)),
-            seed,
-        ));
-    }
-    seed_linearization::certify_with_refinement(model, plan, y, args, seed, row_scales)
+    seed_linearization::solve_direction(model, plan, y, (args, singular_mode), seed)
 }
 
 pub(crate) fn project_algebraics_with_plan<M: ImplicitProjectionModel>(
@@ -1621,19 +1576,32 @@ fn implicit_selected_jacobian_v_rows(
     rows: &[usize],
     context: &str,
 ) -> Result<Vec<f64>, RuntimeSolveError> {
-    let mut selected = Vec::with_capacity(rows.len());
-    for row in rows {
-        let Some(value) = model.eval_implicit_jacobian_v_row(*row, y, p, t, v)? else {
+    let mut selected = vec![0.0; rows.len()];
+    write_selected_jacobian_rows(model, (y, p, t), v, rows, context, &mut selected)?;
+    Ok(selected)
+}
+
+fn write_selected_jacobian_rows(
+    model: &dyn ImplicitProjectionModel,
+    (y, p, t): (&[f64], &[f64], f64),
+    v: &[f64],
+    rows: &[usize],
+    context: &str,
+    selected: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    assert_eq!(rows.len(), selected.len());
+    for (slot, &row) in selected.iter_mut().zip(rows) {
+        let Some(value) = model.eval_implicit_jacobian_v_row(row, y, p, t, v)? else {
             let mut jvp = vec![0.0; y.len()];
             model.eval_jacobian_v(y, p, t, v, &mut jvp)?;
-            return rows
-                .iter()
-                .map(|row| residual_at(&jvp, *row, context))
-                .collect();
+            for (slot, &row) in selected.iter_mut().zip(rows) {
+                *slot = residual_at(&jvp, row, context)?;
+            }
+            return Ok(());
         };
-        selected.push(value);
+        *slot = value;
     }
-    Ok(selected)
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1924,31 +1892,4 @@ pub(super) fn assert_same_bits(left: &[f64], right: &[f64], context: &str) {
             assert_eq!(a.to_bits(), b.to_bits(), "{context}: scalar {index}");
         }
     }
-}
-
-/// Block `block_index`'s rows' directional derivatives along `v`, in
-/// block row order: the fused block entry when the model has one, else the
-/// per-row evaluation.
-pub(super) fn block_jacobian_v_rows(
-    model: &dyn ImplicitProjectionModel,
-    (y, p, t): (&[f64], &[f64], f64),
-    v: &[f64],
-    (block_index, block): (usize, &solve::AlgebraicProjectionBlock),
-    context: &str,
-) -> Result<Vec<f64>, RuntimeSolveError> {
-    let mut fused = vec![0.0; block.rows.len()];
-    if model.eval_block_jacobian_v(block_index, (y, p, t), v, &mut fused) {
-        #[cfg(debug_assertions)]
-        {
-            let rows = implicit_selected_jacobian_v_rows(model, y, p, t, v, &block.rows, context)?;
-
-            assert_same_bits(
-                &fused,
-                &rows,
-                "a fused block directional derivative is its rows' bit for bit",
-            );
-        }
-        return Ok(fused);
-    }
-    implicit_selected_jacobian_v_rows(model, y, p, t, v, &block.rows, context)
 }

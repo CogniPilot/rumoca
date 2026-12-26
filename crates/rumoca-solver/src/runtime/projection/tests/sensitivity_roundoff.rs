@@ -65,10 +65,33 @@ fn a_large_direction_does_not_pollute_exact_zero_acceleration() {
             .into(),
         },
     };
+    check_directions(&model);
+}
+
+#[test]
+fn successive_singletons_certify_their_own_direction_in_plan_order() {
+    // Solve the same system by substitution, leaving the zero downstream
+    // direction immediately after the large load in the shared buffer.
+    let blocks = [1, 0, 2, 3]
+        .map(|row| solve::AlgebraicProjectionBlock {
+            rows: vec![row],
+            y_indices: vec![row + 1],
+            tearing: None,
+            alternate_charts: Vec::new(),
+        })
+        .to_vec();
+    check_directions(&AxialSensitivity {
+        plan: solve::AlgebraicProjectionPlan {
+            blocks: blocks.into(),
+        },
+    });
+}
+
+fn check_directions(model: &AxialSensitivity) {
     for direction in [1.0, -1.0] {
         let mut seed = [direction, 3.0, 4.0, 5.0, 6.0];
         project_algebraic_seed_with_plan(
-            &model,
+            model,
             &model.plan,
             &[1.0, 0.0, 0.0, LOAD, 0.0],
             (
