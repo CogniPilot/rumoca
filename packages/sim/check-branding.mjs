@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 const [trial] = process.argv.slice(2);
@@ -22,6 +23,11 @@ for (const path of [...pages, ...modules]) {
   const response = await get(path);
   const text = await response.text();
   assert.ok(!/Ocean Web|Back to ocean_web|<title>ocean_web/i.test(text), path + ' still exposes the old name');
+  if (pages.includes(path)) {
+    const icon = /<link rel="icon" href="([^"]+)"/.exec(text)?.[1];
+    assert.ok(icon, path + ' must declare its tab icon');
+    assert.equal(new URL(icon, new URL(path, base)).href, new URL('favicon.svg?rumoca', base).href);
+  }
   if (path === '.' || path === 'index.html') {
     assert.match(text, /<title>Empty World · Rumoca Sim<\/title>/);
     assert.match(text, /rel="manifest"/);
@@ -42,6 +48,9 @@ for (const path of unpublished) {
   assert.equal((await fetch(new URL(path, base))).status, 404, path + ' is not published');
 }
 const manifest = await (await get('manifest.webmanifest')).json();
+assert.equal(manifest.icons[0].src, './favicon.svg?rumoca');
+const icon = await get(manifest.icons[0].src);
+assert.deepEqual(Buffer.from(await icon.arrayBuffer()), await readFile(new URL('../../assets/brand/rumoca.svg', import.meta.url)));
 assert.equal(manifest.name, 'Rumoca Sim');
 assert.equal(manifest.short_name, 'Rumoca Sim');
 console.log('Rumoca Sim branding passed for the viewer pages, runtime messages, scenario filename and manifest.');
