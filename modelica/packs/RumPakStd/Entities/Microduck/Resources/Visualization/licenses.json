@@ -5,6 +5,6 @@
     "license": "CC BY-NC-SA 4.0",
     "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
     "source": "https://github.com/pollen-robotics/microduck_rl/blob/develop/LICENSE-MODELS.md",
-    "changes": "Meshes converted to glTF by Pollen Robotics and posed and rendered for the preview."
+    "changes": "Pollen Robotics converted the meshes to glTF. Rumoca simplified the geometry, rebuilt normals and assembled the rig in the Modelica starting pose. The preview shows the assembled robot."
   }
 ]

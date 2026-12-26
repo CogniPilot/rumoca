@@ -1,14 +1,15 @@
 within RumPakStd.Entities.Microduck;
-model Stand "Author stance control using the physical servo model"
+model Stand "Hold the starting posture with the electric leg servos"
+  parameter Real legPositionGain(min=0)=1600 "Position control gain for standing on level ground";
   extends Entities.Microduck.Robot(
-    leftHipYaw(kp=5,damping=0.18),
-    leftHipRoll(kp=5,damping=0.18),
-    leftHipPitch(kp=5,damping=0.18),
-    leftKnee(kp=5,damping=0.18),
-    leftAnkle(kp=5,damping=0.18),
-    rightHipYaw(kp=5,damping=0.18),
-    rightHipRoll(kp=5,damping=0.18),
-    rightHipPitch(kp=5,damping=0.18),
-    rightKnee(kp=5,damping=0.18),
-    rightAnkle(kp=5,damping=0.18));
+    leftHipYaw(positionGain=legPositionGain),
+    leftHipRoll(positionGain=legPositionGain),
+    leftHipPitch(positionGain=legPositionGain),
+    leftKnee(positionGain=legPositionGain),
+    leftAnkle(positionGain=legPositionGain),
+    rightHipYaw(positionGain=legPositionGain),
+    rightHipRoll(positionGain=legPositionGain),
+    rightHipPitch(positionGain=legPositionGain),
+    rightKnee(positionGain=legPositionGain),
+    rightAnkle(positionGain=legPositionGain));
 end Stand;

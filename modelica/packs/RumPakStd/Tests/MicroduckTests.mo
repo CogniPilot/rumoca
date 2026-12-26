@@ -83,4 +83,12 @@ package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
     assert(not initial() or (robot.terminalVoltage == 0 and robot.stateOfCharge == 0 and max(abs(robot.estimatedCurrent)) == 0),
       "electrical telemetry reads zero");
   end PositionActuator;
+
+  model StandingBalance "Unassisted start on level ground with the electric servos"
+    Entities.Microduck.Stand robot;
+  equation
+    assert(noEvent(robot.trunk.r_0[3] > 0.11 and robot.bodyRotation[1,3,3] > 0.98),
+      "MicroDuck must support its weight and keep its trunk upright");
+    annotation(experiment(StopTime=4, Interval=0.002, Tolerance=1e-6));
+  end StandingBalance;
 end MicroduckTests;

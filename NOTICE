@@ -153,8 +153,8 @@ https://github.com/CogniPilot/ocean_web
 https://github.com/CogniPilot/bundle_web
 
 Great white shark, humpback whale and manta ray previews show Ocean Web's
-rigs based on Animated Fish by Quaternius (CC0 1.0). The scuba diver
-preview shows the Ocean Web diver based on Universal Base Characters by
+rigs based on Animated Fish by Quaternius (CC0 1.0). The scuba diver rig
+and preview show the Ocean Web diver based on Universal Base Characters by
 Quaternius (CC0 1.0), with added diving equipment.
 https://quaternius.com/packs/animatedfish.html
 https://quaternius.com/packs/universalbasecharacters.html
@@ -169,11 +169,18 @@ https://github.com/CogniPilot/rdd2_simulator/tree/90ea8c29e4af3fae85d37596cacc67
 
 The AC33 pressure fixture uses numerical offsets sampled from the G3/M2 rigid sail CAD published by I. M. Viola and R. G. J. Flay. The virtual taps use the normalized chord locations from their pressure workbook. See the original comparison and geometry citations in the Auckland world documentation.
 
-The Microduck preview diagrams the rest-pose joint origins from the
-Apache-2.0 robot XML by Pollen Robotics. The diagram uses simple links
-and markers. The ONR Tumblehome preview depicts the six buoyancy strips
+The Unitree G1 catalog rig and thumbnail use simplified Unitree Robotics
+meshes in the training pose. See the BSD 3-Clause license, attribution and
+source revision in modelica/packs/RumPakStd/Entities/UnitreeG1/Resources/.
+
+The MicroDuck catalog rig and preview use visual meshes by Pollen Robotics
+(CC BY-NC-SA 4.0). The mesh conversion was simplified, given new normals
+and assembled in the Modelica starting pose.
+https://github.com/pollen-robotics/microduck_rl/blob/develop/LICENSE-MODELS.md
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+The ONR Tumblehome preview depicts the six buoyancy strips
 from Plant.mo using their half-beams, lengths and displacement volumes.
-https://github.com/pollen-robotics/microduck_rl
 
 The articulated Microduck body and joint calibrations use the Apache-2.0
 Pollen Robotics simulator robot description. The benchmark reads Pollen's
