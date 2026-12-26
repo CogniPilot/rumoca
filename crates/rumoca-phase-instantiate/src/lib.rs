@@ -1435,7 +1435,22 @@ fn instantiate_component(
     let qualified_name = ctx.current_path();
     handle_inner_outer(tree, comp, ctx, overlay, &qualified_name, &type_name)?;
     let type_info = validated_component_type_info(tree, comp, ctx, &qualified_name, &type_name)?;
-    validate_final_type_attribute_overrides(tree, type_info.class_def, comp, ctx.mod_env())?;
+    let (class_overrides, has_forwarding_class_redeclare, nested_type_overrides) =
+        resolve_component_nested_type_overrides(
+            tree,
+            comp,
+            type_info.class_def,
+            ctx.mod_env(),
+            scope.type_overrides,
+        )?;
+
+    validate_final_type_attribute_overrides(
+        tree,
+        type_info.class_def,
+        comp,
+        ctx.mod_env(),
+        &nested_type_overrides,
+    )?;
     let ComponentBindingInfo {
         mut attrs,
         binding,
@@ -1443,15 +1458,7 @@ fn instantiate_component(
         binding_source_scope,
         binding_from_modification,
         binding_is_each,
-    } = prepare_component_binding_info(
-        tree,
-        comp,
-        ctx,
-        scope.effective_components,
-        scope.type_overrides,
-        &type_info,
-        scope.imports.attributes,
-    )?;
+    } = prepare_component_binding_info(tree, comp, ctx, scope, &type_info, &nested_type_overrides)?;
     let TypeInfo {
         class_def,
         is_primitive,
@@ -1492,15 +1499,6 @@ fn instantiate_component(
         ctx.inherited_evaluate(),
     );
     let effective_variability = resolve_effective_variability(comp, ctx.inherited_variability());
-    let (class_overrides, has_forwarding_class_redeclare, nested_type_overrides) =
-        resolve_component_nested_type_overrides(
-            tree,
-            comp,
-            class_def,
-            ctx.mod_env(),
-            scope.type_overrides,
-        )?;
-
     let (instance_data, binding_for_record_expansion, binding_source_for_record_expansion) =
         build_instance_data(InstanceDataBuild {
             instance_id,
@@ -1673,11 +1671,13 @@ fn prepare_component_binding_info(
     tree: &ast::ClassTree,
     comp: &ast::Component,
     ctx: &mut InstantiateContext,
-    effective_components: &IndexMap<String, ast::Component>,
-    type_overrides: &TypeOverrideMap,
+    scope: ComponentInstantiationScope<'_>,
     type_info: &TypeInfo<'_>,
-    imports: &[(String, String)],
+    selected_types: &TypeOverrideMap,
 ) -> InstantiateResult<ComponentBindingInfo> {
+    let effective_components = scope.effective_components;
+    let type_overrides = scope.type_overrides;
+    let imports = scope.imports.attributes;
     let is_discrete_type = type_info.is_discrete;
     let scope_paths = ctx.scope_paths();
     let eval_ctx = InstantiateEvalCtx {
@@ -1700,6 +1700,7 @@ fn prepare_component_binding_info(
             comp,
             class_def: type_info.class_def,
             eval_ctx: &eval_ctx,
+            type_overrides: selected_types,
         };
         merge_type_hierarchy_attributes(&merge, &mut attrs)?;
     }

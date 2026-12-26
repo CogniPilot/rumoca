@@ -305,3 +305,55 @@ fn enumeration_and_parameter_types_supply_their_start() {
     assert_eq!(number(bound.binding.as_ref(), "bound.binding"), 300.0);
     assert_eq!(number(bound.min.as_ref(), "bound.min"), 0.0);
 }
+
+#[test]
+fn inherited_readings_use_their_own_package_and_keep_outer_modifiers() {
+    let source = r#"
+model Readings
+  partial package Base
+    constant Real level=1;
+    type Reading = Real(start=0.5, nominal=1);
+    model Sensor
+      Reading y;
+    equation
+      der(y)=0;
+    end Sensor;
+  end Base;
+  package Hot
+    extends Base(Reading(start=level, nominal=5),level=4);
+  end Hot;
+  package Cold
+    extends Base(Reading(start=level, nominal=7),level=2);
+  end Cold;
+  Hot.Sensor first;
+  Cold.Sensor second;
+  Hot.Sensor manual(y(start=8));
+  Hot.Reading direct;
+equation
+  der(direct)=0;
+end Readings;
+"#;
+    let compile = |model: &str| {
+        Compiler::new()
+            .model("Readings")
+            .compile_str(model, "readings.mo")
+    };
+    let compiled = compile(source).expect("instantiate both specializations");
+    for (name, start, nominal) in [
+        ("first.y", 4.0, 5.0),
+        ("second.y", 2.0, 7.0),
+        ("manual.y", 8.0, 5.0),
+        ("direct", 4.0, 5.0),
+    ] {
+        let variable = flat_var(&compiled, name);
+        assert_eq!(number(variable.start.as_ref(), name), start);
+        assert_eq!(number(variable.nominal.as_ref(), name), nominal);
+    }
+    let locked = source.replace("Reading(start=level", "Reading(final start=level");
+    let err = compile(&locked).expect_err("the final start precludes y(start=8)");
+    let message = format!("{err:?}");
+    assert!(
+        message.contains("y.start") && message.contains("final"),
+        "{message}"
+    );
+}

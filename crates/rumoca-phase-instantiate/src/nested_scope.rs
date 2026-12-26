@@ -333,7 +333,7 @@ pub(super) fn resolve_component_nested_type_overrides(
         extract_component_class_overrides(tree, comp, class_def, type_overrides)?;
 
     let mut nested_type_overrides = type_overrides.clone();
-    if let Some(exposed_package) = exposed_type_package(tree, comp) {
+    if let Some(exposed_package) = exposed_type_package(tree, comp, type_overrides) {
         let exposure_overrides = build_type_override_map(tree, exposed_package, Some(mod_env));
         nested_type_overrides.extend_from(&exposure_overrides);
     }
@@ -358,11 +358,19 @@ pub(super) fn resolve_component_nested_type_overrides(
 fn exposed_type_package<'a>(
     tree: &'a ast::ClassTree,
     comp: &ast::Component,
+    type_overrides: &TypeOverrideMap,
 ) -> Option<&'a ast::ClassDef> {
     let package_parts = comp
         .type_name
         .name
         .get(..comp.type_name.name.len().checked_sub(1)?)?;
+    if let [prefix] = package_parts
+        && let Some(id) = type_overrides.target_for_alias_name(prefix.text.as_ref())
+        && let Some(selected) = tree.get_class_by_def_id(id)
+        && selected.class_type == rumoca_core::ClassType::Package
+    {
+        return Some(selected);
+    }
     let package_path =
         rumoca_core::ComponentPath::from_parts(package_parts.iter().map(|part| part.text.as_ref()));
     tree.get_class_by_qualified_name(&package_path.to_flat_string())

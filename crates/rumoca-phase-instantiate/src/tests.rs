@@ -527,8 +527,14 @@ fn test_validate_final_type_attribute_rejects_outer_override() {
         ast::ModificationValue::simple(make_string_expr_with_span("kV", test_span()), 1),
     );
 
-    let err = validate_final_type_attribute_overrides(&tree, Some(&voltage), &comp, &mod_env)
-        .expect_err("overriding final type attribute should fail");
+    let err = validate_final_type_attribute_overrides(
+        &tree,
+        Some(&voltage),
+        &comp,
+        &mod_env,
+        &TypeOverrideMap::default(),
+    )
+    .expect_err("overriding final type attribute should fail");
     assert!(err.to_string().contains("final"));
 }
 
@@ -579,8 +585,14 @@ fn test_validate_final_type_attribute_requires_override_span() {
         ast::ModificationValue::simple(make_string_expr("kV"), 1),
     );
 
-    let err = validate_final_type_attribute_overrides(&tree, Some(&voltage), &comp, &mod_env)
-        .expect_err("unspanned final type attribute override should fail fast");
+    let err = validate_final_type_attribute_overrides(
+        &tree,
+        Some(&voltage),
+        &comp,
+        &mod_env,
+        &TypeOverrideMap::default(),
+    )
+    .expect_err("unspanned final type attribute override should fail fast");
     assert!(matches!(
         *err,
         InstantiateError::MissingSourceContext { .. }

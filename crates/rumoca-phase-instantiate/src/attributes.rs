@@ -180,6 +180,17 @@ pub(super) struct TypeAttributeMerge<'a, 'e> {
     pub(super) comp: &'a ast::Component,
     pub(super) class_def: Option<&'a ast::ClassDef>,
     pub(super) eval_ctx: &'a InstantiateEvalCtx<'e>,
+    pub(super) type_overrides: &'a TypeOverrideMap,
+}
+
+/// Validation and value selection use the same outer-to-inner layers.
+fn type_attribute_layers<'a>(
+    class: &'a ast::ClassDef,
+    overrides: &'a TypeOverrideMap,
+) -> impl Iterator<Item = &'a [ast::ExtendModification]> {
+    overrides
+        .type_attribute_layers(class.def_id)
+        .chain(class.extends.iter().map(|ext| ext.modifications.as_slice()))
 }
 
 /// Fill the attributes that neither an outer modification nor the component
@@ -206,10 +217,8 @@ pub(super) fn merge_type_hierarchy_attributes(
             .iter()
             .map(|class| class.array_subscripts.len())
             .sum::<usize>();
-        class
-            .extends
-            .iter()
-            .flat_map(|ext| &ext.modifications)
+        type_attribute_layers(class, merge.type_overrides)
+            .flatten()
             .filter(|modification| !modification.redeclare)
             .map(move |modification| (value_rank, modification))
     });
@@ -328,8 +337,9 @@ pub(super) fn validate_final_type_attribute_overrides(
     class_def: Option<&ast::ClassDef>,
     comp: &ast::Component,
     mod_env: &ast::ModificationEnvironment,
+    type_overrides: &TypeOverrideMap,
 ) -> InstantiateResult<()> {
-    let final_attrs = final_type_attribute_names(tree, class_def)?;
+    let final_attrs = final_type_attribute_names(tree, class_def, type_overrides)?;
     for attr_name in comp.final_attributes.iter().chain(final_attrs.iter()) {
         let attr_path = ast::QualifiedName::from_ident(&comp.name).child(attr_name);
         if let Some(mod_value) = mod_env.get(&attr_path) {
@@ -395,6 +405,7 @@ fn required_modifier_value_span(
 fn final_type_attribute_names(
     tree: &ast::ClassTree,
     class_def: Option<&ast::ClassDef>,
+    type_overrides: &TypeOverrideMap,
 ) -> InstantiateResult<indexmap::IndexSet<String>> {
     let mut final_attrs = indexmap::IndexSet::new();
     // Modifications written by the classes already walked. While every class
@@ -403,27 +414,23 @@ fn final_type_attribute_names(
     let mut derived_modifications = IndexMap::<String, &ast::Expression>::default();
     let mut single_base_chain = true;
     for class in type_chain(tree, class_def) {
-        let modifications = class.extends.iter().flat_map(|ext| &ext.modifications);
-        for modification in modifications.clone() {
-            let Some(attr_name) = type_attribute_modification_name(&modification.expr) else {
-                continue;
-            };
-            if !modification.final_ {
-                continue;
-            }
-            if single_base_chain && let Some(expr) = derived_modifications.get(&attr_name) {
-                return Err(final_override_error(attr_name, expr));
-            }
-            final_attrs.insert(attr_name);
-        }
-        single_base_chain &= class.extends.len() <= 1;
-        for modification in modifications {
-            if let Some(attr_name) = type_attribute_modification_name(&modification.expr) {
+        for layer in type_attribute_layers(class, type_overrides) {
+            for modification in layer {
+                let Some(name) = type_attribute_modification_name(&modification.expr) else {
+                    continue;
+                };
+                if modification.final_ {
+                    if single_base_chain && let Some(expr) = derived_modifications.get(&name) {
+                        return Err(final_override_error(name, expr));
+                    }
+                    final_attrs.insert(name.clone());
+                }
                 derived_modifications
-                    .entry(attr_name)
+                    .entry(name)
                     .or_insert(&modification.expr);
             }
         }
+        single_base_chain &= class.extends.len() <= 1;
     }
     Ok(final_attrs)
 }

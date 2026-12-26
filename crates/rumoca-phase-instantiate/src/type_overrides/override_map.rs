@@ -35,6 +35,9 @@ impl TypeSelection {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TypeOverrideMap {
+    /// Modifiers on an inherited type keep its declaration identity. Each
+    /// layer is one extends argument, most derived first (MLS §7.2.3).
+    type_attributes: IndexMap<DefId, Vec<Arc<[ast::ExtendModification]>>>,
     targets_by_alias_def_id: IndexMap<DefId, TypeSelection>,
     targets_by_alias_path: IndexMap<ast::QualifiedName, DefId>,
 }
@@ -45,7 +48,30 @@ impl TypeOverrideMap {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.targets_by_alias_def_id.is_empty() && self.targets_by_alias_path.is_empty()
+        self.type_attributes.is_empty()
+            && self.targets_by_alias_def_id.is_empty()
+            && self.targets_by_alias_path.is_empty()
+    }
+
+    pub(super) fn add_type_attributes(
+        &mut self,
+        id: DefId,
+        attributes: impl Iterator<Item = ast::ExtendModification>,
+    ) {
+        self.type_attributes
+            .entry(id)
+            .or_default()
+            .push(attributes.collect());
+    }
+
+    pub(crate) fn type_attribute_layers(
+        &self,
+        id: Option<DefId>,
+    ) -> impl Iterator<Item = &[ast::ExtendModification]> + Clone {
+        id.and_then(|id| self.type_attributes.get(&id))
+            .into_iter()
+            .flatten()
+            .map(AsRef::as_ref)
     }
 
     pub(crate) fn insert_alias(
@@ -119,6 +145,9 @@ impl TypeOverrideMap {
     }
 
     pub(crate) fn extend_from(&mut self, other: &TypeOverrideMap) {
+        for (type_id, layers) in &other.type_attributes {
+            self.type_attributes.insert(*type_id, layers.clone());
+        }
         for (alias_def_id, selection) in &other.targets_by_alias_def_id {
             self.targets_by_alias_def_id
                 .insert(*alias_def_id, selection.clone());
