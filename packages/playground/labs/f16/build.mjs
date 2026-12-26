@@ -3,18 +3,22 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../../..");
-const [destination, wasmDirectory, pythonWheel] = process.argv.slice(2);
+const { positionals: [destination, wasmDirectory, pythonWheel], values } = parseArgs({
+    allowPositionals: true,
+    options: { python: { type: "string", default: "python3" }, msl: { type: "string" } },
+});
+const python = values.python;
 if (!destination || !/^release-full-web(?:-rayon)?$/.test(wasmDirectory ?? "") || !pythonWheel) {
-    throw new Error("Usage: node packages/playground/labs/f16/build.mjs DESTINATION WASM_DIRECTORY PYODIDE_WHEEL");
+    throw new Error("Usage: node packages/playground/labs/f16/build.mjs DESTINATION WASM_DIRECTORY PYODIDE_WHEEL [--python EXECUTABLE] [--msl DIRECTORY]");
 }
 const output = resolve(destination);
-const python = process.env.RUMOCA_LAB_PYTHON || "python3";
 await checkGuideCells();
 
-const msl = resolve(process.env.RUMOCA_LAB_MSL || join(
+const msl = resolve(values.msl ?? join(
     root, "target/msl/ModelicaStandardLibrary-4.1.0/Modelica 4.1.0",
 ));
 const f16 = join(root, "modelica/packs/RumPakStd/Entities/F16");
@@ -65,6 +69,7 @@ try {
     ], { stdio: "inherit" });
     execFileSync(process.execPath, [
         join(here, "build-lite.mjs"), join(output, "jupyterlite"), files, resolve(pythonWheel),
+        "--python", python,
     ], { stdio: "inherit" });
 } finally {
     await rm(files, { recursive: true, force: true });

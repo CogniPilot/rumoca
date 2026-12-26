@@ -4,14 +4,17 @@ import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const [, , destination, workspace, wheel] = process.argv;
+const { positionals: [destination, workspace, wheel], values: { python } } = parseArgs({
+    allowPositionals: true,
+    options: { python: { type: "string", default: "python3" } },
+});
 if (!destination || !workspace || !/rumoca-.+-pyemscripten_2026_0_wasm32\.whl$/.test(wheel ?? "")) {
     throw new Error("The F-16 notebook needs a workspace and a Rumoca Pyodide 3.14 wheel");
 }
 const output = resolve(destination);
-const python = process.env.RUMOCA_LAB_PYTHON || "python3";
 const pyodideDistribution = new URL("https://cdn.jsdelivr.net/pyodide/v314.0.8/full/");
 const controlVersion = "0.10.2";
 const input = resolve(here, "../../../../docs/user-guide/src/simulation/f16-control-lab.ipynb");

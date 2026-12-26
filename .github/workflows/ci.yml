@@ -3604,8 +3604,8 @@ jobs:
           fi
           nix develop .#docs --command bash -c '
             export PATH="$RUNNER_TEMP/rumoca-lab-venv/bin:$PATH"
-            export RUMOCA_LAB_PYTHON="$RUNNER_TEMP/rumoca-lab-venv/bin/python"
-            node packages/playground/labs/f16/build.mjs gh-pages/labs/f16 "$1" "$2"
+            node packages/playground/labs/f16/build.mjs gh-pages/labs/f16 "$1" "$2" \
+              --python "$RUNNER_TEMP/rumoca-lab-venv/bin/python"
             node packages/sim/site-size.mjs gh-pages
           ' bash "$pkg_name" "${wheels[0]}"
           cat > gh-pages/user-guide/python-build.html <<EOF

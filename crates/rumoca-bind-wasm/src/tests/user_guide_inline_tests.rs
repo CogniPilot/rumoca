@@ -5,16 +5,11 @@ use super::user_guide_samples::finite_vector;
 use super::user_guide_sources::{GuideFence, guide_fences};
 use super::*;
 
-/// Named, complete guide models, with `{{#include}}` lines expanded the way
-/// mdBook renders the page (the reader runs the rendered text).
+/// Select the authored model before expanding includes, which may add nested models.
 fn inline_examples() -> Vec<GuideFence> {
     guide_fences()
         .into_iter()
         .filter(|fence| fence.model_name().is_some() && !fence.has_flag("fragment"))
-        .map(|mut fence| {
-            fence.source = fence.rendered_source();
-            fence
-        })
         .collect()
 }
 
@@ -71,7 +66,7 @@ fn user_guide_inline_models_compile_as_authored() {
     for example in examples {
         let model = example.model_name().unwrap();
         let started = std::time::Instant::now();
-        match compile(&example.source, &model) {
+        match compile(&example.rendered_source(), &model) {
             Ok(json) => {
                 let result: serde_json::Value = serde_json::from_str(&json).unwrap();
                 if result["balance"]["is_balanced"] != true {
@@ -110,7 +105,14 @@ fn user_guide_inline_cpu_samples_are_finite() {
             continue;
         } // Supplied input is exercised below.
         let started = std::time::Instant::now();
-        match simulate_model(&example.source, &model, 0.02, 0.01, "rk-like", "{}") {
+        match simulate_model(
+            &example.rendered_source(),
+            &model,
+            0.02,
+            0.01,
+            "rk-like",
+            "{}",
+        ) {
             Ok(json) => {
                 let result: serde_json::Value = serde_json::from_str(&json).unwrap();
                 let columns = result
@@ -165,7 +167,7 @@ fn user_guide_coffee_full_horizon_and_supplied_plant_match_independent_curves() 
             .find(|e| e.model_name().as_deref() == Some(model))
             .unwrap();
         let mut session = WasmSimulationSession::with_interactive_options(
-            &example.source,
+            &example.rendered_source(),
             model,
             dt,
             "rk-like",
@@ -260,7 +262,7 @@ fn user_guide_thermostat_heats_and_cools_through_independent_hysteresis_cycles()
         .unwrap();
     assert!(example.source.contains("parameter Real heat = 0.05"));
     let mut session = WasmSimulationSession::with_interactive_options(
-        &example.source,
+        &example.rendered_source(),
         "Thermostat",
         30.0,
         "rk-like",
@@ -299,7 +301,7 @@ fn inline_session(model: &str, dt: f64) -> WasmSimulationSession {
         .find(|example| example.model_name().as_deref() == Some(model))
         .unwrap();
     WasmSimulationSession::with_interactive_options(
-        &example.source,
+        &example.rendered_source(),
         model,
         dt,
         "rk-like",
