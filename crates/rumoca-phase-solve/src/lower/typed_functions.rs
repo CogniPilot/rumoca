@@ -1727,12 +1727,15 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         let base_value = self.expression(base)?;
-        let mut value_register = value.only_register(at)?;
-        let base_scalar = self
+        let base_type = self
             .view
             .value_type(base_value.value_type)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-            .scalar_type();
+            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
+        if base_type.is_record() {
+            return self.update_record_element(value_type, base_value, value, subscripts, at);
+        }
+        let mut value_register = value.only_register(at)?;
+        let base_scalar = base_type.scalar_type();
         let value_scalar = self
             .view
             .value_type(value.value_type)
@@ -1790,7 +1793,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             let axes = self.tensor_view_axes(subscripts, &dimensions, at)?;
             self.builder.update_view(base, value_register, &axes, at)?
         } else {
-            self.update_indexed(base, base_value.value_type, value_register, subscripts, at)?
+            self.update_indexed(base, base_type.dimensions(), value_register, subscripts, at)?
         };
         Ok(LoweredValue::scalar(value_type, result))
     }

@@ -163,6 +163,40 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         self.builder.project_view(register, &axes, at)
     }
 
+    /// A record array has one tensor per numeric field. Each tensor has the
+    /// record axes first, then that field's own axes. Apply the same leading
+    /// indices to all columns of the already evaluated RHS (MLS §10.5.3).
+    pub(super) fn update_record_element(
+        &mut self,
+        value_type: dae::ValueTypeId<'dae>,
+        base: LoweredValue<'program, 'dae>,
+        value: LoweredValue<'program, 'dae>,
+        subscripts: dae::SubscriptsView<'dae>,
+        at: rumoca_core::Span,
+    ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
+        let columns =
+            lower_value_type_leaves(self.view, base.value_type, self.builder.arithmetic())?;
+        if base.leaves.len() != columns.len()
+            || value.leaves.len() != columns.len()
+            || !base.runtime_tensors.is_empty()
+            || !value.runtime_tensors.is_empty()
+        {
+            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+                provenance: at,
+            });
+        }
+        let leaves = base
+            .leaves
+            .into_iter()
+            .zip(value.leaves)
+            .zip(columns)
+            .map(|((base, value), column)| {
+                self.update_indexed(base, column.dimensions(), value, subscripts, at)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(LoweredValue::fixed(value_type, leaves))
+    }
+
     /// Write `value` at the index subscripts of `base`. Full-rank Integer
     /// literals proved inside every extent issue the static element update,
     /// which cannot fault; every other index keeps the checked run-time
@@ -170,7 +204,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     pub(super) fn update_indexed(
         &mut self,
         base: solve::ProgramRegister<'program>,
-        base_type: dae::ValueTypeId<'dae>,
+        base_dimensions: &[u32],
         value: solve::ProgramRegister<'program>,
         subscripts: dae::SubscriptsView<'dae>,
         at: rumoca_core::Span,
@@ -187,11 +221,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .iter()
             .map(|expression| self.expression(*expression)?.only_register(at))
             .collect::<Result<Vec<_>, _>>()?;
-        let base_dimensions = self
-            .view
-            .value_type(base_type)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-            .dimensions();
         if indices.len() < base_dimensions.len() {
             // MLS 10.5.3: the unsubscripted trailing axes are whole, so the
             // update replaces the sub-array the leading indices select.
