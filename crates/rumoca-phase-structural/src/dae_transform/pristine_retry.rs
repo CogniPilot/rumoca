@@ -1,14 +1,10 @@
-//! The reducer's rounds after a singular first round: the direct lane to a
-//! fixed point, the holonomic lane on its result (pass A), and, when that
-//! stalls on a demoted model, the holonomic lane again on the pristine model
-//! (pass B).
+//! After a singular first round, demote directly to a fixed point. Try the
+//! holonomic lane on the demoted model (pass A) only if there was a demotion.
+//! With no demotion, or if A stalls, run it on the pristine model (pass B).
 //!
-//! Pass B reads only the pristine model, never anything pass A computes; pass
-//! A's outcome decides only whether B's result is used. So when the observer
-//! records nothing (production's `()`), B starts on its own thread with the
-//! rounds and its result is read exactly where the sequential rounds would
-//! compute it: the output is the same function of the same input, and the
-//! wall time of a model where both passes run drops by the shorter of them.
+//! B depends only on the original input. When the observer records nothing,
+//! B starts alongside direct demotion. Its single read point is where the
+//! sequential rounds would run it, even when A was unnecessary.
 //! Every other exit sets B's cancel flag, which B polls before each holonomic
 //! round, and then joins B and drops what it returns (a cancelled B returns
 //! `None`, never a stalled round). The flag is set only after the one read
@@ -23,9 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
     DemotionStep, HolonomicRound, Lane, PreparedDae, ReductionEvent, ReductionObserver,
-    demote_direct_state_with_observer, discard_demoted_dae, finalize_holonomic_outcome,
-    holonomic_rounds, observed_failure, reduce_holonomic_constraint_with_observer,
-    transformed_with_observer, unmatched_residue,
+    demote_direct_state_with_observer, finalize_holonomic_outcome, holonomic_rounds,
+    observed_failure, reduce_holonomic_constraint_with_observer, transformed_with_observer,
+    unmatched_residue,
 };
 use crate::StructuralError;
 use crate::incidence::ReusableIncidence;
@@ -111,8 +107,7 @@ fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
     }
 }
 
-/// The direct lane, then pass A, then pass B from `pristine` when A stalls on
-/// a demoted model.
+/// Only a direct demotion makes pass A distinct from the pristine pass.
 fn rounds<'source, O: ReductionObserver>(
     model: &'source dae::Dae,
     singular: StructuralError,
@@ -122,13 +117,14 @@ fn rounds<'source, O: ReductionObserver>(
 ) -> Result<PreparedDae<'source>, StructuralError> {
     let mut residue =
         unmatched_residue(&singular).expect("singular system reports its unmatched residue");
-    let mut demoted: Option<dae::Dae> = None;
-    let mut demoted_error: Option<StructuralError> = None;
+    let mut demoted: Option<(dae::Dae, StructuralError)> = None;
     let mut round_number: u32 = 0;
     let blocked = loop {
         round_number += 1;
-        let current_model = demoted.as_ref().unwrap_or(model);
-        let current_error = demoted_error.as_ref().unwrap_or(&singular);
+        let (current_model, current_error) = match &demoted {
+            Some((reduced, error)) => (reduced, error),
+            None => (model, &singular),
+        };
         observer.observe(ReductionEvent::Round {
             lane: Lane::Direct,
             round: round_number,
@@ -160,33 +156,31 @@ fn rounds<'source, O: ReductionObserver>(
                 ..
             }) => {
                 residue = next;
-                demoted_error = Some(error);
-                demoted = Some(dae);
+                demoted = Some((dae, error));
                 current_reusable = Some(reusable);
             }
         }
     };
-    let mut holonomic = match reduce_holonomic_constraint_with_observer(
-        demoted.as_ref().unwrap_or(model),
-        |_| {},
-        observer,
-    ) {
-        Ok(round) => round,
-        Err(error) => return observed_failure(error, observer),
-    };
-    if holonomic.step.is_none() && demoted.is_some() {
-        discard_demoted_dae(demoted.take(), demoted_error.take(), observer);
-        observer.observe(ReductionEvent::RetriedPristine {
-            lane: Lane::Holonomic,
-        });
-        let pristine = match pristine(observer) {
+    let demoted_blocked = if let Some((reduced, error)) = demoted {
+        let round = match reduce_holonomic_constraint_with_observer(&reduced, |_| {}, observer) {
             Ok(round) => round,
             Err(error) => return observed_failure(error, observer),
         };
-        holonomic = HolonomicRound {
-            step: pristine.step,
-            blocked: pristine.blocked.or(holonomic.blocked),
-        };
-    }
+        if round.step.is_some() {
+            return finalize_holonomic_outcome(round, blocked, singular, observer);
+        }
+        observer.discard_stalled(reduced, Vec::new(), &error);
+        observer.observe(ReductionEvent::RetriedPristine {
+            lane: Lane::Holonomic,
+        });
+        round.blocked
+    } else {
+        None
+    };
+    let mut holonomic = match pristine(observer) {
+        Ok(round) => round,
+        Err(error) => return observed_failure(error, observer),
+    };
+    holonomic.blocked = holonomic.blocked.or(demoted_blocked);
     finalize_holonomic_outcome(holonomic, blocked, singular, observer)
 }

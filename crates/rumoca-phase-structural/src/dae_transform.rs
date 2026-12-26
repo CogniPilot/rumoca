@@ -778,16 +778,6 @@ fn finalize_holonomic_outcome(
     }
 }
 
-fn discard_demoted_dae(
-    model: Option<dae::Dae>,
-    error: Option<StructuralError>,
-    observer: &mut impl ReductionObserver,
-) {
-    if let (Some(model), Some(error)) = (model, error) {
-        observer.discard_stalled(model, Vec::new(), &error);
-    }
-}
-
 /// Hand back a system this phase did not have to rewrite, with the initial
 /// values its equalities carry onto the states the runtime seeds.
 fn borrowed(
