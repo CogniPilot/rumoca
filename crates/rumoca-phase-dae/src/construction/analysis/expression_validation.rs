@@ -192,6 +192,7 @@ pub(super) fn validate_model_algorithm_expression(
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
     model_values: &ShapeEnvironment,
+    when_clause: PreContext,
 ) -> Result<(), ToDaeError> {
     let binders = HashSet::new();
     ExpressionValidator {
@@ -204,7 +205,7 @@ pub(super) fn validate_model_algorithm_expression(
         record_array_fields: model_values.record_array_fields(),
         enumeration_literals: None,
         values: None,
-        when_clause: PreContext::Continuous,
+        when_clause,
     }
     .validate(expression)
 }
@@ -864,15 +865,7 @@ impl ExpressionValidator<'_> {
     /// `when sample(...) then y_last = f*pre(x); reinit(x, 0); end when;` reads
     /// the integrator state accumulated up to the tick.
     ///
-    /// Two forms are rejected at this typed boundary rather than accepted
-    /// without the event-entry semantics they require:
-    ///
-    /// * `pre()` of a continuous `input` — OMC accepts it; rumoca has no
-    ///   event-entry lane for an externally driven coordinate.
-    /// * `pre()` of a continuous coordinate in a when-*statement* of an
-    ///   algorithm section — OMC accepts it;
-    ///   `model_algorithm_statements.rs` still validates statement values with
-    ///   the continuous-context validator, so the read is rejected there.
+    /// Continuous external inputs still have no event-entry lane.
     fn validate_pre(self, arguments: &[Expression], span: Span) -> Result<(), ToDaeError> {
         let [argument] = arguments else {
             return Err(invalid_reference_builtin("pre", "pre", span));

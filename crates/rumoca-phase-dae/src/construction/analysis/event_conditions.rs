@@ -130,61 +130,6 @@ pub(super) fn validate_condition_in_scope(
     }
 }
 
-pub(super) fn validate_algorithm_condition(
-    calls: &dyn rumoca_core::CallResultTable,
-    expression: &Expression,
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    constants: &EvalContext,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
-) -> Result<(), ToDaeError> {
-    match expression {
-        Expression::BuiltinCall {
-            function: BuiltinFunction::Sample,
-            args,
-            span,
-        } => {
-            let schedule = evaluate_sample_schedule(args, constants, *span)?;
-            if !sample_lattices
-                .iter()
-                .any(|(existing, _)| *existing == *span)
-            {
-                sample_lattices.push((*span, schedule));
-            }
-            Ok(())
-        }
-        Expression::Unary {
-            op: OpUnary::Not,
-            rhs,
-            ..
-        } => validate_algorithm_condition(calls, rhs, roles, states, constants, sample_lattices),
-        Expression::Binary {
-            op: OpBinary::And | OpBinary::Or,
-            lhs,
-            rhs,
-            ..
-        } => {
-            validate_algorithm_condition(calls, lhs, roles, states, constants, sample_lattices)?;
-            validate_algorithm_condition(calls, rhs, roles, states, constants, sample_lattices)
-        }
-        // Same MLS §8.5 vector activation, reached through `lower_algorithm_when`.
-        Expression::Array { elements, .. } => {
-            for element in elements {
-                validate_algorithm_condition(
-                    calls,
-                    element,
-                    roles,
-                    states,
-                    constants,
-                    sample_lattices,
-                )?;
-            }
-            Ok(())
-        }
-        _ => validate_expression(calls, expression, roles, states),
-    }
-}
-
 pub(super) fn evaluate_sample_schedule(
     arguments: &[Expression],
     constants: &EvalContext,

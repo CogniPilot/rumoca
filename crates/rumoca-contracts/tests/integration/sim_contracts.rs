@@ -1075,6 +1075,52 @@ fn sim_009_msl_mean_block_body_averages_over_its_period() {
 }
 
 #[test]
+fn sim_009_pre_of_continuous_state_requires_an_unclocked_when_body_in_an_algorithm() {
+    for statement in ["y := pre(x);", "when pre(x) > 0.5 then y := 1; end when;"] {
+        let source = format!(
+            "model M
+               Real x(start=0, fixed=true);
+               discrete Real y(start=0, fixed=true);
+             equation
+               der(x) = 1;
+             algorithm
+               {statement}
+             end M;"
+        );
+        expect_failure_in_phase_with_code(&source, "M", FailedPhase::ToDae, "ED019");
+    }
+}
+
+#[test]
+fn sim_009_pre_in_algorithm_when_reads_the_event_entry_through_nested_statements() {
+    let trace = rumoca_contracts::test_support::simulate_model(
+        r#"
+        model InitialReading
+          Real x(start=1, fixed=true);
+          Real measured;
+          discrete Real count(start=0,fixed=true), captured(start=0,fixed=true);
+        equation
+          der(x) = 2;
+          measured = 10*count + x;
+        algorithm
+          when sample(1,1) then
+            count := pre(count) + 1;
+            if pre(x) > 2 then
+              captured := pre(measured);
+            else
+              captured := -1;
+            end if;
+          end when;
+        end InitialReading;
+        "#,
+        "InitialReading",
+        1.5,
+    );
+    assert!((trace.final_value("captured") - 3.0).abs() < 1e-4);
+    assert!((trace.final_value("measured") - 14.0).abs() < 1e-4);
+}
+
+#[test]
 fn sim_009_pre_of_continuous_algebraic_in_when_body_snapshots_event_entry() {
     // The discriminating case: `a` depends on a discrete the same event
     // updates, so `pre(a)` and `a` differ at the tick. An implementation that
