@@ -20,6 +20,16 @@ use super::*;
 
 pub(super) type InitialReadCones = Box<[Box<[usize]>]>;
 
+/// One settled point and the linearization plan for the requested rows.
+/// Every column of a block Jacobian uses the same pair. The plan covers
+/// the tangent read cone, which can differ from the primal execution cone.
+struct InitialTangentPoint {
+    y: Vec<f64>,
+    p: Vec<f64>,
+    t: f64,
+    subset: Option<(solve::AlgebraicProjectionPlan, Vec<usize>)>,
+}
+
 struct InitialProjectionModel<'a> {
     runtime: ScalarExecutionView<'a>,
     tol: f64,
@@ -255,7 +265,8 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         if self.refreshes_algebraic_reads {
-            return self.eval_settled_initial_jacobian_v((y, p, t), v, rows, out);
+            let point = self.initial_tangent_point((y, p, t), v.len(), rows)?;
+            return self.eval_settled_tangent_jacobian_v(&point, v, out);
         }
         self.eval_partial_initial_jacobian_v(y, p, t, v, out)
     }
@@ -278,22 +289,11 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
                 column,
             );
         }
-        check_total_seed_len(y, p, seed_len)?;
-        let blocks = rows.and_then(|rows| self.runtime.settled_execution_blocks_read_by(rows));
-        let (settled_y, settled_p) =
-            self.settled_initial_coordinates(y, p, t, blocks.as_deref())?;
-        let blocks = rows.and_then(|rows| self.runtime.settled_blocks_read_by(rows));
+        let point = self.initial_tangent_point((y, p, t), seed_len, rows)?;
         unit_jacobian_columns(
             lens,
             y_indices,
-            |seed, out| {
-                self.eval_settled_tangent_jacobian_v(
-                    (&settled_y, &settled_p, t),
-                    seed,
-                    blocks.as_deref(),
-                    out,
-                )
-            },
+            |seed, out| self.eval_settled_tangent_jacobian_v(&point, seed, out),
             column,
         )
     }
@@ -435,7 +435,7 @@ impl InitialProjectionModel<'_> {
         })
     }
 
-    /// Total directional derivative of the initialization residual after the
+    /// Prepare the derivative of the initialization residual after the
     /// simultaneous continuous algebraics have been reconstructed.
     ///
     /// The compiled residual JVP differentiates stored coordinates and so
@@ -448,39 +448,34 @@ impl InitialProjectionModel<'_> {
     /// ([`ScalarExecutionView::settled_blocks_read_by`]). A block outside that set
     /// cannot move them, and linearizing it anyway would refuse the whole
     /// derivative wherever that block alone is singular.
-    fn eval_settled_initial_jacobian_v(
+    fn initial_tangent_point(
         &self,
         (y, p, t): (&[f64], &[f64], f64),
-        v: &[f64],
+        seed_len: usize,
         rows: Option<&[usize]>,
-        out: &mut [f64],
-    ) -> Result<(), RuntimeSolveError> {
-        check_total_seed_len(y, p, v.len())?;
-        let blocks = rows.and_then(|rows| self.runtime.settled_execution_blocks_read_by(rows));
-        let (settled_y, settled_p) =
-            self.settled_initial_coordinates(y, p, t, blocks.as_deref())?;
-        let blocks = rows.and_then(|rows| self.runtime.settled_blocks_read_by(rows));
-        self.eval_settled_tangent_jacobian_v((&settled_y, &settled_p, t), v, blocks.as_deref(), out)
+    ) -> Result<InitialTangentPoint, RuntimeSolveError> {
+        check_total_seed_len(y, p, seed_len)?;
+        let execution = rows.and_then(|rows| self.runtime.settled_execution_blocks_read_by(rows));
+        let (y, p) = self.settled_initial_coordinates(y, p, t, execution.as_deref())?;
+        let subset = rows
+            .and_then(|rows| self.runtime.settled_blocks_read_by(rows))
+            .map(|blocks| self.runtime.refresh_block_subset(&blocks));
+        Ok(InitialTangentPoint { y, p, t, subset })
     }
 
-    /// The residual JVP along `v` at an already settled point: `v` is carried
-    /// through the settled view's tangent over `blocks`, then the residual JVP
-    /// reads that tangent there.
+    /// Carry one direction through the settled view and evaluate the residual there.
     fn eval_settled_tangent_jacobian_v(
         &self,
-        (settled_y, settled_p, t): (&[f64], &[f64], f64),
+        point: &InitialTangentPoint,
         v: &[f64],
-        blocks: Option<&[usize]>,
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         let settle = AlgebraicSettle {
             tol: self.tol,
             max_iters: self.max_iters,
         };
-        let seed =
-            self.runtime
-                .settled_initial_tangent((settled_y, settled_p, t), v, blocks, settle)?;
-        self.eval_partial_initial_jacobian_v(settled_y, settled_p, t, &seed, out)
+        let seed = self.runtime.settled_initial_tangent(point, v, settle)?;
+        self.eval_partial_initial_jacobian_v(&point.y, &point.p, point.t, &seed, out)
     }
 
     /// The initialization residual's JVP in the stored coordinates.
@@ -743,15 +738,15 @@ impl ScalarExecutionView<'_> {
     /// point of the same alternation, linearized: the update rows' JVP writes
     /// the tangents of their targets, and the refresh's seed linearization
     /// writes the tangents of every coordinate it solves, pass after pass
-    /// until the update tangents stop changing. With `blocks`, only those
-    /// positions of the refresh plan carry the direction.
+    /// until the update tangents stop changing. Only the point's selected
+    /// blocks of the refresh plan carry the direction.
     fn settled_initial_tangent(
         &self,
-        (y, p, t): (&[f64], &[f64], f64),
+        point: &InitialTangentPoint,
         v: &[f64],
-        blocks: Option<&[usize]>,
         settle: AlgebraicSettle,
     ) -> Result<Vec<f64>, RuntimeSolveError> {
+        let (y, p, t) = (point.y.as_slice(), point.p.as_slice(), point.t);
         let initialization = &self.model.problem.initialization;
         let targets = initialization.update_targets();
         let updates = match (
@@ -782,8 +777,7 @@ impl ScalarExecutionView<'_> {
             settle,
         };
         let refresh = &self.scalar.algebraic_refresh;
-        let subset = blocks.map(|blocks| self.refresh_block_subset(blocks));
-        let plan = match &subset {
+        let plan = match &point.subset {
             Some((plan, indices)) => (plan, indices.as_slice()),
             None => (
                 &refresh.simultaneous_plan,
