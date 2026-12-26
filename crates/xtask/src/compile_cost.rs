@@ -7,8 +7,10 @@
 //! builds both model workers itself, with one command, each into a folder
 //! named for its commit, and counts user instructions. Each model gets
 //! [`RUNS`] cold runs per binary, each with one job, one worker thread and
-//! its own empty cache; the run with the median total is the binary's
-//! result, and runs that disagree by more than [`TOLERANCE`] are none.
+//! its own empty cache. A run's cost ends with its last compared phase: the
+//! simulation that follows is no compile cost and differs from run to run.
+//! The run with the median cost is the binary's result, and runs that
+//! disagree by more than [`TOLERANCE`] are none.
 //!
 //! The request is the one a timed simulation makes, because the worker
 //! lowers a model to Solve only on the way to simulating it. One more run
@@ -33,6 +35,8 @@ use crate::library_compile_times::{last_line, stop};
 mod phases;
 mod report;
 
+#[cfg(all(test, unix))]
+use phases::COMPILE_SPAN;
 use phases::{COMPARED_PHASES, PERF_EVENT, RunCost, agreed_run, run_cost};
 use report::{Build, ModelReport, Outcome, Report, SideCost, Stage, render};
 
@@ -374,6 +378,8 @@ impl Runner<'_> {
         let side = SideCost {
             runs,
             total: cost.total,
+            whole: cost.whole,
+            compile: cost.compile,
             phases: cost.phases,
             slack_secs: cost.slack_secs,
         };
@@ -593,16 +599,20 @@ mod tests {
     }
 
     /// The progress file of a run that loads for 2 s and then runs every
-    /// compared phase for 1 s.
+    /// compared phase for 1 s; its Compile span is the four up to ToDae.
     fn progress() -> String {
         let event = |phase: &str, event: &str, at: f64| {
             format!("{{\"phase\":\"{phase}\",\"event\":\"{event}\",\"elapsed_secs\":{at}}}\\n")
         };
         let mut text = event(COMPARED_PHASES[0], "started", 0.0);
         text += &event(COMPARED_PHASES[0], "completed", 2.0);
+        text += &event(COMPILE_SPAN, "started", 0.0);
         for (index, phase) in COMPARED_PHASES[1..].iter().enumerate() {
             text += &event(phase, "started", index as f64);
             text += &event(phase, "completed", index as f64 + 1.0);
+            if *phase == "ToDae" {
+                text += &event(COMPILE_SPAN, "completed", index as f64 + 1.0);
+            }
         }
         text
     }
@@ -692,10 +702,13 @@ mod tests {
         let Outcome::Compared { base, head, stages } = outcome else {
             panic!("{outcome:?}");
         };
-        assert_eq!(base.runs, [900, 900, 900]);
-        assert_eq!(base.total, 900);
+        // 100 instructions a second for 9 s; the last phase ends at 8 s.
+        assert_eq!(base.runs, [800, 800, 800]);
+        assert_eq!(base.total, 800);
+        assert_eq!(base.whole, 900);
+        assert!((base.compile.instructions - 400.0).abs() < 1e-9);
         assert_eq!(base.phases.len(), COMPARED_PHASES.len());
-        // 100 instructions a second: the load is 2 s, each later phase 1 s.
+        // The load is 2 s, each later phase 1 s.
         assert!((base.phases[0].instructions - 200.0).abs() < 1e-9);
         assert!((base.phases[5].instructions - 100.0).abs() < 1e-9);
         assert_eq!(base, head);
@@ -863,7 +876,7 @@ mod tests {
         let Outcome::Compared { base, head, stages } = &report.models[0].outcome else {
             panic!("{report:?}");
         };
-        assert_eq!(base.total, 900);
+        assert_eq!(base.total, 800);
         assert_eq!(base, head);
         assert!(stages.iter().all(|stage| stage.base == stage.head));
         let builds = args.work.join("build");

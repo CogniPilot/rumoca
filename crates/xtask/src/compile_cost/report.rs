@@ -4,7 +4,7 @@
 use serde::Serialize;
 use std::fmt::Write as _;
 
-use super::phases::{COMPARED_PHASES, PhaseCost};
+use super::phases::{COMPARED_PHASES, COMPILE_SPAN, PhaseCost};
 
 /// A phase that ran for less than this in either binary has its instructions
 /// printed without a change: a phase is good to one 10 ms slice at each
@@ -22,11 +22,15 @@ pub(crate) struct Build {
 /// What one binary's counted runs of a model cost.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct SideCost {
-    /// Each counted run's instructions, in the order the runs were made.
+    /// Each counted run's instructions up to the end of its last compared
+    /// phase, in the order the runs were made.
     pub(crate) runs: Vec<u64>,
-    /// The instructions of the run with the median total; the phases and the
-    /// slack are that run's.
+    /// The median of `runs`; everything below is that run's.
     pub(crate) total: u64,
+    /// Every instruction of that run, what follows its last phase included.
+    pub(crate) whole: u64,
+    /// The worker's Compile span: the end of the library load to the DAE.
+    pub(crate) compile: PhaseCost,
     /// Each compared phase, in [`COMPARED_PHASES`]' order.
     pub(crate) phases: Vec<PhaseCost>,
     /// Seconds between the last progress event and the run's end.
@@ -109,27 +113,6 @@ fn row(text: &mut String, name: &str, base: f64, head: f64, change: Option<f64>)
     let _ = writeln!(text, "  {name:<16}{base:>12.3}{head:>12.3}{change:>10}");
 }
 
-/// The first and last phase of the front end: the model's own compile, after
-/// the library is loaded and before Solve.
-const FRONT_END: [&str; 2] = ["Instantiate", "ToDae"];
-
-/// The front end as one cost: where a change that stops before Solve shows
-/// whole, and what a hand count of one model's compile measures.
-fn front_end(phases: &[PhaseCost]) -> PhaseCost {
-    let at = |name: &str| COMPARED_PHASES.iter().position(|phase| *phase == name);
-    let (Some(first), Some(last)) = (at(FRONT_END[0]), at(FRONT_END[1])) else {
-        return PhaseCost::default();
-    };
-    phases
-        .iter()
-        .take(last + 1)
-        .skip(first)
-        .fold(PhaseCost::default(), |sum, phase| PhaseCost {
-            instructions: sum.instructions + phase.instructions,
-            seconds: sum.seconds + phase.seconds,
-        })
-}
-
 /// The table of a comparison.
 pub(crate) fn render(report: &Report) -> String {
     let mut text = String::new();
@@ -144,11 +127,10 @@ pub(crate) fn render(report: &Report) -> String {
     let _ = writeln!(text, "{}; {}", report.build.rustc, report.build.perf);
     let _ = writeln!(
         text,
-        "phases: {}; `front end` is {} through {}; `whole run` is every instruction of the run, \
-         what follows the last phase included",
-        report.phases.join(", "),
-        FRONT_END[0],
-        FRONT_END[1]
+        "`to build end` is every instruction from the run's start to the end of the last phase; \
+         `{COMPILE_SPAN}` is the worker's own span, the end of the library load to the DAE; \
+         phases: {}",
+        report.phases.join(", ")
     );
     for model in &report.models {
         let _ = writeln!(text, "\n{}", model.model);
@@ -176,6 +158,14 @@ pub(crate) fn render(report: &Report) -> String {
             "  {:<16}{:>12}{:>12}{:>10}",
             "phase", "base G", "head G", "change"
         );
+        let (base_total, head_total) = (base.total as f64, head.total as f64);
+        row(
+            &mut text,
+            "to build end",
+            base_total,
+            head_total,
+            Some(percent_change(base_total, head_total)),
+        );
         for (index, phase) in COMPARED_PHASES.iter().enumerate() {
             let (base, head) = (base.phases[index], head.phases[index]);
             row(
@@ -186,21 +176,12 @@ pub(crate) fn render(report: &Report) -> String {
                 phase_change(base, head),
             );
         }
-        let (front_base, front_head) = (front_end(&base.phases), front_end(&head.phases));
         row(
             &mut text,
-            "front end",
-            front_base.instructions,
-            front_head.instructions,
-            phase_change(front_base, front_head),
-        );
-        let (base, head) = (base.total as f64, head.total as f64);
-        row(
-            &mut text,
-            "whole run",
-            base,
-            head,
-            Some(percent_change(base, head)),
+            COMPILE_SPAN,
+            base.compile.instructions,
+            head.compile.instructions,
+            phase_change(base.compile, head.compile),
         );
     }
     text
@@ -218,13 +199,16 @@ mod tests {
     }
 
     /// A side whose every phase costs `giga` over `seconds`, except the
-    /// first, which costs `first` over the same time.
+    /// first, which costs `first` over the same time. Its Compile span costs
+    /// `first` and four phases, over four phases' time.
     fn side(first: f64, giga: f64, seconds: f64, total: u64) -> SideCost {
         let mut phases = vec![phase(giga, seconds); COMPARED_PHASES.len()];
         phases[0] = phase(first, seconds);
         SideCost {
             runs: vec![total, total + 1, total + 2],
             total: total + 1,
+            whole: 2 * total,
+            compile: phase(first + 4.0 * giga, 4.0 * seconds),
             phases,
             slack_secs: 0.004,
         }
@@ -276,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_gives_each_phase_and_the_whole_run() {
+    fn the_table_gives_the_cost_to_the_builds_end_each_phase_and_the_compile_span() {
         let model = compared(
             side(4.0, 2.0, 1.5, 20_000_000_000),
             side(5.0, 2.0, 1.5, 21_000_000_000),
@@ -290,33 +274,25 @@ mod tests {
         assert_eq!(lines[8], "  stage files: DAE same, Solve model differs");
         assert_eq!(
             lines[10],
-            "  SourceRootLoad         4.000       5.000    +25.0%"
+            "  to build end          20.000      21.000     +5.0%"
         );
         assert_eq!(
             lines[11],
+            "  SourceRootLoad         4.000       5.000    +25.0%"
+        );
+        assert_eq!(
+            lines[12],
             "  Instantiate            2.000       2.000     +0.0%"
         );
         assert_eq!(
-            lines[17],
-            "  front end              8.000       8.000     +0.0%"
-        );
-        assert_eq!(
             lines[18],
-            "  whole run             20.000      21.000     +5.0%"
+            "  Compile               12.000      13.000     +8.3%"
         );
         assert_eq!(lines.len(), 19);
     }
 
     #[test]
-    fn the_front_end_is_instantiate_through_to_dae_without_load_or_solve() {
-        let mut phases = vec![phase(1.0, 1.0); COMPARED_PHASES.len()];
-        phases[0] = phase(100.0, 9.0);
-        phases[5] = phase(50.0, 9.0);
-        assert_eq!(front_end(&phases), phase(4.0, 4.0));
-    }
-
-    #[test]
-    fn a_short_phase_is_printed_without_a_change_but_the_whole_run_has_one() {
+    fn a_short_span_is_printed_without_a_change_but_the_cost_to_the_builds_end_has_one() {
         let model = compared(
             side(0.04, 0.02, 0.2, 300_000_000),
             side(0.05, 0.02, 0.2, 330_000_000),
@@ -325,21 +301,21 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines[5],
-            "phases: SourceRootLoad, Instantiate, Typecheck, Flatten, ToDae, Solve, SimBuild; \
-             `front end` is Instantiate through ToDae; `whole run` is every instruction of the \
-             run, what follows the last phase included"
+            "`to build end` is every instruction from the run's start to the end of the last \
+             phase; `Compile` is the worker's own span, the end of the library load to the DAE; \
+             phases: SourceRootLoad, Instantiate, Typecheck, Flatten, ToDae, Solve, SimBuild"
         );
         assert_eq!(
             lines[10],
+            "  to build end           0.300       0.330    +10.0%"
+        );
+        assert_eq!(
+            lines[11],
             "  SourceRootLoad         0.040       0.050     short"
         );
         assert_eq!(
-            lines[17],
-            "  front end              0.080       0.080     short"
-        );
-        assert_eq!(
             lines[18],
-            "  whole run              0.300       0.330    +10.0%"
+            "  Compile                0.120       0.130     short"
         );
     }
 

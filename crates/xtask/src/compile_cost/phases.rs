@@ -26,6 +26,10 @@ const LOAD_PHASE: &str = "SourceRootLoad";
 /// such phase, and it costs nothing.
 const BUILD_PHASE: &str = "SimBuild";
 
+/// The worker's own span for one model's compile: from the end of the library
+/// load to the DAE, target resolution included.
+pub(crate) const COMPILE_SPAN: &str = "Compile";
+
 /// The phases two binaries are compared on, in the order they run.
 pub(crate) const COMPARED_PHASES: [&str; 7] = [
     LOAD_PHASE,
@@ -218,8 +222,15 @@ pub(crate) struct PhaseCost {
 /// What one counted run cost.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RunCost {
-    /// Every instruction of the run.
+    /// The instructions from the run's start to the end of its last compared
+    /// phase: the cost two binaries are compared on. What follows (the
+    /// initialization, the simulation) is no compile cost, and it is not the
+    /// same from one run to the next.
     pub(crate) total: u64,
+    /// Every instruction of the run.
+    pub(crate) whole: u64,
+    /// The worker's [`COMPILE_SPAN`].
+    pub(crate) compile: PhaseCost,
     /// Each compared phase, in [`COMPARED_PHASES`]' order.
     pub(crate) phases: Vec<PhaseCost>,
     /// Seconds from the progress file's last event to the run's end: the
@@ -229,7 +240,8 @@ pub(crate) struct RunCost {
 
 /// The cost of one run, from its `perf stat -I` output and progress file.
 /// A run that did not finish every compared phase up to Solve has none; what
-/// happens after the build (initialization, the simulation) does not matter.
+/// happens after the build (initialization, the simulation) does not matter
+/// and is not in the run's total.
 pub(crate) fn run_cost(perf_csv: &str, progress: &str) -> Result<RunCost> {
     let slices = parse_slices(perf_csv)?;
     let Progress {
@@ -254,15 +266,29 @@ pub(crate) fn run_cost(perf_csv: &str, progress: &str) -> Result<RunCost> {
             })
         })
         .collect::<Result<Vec<PhaseCost>>>()?;
+    let Some(compile) = windows.iter().find(|window| window.phase == COMPILE_SPAN) else {
+        bail!("the run did not finish {COMPILE_SPAN}");
+    };
+    let compile = PhaseCost {
+        instructions: instructions_between(&slices, compile.start, compile.end),
+        seconds: compile.end - compile.start,
+    };
+    let compared_end = windows
+        .iter()
+        .filter(|window| COMPARED_PHASES.contains(&window.phase.as_str()))
+        .fold(0.0_f64, |end, window| end.max(window.end));
     Ok(RunCost {
-        total: slices.iter().map(|slice| slice.instructions).sum(),
+        total: instructions_between(&slices, 0.0, compared_end).round() as u64,
+        whole: slices.iter().map(|slice| slice.instructions).sum(),
+        compile,
         phases,
         slack_secs: run_end - last_event,
     })
 }
 
 /// The index of the run with the median total, when every run's total is
-/// within `tolerance` (a fraction) of the lowest. Runs that disagree by more
+/// within `tolerance` (a fraction) of the lowest. The totals are the runs'
+/// costs up to the end of their last compared phase. Runs that disagree by more
 /// give no result.
 pub(crate) fn agreed_run(totals: &[u64], tolerance: f64) -> Option<usize> {
     let lowest = *totals.iter().min()?;
@@ -301,7 +327,8 @@ mod tests {
     }
 
     /// A run that loads for 2 s, then on the restarted clock runs each
-    /// compared phase for 1 s, one after the other, from 0.5 s.
+    /// compared phase for 1 s, one after the other, from 0.5 s. Its Compile
+    /// span starts 2 ms after the load and ends with ToDae.
     fn full_progress() -> String {
         let mut progress = event(LOAD_PHASE, "started", 0.0) + &event(LOAD_PHASE, "completed", 2.0);
         progress += "{\"model_name\":\"M\",\"phase\":\"Memory\",\"event\":\"snapshot\",\
@@ -311,6 +338,9 @@ mod tests {
             let start = 0.5 + index as f64;
             progress += &event(phase, "started", start);
             progress += &event(phase, "completed", start + 1.0);
+            if *phase == "ToDae" {
+                progress += &event(COMPILE_SPAN, "completed", start + 1.0);
+            }
         }
         progress
     }
@@ -390,7 +420,7 @@ mod tests {
     fn phases_after_the_load_are_placed_on_the_restarted_clock() {
         let progress = phase_windows(&full_progress()).unwrap();
         let (windows, last) = (&progress.windows, progress.last_event);
-        assert_eq!(progress.unfinished, ["Compile"]);
+        assert!(progress.unfinished.is_empty());
         let named: Vec<(&str, f64, f64)> = windows
             .iter()
             .map(|window| (window.phase.as_str(), window.start, window.end))
@@ -399,6 +429,7 @@ mod tests {
             named,
             [
                 (LOAD_PHASE, 0.0, 2.0),
+                (COMPILE_SPAN, 2.002, 6.5),
                 ("Instantiate", 2.5, 3.5),
                 ("Typecheck", 3.5, 4.5),
                 ("Flatten", 4.5, 5.5),
@@ -469,7 +500,9 @@ mod tests {
             full_progress() + &event("IC", "started", 6.5) + &event("IC", "failed", 6.75);
         let perf = "9.0,900,,instructions:u,1,100.00,,\n";
         let cost = run_cost(perf, &progress).unwrap();
-        assert_eq!(cost.total, 900);
+        // The build ends at 8.5 s of the 9 s the run took.
+        assert_eq!(cost.total, 850);
+        assert_eq!(cost.whole, 900);
         assert_eq!(cost.phases.len(), COMPARED_PHASES.len());
         assert!((cost.slack_secs - 0.25).abs() < 1e-9, "{}", cost.slack_secs);
     }
@@ -518,7 +551,19 @@ mod tests {
             .map(|slice| format!("{:.1},100,,instructions:u,1,100.00,,\n", slice as f64 * 0.5))
             .collect();
         let cost = run_cost(&perf, &full_progress()).unwrap();
-        assert_eq!(cost.total, 1800);
+        // The build ends at 8.5 s; the Compile span is 2.002 s to 6.5 s.
+        assert_eq!(cost.total, 1700);
+        assert_eq!(cost.whole, 1800);
+        assert!(
+            (cost.compile.instructions - 899.6).abs() < 1e-6,
+            "{:?}",
+            cost.compile
+        );
+        assert!(
+            (cost.compile.seconds - 4.498).abs() < 1e-9,
+            "{:?}",
+            cost.compile
+        );
         // The load is 2 s and every later phase 1 s.
         let expected = [400.0, 200.0, 200.0, 200.0, 200.0, 200.0, 200.0];
         for (got, want) in cost.phases.iter().zip(expected) {
@@ -531,6 +576,16 @@ mod tests {
         }
         assert_eq!(cost.phases.len(), COMPARED_PHASES.len());
         assert!((cost.slack_secs - 0.5).abs() < 1e-9, "{}", cost.slack_secs);
+    }
+
+    #[test]
+    fn a_run_whose_compile_span_did_not_end_has_no_cost() {
+        let progress = full_progress().replace(&event(COMPILE_SPAN, "completed", 4.5), "");
+        let error = run_cost("9.0,900,,instructions:u,1,100.00,,\n", &progress).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("did not finish Compile"),
+            "{error:#}"
+        );
     }
 
     #[test]
