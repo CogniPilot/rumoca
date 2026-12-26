@@ -545,13 +545,12 @@ mod tests {
             &mut y,
             &mut p,
             |_, p| {
-                if p[0] == 1.0 {
-                    attempts += 1;
-                    if 1.0 - accepted > 2.0 * MIN_CONTINUATION_STEP {
-                        return Err(RuntimeSolveError::solve_ir(
-                            "endpoint outside convergence radius",
-                        ));
-                    }
+                let endpoint = p[0] == 1.0;
+                attempts += usize::from(endpoint);
+                if endpoint && 1.0 - accepted > 2.0 * MIN_CONTINUATION_STEP {
+                    return Err(RuntimeSolveError::solve_ir(
+                        "endpoint outside convergence radius",
+                    ));
                 }
                 accepted = p[0];
                 Ok(())
