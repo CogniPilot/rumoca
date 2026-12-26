@@ -43,6 +43,19 @@ initial equation
   pre(above) = level >= 0.5;
 end StateRead;
 
+model EnumerationRead
+  type Mode = enumeration(Off, Up, On);
+  Mode mode;
+  Real level(start = 0, fixed = true);
+initial equation
+  mode = if level < 1 then Mode.Up else Mode.On;
+equation
+  der(level) = 1;
+  when time >= 0.5 then
+    mode = Mode.Off;
+  end when;
+end EnumerationRead;
+
 model ReadsItsOwnValue
   Boolean b;
   Real x;
@@ -120,6 +133,13 @@ fn initial_pre_definition_reads_the_initialized_state() {
     assert_eq!(value_at(&result, "above", 0.0), 1.0);
     assert_eq!(value_at(&result, "above", 5.5), 1.0);
     assert_eq!(value_at(&result, "above", 6.5), 0.0);
+}
+
+#[test]
+fn initial_discrete_definition_reads_enumeration_literals_and_a_state() {
+    let result = simulate("EnumerationRead", 1.0);
+    assert_eq!(value_at(&result, "mode", 0.0), 2.0);
+    assert_eq!(value_at(&result, "mode", 0.75), 1.0);
 }
 
 #[test]

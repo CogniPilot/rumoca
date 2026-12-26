@@ -1256,8 +1256,10 @@ fn analyze_initial_owners(
         shapes,
         sample_lattices,
     )?;
+    // A definition can read an enumeration literal, just as an initial
+    // algorithm can. Only the expression scope contains those declarations.
     let discrete_equation_rows =
-        claim_initial_discrete_equations(flat, roles, &mut algorithms.discrete_values)?;
+        claim_initial_discrete_equations(flat, assertions.roles, &mut algorithms.discrete_values)?;
     let parameter_equations = initial_parameter_equations::analyze(flat, roles)?;
     Ok(InitialOwners {
         algorithms,
