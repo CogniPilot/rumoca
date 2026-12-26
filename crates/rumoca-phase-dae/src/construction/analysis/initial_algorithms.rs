@@ -43,6 +43,7 @@
 //! system has no checked owner that solves for an algebraic, output, or input
 //! coordinate from an algorithm.
 mod checking_calls;
+mod dependent_definitions;
 mod element_definitions;
 mod loops;
 mod relations;
@@ -51,9 +52,13 @@ use super::*;
 pub(super) use checking_calls::{
     CheckingCall, checking_call, expand_checking_call, reject_unsupported_checking_call,
 };
+use dependent_definitions::DependentDefinitions;
 use element_definitions::{ElementDefinitions, ElementTarget, element_ordinal};
 use relations::{InitialEquationShape, InitialRelation, settle_initial_relations};
 use rumoca_core::ExpressionRewriter;
+
+/// Each expression may use the checked values of earlier entries only.
+pub(in crate::construction) type InitialDefinitions = flat::VarNameIndexMap<InitialDiscreteValue>;
 
 pub(super) struct InitialAlgorithmAnalysis {
     /// Determining expression of each `fixed = false` parameter the section
@@ -61,7 +66,7 @@ pub(super) struct InitialAlgorithmAnalysis {
     pub(super) parameters: HashMap<VarName, Expression>,
     /// Initialization-instant value of each discrete-time coordinate the
     /// section assigns, with every earlier assignment already substituted.
-    pub(super) discrete_values: HashMap<VarName, InitialDiscreteValue>,
+    pub(super) discrete_values: InitialDefinitions,
     /// Residual-defined initial state values after replay of their assignments.
     pub(super) state_values: HashMap<VarName, ReplayedValue>,
     pub(super) assertions: Vec<flat::AssertEquation>,
@@ -79,10 +84,11 @@ pub(super) struct InitialAlgorithmAnalysis {
 pub(super) fn claim_initial_discrete_equations(
     flat: &flat::Model,
     roles: &HashMap<VarName, PlannedRole>,
-    definitions: &mut HashMap<VarName, InitialDiscreteValue>,
+    definitions: &mut InitialDefinitions,
 ) -> Result<HashSet<usize>, ToDaeError> {
     let mut claimed = HashSet::new();
     let mut elements = ElementDefinitions::default();
+    let mut pending = DependentDefinitions::default();
     let mut relations = Vec::new();
     for (row, equation) in flat.initial_equations.iter().enumerate() {
         let (target, value) = match initial_discrete_equation(flat, &equation.residual, roles)? {
@@ -98,6 +104,12 @@ pub(super) fn claim_initial_discrete_equations(
             }
             None => continue,
         };
+        if !has_only_initial_definition_reads(flat, value, roles, definitions) {
+            if let InitialTargetRef::Whole(target) = target {
+                pending.record(target, row, value, equation.span);
+            }
+            continue;
+        }
         match target {
             InitialTargetRef::Whole(target) => {
                 let definition = InitialDiscreteValue {
@@ -116,7 +128,11 @@ pub(super) fn claim_initial_discrete_equations(
         insert_initial_definition(definitions, target, definition)?;
         claimed.extend(rows);
     }
-    settle_initial_relations(flat, roles, &relations, definitions, &mut claimed)?;
+    pending.claim_ready(flat, roles, definitions, &mut claimed)?;
+    if !relations.is_empty() {
+        settle_initial_relations(flat, roles, &relations, definitions, &mut claimed)?;
+        pending.claim_ready(flat, roles, definitions, &mut claimed)?;
+    }
     Ok(claimed)
 }
 
@@ -143,7 +159,7 @@ pub(super) fn claimed_initial_families(
 }
 
 fn insert_initial_definition(
-    definitions: &mut HashMap<VarName, InitialDiscreteValue>,
+    definitions: &mut InitialDefinitions,
     target: &VarName,
     definition: InitialDiscreteValue,
 ) -> Result<(), ToDaeError> {
@@ -202,9 +218,6 @@ fn initial_discrete_equation<'flat>(
     let Some((target, value)) = definition else {
         return Ok(None);
     };
-    if !has_only_initial_definition_reads(flat, value, roles) {
-        return Ok(None);
-    }
     Ok(Some(InitialEquationShape::Definition(target, value)))
 }
 
@@ -219,14 +232,14 @@ fn initial_discrete_equation<'flat>(
 /// once its read cone is proven not to depend on `m` itself.
 ///
 /// This selects the owner; the checked DAE constructor independently proves
-/// the same read set before accepting an [`InitialDiscreteValue`]. A definition
-/// that reads `pre`, a derivative, another discrete coordinate, or any other history or clocked
-/// operator remains an initialization residual, because no owner orders those
-/// reads against this definition.
+/// the same read set before accepting an [`InitialDiscreteValue`]. Earlier
+/// definitions are expression operands here. Lowering reuses their checked
+/// values, so no discrete coordinate read enters the DAE definition.
 fn has_only_initial_definition_reads(
     flat: &flat::Model,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
+    definitions: &InitialDefinitions,
 ) -> bool {
     match expression {
         Expression::FunctionCall { name, .. }
@@ -260,7 +273,7 @@ fn has_only_initial_definition_reads(
                         | PlannedRole::Output
                 )
             );
-            if !(settled || continuous) {
+            if !(settled || continuous || definitions.contains_key(referenced)) {
                 return false;
             }
         }
@@ -268,7 +281,7 @@ fn has_only_initial_definition_reads(
     }
     expression_children(flat, expression)
         .into_iter()
-        .all(|child| has_only_initial_definition_reads(flat, child, roles))
+        .all(|child| has_only_initial_definition_reads(flat, child, roles, definitions))
 }
 
 /// Operators whose value is a derivative, a left limit, a delayed value, or a
@@ -468,7 +481,7 @@ pub(super) fn analyze_initial_algorithms(
 ) -> Result<InitialAlgorithmAnalysis, ToDaeError> {
     let mut analysis = InitialAlgorithmAnalysis {
         parameters: HashMap::new(),
-        discrete_values: HashMap::new(),
+        discrete_values: InitialDefinitions::default(),
         state_values: HashMap::new(),
         assertions: Vec::new(),
     };

@@ -153,7 +153,7 @@ use function_value_types::record_field_roots;
 use function_value_types::validate_function_value_type;
 pub(super) use history_operators::HistoryOperatorPlans;
 use history_operators::analyze_history_operators;
-pub(super) use initial_algorithms::InitialDiscreteValue;
+pub(super) use initial_algorithms::InitialDefinitions;
 use initial_algorithms::{
     InitialAlgorithmAnalysis, ReplayedValue, analyze_initial_algorithms, assertion_call,
     claim_initial_discrete_equations, claimed_initial_families, conjunction, guard_condition,
@@ -262,7 +262,7 @@ pub(super) struct Analysis {
     pub(super) native_table_ids: HashMap<VarName, u64>,
     /// Discrete coordinates whose initialization-instant value an initial
     /// algorithm determines (MLS §8.6).
-    pub(super) initial_discrete_values: HashMap<VarName, InitialDiscreteValue>,
+    pub(super) initial_discrete_values: InitialDefinitions,
     pub(super) initial_state_values: HashMap<VarName, ReplayedValue>,
     /// Assertions an initial algorithm owns, with enclosing guards folded in.
     pub(super) initial_algorithm_assertions: Vec<flat::AssertEquation>,

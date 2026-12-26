@@ -84,6 +84,46 @@ equation
     yMin = min(pre(yMin), u);
   end when;
 end SettledDiscreteReads;
+
+model InitialChain
+  parameter Integer seed = 4;
+  Integer data[2];
+  discrete Real raw;
+  discrete Real value;
+  Real x(start=0, fixed=true);
+  function sampleValues
+    input Integer state[2];
+    output Real draw;
+    output Integer nextState[2];
+  algorithm
+    draw := state[1] + 2*state[2];
+    nextState := state + {1,2};
+  end sampleValues;
+initial equation
+  value = 2*raw + 1;
+  raw = sampleValues(pre(data));
+  pre(data) = {seed, seed + 1};
+equation
+  when time >= 0.5 then
+    (raw,data) = sampleValues(pre(data));
+    value = 2*raw + 10;
+  end when;
+  der(x) = value;
+end InitialChain;
+
+model BooleanBindingRead
+  type Mode = enumeration(A, B, C);
+  Boolean enabled = time < 0.5;
+  Mode mode;
+  Real y(start=0, fixed=true);
+initial equation
+  mode = if enabled then Mode.A else Mode.C;
+equation
+  der(y) = if mode == Mode.A then 1 else -1;
+  when time >= 0.5 then
+    mode = Mode.B;
+  end when;
+end BooleanBindingRead;
 "#;
 
 fn simulate(model: &str, t_end: f64) -> rumoca_sim::SimResult {
@@ -140,6 +180,23 @@ fn initial_discrete_definition_reads_enumeration_literals_and_a_state() {
     let result = simulate("EnumerationRead", 1.0);
     assert_eq!(value_at(&result, "mode", 0.0), 2.0);
     assert_eq!(value_at(&result, "mode", 0.75), 1.0);
+}
+
+#[test]
+fn discrete_definitions_follow_values_in_reverse_declaration_order() {
+    let result = simulate("InitialChain", 1.0);
+    // The initial state [4, 5] gives raw = 4 + 2*5. The event still owns
+    // both the subsequent draw and its different transform.
+    assert_eq!(value_at(&result, "raw", 0.0), 14.0);
+    assert_eq!(value_at(&result, "value", 0.0), 29.0);
+    assert_eq!(value_at(&result, "value", 0.75), 38.0);
+}
+
+#[test]
+fn a_boolean_binding_can_supply_a_discrete_initial_condition() {
+    let result = simulate("BooleanBindingRead", 1.0);
+    assert_eq!(value_at(&result, "mode", 0.0), 1.0);
+    assert_eq!(value_at(&result, "mode", 0.75), 2.0);
 }
 
 #[test]
