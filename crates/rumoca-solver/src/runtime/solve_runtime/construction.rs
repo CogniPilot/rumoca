@@ -354,6 +354,19 @@ impl SolveRuntime {
         )?;
         let initial_scalar_jacobian =
             to_scalar_program_block(&model.artifacts.initialization.residual_jacobian_v)?;
+        // A settled initial Jacobian can execute the binding and algebraic
+        // programs as well as the initial rows themselves.
+        let initial_scales_repeatable = [
+            &initial_scalar_residual,
+            &initial_scalar_jacobian,
+            model.problem.initialization.update_rhs(),
+            &implicit_scalar_programs,
+            &implicit_projection_scalar_jacobian,
+            &implicit_full_jacobian_v,
+        ]
+        .into_iter()
+        .chain(model.artifacts.initialization.update_jacobian_v.as_ref())
+        .all(solve::ScalarProgramBlock::success_can_be_reused);
         let initial_residual_jacobian_v = EvaluationDirectional::prepare(
             "initial_residual_jacobian_v",
             initial_scalar_jacobian,
@@ -590,6 +603,7 @@ impl SolveRuntime {
             implicit_jacobian_v,
             continuous_structural,
             initialization_structural,
+            initial_scales_repeatable,
             algebraic_newton_caches,
             solver_variable_scales: model.solver_variable_scales().into(),
             state_jacobian_memo,

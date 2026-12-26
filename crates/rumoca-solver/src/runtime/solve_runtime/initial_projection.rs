@@ -219,6 +219,10 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
         )
     }
 
+    fn initial_scales_repeatable(&self) -> bool {
+        self.runtime.scalar.initial_scales_repeatable
+    }
+
     fn initial_residual_len(&self) -> usize {
         self.runtime.scalar.initial_scalar_residual.source().len()
     }

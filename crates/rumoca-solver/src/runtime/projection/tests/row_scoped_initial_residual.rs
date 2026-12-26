@@ -7,6 +7,9 @@ use super::*;
 struct OpenTankRowsModel {
     plan: solve::AlgebraicProjectionPlan,
     complete_reads: Cell<usize>,
+    products: Cell<usize>,
+    repeatable: bool,
+    direct_enthalpy: bool,
 }
 
 impl OpenTankRowsModel {
@@ -28,6 +31,9 @@ impl OpenTankRowsModel {
                 .into(),
             },
             complete_reads: Cell::new(0),
+            products: Cell::new(0),
+            repeatable: true,
+            direct_enthalpy: false,
         }
     }
 
@@ -105,12 +111,37 @@ impl AlgebraicProjectionModel for OpenTankRowsModel {
         self.rows(y, rows, out)
     }
 
+    fn initial_scales_repeatable(&self) -> bool {
+        self.repeatable
+    }
+
     fn initial_residual_len(&self) -> usize {
         2
     }
 
     fn initial_target(&self, row_idx: usize) -> Option<solve::ScalarSlot> {
         Some(solve::scalar_slot_y(row_idx))
+    }
+
+    fn eval_initial_residual_row(
+        &self,
+        row: usize,
+        y: &[f64],
+        _p: &[f64],
+        _t: f64,
+    ) -> Result<Option<f64>, RuntimeSolveError> {
+        Ok((self.direct_enthalpy && row == 1).then(|| y[1] / y[0] - 3.0))
+    }
+
+    fn eval_initial_target_value(
+        &self,
+        row: usize,
+        _target: usize,
+        y: &[f64],
+        _p: &[f64],
+        _t: f64,
+    ) -> Result<Option<f64>, RuntimeSolveError> {
+        Ok((self.direct_enthalpy && row == 1).then(|| 3.0 * y[0]))
     }
 
     fn eval_initial_jacobian_v(
@@ -122,6 +153,7 @@ impl AlgebraicProjectionModel for OpenTankRowsModel {
         rows: Option<&[usize]>,
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        self.products.set(self.products.get() + 1);
         out[0] = v[0];
         if rows.is_none_or(|rows| rows.contains(&1)) {
             out[1] = v[1] / y[0] - y[1] * v[0] / (y[0] * y[0]);
@@ -176,4 +208,30 @@ fn the_open_tank_fixture_states_one_continuous_system() {
     assert_eq!(model.implicit_target(1), Some(solve::scalar_slot_y(1)));
     assert_eq!(model.algebraic_projection_plan().blocks.len(), 2);
     assert_eq!(model.target_name_for_row(0), None);
+}
+
+#[test]
+fn a_stable_pass_uses_its_measured_scales_with_a_fresh_complete_residual() {
+    for (repeatable, expected) in [(true, 2), (false, 4)] {
+        let mut model = OpenTankRowsModel::new();
+        model.repeatable = repeatable;
+        let mass = 2.0 + 1.5e-10;
+        let mut y = [mass, 3.0 * mass];
+        project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &model.plan, 1e-10).unwrap();
+        assert_eq!(model.complete_reads.get(), 1);
+        assert_eq!(model.products.get(), expected);
+    }
+}
+
+#[test]
+fn a_subtolerance_assignment_discards_earlier_block_measures() {
+    let mut model = OpenTankRowsModel::new();
+    model.direct_enthalpy = true;
+    let mass = 2.0 + 1.5e-10;
+    let mut y = [mass, 3.0 * mass + 1e-11];
+    project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &model.plan, 1e-10).unwrap();
+    assert_eq!(y[1], 3.0 * mass);
+    assert_eq!(model.complete_reads.get(), 1);
+    // One mass Jacobian before assignment and both blocks at the final point.
+    assert_eq!(model.products.get(), 3);
 }

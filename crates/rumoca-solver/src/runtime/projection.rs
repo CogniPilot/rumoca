@@ -531,6 +531,12 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
     fn initial_residual_len(&self) -> usize;
     fn initial_target(&self, row_idx: usize) -> Option<solve::ScalarSlot>;
 
+    /// Whether a successful block scale measurement may be used for the
+    /// final residual at the same point, with no intervening writes.
+    fn initial_scales_repeatable(&self) -> bool {
+        false
+    }
+
     /// Compiler-derived structure for one initialization projection block.
     fn initial_projection_block_structure(
         &self,
@@ -1759,6 +1765,10 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
     ) -> Result<(), RuntimeSolveError> {
         let (y, p) = self.split_values(values)?;
         self.model.eval_initial_residual(y, p, t, rows, out)
+    }
+
+    fn initial_scales_repeatable(&self) -> bool {
+        self.model.initial_scales_repeatable()
     }
 
     fn initial_residual_len(&self) -> usize {

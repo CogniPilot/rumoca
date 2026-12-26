@@ -279,9 +279,11 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
     let projection_indices = initial_plan_projection_indices(plan);
     let projection_rows = initial_plan_rows(plan);
     if projection_rows.is_empty() {
-        return finish_initial_projection(model, y, p, t, plan, tol);
+        return finish_initial_projection(model, y, p, t, plan, tol, &[]);
     }
+    let mut measured = Vec::new();
     for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
+        measured.clear();
         seed_nonfinite_projection_values(y, &projection_indices);
         // The first pass starts from the seed, where a row outside a block's
         // read cone may be undefined (an enthalpy `H = m*h` at a startless
@@ -298,14 +300,27 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
         for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
             #[cfg(rumoca_qualification)]
             let _qualification = crate::qualification::enter("initial", t, block_index, iteration);
-            let update = project_initial_block(model, y, p, t, block, block_index, tol)?;
-            changed |= update.changed;
+            match project_initial_block(model, y, p, t, block, block_index, tol)? {
+                InitialBlockStep::Measured(scales) => measured.push(scales),
+                InitialBlockStep::Attempt(update) => {
+                    // Even a sub-tolerance singleton can write new bits.
+                    measured.clear();
+                    changed |= update.changed;
+                }
+            }
         }
         if !changed {
             break;
         }
     }
-    finish_initial_projection(model, y, p, t, plan, tol)
+    if !model.initial_scales_repeatable()
+        || projection_indices
+            .iter()
+            .any(|&index| !y[index].is_finite())
+    {
+        measured.clear();
+    }
+    finish_initial_projection(model, y, p, t, plan, tol, &measured)
 }
 
 /// Accept the projected coordinates when the complete initialization residual
@@ -317,6 +332,7 @@ fn finish_initial_projection<M: AlgebraicProjectionModel>(
     t: f64,
     plan: &solve::AlgebraicProjectionPlan,
     tol: f64,
+    measured: &[Vec<f64>],
 ) -> Result<(), RuntimeSolveError> {
     let mut residual = vec![0.0; model.initial_residual_len()];
     seed_nonfinite_projection_values(y, &initial_plan_projection_indices(plan));
@@ -324,7 +340,7 @@ fn finish_initial_projection<M: AlgebraicProjectionModel>(
     if residual_converged(&residual, tol) {
         return Ok(());
     }
-    let residual_scales = initial_residual_scales(model, y, p, t, plan)?;
+    let residual_scales = initial_residual_scales(model, y, p, t, plan, measured)?;
     if scaled_residual_converged(&residual, &residual_scales, tol) {
         return Ok(());
     }
@@ -426,6 +442,14 @@ pub(super) fn initial_plan_rows(plan: &solve::AlgebraicProjectionPlan) -> Vec<us
         .collect()
 }
 
+#[derive(Debug)]
+pub(super) enum InitialBlockStep {
+    /// The block converged at its input point without writing coordinates.
+    Measured(Vec<f64>),
+    /// The block may have changed the point even when no further pass is due.
+    Attempt(ProjectionBlockUpdate),
+}
+
 pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     model: &M,
     y: &mut [f64],
@@ -434,8 +458,8 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     block: &solve::AlgebraicProjectionBlock,
     block_index: usize,
     tol: f64,
-) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
-    let mut changed = false;
+) -> Result<InitialBlockStep, RuntimeSolveError> {
+    let changed = false;
     let rows = &block.rows;
     let y_indices = &block.y_indices;
     let variable_scales = y_indices
@@ -456,13 +480,13 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     };
     require_square_projection_block(rows.len(), y_indices.len(), "initial")?;
     if rows.is_empty() || y_indices.is_empty() {
-        return Ok(ProjectionBlockUpdate {
+        return Ok(InitialBlockStep::Attempt(ProjectionBlockUpdate {
             changed,
             settled: !changed,
-        });
+        }));
     }
     if let Some(update) = project_initial_singleton_assignment(assignment_context, y, changed)? {
-        return Ok(update);
+        return Ok(InitialBlockStep::Attempt(update));
     }
     let mut residual = vec![0.0; model.initial_residual_len()];
     model.eval_initial_residual(y, p, t, Some(rows), &mut residual)?;
@@ -471,10 +495,10 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         .map(|row| initial_residual_at(&residual, *row, "algebraic projection block"))
         .collect::<Result<Vec<_>, _>>()?;
     if !selected.iter().all(|value| value.is_finite()) {
-        return Ok(ProjectionBlockUpdate {
+        return Ok(InitialBlockStep::Attempt(ProjectionBlockUpdate {
             changed: false,
             settled: false,
-        });
+        }));
     }
     let structure = model.initial_projection_block_structure(block_index);
     let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
@@ -485,10 +509,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         ..assignment_context
     };
     if scaled_residual_converged(&selected, &row_scales, tol) {
-        return Ok(ProjectionBlockUpdate {
-            changed: false,
-            settled: true,
-        });
+        return Ok(InitialBlockStep::Measured(row_scales));
     }
     tracing::debug!(
         target: "rumoca_solver::projection",
@@ -500,21 +521,17 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     if let Some(update) =
         project_initial_full_residual_singleton_assignment(&context, y, &selected, changed)?
     {
-        return Ok(update);
+        return Ok(InitialBlockStep::Attempt(update));
     }
     trace_initial_projection_block(model, rows, y_indices, &selected, &jacobian, tol);
     if rows.len() == 1 && relax_initial_block_from_row_targets(context, y, &selected, &jacobian)? {
-        return Ok(ProjectionBlockUpdate {
+        return Ok(InitialBlockStep::Attempt(ProjectionBlockUpdate {
             changed: true,
             settled: false,
-        });
+        }));
     }
     let update = solve_coupled_initial_block(context, y, &selected, jacobian)?;
-    changed |= update.changed;
-    Ok(ProjectionBlockUpdate {
-        changed,
-        settled: update.settled,
-    })
+    Ok(InitialBlockStep::Attempt(update))
 }
 
 fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(

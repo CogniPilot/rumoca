@@ -264,6 +264,7 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
     p: &[f64],
     t: f64,
     plan: &solve::AlgebraicProjectionPlan,
+    measured: &[Vec<f64>],
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let residual_len = model.initial_residual_len();
     let mut scales = (0..residual_len)
@@ -274,12 +275,21 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
                 .map_or(1.0, |index| model_variable_scale(model, index, y[index]))
         })
         .collect::<Vec<_>>();
-    for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-        let structure = model.initial_projection_block_structure(block_index);
-        let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
-        let structure = structure.map(solve::ColoredJacobianStructure::pattern);
-        let block_scales = initial_block_scales(model, y, block, &jacobian, structure).0;
-        for (&row, scale) in block.rows.iter().zip(block_scales) {
+    // Only the trailing, write-free run was measured at the final point.
+    let blocks = plan.blocks.scalar_blocks();
+    let first = blocks.len() - measured.len();
+    for (block_index, block) in blocks.iter().enumerate() {
+        let fresh;
+        let block_scales = if block_index < first {
+            let structure = model.initial_projection_block_structure(block_index);
+            let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
+            let structure = structure.map(solve::ColoredJacobianStructure::pattern);
+            fresh = initial_block_scales(model, y, block, &jacobian, structure).0;
+            &fresh
+        } else {
+            &measured[block_index - first]
+        };
+        for (&row, &scale) in block.rows.iter().zip(block_scales) {
             let Some(slot) = scales.get_mut(row) else {
                 return Err(RuntimeSolveError::solve_ir(format!(
                     "initial projection scale references row {row}, but the model has only \
