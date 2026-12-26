@@ -150,7 +150,7 @@ impl InitialUnknown {
 /// The coordinate space one model's initialization system solves over.
 pub(super) struct InitializationUnknownSpace<'a, 'dae> {
     view: dae::DaeView<'dae>,
-    ownership: &'a InitializationParameterOwnership<'dae>,
+    pub(super) ownership: &'a InitializationParameterOwnership<'dae>,
     derivatives: &'a ContinuousRowIndex<'dae>,
     states: HashMap<(u32, usize), usize>,
     /// How confident each state scalar's start is as a guess, keyed by Y-slot

@@ -104,3 +104,52 @@ fn compact_binder_condition_retains_dependencies_without_a_scalar_point() {
     end ConditionalParameterOrder;"#;
     simulate_branch(source, 3.0);
 }
+
+#[test]
+fn parameter_defined_at_initialization_seeds_scalar_and_array_history() {
+    let source = r#"
+model DerivedStart
+  parameter Integer seed(fixed=false);
+  parameter Integer fixedSeed=5;
+  parameter Boolean useOther=false;
+  discrete Integer direct(start=seed, fixed=true);
+  discrete Integer vector[2](start={seed,seed+20}, each fixed=true);
+  Real z = direct + sum(vector);
+initial equation
+  seed = if useOther then 9 else fixedSeed;
+equation
+  when {initial(), sample(.1,.1)} then
+    direct = pre(direct) + 1;
+    vector = pre(vector) + {1,1};
+  end when;
+end DerivedStart;
+"#;
+    let compiled = Compiler::new()
+        .model("DerivedStart")
+        .compile_str(source, "DerivedStart.mo")
+        .unwrap();
+    for execution_policy in [SimExecutionPolicy::Interpreter, SimExecutionPolicy::Auto] {
+        for (use_other, seed) in [(false, 5.0), (true, 9.0)] {
+            let result = simulate_dae(
+                &compiled.dae,
+                &SimOptions {
+                    t_end: 0.24,
+                    dt: Some(0.01),
+                    execution_policy,
+                    param_overrides: vec![("useOther".into(), f64::from(use_other))],
+                    ..SimOptions::default()
+                },
+            )
+            .unwrap();
+            for (name, offset) in [("direct", 0.0), ("vector[1]", 0.0), ("vector[2]", 20.0)] {
+                let channel = result.names.iter().position(|n| n == name).unwrap();
+                assert_eq!(result.data[channel][0], seed + offset + 1.0, "{name}");
+                assert_eq!(
+                    result.data[channel].last(),
+                    Some(&(seed + offset + 3.0)),
+                    "{name}"
+                );
+            }
+        }
+    }
+}

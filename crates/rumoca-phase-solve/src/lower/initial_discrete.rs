@@ -17,7 +17,6 @@ use rumoca_ir_solve as solve;
 use std::collections::BTreeSet;
 
 use super::initial_given_states::{StartKnowledge, start_knowledge};
-use super::initial_parameters::InitializationParameterOwnership;
 use super::initial_projection::{self, InitializationUnknownSpace};
 use super::initialization::InitializationUpdates;
 use super::{ScalarRows, variable_scalar_slot};
@@ -82,7 +81,7 @@ pub(super) fn lower_initial_discrete_values<'dae>(
     Ok(InitializationUpdates { rows, targets })
 }
 
-/// Lower each discrete coordinate whose `start` reads a settable parameter
+/// Lower each discrete coordinate whose `start` reads a runtime parameter
 /// into initialization update rows, as an initial-algorithm value is lowered.
 ///
 /// A discrete coordinate's `start` is its value before the initialization
@@ -95,9 +94,10 @@ pub(super) fn lower_initial_discrete_values<'dae>(
 pub(super) fn lower_parameter_discrete_starts<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
-    ownership: &InitializationParameterOwnership<'dae>,
+    space: &InitializationUnknownSpace<'_, 'dae>,
     updates: &mut InitializationUpdates,
 ) -> Result<(), LowerError> {
+    let ownership = space.ownership;
     let defined: BTreeSet<u32> = view
         .initial_discrete_values()
         .map(|definition| definition.target().index())
@@ -122,10 +122,20 @@ pub(super) fn lower_parameter_discrete_starts<'dae>(
             .ok_or_else(|| LowerError::contract("a discrete start has no scalar values", span))?;
         for scalar in 0..variable.scalar_count() {
             let start_scalar = if start_count == 1 { 0 } else { scalar };
-            if start_knowledge(view, ownership, Some((start, start_scalar)), &mut cache)
-                != StartKnowledge::Parameters
-            {
-                continue;
+            match start_knowledge(view, ownership, Some((start, start_scalar)), &mut cache) {
+                StartKnowledge::Translation | StartKnowledge::Unknown => continue,
+                StartKnowledge::Parameters => {}
+                // A parameter's guess cannot seed pre(v). Follow the same
+                // proof as an explicit discrete initialization through all
+                // bindings that the projection may change (MLS §8.6).
+                StartKnowledge::InitializationParameters => {
+                    initial_projection::prove_initial_definition_reads(
+                        space,
+                        start,
+                        start_scalar,
+                        span,
+                    )?;
+                }
             }
             let program = ScalarCompiler::new(view, layout, None)
                 .with_parameter_substitutions(ownership.substitutions())
