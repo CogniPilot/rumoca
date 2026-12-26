@@ -111,6 +111,7 @@ where
 
     let mut accepted_lambda = 0.0;
     let mut step = INITIAL_CONTINUATION_STEP;
+    let mut endpoint_rejected = false;
     for _ in 0..MAX_CONTINUATION_ATTEMPTS {
         if accepted_lambda == 1.0 {
             p[lambda_index] = 1.0;
@@ -123,10 +124,7 @@ where
         match solve_at_lambda(y, p) {
             Ok(()) => {
                 accepted_lambda = candidate_lambda;
-                step = f64::min(
-                    f64::max(step * 1.5, MIN_CONTINUATION_STEP),
-                    1.0 - accepted_lambda,
-                );
+                step = next_step(accepted_lambda, step, endpoint_rejected);
             }
             Err(source) => {
                 if matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
@@ -136,6 +134,7 @@ where
                 }
                 y.copy_from_slice(&checkpoint);
                 p.copy_from_slice(&checkpoint_p);
+                endpoint_rejected |= candidate_lambda == 1.0;
                 step *= 0.5;
                 if step < MIN_CONTINUATION_STEP {
                     y.copy_from_slice(&original_y);
@@ -152,6 +151,20 @@ where
         "initial homotopy continuation exceeded {MAX_CONTINUATION_ATTEMPTS} attempts at \
          lambda={accepted_lambda:.9} step={step:.3e}"
     )))
+}
+
+/// A successful midpoint following a failed endpoint would otherwise
+/// immediately propose the same endpoint again. After that rejection, cap
+/// growth at half the remaining interval while it can still accommodate
+/// two steps. The final step always solves the actual system at λ = 1.
+fn next_step(accepted: f64, step: f64, endpoint_rejected: bool) -> f64 {
+    let remaining = 1.0 - accepted;
+    let limit = if endpoint_rejected && remaining >= 2.0 * MIN_CONTINUATION_STEP {
+        remaining * 0.5
+    } else {
+        remaining
+    };
+    (step * 1.5).max(MIN_CONTINUATION_STEP).min(limit)
 }
 
 /// Alternate `project` with the discrete assignments `dependents` until the
@@ -303,18 +316,22 @@ mod tests {
         }
     }
 
-    #[test]
-    fn no_homotopy_projection_applies_runtime_dependents_before_initial_rows() {
-        let model = StepLimitedModel::new();
-        model.accepted_lambda.set(3.0);
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: false,
+    fn initial_plan(iterates_discretes: bool) -> solve::InitializationProjectionPlan {
+        solve::InitializationProjectionPlan {
+            iterates_discretes,
             blocks: vec![solve::InitializationProjectionBlock {
                 rows: vec![0],
                 unknowns: vec![solve::scalar_slot_y(0)],
                 scales: vec![solve::InitializationUnknownScale::Solver],
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn no_homotopy_projection_applies_runtime_dependents_before_initial_rows() {
+        let model = StepLimitedModel::new();
+        model.accepted_lambda.set(3.0);
+        let plan = initial_plan(false);
         let mut y = [0.0];
         let mut p = [0.0];
         let mut calls = 0;
@@ -345,14 +362,7 @@ mod tests {
     #[test]
     fn no_homotopy_projection_reapplies_dependents_to_projected_coordinates() {
         let model = StepLimitedModel::new();
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: false,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(false);
         let mut y = [0.0];
         let mut p = [0.05, 0.0];
         let mut calls = 0;
@@ -382,14 +392,7 @@ mod tests {
     #[test]
     fn no_homotopy_projection_preserves_first_dependent_fault() {
         let model = StepLimitedModel::new();
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: false,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(false);
         let mut y = [-0.0_f64];
         let mut p = [0.0];
         let error = project_initial_variables_with_homotopy(
@@ -422,14 +425,7 @@ mod tests {
     #[test]
     fn no_homotopy_mixed_projection_still_settles_algebraic_dependent_discretes() {
         let model = StepLimitedModel::new();
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: true,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(true);
         let mut y = [0.0];
         let mut p = [0.05, 0.0];
         let mut calls = 0;
@@ -459,14 +455,7 @@ mod tests {
     #[test]
     fn no_homotopy_mixed_projection_still_refuses_discrete_cycles() {
         let model = StepLimitedModel::new();
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: true,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(true);
         let mut y = [0.0];
         let mut p = [0.05, 0.0];
         let error = project_initial_variables_with_homotopy(
@@ -498,20 +487,13 @@ mod tests {
         let model = StepLimitedModel::new();
         let mut y = vec![0.0];
         let mut p = vec![0.0];
-        let initial_plan = solve::InitializationProjectionPlan {
-            iterates_discretes: false,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(false);
 
         project_initial_variables_with_homotopy(
             super::super::InitialHomotopySystem {
                 model: &model,
                 t: 0.0,
-                plan: &initial_plan,
+                plan: &plan,
                 homotopy_parameter_index: Some(0),
                 tol: 1.0e-10,
                 max_iters: 32,
@@ -535,16 +517,47 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_endpoint_is_approached_from_the_interior_and_solved() {
+        let model = StepLimitedModel::new();
+        let mut y = [0.0];
+        let mut p = [1.0];
+        let mut accepted = 0.0;
+        let mut attempts = 0;
+        project_initial_variables_with_homotopy(
+            super::super::InitialHomotopySystem {
+                model: &model,
+                t: 0.0,
+                plan: &initial_plan(false),
+                homotopy_parameter_index: Some(0),
+                tol: 1e-10,
+                max_iters: 32,
+            },
+            &mut y,
+            &mut p,
+            |_, p| {
+                if p[0] == 1.0 {
+                    attempts += 1;
+                    if 1.0 - accepted > 2.0 * MIN_CONTINUATION_STEP {
+                        return Err(RuntimeSolveError::solve_ir(
+                            "endpoint outside convergence radius",
+                        ));
+                    }
+                }
+                accepted = p[0];
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(accepted, 1.0);
+        assert_eq!(p, [1.0]);
+        assert!((y[0] - 1.0).abs() <= 1e-10);
+    }
+
+    #[test]
     fn continuation_restores_discrete_coordinates_before_retry() {
         let model = StepLimitedModel::new();
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: false,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(false);
         let mut y = [0.0];
         let mut p = [1.0, 0.0];
         let mut accepted = 0.0;
@@ -584,14 +597,7 @@ mod tests {
     #[test]
     fn continuation_refuses_a_nonconverging_discrete_iteration_atomically() {
         let model = StepLimitedModel::new();
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: false,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(false);
         let mut y = [7.0];
         let mut p = [1.0, 0.0];
         let error = project_initial_variables_with_homotopy(
@@ -667,14 +673,7 @@ mod tests {
     #[test]
     fn admitted_backend_fault_aborts_continuation_without_losing_first_error() {
         let model = StepLimitedModel::new();
-        let plan = solve::InitializationProjectionPlan {
-            iterates_discretes: false,
-            blocks: vec![solve::InitializationProjectionBlock {
-                rows: vec![0],
-                unknowns: vec![solve::scalar_slot_y(0)],
-                scales: vec![solve::InitializationUnknownScale::Solver],
-            }],
-        };
+        let plan = initial_plan(false);
         let mut y = [-0.0_f64];
         // The initial discrete fixed point compares values: a NaN here would
         // fail convergence before continuation reaches the injected fault.
