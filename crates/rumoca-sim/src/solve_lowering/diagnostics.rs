@@ -28,7 +28,7 @@ pub enum SimulationDiagnosticError {
     SolveLowering(rumoca_phase_solve::LowerError),
     Solver(String),
     /// Retain the actual ME/numerical cause and its stage across the facade.
-    #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+    #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
     Simulation(crate::SimError),
     /// Explicit backend options are rejected before model or cache work.
     BackendOptions(rumoca_solver::BackendOptionsError),
@@ -55,7 +55,7 @@ impl SimulationDiagnosticError {
             Self::SolveLowering(error) => error.code(),
             Self::Solver(_) => EX001_SOLVER_FAILURE,
             Self::BackendOptions(_) => EX002_RUNTIME_PREPARATION,
-            #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+            #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
             Self::Simulation(_) => EX001_SOLVER_FAILURE,
             Self::RuntimePreparation { .. } => EX002_RUNTIME_PREPARATION,
             Self::InvalidOverride { .. } => EX003_INVALID_OVERRIDE,
@@ -65,7 +65,7 @@ impl SimulationDiagnosticError {
     pub fn diagnostic_label(&self) -> String {
         match self {
             Self::SolveLowering(_) => "Solve lowering failed here".to_string(),
-            #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+            #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
             Self::Simulation(_) => "simulation failure originates here".to_string(),
             Self::Solver(_) | Self::BackendOptions(_) | Self::RuntimePreparation { .. } => {
                 "simulation failure originates here".to_string()
@@ -92,7 +92,7 @@ impl SimulationDiagnosticError {
         match self {
             Self::SolveLowering(error) => error.source_span(),
             Self::Solver(_) | Self::BackendOptions(_) | Self::InvalidOverride { .. } => None,
-            #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+            #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
             Self::Simulation(_) => None,
             Self::RuntimePreparation { span, .. } => *span,
         }
@@ -118,7 +118,7 @@ impl std::fmt::Display for SimulationDiagnosticError {
             Self::SolveLowering(error) => write!(f, "{error}"),
             Self::Solver(error) => write!(f, "{error}"),
             Self::BackendOptions(error) => std::fmt::Display::fmt(error, f),
-            #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+            #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
             Self::Simulation(error) => std::fmt::Display::fmt(error, f),
             Self::RuntimePreparation { message, .. } => write!(f, "{message}"),
             Self::InvalidOverride { message } => write!(f, "{message}"),
@@ -131,14 +131,14 @@ impl std::error::Error for SimulationDiagnosticError {
         match self {
             Self::SolveLowering(error) => Some(error),
             Self::BackendOptions(error) => Some(error),
-            #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+            #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
             Self::Simulation(error) => Some(error),
             _ => None,
         }
     }
 }
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 impl From<crate::SimError> for SimulationDiagnosticError {
     fn from(error: crate::SimError) -> Self {
         match error {

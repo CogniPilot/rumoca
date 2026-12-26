@@ -1,7 +1,7 @@
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 use super::*;
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn batch_metadata_and_simulation_reuse_compilation_and_invalidate_edits() {
     let _guard = session_test_guard();
@@ -23,7 +23,7 @@ fn batch_metadata_and_simulation_reuse_compilation_and_invalidate_edits() {
     clear_source_root_cache().unwrap();
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn batch_selected_trace_options_preserve_column_order_and_overrides() {
     let _guard = session_test_guard();
@@ -64,7 +64,7 @@ fn batch_selected_trace_options_preserve_column_order_and_overrides() {
     clear_source_root_cache().unwrap();
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn interactive_scenario_parameters_match_the_authored_curve_and_reset() {
     let _guard = session_test_guard();
@@ -96,7 +96,7 @@ fn interactive_scenario_parameters_match_the_authored_curve_and_reset() {
     clear_source_root_cache().unwrap();
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn check_decay_steps_and_reset(
     session: &mut crate::WasmSimulationSession,
     gain: f64,
@@ -117,7 +117,7 @@ fn check_decay_steps_and_reset(
     }
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn interactive_session_reset_at_preserves_modelica_time_and_invalid_reset_state() {
     let _guard = session_test_guard();
@@ -150,7 +150,7 @@ fn interactive_session_reset_at_preserves_modelica_time_and_invalid_reset_state(
     clear_source_root_cache().unwrap();
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn check_absolute_resets(session: &mut crate::WasmSimulationSession, gain: f64) {
     for start in [0.0, 7.0, 7000.125] {
         session.reset_at(start).unwrap();
@@ -166,7 +166,7 @@ fn check_absolute_resets(session: &mut crate::WasmSimulationSession, gain: f64) 
     }
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn structured_interactive_options_match_legacy_and_interpreter_trace() {
     let _guard = session_test_guard();
@@ -224,7 +224,7 @@ fn structured_interactive_options_match_legacy_and_interpreter_trace() {
     clear_source_root_cache().unwrap();
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn interactive_session_applies_initial_inputs_before_initialization() {
     let _guard = session_test_guard();
@@ -257,7 +257,7 @@ fn interactive_session_applies_initial_inputs_before_initialization() {
     clear_source_root_cache().unwrap();
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_simulate_model_wrapper_returns_time_series_payload() {
     let _guard = session_test_guard();
@@ -321,7 +321,7 @@ fn test_simulate_model_wrapper_returns_time_series_payload() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 // SPEC_0021: Exception - native kernel schedule exposure is validated through
 // the full wasm preparation payload in one regression.
@@ -427,7 +427,7 @@ fn test_prepare_gpu_simulation_exposes_native_kernel_schedules() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_rejects_algebraic_projection() {
     let _guard = session_test_guard();
@@ -455,7 +455,7 @@ fn test_prepare_gpu_simulation_rejects_algebraic_projection() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_rejects_events() {
     let _guard = session_test_guard();
@@ -482,7 +482,7 @@ fn test_prepare_gpu_simulation_rejects_events() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_separates_output_and_fixed_step_intervals() {
     let _guard = session_test_guard();
@@ -512,7 +512,7 @@ fn test_prepare_gpu_simulation_separates_output_and_fixed_step_intervals() {
 /// variables they determine before integration starts. Structured (for-loop) initial
 /// equations that directly determine array states are planned through the reduced
 /// initialization projection, so their solved values appear in the exported y0.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_solves_structured_initial_equations() {
     let _guard = session_test_guard();
@@ -590,7 +590,7 @@ fn test_prepare_gpu_simulation_solves_structured_initial_equations() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_exposes_input_slots() {
     let _guard = session_test_guard();
@@ -634,7 +634,7 @@ fn test_prepare_gpu_simulation_exposes_input_slots() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_update_gpu_parameters_refreshes_parameter_bound_arrays() {
     let _guard = session_test_guard();
@@ -687,7 +687,7 @@ fn test_update_gpu_parameters_refreshes_parameter_bound_arrays() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_exposes_scalar_chunk_output_indices() {
     let _guard = session_test_guard();
@@ -733,14 +733,14 @@ fn test_prepare_gpu_simulation_exposes_scalar_chunk_output_indices() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[derive(Clone, Copy)]
 enum GpuKernelOutputKind {
     Native,
     ScalarChunk,
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn assert_gpu_entry_prefixes(
     payload: &serde_json::Value,
     layout_pointer: &str,
@@ -767,7 +767,7 @@ fn assert_gpu_entry_prefixes(
     );
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn assert_gpu_kernel_entry_kinds(
     kernels: &[serde_json::Value],
     entry_prefix: &str,
@@ -820,7 +820,7 @@ fn assert_gpu_kernel_entry_kinds(
     }
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn has_native_map_kernel(
     kernels: &[serde_json::Value],
     entry_prefix: &str,
@@ -840,7 +840,7 @@ fn has_native_map_kernel(
     })
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn has_scalar_chunk_output_indices(
     kernels: &[serde_json::Value],
     entry_prefix: &str,
@@ -863,7 +863,7 @@ fn has_scalar_chunk_output_indices(
     })
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn has_native_map_family(
     families: &[serde_json::Value],
     output_start: u64,
@@ -884,7 +884,7 @@ fn has_native_map_family(
     })
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn has_dense_output_stride(value: &serde_json::Value, stride: i64) -> bool {
     value
         .pointer("/output_map/strides")
@@ -899,7 +899,7 @@ fn has_dense_output_stride(value: &serde_json::Value, stride: i64) -> bool {
         })
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_simulate_model_wrapper_surfaces_velocity_series_for_reinit_model() {
     let _guard = session_test_guard();
@@ -987,7 +987,7 @@ fn test_simulate_model_wrapper_surfaces_velocity_series_for_reinit_model() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_simulate_model_wrapper_advances_after_relation_root_crossing() {
     let _guard = session_test_guard();
@@ -1041,12 +1041,12 @@ fn test_simulate_model_wrapper_advances_after_relation_root_crossing() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-/// The lazy-diffsol path end-to-end (native): the main module lowers a model to
+/// The lazy-bdf path end-to-end (native): the main module lowers a model to
 /// correlated FMI JSON (`lower_model_to_solve_json`), and that JSON deserializes and
-/// simulates with diffsol — proving the JSON the addon receives is complete.
-#[cfg(feature = "sim-diffsol")]
+/// simulates with bdf — proving the JSON the addon receives is complete.
+#[cfg(feature = "sim-bdf")]
 #[test]
-fn lower_to_solve_json_feeds_diffsol_simulation() {
+fn lower_to_solve_json_feeds_bdf_simulation() {
     let _guard = session_test_guard();
     let source = "model Decay\n  parameter Real k = 1.0;\n  Real x(start = 1.0);\nequation\n  der(x) = -k * x;\nend Decay;\n";
 
@@ -1070,7 +1070,7 @@ fn lower_to_solve_json_feeds_diffsol_simulation() {
         dt: Some(0.05),
         ..Default::default()
     };
-    let result = rumoca_sim::simulate_fmi_component(component, &opts).expect("diffsol simulation");
+    let result = rumoca_sim::simulate_fmi_component(component, &opts).expect("bdf simulation");
     let xi = result
         .names
         .iter()
@@ -1083,7 +1083,7 @@ fn lower_to_solve_json_feeds_diffsol_simulation() {
     );
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn session_binding_names_the_command_of_an_unexpected_reply() {
     let error = crate::simulation_session_api::unexpected_event(
@@ -1093,7 +1093,7 @@ fn session_binding_names_the_command_of_an_unexpected_reply() {
     assert!(error.message().contains("`get`"), "{error}");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn event_equations_hold_condition_history_until_algebraics_settle() {
     let _guard = session_test_guard();
@@ -1122,7 +1122,7 @@ fn event_equations_hold_condition_history_until_algebraics_settle() {
     assert!(checked > 0);
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn relation_mode_search_propagates_candidate_runtime_aliases() {
     let _guard = session_test_guard();
@@ -1146,7 +1146,7 @@ fn relation_mode_search_propagates_candidate_runtime_aliases() {
     assert!(checked > 0);
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn interactive_switch_skips_inactive_index_and_checks_active_index() {
     let _guard = session_test_guard();
@@ -1173,7 +1173,7 @@ fn interactive_switch_skips_inactive_index_and_checks_active_index() {
     }
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn interactive_boolean_switch_retains_inactive_gather_after_function_call() {
     let _guard = session_test_guard();
@@ -1207,7 +1207,7 @@ fn interactive_boolean_switch_retains_inactive_gather_after_function_call() {
     }
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_emits_single_periodic_tick() {
     let _guard = session_test_guard();
@@ -1269,7 +1269,7 @@ fn test_prepare_gpu_simulation_emits_single_periodic_tick() {
     );
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_prepare_gpu_simulation_emits_ordered_algebraics_for_rc_circuit() {
     let _guard = session_test_guard();

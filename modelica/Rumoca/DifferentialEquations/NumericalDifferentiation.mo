@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.DifferentialEquations;
 package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one through five"
-  constant Real harmonic[5] = {1,3/2,11/6,25/12,137/60};
-  constant Real modification[5] = {-0.185,-1/9,-0.0823,-0.0415,0};
-
   function interpolateHistory "Evaluate the polynomial through the retained sample points"
     input Real nodes[:];
     input Real states[size(nodes,1),:];
@@ -38,7 +35,7 @@ package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one 
     output Real scale, errorCoefficient;
   protected
     Integer order = max(1,used-1);
-    Real kappa, alpha, binomial, signedWeight;
+    Real weights[3], binomial, signedWeight;
     Real known[size(states,2)], sampled[5,size(states,2)];
   algorithm
     assert(used >= 1 and used <= size(nodes,1) and order <= 5,
@@ -50,8 +47,7 @@ package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one 
       errorCoefficient := 0.5;
       return;
     end if;
-    kappa := if useNDF then modification[order] else 0;
-    alpha := harmonic[order]*(1-kappa);
+    weights := BackwardDifferences.coefficients(order,useNDF);
     sampled := zeros(5,size(states,2));
     for j in 1:5 loop
       if j <= order then
@@ -70,9 +66,9 @@ package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one 
       end if;
     end for;
     predictor := interpolateHistory(nodes,states,h,used);
-    base := (-known-kappa*harmonic[order]*predictor)/alpha;
-    scale := h/alpha;
-    errorCoefficient := kappa*harmonic[order] + 1/(order+1);
+    base := (-known+(weights[2]-weights[1])*predictor)/weights[2];
+    scale := h/weights[2];
+    errorCoefficient := weights[3];
   end formula;
 
   function nextStep "Compare projected step widths at neighboring orders"
@@ -84,7 +80,7 @@ package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one 
     output Real suggestedStep;
     output Integer suggestedOrder;
   protected
-    Real nextPredictor[size(past,2)], coefficient, norm, width;
+    Real nextPredictor[size(past,2)], weights[3], norm, width;
     Boolean regular;
   algorithm
     // Compare orders only after recent samples share the accepted step width.
@@ -95,11 +91,10 @@ package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one 
     for candidate in 1:5 loop
       if regular and candidate <= available and abs(candidate-degree) == 1 then
         nextPredictor := interpolateHistory(nodes,past,h,candidate+1);
-        coefficient := 1/(candidate+1) +
-          (if useNDF then modification[candidate]*harmonic[candidate] else 0);
-        norm := errorNorm(coefficient*(xNext-nextPredictor),past[1,:],xNext,atol,rtol);
-        width := h*(if norm == 0 then 2 else min(2,max(0.2,0.9*norm^(-1.0/(candidate+1)))));
-        if width > 1.15*suggestedStep then
+        weights := BackwardDifferences.coefficients(candidate,useNDF);
+        norm := errorNorm(weights[3]*(xNext-nextPredictor),past[1,:],xNext,atol,rtol);
+        width := h*BackwardDifferences.stepFactor(norm,candidate);
+        if width > BackwardDifferences.orderThreshold(suggestedStep) then
           suggestedStep := width;
           suggestedOrder := candidate;
         end if;
@@ -161,8 +156,7 @@ package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one 
       (xNext,endDerivative,converged) := implicitStage(f,t+trial,base,predictor,scale,
         identity(size(x,1))-scale*J,tolerance);
       norm := if converged then errorNorm(coefficient*(xNext-predictor),x,xNext,atol,rtol) else 1e300;
-      suggestedStep := trial*(if not converged then 0.5 else if norm == 0 then 2
-        else min(2,max(0.2,0.9*norm^(-1.0/(max(1,degree)+1)))));
+      suggestedStep := trial*(if not converged then 0.5 else BackwardDifferences.stepFactor(norm,max(1,degree)));
       if norm <= 1 then
         acceptedStep := trial;
         (suggestedStep,suggestedOrder) := nextStep(nodes,past,xNext,trial,atol,rtol,degree,available,

@@ -20,7 +20,22 @@ workspace and lockfile live in `benches/solvers/diffsol`. Its pinned Git
 dependency is fetched on the first comparison. Ordinary Rumoca builds and
 other xtask commands do not resolve that dependency.
 
-The Modelica steps are compiled to C. The driver retains accepted history and
+The JSON report includes six comparisons against four reference methods.
+Tsitouras, TR-BDF2 and ESDIRK34 use their counterparts in Diffsol. The
+Modelica BDF and NDF formulas and the production Rumoca BDF integrator
+each run against Diffsol BDF. Dormand–Prince and Rosenbrock2 also report
+absolute results. Use `--runtime PATH` to reuse an existing build of
+`rumoca-bdf-benchmark`.
+
+- `comparisons` pairs solves at equal requested tolerances.
+- `work_precision` treats each tolerance as an absolute error budget. Each
+  side independently selects its fastest measured run under the budget.
+  The report includes both actual errors and requested tolerances. If a
+  side never met the budget its run and the speed ratio are `null`.
+- `results` contains the individual measurements. A failed or invalid run
+  appears in `failures` and the command exits unsuccessfully.
+
+Speed ratios above one favor Rumoca. The Modelica steps are compiled to C. The driver retains accepted history and
 calls the generated solver functions. Diffsol uses its dense Faer LU for the
 implicit methods on these small systems. Both executables repeat each whole
 solve in five timed samples after one warm-up. The output gives best and worst
@@ -60,3 +75,24 @@ at the six checkpoints above. Both solvers use the exact implicit Jacobian.
 Rumoca uses a componentwise maximum error and SUNDIALS uses its weighted
 RMS error. Compare timings across the tolerance sweep at matched measured
 trajectory errors.
+
+## Reading the paired results
+
+The JSON `comparisons` array reports reference time divided by Rumoca time.
+A value above one means Rumoca ran faster. The two checkpoint errors and
+accepted-step counts accompany each ratio. `results` contains all raw runs,
+including methods without an exact reference. A failed run is recorded in
+`failures` and sets a nonzero exit status.
+
+| Rumoca method | Diffsol comparison |
+| --- | --- |
+| Production BDF plugin | BDF with the NDF modification |
+| Modelica BDF and NDF | BDF with the NDF modification |
+| Modelica TR-BDF2 | TR-BDF2 |
+| Modelica ESDIRK34 | ESDIRK34 |
+| Modelica Tsitouras | Tsit45 |
+
+The production plugin runs through the standalone ODE driver with an analytic
+Jacobian. Its Rust runner and the reference use the same workload module.
+The Modelica entries run through the generated C harness. Supply
+`--runtime PATH` to reuse a built `rumoca-bdf-benchmark` executable.

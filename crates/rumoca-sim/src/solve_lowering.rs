@@ -7,7 +7,7 @@
 
 mod diagnostics;
 mod entry;
-#[cfg(any(feature = "fmi", feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "fmi", feature = "solver-bdf", feature = "solver-rk45"))]
 mod fmi;
 mod linearization;
 mod overrides;
@@ -31,7 +31,7 @@ pub use entry::{
     lower_correlated_for_host_export, lower_dae_for_gpu_preparation,
     lower_dae_for_native_preparation, lower_dae_for_simulation, report_solve_lowering_warnings,
 };
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) use fmi::{admit_runtime_component, finish_component};
 #[cfg(feature = "fmi")]
 pub use fmi::{
@@ -51,11 +51,11 @@ pub use structure_report::{
     diagnose_structural_singularity, structural_report_for_dae,
 };
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) use entry::lower_correlated_for_simulation_with_stage_timing_and_param_overrides;
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) use fmi::{finish_runtime_fmi_artifact, lower_runtime_fmi_artifact};
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) use overrides::{apply_correlated_simulation_overrides, tunable_param_overrides};
 pub use overrides::{
     lower_correlated_for_lanes, lower_correlated_for_native_execution_with_overrides,

@@ -49,7 +49,7 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 rumoca-compile = { workspace = true }
 rumoca-ir-solve = { workspace = true }
-rumoca-sim = { workspace = true, features = ["solver-diffsol", "report"] }
+rumoca-sim = { workspace = true, features = ["solver-bdf", "report"] }
 rumoca-solver = { workspace = true }
 rumoca-worker = { workspace = true }
 # Used by the MSL tooling moved from xtask (zmq: OMC worker pool; nix: process

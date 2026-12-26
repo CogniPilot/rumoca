@@ -128,7 +128,7 @@ Rumoca is explicitly NOT:
 - a Modelica runtime — execution lives in solver/runtime crates;
 - UI-driven — no UI concern shapes compilation;
 - tied to a specific backend — MLIR, Cranelift, CasADi and the other execution
-  backends are equal consumers of the same Solve IR, and integrators (diffsol,
+  backends are equal consumers of the same Solve IR, and integrators (bdf,
   rk45) are equal hosts of the same FMI 3 ME contract.
 
 ### Hard Rule: Core Isolation
@@ -159,7 +159,7 @@ example workflows. To preserve the core/solver split:
 |---|---|
 | Core WASM build = parsing, semantics, DAE generation only | Provides DAE to any external solver/runtime |
 | Full WASM build with bundled solver = extension, not core | Solver inclusion is a feature flag, not a default |
-| WASM transitive dep graph MUST NOT pull in a solver backend by default | Enforced by `test_bind_wasm_default_graph_does_not_include_diffsol` in `architecture_hardening_test/main.rs` |
+| WASM transitive dep graph MUST NOT pull in a solver backend by default | Enforced by `test_bind_wasm_default_graph_does_not_include_solvers` in `architecture_hardening_test/main.rs` |
 
 ### Known Risk: Bundled-Solver Drift
 
@@ -168,7 +168,7 @@ optimize the DAE for that solver, creating hidden coupling.
 
 **Mitigation:**
 
-- Test the compiler with multiple solver backends (diffsol, rk45) and a
+- Test the compiler with multiple solver backends (bdf, rk45) and a
   solver-free path.
 - Keep concrete solver crates strictly below the Solve IR / FMI 3 ME contracts
   per [SPEC_0029 §12](SPEC_0029_CRATE_BOUNDARIES.md).

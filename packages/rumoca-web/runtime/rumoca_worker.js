@@ -429,7 +429,7 @@ self.onmessage = async (e) => {
                         break;
                     case 'rumoca.scenario.startSimulation':
                         if (!simulate_model) {
-                            throw new Error('Simulation not available in this WASM build. Rebuild with rumoca-sim (diffsol feature enabled).');
+                            throw new Error('Simulation not available in this WASM build. Rebuild with rumoca-sim (bdf feature enabled).');
                         }
                         if (typeof payload.sourceRoots === 'string' && payload.sourceRoots.trim() && payload.sourceRoots.trim() !== '{}') {
                             load_source_roots(payload.sourceRoots);

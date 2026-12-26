@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::source_root_api::sync_workspace_sources_with_cache_root_for_tests;
 
 mod compile_wire_tests;
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 mod compiled_model_tests;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-assignments"))]
 mod function_fold_scope_tests;
@@ -520,7 +520,7 @@ fn test_compile_to_json_valid_model() {
     );
 }
 
-#[cfg(any(feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_interactive_session_runs_pure_discrete_model_with_guarded_dynamic_subscript() {
     let _guard = session_test_guard();

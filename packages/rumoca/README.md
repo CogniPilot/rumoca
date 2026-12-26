@@ -10,7 +10,7 @@ package so the published npm package links back to the packaging workflow.
 npm run build
 npm run build:pack
 npm run build:release:core
-npm run build:release:sim-diffsol:pack
+npm run build:release:sim-bdf:pack
 npm run build:dev:full-web:rayon
 ```
 

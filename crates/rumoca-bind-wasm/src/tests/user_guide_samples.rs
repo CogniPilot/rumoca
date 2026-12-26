@@ -1,5 +1,5 @@
 //! Shared observers for the guide's actual JSON numerical front doors.
-#![cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#![cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 
 use serde_json::Value;
 

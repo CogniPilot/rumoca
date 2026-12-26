@@ -10,7 +10,7 @@
 //! * a compile failure from [`FailedPhase`] plus the structured balance
 //!   breakdown, never from the summary string;
 //! * a simulation failure from the [`SimError`] variant plus the
-//!   [`SimFailureStage`] the failing path in `rumoca-solver-diffsol` attached;
+//!   [`SimFailureStage`] the failing path in `rumoca-solver-bdf` attached;
 //! * a harness failure from the typed run outcome the harness observed;
 //! * a resource-budget overrun from the harness's own measurement of a
 //!   declared per-model ceiling (Solve-IR serialized bytes, compile wall

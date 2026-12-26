@@ -6,7 +6,7 @@ use super::*;
 use crate::{SimOptions, SimSolverMode};
 
 const MODES: &[SimSolverMode] = &[
-    #[cfg(feature = "solver-diffsol")]
+    #[cfg(feature = "solver-bdf")]
     SimSolverMode::Bdf,
     #[cfg(feature = "solver-rk45")]
     SimSolverMode::RkLike,

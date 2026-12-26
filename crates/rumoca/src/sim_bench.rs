@@ -60,7 +60,7 @@ pub struct SimBenchArgs {
     #[arg(long)]
     pub(crate) rtol: Option<f64>,
 
-    /// Solver mode. Hot benchmarking uses the prepared BDF/diffsol path or the
+    /// Solver mode. Hot benchmarking uses the prepared BDF path or the
     /// reusable rk-like session, depending on this selection. Direct runs
     /// default to the model's `experiment(Solver)`, as `rumoca sim` does.
     #[arg(long, value_enum)]
@@ -80,7 +80,7 @@ pub struct SimBenchArgs {
 }
 
 /// Solver modes offered by `sim bench`. The reusable prepared hot path measured
-/// here is BDF/diffsol-only, so `rk-like` is intentionally not selectable (it
+/// here is BDF-only, so `rk-like` is intentionally not selectable (it
 /// would always be rejected); see [`SimBenchArgs::solver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum BenchSolverMode {

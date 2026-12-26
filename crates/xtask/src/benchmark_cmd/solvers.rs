@@ -10,15 +10,26 @@ pub(crate) struct Args {
     /// Use an existing Rumoca executable instead of building the release CLI.
     #[arg(long)]
     rumoca: Option<PathBuf>,
+    /// Use an existing production BDF benchmark executable.
+    #[arg(long)]
+    runtime: Option<PathBuf>,
     /// Number of solves per timed sample.
     #[arg(long)]
     repeats: Option<std::num::NonZeroU32>,
     /// Override the tolerance sweep, for example --tolerances 1e-4 1e-6.
-    #[arg(long, num_args = 1..)]
+    #[arg(long, num_args = 1.., value_parser = tolerance)]
     tolerances: Vec<String>,
     /// Include OrdinaryDiffEq Tsit5 using this Julia executable.
     #[arg(long)]
     julia: Option<PathBuf>,
+}
+
+fn tolerance(value: &str) -> Result<String, String> {
+    if value.parse::<f64>().is_ok_and(|v| v.is_finite() && v > 0.0) {
+        Ok(value.to_owned())
+    } else {
+        Err("expected a finite positive tolerance".to_owned())
+    }
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
@@ -29,7 +40,19 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         Some(path) => path
             .canonicalize()
             .with_context(|| format!("resolve {}", path.display()))?,
-        None => build(root, &target, "rumoca")?,
+        None => build(root, &target, "rumoca", "rumoca", Product::Binary)?,
+    };
+    let runtime = match &args.runtime {
+        Some(path) => path
+            .canonicalize()
+            .with_context(|| format!("resolve {}", path.display()))?,
+        None => build(
+            root,
+            &target,
+            "rumoca-solver-bdf",
+            "rumoca-bdf-benchmark",
+            Product::Example,
+        )?,
     };
     for problem in ["Stiff", "Oscillator"] {
         let mut step = Command::new("bash");
@@ -44,6 +67,8 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         &source.join("diffsol"),
         &work.join("diffsol"),
         "diffsol-benchmark",
+        "diffsol-benchmark",
+        Product::Binary,
     )?;
     let mut comparison = Command::new("python3");
     comparison
@@ -53,6 +78,8 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         .arg(work.join("Stiff/step_bench"))
         .arg("--oscillator")
         .arg(work.join("Oscillator/step_bench"))
+        .arg("--runtime")
+        .arg(runtime)
         .arg("--diffsol")
         .arg(reference);
     if let Some(count) = args.repeats {
@@ -67,7 +94,22 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     run_status(comparison)
 }
 
-fn build(root: &Path, target: &Path, name: &str) -> Result<PathBuf> {
+enum Product {
+    Binary,
+    Example,
+}
+
+fn build(
+    root: &Path,
+    target: &Path,
+    package: &str,
+    name: &str,
+    product: Product,
+) -> Result<PathBuf> {
+    let (kind, output) = match product {
+        Product::Binary => ("--bin", target.join("release")),
+        Product::Example => ("--example", target.join("release/examples")),
+    };
     let mut build = Command::new("cargo");
     build
         .current_dir(root)
@@ -76,14 +118,44 @@ fn build(root: &Path, target: &Path, name: &str) -> Result<PathBuf> {
             "--release",
             "--locked",
             "--package",
-            name,
-            "--bin",
+            package,
+            kind,
             name,
         ])
         .arg("--target-dir")
         .arg(target);
     run_status(build)?;
-    Ok(target
-        .join("release")
-        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+    Ok(output.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Cli, Commands,
+        verify_cmd::{VerifyArgs, VerifyCommand},
+    };
+    use clap::Parser;
+
+    #[test]
+    fn solver_benchmark_selects_the_reference_only_on_explicit_invocation() {
+        let invocation = ["xtask", "verify", "solver-benchmark"];
+        let args = ["--repeats", "3", "--tolerances", "1e-4", "1e-7"];
+        let cli = Cli::try_parse_from(invocation.into_iter().chain(args)).unwrap();
+        let Commands::Verify(VerifyArgs {
+            command: VerifyCommand::SolverBenchmark(benchmark),
+        }) = cli.command
+        else {
+            panic!("expected the solver benchmark");
+        };
+        assert_eq!(benchmark.repeats.unwrap().get(), 3);
+        assert_eq!(benchmark.tolerances, ["1e-4", "1e-7"]);
+        for bad in [
+            ["--repeats", "0"],
+            ["--tolerances", "0"],
+            ["--tolerances", "NaN"],
+            ["--tolerances", "inf"],
+        ] {
+            assert!(Cli::try_parse_from(invocation.into_iter().chain(bad)).is_err());
+        }
+    }
 }

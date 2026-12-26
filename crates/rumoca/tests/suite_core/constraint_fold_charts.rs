@@ -311,7 +311,7 @@ fn a_split_circle_switches_charts_and_completes_its_revolution_on_the_physical_b
 /// of the trajectory contract: the native BDF domain-retry regression and
 /// FMI derivative-handle discard controls exercise rejection independently.
 #[test]
-fn diffsol_keeps_a_fast_circle_on_its_physical_branch() {
+fn bdf_keeps_a_fast_circle_on_its_physical_branch() {
     let fast = SPLIT_CIRCLE_CHART.replace("vy(start = 1,", "vy(start = 3,");
     // Preserve the original model, time horizon, tolerances and physical bounds;
     // rejection coverage must not require a less accurate adaptive method.

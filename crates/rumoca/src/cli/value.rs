@@ -179,7 +179,7 @@ pub fn simulate_to_value(args: &SimCommandArgs, source: &str) -> Result<Value> {
     let sim_started = Instant::now();
     // Dispatch on `opts.solver_mode` (auto / bdf / rk-like) exactly like the
     // binary's direct-sim path. The plain `simulate_dae` alias resolves to the
-    // diffsol/BDF-only entry, so it would silently ignore `--solver`. The
+    // BDF-only entry, so it would silently ignore `--solver`. The
     // failure is rendered by the shared `[CODE] message` helper so the typed
     // error's SPEC_0008 code survives the conversion to `anyhow`.
     let sim = rumoca_sim::simulate_dae_with_diagnostics(result.dae.as_ref(), &opts)

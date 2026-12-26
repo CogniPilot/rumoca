@@ -427,7 +427,7 @@ mod tests {
     /// of the phase that raised them. Without the prefix, `rumoca-worker`'s
     /// `sim_error_diagnostic_code` can only re-derive the generic `EX002`
     /// fallback, so `--backend rk45` reported a different (and coarser) code
-    /// than `--backend diffsol` for the identical defect.
+    /// than `--backend bdf` for the identical defect.
     #[test]
     fn solve_lowering_failures_carry_their_phase_code() {
         let err =
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(code, "EL005");
         assert!(
             message.starts_with("[EL005] "),
-            "rk45 must tag the lowering code like diffsol does, got {message:?}"
+            "rk45 must tag the lowering code like bdf does, got {message:?}"
         );
     }
 

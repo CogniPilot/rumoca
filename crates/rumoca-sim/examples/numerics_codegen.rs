@@ -1,0 +1,157 @@
+//! Regenerate the numerical kernels through the normal Modelica → Solve → Rust
+//! pipeline. The compiler itself can then build from a source distribution
+//! without running a second copy of the compiler during Cargo builds.
+
+use std::{fmt::Write, fs, path::Path};
+
+use rumoca_compile::{
+    Session,
+    codegen::{SolveTemplateRenderer, templates::builtin_template_source},
+};
+
+struct Kernel<'a> {
+    name: &'a str,
+    inputs: usize,
+    outputs: usize,
+    expression: &'a str,
+}
+
+impl Kernel<'_> {
+    fn render(&self, compiler: &mut Session) -> String {
+        let Self {
+            name,
+            inputs,
+            outputs,
+            expression,
+        } = *self;
+        let width = inputs.max(outputs);
+        let pad = width - outputs;
+        let right = if pad == 0 {
+            expression.to_owned()
+        } else {
+            format!("cat(1, {expression}, zeros({pad}))")
+        };
+        let source = format!(
+            "model Kernel
+               import B = Rumoca.DifferentialEquations.BackwardDifferences;
+               Real x[{width}];
+             equation
+               der(x) = {right};
+             end Kernel;"
+        );
+        compiler.update_document("Kernel.mo", &source);
+        let compiled = compiler
+            .compile_model("Kernel")
+            .expect("compile numerical function");
+        let package =
+            rumoca_sim::lower_solve_package(&compiled.dae).expect("lower numerical function");
+        let artifacts = package.executable_artifacts().expect("kernel artifacts");
+        let renderer = SolveTemplateRenderer::new_owned_with_calls(
+            package.problem,
+            artifacts,
+            package.pure_calls,
+            "",
+        )
+        .unwrap();
+        let rust = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+        let options = format!(
+            "{{% set scalar_kernel = {{'name':'{name}', 'inputs': {inputs}, 'outputs': {outputs}, 'width': {width}}} %}}"
+        );
+        renderer
+            .render_with_name(&(options + rust), "Kernel")
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+}
+
+fn generate(root: &Path) -> String {
+    let mut compiler = Session::new(Default::default());
+    for file in [
+        "package.mo",
+        "DifferentialEquations/package.mo",
+        "DifferentialEquations/BackwardDifferences.mo",
+    ] {
+        compiler
+            .add_document(
+                file,
+                &fs::read_to_string(root.join("modelica/Rumoca").join(file)).unwrap(),
+            )
+            .unwrap();
+    }
+    let mut output =
+        String::from("// Generated from Rumoca.DifferentialEquations by numerics_codegen.\n");
+    for (name, inputs, outputs, expression) in [
+        ("order_threshold", 1, 1, "{B.orderThreshold(x[1])}"),
+        ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
+        ("step_factor", 3, 1, "{B.stepFactor(x[1],x[2],x[3])}"),
+        ("basis", 4, 2, "B.basis(x[1],x[2],{x[3],x[4]})"),
+        ("predict", 4, 2, "B.predict({x[1],x[2]},x[3],x[4])"),
+        ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),
+        ("correct", 4, 2, "B.correct(x[1],x[2],x[3],x[4])"),
+        (
+            "scaled_square",
+            4,
+            1,
+            "{B.scaledSquare(x[1],x[2],x[3],x[4])}",
+        ),
+        ("defect", 3, 1, "{B.defect(x[1],x[2],x[3])}"),
+        ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
+        ("first_step", 2, 1, "{B.firstStep(x[1],x[2])}"),
+        ("contraction", 2, 1, "{B.contraction(x[1],x[2])}"),
+        ("root_mean_square", 2, 1, "{B.rootMeanSquare(x[1],x[2])}"),
+        ("order_1", 0, 3, "B.coefficients(1,true)"),
+        ("order_2", 0, 3, "B.coefficients(2,true)"),
+        ("order_3", 0, 3, "B.coefficients(3,true)"),
+        ("order_4", 0, 3, "B.coefficients(4,true)"),
+        ("order_5", 0, 3, "B.coefficients(5,true)"),
+    ] {
+        let kernel = Kernel {
+            name,
+            inputs,
+            outputs,
+            expression,
+        };
+        let printed = kernel.render(&mut compiler);
+        writeln!(output).unwrap();
+        for line in printed.trim().lines().filter(|s| !s.trim().is_empty()) {
+            writeln!(output, "{}", line.trim_end()).unwrap();
+        }
+    }
+    output
+}
+
+fn regenerate(write: bool) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let file = root.join("crates/rumoca-solver-bdf/src/kernels.rs");
+    let expected = generate(&root);
+    if write {
+        fs::write(&file, expected).unwrap();
+    } else {
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            expected,
+            "stale kernels in {}. Regenerate with cargo run -p rumoca-sim --example numerics_codegen -- --write",
+            file.display()
+        );
+    }
+}
+
+fn main() {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    match args.as_slice() {
+        [] => regenerate(false),
+        [flag] if flag == "--check" => regenerate(false),
+        [flag] if flag == "--write" => regenerate(true),
+        [flag] if flag == "--help" || flag == "-h" => {
+            println!("numerics_codegen [--check | --write]");
+        }
+        _ => {
+            eprintln!("Usage: numerics_codegen [--check | --write]");
+            std::process::exit(2);
+        }
+    }
+}
+
+#[test]
+fn numerical_kernels_match_modelica() {
+    regenerate(false);
+}

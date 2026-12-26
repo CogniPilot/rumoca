@@ -54,7 +54,7 @@ async function loadingWidget(directives, failureAt = null) {
     .replace("    async function init() {", `
     window.buildTestWidget = buildWidget;
     loadWasm = async () => window.testWasm;
-    loadDiffsolDriver = async () => null;
+    loadBdfDriver = async () => null;
     async function init() {`), context);
   const widget = window.buildTestWidget({
     textContent: directives, className: "language-modelica interactive", parentElement: element(),

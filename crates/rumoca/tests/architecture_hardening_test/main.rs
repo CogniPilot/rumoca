@@ -66,7 +66,7 @@ fn test_sim_sources_use_ir_namespace_aliases() {
     let root = workspace_root();
     let sim_dirs = [
         root.join("crates/rumoca-solver/src"),
-        root.join("crates/rumoca-solver-diffsol/src"),
+        root.join("crates/rumoca-solver-bdf/src"),
         root.join("crates/rumoca-solver-rk45/src"),
     ];
 
@@ -86,12 +86,8 @@ fn test_sim_sources_use_ir_namespace_aliases() {
 }
 
 #[test]
-fn test_solver_diffsol_dag_boundary_no_flat_or_ast_dependency() {
-    for crate_name in [
-        "rumoca-solver",
-        "rumoca-solver-diffsol",
-        "rumoca-solver-rk45",
-    ] {
+fn test_solver_bdf_dag_boundary_no_flat_or_ast_dependency() {
+    for crate_name in ["rumoca-solver", "rumoca-solver-bdf", "rumoca-solver-rk45"] {
         let cargo_toml = workspace_root().join(format!("crates/{crate_name}/Cargo.toml"));
         let content = fs::read_to_string(&cargo_toml).expect("read sim Cargo.toml");
 
@@ -336,7 +332,7 @@ Author reminder: bind-wasm should route through session/tool crates."
         );
     }
 
-    for feature in ["sim-diffsol", "sim-rk45", "full-web"] {
+    for feature in ["sim-bdf", "sim-rk45", "full-web"] {
         assert!(
             manifest_declares_feature(&content, feature),
             "rumoca-bind-wasm must expose a `{feature}` feature so optional runtime surfaces are explicit"
@@ -368,8 +364,8 @@ fn test_bind_wasm_full_web_uses_browser_safe_solver_graph() {
         "full-web must include the browser-safe RK45 backend; found `{line}`"
     );
     assert!(
-        !line.contains("\"sim-diffsol\""),
-        "full-web must not pull the Diffsol/Pulp relaxed-SIMD graph into \
+        !line.contains("\"sim-bdf\""),
+        "full-web must not pull the BDF/Pulp relaxed-SIMD graph into \
 browser smoke builds; found `{line}`"
     );
 }
@@ -484,8 +480,8 @@ fn test_session_is_compile_only() {
         "rumoca-compile must depend on rumoca-phase-codegen for explicit codegen helpers"
     );
     assert!(
-        !manifest_declares_production_dependency(&content, "rumoca-solver-diffsol"),
-        "rumoca-compile must not depend on rumoca-solver-diffsol; concrete runtime backends belong outside the compile/session facade"
+        !manifest_declares_production_dependency(&content, "rumoca-solver-bdf"),
+        "rumoca-compile must not depend on rumoca-solver-bdf; concrete runtime backends belong outside the compile/session facade"
     );
     assert!(
         !manifest_declares_production_dependency(&content, "rumoca-web"),
@@ -576,7 +572,7 @@ Author reminder: keep visualization assets outside the runtime-contract crate."
         !workspace_root()
             .join("crates/rumoca-solver/src/with_diffsol")
             .exists(),
-        "rumoca-solver must not retain a with_diffsol backend tree; diffsol implementation belongs in rumoca-solver-diffsol"
+        "rumoca-solver must not retain a with_diffsol backend tree; BDF implementation belongs in rumoca-solver-bdf"
     );
 }
 
@@ -609,7 +605,7 @@ DAE-aware preparation should live in the owning phase crate, and concrete solver
 fn test_solver_crates_do_not_use_sim_core_facade_modules() {
     let root = workspace_root();
     let solver_dirs = [
-        root.join("crates/rumoca-solver-diffsol/src"),
+        root.join("crates/rumoca-solver-bdf/src"),
         root.join("crates/rumoca-solver-rk45/src"),
     ];
     let banned = [
@@ -706,23 +702,23 @@ target-specific execution/emission belongs in codegen or rumoca-exec-* crates: {
 /// - Both concrete solver crates have reached the final gate: Solve IR and its
 ///   evaluator are absent from every dependency table.
 #[test]
-fn test_solver_diffsol_crate_owns_backend_dependency() {
+fn test_solver_bdf_crate_owns_backend_dependency() {
     let root = workspace_root();
-    let cargo_toml = root.join("crates/rumoca-solver-diffsol/Cargo.toml");
-    let content = fs::read_to_string(&cargo_toml).expect("read rumoca-solver-diffsol Cargo.toml");
+    let cargo_toml = root.join("crates/rumoca-solver-bdf/Cargo.toml");
+    let content = fs::read_to_string(&cargo_toml).expect("read rumoca-solver-bdf Cargo.toml");
 
     assert!(
         section_contains_dependency(&content, "dependencies", "rumoca-solver"),
-        "rumoca-solver-diffsol must depend on rumoca-solver for the opaque FMI ME \
+        "rumoca-solver-bdf must depend on rumoca-solver for the opaque FMI ME \
 importer/host contract"
     );
     assert!(
         !manifest_declares_production_dependency(&content, "rumoca-sim"),
-        "rumoca-solver-diffsol must not depend on the rumoca-sim facade"
+        "rumoca-solver-bdf must not depend on the rumoca-sim facade"
     );
     assert!(
-        section_contains_dependency(&content, "dependencies", "diffsol"),
-        "rumoca-solver-diffsol must own the concrete diffsol dependency"
+        !manifest_declares_production_dependency(&content, "diffsol"),
+        "rumoca-solver-bdf must use Rumoca’s own numerical methods"
     );
     for banned in [
         "rumoca-ir-dae",
@@ -732,16 +728,16 @@ importer/host contract"
     ] {
         assert!(
             !manifest_declares_production_dependency(&content, banned),
-            "rumoca-solver-diffsol must not depend on {banned}; \
+            "rumoca-solver-bdf must not depend on {banned}; \
 DAE-to-Solve lowering belong upstream in rumoca-phase-solve"
         );
     }
     assert!(
         !manifest_declares_production_dependency(&content, "rumoca-web"),
-        "rumoca-solver-diffsol must not depend on rumoca-web"
+        "rumoca-solver-bdf must not depend on rumoca-web"
     );
 
-    for crate_name in ["rumoca-solver-diffsol", "rumoca-solver-rk45"] {
+    for crate_name in ["rumoca-solver-bdf", "rumoca-solver-rk45"] {
         let manifest = root.join(format!("crates/{crate_name}/Cargo.toml"));
         let manifest = fs::read_to_string(&manifest).expect("read concrete solver Cargo.toml");
         for banned in ["rumoca-ir-solve", "rumoca-eval-solve"] {
@@ -773,7 +769,7 @@ fn test_concrete_solver_sources_use_only_the_me_contract() {
     ];
     let mut offenders = Vec::new();
     for src in [
-        root.join("crates/rumoca-solver-diffsol/src"),
+        root.join("crates/rumoca-solver-bdf/src"),
         root.join("crates/rumoca-solver-rk45/src"),
     ] {
         let mut rs_files = Vec::new();
@@ -1285,7 +1281,7 @@ fn test_io_contract_crate_is_runtime_and_visualization_free() {
     for banned in [
         "rumoca-compile",
         "rumoca-solver",
-        "rumoca-solver-diffsol",
+        "rumoca-solver-bdf",
         "rumoca-solver-rk45",
         "rumoca-web",
         "tiny_http",
@@ -1364,7 +1360,7 @@ fn test_sim_facade_cross_crate_exports_are_curated() {
     assert!(
         !content.contains("pub use rumoca_solver::*")
             && !content.contains("pub use rumoca_phase_solve::*")
-            && !content.contains("pub use rumoca_solver_diffsol::*")
+            && !content.contains("pub use rumoca_solver_bdf::*")
             && !content.contains("pub use rumoca_solver_rk45::*")
             && !content.contains("pub use rumoca_web::*"),
         "rumoca-sim must not wildcard-forward lower-layer APIs"
@@ -1390,7 +1386,7 @@ fn test_codec_flatbuffers_crate_is_protocol_only() {
         "rumoca-codec",
         "rumoca-compile",
         "rumoca-solver",
-        "rumoca-solver-diffsol",
+        "rumoca-solver-bdf",
         "rumoca-solver-rk45",
         "rumoca-web",
         "tiny_http",
@@ -1877,11 +1873,7 @@ fn test_exec_wasm_consumes_solve_ir_not_dae_or_lowering_phase() {
 #[test]
 fn test_concrete_solver_crates_do_not_depend_on_eval_dae() {
     let root = workspace_root();
-    let checked_crates = [
-        "rumoca-solver",
-        "rumoca-solver-diffsol",
-        "rumoca-solver-rk45",
-    ];
+    let checked_crates = ["rumoca-solver", "rumoca-solver-bdf", "rumoca-solver-rk45"];
     let offenders: Vec<String> = checked_crates
         .iter()
         .filter_map(|crate_name| {

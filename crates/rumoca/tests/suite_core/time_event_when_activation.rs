@@ -111,7 +111,7 @@
 //! bug rather than two: before the fix the rk-like session happened to agree on
 //! the first two models only because they own no initial event at all, and
 //! adding a `when initial()` — which creates one — made it disagree exactly as
-//! the diffsol session did.
+//! the bdf session did.
 //!
 //! # Vector activations: one buffer per element
 //!
@@ -175,7 +175,7 @@
 //!   from 1 to 2 relative to the pre-change tree** on this shape. The cause is
 //!   the iteration split, not the guard — `omc` reaches the same answer as
 //!   rumoca whenever the two instants really are distinct — and it is the same
-//!   rk-like defect as the record below. The diffsol session leaves `y = 0` here,
+//!   rk-like defect as the record below. The bdf session leaves `y = 0` here,
 //!   before and after.
 //! * **A scheduled instant coinciding with a state crossing — REGRESSION
 //!   INTRODUCED EARLIER, same rk-like cause.** `when time > 0.5 then a = 1` beside
@@ -197,10 +197,10 @@
 //!   limit without carrying the continuous state across it, so a crossing that
 //!   lands on the instant is not yet true when the instant is handled. The
 //!   equivalent carry *is* in place on the backend-neutral driver kernel that
-//!   the diffsol session uses; that does not rescue this model, because on
+//!   the bdf session uses; that does not rescue this model, because on
 //!   `SimSolverMode::Bdf` neither `a` nor `b` fires at all, before or after this
-//!   change — a separate, pre-existing diffsol defect.
-//! * **The diffsol session and a located state crossing** (pre-existing). On
+//!   change — a separate, pre-existing bdf defect.
+//! * **The bdf session and a located state crossing** (pre-existing). On
 //!   `SimSolverMode::Bdf` a crossing over a continuous state is located far from
 //!   where `omc` puts it: `when x > 0.3 then y = 1` with `der(x) = 1` first
 //!   reads `y = 1` at `t = 0.7` rather than `0.3`, and the second branch of a
@@ -208,7 +208,7 @@
 //!   identical before and after this change, so it is that session's root
 //!   location and not the activation semantics; this file therefore names its
 //!   solver mode explicitly rather than asserting whatever the default happens
-//!   to be. [`the_diffsol_session_agrees_on_a_scheduled_instant`] pins the part
+//!   to be. [`the_bdf_session_agrees_on_a_scheduled_instant`] pins the part
 //!   of that session the schedule *does* reach.
 //! * **A scalar `initial()` inside a larger condition enables the whole
 //!   condition** (pre-existing). MLS §8.6 enables a when-clause during
@@ -253,7 +253,7 @@
 //!   not about `when` at all). `discrete Boolean b; b = time < 0.5; when b then
 //!   y = 1;` — `omc` gives `b = 1` until `t = 0.5` and `0` after. rumoca never
 //!   updates `b` at all on the rk-like session (`b = 0` throughout) and pins it
-//!   at `1` for the whole run on the diffsol one. Both `y` traces follow from
+//!   at `1` for the whole run on the bdf one. Both `y` traces follow from
 //!   `b`, so nothing here can be read as an activation claim, and no test below
 //!   asserts this shape.
 
@@ -266,8 +266,8 @@ use rumoca_sim::{SimOptions, SimResult, SimSolverMode, simulate_dae_with_diagnos
 /// refuses a model with no state equations. An unused integrator cannot move any
 /// `y`, so the OpenModelica values in the table are unaffected by it.
 ///
-/// The entry point matters: plain `simulate_dae` is the diffsol module's own
-/// function and runs diffsol whatever `solver_mode` says, so a test that used it
+/// The entry point matters: plain `simulate_dae` is the bdf module's own
+/// function and runs bdf whatever `solver_mode` says, so a test that used it
 /// would silently assert one backend while claiming the other. This dispatches
 /// on the mode, and the mode is the explicit rk-like session — the path the
 /// OpenModelica comparison in the module header was measured against.
@@ -763,7 +763,7 @@ fn an_initial_activation_still_runs_at_the_initial_event_on_either_session() {
 /// [`a_falling_time_condition_never_activates_on_either_session`]'s model — not
 /// because it applied §8.6, but because that model owns no initial event at all.
 /// Adding a `when initial()` creates one, and the rk-like session then ran the
-/// falling body at `t = 0` exactly as the diffsol session did.
+/// falling body at `t = 0` exactly as the bdf session did.
 ///
 /// omc: `z = 1` at `t = 0`, `y = 0` for the whole run, in both models.
 #[test]
@@ -1613,7 +1613,7 @@ equation
 end ReschedulingVector;
 ";
 
-/// The scheduled instant is the diffsol session's too, and it costs no state.
+/// The scheduled instant is the bdf session's too, and it costs no state.
 ///
 /// The module header records two ways that session diverges, both of them about
 /// the *start* instant. This pins the part it gets right, so neither record is
@@ -1630,7 +1630,7 @@ end ReschedulingVector;
 /// omc: `y = 0` through `t = 0.45`, `y = 1` from the right-limit row on, and
 /// `x = t` exactly throughout.
 #[test]
-fn the_diffsol_session_agrees_on_a_scheduled_instant() {
+fn the_bdf_session_agrees_on_a_scheduled_instant() {
     let compiled = rumoca::Compiler::new()
         .model("BdfScheduled")
         .compile_str(BDF_SCHEDULED, "time_event_when_activation.mo")
@@ -1651,7 +1651,7 @@ fn the_diffsol_session_agrees_on_a_scheduled_instant() {
     assert_eq!(
         value_at(&sim, "y", AFTER_INSTANT),
         1.0,
-        "the diffsol session must run the body at the instant too"
+        "the bdf session must run the body at the instant too"
     );
     let x_end = value_at(&sim, "x", 1.0);
     assert!(

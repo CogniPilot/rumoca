@@ -47,8 +47,8 @@ pub fn fixed_step_semi_implicit_backend_options(step: f64, order: u32) -> Backen
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ValidatedOptions {
     Defaults,
-    #[cfg(feature = "solver-diffsol")]
-    Bdf(rumoca_solver_diffsol::DiffsolOptions),
+    #[cfg(feature = "solver-bdf")]
+    Bdf(rumoca_solver_bdf::BdfOptions),
     #[cfg(feature = "solver-rk45")]
     Rk45(rumoca_solver_rk45::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
@@ -61,8 +61,8 @@ pub(crate) enum ValidatedOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OptionsIdentity {
     Absent,
-    #[cfg(feature = "solver-diffsol")]
-    Bdf(rumoca_solver_diffsol::DiffsolOptions),
+    #[cfg(feature = "solver-bdf")]
+    Bdf(rumoca_solver_bdf::BdfOptions),
     #[cfg(feature = "solver-rk45")]
     Rk45(rumoca_solver_rk45::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
@@ -75,7 +75,7 @@ impl ValidatedOptions {
     pub(crate) fn identity(self) -> OptionsIdentity {
         match self {
             Self::Defaults => OptionsIdentity::Absent,
-            #[cfg(feature = "solver-diffsol")]
+            #[cfg(feature = "solver-bdf")]
             Self::Bdf(options) => OptionsIdentity::Bdf(options),
             #[cfg(feature = "solver-rk45")]
             Self::Rk45(options) => OptionsIdentity::Rk45(options),
@@ -105,7 +105,7 @@ pub(crate) fn validate(options: &SimOptions) -> Result<ValidatedOptions, Backend
         });
     }
     match requested {
-        #[cfg(feature = "solver-diffsol")]
+        #[cfg(feature = "solver-bdf")]
         NumericalBackend::Bdf => concrete(payload).map(ValidatedOptions::Bdf),
         #[cfg(feature = "solver-rk45")]
         NumericalBackend::Rk45 => concrete(payload).map(ValidatedOptions::Rk45),
@@ -113,7 +113,7 @@ pub(crate) fn validate(options: &SimOptions) -> Result<ValidatedOptions, Backend
         NumericalBackend::VelImplicit => validate_velimplicit(payload),
         #[cfg(feature = "solver-rk45")]
         NumericalBackend::FixedStep => validate_fixed_step(payload),
-        #[cfg(not(feature = "solver-diffsol"))]
+        #[cfg(not(feature = "solver-bdf"))]
         backend @ NumericalBackend::Bdf => Err(BackendOptionsError::BackendUnavailable { backend }),
         #[cfg(not(feature = "solver-rk45"))]
         backend @ (NumericalBackend::Rk45 | NumericalBackend::FixedStep) => {
@@ -222,7 +222,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "solver-diffsol")]
+    #[cfg(feature = "solver-bdf")]
     #[test]
     fn bdf_default_presence_and_concrete_schema_are_exact() {
         let mut opts = SimOptions {
@@ -232,14 +232,14 @@ mod tests {
         let absent = validate(&opts).unwrap().identity();
         opts.backend_options = Some(BackendOptions::new(
             NumericalBackend::Bdf,
-            rumoca_solver_diffsol::DiffsolOptions::default(),
+            rumoca_solver_bdf::BdfOptions::default(),
         ));
         let explicit = validate_for_backend(&opts, NumericalBackend::Bdf)
             .unwrap()
             .identity();
         assert_eq!(
             explicit,
-            OptionsIdentity::Bdf(rumoca_solver_diffsol::DiffsolOptions::default())
+            OptionsIdentity::Bdf(rumoca_solver_bdf::BdfOptions::default())
         );
         assert_ne!(absent, explicit);
         opts.backend_options = Some(BackendOptions::new(NumericalBackend::Bdf, 9_u32));

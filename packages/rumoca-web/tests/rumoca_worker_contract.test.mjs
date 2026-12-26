@@ -7,7 +7,7 @@ const workerSource = fs.readFileSync(
   "utf8",
 );
 
-test("BDF simulations sync workspace sources before the diffsol runtime path", () => {
+test("BDF simulations sync workspace sources before the bdf runtime path", () => {
   const startSimulation = workerSource.slice(
     workerSource.indexOf("case 'rumoca.scenario.startSimulation':"),
     workerSource.indexOf("case 'rumoca.workspace.getVersion':"),

@@ -15,7 +15,7 @@ completion and diagnostics behave identically everywhere.
 | `rumoca-bind-wasm` | `wasm-bindgen` API: compile, simulate, simulation sessions, source-root management, LSP functions |
 | `rumoca-bind-python` | Python bindings (`pip install rumoca`) |
 | `packages/rumoca` | npm/WASM package builder; generated packages land under `packages/rumoca/dist/` |
-| `packages/rumoca-web` | Hand-written browser runtime, WebGPU/diffsol drivers, visualization code, and vendored web dependencies |
+| `packages/rumoca-web` | Hand-written browser runtime, WebGPU/BDF drivers, visualization code, and vendored web dependencies |
 | `packages/vscode` | VS Code extension (TypeScript) |
 | `packages/playground` | Browser playground (Monaco workbench over the WASM package) |
 | `docs/user-guide/live/` | The books' live-example harness (mini Monaco editors over the same WASM package) |
@@ -60,19 +60,18 @@ books into one artifact — see [Docs and Pages](../tooling/docs-and-pages.md).
 The native fixed-guest builder captures its first-party source, root Cargo
 manifest, lockfile, and issuing compiler identity. It runs Cargo with
 `--locked --offline`; the caller's Cargo cache must already contain the
-registry packages and the exact pinned Diffsol Git source. Prepare these
+registry packages from the root lockfile. Prepare these
 workspace inputs from the exact checkout used to build the source tool:
 
 ```bash
 nix develop .#default --command cargo fetch --locked
 ```
 
-Use the same `CARGO_HOME` for preparation and the tool invocation. A registry-only
-cache can fail while resolving the root Git patch, even when the guest itself
-does not select Diffsol. Missing inputs remain an offline error.
+Use the same `CARGO_HOME` for preparation and the tool invocation. A missing
+registry package remains an offline error. The standalone solver benchmark has
+a separate cache requirement and lockfile.
 
-Installing the tool through Nix does not populate the invoking user's Cargo Git
-cache. A relocated executable also requires its captured compiler path and
+A relocated executable requires its captured compiler path and
 version to remain available; the executable alone is not a portable guest-build
 kit. The qualified guest build still needs its documented target, compiler, and
 native-tool prerequisites. Offline metadata checks do not qualify the full build.

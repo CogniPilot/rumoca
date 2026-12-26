@@ -18,7 +18,7 @@
 - [Add a vehicle readout](./runtime/entity-controls.md)
 - [Rumoca Sim, Rumoca Lab and the Modelica GUI](./runtime/gui-overlay-proposal.md)
 - [Bevy Native Host](./runtime/bevy-native-host.md)
-- [Diffsol Maintenance](./runtime/diffsol-maintenance.md)
+- [Solver Benchmarks](./runtime/diffsol-maintenance.md)
 - [Code Generation Engine](./runtime/codegen.md)
 - [Rendering and Differentiable Vision](./runtime/rendering.md)
 - [Astronomy and Atmospheric Rendering Proposal](./runtime/astronomy-and-atmospheric-rendering.md)

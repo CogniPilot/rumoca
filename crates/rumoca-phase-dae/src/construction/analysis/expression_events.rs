@@ -658,7 +658,7 @@ fn relation_can_vary(expression: &Expression, scope: &EventScope<'_>) -> bool {
 ///
 /// What this bound still does not reach is the `Bdf` session, where
 /// `when time > 0` does not fire at all: the located crossing at the start
-/// instant is never applied there. That is a diffsol event-boundary defect
+/// instant is never applied there. That is a bdf event-boundary defect
 /// rather than an owner decision, and no test pins it yet.
 fn time_event_instant(
     op: &OpBinary,

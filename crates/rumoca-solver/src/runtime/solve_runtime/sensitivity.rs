@@ -47,9 +47,8 @@ impl ScalarExecutionView<'_> {
     ///    seeds `d(alg)/d(state)·v`;
     /// 3. apply the derivative JVP `derivative_jacobian_v` to the completed seed.
     ///
-    /// The result is exact (true structural zeros stay exactly zero, so diffsol's
-    /// NaN-sparsity probe recovers the correct pattern) and uses no finite
-    /// differences. For pure ODEs step 2 is a no-op and this reduces to the plain
+    /// Analytic propagation preserves structural zeros in the colored seeds.
+    /// For pure ODEs step 2 is a no-op and this reduces to the plain
     /// derivative JVP.
     pub fn eval_state_jacobian_v_ad_into(
         &self,

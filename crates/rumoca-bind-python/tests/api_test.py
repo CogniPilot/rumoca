@@ -169,7 +169,7 @@ def test_start_override() -> None:
 
 def test_overrides_are_solver_independent() -> None:
     # Overrides apply in the solver-neutral lowering funnel, so the explicit
-    # rk45 backend honors them just like the default (diffsol) path.
+    # rk45 backend honors them just like the default (bdf) path.
     import math
 
     m = _loads(DECAY, model="Decay")

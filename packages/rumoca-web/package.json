@@ -1,7 +1,7 @@
 {
   "name": "@cognipilot/rumoca-web",
   "version": "0.10.3",
-  "description": "Hand-written browser assets for Rumoca: wasm runtime glue, workers, diffsol driver, WebGPU/WGSL execution, and visualization front-end.",
+  "description": "Hand-written browser assets for Rumoca: wasm runtime glue, workers, bdf driver, WebGPU/WGSL execution, and visualization front-end.",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
@@ -23,7 +23,7 @@
     "./gpu": "./runtime/rumoca_gpu.js",
     "./worker": "./runtime/rumoca_worker.js",
     "./parse-worker": "./runtime/parse_worker.js",
-    "./diffsol": "./runtime/rumoca_diffsol.js"
+    "./bdf": "./runtime/rumoca_bdf.js"
   },
   "files": [
     "build.mjs",

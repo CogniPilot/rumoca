@@ -1,0 +1,33 @@
+[package]
+name = "rumoca-bind-wasm-bdf"
+description = "Lazy BDF (stiff/implicit) simulation addon for the rumoca WASM package — simulates a pre-lowered SolveModel; carries the relaxed-SIMD code, loaded on demand"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+rumoca-ir-solve = { workspace = true }
+rumoca-eval-solve = { workspace = true, features = ["wire-replay"] }
+rumoca-solver = { workspace = true }
+rumoca-sim = { workspace = true, default-features = false, features = ["solver-bdf"] }
+console_error_panic_hook = { workspace = true, optional = true }
+
+[features]
+default = ["console_error_panic_hook"]
+
+# Size-optimize the published addon (mirrors rumoca-bind-wasm); the relaxed-SIMD
+# from faer/pulp is confined to this module, so it must be lazy-loaded only
+# after feature-detecting relaxed-SIMD support.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ['-Oz', '--enable-threads', '--enable-bulk-memory']
+
+[lints]
+workspace = true

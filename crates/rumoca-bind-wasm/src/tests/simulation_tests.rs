@@ -1,6 +1,6 @@
 use super::*;
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_simulate_model_wrapper_returns_time_series_payload() {
     let _guard = session_test_guard();
@@ -64,7 +64,7 @@ fn test_simulate_model_wrapper_returns_time_series_payload() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_parameter_metadata_and_overrides_are_used_by_simulation() {
     let _guard = session_test_guard();
@@ -111,7 +111,7 @@ fn test_parameter_metadata_and_overrides_are_used_by_simulation() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_simulate_model_wrapper_surfaces_velocity_series_for_reinit_model() {
     let _guard = session_test_guard();
@@ -199,7 +199,7 @@ fn test_simulate_model_wrapper_surfaces_velocity_series_for_reinit_model() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn test_simulate_model_wrapper_advances_after_relation_root_crossing() {
     let _guard = session_test_guard();
@@ -253,7 +253,7 @@ fn test_simulate_model_wrapper_advances_after_relation_root_crossing() {
     clear_source_root_cache().expect("clear source-root cache");
 }
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 fn last_series_value(simulation_json: &str, name: &str) -> f64 {
     let simulation: serde_json::Value =
         serde_json::from_str(simulation_json).expect("simulation payload should be JSON");
@@ -277,12 +277,12 @@ fn last_series_value(simulation_json: &str, name: &str) -> f64 {
         .expect("series should have numeric samples")
 }
 
-/// The lazy-diffsol path end-to-end (native): the main module lowers a model to
+/// The lazy-bdf path end-to-end (native): the main module lowers a model to
 /// correlated FMI JSON (`lower_model_to_solve_json`), and that JSON deserializes and
-/// simulates with diffsol — proving the JSON the addon receives is complete.
-#[cfg(feature = "sim-diffsol")]
+/// simulates with bdf — proving the JSON the addon receives is complete.
+#[cfg(feature = "sim-bdf")]
 #[test]
-fn lower_to_solve_json_feeds_diffsol_simulation() {
+fn lower_to_solve_json_feeds_bdf_simulation() {
     let _guard = session_test_guard();
     let source = "model Decay\n  parameter Real k = 1.0;\n  Real x(start = 1.0);\nequation\n  der(x) = -k * x;\nend Decay;\n";
 
@@ -297,8 +297,8 @@ fn lower_to_solve_json_feeds_diffsol_simulation() {
     let component_json =
         serde_json::to_string(&value["fmi_component"]).expect("encode FMI component");
     let mut deserializer = serde_json::Deserializer::from_str(&component_json);
-    let component = rumoca_sim::deserialize_fmi_component(&mut deserializer)
-        .expect("replay FMI component");
+    let component =
+        rumoca_sim::deserialize_fmi_component(&mut deserializer).expect("replay FMI component");
 
     let opts = rumoca_sim::SimOptions {
         solver_mode: rumoca_sim::SimSolverMode::Bdf,
@@ -306,8 +306,7 @@ fn lower_to_solve_json_feeds_diffsol_simulation() {
         dt: Some(0.05),
         ..Default::default()
     };
-    let result =
-        rumoca_sim::simulate_fmi_component(component, &opts).expect("diffsol simulation");
+    let result = rumoca_sim::simulate_fmi_component(component, &opts).expect("bdf simulation");
     let xi = result
         .names
         .iter()

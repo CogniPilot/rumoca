@@ -16,7 +16,7 @@ use super::diagnostics::SimulationDiagnosticError;
 use super::entry::{lower_correlated_for_fmi_export, lower_correlated_for_host_driven_inputs};
 
 /// Finish the correlated phase lowering and admit the component to the requested backend.
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) fn finish_runtime_fmi_artifact(
     lowered: rumoca_phase_solve::LoweredSolveModel<'_>,
     opts: &rumoca_solver::SimOptions,
@@ -30,7 +30,7 @@ pub(crate) fn finish_runtime_fmi_artifact(
     admit_runtime_component(finish_component(lowered)?, opts)
 }
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) fn admit_runtime_component(
     component: FmiComponent,
     opts: &rumoca_solver::SimOptions,
@@ -53,7 +53,7 @@ pub(crate) fn admit_runtime_component(
 
 /// Canonical DAE-to-runtime-artifact path for callers that do not need stage
 /// timing hooks. All solver dispatchers share it.
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) fn lower_runtime_fmi_artifact(
     model: &dae::Dae,
     opts: &rumoca_solver::SimOptions,

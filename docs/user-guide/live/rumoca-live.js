@@ -44,11 +44,11 @@
     let languageServicesRegistered = false;
     let galecLanguageRegistered = false;
     let galecLanguageServicesRegistered = false;
-    // Resolved pkg base URL (where rumoca_bind_wasm.js loaded from); the diffsol
+    // Resolved pkg base URL (where rumoca_bind_wasm.js loaded from); the bdf
     // driver + addon sit next to it. Cached the first time the WASM is loaded.
     let resolvedPkgBase = null;
-    // Cached promise for the diffsol driver module (rumoca_diffsol.js).
-    let diffsolDriverPromise = null;
+    // Cached promise for the bdf driver module (rumoca_bdf.js).
+    let bdfDriverPromise = null;
     // Cached promise for the shared browser runtime module from rumoca-web.
     let runtimeDriverPromise = null;
     // Cached promise for the shared browser interactive runtime module.
@@ -454,18 +454,18 @@
         return sources;
     }
 
-    // Lazily import the diffsol driver (rumoca_diffsol.js), which sits next to
+    // Lazily import the bdf driver (rumoca_bdf.js), which sits next to
     // the main WASM. It feature-detects relaxed-SIMD and lazy-loads the separate
-    // diffsol addon. Returns null if unavailable (older package without it).
-    function loadDiffsolDriver() {
-        if (!diffsolDriverPromise) {
-            diffsolDriverPromise = loadRuntimeDriver()
+    // bdf addon. Returns null if unavailable (older package without it).
+    function loadBdfDriver() {
+        if (!bdfDriverPromise) {
+            bdfDriverPromise = loadRuntimeDriver()
                 .catch(() => {
-                    diffsolDriverPromise = null;
+                    bdfDriverPromise = null;
                     return null;
                 });
         }
-        return diffsolDriverPromise || Promise.resolve(null);
+        return bdfDriverPromise || Promise.resolve(null);
     }
 
     // Lazily import the WebGPU RK4 driver (rumoca_gpu.js), the canonical
@@ -2208,7 +2208,7 @@ self.onmessage = async (event) => {
             opt.value = value;
             opt.textContent = label;
             if (value === 'bdf') {
-                // Enabled later iff the browser supports the diffsol addon.
+                // Enabled later iff the browser supports the bdf addon.
                 opt.disabled = true;
                 opt.title = 'Checking browser support…';
                 bdfOption = opt;
@@ -2238,23 +2238,23 @@ self.onmessage = async (event) => {
         const status = document.createElement('span');
         status.className = 'rumoca-live-status';
         toolbar.append(runBtn, stopBtn, daeBtn, resetBtn, settingsBtn, solverLabel, gpuLabel, liveLabel, status);
-        // Enable the stiff (BDF/diffsol) option only when the browser can load
+        // Enable the stiff (BDF) option only when the browser can load
         // the relaxed-SIMD addon; otherwise leave it greyed out with a reason.
         async function refreshBdfAvailability() {
             if (!bdfOption) {
                 return;
             }
-            const driver = await loadDiffsolDriver();
-            const ok = driver && typeof driver.diffsolAvailable === 'function'
-                ? await driver.diffsolAvailable(resolvedPkgBase)
+            const driver = await loadBdfDriver();
+            const ok = driver && typeof driver.bdfAvailable === 'function'
+                ? await driver.bdfAvailable(resolvedPkgBase)
                 : false;
             if (ok) {
                 bdfOption.disabled = false;
-                bdfOption.title = 'Stiff/implicit solver (diffsol)';
+                bdfOption.title = 'Stiff/implicit solver (bdf)';
             } else {
                 bdfOption.disabled = true;
                 bdfOption.title =
-                    'The stiff (diffsol) solver needs a browser with WebAssembly '
+                    'The stiff (bdf) solver needs a browser with WebAssembly '
                     + 'relaxed-SIMD (Chrome 114+, Firefox 120+, Safari 16.4+).';
                 if (solverSelect.value === 'bdf') {
                     solverSelect.value = 'auto';
@@ -3657,12 +3657,12 @@ self.onmessage = async (event) => {
                 );
             }
             if (solver === 'bdf') {
-                // Stiff path: the diffsol addon (separate relaxed-SIMD module)
+                // Stiff path: the bdf addon (separate relaxed-SIMD module)
                 // runs on the main thread, like the GPU path. The main module
                 // lowers the model and the addon simulates it. t_end/dt = 0
                 // defer to the model's experiment annotation.
                 const runtime = await loadRuntimeDriver();
-                setPhase('Compiling & simulating (stiff · diffsol)', null);
+                setPhase('Compiling & simulating (stiff · bdf)', null);
                 throwIfAborted(signal);
                 const result = await runtime.simulateModelWithRuntime({
                     wasm,

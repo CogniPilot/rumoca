@@ -35,7 +35,7 @@ const parseArgs = (argv) => {
 
 Options:
   --profile <dev|release>                  Build profile (default: release)
-  --variant <core|sim-diffsol|sim-rk45|full-web>
+  --variant <core|sim-bdf|sim-rk45|full-web>
                                            Feature preset (default: full-web)
   --rayon                                  Enable wasm-rayon
   --no-patch                               Skip package.json patching
@@ -51,7 +51,7 @@ Options:
   if (!["dev", "release"].includes(args.profile)) {
     throw new Error(`Invalid --profile: ${args.profile}`);
   }
-  if (!["core", "sim-diffsol", "sim-rk45", "full-web"].includes(args.variant)) {
+  if (!["core", "sim-bdf", "sim-rk45", "full-web"].includes(args.variant)) {
     throw new Error(`Invalid --variant: ${args.variant}`);
   }
 
@@ -60,7 +60,7 @@ Options:
 
 const featureListFor = (variant, rayon) => {
   const features = [];
-  if (variant === "sim-diffsol") features.push("sim-diffsol");
+  if (variant === "sim-bdf") features.push("sim-bdf");
   if (variant === "sim-rk45") features.push("sim-rk45");
   if (variant === "full-web") features.push("full-web");
   if (rayon) features.push("wasm-rayon");
@@ -123,7 +123,7 @@ const ensureLicenseInBindCrate = async () => {
 const webDir = path.join(repoRoot, "packages", "rumoca-web");
 const runtimeFiles = [
   "rumoca_runtime.js",
-  "rumoca_diffsol.js",
+  "rumoca_bdf.js",
   "rumoca_galec.js",
   "rumoca_interactive.js",
   "flight_view.js",
@@ -159,18 +159,18 @@ const generateEditorVendor = async () => {
   await fs.cp(path.join(webDir, "vendor"), vendorDir, { recursive: true });
 };
 
-// Build the diffsol (stiff/implicit) addon and ship it inside the same package.
+// Build the bdf (stiff/implicit) addon and ship it inside the same package.
 // It is a SEPARATE wasm module carrying relaxed-SIMD (faer/pulp), loaded lazily
-// by rumoca_diffsol.js only when the browser supports it — so the main module
+// by rumoca_bdf.js only when the browser supports it — so the main module
 // stays SIMD-free / universal. Only meaningful for `full-web` (the package that
 // has the `lower_model_to_solve_json` export the addon consumes); `core` lacks
 // it, so the addon is not shipped there.
-const buildDiffsolAddon = async (pkgDir, args) => {
-  const tmpSubdir = ".diffsol-build";
+const buildBdfAddon = async (pkgDir, args) => {
+  const tmpSubdir = ".bdf-build";
   const tmpDir = path.join(pkgRoot, tmpSubdir);
   const addonArgs = [
     "build",
-    "crates/rumoca-bind-wasm-diffsol",
+    "crates/rumoca-bind-wasm-bdf",
     "--target",
     "web",
     "--out-dir",
@@ -182,9 +182,9 @@ const buildDiffsolAddon = async (pkgDir, args) => {
   }
   run("wasm-pack", addonArgs);
   for (const file of [
-    "rumoca_bind_wasm_diffsol.js",
-    "rumoca_bind_wasm_diffsol_bg.wasm",
-    "rumoca_bind_wasm_diffsol.d.ts",
+    "rumoca_bind_wasm_bdf.js",
+    "rumoca_bind_wasm_bdf_bg.wasm",
+    "rumoca_bind_wasm_bdf.d.ts",
   ]) {
     await fs.copyFile(path.join(tmpDir, file), path.join(pkgDir, file));
   }
@@ -300,9 +300,9 @@ const main = async () => {
     await generateEditorVendor();
     await copyPackageReadme(pkgDir);
     // The published `@cognipilot/rumoca` package (full-web) also ships the lazy
-    // diffsol addon; `core` does not (no lowering export to feed it).
+    // bdf addon; `core` does not (no lowering export to feed it).
     if (args.variant === "full-web") {
-      await buildDiffsolAddon(pkgDir, args);
+      await buildBdfAddon(pkgDir, args);
       await buildGalecAddon(pkgDir, args);
     }
     await fs.writeFile(

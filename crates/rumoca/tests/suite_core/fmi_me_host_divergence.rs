@@ -85,22 +85,22 @@ fn settled_sample_at(result: &SimResult, event_time: f64) -> (f64, f64) {
 /// value, independent of additional host-owned superdense evidence.
 #[test]
 fn the_two_hosts_agree_on_the_observation_at_a_scheduled_event_instant() {
-    let diffsol = run(SimSolverMode::Bdf);
+    let bdf = run(SimSolverMode::Bdf);
     let me_kernel = run(SimSolverMode::RkLike);
 
-    let diffsol_rows = samples_at_the_event(&diffsol);
+    let bdf_rows = samples_at_the_event(&bdf);
     let me_kernel_rows = samples_at_the_event(&me_kernel);
 
-    assert_eq!(settled_sample_at(&diffsol, 0.5), (0.5, 24.0));
+    assert_eq!(settled_sample_at(&bdf, 0.5), (0.5, 24.0));
     assert_eq!(settled_sample_at(&me_kernel, 0.5), (0.5, 24.0));
 
     assert!(
-        diffsol_rows
+        bdf_rows
             .iter()
             .any(|(time, value)| *time < 0.5 && *value == 0.0),
-        "Diffsol must retain its available left-limit evidence: {diffsol_rows:?}"
+        "Bdf must retain its available left-limit evidence: {bdf_rows:?}"
     );
-    for (host, rows) in [("Diffsol", &diffsol_rows), ("RK-like", &me_kernel_rows)] {
+    for (host, rows) in [("Bdf", &bdf_rows), ("RK-like", &me_kernel_rows)] {
         assert_eq!(
             rows.last(),
             Some(&(0.5, 24.0)),
@@ -113,11 +113,11 @@ fn the_two_hosts_agree_on_the_observation_at_a_scheduled_event_instant() {
     }
 
     assert!(
-        diffsol_rows
+        bdf_rows
             .iter()
             .chain(&me_kernel_rows)
             .all(|(time, value)| time.is_finite() && value.is_finite()),
-        "event observations must be finite: diffsol={diffsol_rows:?}, \
+        "event observations must be finite: bdf={bdf_rows:?}, \
          kernel={me_kernel_rows:?}"
     );
 }
@@ -126,10 +126,10 @@ fn the_two_hosts_agree_on_the_observation_at_a_scheduled_event_instant() {
 /// integrator truncation.
 #[test]
 fn away_from_the_event_instant_the_two_hosts_agree_to_integrator_truncation() {
-    let diffsol = run(SimSolverMode::Bdf);
+    let bdf = run(SimSolverMode::Bdf);
     let me_kernel = run(SimSolverMode::RkLike);
 
-    let diffsol_x = channel(&diffsol, "x");
+    let bdf_x = channel(&bdf, "x");
     let me_kernel_x = channel(&me_kernel, "x");
 
     let mut compared = 0usize;
@@ -139,17 +139,17 @@ fn away_from_the_event_instant_the_two_hosts_agree_to_integrator_truncation() {
         if (time - 0.5).abs() < 1.0e-6 {
             continue;
         }
-        let Some(other) = diffsol
+        let Some(other) = bdf
             .times
             .iter()
             .position(|candidate| (candidate - time).abs() <= 1.0e-9)
         else {
             continue;
         };
-        let (a, b) = (me_kernel_x[index], diffsol_x[other]);
+        let (a, b) = (me_kernel_x[index], bdf_x[other]);
         assert!(
             a.is_finite() && b.is_finite(),
-            "shared output at t={time} must be finite, kernel={a}, diffsol={b}"
+            "shared output at t={time} must be finite, kernel={a}, bdf={b}"
         );
         let scale = a.abs().max(b.abs()).max(1.0e-12);
         worst = worst.max((a - b).abs() / scale);

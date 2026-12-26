@@ -26,7 +26,7 @@ rumoca-phase-structural = { workspace = true }
 # assets, and the release parity build intentionally links this worker in that
 # same Cargo invocation. Keeping the feature set identical lets a subsequent
 # focused worker build reuse the release artifact instead of re-LTO-linking it.
-rumoca-sim = { workspace = true, features = ["solver-diffsol", "report"] }
+rumoca-sim = { workspace = true, features = ["solver-bdf", "report"] }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 

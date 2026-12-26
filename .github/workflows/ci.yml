@@ -179,9 +179,6 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)" --component rustfmt,clippy
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - name: Rust cache (lint)
         uses: Swatinem/rust-cache@v2
         with:
@@ -602,9 +599,6 @@ jobs:
         with:
           tool: nextest
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       # The cargo registry and git checkouts, one entry per OS and Cargo.lock
       # for every job that caches no other Rust state. Its packages follow
       # from Cargo.lock alone, so neither the toolchain nor the environment is
@@ -991,9 +985,6 @@ jobs:
         with:
           determinate: false
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       # The compiled crates of each backend's test build. Relies on the global
@@ -1265,9 +1256,6 @@ jobs:
         with:
           packages: xvfb xauth libudev-dev
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - name: Rust cache (editor-msl)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1406,9 +1394,6 @@ jobs:
           # when none is installed.
           "$browser" --version
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - name: Cache MSL
@@ -1489,9 +1474,6 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           rustup component add llvm-tools-preview
-
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
 
       # The registry only: the instrumented crates are in sccache (next step).
       - *cargo-registry
@@ -1939,9 +1921,6 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - name: Cache MSL
@@ -2149,9 +2128,6 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
 
       - *cargo-registry
 
@@ -2615,9 +2591,6 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - name: Cache MSL
@@ -2814,9 +2787,6 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
 
       - *cargo-registry
 
@@ -3040,9 +3010,6 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - name: Rust cache (docs)
         uses: Swatinem/rust-cache@v2
         with:
@@ -3098,9 +3065,6 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - name: Run VS Code extension CI gate
@@ -3124,7 +3088,7 @@ jobs:
         # (AST/flat/DAE/solve). The only difference is the bundled solver
         # RUNTIME for in-package simulation:
         #   full-web -> @cognipilot/rumoca       (+ rk45 runtime; browser-safe —
-        #                                          diffsol is excluded, it pulls a
+        #                                          bdf is excluded, it pulls a
         #                                          non-browser-safe relaxed-SIMD graph)
         #   core     -> @cognipilot/rumoca-core  (no bundled solver — bring your own)
         variant: [full-web, core]
@@ -3147,9 +3111,6 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
 
       - *cargo-registry
 
@@ -3209,9 +3170,6 @@ jobs:
         with:
           determinate: false
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - uses: actions/download-artifact@v8
@@ -3250,9 +3208,6 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
 
       - *cargo-registry
 
@@ -3418,9 +3373,6 @@ jobs:
         with:
           determinate: false
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - name: Cache MSL
@@ -3508,9 +3460,6 @@ jobs:
         with:
           determinate: false
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - uses: actions/download-artifact@v8
@@ -3555,7 +3504,7 @@ jobs:
 
           # Deploy the WASM package exactly as build.mjs assembled it — the same
           # tree that ships to npm: core wasm + every runtime module + the lazy
-          # diffsol/galec addons + package.json + snippets. Copying the whole
+          # bdf/galec addons + package.json + snippets. Copying the whole
           # directory is drift-proof. A per-file allowlist here previously
           # dropped rumoca_galec.js (a top-level import of rumoca_runtime.js) and
           # the galec addon when the GALEC docs widget landed, 404ing the runtime
@@ -3961,9 +3910,6 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
-
       - *cargo-registry
 
       - name: Run playground CI gate
@@ -4125,9 +4071,6 @@ jobs:
           echo "CC_${target_env_suffix}=musl-gcc" >> $GITHUB_ENV
           echo "CARGO_TARGET_${target_env_upper}_LINKER=musl-gcc" >> $GITHUB_ENV
           bash "$RUNNER_TEMP/fixed-packaging/prepare-musl-libudev.sh"
-
-      - name: Authenticate cargo's GitHub git dependencies
-        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (release ${{ matrix.target }})
         uses: Swatinem/rust-cache@v2

@@ -88,7 +88,7 @@ pub(super) fn record_call() {
     CALLS.with(|calls| calls.set(calls.get() + 1));
 }
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-velimplicit"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-velimplicit"))]
 fn actual_solver_uses_model_jacobian(mode: rumoca_solver::SimSolverMode) {
     let mut session = Session::new(SessionConfig::default());
     session
@@ -113,7 +113,7 @@ fn actual_solver_uses_model_jacobian(mode: rumoca_solver::SimSolverMode) {
     );
 }
 
-#[cfg(feature = "solver-diffsol")]
+#[cfg(feature = "solver-bdf")]
 #[test]
 fn actual_bdf_callbacks_reach_the_retained_model_jacobian() {
     actual_solver_uses_model_jacobian(rumoca_solver::SimSolverMode::Bdf);

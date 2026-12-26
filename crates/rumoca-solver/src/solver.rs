@@ -337,7 +337,7 @@ impl Default for SimOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimBackend {
-    Diffsol,
+    Bdf,
     Rk45,
 }
 

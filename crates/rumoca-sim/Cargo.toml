@@ -10,15 +10,15 @@ homepage.workspace = true
 [features]
 fmi-derivative-operation = ["precompiled-runtime"]
 default = ["native-solvers"]
-native-solvers = ["solver-diffsol", "solver-rk45", "solver-velimplicit"]
+native-solvers = ["solver-bdf", "solver-rk45", "solver-velimplicit"]
 fmi = []
 session-image = ["solver-rk45", "rumoca-eval-solve/fmi-binary-wire", "dep:sha2"]
 precompiled-runtime = ["dep:rmp-serde", "fmi", "dep:rumoca-exec-wasm", "rumoca-exec-wasm/precompiled-programs", "rumoca-eval-solve/fmi-binary-wire"]
 native-fmi-ls = ["fmi", "dep:rumoca-exec-wasm", "rumoca-eval-solve/fmi-binary-wire"]
 native-fmi-ls-build = ["native-fmi-ls", "rumoca-exec-wasm/fixed-native-guest-build", "dep:wasm-encoder", "dep:wit-component", "dep:quick-xml"]
 tracing = ["rumoca-phase-solve/tracing"]
-wasm-solvers = ["solver-diffsol", "solver-rk45"]
-solver-diffsol = ["dep:rumoca-solver-diffsol"]
+wasm-solvers = ["solver-bdf", "solver-rk45"]
+solver-bdf = ["dep:rumoca-solver-bdf"]
 solver-rk45 = ["dep:rumoca-solver-rk45"]
 solver-velimplicit = ["solver-rk45", "dep:rumoca-solver-velimplicit"]
 # HTML simulation report renderer. Pure-Rust deps (web + compile);
@@ -59,7 +59,7 @@ wit-component = { version = "0.241", optional = true }
 quick-xml = { workspace = true, optional = true }
 rumoca-eval-solve = { workspace = true, features = ["wire-replay"] }
 rumoca-solver = { workspace = true }
-rumoca-solver-diffsol = { workspace = true, optional = true }
+rumoca-solver-bdf = { workspace = true, optional = true }
 rumoca-solver-rk45 = { workspace = true, optional = true }
 rumoca-solver-velimplicit = { workspace = true, optional = true }
 serde = { workspace = true }
@@ -102,6 +102,10 @@ libc = "0.2"
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_env = "musl")))'.dependencies]
 rumoca-input-gamepad = { workspace = true, optional = true }
+
+[[example]]
+name = "numerics_codegen"
+test = true
 
 [lints]
 workspace = true

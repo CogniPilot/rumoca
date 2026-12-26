@@ -1,32 +1,49 @@
-# Diffsol maintenance fork
+# Solver benchmarks
 
-Rumoca pins Diffsol 0.13.2 from the
-[CogniPilot maintenance fork](https://github.com/CogniPilot/diffsol/tree/80ffcb582680128916e8e2deedb3ac8eacfe5e61)
-as a direct git dependency in the root `[workspace.dependencies]`, inherited by
-`rumoca-solver-diffsol`, and in the lockfile. The fork preserves every solver
-source file from the former vendored dependency; solver behavior, API,
-configured tolerances, and native/Wasm feature selection are unchanged.
-Later solver corrections are fork commits recorded in its patch inventory.
+Rumoca ships its own BDF integrator in `rumoca-solver-bdf`. The explicit
+Runge–Kutta, linearly implicit, and BDF plugins share the Model Exchange host.
+The host supplies derivatives and owns events and output sampling.
 
-The fork's [numerical patch inventory](https://github.com/CogniPilot/diffsol/blob/80ffcb582680128916e8e2deedb3ac8eacfe5e61/RUMOCA_PATCH.md)
-records the original upstream revision, published-crate checksum, licensing,
-numerical corrections, and existing regression tests. The
-[maintenance guide](https://github.com/CogniPilot/diffsol/blob/80ffcb582680128916e8e2deedb3ac8eacfe5e61/RUMOCA_MAINTENANCE.md)
-explains its version and validation scope. New dependency corrections belong
-in the fork and require a new immutable revision in Cargo.toml and Cargo.lock.
+## Reproducing the comparison
 
-The pin must stay a dependency, not a `[patch.crates-io]` entry. Cargo applies
-a patch only to the workspace that declares it, so a crate that depends on
-Rumoca through git resolved `diffsol = "0.13"` to the registry crate and ran
-BDF without these corrections
-([#717](https://github.com/CogniPilot/rumoca/issues/717)). Its accepted states
-then disagreed with their own continuous extension, and a Model Exchange
-session failed at its first sample with "accepted-interval right endpoint
-sampler state ... disagreement exceeds" its tolerance. Check a consumer with
-`cargo tree -i diffsol`; it must name the fork.
+Run the full work–precision sweep or a single tolerance from the repository root.
 
-Publishing Rumoca crates to a registry still requires an upstream release
-containing these fixes or an explicitly maintained published dependency,
-because a registry crate cannot carry a git dependency. No full MSL/OMC
-qualification or upstream-release claim follows from relocating identical
-source.
+```bash
+cargo xtask verify solver-benchmark
+cargo xtask verify solver-benchmark --repeats 1 --tolerances 1e-6
+```
+
+The command builds the Modelica methods, the production BDF plugin, and the
+standalone reference. The two problems use analytic solutions at the same
+six stop times. The JSON report pairs methods at equal requested tolerance.
+Check the maximum checkpoint errors alongside the timing ratios. Two methods
+can produce different errors at the same tolerance.
+
+## Keeping the reference separate
+
+Only the reference executable under `benches/solvers/diffsol` uses Diffsol.
+It has its own Cargo workspace and lockfile. The first comparison requires
+the pinned Git source and registry packages. The compiler, bindings, MSL
+workers, tests and other xtask commands use the root workspace.
+
+To update the reference, review the
+[numerical patch inventory](https://github.com/CogniPilot/diffsol/blob/80ffcb582680128916e8e2deedb3ac8eacfe5e61/RUMOCA_PATCH.md)
+and the [maintenance guide](https://github.com/CogniPilot/diffsol/tree/80ffcb582680128916e8e2deedb3ac8eacfe5e61).
+Change the revision only in the benchmark manifest, refresh its lockfile
+and repeat the sweep. The root lockfile stays unchanged.
+
+## Regenerating Modelica numerical kernels
+
+The formulas live in `Rumoca.DifferentialEquations.BackwardDifferences`.
+The checked-in Rust functions let the compiler build without first installing
+an older compiler. The regeneration test compiles each fixed-width operation
+through Solve IR and the Rust ODE target.
+
+```bash
+cargo run -p rumoca-sim --no-default-features --features solver-rk45 --example numerics_codegen -- --write
+cargo test -p rumoca-sim --example numerics_codegen
+cargo test -p rumoca-solver-bdf
+```
+
+The first command can run with the BDF backend disabled. The second checks
+that the generated source matches the Modelica functions byte for byte.

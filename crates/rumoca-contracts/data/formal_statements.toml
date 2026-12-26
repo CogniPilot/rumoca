@@ -276,7 +276,7 @@ pin_anchor = 'REGRESSION INTRODUCED HERE'
 pin_polarity = 'PinsDivergence'
 status = 'RecordedDivergence'
 related_sections = ['§8.3.5', '§8.3.5.4']
-note = 'A violation rather than a latitude: §8.3.5.1 gives each assigned variable ONE if-elseif expression whose arms are the branch edges, and one equation cannot be evaluated across two event iterations, so splitting the chain is not a scheduling freedom. §8.3.5.4 then supplies the resolution FS-EQN-009 carries. rumoca gives the first branch a scheduled instant and the second a located crossing, which land in different iterations, so the second branch finds its own edge where the first no longer has one: y regressed from 1 to 2 relative to the pre-change tree on this shape. Before the branch guards were corrected the level subtraction masked it. The diffsol session leaves y = 0 here, before and after.'
+note = 'A violation rather than a latitude: §8.3.5.1 gives each assigned variable ONE if-elseif expression whose arms are the branch edges, and one equation cannot be evaluated across two event iterations, so splitting the chain is not a scheduling freedom. §8.3.5.4 then supplies the resolution FS-EQN-009 carries. rumoca gives the first branch a scheduled instant and the second a located crossing, which land in different iterations, so the second branch finds its own edge where the first no longer has one: y regressed from 1 to 2 relative to the pre-change tree on this shape. Before the branch guards were corrected the level subtraction masked it. The bdf session leaves y = 0 here, before and after.'
 
 [[statements]]
 id = 'FS-EQN-017'
@@ -468,7 +468,7 @@ evidence = 'crates/rumoca/tests/suite_core/time_event_when_activation.rs — the
 latitude_note = 'MLS §8.5 requires the crossing to be located but fixes no accuracy for the search. On SimSolverMode::Bdf `when x > 0.3 then y = 1` with der(x) = 1 first reads y = 1 at t = 0.7 rather than 0.3. Measured identical before and after the activation work, so it is that session root location and not the activation semantics.'
 pin_kind = 'Record'
 pin_file = 'crates/rumoca/tests/suite_core/time_event_when_activation.rs'
-pin_anchor = 'The diffsol session and a located state crossing'
+pin_anchor = 'The bdf session and a located state crossing'
 pin_polarity = 'PinsDivergence'
 status = 'RecordedDivergence'
 
@@ -481,7 +481,7 @@ evidence = 'crates/rumoca/tests/suite_core/time_event_when_activation.rs — the
 latitude_note = 'Both tools apply the activation at the right limit, where the §8.5 buffered relation first reads true, and both stamp the row with that limit; they differ only in how wide it is. omc uses about 4e-10 relative; rumoca uses 2 * atol, i.e. 0.500002 for an instant at 0.5 at the default atol. The values agree and the stamps differ by 2e-6 out of a 0.05 output interval.'
 pin_kind = 'Test'
 pin_file = 'crates/rumoca/tests/suite_core/time_event_when_activation.rs'
-pin_anchor = 'the_diffsol_session_agrees_on_a_scheduled_instant'
+pin_anchor = 'the_bdf_session_agrees_on_a_scheduled_instant'
 pin_polarity = 'Asserts'
 status = 'Enforced'
 
@@ -505,13 +505,13 @@ statement = 'A when-clause whose relation becomes true just after the start inst
 tier = 'OracleImplied'
 oracle = 'OpenModelica (omc), against a probe of both rumoca solver sessions at this tree'
 evidence = 'crates/rumoca-phase-dae/src/construction/analysis/expression_events.rs — the doc comment on the time-event instant bound, which names the Bdf gap'
-latitude_note = 'MLS §8.5 requires the crossing to be located but fixes neither the accuracy of the search nor how a session applies a crossing that lands on the start instant. On SimSolverMode::RkLike `when time > 0` fires once at the right limit as omc does; on SimSolverMode::Bdf it does not fire at all, because the crossing located at the start instant is never applied there. That is a diffsol event-boundary defect rather than an owner decision.'
+latitude_note = 'MLS §8.5 requires the crossing to be located but fixes neither the accuracy of the search nor how a session applies a crossing that lands on the start instant. On SimSolverMode::RkLike `when time > 0` fires once at the right limit as omc does; on SimSolverMode::Bdf it does not fire at all, because the crossing located at the start instant is never applied there. That is a bdf event-boundary defect rather than an owner decision.'
 pin_kind = 'Record'
 pin_file = 'crates/rumoca-phase-dae/src/construction/analysis/expression_events.rs'
-pin_anchor = 'diffsol event-boundary defect'
+pin_anchor = 'bdf event-boundary defect'
 pin_polarity = 'PinsDivergence'
 status = 'RecordedDivergence'
-note = 'NEEDS A TEST. No test pins either half of this row: the rk-like agreement is covered incidentally by an_activation_at_the_start_instant_fires_exactly_once (FS-SIM-013), but the Bdf gap is recorded only in prose. A wave that touches the diffsol event boundary should convert this Record pin into a Test pin and flip its polarity.'
+note = 'NEEDS A TEST. No test pins either half of this row: the rk-like agreement is covered incidentally by an_activation_at_the_start_instant_fires_exactly_once (FS-SIM-013), but the Bdf gap is recorded only in prose. A wave that touches the bdf event boundary should convert this Record pin into a Test pin and flip its polarity.'
 
 [[statements]]
 id = 'FS-SIM-015'
@@ -1245,11 +1245,11 @@ quote = 'A guard whose instant its own body advances re-arms at every crossing.'
 quote_source = 'crates/rumoca-reference/tests/semantics.rs'
 pin_kind = 'Test'
 pin_file = 'crates/rumoca-reference/tests/differential.rs'
-pin_anchor = 'the_diffsol_session_fires_a_self_rescheduling_time_event'
+pin_anchor = 'the_bdf_session_fires_a_self_rescheduling_time_event'
 pin_polarity = 'Asserts'
 status = 'Enforced'
 related_sections = ['§8.5']
-note = 'The rk-like plugin, the diffsol BDF plugin, and the independent reference all count 1, 2, 3, 4 on a 0.2 s grid. BDF restarts its multistep history at each event because settled discrete values may change continuous derivatives even when FMI reports unchanged continuous state values. This is not FS-SIM-009, whose subject is a guard already met at the start, and it is not FS-SIM-011, which concerns located state-crossing accuracy.'
+note = 'The rk-like plugin, the bdf BDF plugin, and the independent reference all count 1, 2, 3, 4 on a 0.2 s grid. BDF restarts its multistep history at each event because settled discrete values may change continuous derivatives even when FMI reports unchanged continuous state values. This is not FS-SIM-009, whose subject is a guard already met at the start, and it is not FS-SIM-011, which concerns located state-crossing accuracy.'
 
 [[statements]]
 id = 'FS-SIM-017'

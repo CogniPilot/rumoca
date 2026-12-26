@@ -26,7 +26,7 @@ equation
 end ScheduledAssertion;
 "#;
 
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 #[test]
 fn a_scheduled_update_settles_before_the_accepted_point_assertion() {
     let dae = compile(SCHEDULED_ASSERTION, "ScheduledAssertion");
@@ -475,14 +475,31 @@ fn a_parameter_only_assertion_is_not_checked_at_accepted_steps() {
     assert_eq!(failure_time(&error, "checked").to_bits(), 0.0_f64.to_bits());
 }
 
-/// A condition on a state keeps the accepted-step check, whether it lies
-/// inside `noEvent` (no root) or outside it (rooted).
 #[test]
-fn a_state_assertion_is_checked_at_accepted_steps() {
-    for condition in ["noEvent(x > -10)", "x > -10"] {
-        let source = assertion_model("", condition);
-        assert!(checks_at_accepted_steps(&source, "Checked"), "{condition}");
-    }
+fn a_literal_state_assertion_is_checked_at_accepted_steps() {
+    let source = assertion_model("", "noEvent(x > -10)");
+    assert!(checks_at_accepted_steps(&source, "Checked"));
+}
+
+/// After initialization a rooted relation reads its event memory. Both
+/// output points satisfy the assertion, so the root must catch the violation.
+#[test]
+fn a_rooted_state_assertion_stops_at_its_crossing_between_outputs() {
+    let source = assertion_model("", "x < 0.1");
+    assert!(!checks_at_accepted_steps(&source, "Checked"));
+    let options = SimOptions {
+        t_end: 0.5,
+        dt: Some(0.5),
+        ..SimOptions::default()
+    };
+    let error = simulate_dae(&compile(&source, "Checked"), &options)
+        .expect_err("a rooted assertion must stop the run at the crossing");
+    // x = (1 - cos(10 t)) / 10.
+    let time = failure_time(&error, "checked");
+    assert!(
+        (time - std::f64::consts::PI / 20.0).abs() < 1.0e-4,
+        "{time}"
+    );
 }
 
 /// A top-level input can change between events without one, so an assertion

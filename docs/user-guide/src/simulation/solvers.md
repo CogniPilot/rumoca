@@ -13,7 +13,7 @@ and trajectories for a method you did not select.
 | Solver | Kind | Use for |
 |---|---|---|
 | `auto` | — | Default; picks a method from the model's structure |
-| `bdf` | Implicit multistep (diffsol) | Stiff systems, smooth DAEs |
+| `bdf` | Variable-order BDF/NDF | Stiff systems, smooth DAEs |
 | `rk-like` | Explicit Runge–Kutta-style | Non-stiff systems, event-heavy models |
 
 Rules of thumb:

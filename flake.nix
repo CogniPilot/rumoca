@@ -341,9 +341,6 @@
           cargoRoot = "../..";
           cargoDeps = pkgs.rustPlatform.importCargoLock {
             lockFile = ./Cargo.lock;
-            outputHashes = {
-              "diffsol-0.13.2" = "sha256-xiFACa0cvzzNgDO1K7glUSszJBXQfZ2WxBEtrHUkzus=";
-            };
           };
           nativeBuildInputs = [
             rustToolchain

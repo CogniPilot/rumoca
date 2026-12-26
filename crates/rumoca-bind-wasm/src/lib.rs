@@ -21,16 +21,16 @@ pub use native_assignment_api::{prepare_gpu_value_function, prepare_native_assig
 pub use native_program_api::{
     prepare_native_program, prepare_native_program_carrying, read_native_integer_lane,
 };
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 mod compiled_model_api;
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 pub use compiled_model_api::{WasmCompiledModel, compile_with_options};
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 mod gpu_api;
 mod scenario_config_api;
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 mod simulation_api;
-#[cfg(any(feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-bdf", feature = "sim-rk45"))]
 mod simulation_session_api;
 pub mod source_root_api;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -76,9 +76,9 @@ use crate::class_browser_helpers::{
     class_type_label, component_reference_to_path, expression_path, extract_string_literal,
     join_path, token_list_to_text,
 };
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 pub use crate::gpu_api::{prepare_gpu_simulation, update_gpu_parameters};
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 use crate::simulation_api::{
     lower_model_to_solve_json_impl, model_parameter_metadata_impl,
     model_parameter_metadata_with_source_roots_impl,
@@ -86,9 +86,9 @@ use crate::simulation_api::{
     simulate_model_with_workspace_sources_impl,
     simulate_model_with_workspace_sources_selected_impl,
 };
-#[cfg(any(feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-bdf", feature = "sim-rk45"))]
 pub use crate::simulation_session_api::WasmSimulationSession;
-#[cfg(any(feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-bdf", feature = "sim-rk45"))]
 pub use crate::simulation_session_api::prebuilt::{
     export_prebuilt_artifact, prebuilt_artifact_key,
 };
@@ -349,7 +349,7 @@ struct WasmSimulationModelState {
 #[cfg(any(
     target_arch = "wasm32",
     feature = "sim-wasm",
-    feature = "sim-diffsol",
+    feature = "sim-bdf",
     feature = "sim-rk45"
 ))]
 #[derive(Serialize)]
@@ -672,7 +672,7 @@ pub(crate) fn compile_requested_model(
 
 /// Reuse only results admitted by the compiler session's dependency cache.
 /// Interactive clients do not own a separate source invalidation policy.
-#[cfg(any(test, feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(test, feature = "sim-bdf", feature = "sim-rk45"))]
 pub(crate) fn compile_cached_requested_model(
     session: &mut Session,
     model_name: &str,
@@ -738,7 +738,7 @@ pub(crate) fn with_optional_singleton_session<T>(
 pub(crate) fn clear_singleton_session() -> Result<(), WasmError> {
     let mut lock = singleton_session_lock()?;
     *lock = None;
-    #[cfg(any(feature = "sim-diffsol", feature = "sim-rk45"))]
+    #[cfg(any(feature = "sim-bdf", feature = "sim-rk45"))]
     simulation_session_api::clear_prepared_session_cache();
     Ok(())
 }
@@ -1878,7 +1878,7 @@ pub fn lsp_semantic_token_legend() -> Result<String, WasmError> {
 }
 
 /// Compile and simulate a Modelica model.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn simulate_model(
     source: &str,
@@ -1899,9 +1899,9 @@ pub fn simulate_model(
 }
 
 /// Compile a model and return its lowered `SolveModel` as JSON, for the lazy
-/// diffsol addon (`@cognipilot/rumoca/diffsol`) to simulate. Lets the stiff
+/// bdf addon (`@cognipilot/rumoca/bdf`) to simulate. Lets the stiff
 /// solver run without putting relaxed-SIMD in this (universal) module.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn lower_model_to_solve_json(
     source: &str,
@@ -1914,14 +1914,14 @@ pub fn lower_model_to_solve_json(
 }
 
 /// Compile a model and return tunable scalar parameter metadata as JSON.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn model_parameter_metadata(source: &str, model_name: &str) -> Result<String, WasmError> {
     model_parameter_metadata_impl(source, model_name)
 }
 
 /// Compile with additional workspace-local sources and return parameter metadata.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn model_parameter_metadata_with_workspace_sources(
     source: &str,
@@ -1932,7 +1932,7 @@ pub fn model_parameter_metadata_with_workspace_sources(
 }
 
 /// Compile with additional source-root libraries and return parameter metadata.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn model_parameter_metadata_with_source_roots(
     source: &str,
@@ -1943,7 +1943,7 @@ pub fn model_parameter_metadata_with_source_roots(
 }
 
 /// Compile with additional workspace-local sources and simulate a Modelica model.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn simulate_model_with_workspace_sources(
     source: &str,
@@ -1969,7 +1969,7 @@ pub fn simulate_model_with_workspace_sources(
 /// The object accepts `t_end`, `dt`, `solver` and `output_variables`.
 /// A list in `output_variables` selects the public columns in that order.
 /// Missing or null `output_variables` returns every output column.
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn simulate_model_with_workspace_sources_selected(
     source: &str,

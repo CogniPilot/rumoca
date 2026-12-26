@@ -1,0 +1,20 @@
+[package]
+name = "rumoca-solver-bdf"
+description = "Variable-order BDF and NDF integrator for Rumoca Model Exchange"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+# The backend implements only rumoca-solver's FMI ME numerical-plugin
+# interface; simulation orchestration and model construction live upstream.
+rumoca-solver = { workspace = true, features = ["sparse-linalg"] }
+
+[[example]]
+name = "rumoca-bdf-benchmark"
+path = "../../benches/solvers/runtime.rs"
+
+[lints]
+workspace = true

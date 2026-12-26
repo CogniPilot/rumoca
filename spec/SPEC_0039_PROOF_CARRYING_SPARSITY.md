@@ -136,7 +136,7 @@ sparse pattern, but may not discard or weaken the certificate.
 
 The versioned execution policy compares deterministic operation, storage, and
 symbolic-fill estimates. A tie selects dense execution. The first native
-consumer is the Diffsol/Faer Model Exchange host; generated and additional
+consumer is the BDF/Faer Model Exchange host; generated and additional
 runtime targets consume the same artifact rather than re-deriving sparsity.
 
 #### Parent-ordered forward schedules
@@ -242,7 +242,7 @@ an output.
 | 1 | Checked canonical patterns and sound dependency lattice | Operation and negative tests |
 | 2 | Constructor-derived Solve patterns and coloring | Artifact and wire round trips |
 | 3 | Compressed AD and tensor-kernel consumption | Dense/sparse equivalence |
-| 4 | Diffsol/Faer native consumer and deterministic policy | MSL simulations and benchmarks |
+| 4 | BDF/Faer native consumer and deterministic policy | MSL simulations and benchmarks |
 
 **Promotion:** ACCEPTED after phases 1-4 are implemented and all production
 pattern entry points construct rather than deserialize or mutate raw fields.

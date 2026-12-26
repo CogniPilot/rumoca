@@ -76,7 +76,7 @@ const TRACE_PHASE_ALIASES: &[(&str, &str)] = &[
     ("solve", "rumoca_phase_solve"),
     ("codegen", "rumoca_phase_codegen"),
     // Runtime diagnostic shortcuts (see TRACE_LONG_HELP for the full target set).
-    ("bdf", "rumoca_solver_diffsol::bdf"),
+    ("bdf", "rumoca_solver_bdf::me_integrator"),
     ("rk45", "rumoca_solver_rk45::eval"),
     ("hotpath", "rumoca_solver::hotpath"),
     ("driver", "rumoca_solver::driver"),

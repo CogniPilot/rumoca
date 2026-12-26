@@ -218,7 +218,7 @@ struct PlaygroundBuildArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum WasmVariant {
     Core,
-    SimDiffsol,
+    SimBdf,
     SimRk45,
     FullWeb,
 }
@@ -1783,7 +1783,7 @@ enum WasmBuildProfile {
 fn wasm_variant_arg(variant: WasmVariant) -> &'static str {
     match variant {
         WasmVariant::Core => "core",
-        WasmVariant::SimDiffsol => "sim-diffsol",
+        WasmVariant::SimBdf => "sim-bdf",
         WasmVariant::SimRk45 => "sim-rk45",
         WasmVariant::FullWeb => "full-web",
     }
