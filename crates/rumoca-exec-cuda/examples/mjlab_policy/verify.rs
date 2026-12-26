@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Compare native network stages with captured RSL-RL forward calls.
+//! Read captured RSL-RL tensors and compare native network stages.
 
 use super::{EPOCHS, INPUTS, MINIBATCHES, Result, STEPS};
 use std::{collections::BTreeMap, fs, io::Read, path::Path};

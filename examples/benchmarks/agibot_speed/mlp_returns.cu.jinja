@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+#include "mlp_returns_owners.cuh"
+
+extern "C" __global__ void mlp_returns(
+    const float *rewards, const float *dones, const float *values,
+    float *returns, float *raw_advantage, unsigned worlds)
+{
+    const unsigned world = threadIdx.x;
+    if (world >= worlds) return;
+    constexpr unsigned horizon = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["horizon"].P.index] }};
+    static_assert(horizon == 24, "The PPO rollout storage has 24 decisions per world");
+    float carry = 0;
+    for (unsigned step = horizon; step > 0; --step) {
+        const unsigned i = (step - 1) * worlds + world;
+        const void *in[] = {rewards+i, dones+i, values+i, values+i+worlds, &carry};
+        float result[3];
+        void *out[] = {result};
+        if (RMC_RETURNS_ESTIMATE(in, out, nullptr)) result[0] = result[1] = result[2] = NAN;
+        carry = result[0];
+        returns[i] = result[1];
+        raw_advantage[i] = result[2];
+    }
+}
+
+namespace {
+struct Moments {
+    float values[3];
+};
+
+__device__ inline float add(float a, float b) {
+    const void *in[] = {&a, &b};
+    float result;
+    void *out[] = {&result};
+    return RMC_RETURNS_ADD(in, out, nullptr) ? NAN : result;
+}
+
+__device__ inline Moments observe(const Moments &prior, const float *x) {
+    const void *in[] = {prior.values, x};
+    Moments result;
+    void *out[] = {result.values};
+    if (RMC_RETURNS_OBSERVE(in, out, nullptr)) result.values[0] = result.values[1] = result.values[2] = NAN;
+    return result;
+}
+
+__device__ inline Moments combine(const Moments &left, const Moments &right) {
+    const void *in[] = {left.values, right.values};
+    Moments result;
+    void *out[] = {result.values};
+    if (RMC_RETURNS_MERGE(in, out, nullptr)) result.values[0] = result.values[1] = result.values[2] = NAN;
+    return result;
+}
+
+// ATen uses four independent accumulators for mean and two for std. At
+// 128 or more contiguous inputs each thread loads adjacent lanes together.
+__device__ inline unsigned reduction_width(unsigned count, unsigned lanes) {
+    const unsigned groups = count < 128 ? count : count / lanes;
+    return 1u << (31 - __clz(groups));
+}
+
+__device__ inline float thread_sum(const float *x, unsigned count, unsigned width) {
+    const unsigned t = threadIdx.x;
+    if (count < 128) return t + width < count ? add(x[t], x[t + width]) : x[t];
+    float part[4] = {};
+    for (unsigned base = 4 * t; base < count; base += 4 * width) {
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j) part[j] = add(part[j], x[base + j]);
+    }
+    return add(add(add(part[0], part[1]), part[2]), part[3]);
+}
+
+__device__ inline Moments thread_moments(const float *x, unsigned count, unsigned width) {
+    const unsigned t = threadIdx.x;
+    if (count < 128) {
+        const Moments first = observe({}, x + t);
+        return t + width < count ? combine(first, observe({}, x + t + width)) : first;
+    }
+    Moments left = {}, right = {};
+    for (unsigned base = 2 * t; base < count; base += 2 * width) {
+        left = observe(left, x + base);
+        right = observe(right, x + base + 1);
+    }
+    return combine(left, right);
+}
+}
+
+extern "C" __global__ void mlp_standardize(
+    const float *raw_advantage, float *advantages, unsigned count)
+{
+    __shared__ float sums[512], stats[2];
+    __shared__ Moments moments[512];
+    const unsigned t = threadIdx.x;
+    const unsigned sum_width = reduction_width(count, 4);
+    const unsigned std_width = reduction_width(count, 2);
+    if (t < sum_width) sums[t] = thread_sum(raw_advantage, count, sum_width);
+    if (t < std_width) moments[t] = thread_moments(raw_advantage, count, std_width);
+    __syncthreads();
+    for (unsigned offset = std_width / 2; offset; offset /= 2) {
+        if (t < offset) {
+            if (offset < sum_width) sums[t] = add(sums[t], sums[t + offset]);
+            moments[t] = combine(moments[t], moments[t + offset]);
+        }
+        __syncthreads();
+    }
+    if (t == 0) {
+        const int64_t n = count;
+        const void *in[] = {sums, moments[0].values+1, &n};
+        void *out[] = {stats};
+        if (RMC_RETURNS_STATS(in, out, nullptr)) stats[0] = stats[1] = NAN;
+    }
+    __syncthreads();
+    for (unsigned i = t; i < count; i += blockDim.x) {
+        const void *in[] = {raw_advantage+i, stats};
+        void *out[] = {advantages+i};
+        if (RMC_RETURNS_NORMALIZE(in, out, nullptr)) advantages[i] = NAN;
+    }
+}
+
+// Reduce the stored, chronological observations along the row dimension.
+// ATen splits each feature across 16 row groups starting at 256 samples.
+extern "C" __global__ void mlp_update_statistics(
+    const float *observations, float *mean, float *var, float *deviation,
+    int64_t *count, unsigned rows)
+{
+    constexpr unsigned features = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["features"].P.index] }};
+    static_assert(features == 32, "Expected 32 features per observation");
+    __shared__ float sums[16 * features];
+    __shared__ Moments moments[16 * features];
+    __shared__ int64_t next_count;
+    const unsigned t = threadIdx.x, group = t / features, feature = t % features;
+    const unsigned groups = rows < 256 ? 1 : 16;
+    const int64_t n = rows;
+    if (!t) {
+        const void *in[] = {count, &n};
+        void *out[] = {&next_count};
+        if (*count < 0 || RMC_RETURNS_COUNT(in, out, nullptr)) next_count = -1;
+    }
+    if (group < groups) {
+        float part[4] = {};
+        Moments state[2] = {};
+        for (unsigned base = group; base < rows; base += 4 * groups) {
+            #pragma unroll
+            for (unsigned j = 0; j < 4; ++j) {
+                const unsigned row = base + j * groups;
+                if (row < rows) {
+                    const float *x = observations + row * features + feature;
+                    part[j] = add(part[j], *x);
+                    state[j % 2] = observe(state[j % 2], x);
+                }
+            }
+        }
+        sums[t] = add(add(add(part[0], part[1]), part[2]), part[3]);
+        moments[t] = combine(state[0], state[1]);
+    }
+    __syncthreads();
+    for (unsigned offset = groups / 2; offset; offset /= 2) {
+        if (group < offset) {
+            const unsigned other = t + offset * features;
+            sums[t] = add(sums[t], sums[other]);
+            moments[t] = combine(moments[t], moments[other]);
+        }
+        __syncthreads();
+    }
+    if (!t) *count = next_count;
+    if (!group) {
+        const void *in[] = {sums+t, moments[t].values+1, mean+t, var+t, &n, &next_count};
+        float updated[3];
+        void *out[] = {updated};
+        if (next_count <= 0 || RMC_RETURNS_UPDATE(in, out, nullptr))
+            updated[0] = updated[1] = updated[2] = NAN;
+        mean[t] = updated[0];
+        var[t] = updated[1];
+        deviation[t] = updated[2];
+    }
+}

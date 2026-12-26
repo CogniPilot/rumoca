@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Verify the 24-decision forward rollout and one complete PPO update.
-//! Replay starts from the two initial networks. The minibatch graph carries
-//! its weights, rate and Adam moments through all five epochs.
+//! Verify one 24-decision rollout from a captured environment stream.
+//! The learner carries its weights, rate and Adam moments through five
+//! epochs before updating both observation normalizers.
 
 #![allow(unsafe_code)]
 
 mod clip;
 mod linear;
 mod network;
+mod normalization;
+mod rollout;
 mod train;
 mod update_checks;
 mod verify;
 
 use linear::{Blas, Libraries, Linear};
+use normalization::Normalizer;
 use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraphSection};
 use std::{
     error::Error,
@@ -53,6 +56,13 @@ impl<'a> Buffer<'a> {
         let data = verify::load(dir, name, self.count)?;
         self.driver.copy_h2d(self.data, &data)?;
         Ok(())
+    }
+
+    fn verify(&self, dir: &Path, name: &str) -> Result<()> {
+        let mut values = vec![0.0f32; self.count];
+        self.driver.copy_d2h(&mut values, self.data)?;
+        let expected = verify::load(dir, name, self.count)?;
+        update_checks::check_tensor(&dir.join(format!("{name}.bin")), &values, &expected)
     }
 
     fn check(&self, dir: &Path, name: &str, checks: &mut Checks) -> Result<()> {
@@ -154,8 +164,7 @@ struct Layer<'a> {
 
 struct Pass<'a> {
     observations: Buffer<'a>,
-    mean: Buffer<'a>,
-    deviation: Buffer<'a>,
+    normalizer: Normalizer<'a>,
     normalized: Buffer<'a>,
     layers: Vec<Layer<'a>>,
     rows: u32,
@@ -177,8 +186,7 @@ impl<'a> Pass<'a> {
         }
         Ok(Self {
             observations: buffer(rows, INPUTS[0])?,
-            mean: buffer(1, INPUTS[0])?,
-            deviation: buffer(1, INPUTS[0])?,
+            normalizer: Normalizer::initial(driver)?,
             normalized: buffer(rows, INPUTS[0])?,
             layers,
             rows,
@@ -186,8 +194,6 @@ impl<'a> Pass<'a> {
     }
 
     fn load_weights(&self, dir: &Path) -> Result<()> {
-        self.mean.load(dir, "mean")?;
-        self.deviation.load(dir, "std")?;
         for (index, layer) in self.layers.iter().enumerate() {
             layer.weight.load(dir, &format!("w{index}"))?;
             layer.bias.load(dir, &format!("b{index}"))?;
@@ -237,7 +243,11 @@ impl<'a> Pass<'a> {
         ops.pointwise(
             ops.normalize,
             stream,
-            &[&self.observations, &self.mean, &self.deviation],
+            &[
+                &self.observations,
+                &self.normalizer.mean,
+                &self.normalizer.deviation,
+            ],
             &self.normalized,
         )?;
         for (index, layer) in self.layers.iter().enumerate() {
@@ -258,6 +268,8 @@ impl<'a> Pass<'a> {
     }
 
     fn check(&self, dir: &Path, checks: &mut Checks) -> Result<()> {
+        self.normalizer.mean.verify(dir, "mean")?;
+        self.normalizer.deviation.verify(dir, "std")?;
         self.normalized.check(dir, "normalized", checks)?;
         for (index, layer) in self.layers.iter().enumerate() {
             layer.affine.check(dir, &format!("affine{index}"), checks)?;
@@ -270,12 +282,12 @@ impl<'a> Pass<'a> {
 }
 
 fn main() -> Result<()> {
-    let [module, gradient, schedule, capture, library]: [PathBuf; 5] = std::env::args_os()
+    let [module, gradient, schedule, returns, capture, library]: [PathBuf; 6] = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .collect::<Vec<_>>()
         .try_into()
-        .map_err(|_| "expected three generated modules, MJLab capture and cuBLASLt library")?;
+        .map_err(|_| "expected four generated modules, MJLab capture and cuBLASLt library")?;
     let worlds = verify::worlds(&capture)?;
     let driver = CudaDriver::new()?;
     let ops = Operators::new(&driver, driver.load_cubin(&module)?)?;
@@ -291,6 +303,7 @@ fn main() -> Result<()> {
         &blas,
         driver.load_cubin(&gradient)?,
         driver.load_cubin(&schedule)?,
+        driver.load_cubin(&returns)?,
         &capture,
         worlds,
     )

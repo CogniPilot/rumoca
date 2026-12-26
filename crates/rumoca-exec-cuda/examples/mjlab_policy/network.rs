@@ -5,7 +5,7 @@
 
 use super::{
     Blas, Buffer, Checks, CudaGraphSection, Operators, Pass, Result, STEPS, clip::Clip, launch,
-    update_checks::UpdateChecks,
+    rollout::Rollout, update_checks::UpdateChecks,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::path::Path;
@@ -102,13 +102,20 @@ impl<'a> Network<'a> {
         blas: &Blas<'_>,
         rev: &Reverse,
         dir: &Path,
-        worlds: u32,
-        rows: u32,
+        rollout: &Rollout<'_>,
         outputs: u32,
     ) -> Result<Self> {
         let driver = ops.driver;
-        let mut pass = Pass::new(driver, worlds, outputs)?;
+        let mut pass = Pass::new(driver, rollout.worlds, outputs)?;
         pass.load_weights(&dir.join("000"))?;
+        let mut scale = None;
+        let mut params = Vec::new();
+        if outputs > 1 {
+            let sigma = Buffer::matrix(driver, 1, outputs)?;
+            sigma.load(&dir.join("000"), "std_param")?;
+            params.push(State::new("std_param".into(), &sigma)?);
+            scale = Some(sigma);
+        }
         let mut checks = Checks::default();
         {
             // This graph outlives no input or activation. It is retired before
@@ -120,23 +127,18 @@ impl<'a> Network<'a> {
             };
             for call in 0..STEPS + usize::from(outputs == 1) {
                 let input = dir.join(format!("{call:03}"));
-                pass.observations.load(&input, "input")?;
+                rollout.feed(&pass, call)?;
                 unsafe {
                     graph.enqueue(CUstream::null())?;
                 }
+                rollout.record(&pass, scale.as_ref(), call)?;
                 driver.synchronize()?;
+                pass.observations.verify(&input, "input")?;
                 pass.check(&input, &mut checks)?;
             }
         }
+        let rows = rollout.rows;
         pass.resize_batch(rows)?;
-        let mut scale = None;
-        let mut params = Vec::new();
-        if outputs > 1 {
-            let sigma = Buffer::matrix(driver, 1, outputs)?;
-            sigma.load(&dir.join("000"), "std_param")?;
-            params.push(State::new("std_param".into(), &sigma)?);
-            scale = Some(sigma);
-        }
         let mut grad_affine = Vec::new();
         let mut grad_elu = Vec::new();
         for (index, layer) in pass.layers.iter().enumerate() {

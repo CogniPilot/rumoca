@@ -3617,6 +3617,14 @@ and atomic Rumoca, deterministic Warp, Warp with contact and constraint
 sorting, and default Warp. Timings go to separate files. `atomic_ns.bin`
 contains elapsed nanoseconds per update, like `native_ns.bin`.
 
+To reproduce the [369-world, 24-decision comparison](../../../docs/dev-guide/src/architecture/robot-cuda-deployment-roadmap.md#one-24-decision-episode-on-the-rtx-3090),
+use the same options with `--rollout-decisions 24` in place of
+`--compare-warp-ordered`. Keep the five PPO epochs in `paired_args`.
+Divide 8,856 transitions by the median update duration in seconds to
+obtain aggregate policy throughput. Each transition spans four physics
+ticks. The timer includes rollout, advantage calculation, all five
+full-batch optimizer steps and the final device synchronization.
+
 Unordered additions can change the trajectory, iteration counts and
 learned parameters. The atomic warmup reads every tick, reports drift
 from the deterministic capture and independently recomputes PPO in Rust
@@ -3884,21 +3892,33 @@ The second command compiles [MjlabPolicy.mo](MjlabPolicy.mo) with the
 shell's NVCC 12.9.86 for SM86. The target checks the Solve operations
 and operands before mapping `row * x + bias` to TF32-enabled cuBLAS
 and `exp(x) - 1` to `expm1f`. Physics retains its own NVCC pin.
-Rust loads the initial weights and normalization state once per network.
-Rollout graphs run on the captured observations. A single minibatch
-graph applies [the PPO gradients](MjlabGradient.mo) and [adaptive
-learning rate](MjlabSchedule.mo) to both networks. Model parameters,
-optimizer state and step count stay on the device throughout five
-epochs. The graph consumes the observations, sampled actions, advantages,
-returns and behavior distribution from the captured minibatches.
+Rust loads the initial weights once per network. Both normalizers start
+with count zero, zero means and unit variances and deviations.
+Both networks read one chronological observation buffer on the GPU. The
+external inputs are the observations (including one critic bootstrap),
+timeout-adjusted rewards, termination flags, standard normal draws and a
+single permutation. The reference replays the draws from the saved
+generator states and checks that they reconstruct the original actions.
+
+The GPU computes [Gaussian actions and log probabilities](MjlabGradient.mo),
+then [returns and normalized advantages](MjlabReturns.mo). One CUDA graph
+gathers all nine minibatch inputs, evaluates the actor and critic,
+backpropagates the PPO gradients and applies Adam with the [adaptive
+learning rate](MjlabSchedule.mo). The parameters, optimizer state and
+step counter stay on the device throughout five epochs. Captured
+minibatch tensors serve only as comparison data.
 
 This checks 24 rollout calls per network, a bootstrap call for the
 critic and 20 minibatch calls per network. A missing call, incorrect
 shape, nonfinite value or single different bit fails verification.
-The replay also checks every gradient, clipping result, Adam moment,
-updated parameter and learning rate after each minibatch. It synchronizes
-and reads back intermediate tensors for verification. It does not measure
-training throughput.
+The replay checks the sampled actions, log probabilities, returns,
+normalized advantages and gathered inputs. It also checks every gradient,
+clipping result, Adam moment, updated parameter and learning rate after
+each minibatch. After the last Adam step, both networks update their
+running observation statistics from the chronological observations.
+The check compares each mean, population variance, deviation and count
+against RSL-RL. It synchronizes and reads back intermediate tensors for
+verification. It excludes environment simulation and throughput measurement.
 
 ## Run locally
 

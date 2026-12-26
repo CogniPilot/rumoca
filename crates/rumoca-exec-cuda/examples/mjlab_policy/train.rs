@@ -6,12 +6,11 @@
 use super::{
     Blas, Buffer, CudaGraphSection, EPOCHS, MINIBATCHES, Operators, Result, STEPS, launch,
     network::{Network, Reverse},
+    rollout::{ACTIONS, Rollout},
     update_checks::UpdateChecks,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::path::Path;
-
-const ACTIONS: u32 = 29;
 
 struct Batch<'a> {
     actions: Buffer<'a>,
@@ -61,14 +60,14 @@ impl<'a> Batch<'a> {
         })
     }
 
-    fn load(&self, dir: &Path) -> Result<()> {
-        self.actions.load(dir, "actions")?;
-        self.old_mean.load(dir, "old_mean")?;
-        self.old_std.load(dir, "old_std")?;
-        self.old_log.load(dir, "old_log_prob")?;
-        self.advantages.load(dir, "advantages")?;
-        self.old_values.load(dir, "old_values")?;
-        self.returns.load(dir, "returns")
+    fn check_inputs(&self, dir: &Path) -> Result<()> {
+        self.actions.verify(dir, "actions")?;
+        self.old_mean.verify(dir, "old_mean")?;
+        self.old_std.verify(dir, "old_std")?;
+        self.old_log.verify(dir, "old_log_prob")?;
+        self.advantages.verify(dir, "advantages")?;
+        self.old_values.verify(dir, "old_values")?;
+        self.returns.verify(dir, "returns")
     }
 
     fn loss_gradients(
@@ -142,31 +141,19 @@ pub(super) fn verify_update(
     blas: &Blas<'_>,
     gradient: CUmodule,
     schedule: CUmodule,
+    returns: CUmodule,
     capture: &Path,
     worlds: usize,
 ) -> Result<()> {
     let driver = ops.driver;
-    let rows = u32::try_from(worlds * STEPS / MINIBATCHES)?;
+    let dir = capture.join("rollout");
+    let rollout = Rollout::new(driver, gradient, returns, capture, worlds.try_into()?)?;
+    let rows = rollout.rows;
     let rev = Reverse::new(driver, gradient)?;
     let batch = Batch::new(driver, gradient, schedule, rows)?;
-    let mut actor = Network::start(
-        ops,
-        blas,
-        &rev,
-        &capture.join("actor"),
-        worlds.try_into()?,
-        rows,
-        ACTIONS,
-    )?;
-    let mut critic = Network::start(
-        ops,
-        blas,
-        &rev,
-        &capture.join("critic"),
-        worlds.try_into()?,
-        rows,
-        1,
-    )?;
+    let mut actor = Network::start(ops, blas, &rev, &capture.join("actor"), &rollout, ACTIONS)?;
+    let mut critic = Network::start(ops, blas, &rev, &capture.join("critic"), &rollout, 1)?;
+    rollout.prepare(&dir)?;
     let mut checks = UpdateChecks::default();
     // The graph retains fixed device addresses. All parameters, moments and
     // schedule state stay live until the last synchronized invocation.
@@ -174,6 +161,21 @@ pub(super) fn verify_update(
         driver.build_graph_with_capture(
             &[CudaGraphSection::Capture],
             |_, stream| -> Result<()> {
+                rollout.gather(
+                    stream,
+                    &batch.steps,
+                    [
+                        &actor.pass.observations,
+                        &critic.pass.observations,
+                        &batch.actions,
+                        &batch.old_mean,
+                        &batch.old_std,
+                        &batch.old_log,
+                        &batch.old_values,
+                        &batch.advantages,
+                        &batch.returns,
+                    ],
+                )?;
                 actor.pass.forward(ops, blas, stream)?;
                 critic.pass.forward(ops, blas, stream)?;
                 batch.loss_gradients(&actor, &critic, &rev, stream)?;
@@ -187,19 +189,20 @@ pub(super) fn verify_update(
     for i in 0..EPOCHS * MINIBATCHES {
         let a = capture.join(format!("actor/{:03}", STEPS + i));
         let c = capture.join(format!("critic/{:03}", STEPS + i + 1));
-        batch.load(&a)?;
-        actor.pass.observations.load(&a, "input")?;
-        critic.pass.observations.load(&c, "input")?;
         unsafe {
             graph.enqueue(CUstream::null())?;
         }
         driver.synchronize()?;
+        actor.pass.observations.verify(&a, "input")?;
+        critic.pass.observations.verify(&c, "input")?;
+        batch.check_inputs(&a)?;
         checks.rate(&a, &batch.rate)?;
         checks.rate(&c, &batch.rate)?;
         actor.compare(&a, &mut checks)?;
         critic.compare(&c, &mut checks)?;
     }
     drop(graph);
+    rollout.finish(&dir, &actor.pass, &critic.pass)?;
     actor.finish(worlds, ACTIONS)?;
     critic.finish(worlds, 1)?;
     checks.finish(worlds)

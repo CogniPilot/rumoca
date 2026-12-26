@@ -5,6 +5,7 @@
 
 from contextlib import ExitStack
 from functools import partial
+from itertools import chain
 from struct import pack
 from unittest.mock import patch
 
@@ -16,6 +17,114 @@ def snapshot(tensor, shape):
     if tensor.dtype != torch.float32 or tensor.shape != shape:
         raise RuntimeError(f"Expected fp32 {shape}, got {tensor.dtype} {tensor.shape}")
     return tensor.detach().clone()
+
+
+def save_floats(directory, tensors):
+    for name, tensor in tensors.items():
+        values = np.ascontiguousarray(tensor.cpu().numpy(), dtype="<f4")
+        if not np.isfinite(values).all():
+            raise RuntimeError(f"Nonfinite {directory}/{name}")
+        values.tofile(directory / f"{name}.bin")
+
+
+def require_match(actual, expected, label):
+    if not torch.equal(actual.view(torch.int32), expected.view(torch.int32)):
+        raise RuntimeError(f"Bitwise mismatch in {label}")
+
+
+def normalizer_state(module, expected_count):
+    if module.count.dtype != torch.int64 or module.count.ndim != 0:
+        raise RuntimeError("Expected a scalar int64 observation count")
+    count = module.count.item()
+    if count != expected_count:
+        raise RuntimeError(f"Expected {expected_count} normalized observations, got {count}")
+    state = {}
+    for key, initial in (("mean", 0), ("var", 1), ("std", 1)):
+        value = snapshot(getattr(module, f"_{key}").squeeze(0), (32,))
+        if not count:
+            require_match(value, torch.full_like(value, initial), f"initial normalizer {key}")
+        state[key] = value
+    return state, count
+
+
+class Rollout:
+    """Chronological storage plus the permutation used to gather all PPO epochs."""
+
+    def __init__(self, worlds):
+        self.worlds = worlds
+        self.states = []
+        self.permutation = None
+
+    def sample(self, distribution, original):
+        if len(self.states) < 24:
+            device = distribution.mean.device
+            state = torch.cuda.get_rng_state(device) if device.type == "cuda" else torch.get_rng_state()
+            self.states.append(state)
+        return original()
+
+    def randperm(self, original, *args, **kwargs):
+        if self.permutation is not None:
+            raise RuntimeError("Unexpected second PPO permutation")
+        indices = original(*args, **kwargs)
+        self.permutation = indices.detach().clone()
+        return indices
+
+    def batches(self, storage, iterator):
+        shape = (24, self.worlds)
+        self.observations = snapshot(storage.observations["policy"], (*shape, 32))
+        self.data = {
+            "rewards": snapshot(storage.rewards.squeeze(-1), shape),
+            "dones": snapshot(storage.dones.squeeze(-1).float(), shape),
+            "returns": snapshot(storage.returns.squeeze(-1), shape),
+            "advantages": snapshot(storage.advantages.squeeze(-1), shape),
+            "old_log_prob": snapshot(storage.actions_log_prob.squeeze(-1), shape),
+            "actions": snapshot(storage.actions, (*shape, 29)),
+        }
+        # RSL-RL draws once, lazily when the first minibatch is requested.
+        with patch.object(torch, "randperm", partial(self.randperm, torch.randperm)):
+            first = next(iterator)
+        return chain((first,), iterator)
+
+    def noise(self, actor):
+        # torch.normal(mean, std) fills a contiguous output with standard
+        # normals, then multiplies by std and adds mean in separate operations.
+        actions = self.data["actions"]
+        generator = torch.Generator(device=actions.device)
+        noise = torch.empty_like(actions)
+        for state, output in zip(self.states, noise, strict=True):
+            generator.set_state(state)
+            output.normal_(generator=generator)
+        mean = torch.stack([call["affine3"] for call in actor.calls[:24]])
+        scale = torch.stack([call["std_param"] for call in actor.calls[:24]])
+        require_match(noise * scale[:, None, :] + mean, actions, "replayed Gaussian actions")
+        return noise
+
+    def check_batches(self, source, records, key):
+        shuffled = source.flatten(0, 1).index_select(0, self.permutation)
+        for epoch in range(5):
+            actual = torch.cat([call[key] for call in records[4 * epoch:4 * epoch + 4]])
+            require_match(actual.reshape_as(shuffled), shuffled, f"{key} permutation in epoch {epoch}")
+
+    def write(self, path, actor, critic, inputs):
+        if self.permutation is None or self.permutation.shape != (24 * self.worlds,):
+            raise RuntimeError("Expected one complete PPO permutation")
+        indices = self.permutation.cpu().numpy()
+        if not np.array_equal(np.sort(indices), np.arange(24 * self.worlds)):
+            raise RuntimeError("Invalid PPO permutation")
+        for name, network in (("actor", actor), ("critic", critic)):
+            chronological = torch.stack([call["input"] for call in network.calls[:24]])
+            require_match(chronological, self.observations, f"{name} observations vs storage")
+            self.check_batches(self.observations, network.calls[network.rollout:], "input")
+        for key in ("actions", "returns", "advantages", "old_log_prob"):
+            self.check_batches(self.data[key], inputs, key)
+        self.data["noise"] = self.noise(actor)
+        path.mkdir()
+        for name, network in (("actor", actor), ("critic", critic)):
+            state, count = normalizer_state(network.normalizer, 24 * self.worlds)
+            save_floats(path, {f"{name}_{key}": value for key, value in state.items()})
+            (path / f"{name}_count.bin").write_bytes(pack("<q", count))
+        save_floats(path, self.data)
+        np.ascontiguousarray(indices, dtype="<u4").tofile(path / "permutation.bin")
 
 
 def gradient(call, name, grad):
@@ -44,6 +153,8 @@ class ForwardCalls:
         normalizer = network.obs_normalizer
         if normalizer.eps != 0.01 or len(network.mlp) != 7:
             raise RuntimeError("Expected pinned RSL-RL normalizer and four affine layers")
+        normalizer_state(normalizer, 0)
+        self.normalizer = normalizer
         stack.enter_context(normalizer.register_forward_hook(self.normalized))
         if self.widths[-1] == 29:
             self.parameters["std_param"] = network.distribution.std_param
@@ -119,11 +230,7 @@ class ForwardCalls:
             directory.mkdir(parents=True)
             if index >= self.rollout:
                 (directory / "lr.bin").write_bytes(pack("<d", rates[index - self.rollout]))
-            for name, tensor in call.items():
-                values = np.ascontiguousarray(tensor.cpu().numpy(), dtype="<f4")
-                if not np.isfinite(values).all():
-                    raise RuntimeError(f"Nonfinite {directory}/{name}")
-                values.tofile(directory / f"{name}.bin")
+            save_floats(directory, call)
 
 
 class PolicyCapture(ExitStack):
@@ -132,6 +239,7 @@ class PolicyCapture(ExitStack):
         self.worlds = worlds
         self.actor = ForwardCalls(worlds, 29, bootstrap=False)
         self.critic = ForwardCalls(worlds, 1, bootstrap=True)
+        self.rollout = Rollout(worlds)
         self.rates = []
         self.inputs = []
 
@@ -146,12 +254,16 @@ class PolicyCapture(ExitStack):
         self.critic.attach(self, learner.critic)
         self.enter_context(learner.optimizer.register_step_pre_hook(self.before_step))
         self.enter_context(learner.optimizer.register_step_post_hook(self.after_step))
+        distribution = learner.actor.distribution
+        sampler = partial(self.rollout.sample, distribution, distribution.sample)
+        self.enter_context(patch.object(distribution, "sample", sampler))
         original = learner.storage.mini_batch_generator
-        self.enter_context(patch.object(learner.storage, "mini_batch_generator", partial(self.batches, original)))
+        batches = partial(self.batches, learner.storage, original)
+        self.enter_context(patch.object(learner.storage, "mini_batch_generator", batches))
 
-    def batches(self, original, *args, **kwargs):
+    def batches(self, storage, original, *args, **kwargs):
         rows = self.worlds * 24 // 4
-        for batch in original(*args, **kwargs):
+        for batch in self.rollout.batches(storage, original(*args, **kwargs)):
             mean, std = batch.old_distribution_params
             self.inputs.append({
                 "actions": snapshot(batch.actions, (rows, 29)),
@@ -180,6 +292,7 @@ class PolicyCapture(ExitStack):
     def write(self, root):
         if len(self.rates) != 20 or len(self.inputs) != 20:
             raise RuntimeError("Expected 20 captured Adam steps and PPO minibatches")
+        self.rollout.write(root / "rollout", self.actor, self.critic, self.inputs)
         for call, inputs in zip(self.actor.calls[self.actor.rollout:], self.inputs, strict=True):
             call.update(inputs)
         self.actor.write(root / "actor", self.rates)

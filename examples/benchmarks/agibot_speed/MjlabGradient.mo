@@ -47,6 +47,13 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
     divergence := sumKL * (1.0/count);
   end meanDivergence;
 
+  function sampleAction "A standard normal draw scaled by the actor distribution"
+    input Real channel[3] "Mean, standard deviation parameter, standard normal draw";
+    output Real value;
+  algorithm
+    value := channel[1] + min(1e6, max(1e-6, channel[2])) * channel[3];
+  end sampleAction;
+
   function density "Log probability and KL(old || current) per independent action"
     input Real action, mean, scale, oldMean, oldScale;
     output Real y[2];
@@ -123,13 +130,14 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
   parameter Integer actionCount = 29 annotation(Evaluate=false);
   input Real x = 0, y = 0, z = 1, a = 0, b = 1, c = 1;
   input Integer rows = 24;
-  output Real total, square, norm, clipped, adjoint, valueSlope, divergence;
+  output Real action, total, square, norm, clipped, adjoint, valueSlope, divergence;
   output Real channel[2], policy[2], slopes[2], next[3];
 protected
   Clock minibatch = Clock(1,50);
 equation
   when minibatch then
     divergence = meanDivergence(sample(x),sample(rows));
+    action = sampleAction({sample(x), sample(z), sample(y)});
     total = add(sample(x),sample(y));
     square = normSquare({sample(x),sample(y)});
     norm = normRoot(sample(x));

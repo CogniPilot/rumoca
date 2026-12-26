@@ -50,6 +50,34 @@ fn compile(policy: &PolicyArgs, output: &Path, stem: &str) -> Result<PathBuf> {
     Ok(cubin)
 }
 
+fn compile_reverse_stage(
+    root: &Path,
+    policy: &PolicyArgs,
+    fixture: &Path,
+    output: &Path,
+    model: &str,
+    stage: &str,
+    headers: &[&str],
+) -> Result<PathBuf> {
+    let build = output.join(stage);
+    std::fs::create_dir(&build)?;
+    let stem = format!("mlp_{stage}");
+    let code = format!("{stem}.cu");
+    let mut files = vec![code.as_str()];
+    files.extend_from_slice(headers);
+    prepare_resident_target(
+        root,
+        fixture,
+        &build.join("target"),
+        CallPrecision::Binary32,
+        &format!("{stem}_owners.cuh"),
+        &files,
+    )?;
+    let sources = resident_sources::stage(&root.join("modelica/Rumoca"), &build)?;
+    compile_with_roots(&policy.compiler, &build, fixture, model, &[&sources])?;
+    compile(policy, &build, &stem)
+}
+
 pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
     let version = Command::new(&policy.nvcc).arg("--version").output()?;
     anyhow::ensure!(
@@ -69,25 +97,24 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
     )?;
     compile_with_roots(&policy.compiler, &output, &fixture, "MjlabPolicy", &[])?;
     let cubin = compile(policy, &output, "mlp")?;
-    let grad = output.join("gradient");
-    std::fs::create_dir(&grad)?;
-    prepare_resident_target(
+    let gradient = compile_reverse_stage(
         root,
+        policy,
         &fixture,
-        &grad.join("target"),
-        CallPrecision::Binary32,
-        "mlp_gradient_owners.cuh",
-        &["mlp_gradient.cu", "mlp_clip.cuh"],
-    )?;
-    let sources = resident_sources::stage(&root.join("modelica/Rumoca"), &grad)?;
-    compile_with_roots(
-        &policy.compiler,
-        &grad,
-        &fixture,
+        &output,
         "MjlabGradient",
-        &[&sources],
+        "gradient",
+        &["mlp_clip.cuh", "mlp_rollout.cuh"],
     )?;
-    let gradient = compile(policy, &grad, "mlp_gradient")?;
+    let returns = compile_reverse_stage(
+        root,
+        policy,
+        &fixture,
+        &output,
+        "MjlabReturns",
+        "returns",
+        &[],
+    )?;
     let sched = output.join("schedule");
     std::fs::create_dir(&sched)?;
     prepare_resident_target(
@@ -118,6 +145,7 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
                 .arg(cubin)
                 .arg(gradient)
                 .arg(schedule)
+                .arg(returns)
                 .arg(capture)
                 .arg(library),
         )?;

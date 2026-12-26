@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+extern "C" __global__ void mlp_read_observation(
+    const float *observations, float *input, unsigned step) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    input[i] = observations[step * gridDim.x * blockDim.x + i];
+}
+
+// Each warp publishes one environment's sampled action and distribution.
+extern "C" __global__ void mlp_record_action(
+    const float *mean, const float *scale, const float *noise,
+    float *means, float *deviations, float *actions, float *old_log,
+    unsigned step) {
+    const unsigned world = blockIdx.x, lane = threadIdx.x;
+    const unsigned row = step * gridDim.x + world;
+    float log_prob = 0;
+    for (unsigned col = lane; col < channels && lane < 16; col += 16) {
+        const unsigned i = row * channels + col;
+        const float channel[] = {mean[world*channels + col], scale[col], noise[i]};
+        const void *sample_in[] = {channel};
+        float action;
+        void *sample_out[] = {&action};
+        if (RMC_GRAD_DRAW(sample_in, sample_out, nullptr)) action = NAN;
+        actions[i] = action;
+        means[i] = channel[0];
+        deviations[i] = channel[1];
+        const void *density_in[] = {&action, channel, channel+1, channel, channel+1};
+        float terms[2];
+        void *density_out[] = {terms};
+        if (RMC_GRAD_DENSITY(density_in, density_out, nullptr)) terms[0] = NAN;
+        log_prob = add(log_prob, terms[0]);
+    }
+    const float total = row_sum(log_prob, 16);
+    if (lane == 0) old_log[row] = total;
+}
+
+extern "C" __global__ void mlp_record_value(const float *values, float *history, unsigned step) {
+    history[step * blockDim.x + threadIdx.x] = values[threadIdx.x];
+}
+
+// The same permutation is used for every epoch. The schedule advances the
+// step counter only after the minibatch has consumed its inputs.
+extern "C" __global__ void mlp_gather(
+    const unsigned *ids, const unsigned *steps, const float *observations,
+    const float *actions, const float *means, const float *scales, const float *probs,
+    const float *values, const float *advantages, const float *returns,
+    float *actor, float *critic, float *action, float *mean, float *scale,
+    float *prob, float *old_value, float *advantage, float *target, unsigned batches) {
+    const unsigned row = blockIdx.x, lane = threadIdx.x;
+    const unsigned source = ids[(*steps % batches) * gridDim.x + row];
+    actor[32*row + lane] = critic[32*row + lane] = observations[32*source + lane];
+    if (lane < channels) {
+        action[channels*row + lane] = actions[channels*source + lane];
+        mean[channels*row + lane] = means[channels*source + lane];
+        scale[channels*row + lane] = scales[channels*source + lane];
+    }
+    if (lane == 0) {
+        prob[row] = probs[source];
+        old_value[row] = values[source];
+        advantage[row] = advantages[source];
+        target[row] = returns[source];
+    }
+}

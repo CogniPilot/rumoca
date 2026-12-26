@@ -1195,8 +1195,26 @@ The atomic comparison does not establish numerical parity or policy quality.
 After matching the Hessian seed, a separate seven-sample four-world run
 took 80.691 ms with deterministic Rumoca, 71.173 ms with atomic Rumoca
 and 84.106 ms with default Warp. Atomic Rumoca achieved 1,349 transitions/s,
-or 1.1817× default Warp throughput. The 369-world figures above predate
-the seed change.
+or 1.1817× default Warp throughput.
+
+Repeating the 369-world test after that change gave the following warmed
+medians over five updates per configuration. Each update still covers
+8,856 policy transitions, 35,424 physics steps and five full-batch linear
+PPO epochs.
+
+| Configuration | ms per update | Transitions/s | Throughput / default Warp |
+| --- | ---: | ---: | ---: |
+| Rumoca atomic | 197.206 | 44,907 | 1.1309× |
+| Rumoca deterministic | 225.967 | 39,192 | 0.9869× |
+| MuJoCo Warp 4.1.0 default | 223.012 | 39,711 | 1.0000× |
+
+Atomic samples ranged from 193.052 to 199.462 ms. Default Warp samples
+ranged from 220.084 to 238.464 ms. Rumoca's unordered FP32 accumulation
+applies to the Hessian and generalized force. The atomic warmup differed
+from the deterministic run in one contact count and 240 solver iteration
+counts. The largest absolute difference among the 2,880 actor, critic and
+Adam values was 3.09 × 10⁻⁵. The ordered run again passed the full bitwise
+checks against deterministic Warp.
 
 #### MJLab actor and critic forward parity
 
@@ -1220,15 +1238,14 @@ critic head differed in 248 of 580 outputs with a 1 MiB SGEMM workspace.
 Binding the reference's 8,519,680 bytes fixed those differences. The
 cuBLASLt epilogue selection budget stayed at 1 MiB.
 
-Every call uses the corresponding reference weights. The first update
-uses zero means and unit deviations throughout. These checks leave
-independent normalizer updates, sampling, gradients and Adam state open.
-The linear throughput results above use a separate learner.
+That initial forward-only check used the reference weights at each call.
+The first update uses zero means and unit deviations throughout. The
+linear throughput results above use a separate learner.
 
 #### MJLab PPO update from one checkpoint
 
-The next replay loads parameters and normalizer statistics from call
-zero only. It drives both networks from the captured minibatches and
+The next replay loads parameters from call zero only and initializes
+both normalizers with zero means and unit variances. It
 reuses one GPU graph for the full 5 × 4 update. The graph computes the
 clipped Gaussian surrogate and value gradients, backpropagates through
 the dense layers, clips each network's gradient norm separately and
@@ -1244,9 +1261,8 @@ All checked values matched bitwise on the RTX 3090, including the last
 minibatch's updated parameters. These counts exclude the forward checks
 above. The binary64 learning rate is shared and checked against both
 networks. The captures exercise the first update with zero initial
-moments. This replay takes rollout data, advantages, returns and the
-minibatch order from the external reference. It synchronizes for evidence
-after every minibatch and supplies no end-to-end timing.
+moments. The diagnostic synchronizes for evidence after every minibatch
+and supplies no end-to-end timing.
 
 The order of the entropy gradient's reciprocal multiplication and the
 rounding of both Adam moment updates changed later minibatches. The
@@ -1254,6 +1270,33 @@ rounding of both Adam moment updates changed later minibatches. The
 four workers before merging the partials. Matching the reference's
 reduction tree removed differences in 409 of 512 first-layer actor
 bias gradients in the first minibatch.
+
+#### Reconstructing the rollout and the minibatches
+
+The [GPU replay](../../../../examples/benchmarks/agibot_speed/README.md#check-the-mjlab-actor-and-critic)
+uses recorded observations, timeout-adjusted rewards, termination flags,
+standard normal draws and one shuffle. The actor and critic share one
+chronological input buffer, with an extra observation for the critic
+bootstrap. RSL-RL's generator state is replayed only during reference
+capture to recover the draws without consuming training randomness.
+
+Rumoca computes the Gaussian actions, log probabilities, values, returns
+and normalized advantages. The minibatch graph gathers from this storage
+using its own step counter. All nine gathered inputs are checked after
+every replay. The 4, 8 and 32 world runs matched all 1,056 transitions
+bitwise and reproduced the table above without loading any captured
+minibatches into the learner. Changing one action in a copy of the first
+minibatch caused the verifier to reject precisely that word.
+
+The last Adam step is followed by separate observation updates for the
+actor and critic. These use the chronological buffer without the bootstrap
+row. Advantage normalization uses sample variance, while observation
+normalization uses population variance. The latter must still subtract
+and add back the old variance on the first update to reproduce binary32
+rounding. The check covers all 192 new statistics and both 64-bit counts.
+The environment and random streams still come from the capture. None of
+the 1,056 transitions carried a terminal flag, so the termination branch
+and successive closed-loop updates remain unverified.
 
 #### Earlier SONIC and browser baselines
 

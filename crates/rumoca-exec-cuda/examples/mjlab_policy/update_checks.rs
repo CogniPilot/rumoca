@@ -3,7 +3,7 @@
 
 //! Bitwise comparison of each synchronized PPO minibatch against RSL-RL.
 
-use super::{Buffer, EPOCHS, INPUTS, MINIBATCHES, Result, STEPS, verify};
+use super::{Buffer, EPOCHS, INPUTS, MINIBATCHES, Result, STEPS};
 use std::{
     collections::BTreeMap,
     fs,
@@ -36,7 +36,7 @@ fn fields(rows: usize, outputs: usize) -> Vec<(String, usize)> {
     sizes
 }
 
-fn check_tensor(path: &Path, actual: &[f32], reference: &[f32]) -> Result<()> {
+pub(super) fn check_tensor(path: &Path, actual: &[f32], reference: &[f32]) -> Result<()> {
     if actual.is_empty() || actual.len() != reference.len() {
         return Err(format!("{}: invalid tensor length", path.display()).into());
     }
@@ -91,10 +91,7 @@ impl UpdateChecks {
         if name == "lr" {
             return Err("learning rate requires the binary64 check".into());
         }
-        let mut actual = vec![0.0f32; data.count];
-        data.driver.copy_d2h(&mut actual, data.data)?;
-        let expected = verify::load(dir, name, data.count)?;
-        check_tensor(&dir.join(format!("{name}.bin")), &actual, &expected)?;
+        data.verify(dir, name)?;
         self.record(dir, name, data.count)
     }
 
