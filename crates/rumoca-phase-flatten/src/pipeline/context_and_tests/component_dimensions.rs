@@ -173,37 +173,36 @@ impl Context {
         if let Some(dim) = enum_type_dimension(expr, tree) {
             return Ok(dim);
         }
-        let qualified = ast::ExpressionTransformer::transform_expression(
-            &mut DimensionConstants(self),
-            expr.clone(),
-        );
-        let lowered = crate::ast_lower::expression_from_ast_with_intrinsics(
-            &qualified,
-            self.predefined_intrinsics,
-        )?;
         let eval_ctx = self.param_eval_context(Some(var_name));
-        let dim = try_eval_relative_integer_with_context(&lowered, &eval_ctx).or_else(|| {
-            // MLS 5.3: a constant the dimension names is evaluated in its own
-            // declaration scope, whichever class declares the array.
-            rumoca_eval_ast::eval::eval_integer_of_declared_constants(
-                expr,
-                &self.declared_constants,
-            )
-        });
-        let Some(dim) = dim else {
+        let evaluate = |expression: &ast::Expression| {
+            let lowered = crate::ast_lower::expression_from_ast_with_intrinsics(
+                expression,
+                self.predefined_intrinsics,
+            )?;
+            Ok::<_, FlattenError>(try_eval_relative_integer_with_context(&lowered, &eval_ctx))
+        };
+        // Try the exposing package first, including any extends modifiers (MLS 7.2).
+        // Inherited references outside its scope can still name lexical constants.
+        let mut dim = evaluate(expr)?;
+        if dim.is_none() {
+            let qualified = ast::ExpressionTransformer::transform_expression(
+                &mut DimensionConstants(self),
+                expr.clone(),
+            );
+            dim = evaluate(&qualified)?.or_else(|| {
+                rumoca_eval_ast::eval::eval_integer_of_declared_constants(
+                    expr,
+                    &self.declared_constants,
+                )
+            });
+        }
+        let Some(dim) = dim.filter(|dim| *dim >= 0) else {
             return Err(FlattenError::unresolved_component_dimension(
                 var_name,
                 expr.to_string(),
                 span,
             ));
         };
-        if dim < 0 {
-            return Err(FlattenError::unresolved_component_dimension(
-                var_name,
-                expr.to_string(),
-                span,
-            ));
-        }
         Ok(dim)
     }
 }
