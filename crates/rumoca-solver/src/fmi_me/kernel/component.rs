@@ -467,14 +467,12 @@ impl SolveMeKernel {
 
     /// Capture the component's own pre-event values before Event Mode.
     pub(super) fn capture_event_entry(&mut self) -> Result<(), MeError> {
-        use crate::runtime::solve_ops::RuntimeSolveError;
-
         let left = self.event_entry_left.take();
         let evaluated =
             self.with_delay_evaluation_params(self.time, &self.states, |params| {
                 self.evaluate_full_solver_y(self.time, params)
             })??;
-        let pre_y = match (evaluated, left) {
+        let pre_y = match (evaluated.map_err(MeError::from), left) {
             (Ok(pre_y), _) => pre_y,
             // The application point lies past the crossing; where the
             // pre-event relations cannot be evaluated there (an arm read past
@@ -482,7 +480,7 @@ impl SolveMeKernel {
             // left limit at the checked event-left point. The state prefix
             // stays the application states, the event-entry coordinate the
             // crossing classification and the right-limit pass take.
-            (Err(RuntimeSolveError::NonFiniteValue { .. }), Some((time, states))) => {
+            (Err(MeError::NonFiniteValue { .. }), Some((time, states))) => {
                 let application = std::mem::replace(&mut self.states, states);
                 let pre_y = self.solver_y_at_time(time);
                 self.states = application;
@@ -490,7 +488,7 @@ impl SolveMeKernel {
                 pre_y[..self.state_count].copy_from_slice(&self.states);
                 pre_y
             }
-            (Err(error), _) => return Err(error.into()),
+            (Err(error), _) => return Err(error),
         };
         self.pending_event_pre_y = Some(Rc::new(pre_y));
         self.pending_event_pre_p = Some(self.params.clone());

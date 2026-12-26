@@ -807,7 +807,7 @@ impl MeSimulationSession<'_, '_> {
         self.host.retained_interval = None;
         let completed = {
             let _span = tracing::debug_span!("me_completed_integrator_step").entered();
-            self.host.completed_integrator_step()?
+            self.host.completed_integrator_step(None)?
         };
         {
             let _span = tracing::debug_span!("me_refresh_indicators").entered();
@@ -1345,7 +1345,9 @@ impl MeSimulationSession<'_, '_> {
         self.host.adopt_point(accepted.time(), accepted.states())?;
         let reached_time_event = self.host.reached_cached_event_time(accepted.time());
         let event_observation_time = reached_time_event.unwrap_or(accepted.time());
-        let mut pending = self.capture_endpoint_event_left(event_observation_time)?;
+        let reaches_time_event = reached_time_event.is_some();
+        let pending =
+            self.capture_endpoint_event_left(event_observation_time, reaches_time_event)?;
         let projected = self
             .host
             .adopt_projected_point(accepted.time(), accepted.states())?;
@@ -1357,11 +1359,13 @@ impl MeSimulationSession<'_, '_> {
             )?;
             self.host.retained_interval = None;
         }
-        let reaches_time_event = reached_time_event.is_some();
-        if reaches_time_event {
-            self.publish_event_left(pending.take())?;
-        }
-        let completed = self.host.completed_integrator_step()?;
+        let left = if reaches_time_event {
+            self.publish_event_left(pending.as_ref())?;
+            pending.as_ref().map(|sample| &sample.point)
+        } else {
+            None
+        };
+        let completed = self.host.completed_integrator_step(left)?;
         self.host.refresh_retained_indicators()?;
         if completed.terminate_simulation {
             // Read the final row while the component is still live, then
@@ -1376,7 +1380,9 @@ impl MeSimulationSession<'_, '_> {
             // The callback originated this event, so its pre-callback left
             // candidate is evaluated now. Every preceding nominal observation
             // is durable, so entering Event Mode here cannot strand evidence.
-            self.publish_event_left(pending.take())?;
+            if !reaches_time_event {
+                self.publish_event_left(pending.as_ref())?;
+            }
             let cause = if reaches_time_event {
                 MeEventCause::TimeEvent
             } else if completed.basis_change {
@@ -1399,20 +1405,22 @@ impl MeSimulationSession<'_, '_> {
     /// row's admissibility is decided here, before any FMI getter runs; the
     /// recorder makes its own atomic decision when the row is published.
     ///
-    /// `None` means there is nothing to publish: the coordinate is inadmissible
-    /// (SPEC_0050 leaves the row already standing at or behind it as the left
-    /// evidence), or the plugin holds no retained interval covering it.
+    /// At a scheduled event the component can need the same left point
+    /// for an event-entry read, even when no observation can be published.
     fn capture_endpoint_event_left(
         &mut self,
         event_time: f64,
+        scheduled: bool,
     ) -> Result<Option<PendingEventLeft>, MeSessionError> {
-        if !self.host.options.records_trace() {
+        let coordinate = crate::timeline::event_left_limit_time(event_time);
+        let publish = self.host.options.records_trace()
+            && self
+                .host
+                .event_left_coordinate(coordinate, event_time)
+                .is_some();
+        if !publish && !scheduled {
             return Ok(None);
         }
-        let candidate = crate::timeline::event_left_limit_time(event_time);
-        let Some(coordinate) = self.host.event_left_coordinate(candidate, event_time) else {
-            return Ok(None);
-        };
         let Some((previous, accepted)) = self.host.retained_interval else {
             return Ok(None);
         };
@@ -1421,29 +1429,30 @@ impl MeSimulationSession<'_, '_> {
         }
         let mut states = try_filled(self.host.state_count, 0.0, "event-left sample")?;
         self.sample_states(coordinate, &mut states)?;
-        let component = self.host.kernel.borrow()?.fmu_state()?;
-        Ok(Some(PendingEventLeft {
-            coordinate,
-            states,
-            component,
-        }))
+        let point = MeContinuousPoint::new(coordinate, states, self.host.state_count)?;
+        let component = publish
+            .then(|| self.host.kernel.borrow()?.fmu_state())
+            .transpose()?;
+        Ok(Some(PendingEventLeft { point, component }))
     }
 
     /// Retain a captured left candidate as published evidence.
     fn publish_event_left(
         &mut self,
-        pending: Option<PendingEventLeft>,
+        pending: Option<&PendingEventLeft>,
     ) -> Result<(), MeSessionError> {
-        let Some(pending) = pending else {
+        let Some(PendingEventLeft {
+            point,
+            component: Some(component),
+        }) = pending
+        else {
             return Ok(());
         };
-        let values = self.host.observe_saved_point(
-            &pending.component,
-            pending.coordinate,
-            &pending.states,
-        )?;
+        let values = self
+            .host
+            .observe_saved_point(component, point.time(), point.states())?;
         self.host
-            .record_observed(TraceObservationRole::EventLeft, pending.coordinate, &values)
+            .record_observed(TraceObservationRole::EventLeft, point.time(), &values)
     }
 
     fn apply_located_root(
@@ -1486,14 +1495,9 @@ impl MeSimulationSession<'_, '_> {
             |backend| backend.truncate_reset(&point),
         )?;
         self.host.retained_interval = None;
-        self.host
-            .kernel
-            .borrow_mut()?
-            .set_event_entry_left(application.left().time(), application.left().states());
-        let completed = self.host.completed_integrator_step();
-        // Only this root's event entry reads the left point.
-        self.host.kernel.borrow_mut()?.clear_event_entry_left();
-        let completed = completed?;
+        let completed = self
+            .host
+            .completed_integrator_step(Some(application.left()))?;
         if completed.terminate_simulation {
             self.host
                 .record_from_component(TraceObservationRole::Nominal, self.host.time)?;
@@ -1767,12 +1771,10 @@ fn continues_at(next_event_time: Option<f64>, event_time: f64) -> bool {
     next_event_time.is_some_and(|next| canonical_coordinate(next).to_bits() == coordinate.to_bits())
 }
 
-/// A left-limit coordinate sampled while the native interval exists, with its
-/// pre-callback FMU state. Algebraics are evaluated only if an event needs it.
+/// The sampled left point and, for a trace observation, its pre-callback FMU state.
 struct PendingEventLeft {
-    coordinate: f64,
-    states: Vec<f64>,
-    component: super::MeFmuState,
+    point: MeContinuousPoint,
+    component: Option<super::MeFmuState>,
 }
 
 /// One turn of the master loop.

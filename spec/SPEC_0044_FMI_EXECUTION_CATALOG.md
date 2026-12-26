@@ -428,7 +428,10 @@ pre() is the left limit (MLS 3.7.3). The event entry reads it at the
 application point under the pre-event relation values. A non-finite value in
 the full solver-vector evaluation permits reading the non-state lanes of pre()
 at the checked event-left point. The state prefix keeps the application
-states used to classify the crossing. Seed preparation and component errors
+states used to classify the crossing. At a scheduled event coincident with
+an accepted endpoint, the last representable time before the event and its
+sampled states supply that point when covered by the accepted interval.
+Recording a trace is independent of event-entry evaluation. Seed preparation and component errors
 propagate. A nominal observation between the event-left point and the
 application point holds the evaluation at the checked event-left time and
 states.
