@@ -1197,38 +1197,8 @@ fn eval_integer_component_ref(
         return Some(value);
     }
 
-    let mut param_path = ast::QualifiedName::new();
-    for part in &comp_ref.parts {
-        param_path.push(part.ident.text.to_string(), Vec::new());
-    }
-    let dotted = comp_ref
-        .parts
-        .iter()
-        .map(|p| p.ident.text.as_ref())
-        .collect::<Vec<_>>()
-        .join(".");
-
-    if let Some(mod_value) = env.mod_env.get(&param_path) {
-        return recurse(&mod_value.value);
-    }
-
-    if comp_ref.parts.len() == 1 {
-        let param_name = comp_ref.parts[0].ident.text.as_ref();
-        let sibling = env.effective_components.get(param_name)?;
-        return recurse(component_expr_for_structural_eval(sibling)?);
-    }
-    if let Some(sibling) = env.effective_components.get(dotted.as_str()) {
-        return recurse(component_expr_for_structural_eval(sibling)?);
-    }
-
-    for candidate in enclosing_scope_candidates(dotted.as_str()) {
-        let qn = ast::QualifiedName::from_dotted(&candidate);
-        if let Some(mod_value) = env.mod_env.get(&qn) {
-            return recurse(&mod_value.value);
-        }
-        if let Some(sibling) = env.effective_components.get(candidate.as_str()) {
-            return recurse(component_expr_for_structural_eval(sibling)?);
-        }
+    if let Some(binding) = class_lookup::integer_binding(comp_ref, env) {
+        return binding.evaluate(recurse);
     }
 
     if let Some(value) = eval_integer_class_redeclare_field_ref(comp_ref, env, depth, local_ints) {

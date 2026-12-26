@@ -78,3 +78,89 @@ pub(super) fn resolve_component_ref_from_record_defaults(
 
     expr
 }
+
+/// An instance binding must be evaluated in the scope writing it. A
+/// qualified member default belongs to the selected class and cannot
+/// read enclosing instance variables (MLS §§5.3.2, 7.2, 10.1).
+pub(super) enum IntegerBinding<'a> {
+    Local(Option<&'a ast::Expression>),
+    Default(Option<i64>),
+}
+
+impl<'a> IntegerBinding<'a> {
+    pub(super) fn evaluate(
+        self,
+        local: impl FnOnce(&'a ast::Expression) -> Option<i64>,
+    ) -> Option<i64> {
+        match self {
+            Self::Local(expr) => expr.and_then(local),
+            Self::Default(value) => value,
+        }
+    }
+}
+
+/// Shape and ordinary structural evaluation must select the same member
+/// before looking for an enclosing declaration of the same name.
+pub(super) fn integer_binding<'a>(
+    reference: &ast::ComponentReference,
+    env: IntegerEvalEnv<'a>,
+) -> Option<IntegerBinding<'a>> {
+    let dotted = component_ref_to_dotted_no_subscripts(reference)?;
+    let local = |name: &str| {
+        let path = ast::QualifiedName::from_dotted(name);
+        if let Some(value) = env.mod_env.get(&path) {
+            return Some(IntegerBinding::Local(Some(&value.value)));
+        }
+        let component = env.effective_components.get(name)?;
+        Some(IntegerBinding::Local(component_expr_for_structural_eval(
+            component,
+        )))
+    };
+    local(&dotted)
+        .or_else(|| integer_member(reference, env))
+        .or_else(|| {
+            enclosing_scope_candidates(&dotted)
+                .iter()
+                .find_map(|name| local(name))
+        })
+}
+
+/// An instance-dependent default stays deferred until its scope exists.
+fn integer_member<'a>(
+    reference: &ast::ComponentReference,
+    env: IntegerEvalEnv<'a>,
+) -> Option<IntegerBinding<'a>> {
+    use rumoca_core::{ClassType, Variability};
+    let [owner, field] = reference.parts.as_slice() else {
+        return None;
+    };
+    let component = env.effective_components.get(owner.ident.text.as_ref())?;
+    let class = env.tree.get_class_by_def_id(component.type_def_id?)?;
+    if !matches!(
+        class.class_type,
+        ClassType::Block | ClassType::Model | ClassType::Class | ClassType::Connector
+    ) {
+        return None;
+    }
+    let name = field.ident.text.as_ref();
+    let members = env.resolvers.class_components(env.tree, class);
+    let member = members.get(name)?;
+    if !matches!(
+        member.variability,
+        Variability::Constant(_) | Variability::Parameter(_)
+    ) {
+        return None;
+    }
+    let owner_path = ast::QualifiedName::from_ident(owner.ident.text.as_ref());
+    let applied = env
+        .mod_env
+        .get(&owner_path)
+        .and_then(|value| extract_field_override_from_class_modification(&value.value, name));
+    if let Some(expr) = applied.or_else(|| component.modifications.get(name)) {
+        return Some(IntegerBinding::Local(Some(expr)));
+    }
+    let value = component_expr_for_structural_eval(member).and_then(|expr| {
+        crate::eval::eval_integer_of_declared_constants(expr, &ast::DeclaredConstants::default())
+    });
+    Some(IntegerBinding::Default(value))
+}

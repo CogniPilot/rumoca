@@ -1088,48 +1088,16 @@ fn eval_integer_shape_component_ref(
         )
     };
 
-    let mut param_path = ast::QualifiedName::new();
-    for part in &comp_ref.parts {
-        param_path.push(part.ident.text.to_string(), Vec::new());
-    }
-    let dotted = comp_ref
-        .parts
-        .iter()
-        .map(|part| part.ident.text.as_ref())
-        .collect::<Vec<_>>()
-        .join(".");
-
-    if let Some(mod_value) = mod_env.get(&param_path) {
-        return recurse(&mod_value.value);
-    }
-
-    if comp_ref.parts.len() == 1 {
-        let name = comp_ref.parts[0].ident.text.as_ref();
-        if let Some(component) = effective_components.get(name) {
-            return recurse(super::component_expr_for_structural_eval(component)?);
-        }
-    }
-
-    if let Some(component) = effective_components.get(dotted.as_str()) {
-        return recurse(super::component_expr_for_structural_eval(component)?);
-    }
-
-    for candidate in super::enclosing_scope_candidates(dotted.as_str()) {
-        let qn = ast::QualifiedName::from_dotted(&candidate);
-        if let Some(mod_value) = mod_env.get(&qn) {
-            return recurse(&mod_value.value);
-        }
-        if let Some(component) = effective_components.get(candidate.as_str()) {
-            return recurse(super::component_expr_for_structural_eval(component)?);
-        }
-    }
-
     let env = super::IntegerEvalEnv {
         mod_env,
         effective_components,
         tree,
         resolvers,
     };
+    if let Some(binding) = super::class_lookup::integer_binding(comp_ref, env) {
+        return binding.evaluate(recurse);
+    }
+
     if let Some(value) = super::eval_integer_class_redeclare_field_ref(comp_ref, env, depth, None) {
         return Some(value);
     }
