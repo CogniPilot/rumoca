@@ -477,3 +477,62 @@ fn checked_f64_large_aggregate_guard_preserves_first_fault_and_publication() {
     call.call(&[&input], &mut output).unwrap();
     assert_eq!(output.map(f64::to_bits), input.map(f64::to_bits));
 }
+
+fn updated_table(dynamic_cell: bool) -> solve::SolvePureCallTable {
+    let grid = solve::SolveValueType::tensor(real().element_type(), vec![8, 4]).unwrap();
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![real()],
+            vec![
+                solve::SolvePureCallOutput::result(grid),
+                solve::SolvePureCallOutput::result(real()),
+            ],
+            at(),
+            |b, inputs, outputs| {
+                let input = b.load(inputs[0], at())?;
+                let shared = b.constant(solve::SolveValue::real(profile(), -0.0), at())?;
+                let small =
+                    b.constant(solve::SolveValue::real(profile(), f64::from_bits(1)), at())?;
+                let last = if dynamic_cell { input } else { small };
+                let row = b.construct_aggregate(&[shared, small, shared, last], vec![4], at())?;
+                let grid = b.construct_aggregate(&[row; 8], vec![8, 4], at())?;
+                let one = b.constant(solve::SolveValue::integer(profile(), 1).unwrap(), at())?;
+                let updated = b.update_element(grid, input, &[one, one], at())?;
+                b.store(outputs[0], updated, at())?;
+                b.store(outputs[1], shared, at())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn literal_tables_keep_private_storage_and_shared_scalar_readers() {
+    for dynamic in [false, true] {
+        let table = updated_table(dynamic);
+        let (mut call, report) = crate::record_expansion_report(|| {
+            CompiledCheckedF64Call::compile(&table, &table.owners()[0].call_site(), &[1]).unwrap()
+        });
+        drop(table);
+        assert!(report.complete);
+        let copied = report
+            .entries
+            .iter()
+            .any(|entry| entry.path == "literal-table");
+        assert_eq!(copied, !dynamic);
+        for input in [11.0_f64, -8.0] {
+            let mut output = [42.0_f64; 33];
+            call.call(&[&[input]], &mut output).unwrap();
+            let small = f64::from_bits(1);
+            let last = if dynamic { input } else { small };
+            let mut expected = [-0.0, small, -0.0, last].repeat(8);
+            expected[0] = input;
+            expected.push(-0.0);
+            for (value, expected) in output.into_iter().zip(expected) {
+                assert_eq!(value.to_bits(), expected.to_bits());
+            }
+        }
+    }
+}

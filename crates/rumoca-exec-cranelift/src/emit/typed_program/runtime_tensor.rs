@@ -321,7 +321,7 @@ fn element_from_bits(element: solve::SolveScalarType, bits: u64) -> SolveValueKi
     }
 }
 
-fn element_to_cell(value: SolveValueKind) -> u64 {
+pub(super) fn element_to_cell(value: SolveValueKind) -> u64 {
     match value {
         SolveValueKind::Real64(bits) => bits,
         SolveValueKind::Integer(value) => value as u64,

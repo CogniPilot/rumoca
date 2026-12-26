@@ -18,7 +18,8 @@ mod constant_tables;
 mod facts;
 mod frame;
 mod storage;
-use constant_tables::ConstantTables;
+pub use constant_tables::SolveLiteralInitialization;
+use constant_tables::{ConstantTables, Placement};
 pub use facts::SolvePrintFacts;
 pub use frame::{
     SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
@@ -82,6 +83,7 @@ impl PrintLayout {
 pub(super) struct PrintLayoutCell {
     layout: OnceLock<Result<PrintLayout, PrintLayoutError>>,
     constant_tables: OnceLock<ConstantTables>,
+    copied_tables: OnceLock<ConstantTables>,
 }
 
 impl std::fmt::Debug for PrintLayoutCell {
@@ -147,7 +149,7 @@ impl Serialize for ConstantTablesView<'_> {
         self.0
             .print_layout
             .constant_tables
-            .get_or_init(|| ConstantTables::of(self.0))
+            .get_or_init(|| ConstantTables::of(self.0, Placement::Borrow))
             .serialize(serializer)
     }
 }

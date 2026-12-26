@@ -68,7 +68,8 @@ pub use directional::{
 };
 pub use print_layout::{
     SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolveHostPrintView,
-    SolvePooledProgram, SolvePrintFacts, SolveRegionField, SolveRegionStep,
+    SolveLiteralInitialization, SolvePooledProgram, SolvePrintFacts, SolveRegionField,
+    SolveRegionStep,
 };
 pub use print_plan::{
     SolveBinaryToken, SolveBodyItem, SolveCheckedToken, SolveConversionToken, SolveDomainCheck,

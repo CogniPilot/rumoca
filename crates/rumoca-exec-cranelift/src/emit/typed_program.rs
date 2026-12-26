@@ -25,6 +25,7 @@ mod layout;
 #[cfg(test)]
 mod layout_tests;
 mod linear_solve;
+mod literal_table;
 mod native;
 mod observation;
 mod operators;
@@ -1077,11 +1078,17 @@ impl ProgramLowerer<'_, '_> {
     #[allow(clippy::too_many_lines)]
     fn lower_operation(
         &mut self,
+        program: &solve::TypedProgram,
         operation: &solve::SolveOperation,
         bindings: &[solve::SolveBooleanInput],
     ) -> Result<(), CompileError> {
         let mut destination = None;
         operation.visit_output_registers(|register| destination = Some(register));
+        if let Some(destination) = destination
+            && let Some(initialization) = program.literal_initialization(destination)
+        {
+            return self.lower_literal_table(destination, initialization);
+        }
         if let Some(destination) = destination
             && self
                 .layout

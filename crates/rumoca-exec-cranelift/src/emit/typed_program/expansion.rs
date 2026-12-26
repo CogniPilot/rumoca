@@ -23,7 +23,7 @@ impl ProgramLowerer<'_, '_> {
                 Vec::new()
             };
         if program.is_none() {
-            return self.lower_operation(operation.operation(), bindings);
+            return self.lower_operation(original, operation.operation(), bindings);
         }
         let opened = program.and_then(|program| {
             crate::expansion::open(
@@ -50,7 +50,7 @@ impl ProgramLowerer<'_, '_> {
                 self.fused_source_operations(operation.operation(), original),
             );
         }
-        let lowered = self.lower_operation(operation.operation(), bindings);
+        let lowered = self.lower_operation(original, operation.operation(), bindings);
         crate::expansion::finish(opened, self.builder.func.dfg.num_insts(), lowered.is_ok());
         lowered
     }

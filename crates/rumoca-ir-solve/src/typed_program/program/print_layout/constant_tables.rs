@@ -1,4 +1,4 @@
-//! Read-only literal aggregates that can use static data across calls.
+//! Literal aggregates that can use static data across calls.
 
 use std::collections::BTreeMap;
 
@@ -14,8 +14,46 @@ pub(super) struct ConstantTables {
     omitted_registers: BTreeMap<usize, bool>,
 }
 
+/// How one register of a checked program is initialized from literal data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolveLiteralInitialization<'a> {
+    /// Its only consumers are themselves initialized from literal data.
+    Included,
+    /// Copy these cells into the issued destination in order.
+    Copy(&'a [SolveValueKind]),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Placement {
+    /// The program borrows the immutable table in place of its own storage.
+    Borrow,
+    /// The program keeps its own storage, initialized by a single copy.
+    Copy,
+}
+
+impl TypedProgram {
+    /// A literal table copied to private storage may be consumed in place by
+    /// any later operation. Fused values have no destination of their own.
+    pub fn literal_initialization(
+        &self,
+        register: SolveRegisterId,
+    ) -> Option<SolveLiteralInitialization<'_>> {
+        let plan = self
+            .print_layout
+            .copied_tables
+            .get_or_init(|| ConstantTables::of(self, Placement::Copy));
+        let index = register.index();
+        if let Some(values) = plan.values.get(&index) {
+            return Some(SolveLiteralInitialization::Copy(values));
+        }
+        plan.omitted_registers
+            .contains_key(&index)
+            .then_some(SolveLiteralInitialization::Included)
+    }
+}
+
 impl ConstantTables {
-    pub(super) fn of(program: &TypedProgram) -> Self {
+    pub(super) fn of(program: &TypedProgram, placement: Placement) -> Self {
         const MIN_TABLE_CELLS: usize = 16;
         if program
             .register_types()
@@ -43,15 +81,19 @@ impl ConstantTables {
             let op = issued.operation();
             op.visit_input_registers(|register| {
                 readers[register.index()] += 1;
-                immutable[register.index()] &= reads_without_taking_storage(op, register);
+                if let Placement::Borrow = placement {
+                    immutable[register.index()] &= reads_without_taking_storage(op, register);
+                }
             });
         }
 
         let mut plan = Self::default();
-        // Larger packed arrays with readers that only borrow them need no
-        // live frame cells. Keep immutable data private to the declaring body.
         for (id, values) in candidates {
-            if immutable[id] && readers[id] > 0 {
+            let eligible = match placement {
+                Placement::Borrow => immutable[id],
+                Placement::Copy => program.storage_plan().fusion().registers()[id].is_none(),
+            };
+            if eligible && readers[id] > 0 {
                 plan.values.insert(id, values.as_ref().into());
             }
         }

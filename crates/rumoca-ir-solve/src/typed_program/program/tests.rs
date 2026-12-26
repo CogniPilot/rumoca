@@ -9,6 +9,7 @@ mod frame_members;
 mod frame_pools;
 mod integer_quotients;
 mod linear_solve;
+mod literal_tables;
 mod loop_flow;
 mod native;
 mod pass_flow;
