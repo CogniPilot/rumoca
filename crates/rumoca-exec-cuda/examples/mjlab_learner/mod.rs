@@ -38,7 +38,7 @@ const INPUTS: [u32; 4] = [32, 512, 256, 128];
 const STEPS: usize = 24;
 const MINIBATCHES: usize = 4;
 const EPOCHS: usize = 5;
-const MAX_LIVE_WORLDS: u32 = 8192;
+pub(crate) const MAX_LIVE_WORLDS: u32 = 8192;
 
 struct Buffer<'a> {
     driver: &'a CudaDriver,
@@ -386,9 +386,7 @@ pub(crate) fn run(
     };
     let task = environment.ok_or("timing requires live GPU physics")?;
     if seed_only {
-        println!(
-            "Live PPO timing only: {worlds} worlds from initial network weights, no replay parity claim"
-        );
+        println!("Live PPO: {worlds} worlds from initial network weights");
     } else if !atomic {
         train::verify_update(&ops, &blas, modules, capture, worlds, Some(task))?;
         task.audit(false)?;

@@ -158,7 +158,7 @@ impl<'a> Batch<'a> {
             self.means,
             stream,
             (METRICS + 1) as u32,
-            32,
+            rev.sum_threads(rows),
             &[&self.terms, &self.mean, &self.metrics, &self.steps],
             &[rows, BATCHES as u32],
         )?;

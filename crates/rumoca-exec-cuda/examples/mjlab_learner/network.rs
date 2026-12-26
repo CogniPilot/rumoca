@@ -7,7 +7,8 @@ mod audit;
 
 use super::{
     Blas, Buffer, Checks, CudaGraphSection, Operators, Pass, Result, STEPS, clip::Clip,
-    environment::Bridge, launch, rollout::Rollout, update_checks::UpdateChecks,
+    environment::Bridge, launch, normalization::reduction_blocks, rollout::Rollout,
+    update_checks::UpdateChecks,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::path::Path;
@@ -15,18 +16,78 @@ use std::path::Path;
 pub(super) struct Reverse {
     module: CUmodule,
     bias: CUfunction,
+    reductions: Option<ReductionLimits>,
     elu: CUfunction,
     adam: CUfunction,
 }
 
+struct ReductionLimits {
+    aligned: u32,
+    unaligned: u32,
+    partials: u32,
+}
+
+// ATen Reduce.cuh setReduceConfig, for contiguous FP32 rows. The vectorized
+// hidden layers assign four columns to each x lane. The 29-channel heads
+// use scalar loads. Preserve the two levels of the reduction separately.
+impl ReductionLimits {
+    fn groups(&self, rows: u32, cols: u32) -> Result<(u32, u32)> {
+        let (width, height, capacity) = match cols {
+            128 | 256 | 512 => (128, 4, self.aligned),
+            29 => (16, 32, self.unaligned),
+            1 => return Ok((1, 1)),
+            _ => return Err("unexpected policy gradient width".into()),
+        };
+        if rows < (height * 16).min(256) {
+            return Ok((1, 1));
+        }
+        let groups = reduction_blocks(capacity, cols.div_ceil(width), rows.div_ceil(height));
+        if groups > self.partials {
+            return Err("policy reduction exceeds the compiled partial buffer".into());
+        }
+        Ok((height, groups))
+    }
+}
+
+fn contiguous_threads(rows: u32) -> u32 {
+    // At most 49,152 rows per minibatch, so no second CTA is needed.
+    if rows < 128 {
+        32
+    } else {
+        (1 << (rows / 4).ilog2()).min(512)
+    }
+}
+
 impl Reverse {
     pub(super) fn new(driver: &CudaDriver, module: CUmodule) -> Result<Self> {
+        let reductions = match driver.optional_global_u32(module, "MlpBiasPartialsV1")? {
+            Some(partials) => Some(ReductionLimits {
+                aligned: driver.thread_capacity_blocks(128)?,
+                unaligned: driver.thread_capacity_blocks(512)?,
+                partials,
+            }),
+            None => None,
+        };
+        let symbol = if reductions.is_some() {
+            "mlp_bias_grad_ordered"
+        } else {
+            "mlp_bias_grad"
+        };
         Ok(Self {
             module,
-            bias: driver.get_function(module, "mlp_bias_grad")?,
+            bias: driver.get_function(module, symbol)?,
+            reductions,
             elu: driver.get_function(module, "mlp_elu_grad")?,
             adam: driver.get_function(module, "mlp_adam")?,
         })
+    }
+
+    pub(super) fn sum_threads(&self, rows: u32) -> u32 {
+        if self.reductions.is_some() {
+            contiguous_threads(rows)
+        } else {
+            32
+        }
     }
 
     pub(super) fn sum_columns(
@@ -37,6 +98,26 @@ impl Reverse {
     ) -> Result<()> {
         let cols = u32::try_from(out.count)?;
         let rows = u32::try_from(x.count / out.count)?;
+        if let Some(limits) = &self.reductions {
+            let (workers, groups) = limits.groups(rows, cols)?;
+            let (grid, block) = if cols == 1 {
+                (1, contiguous_threads(rows))
+            } else if groups == 1 {
+                ((cols * workers).div_ceil(128), 128)
+            } else {
+                (cols, (groups * workers).next_multiple_of(32).min(512))
+            };
+            return launch(
+                x.driver,
+                self.bias,
+                stream,
+                grid,
+                block,
+                &[x, out],
+                &[rows, cols, workers, groups],
+            );
+        }
+        // Replayed cubins without MlpBiasPartialsV1 use the original ABI.
         if rows >= 2048 && cols > 1 {
             return launch(
                 x.driver,
@@ -303,5 +384,46 @@ impl<'a> Network<'a> {
 
     pub(super) fn finish(self, worlds: usize, outputs: u32) -> Result<()> {
         self.checks.finish(worlds, outputs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_sums_follow_the_vectorized_width() {
+        for (worlds, threads) in [
+            (4, 32),
+            (32, 32),
+            (64, 64),
+            (128, 128),
+            (256, 256),
+            (8192, 512),
+        ] {
+            assert_eq!(contiguous_threads(worlds * 6), threads);
+        }
+    }
+
+    #[test]
+    fn column_sums_split_rows_before_splitting_blocks() -> Result<()> {
+        let mut limits = ReductionLimits {
+            aligned: 984,
+            unaligned: 246,
+            partials: 1024,
+        };
+        assert_eq!(limits.groups(24, 512)?, (1, 1));
+        assert_eq!(limits.groups(192, 512)?, (4, 1));
+        assert_eq!(limits.groups(192, 29)?, (1, 1));
+        assert_eq!(limits.groups(1536, 29)?, (32, 1));
+        for cols in [128, 256, 512] {
+            assert_eq!(limits.groups(1536, cols)?, (4, 24));
+        }
+        assert_eq!(limits.groups(49152, 128)?, (4, 768));
+        assert_eq!(limits.groups(49152, 512)?, (4, 246));
+        assert_eq!(limits.groups(49152, 29)?, (32, 96));
+        limits.partials = 23;
+        assert!(limits.groups(1536, 512).is_err());
+        Ok(())
     }
 }

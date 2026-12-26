@@ -4,7 +4,9 @@
 //! Build rollout storage from the network outputs, the environment stream,
 //! standard normal draws and a single permutation shared by all epochs.
 
-use super::{Buffer, INPUTS, MINIBATCHES, Pass, Result, STEPS, launch, verify};
+use super::{
+    Buffer, INPUTS, MINIBATCHES, Pass, Result, STEPS, launch, normalization::Statistics, verify,
+};
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::{fs, path::Path};
 
@@ -40,7 +42,7 @@ pub(super) struct Rollout<'a> {
     gather: CUfunction,
     estimate: CUfunction,
     standardize: CUfunction,
-    stats: CUfunction,
+    stats: Statistics<'a>,
 }
 
 fn check_permutation(data: &[u8], count: usize) -> Result<()> {
@@ -171,7 +173,7 @@ impl<'a> Rollout<'a> {
             gather: driver.get_function(grad, "mlp_gather")?,
             estimate: driver.get_function(gae, "mlp_returns")?,
             standardize: driver.get_function(gae, "mlp_standardize")?,
-            stats: driver.get_function(gae, "mlp_update_statistics")?,
+            stats: Statistics::new(driver, gae, count)?,
         })
     }
 
@@ -331,9 +333,9 @@ impl<'a> Rollout<'a> {
 
     pub(super) fn update_statistics(&self, actor: &Pass<'_>, critic: &Pass<'_>) -> Result<()> {
         let count = self.worlds * STEPS as u32;
+        let input = self.stats.collect(&self.observations, count)?;
         for pass in [actor, critic] {
-            pass.normalizer
-                .update(self.stats, &self.observations, count)?;
+            pass.normalizer.update(&self.stats, input, count)?;
         }
         Ok(())
     }

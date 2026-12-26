@@ -170,6 +170,48 @@ ordered path checked the two updates against deterministic Warp bit for
 bit. The atomic path checked the random sequence, finite state and
 parameter changes.
 
+### Check the wider rollout
+
+Reuse the initial 32-world policy and pose. Record the independent
+sequence at exactly the number of worlds in the live check.
+
+```bash
+cargo xtask "${agi[@]}" --worlds 256 --updates 2 --repeats 1 \
+  --deterministic --capture-sampling "$BUILD/sequence-256"
+cargo xtask verify cuda-sonic-newton-init "$RUMOCA" "$MSL_ROOT" \
+  "$BUILD/check-256" "${check_mjlab[@]}" --mjlab-live-worlds 256 \
+  --mjlab-samples 5 --mjlab-updates 2 --mjlab-check-sampling "$BUILD/sequence-256"
+```
+
+On the RTX 3090 the ordered check matched all 192 ticks across two
+updates, including solver counts and limit flags. Seven worlds reached
+the solver iteration limit. No worlds fell. Both updates also matched
+the action samples, log probabilities, returns, advantages, loss metrics,
+observation statistics, parameters, Adam moments and learning rate bit for
+bit. The check compares the numerical outputs. Kernel instruction bytes
+and launch geometry can differ.
+
+The same learner build accepts both widths. A minibatch has
+1,536 rows at 256 worlds. The scalar reduction uses 256 threads and
+each hidden-layer bias combines 24 partial sums. The observation means
+and variances each combine 24 partials over 6,144 rows. The order matters
+for the next rollout because both networks consume these statistics.
+
+For timing, repeat the default-mode reference command with 256 worlds
+and five samples. Add `--compare-atomic-scatter` to the native command
+to time both modes. The faster of two MJLab runs is the denominator here.
+Both native modes completed 12,288 transitions per sample.
+
+| 256 worlds, rollout + PPO | Median transitions/s | Median / reference |
+|---|---:|---:|
+| MJLab, default MuJoCo Warp 4.1 | 9,843 | 1.00× |
+| Rumoca, ordered | 26,356 | 2.68× |
+| Rumoca, atomic | 31,503 | 3.20× |
+
+The first MJLab run overlapped CPU compilation. An independent repeat
+without that build measured 9,001 transitions/s. The native runs used
+the GPU separately. The atomic result has no bitwise physics guarantee.
+
 ## Measure the same work
 
 For throughput, restore default Warp mode by omitting `--deterministic`.

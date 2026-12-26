@@ -1212,7 +1212,7 @@ fn main() -> Result<()> {
         return Err("live MJLab training must use the physics world count".into());
     }
     if let Some(count) = options.mjlab_live_worlds {
-        println!("Live training with {count} worlds from a shared initial pose, throughput only");
+        println!("Live training with {count} worlds from a shared initial pose");
     }
     if mjlab
         && (!horizon.try_exists()?

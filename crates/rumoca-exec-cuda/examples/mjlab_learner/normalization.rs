@@ -4,9 +4,63 @@
 //! Each network owns its running statistics. RSL-RL updates them only
 //! after the final minibatch, using the unshuffled rollout observations.
 
-use super::{Buffer, Result, launch};
-use rumoca_exec_cuda::{CUfunction, CUstream, CudaDriver};
+use super::{Buffer, INPUTS, Result, launch};
+use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::{fs, path::Path};
+
+// Match the reduction partition in ATen's setReduceConfig. The parenthesization
+// of the FP32 sums depends on both the tensor layout and the device capacity.
+pub(super) fn reduction_blocks(capacity: u32, grid: u32, values_per_thread: u32) -> u32 {
+    if values_per_thread < 256 || grid > capacity {
+        return 1;
+    }
+    capacity.div_ceil(grid).clamp(
+        values_per_thread.div_ceil(256),
+        values_per_thread.div_ceil(16),
+    )
+}
+
+pub(super) struct Statistics<'a> {
+    finish: CUfunction,
+    partials: Option<(CUfunction, Buffer<'a>, u32)>,
+}
+
+impl<'a> Statistics<'a> {
+    pub(super) fn new(driver: &'a CudaDriver, module: CUmodule, rows: u32) -> Result<Self> {
+        // Each of the 128 reference threads loads four adjacent channels.
+        // All 32 channels fit in one output tile with 16 row groups.
+        let blocks = reduction_blocks(driver.thread_capacity_blocks(128)?, 1, rows.div_ceil(16));
+        let split = blocks > 1 && driver.optional_global_u32(module, "MlpStatisticsV2")? == Some(1);
+        let (finish, partials) = if split {
+            let kernel = driver.get_function(module, "mlp_statistics_partials")?;
+            let buffer = Buffer::matrix(driver, blocks, INPUTS[0] * 4)?;
+            ("mlp_merge_statistics", Some((kernel, buffer, blocks)))
+        } else {
+            ("mlp_update_statistics", None)
+        };
+        Ok(Self {
+            finish: driver.get_function(module, finish)?,
+            partials,
+        })
+    }
+
+    pub(super) fn collect<'b>(&'b self, x: &'b Buffer<'a>, rows: u32) -> Result<&'b Buffer<'a>> {
+        if let Some((kernel, buffer, blocks)) = &self.partials {
+            launch(
+                x.driver,
+                *kernel,
+                CUstream::null(),
+                *blocks,
+                512,
+                &[x, buffer],
+                &[rows],
+            )?;
+            Ok(buffer)
+        } else {
+            Ok(x)
+        }
+    }
+}
 
 pub(super) struct Normalizer<'a> {
     pub(super) mean: Buffer<'a>,
@@ -43,13 +97,14 @@ impl<'a> Normalizer<'a> {
 
     pub(super) fn update(
         &self,
-        kernel: CUfunction,
+        stats: &Statistics<'_>,
         observations: &Buffer<'_>,
         rows: u32,
     ) -> Result<()> {
+        let sizes = [rows, stats.partials.as_ref().map_or(0, |p| p.2)];
         launch(
             self.mean.driver,
-            kernel,
+            stats.finish,
             CUstream::null(),
             1,
             512,
@@ -60,7 +115,7 @@ impl<'a> Normalizer<'a> {
                 &self.deviation,
                 &self.count,
             ],
-            &[rows],
+            &sizes[..if stats.partials.is_some() { 2 } else { 1 }],
         )
     }
 
@@ -99,5 +154,22 @@ impl<'a> Normalizer<'a> {
             return Err(format!("{}: expected {rows} observations", path.display()).into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reduction_blocks;
+
+    #[test]
+    fn scalar_and_column_reductions_use_the_reference_partition() {
+        assert_eq!(reduction_blocks(984, 1, 768 / 16), 1);
+        assert_eq!(reduction_blocks(984, 1, 255), 1);
+        assert_eq!(reduction_blocks(984, 1, 256), 16);
+        assert_eq!(reduction_blocks(984, 1, 6144 / 16), 24);
+        assert_eq!(reduction_blocks(984, 1, 196608 / 16), 768);
+        assert_eq!(reduction_blocks(246, 1, 196608 / 512), 24);
+        assert_eq!(reduction_blocks(246, 512, 512), 1);
+        assert_eq!(reduction_blocks(246, 4, 49152 / 4), 62);
     }
 }

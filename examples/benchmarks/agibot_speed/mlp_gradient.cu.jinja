@@ -30,8 +30,7 @@ __device__ inline float clip(float value, float norm) {
     return clip_gradient(value, norm, 1.0f, 1e-6f);
 }
 
-// Match the reference tree for contiguous reductions up to 192 rows.
-// All 32 lanes participate. Lane zero carries the final sum.
+// All 32 lanes participate. Lane zero of each group carries its sum.
 __device__ inline float row_sum(float local, unsigned width) {
     for (int offset = width / 2; offset > 0; offset /= 2) {
         local = add(local, __shfl_down_sync(0xffffffff, local, offset));
@@ -44,12 +43,21 @@ __device__ inline float vector_sum(const float *x, unsigned count) {
     if (count >= 128) {
         float sums[4] = {};
         const unsigned end = count - count % 4;
-        for (unsigned i = lane * 4; i < end; i += 128) {
+        for (unsigned i = lane * 4; i < end; i += 4 * blockDim.x) {
             #pragma unroll
             for (unsigned j = 0; j < 4; ++j) sums[j] = add(sums[j], x[i+j]);
         }
         if (lane + end < count) sums[0] = add(sums[0], x[lane + end]);
-        return row_sum(add(add(add(sums[0], sums[1]), sums[2]), sums[3]), 32);
+        float value = add(add(add(sums[0], sums[1]), sums[2]), sums[3]);
+        // ATen reduces the upper half into the lower half before the warp
+        // shuffle. Summing complete warps first changes the rounding.
+        __shared__ float partial[512];
+        for (unsigned offset = blockDim.x / 2; offset >= 32; offset /= 2) {
+            if (lane >= offset && lane < 2 * offset) partial[lane] = value;
+            __syncthreads();
+            if (lane < offset) value = add(value, partial[lane + offset]);
+        }
+        return row_sum(value, 32);
     }
     const unsigned width = count < 32 ? 16 : (count < 64 ? 32 : 64);
     float value = 0;
@@ -60,6 +68,22 @@ __device__ inline float vector_sum(const float *x, unsigned count) {
     }
     return row_sum(value, width < 32 ? width : 32);
 }
+
+constexpr unsigned max_bias_partials = 1024;
+
+__device__ inline float sum_column(const float *x, unsigned col, unsigned rows,
+                                   unsigned cols, unsigned start, unsigned stride) {
+    float parts[4] = {};
+    unsigned part = 0;
+    for (unsigned row = start; row < rows; row += stride) {
+        parts[part] = add(parts[part], x[row * cols + col]);
+        part = (part + 1) % 4;
+    }
+    return add(add(add(parts[0], parts[1]), parts[2]), parts[3]);
+}
+}
+extern "C" {
+__device__ __constant__ unsigned MlpBiasPartialsV1 = max_bias_partials;
 }
 #include "mlp_clip.cuh"
 #include "mlp_rollout.cuh"
@@ -69,44 +93,40 @@ extern "C" __global__ void mlp_elu_grad(const float *x, const float *gradient, f
     if (i < n) out[i] = elu_derivative(x[i], gradient[i], 1.0f);
 }
 
-extern "C" __global__ void mlp_bias_grad(
-    const float *x, float *out, unsigned rows, unsigned cols) {
+extern "C" __global__ void mlp_bias_grad_ordered(
+    const float *x, float *out, unsigned rows, unsigned cols, unsigned workers, unsigned groups) {
     const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
     if (cols == 1) {
         const float value = vector_sum(x, rows);
         if (t == 0) out[0] = value;
         return;
     }
-    // Each CTA reduces eight adjacent columns of a large minibatch. This
-    // keeps accesses contiguous within each 32-byte transaction.
-    if (rows >= 2048) {
-        __shared__ float partial[256];
-        const unsigned lane = threadIdx.x, col = blockIdx.x * 8 + lane % 8;
-        float total = 0;
-        if (col < cols) {
-            for (unsigned row = lane / 8; row < rows; row += 32)
-                total = add(total, x[row * cols + col]);
-        }
-        partial[lane] = total;
-        for (unsigned offset = 128; offset >= 8; offset /= 2) {
-            __syncthreads();
-            if (lane < offset) partial[lane] = add(partial[lane], partial[lane + offset]);
-        }
-        if (lane < 8 && col < cols) out[col] = partial[lane];
+    if (groups == 1) {
+        const unsigned col = t / workers;
+        float total = col < cols ? sum_column(x, col, rows, cols, t % workers, workers) : 0.0f;
+        total = row_sum(total, workers);
+        if (t % workers == 0 && col < cols) out[col] = total;
         return;
     }
-    // Aligned hidden layers split long reductions across four workers.
-    const unsigned split = (cols % 4 == 0 && rows >= 64) ? 4 : 1;
-    const unsigned col = t / split;
-    if (col >= cols) return;
-    float parts[4] = {};
-    for (unsigned row = t % split; row < rows; row += split) {
-        const unsigned part = (row / split) % 4;
-        parts[part] = add(parts[part], x[row * cols + col]);
+
+    // Reproduce ATen's per-CTA partials inside one block per column. Each
+    // group of workers follows the reference row stride and halving order.
+    __shared__ float partial[max_bias_partials];
+    const unsigned col = blockIdx.x, lane = threadIdx.x;
+    const unsigned stride = workers * groups;
+    for (unsigned base = 0; base < stride; base += blockDim.x) {
+        const unsigned start = base + lane;
+        float total = start < stride ? sum_column(x, col, rows, cols, start, stride) : 0.0f;
+        total = row_sum(total, workers);
+        if (start < stride && start % workers == 0) partial[start / workers] = total;
     }
-    float total = add(add(add(parts[0], parts[1]), parts[2]), parts[3]);
-    if (split == 4) total = row_sum(total, 4);
-    if (t % split == 0) out[col] = total;
+    __syncthreads();
+    float sum = 0.0f;
+    if (lane < workers) {
+        for (unsigned i = lane; i < groups; i += workers) sum = add(sum, partial[i]);
+    }
+    sum = row_sum(sum, workers);
+    if (lane == 0) out[col] = sum;
 }
 
 // Row-major minibatch reductions in the order used by RSL-RL. The last

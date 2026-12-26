@@ -19,7 +19,7 @@ use std::{
     path::Path,
 };
 
-const FIELDS: [(&str, usize); 4] = [
+pub(super) const FIELDS: [(&str, usize); 4] = [
     ("qpos", QPOS),
     ("qvel", DOFS),
     ("qacc_warmstart", DOFS),
@@ -75,6 +75,13 @@ impl Start {
         match self {
             Self::Verified(witness) => Ok(witness),
             Self::Live { .. } => Err("live timing has no per-step truth data".into()),
+        }
+    }
+
+    pub(super) fn initial_frames(&self) -> [&[u8]; 4] {
+        match self {
+            Self::Verified(witness) => witness.initial_frames(),
+            Self::Live { state, .. } => state.each_ref().map(Vec::as_slice),
         }
     }
 
@@ -140,7 +147,7 @@ impl Start {
 
 fn check_flags(stage: &str, flags: &[i32]) -> Result<usize> {
     let limit = match stage {
-        "solver" | "overflow" => ITERATION_FLAGS,
+        "solver" => ITERATION_FLAGS,
         _ => 0,
     };
     if let Some((world, status)) = flags
@@ -173,7 +180,7 @@ mod tests {
     fn live_solver_iteration_limits_still_reject_other_errors() -> Result<()> {
         assert_eq!(check_flags("solver", &[1 << 9, 0, 1 << 10])?, 2);
         assert!(check_flags("collision", &[1 << 9]).is_err());
-        assert!(check_flags("overflow", &[ITERATION_FLAGS, 1 | ITERATION_FLAGS]).is_err());
+        assert!(check_flags("overflow", &[ITERATION_FLAGS]).is_err());
         Ok(())
     }
 }

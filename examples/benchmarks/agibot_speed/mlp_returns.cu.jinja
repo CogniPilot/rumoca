@@ -4,6 +4,7 @@
 
 extern "C" {
 __device__ __constant__ unsigned MlpReturnsWorldLimitV1 = 8192;
+__device__ __constant__ unsigned MlpStatisticsV2 = 1;
 }
 
 extern "C" __global__ void mlp_returns(
@@ -122,30 +123,51 @@ extern "C" __global__ void mlp_standardize(
 
 // Reduce the stored, chronological observations along the row dimension.
 // ATen splits each feature across 16 row groups starting at 256 samples.
-extern "C" __global__ void mlp_update_statistics(
-    const float *observations, float *mean, float *var, float *deviation,
-    int64_t *count, unsigned rows)
-{
-    constexpr unsigned features = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["features"].P.index] }};
-    static_assert(features == 32, "Expected 32 features per observation");
+namespace {
+constexpr unsigned features = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["features"].P.index] }};
+static_assert(features == 32, "Expected 32 features per observation");
+struct Partial {
+    float sum;
+    Moments state;
+};
+static_assert(sizeof(Partial) == 4 * sizeof(float));
+
+// The two consumers share the same unnormalized observations. Store one
+// partial per block and channel, and merge it in the reference row order.
+template<bool merge, bool publish>
+__device__ inline void statistics(
+    const float *observations, const Partial *input, Partial *output,
+    float *mean, float *var, float *deviation, int64_t *count,
+    unsigned rows, unsigned blocks) {
     __shared__ float sums[16 * features];
     __shared__ Moments moments[16 * features];
     __shared__ int64_t next_count;
     const unsigned t = threadIdx.x, group = t / features, feature = t % features;
     const unsigned groups = rows < 256 ? 1 : 16;
     const int64_t n = rows;
-    if (!t) {
+    if (!publish && !t) {
         const void *in[] = {count, &n};
         void *out[] = {&next_count};
         if (*count < 0 || RMC_RETURNS_COUNT(in, out, nullptr)) next_count = -1;
     }
-    if (group < groups) {
+    if (merge) {
+        Partial total = {};
+        if (group < blocks) total = input[group * features + feature];
+        for (unsigned i = group + groups; i < blocks; i += groups) {
+            const Partial next = input[i * features + feature];
+            total.sum = add(total.sum, next.sum);
+            total.state = combine(total.state, next.state);
+        }
+        sums[t] = total.sum;
+        moments[t] = total.state;
+    } else if (group < groups) {
         float part[4] = {};
         Moments state[2] = {};
-        for (unsigned base = group; base < rows; base += 4 * groups) {
+        const unsigned stride = groups * gridDim.x;
+        for (unsigned base = group + blockIdx.x * groups; base < rows; base += 4 * stride) {
             #pragma unroll
             for (unsigned j = 0; j < 4; ++j) {
-                const unsigned row = base + j * groups;
+                const unsigned row = base + j * stride;
                 if (row < rows) {
                     const float *x = observations + row * features + feature;
                     part[j] = add(part[j], *x);
@@ -158,12 +180,16 @@ extern "C" __global__ void mlp_update_statistics(
     }
     __syncthreads();
     for (unsigned offset = groups / 2; offset; offset /= 2) {
-        if (group < offset) {
+        if (group < offset && (!merge || group + offset < blocks)) {
             const unsigned other = t + offset * features;
             sums[t] = add(sums[t], sums[other]);
             moments[t] = combine(moments[t], moments[other]);
         }
         __syncthreads();
+    }
+    if (publish) {
+        if (!group) output[blockIdx.x * features + feature] = {sums[t], moments[t]};
+        return;
     }
     if (!t) *count = next_count;
     if (!group) {
@@ -176,4 +202,22 @@ extern "C" __global__ void mlp_update_statistics(
         var[t] = updated[1];
         deviation[t] = updated[2];
     }
+}
+}
+
+extern "C" __global__ void mlp_update_statistics(
+    const float *observations, float *mean, float *var, float *deviation,
+    int64_t *count, unsigned rows) {
+    statistics<false, false>(observations, nullptr, nullptr, mean, var, deviation, count, rows, 1);
+}
+
+extern "C" __global__ void mlp_statistics_partials(
+    const float *observations, Partial *output, unsigned rows) {
+    statistics<false, true>(observations, nullptr, output, nullptr, nullptr, nullptr, nullptr, rows, 1);
+}
+
+extern "C" __global__ void mlp_merge_statistics(
+    const Partial *input, float *mean, float *var, float *deviation,
+    int64_t *count, unsigned rows, unsigned blocks) {
+    statistics<true, false>(nullptr, input, nullptr, mean, var, deviation, count, rows, blocks);
 }

@@ -3,12 +3,19 @@
 
 //! Raw MJLab physics frames for a 24-decision rollout.
 
+use super::seed::FIELDS;
 use crate::{
     CUdeviceptr, CudaDriver, DOFS, Result, WORD,
+    convergence::ITERATION_FLAGS,
+    mjlab_learner::MAX_LIVE_WORLDS,
     resident::{BODIES, MASS_ENTRIES, MOTORS, QPOS},
     world_count,
 };
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
 
 const TICKS: usize = 96;
 
@@ -40,7 +47,12 @@ impl Addresses {
         Ok(())
     }
 
-    fn check_statuses(&self, driver: &CudaDriver, errors: &mut Vec<String>) -> Result<()> {
+    fn check_statuses(
+        &self,
+        driver: &CudaDriver,
+        solver: Option<&[u8]>,
+        errors: &mut Vec<String>,
+    ) -> Result<()> {
         // These faults and the separate Euler overflow word accumulate until reset.
         let mut bytes = vec![0; world_count() * WORD];
         for (stage, ptr) in self
@@ -49,7 +61,12 @@ impl Addresses {
             .chain([("overflow", self.overflow)])
         {
             driver.copy_bytes_d2h(&mut bytes, ptr)?;
-            if let Some((world, status)) = first_fault(&bytes) {
+            if let Some(expected) = solver.filter(|_| stage == "solver") {
+                errors.extend(
+                    first_different_flag(expected, &bytes)
+                        .map(|world| format!("solver iteration flags differ in world {world}")),
+                );
+            } else if let Some((world, status)) = first_fault(&bytes) {
                 errors.push(format!(
                     "native {stage} status {status:#010x} in world {world}"
                 ));
@@ -59,7 +76,18 @@ impl Addresses {
     }
 }
 
+fn first_different_flag(expected: &[u8], observed: &[u8]) -> Option<usize> {
+    expected
+        .chunks_exact(WORD)
+        .zip(observed.chunks_exact(WORD))
+        .position(|(expected, observed)| expected != observed)
+}
+
 fn first_fault(bytes: &[u8]) -> Option<(usize, u32)> {
+    unexpected_flags(bytes, 0)
+}
+
+fn unexpected_flags(bytes: &[u8], allowed: u32) -> Option<(usize, u32)> {
     bytes
         .as_chunks::<WORD>()
         .0
@@ -67,7 +95,7 @@ fn first_fault(bytes: &[u8]) -> Option<(usize, u32)> {
         .copied()
         .map(u32::from_le_bytes)
         .enumerate()
-        .find(|&(_, status)| status != 0)
+        .find(|&(_, status)| status & !allowed != 0)
 }
 
 pub(super) fn first_nonfinite(bytes: &[u8]) -> Option<usize> {
@@ -80,7 +108,7 @@ pub(super) fn first_nonfinite(bytes: &[u8]) -> Option<usize> {
 
 fn read(path: &Path, size: usize) -> Result<Vec<u8>> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(size);
     file.take(size as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() != size {
         return Err(format!("{}: expected exactly {size} bytes", path.display()).into());
@@ -124,6 +152,27 @@ fn boundary_words(end: &[u8], reset: Option<&[u8]>, dones: &[f32]) -> Result<Vec
 }
 
 impl Field {
+    // A timed run needs only the final state, even for a multi-gigabyte trace.
+    fn last(root: &Path, name: &'static str, width: usize, frames: usize) -> Result<Self> {
+        let stride = world_count() * width * WORD;
+        let mut file = File::open(root.join(format!("{name}.bin")))?;
+        let offset = file.seek(SeekFrom::End(-i64::try_from(stride)?))?;
+        if offset != ((frames - 1) * stride) as u64 {
+            return Err(format!("invalid MJLab frame count for {name}").into());
+        }
+        let mut bytes = vec![0; stride];
+        file.read_exact(&mut bytes)?;
+        if first_nonfinite(&bytes).is_some() {
+            return Err(format!("nonfinite MJLab final {name}").into());
+        }
+        Ok(Self {
+            name,
+            width,
+            integer: false,
+            bytes,
+        })
+    }
+
     fn load(
         root: &Path,
         name: &'static str,
@@ -227,6 +276,7 @@ pub(super) struct Witness {
     controls: Field,
     stages: [Field; 6],
     diagnostics: [Field; 2],
+    overflow: Field,
 }
 
 impl Witness {
@@ -236,7 +286,7 @@ impl Witness {
             return Err("physics witness requires MJLab with Warp DeterminismType.ALL".into());
         }
         let worlds = world_count();
-        if !(4..=32).contains(&worlds)
+        if !(4..=MAX_LIVE_WORLDS as usize).contains(&worlds)
             || read(&capture.join("worlds.bin"), WORD)? != (worlds as u32).to_le_bytes()
         {
             return Err(format!("expected an MJLab capture of {worlds} worlds").into());
@@ -245,7 +295,14 @@ impl Witness {
         let stage = |name, width| Field::load(&root, name, width, TICKS, false);
         let counter = |name| Field::load(&root, name, 1, TICKS, true);
         let overflow = counter("overflow")?;
-        if let Some((index, flags)) = first_fault(&overflow.bytes) {
+        // Preserve the no-overflow gate on small fixtures. Large rollouts
+        // must reproduce both solver limit flags in every lane on every tick.
+        let allowed = if worlds > 32 {
+            ITERATION_FLAGS as u32
+        } else {
+            0
+        };
+        if let Some((index, flags)) = unexpected_flags(&overflow.bytes, allowed) {
             return Err(format!(
                 "MJLab physics overflow {flags:#010x} at tick {}, world {}",
                 index / worlds,
@@ -277,11 +334,24 @@ impl Witness {
                 stage("qfrc_constraint", DOFS)?,
             ],
             diagnostics: [counter("solver_niter")?, counter("nefc")?],
+            overflow,
         })
     }
 
     pub(super) fn pose(&self) -> &[f32] {
         &self.pose
+    }
+
+    pub(super) fn initial_frames(&self) -> [&[u8]; 4] {
+        self.state.each_ref().map(|field| field.frame(0))
+    }
+
+    pub(super) fn check_start(&self, driver: &CudaDriver, addresses: &Addresses) -> Result<()> {
+        let mut errors = Vec::new();
+        for (field, ptr) in self.state.iter().zip(addresses.state()) {
+            field.check(driver, ptr, 0, &mut errors)?;
+        }
+        report(0, errors)
     }
 
     fn set_state(&self, driver: &CudaDriver, addresses: &Addresses, frame: usize) -> Result<()> {
@@ -303,7 +373,7 @@ impl Witness {
         atomic: bool,
     ) -> Result<()> {
         let mut errors = Vec::new();
-        addresses.check_statuses(driver, &mut errors)?;
+        addresses.check_statuses(driver, None, &mut errors)?;
         for (field, ptr) in self.state.iter().zip(addresses.state()) {
             field.audit_final(driver, ptr, atomic, &mut errors)?;
         }
@@ -328,10 +398,10 @@ impl Witness {
     }
 
     pub(super) fn check_boundary(
-        &self,
+        capture: &Path,
         driver: &CudaDriver,
         addresses: &Addresses,
-        initial: &Self,
+        initial: [&[u8]; 4],
         dones: &[f32],
     ) -> Result<()> {
         if dones.len() != world_count() {
@@ -346,12 +416,16 @@ impl Witness {
             }
             Ok(())
         };
-        for ((field, first), ptr) in self.state.iter().zip(&initial.state).zip(addresses.state()) {
-            let expected = boundary_words(field.frame(TICKS), Some(first.frame(0)), dones)?;
-            check(field, ptr, expected)?;
+        let root = capture.join("physics");
+        for (((name, width), first), ptr) in FIELDS.into_iter().zip(initial).zip(addresses.state())
+        {
+            let field = Field::last(&root, name, width, TICKS + 1)?;
+            let expected = boundary_words(&field.bytes, Some(first), dones)?;
+            check(&field, ptr, expected)?;
         }
-        let controls = boundary_words(self.controls.frame(TICKS - 1), None, dones)?;
-        check(&self.controls, addresses.controls, controls)?;
+        let controls = Field::last(&root, "ctrl", MOTORS, TICKS)?;
+        let expected = boundary_words(&controls.bytes, None, dones)?;
+        check(&controls, addresses.controls, expected)?;
         report(TICKS - 1, errors)
     }
 
@@ -370,7 +444,7 @@ impl Witness {
             return self.set_state(driver, addresses, tick + 1);
         }
         let mut errors = Vec::new();
-        addresses.check_statuses(driver, &mut errors)?;
+        addresses.check_statuses(driver, Some(self.overflow.frame(tick)), &mut errors)?;
         for (field, ptr) in self.stages.iter().zip(addresses.stages) {
             field.check(driver, ptr, tick, &mut errors)?;
         }
@@ -426,6 +500,26 @@ mod tests {
                 Some(2)
             );
         }
+    }
+
+    #[test]
+    fn verified_solver_limits_must_match_the_lane_and_the_flags() {
+        let flags = [0u32, 1 << 9, 1 << 10].map(u32::to_le_bytes);
+        let words = flags.as_flattened();
+        let allowed = ITERATION_FLAGS as u32;
+        assert_eq!(unexpected_flags(words, allowed), None);
+        assert_eq!(first_different_flag(words, words), None);
+        let mut observed = flags;
+        observed.swap(1, 2);
+        assert_eq!(
+            first_different_flag(words, observed.as_flattened()),
+            Some(1)
+        );
+        observed[2] = (allowed | 1).to_le_bytes();
+        assert_eq!(
+            unexpected_flags(observed.as_flattened(), allowed),
+            Some((2, allowed | 1))
+        );
     }
 
     #[test]

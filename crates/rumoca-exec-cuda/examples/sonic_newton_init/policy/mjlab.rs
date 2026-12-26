@@ -204,24 +204,28 @@ impl Environment for Task<'_> {
     }
 
     fn check_rollout(&mut self, capture: &Path) -> Result<()> {
-        self.comparison = Some(Witness::load(capture)?);
+        self.comparison = None;
+        let reference = Witness::load(capture)?;
+        reference.check_start(self.driver, &self.addresses)?;
+        self.comparison = Some(reference);
         Ok(())
     }
 
     fn check_final(&self, capture: &Path, dones: &[f32]) -> Result<()> {
-        Witness::load(capture)?.check_boundary(
+        Witness::check_boundary(
+            capture,
             self.driver,
             &self.addresses,
-            self.reference.witness()?,
+            self.reference.initial_frames(),
             dones,
         )
     }
 
     fn advance(&mut self, step: usize) -> Result<()> {
-        let reference = self
-            .comparison
-            .as_ref()
-            .unwrap_or(self.reference.witness()?);
+        let reference = match &self.comparison {
+            Some(comparison) => comparison,
+            None => self.reference.witness()?,
+        };
         if step != self.next || step + 1 >= self.observations.len() {
             return Err("unexpected MJLab controller decision".into());
         }

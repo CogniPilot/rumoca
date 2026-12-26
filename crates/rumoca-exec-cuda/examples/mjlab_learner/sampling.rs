@@ -53,7 +53,7 @@ impl Sampler {
         }
         let plan = Plan::new(worlds as u32, driver.thread_capacity_blocks(THREADS)?);
         let witness = witness
-            .map(|dir| Witness::load(dir, &plan, updates, seed_only))
+            .map(|dir| Witness::load(dir, &plan, updates))
             .transpose()?;
         let module = driver.load_cubin(&build.join("mlp_sampling.cubin"))?;
         let (noise, shuffle, merge) = if worlds > 32 {
@@ -231,7 +231,7 @@ struct Witness {
 }
 
 impl Witness {
-    fn load(dir: &Path, plan: &Plan, updates: u32, seed_only: bool) -> Result<Self> {
+    fn load(dir: &Path, plan: &Plan, updates: u32) -> Result<Self> {
         let rows = plan.rows as usize * updates as usize;
         let worlds = plan.rows / DRAWS;
         plan.verify(&fs::read(dir.join("states.bin"))?, updates)?;
@@ -244,14 +244,14 @@ impl Witness {
         {
             return Err("invalid MJLab sampling capture".into());
         }
-        // The live launch uses a smaller policy checkpoint. Only the RNG
-        // inputs are comparable to a sampling witness at the larger width.
-        let ordered = !seed_only && mode == [1];
+        // A shared reset pose may come from a smaller checkpoint. The separate
+        // sampling capture above always has the actual rollout width.
+        let ordered = mode == [1];
         let signals = |name| {
-            if seed_only {
-                Ok(Vec::new())
-            } else {
+            if ordered {
                 super::verify::load(dir, name, rows)
+            } else {
+                Ok(Vec::new())
             }
         };
         Ok(Self {

@@ -4049,7 +4049,9 @@ The atomic run checks finite state, completed updates and changes to both
 networks. Measure policy decisions across worlds per wall second, counting
 each group of four physics ticks once.
 
-The full ordered check supports 4–32 worlds and 1–41 updates per sample.
+The initial policy capture supports 4–32 worlds. The live path can check a
+separate, wider deterministic sequence using the same initial checkpoint.
+Each sample supports 1–41 updates.
 The longest rollout stays below the 1,000-decision episode timeout.
 The task resets fallen worlds on the
 device. A run with zero falls provides no evidence for that branch.
@@ -4075,10 +4077,23 @@ nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
 
 `--mjlab-live-worlds` takes 4–8,192 worlds. Optionally pass
 `--mjlab-check-sampling` with a separate capture at the live width and
-update count. Omit `--deterministic` on this large reference capture to
-avoid recording all intermediate physics. In live mode this comparison
-covers the Gaussian draws and permutations only. Use the smaller ordered
-check above for physics, reward and optimizer comparisons.
+update count. With a deterministic sequence the ordered warmup checks
+all physics ticks, rollout inputs, and updated learner state at the live
+width. It also checks that the initial physics state agrees with the
+sequence before the first action of every update. The seed capture
+still supplies just a common pose and initial weights. At widths above
+32, solver and line search iteration limits must agree bit for bit on
+each tick in each world. Other error flags always fail the comparison.
+The check will also fail if a reset clears a reference flag that remains
+set in the native graph.
+
+Omit `--deterministic` to capture only the random stream and learner
+outputs without allocating a deterministic physics workspace. With this
+capture, the live comparison checks the Gaussian draws and permutations.
+On an RTX 3090 the pinned Warp 4.1 deterministic graph supports the
+256-world example in [the training tutorial](../robot-rl.md), while the
+8,192-world graph requested a 2,441,946,623-byte workspace and failed
+Warp's signed 32-bit array dimension check before training.
 The 8,192-world case collects 196,608 transitions per update and
 trains on 49,152 transitions per minibatch. Beyond 32 worlds the
 sampler sorts random keys in tiles and merges the tiles across the

@@ -204,7 +204,7 @@ pub(crate) struct NewtonInitArgs {
     #[arg(long, requires = "mjlab_updates",
         value_parser = clap::value_parser!(u32).range(4..=8192))]
     mjlab_live_worlds: Option<u32>,
-    /// Check random streams and ordered task signals against a separate MJLab run.
+    /// Check same-width MJLab draws and shuffles. Deterministic captures also check ordered physics and PPO.
     #[arg(long, requires = "mjlab_updates")]
     mjlab_check_sampling: Option<PathBuf>,
     /// Diagnose the MJLab update with recorded tick states in place of native Newton.
