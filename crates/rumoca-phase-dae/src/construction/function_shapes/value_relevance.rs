@@ -174,19 +174,13 @@ fn build_masks(
 /// defined from: its declaration equation (MLS §12.4.4) and every whole
 /// assignment to it.
 fn declared_value_reads(function: &rumoca_core::Function) -> HashSet<VarName> {
-    let mut reads = HashSet::new();
-    for value in function
-        .inputs
-        .iter()
-        .chain(&function.outputs)
-        .chain(&function.locals)
-    {
-        for subscript in &value.shape_expr {
-            if let Subscript::Expr { expr, .. } = subscript {
-                collect_read_names(expr, &mut reads);
-            }
-        }
-    }
+    let mut reads = dimension_reads(
+        function
+            .inputs
+            .iter()
+            .chain(&function.outputs)
+            .chain(&function.locals),
+    );
     for_each_expression(function, &mut |expression| match expression {
         Expression::Range {
             start, step, end, ..
@@ -219,15 +213,22 @@ fn declared_value_reads(function: &rumoca_core::Function) -> HashSet<VarName> {
 
 /// Names a declared input or output dimension of `function` reads.
 fn interface_dimension_reads(function: &rumoca_core::Function) -> HashSet<VarName> {
+    let mut reads = dimension_reads(function.inputs.iter().chain(&function.outputs));
+    close_over_definitions(function, &mut reads);
+    reads
+}
+
+pub(in crate::construction) fn dimension_reads<'a>(
+    declarations: impl IntoIterator<Item = &'a rumoca_core::FunctionParam>,
+) -> HashSet<VarName> {
     let mut reads = HashSet::new();
-    for value in function.inputs.iter().chain(&function.outputs) {
+    for value in declarations {
         for subscript in &value.shape_expr {
             if let Subscript::Expr { expr, .. } = subscript {
                 collect_read_names(expr, &mut reads);
             }
         }
     }
-    close_over_definitions(function, &mut reads);
     reads
 }
 
@@ -296,7 +297,7 @@ fn collect_read_names(expression: &Expression, reads: &mut HashSet<VarName>) {
     }
 }
 
-fn for_each_call(
+pub(in crate::construction) fn for_each_call(
     function: &rumoca_core::Function,
     visit: &mut impl FnMut(&VarName, &[Expression]),
 ) {

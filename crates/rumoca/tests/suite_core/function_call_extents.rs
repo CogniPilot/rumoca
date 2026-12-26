@@ -510,3 +510,48 @@ end LocalCalls;
         assert_eq!(result.data[column].last(), Some(&42.0));
     }
 }
+
+const INDEXED_CALLS: &str = r#"
+model StaticCalls
+  function sliceSum
+    input Real x[:];
+    input Integer skip;
+    output Real y;
+  protected
+    Real tail[size(x,1)-skip];
+  algorithm
+    tail := x[1+skip:size(x,1)];
+    y := sum(tail);
+  end sliceSum;
+  function combine
+    input Real x[:];
+    output Real y;
+  algorithm
+    y := 0;
+    for k in 3:-2:0 loop
+      y := 2*y + sliceSum(x, k);
+    end for;
+  end combine;
+  Real y = combine({time,2*time,3*time,4*time});
+end StaticCalls;
+"#;
+
+#[test]
+fn a_fixed_loop_selects_the_callees_exact_local_shape_in_iteration_order() {
+    let result = simulate_to_one(INDEXED_CALLS, "StaticCalls");
+    let y = result.names.iter().position(|name| name == "y").unwrap();
+    // k=3 takes the last entry. k=1 doubles the first result and adds
+    // the last three entries. Zero is outside this stepped range.
+    assert_eq!(result.data[y].last(), Some(&17.0));
+}
+
+#[test]
+fn a_loop_specialization_must_prove_every_reachable_local_shape() {
+    let source = INDEXED_CALLS.replace("3:-2:0", "3:2:5");
+    let error = Compiler::new()
+        .model("StaticCalls")
+        .compile_str(&source, "StaticCalls.mo")
+        .err()
+        .expect("the second call has a negative local extent");
+    assert!(format!("{error:?}").contains("ED019"), "{error:?}");
+}

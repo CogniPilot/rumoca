@@ -36,6 +36,7 @@ mod guard_facts;
 mod history_operators;
 mod initial_algorithms;
 mod initial_parameter_equations;
+mod loop_call_shapes;
 mod loop_compaction;
 mod model_algorithm_calls;
 mod model_algorithm_loops;

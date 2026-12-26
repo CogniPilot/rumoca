@@ -47,6 +47,16 @@ impl ComprehensionValues {
         self.binding(reference).is_some()
     }
 
+    pub(in crate::construction::analysis) fn at_source_index(
+        declaration: rumoca_core::DefId,
+        value: i64,
+        expression: &Expression,
+    ) -> Option<Expression> {
+        let mut scope = Self::default();
+        scope.source.insert(declaration, Some(value));
+        scope.rewrite(expression)
+    }
+
     pub(super) fn rewrite(&self, expression: &Expression) -> Option<Expression> {
         use rumoca_core::FallibleExpressionRewriter;
         IteratorValueRewriter(self)
