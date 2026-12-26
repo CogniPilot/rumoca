@@ -108,7 +108,7 @@ pub(super) fn input_batches<'value, T: TypedScalar>(
     let variables =
         super::request::checked_request(metadata, references, values.len(), T::KIND, access)?;
     let mut offset = 0;
-    Ok(variables
+    variables
         .into_iter()
         .map(|variable| {
             let storage = variable
@@ -116,8 +116,14 @@ pub(super) fn input_batches<'value, T: TypedScalar>(
                 .expect("request checked original storage");
             let end = offset + storage.scalar_count();
             let batch = (storage.base(), T::batch(&values[offset..end]));
+            if !batch.1.ordinals_valid(variable) {
+                return Err(contract(format!(
+                    "invalid ordinal for enumeration {}",
+                    variable.name()
+                )));
+            }
             offset = end;
-            batch
+            Ok(batch)
         })
-        .collect())
+        .collect()
 }

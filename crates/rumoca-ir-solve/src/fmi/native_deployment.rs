@@ -90,7 +90,7 @@ impl FmiNativeDeploymentView {
         }
         let capabilities = FmiDeploymentCapabilities {
             interfaces: FmiInterfaceProfile::CoSimulation,
-            variable_kinds: vec![Kind::Real, Kind::Integer, Kind::Boolean],
+            variable_kinds: vec![Kind::Real, Kind::Integer, Kind::Enumeration, Kind::Boolean],
             fmu_state: false,
             serialize_fmu_state: false,
             dae_mode: false,
@@ -211,8 +211,10 @@ fn check_getter(
     variable: &FmiVariable,
 ) -> Result<(), NativeDeploymentError> {
     check_getter_storage(variable)?;
-    if matches!(variable.value_kind(), Kind::Integer | Kind::Boolean)
-        || variable.role() == Some(Role::DiscreteReal)
+    if matches!(
+        variable.value_kind(),
+        Kind::Integer | Kind::Enumeration | Kind::Boolean
+    ) || variable.role() == Some(Role::DiscreteReal)
     {
         check_native_typed_membership(schedule, variable)?;
     }
@@ -223,13 +225,20 @@ pub(super) fn check_getter_storage(variable: &FmiVariable) -> Result<(), NativeD
     let storage = variable.storage().ok_or(NativeDeploymentError::Profile(
         "published variable has no native getter storage",
     ))?;
+    if variable.value_kind() == Kind::Enumeration
+        && (variable.enumeration().is_none() || !reads_input_lanes(variable))
+    {
+        return Err(NativeDeploymentError::Profile(
+            "native enumeration requires a declared input lane",
+        ));
+    }
     match variable.value_kind() {
-        Kind::Enumeration | Kind::String => {
+        Kind::String => {
             return Err(NativeDeploymentError::Profile(
                 "published variable kind has no native getter",
             ));
         }
-        Kind::Integer | Kind::Boolean => {
+        Kind::Integer | Kind::Enumeration | Kind::Boolean => {
             if storage.column() != FmiStorageColumn::P {
                 return Err(NativeDeploymentError::Profile(
                     "published typed variable has no native P storage",
@@ -241,8 +250,6 @@ pub(super) fn check_getter_storage(variable: &FmiVariable) -> Result<(), NativeD
     Ok(())
 }
 
-/// The single schedule membership query used by native typed getters and publication.
-/// Callers must already hold the variable from the same retained root inventory.
 /// Whether the variable's typed cells are host-written input lanes: external
 /// inputs, parameters and constants. Every other typed variable is derived.
 pub fn reads_input_lanes(variable: &FmiVariable) -> bool {
@@ -252,6 +259,8 @@ pub fn reads_input_lanes(variable: &FmiVariable) -> bool {
     )
 }
 
+/// The single schedule membership query used by native typed getters and publication.
+/// Callers must already hold the variable from the same retained root inventory.
 pub fn check_native_typed_membership(
     schedule: &NativeRefreshAssignmentSchedule,
     variable: &FmiVariable,
@@ -261,9 +270,9 @@ pub fn check_native_typed_membership(
     ))?;
     let expected = match variable.value_kind() {
         Kind::Real => NativeOutputLane::Real,
-        Kind::Integer => NativeOutputLane::Integer,
+        Kind::Integer | Kind::Enumeration => NativeOutputLane::Integer,
         Kind::Boolean => NativeOutputLane::Boolean,
-        Kind::Enumeration | Kind::String => {
+        Kind::String => {
             return Err(NativeDeploymentError::Profile(
                 "native typed VR kind is unsupported",
             ));

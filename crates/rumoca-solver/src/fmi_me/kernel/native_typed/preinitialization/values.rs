@@ -1,8 +1,10 @@
 //! Pre-init input access reuses the active kernel's inventory and cell/batch policy.
 
-use super::super::{request, values::TypedScalar};
+use super::super::{
+    request,
+    values::{TypedScalar, input_batches},
+};
 use super::*;
-use rumoca_exec_wasm::NativeTypedInputBatch;
 use rumoca_ir_solve::fmi::FmiVariable;
 use rumoca_ir_solve::{SolveValueKind, SolveVariableValueKind};
 
@@ -51,26 +53,12 @@ impl MePendingNativeComponent {
             .model
             .retained_assertion_root()
             .expect("pending source is retained");
-        let variables = request::checked_request(
+        let batches = input_batches(
             root.metadata(),
             references,
-            values.len(),
-            T::KIND,
+            values,
             request::Access::WriteInputsAndParameters,
         )?;
-        let mut offset = 0;
-        let batches: Vec<(usize, NativeTypedInputBatch<'_>)> = variables
-            .iter()
-            .map(|variable| {
-                let storage = variable
-                    .storage()
-                    .expect("request checked original storage");
-                let end = offset + storage.scalar_count();
-                let batch = (storage.base(), T::batch(&values[offset..end]));
-                offset = end;
-                batch
-            })
-            .collect();
         match self.resource.as_mut().expect("pending resource is owned") {
             PendingNativeResource::Prepared(resource) => resource.set_typed_input_batches(&batches),
             PendingNativeResource::Resolved(resource) => resource.set_typed_input_batches(&batches),

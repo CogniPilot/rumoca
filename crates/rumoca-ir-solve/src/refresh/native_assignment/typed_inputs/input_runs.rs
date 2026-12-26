@@ -228,7 +228,9 @@ impl NativeInputInventory {
                 continue;
             }
             let lane = match storage.value_kind {
-                SolveVariableValueKind::Integer => NativeOutputLane::Integer,
+                SolveVariableValueKind::Integer | SolveVariableValueKind::Enumeration => {
+                    NativeOutputLane::Integer
+                }
                 SolveVariableValueKind::Boolean => NativeOutputLane::Boolean,
                 _ => continue,
             };
