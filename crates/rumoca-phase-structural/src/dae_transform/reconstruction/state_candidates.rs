@@ -10,6 +10,7 @@ type RebuiltCandidate = (dae::Dae, Vec<u32>, Option<PreparedStateCoordinates>);
 
 pub(in crate::dae_transform) fn rebuild_state_candidate(
     model: &dae::Dae,
+    direct: &[SelectedCoordinate],
     selected: &[SelectedCoordinate],
 ) -> Result<RebuiltCandidate, StructuralError> {
     let mut coordinates = Vec::new();
@@ -53,6 +54,7 @@ pub(in crate::dae_transform) fn rebuild_state_candidate(
                             &[],
                             quotients,
                         )?;
+                        project_retained_derivatives(source, target, variables, direct)?;
                         state =
                             append_projection(source, target, variables, &expressions, selected)?;
                         Ok(())
@@ -73,6 +75,43 @@ pub(in crate::dae_transform) fn rebuild_state_candidate(
             .collect(),
     });
     Ok((rebuilt, coordinates, map))
+}
+
+/// Each retained state is already its selected value. Bind its derivative
+/// once for the whole declaration, including every element of a tensor.
+/// The checked selection includes every scalar of this state exactly once.
+fn project_retained_derivatives<'target>(
+    source: dae::DaeView<'_>,
+    target: &mut dae::DaeConstruction<'target>,
+    variables: &[ReservedVariable<'target>],
+    direct: &[SelectedCoordinate],
+) -> Result<(), dae::DaeConstructionError> {
+    for &coordinate in direct.iter().filter(|coordinate| coordinate.scalar == 0) {
+        let declaration = selected_declaration(source, coordinate);
+        let at = dae::DaeProvenance::generated(
+            dae::DaeGeneration::IndexReduction,
+            declaration.declaration().span(),
+        )?;
+        let (TargetVariable::State(state), TargetVariable::Algebraic(rate)) = (
+            variables[coordinate.value as usize].identity,
+            variables[coordinate.successor as usize].identity,
+        ) else {
+            return Err(invalid_projection(at));
+        };
+        let residual = target.expressions(|expressions| {
+            let derivative = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Derivative(state))?;
+            let successor = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Algebraic(rate))?;
+            expressions
+                .at(at)
+                .binary(dae::BinaryOperator::Subtract, derivative, successor)
+        })?;
+        target.continuous(|equations| equations.value_equation(at, residual))?;
+    }
+    Ok(())
 }
 
 fn append_projection<'target>(

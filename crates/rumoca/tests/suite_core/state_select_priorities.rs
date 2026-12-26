@@ -739,3 +739,48 @@ end ThroughBand;";
         "{message}"
     );
 }
+
+/// The two speeds have equal accelerations. Resetting the stop while
+/// integrating their difference must change the other speed by the same
+/// amount. The two fixed starts determine the stop's initially unfixed value.
+#[test]
+fn a_preferred_relative_coordinate_survives_reinit_and_keeps_the_fixed_starts() {
+    let source = r#"
+model RelativeReset
+  Real mass(start=1, fixed=true);
+  Real stop(start=0);
+  Real relative(stateSelect=StateSelect.prefer, start=2, fixed=true);
+equation
+  der(mass) = 1;
+  der(stop) = 1;
+  relative = stop - mass;
+  when time > 0.5 then
+    reinit(stop, 0);
+  end when;
+end RelativeReset;
+"#;
+    let model = dae(source, "RelativeReset");
+    let basis = rumoca_phase_solve::integrated_state_names(&model).unwrap();
+    assert_eq!(basis, ["stop", "relative"]);
+    let result = simulate_dae_with_diagnostics(
+        &model,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.05),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (name, initial, end) in [
+        ("mass", 1.0, -1.5),
+        ("stop", 3.0, 0.5),
+        ("relative", 2.0, 2.0),
+    ] {
+        let values = &result.data[column(&result, name)];
+        assert!((values[0] - initial).abs() < 1e-8, "{name}: {values:?}");
+        assert!(
+            (values.last().unwrap() - end).abs() < 1e-6,
+            "{name}: {values:?}"
+        );
+    }
+}

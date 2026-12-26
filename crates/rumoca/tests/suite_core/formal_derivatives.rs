@@ -127,32 +127,67 @@ fn an_array_differentiated_in_one_element_constructs_its_formal_derivatives() {
 }
 
 #[test]
-fn incompatible_uniform_orders_and_reinit_mapping_are_typed_refusals() {
-    for (name, text, expected) in [
-        (
-            "Reset",
-            "model Reset Real x; equation der(x)=1; when time>1 then reinit(x,0); end when; end Reset;",
-            "event reinitialization",
-        ),
-        (
-            "Nonsmooth",
-            "model Nonsmooth Real x,y,a; equation der(x)=a; der(y)=1; x=abs(y); end Nonsmooth;",
-            "formal derivative operation",
-        ),
-    ] {
-        let source = compile(text, name);
-        let before = serde_json::to_vec(source.as_ref()).unwrap();
-        let error = construct_formal_derivatives(&source)
-            .err()
-            .expect("unsupported construction must fail");
-        assert!(matches!(
-            error,
-            StructuralError::ContractViolation { .. }
-                | StructuralError::UnspannedContractViolation { .. }
-        ));
-        assert!(error.to_string().contains(expected), "{name}: {error}");
-        assert_eq!(serde_json::to_vec(source.as_ref()).unwrap(), before);
-    }
+fn reinit_keeps_its_state_and_forces_its_value_into_the_selected_basis() {
+    let source = compile(
+        "model Reset Real x; Real y(stateSelect=StateSelect.prefer); equation der(x)=1; y=2*x; when time>1 then reinit(x,0); end when; end Reset;",
+        "Reset",
+    );
+    let formal = construct_formal_derivatives(&source).unwrap();
+    let select = |name: &str| {
+        formal.construct_state_candidate(|view| {
+            let (id, _) = view
+                .source
+                .variables()
+                .find(|(_, variable)| variable.name().as_str() == name)
+                .unwrap();
+            Ok(vec![view.state_coordinate(id, 0, 0)?])
+        })
+    };
+    let error = select("y")
+        .err()
+        .expect("a reinitialized state is mandatory");
+    assert!(
+        error.to_string().contains("omits StateSelect.always"),
+        "{error}"
+    );
+    let candidate = select("x").expect("select the reset target");
+    candidate.inspect(|system| {
+        assert!(system.state_coordinates().is_none());
+        let view = system.view;
+        let action = view.event_action(view.event_action_id(0).unwrap()).unwrap();
+        let dae::EventActionOperation::Reinitialize { state, .. } = action.operation() else {
+            panic!("expected the source reset")
+        };
+        assert_eq!(view.variable(state.into()).unwrap().name().as_str(), "x");
+        assert_eq!(system.projection(0).unwrap().0.index(), state.index());
+        let source = system.formal.source;
+        let original = source
+            .event_action(source.event_action_id(0).unwrap())
+            .unwrap();
+        assert_eq!(action.provenance(), original.provenance());
+    });
+}
+
+#[test]
+fn unsupported_formal_operations_remain_typed_refusals() {
+    let source = compile(
+        "model Nonsmooth Real x,y,a; equation der(x)=a; der(y)=1; x=abs(y); end Nonsmooth;",
+        "Nonsmooth",
+    );
+    let before = serde_json::to_vec(source.as_ref()).unwrap();
+    let error = construct_formal_derivatives(&source)
+        .err()
+        .expect("unsupported construction must fail");
+    assert!(matches!(
+        error,
+        StructuralError::ContractViolation { .. }
+            | StructuralError::UnspannedContractViolation { .. }
+    ));
+    assert!(
+        error.to_string().contains("formal derivative operation"),
+        "{error}"
+    );
+    assert_eq!(serde_json::to_vec(source.as_ref()).unwrap(), before);
 }
 
 #[test]
