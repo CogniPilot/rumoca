@@ -14,7 +14,6 @@ use super::{
 #[derive(Debug, Clone, Default)]
 pub(super) struct CompletionPreparation {
     pub(super) request_was_stale: bool,
-    pub(super) completion_prefix: Option<String>,
     pub(super) source_root_load_ms: u64,
     pub(super) completion_source_root_load_ms: u64,
     pub(super) namespace_completion_prime_ms: u64,
@@ -37,7 +36,6 @@ struct CompletionStageTimings {
 #[derive(Debug, Clone, Default)]
 struct CompletionSourceRootPreparation {
     request_was_stale: bool,
-    completion_prefix: Option<String>,
     timings: CompletionStageTimings,
 }
 
@@ -111,10 +109,9 @@ impl<'a> CompletionProgressContext<'a> {
 }
 
 impl CompletionPreparation {
-    fn stale(completion_prefix: Option<String>, timings: CompletionStageTimings) -> Self {
+    fn stale(timings: CompletionStageTimings) -> Self {
         Self {
             request_was_stale: true,
-            completion_prefix,
             source_root_load_ms: timings.source_root_load_ms,
             completion_source_root_load_ms: timings.completion_source_root_load_ms,
             namespace_completion_prime_ms: timings.namespace_completion_prime_ms,
@@ -128,10 +125,9 @@ impl CompletionPreparation {
         }
     }
 
-    fn ready(completion_prefix: Option<String>, timings: CompletionStageTimings) -> Self {
+    fn ready(timings: CompletionStageTimings) -> Self {
         Self {
             request_was_stale: false,
-            completion_prefix,
             source_root_load_ms: timings.source_root_load_ms,
             completion_source_root_load_ms: timings.completion_source_root_load_ms,
             namespace_completion_prime_ms: timings.namespace_completion_prime_ms,
@@ -194,7 +190,7 @@ pub(super) fn build_completion_timing_summary(
 
 impl CompletionSourceRootPreparation {
     fn stale(self) -> CompletionPreparation {
-        CompletionPreparation::stale(self.completion_prefix, self.timings)
+        CompletionPreparation::stale(self.timings)
     }
 }
 
@@ -215,10 +211,7 @@ impl ModelicaLanguageServer {
             completion_progress_path: completion_progress_path.as_deref(),
         };
         if self.completion_request_is_stale(request_edit_epoch) {
-            return CompletionPreparation::stale(
-                extract_namespace_completion_prefix(source, pos),
-                CompletionStageTimings::default(),
-            );
+            return CompletionPreparation::stale(CompletionStageTimings::default());
         }
 
         let source_roots = self
@@ -228,13 +221,10 @@ impl ModelicaLanguageServer {
             return source_roots.stale();
         }
         if self.completion_request_is_stale(request_edit_epoch) {
-            return CompletionPreparation::stale(
-                source_roots.completion_prefix,
-                source_roots.timings,
-            );
+            return CompletionPreparation::stale(source_roots.timings);
         }
 
-        CompletionPreparation::ready(source_roots.completion_prefix, source_roots.timings)
+        CompletionPreparation::ready(source_roots.timings)
     }
 
     async fn maybe_prime_namespace_completion_cache(
@@ -299,7 +289,6 @@ impl ModelicaLanguageServer {
         progress.log("source_root_load", "end", None, None, None);
         if self.completion_request_is_stale(request_edit_epoch) {
             source_roots.request_was_stale = true;
-            source_roots.completion_prefix = completion_prefix;
             return source_roots;
         }
 
@@ -312,26 +301,24 @@ impl ModelicaLanguageServer {
         progress.log("completion_source_root_load", "end", None, None, None);
         if self.completion_request_is_stale(request_edit_epoch) {
             source_roots.request_was_stale = true;
-            source_roots.completion_prefix = completion_prefix;
             return source_roots;
         }
 
-        source_roots.completion_prefix = completion_prefix;
         progress.log(
             "namespace_completion_prime",
             "start",
-            source_roots.completion_prefix.as_deref(),
+            completion_prefix.as_deref(),
             None,
             None,
         );
         let prime = self
-            .maybe_prime_namespace_completion_cache(source_roots.completion_prefix.is_some())
+            .maybe_prime_namespace_completion_cache(completion_prefix.is_some())
             .await;
         source_roots.timings.namespace_completion_prime_ms = prime.elapsed_ms;
         progress.log_with_detail(
             "namespace_completion_prime",
             "end",
-            source_roots.completion_prefix.as_deref(),
+            completion_prefix.as_deref(),
             None,
             None,
             prime.detail.as_deref(),

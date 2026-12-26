@@ -1243,20 +1243,12 @@ fn completion_preparation_marks_stale_requests_after_edit_epoch_bump() {
             )
             .await;
 
-        let expected_prefix = extract_namespace_completion_prefix(
-            source,
-            Position {
-                line: 1,
-                character: "  Lib.".len() as u32,
-            },
-        );
         assert!(preparation.request_was_stale);
         assert_eq!(preparation.source_root_load_ms, 0);
         assert_eq!(preparation.completion_source_root_load_ms, 0);
         assert_eq!(preparation.resolved_build_ms, None);
         assert!(!preparation.built_resolved_tree);
         assert!(!preparation.had_resolved_cache_before);
-        assert_eq!(preparation.completion_prefix, expected_prefix);
     });
 }
 
