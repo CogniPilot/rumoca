@@ -1392,7 +1392,10 @@ mod deployment_admission_tests {
         let error = prepare_packaged_target(&result, "PublishedString", "fmi-ls-wasm")
             .err()
             .expect("the fixed runtime cannot expose String getters");
-        assert!(format!("{error:#}").contains("String"), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("unsupported-feature:fmi-variable-access-string"),
+            "{error:#}"
+        );
     }
 }
 

@@ -4,7 +4,7 @@
 use super::*;
 use crate::Compiler;
 
-fn decay() -> CompilationResult {
+pub(super) fn decay() -> CompilationResult {
     Compiler::new()
         .model("Decay")
         .compile_str(

@@ -43,11 +43,17 @@ fn native_publication_renders_actual_metadata_without_building_a_c_kernel() {
     assert!(!xml.contains("canGetAndSetFMUState"));
     assert!(!xml.contains("name=\"projection\""));
     let request = prepared.build_request("component").unwrap();
-    assert!(
+    assert_eq!(
         request
             .files()
             .keys()
-            .all(|path| path.extension().is_some_and(|extension| extension == "xml"))
+            .map(|path| path.as_path())
+            .collect::<Vec<_>>(),
+        [
+            Path::new("extra/org.modelica.fmi-ls-wasm/manifest.xml"),
+            Path::new("extra/org.modelica.fmi-ls-wasm/upstream/LICENSE.txt"),
+            Path::new("modelDescription.xml"),
+        ]
     );
     assert!(
         access
