@@ -1470,7 +1470,7 @@ fn instantiate_component(
         comp.binding
             .as_ref()
             .and_then(|expr| expression_source_scope(ctx, expr))
-            .filter(|scope| Some(scope) != declaration_source_scope.as_ref())
+            .filter(|&scope| Some(scope) != declaration_source_scope.map(ast::SourceScope::Lexical))
     };
     let binding_scope_for_record_expansion = binding_scope_for_record_expansion(
         ctx,
