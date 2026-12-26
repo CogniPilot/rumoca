@@ -6,6 +6,21 @@ use anyhow::{Context, Result, bail};
 
 use crate::packaging::{PreparedTargetPackage, PublishedPackage};
 
+/// The cache key covers the complete fixed source tree, compiler and flags.
+/// A target directory can be shared by many different model exports.
+pub(crate) fn fixed_guest() -> Result<rumoca_exec_wasm::FixedNativeGuestCore> {
+    let scratch = tempfile::Builder::new()
+        .prefix("rumoca-fmi-ls-")
+        .tempdir()?;
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("target"));
+    let cache = target.join("rumoca-fixed-guest");
+    std::fs::create_dir_all(&cache)?;
+    rumoca_exec_wasm::build_fixed_native_guest_core_cached(scratch.path(), scratch.path(), &cache)
+        .map_err(anyhow::Error::msg)
+}
+
 /// The one compiled slot a delivered package declares.
 fn single_slot(prepared: &PreparedTargetPackage) -> Result<String> {
     let mut slots = prepared.build_slots();

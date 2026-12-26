@@ -8,7 +8,7 @@ pub struct PreparedTypedCallWasm {
     artifact: CompiledTypedCallWasm,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     runtime: crate::WasmKernelRuntime,
-    #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+    #[cfg(host_engine)]
     runtime: crate::host_typed_call_runtime::HostTypedCallRuntime,
 }
 
@@ -19,7 +19,7 @@ impl PreparedTypedCallWasm {
     ) -> Result<Self, crate::WasmCompileError> {
         #[cfg(not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         )))]
         {
             let _ = (table, site);
@@ -29,7 +29,7 @@ impl PreparedTypedCallWasm {
         }
         #[cfg(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         ))]
         {
             let artifact = compile_pure_call_wasm(table, site)
@@ -37,13 +37,13 @@ impl PreparedTypedCallWasm {
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             let runtime =
                 crate::WasmKernelRuntime::new_named(artifact.module_bytes(), "eval_typed_call")?;
-            #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+            #[cfg(host_engine)]
             let runtime = crate::host_typed_call_runtime::HostTypedCallRuntime::new(&artifact)?;
             Ok(Self {
                 artifact,
                 #[cfg(any(
                     all(target_arch = "wasm32", target_os = "unknown"),
-                    all(feature = "host-engine", not(target_arch = "wasm32"))
+                    host_engine
                 ))]
                 runtime,
             })
@@ -71,7 +71,7 @@ impl PreparedTypedCallWasm {
         }
         #[cfg(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         ))]
         {
             let status = self.runtime.call_typed(input, output, scratch)?;
@@ -92,7 +92,7 @@ impl PreparedTypedCallWasm {
         }
         #[cfg(not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         )))]
         Err(crate::WasmCompileError::Input(
             "compiled typed calls have no admitted engine on this target".into(),

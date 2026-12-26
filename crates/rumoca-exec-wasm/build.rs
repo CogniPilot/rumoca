@@ -15,6 +15,13 @@ struct Staged {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-check-cfg=cfg(host_engine)");
+    if env::var_os("CARGO_FEATURE_HOST_ENGINE").is_some()
+        && (env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32")
+            || env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten"))
+    {
+        println!("cargo:rustc-cfg=host_engine");
+    }
     if env::var_os("CARGO_FEATURE_FIXED_NATIVE_GUEST_BUILD").is_none()
         || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
     {

@@ -43,10 +43,6 @@ impl BodyEmitter<'_> {
         }
         self.push(Instruction::Call(call.function));
         self.push(Instruction::LocalSet(plan.view().status));
-        self.call_address(record.status);
-        self.push(Instruction::LocalGet(plan.view().status));
-        self.push(Instruction::I64ExtendI32U);
-        self.push(Instruction::I64Store(cell()));
         self.push(Instruction::LocalGet(plan.view().status));
         self.push(Instruction::I32Eqz);
         for status in self.event_stops {
@@ -60,13 +56,6 @@ impl BodyEmitter<'_> {
         self.push(Instruction::LocalGet(plan.view().status));
         self.push(Instruction::Return);
         self.push(Instruction::End);
-        for (to, from, bytes) in [
-            (record.input, plan.view().input, record.input_bytes),
-            (record.output, plan.view().output, record.output_bytes),
-            (record.scratch, plan.view().scratch, record.scratch_bytes),
-        ] {
-            self.copy_event_cells(to, from, bytes);
-        }
         for index in 0..site.output_scalar_count() {
             self.emit_const(
                 dst_start
@@ -75,7 +64,50 @@ impl BodyEmitter<'_> {
                 1.0,
             )?;
         }
-        self.emit_failed_predicates(record, *dst_start, site.predicate_outputs())
+        self.retain_event_record(record, *dst_start, site.predicate_outputs())
+    }
+
+    fn retain_event_record(
+        &mut self,
+        record: &InvocationStorage,
+        destination: Reg,
+        predicates: &[usize],
+    ) -> Result<(), String> {
+        let plan = self.calls.ok_or("observation has no compiled call table")?;
+        let view = plan.view();
+        // A successful call with an empty carrier has no observations to
+        // retain. Read the count before the next invocation can reuse its frame.
+        self.push(Instruction::LocalGet(view.status));
+        self.push(Instruction::I32Eqz);
+        if let Some(carrier) = &record.carrier {
+            self.call_address(
+                view.scratch
+                    .checked_add(carrier.range.offset)
+                    .ok_or("event source record offset overflows")?,
+            );
+            self.push(Instruction::I64Load(cell()));
+            self.push(Instruction::I64Eqz);
+            self.push(Instruction::I32And);
+        }
+        self.push(Instruction::If(BlockType::Empty));
+        self.call_address(record.status);
+        self.push(Instruction::I64Const(-1));
+        self.push(Instruction::I64Store(cell()));
+        self.push(Instruction::Else);
+        self.call_address(record.status);
+        self.push(Instruction::LocalGet(view.status));
+        self.push(Instruction::I64ExtendI32U);
+        self.push(Instruction::I64Store(cell()));
+        for (to, from, bytes) in [
+            (record.input, view.input, record.input_bytes),
+            (record.output, view.output, record.output_bytes),
+            (record.scratch, view.scratch, record.scratch_bytes),
+        ] {
+            self.copy_event_cells(to, from, bytes);
+        }
+        self.emit_failed_predicates(record, destination, predicates)?;
+        self.push(Instruction::End);
+        Ok(())
     }
 
     fn copy_event_cells(&mut self, to: u32, from: u32, bytes: u32) {

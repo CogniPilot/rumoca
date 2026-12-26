@@ -27,7 +27,7 @@ mod tensor;
 mod value_assertions;
 mod views;
 
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 pub use checked_assertions::PreparedCheckedAssertionHost;
 pub use runtime::PreparedTypedCallWasm;
 

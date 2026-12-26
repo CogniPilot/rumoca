@@ -249,7 +249,7 @@ fn native_and_prepared_packages_refuse_per_file_modes_before_writes() {
         let work = tempfile::tempdir().unwrap();
         let error = compile_manifest_package(
             &result,
-            &renderer,
+            renderer,
             &bundle,
             &manifest,
             work.path(),

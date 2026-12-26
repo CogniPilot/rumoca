@@ -39,6 +39,10 @@ pub(super) fn validate_target_bundle_requirements(
         TargetBundle::Builtin { target } => Some(target.name),
         TargetBundle::Directory { .. } => None,
     };
+    #[cfg(feature = "fmi")]
+    if super::native::declared(manifest) && builtin_name.is_none() {
+        anyhow::bail!("direct Wasm publication requires the original built-in metadata");
+    }
     validate_requirements(source, manifest, builtin_name)
 }
 
@@ -81,13 +85,20 @@ fn validate_requirements(
                     .fmi_deployment
                     .as_ref()
                     .is_some_and(|deployment| deployment.dae_mode);
-                let lower = if dae_mode {
-                    rumoca_sim::lower_fmi_ls_dae_export_component
+                let component = if super::native::declared(manifest) {
+                    rumoca_sim::lower_fmi_export_component(&result.dae)
+                } else if dae_mode {
+                    rumoca_sim::lower_fmi_ls_dae_export_component(
+                        &result.dae,
+                        manifest.call_arithmetic(),
+                    )
                 } else {
-                    rumoca_sim::lower_fmi_c_export_component_with_call_arithmetic
-                };
-                let component = lower(&result.dae, manifest.call_arithmetic())
-                    .map_err(|error| fmi_component_error(result, error))?;
+                    rumoca_sim::lower_fmi_c_export_component_with_call_arithmetic(
+                        &result.dae,
+                        manifest.call_arithmetic(),
+                    )
+                }
+                .map_err(|error| fmi_component_error(result, error))?;
                 validate_solve_target_capabilities(component.problem(), manifest, capabilities)?;
                 validated.fmi_component = Some(component);
                 return Ok(validated);

@@ -62,6 +62,7 @@ use crate::error::CompilerError;
 
 mod experiment_models;
 mod libraries;
+pub(crate) mod scene;
 use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;
 mod strict_sources;
@@ -341,6 +342,34 @@ pub struct Compiler {
     numerics: bool,
 }
 
+pub(crate) struct DaeBatch(Session);
+
+impl DaeBatch {
+    pub(crate) fn compile(
+        &mut self,
+        model_name: &str,
+    ) -> Result<DaeCompilationResult, CompilerError> {
+        let result = compile_dae_model(&mut self.0, model_name)?;
+        report_compile_warnings(&mut self.0, model_name);
+        Ok(*result)
+    }
+}
+
+fn compile_dae_model(
+    session: &mut Session,
+    model_name: &str,
+) -> Result<Box<DaeCompilationResult>, CompilerError> {
+    session
+        .compile_model_dae_strict_reachable_uncached_with_recovery_detailed(model_name)
+        .map_err(|failure| {
+            strict_failure_error(*failure, |summary| CompilerError::CompileDiagnosticsError {
+                summary,
+                failures: Vec::new(),
+                source_map: None,
+            })
+        })
+}
+
 impl Compiler {
     fn log_verbose(&self, message: impl AsRef<str>) {
         if self.verbose {
@@ -605,16 +634,8 @@ impl Compiler {
             return Ok(self.finish_compilation(compilation));
         }
 
-        let mut session = Session::new(self.session_config());
         let load_mode = SourceRootLoadMode::for_strict_compile(strict_inputs.is_some());
-        self.load_required_source_roots(&mut session, source, load_mode)?;
-
-        if self.verbose {
-            eprintln!("[rumoca] Phase 1-2: Parsing and resolving...");
-        }
-        self.load_local_compile_unit(&mut session, source, file_name)?;
-        // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source, load_mode)?;
+        let mut session = self.source_session(source, file_name, load_mode)?;
 
         if self.verbose {
             eprintln!(
@@ -702,6 +723,19 @@ impl Compiler {
         source: &str,
         file_name: &str,
     ) -> Result<FlatModel, CompilerError> {
+        let (mut session, model_name) = self.prepare_flat(source, file_name)?;
+        let flat = session
+            .compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
+            .map_err(|failure| strict_failure_error(*failure, CompilerError::FlattenError))?;
+        report_compile_warnings(&mut session, model_name);
+        Ok(flat)
+    }
+
+    fn prepare_flat(
+        &self,
+        source: &str,
+        file_name: &str,
+    ) -> Result<(Session, &str), CompilerError> {
         let model_name = self
             .model_name
             .as_ref()
@@ -713,17 +747,37 @@ impl Compiler {
             eprintln!("[rumoca] Phase 1-5: Parsing, resolving, and flattening...");
         }
 
+        let session =
+            self.source_session(source, file_name, SourceRootLoadMode::WithSemanticSummary)?;
+        Ok((session, model_name))
+    }
+
+    fn source_session(
+        &self,
+        source: &str,
+        file_name: &str,
+        load_mode: SourceRootLoadMode,
+    ) -> Result<Session, CompilerError> {
         let mut session = Session::new(self.session_config());
-        let load_mode = SourceRootLoadMode::WithSemanticSummary;
         self.load_required_source_roots(&mut session, source, load_mode)?;
+
+        if self.verbose {
+            eprintln!("[rumoca] Phase 1-2: Parsing and resolving...");
+        }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
         self.load_required_libraries(&mut session, source, load_mode)?;
-        let flat = session
-            .compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
-            .map_err(|failure| strict_failure_error(*failure, CompilerError::FlattenError))?;
-        report_compile_warnings(&mut session, model_name);
-        Ok(flat)
+        Ok(session)
+    }
+
+    /// Share the source unit across targets. Each target gets its own strict reachability pass.
+    pub(crate) fn dae_batch(
+        &self,
+        source: &str,
+        file_name: &str,
+    ) -> Result<DaeBatch, CompilerError> {
+        self.source_session(source, file_name, SourceRootLoadMode::ParsedDocuments)
+            .map(DaeBatch)
     }
 
     /// Compile Modelica source code through DAE only.
@@ -754,30 +808,14 @@ impl Compiler {
             return Ok(*result);
         }
 
-        let mut session = Session::new(self.session_config());
         let load_mode = SourceRootLoadMode::for_strict_compile(strict_inputs.is_some());
-        self.load_required_source_roots(&mut session, source, load_mode)?;
-
-        if self.verbose {
-            eprintln!("[rumoca] Phase 1-2: Parsing and resolving...");
-        }
-        self.load_local_compile_unit(&mut session, source, file_name)?;
-        // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source, load_mode)?;
+        let mut session = self.source_session(source, file_name, load_mode)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 3-6: Strict-reachable DAE compile...");
         }
 
-        let result = session
-            .compile_model_dae_strict_reachable_uncached_with_recovery_detailed(model_name)
-            .map_err(|failure| {
-                strict_failure_error(*failure, |summary| CompilerError::CompileDiagnosticsError {
-                    summary,
-                    failures: Vec::new(),
-                    source_map: None,
-                })
-            })?;
+        let result = compile_dae_model(&mut session, model_name)?;
 
         self.publish_strict_sources(
             strict_inputs.as_ref(),

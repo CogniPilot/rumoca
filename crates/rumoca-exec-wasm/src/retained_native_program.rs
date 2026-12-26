@@ -36,7 +36,7 @@ struct NativeCode {
     entered: Cell<bool>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     runtime: crate::WasmKernelRuntime,
-    #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+    #[cfg(host_engine)]
     host: crate::host_runtime::HostKernelRuntime,
     #[cfg(all(
         feature = "fixed-native-guest-receiver",
@@ -50,7 +50,7 @@ struct NativeCode {
 impl NativeCode {
     #[cfg(any(
         all(target_arch = "wasm32", target_os = "unknown"),
-        all(feature = "host-engine", not(target_arch = "wasm32")),
+        host_engine,
         all(
             feature = "fixed-native-guest-receiver",
             target_arch = "wasm32",
@@ -71,7 +71,7 @@ impl NativeCode {
         {
             self.runtime.call_native(y, p, time, scratch, typed)
         }
-        #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+        #[cfg(host_engine)]
         {
             self.host.call_native(y, p, time, scratch, typed)
         }
@@ -100,7 +100,7 @@ impl NativeCode {
             // This variant owns the actual instantiated browser engine.
             Ok(())
         }
-        #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+        #[cfg(host_engine)]
         {
             // The embedded host engine was instantiated with the module.
             Ok(())
@@ -120,7 +120,7 @@ impl NativeCode {
         }
         #[cfg(not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32")),
+            host_engine,
             all(
                 feature = "fixed-native-guest-receiver",
                 target_arch = "wasm32",
@@ -275,7 +275,7 @@ fn compile_prepared(
     )?;
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     let runtime = crate::WasmKernelRuntime::new_named(compiled.module_bytes(), "eval_assignments")?;
-    #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+    #[cfg(host_engine)]
     let host = crate::host_runtime::HostKernelRuntime::new_named(
         compiled.module_bytes(),
         "eval_assignments",
@@ -287,7 +287,7 @@ fn compile_prepared(
             entered: Cell::new(false),
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             runtime,
-            #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+            #[cfg(host_engine)]
             host,
             #[cfg(all(
                 feature = "fixed-native-guest-receiver",

@@ -172,8 +172,10 @@ fn build(
 
 /// Every build input besides the staged bytes and the compiler identity.
 fn recipe(flags: &str) -> String {
-    format!("{flags}\n{CARGO_ARGUMENTS:?}\nartifact=rumoca_runtime_fmi_ls")
+    format!("{flags}\n{CARGO_ARGUMENTS:?}\nheap={LINKER_HEAP_GLOBALS}\nartifact=rumoca_runtime_fmi_ls")
 }
+
+const LINKER_HEAP_GLOBALS: &str = "__heap_base\n__heap_end\n";
 
 const CARGO_ARGUMENTS: [&str; 9] = [
     "build",
@@ -225,6 +227,10 @@ fn cargo_build(
     target: &Path,
 ) -> Result<(Vec<u8>, String), String> {
     let manifest = staging.join("crates/rumoca-runtime-fmi-ls/Cargo.toml");
+    // The PIC WASI allocator imports the linker's two GOT.mem addresses.
+    let heap = target.join("heap-globals.txt");
+    std::fs::write(&heap, LINKER_HEAP_GLOBALS).map_err(|error| error.to_string())?;
+    let flags = format!("{flags}\u{1f}-Clink-arg=--allow-undefined-file={}", heap.display());
     let messages = output(
         Command::new("cargo")
             .current_dir(staging)

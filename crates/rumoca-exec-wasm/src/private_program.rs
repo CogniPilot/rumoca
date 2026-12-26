@@ -18,7 +18,7 @@ pub struct CompiledPrivateProgramWasm {
     #[cfg_attr(
         not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         )),
         allow(dead_code)
     )]
@@ -31,7 +31,7 @@ pub struct CompiledPrivateProgramWasm {
     source_key: String,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     runtime: crate::WasmKernelRuntime,
-    #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+    #[cfg(host_engine)]
     runtime: crate::host_runtime::HostKernelRuntime,
 }
 
@@ -80,7 +80,7 @@ impl CompiledPrivateProgramWasm {
     #[cfg_attr(
         not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         )),
         allow(dead_code)
     )]
@@ -130,7 +130,7 @@ impl CompiledPrivateProgramWasm {
             }
             Ok(())
         }
-        #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+        #[cfg(host_engine)]
         {
             let mut cells = scratch
                 .iter()
@@ -149,7 +149,7 @@ impl CompiledPrivateProgramWasm {
         }
         #[cfg(not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         )))]
         {
             let _ = (y, p, time, scratch);
@@ -241,12 +241,12 @@ fn compile_admitted(
             .collect::<Vec<_>>();
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let runtimes = crate::WasmKernelRuntime::new_entries(module.module_bytes(), &exports)?;
-        #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+        #[cfg(host_engine)]
         let runtimes =
             crate::host_runtime::HostKernelRuntime::new_entries(module.module_bytes(), &exports)?;
         #[cfg(not(any(
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         )))]
         let runtimes = vec![(); exports.len()];
         let module = Rc::new(crate::program_payload::ProgramPayload::from(module));
@@ -255,7 +255,7 @@ fn compile_admitted(
         {
             #[cfg(not(any(
                 all(target_arch = "wasm32", target_os = "unknown"),
-                all(feature = "host-engine", not(target_arch = "wasm32"))
+                host_engine
             )))]
             let () = runtime;
             let seed = match (seed_len, artifact.seed_offset) {
@@ -287,7 +287,7 @@ fn compile_admitted(
                     .map_err(WasmCompileError::Input)?,
                 #[cfg(any(
                     all(target_arch = "wasm32", target_os = "unknown"),
-                    all(feature = "host-engine", not(target_arch = "wasm32"))
+                    host_engine
                 ))]
                 runtime,
             });

@@ -101,7 +101,7 @@ pub struct CompiledCheckedAssertionWasm<'model> {
     #[cfg(any(
         test,
         all(target_arch = "wasm32", target_os = "unknown"),
-        all(feature = "host-engine", not(target_arch = "wasm32"))
+        host_engine
     ))]
     carrier: Option<ObservationPlan>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -116,7 +116,7 @@ impl<'model> CompiledCheckedAssertionWasm<'model> {
         &self.artifact
     }
 
-    #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+    #[cfg(host_engine)]
     pub fn prepare_host(self) -> Result<PreparedCheckedAssertionHost<'model>, WasmCompileError> {
         let runtime = crate::host_typed_call_runtime::HostTypedCallRuntime::new(&self.artifact)?;
         Ok(PreparedCheckedAssertionHost {
@@ -168,13 +168,13 @@ impl<'model> CompiledCheckedAssertionWasm<'model> {
 ///     PreparedCheckedAssertionHost { source, ..original }
 /// }
 /// ```
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 pub struct PreparedCheckedAssertionHost<'model> {
     source: CompiledCheckedAssertionWasm<'model>,
     runtime: crate::host_typed_call_runtime::HostTypedCallRuntime,
 }
 
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 impl<'model> PreparedCheckedAssertionHost<'model> {
     pub fn invocation(&self) -> &solve::CheckedAssertionInvocation<'model> {
         self.source.invocation()
@@ -221,7 +221,7 @@ pub fn compile_checked_assertion_wasm<'model>(
     #[cfg(any(
         test,
         all(target_arch = "wasm32", target_os = "unknown"),
-        all(feature = "host-engine", not(target_arch = "wasm32"))
+        host_engine
     ))]
     let carrier = plan.observations.clone();
     let (module_bytes, faults) =
@@ -245,7 +245,7 @@ pub fn compile_checked_assertion_wasm<'model>(
         #[cfg(any(
             test,
             all(target_arch = "wasm32", target_os = "unknown"),
-            all(feature = "host-engine", not(target_arch = "wasm32"))
+            host_engine
         ))]
         carrier,
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

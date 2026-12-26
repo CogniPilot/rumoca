@@ -2,7 +2,7 @@
 
 /// Whether this build links the host engine, which issues the private static
 /// receiver entry for retained native preparations.
-pub const HOST_ENGINE_ENTRY: bool = cfg!(all(feature = "host-engine", not(target_arch = "wasm32")));
+pub const HOST_ENGINE_ENTRY: bool = cfg!(host_engine);
 
 mod component_build;
 mod cost_model;
@@ -39,7 +39,7 @@ pub use exact_assignments::PrecompiledExactAssignments;
 #[cfg(any(
     test,
     all(target_arch = "wasm32", target_os = "unknown"),
-    all(feature = "host-engine", not(target_arch = "wasm32")),
+    host_engine,
     all(
         feature = "fixed-native-guest-receiver",
         target_arch = "wasm32",
@@ -67,9 +67,9 @@ mod retained_native_program;
 pub use retained_native_program::{LinkedNativeGuestModel, receive_fixed_native_guest_model};
 #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 mod browser_arena;
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 mod host_runtime;
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 mod host_typed_call_runtime;
 mod scratch_report;
 mod typed_call;
@@ -100,7 +100,7 @@ pub use scratch_report::{ScratchCall, ScratchFrame, ScratchOwner, ScratchRegion,
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_runtime::WasmKernelRuntime;
 
-#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+#[cfg(host_engine)]
 pub use typed_call::PreparedCheckedAssertionHost;
 
 #[cfg(feature = "precompiled-programs")]
