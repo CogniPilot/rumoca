@@ -561,3 +561,63 @@ fn a_redeclare_from_an_earlier_clause_does_not_excuse_a_later_bases_element() {
         "{refusal}"
     );
 }
+
+const TWIN_PACKAGE: &str = r#"
+model TwinAlias
+  package P
+    constant Real k=2;
+    type T=Real;
+  end P;
+  partial model Parent
+    replaceable package D=P "used" annotation(choicesAllMatching=true);
+  end Parent;
+  partial model A
+    extends Parent;
+  end A;
+  partial model B
+    replaceable package D=P "used";
+  end B;
+  model Both
+    extends A;
+    extends B;
+    D.T y=D.k*time;
+  end Both;
+  Both one;
+end TwinAlias;
+"#;
+
+#[test]
+fn a_redeclaration_menu_preserves_the_shared_inherited_package() {
+    let compiled = Compiler::new()
+        .model("TwinAlias")
+        .compile_str(TWIN_PACKAGE, "TwinAlias.mo")
+        .expect("both aliases select the same package");
+    let options = rumoca_sim::SimOptions {
+        t_end: 1.0,
+        ..Default::default()
+    };
+    let result = rumoca_sim::simulate_dae_with_diagnostics(&compiled.dae, &options).unwrap();
+    let column = result
+        .names
+        .iter()
+        .position(|name| name == "one.y")
+        .unwrap();
+    for (time, value) in result.times.iter().zip(&result.data[column]) {
+        assert!((value - 2.0 * time).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn the_same_menu_does_not_reconcile_distinct_inherited_packages() {
+    let source = TWIN_PACKAGE
+        .replace(
+            "  partial model Parent",
+            "  package Q extends P(k=3); end Q;\n  partial model Parent",
+        )
+        .replace("package D=P \"used\";", "package D=Q \"used\";");
+    let error = Compiler::new()
+        .model("TwinAlias")
+        .compile_str(&source, "TwinAlias.mo")
+        .expect_err("the declarations select distinct packages");
+    assert!(error.to_string().contains("D.T"), "{error}");
+}
