@@ -67,6 +67,7 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
         TranslationRead::ReadRealMatrix,
         TranslationRead::StringsCompare,
         TranslationRead::StringsLength,
+        TranslationRead::StringsSubstring,
     ] {
         assert_eq!(
             TranslationRead::from_external("C", read.entry_point()),
@@ -226,6 +227,50 @@ fn string_comparison_orders_bytes_as_strcmp_does() {
     assert_eq!(
         TranslationRead::StringsCompare.returns(),
         Some(ReadElement::Enumeration(&["Less", "Equal", "Greater"]))
+    );
+}
+
+#[test]
+fn substring_uses_inclusive_byte_positions_and_the_foreign_index_corrections() {
+    let roots = ResourceRoots::new();
+    let read = TranslationRead::StringsSubstring;
+    let slice = |s: &str, first, last| {
+        read.evaluate(
+            &[string(s), Value::Integer(first), Value::Integer(last)],
+            &roots,
+        )
+    };
+    for (text, first, last, expected) in [
+        ("Dy01", 2, 2, "y"),
+        ("Dy01", 3, 9, "01"),
+        ("Dy01", -2, 2, "Dy"),
+        ("Dy01", 0, -1, "D"),
+        ("Dy01", 2, -3, "y"),
+        ("Dy01", 2, 1, ""),
+        ("Dy01", 1, 0, ""),
+        ("Dy01", 5, -1, ""),
+        ("", 0, -1, ""),
+        ("aéΩ", 2, 3, "é"),
+        ("aéΩ", 4, 5, "Ω"),
+        ("aéΩ", 3, 2, ""),
+    ] {
+        assert_eq!(slice(text, first, last), Ok(vec![string(expected)]));
+    }
+    assert!(matches!(
+        slice("aé", 2, 2),
+        Err(TranslationReadError::Failure { .. })
+    ));
+    assert!(matches!(
+        slice("é", 2, 2),
+        Err(TranslationReadError::Failure { .. })
+    ));
+    assert_eq!(
+        slice("abc", i64::MAX, 1),
+        Err(TranslationReadError::OperandMismatch { read })
+    );
+    assert_eq!(
+        read.evaluate(&[string("x"), Value::Integer(1)], &roots),
+        Err(TranslationReadError::OperandMismatch { read })
     );
 }
 

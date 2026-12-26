@@ -1,8 +1,8 @@
 //! Cataloged foreign String functions at translation (MLS 3.7 §12.9;
 //! SPEC_0040 FLAT-C06).
 //!
-//! `Modelica.Utilities.Strings.compare` and `length` are external C functions
-//! (`ModelicaStrings_compare`, `ModelicaStrings_length`). Their String
+//! The comparison, length and substring operations in
+//! `Modelica.Utilities.Strings` are external C functions. Their String
 //! operands exist only at translation, so their bodies execute there, and a
 //! constant bound to their result is the value the C source gives.
 
@@ -32,6 +32,21 @@ package Lib
     output Integer result;
   external "C" result = ModelicaStrings_length(string);
   end length;
+  pure function slice
+    input String text;
+    input Integer start;
+    input Integer stop;
+    output String part;
+  external "C" part = ModelicaStrings_substring(text, start, stop);
+  end slice;
+  model Slices
+    constant String label = "Dy01";
+    constant String primary = slice(label, 1, 1);
+    parameter String secondary = slice(label, 2, 2);
+    parameter Integer suffixSize = length(slice(label, 3, 5));
+    parameter Boolean selected = primary == "D" and secondary == "y";
+    Real n = if selected then suffixSize else 0;
+  end Slices;
   model Equality
     constant Boolean same = isEqual("CO2", "CO2");
     constant Boolean differs = isEqual("CO2", "N2");
@@ -113,6 +128,11 @@ fn string_length_is_its_byte_count_at_translation() {
 }
 
 #[test]
+fn slices_from_a_renamed_external_feed_other_translation_reads() {
+    assert_eq!(last("Lib.Slices", "n"), 2.0);
+}
+
+#[test]
 fn an_interface_outside_the_catalog_row_is_not_evaluated() {
     let compiled = Compiler::new()
         .model("Lib.Misdeclared")
@@ -141,7 +161,7 @@ model MslStrings
   constant Boolean folded = Strings.isEqual("co2", "CO2", false);
   constant Boolean exact = Strings.isEqual("co2", "CO2");
   constant Boolean less = Strings.compare("CO", "CO2") == Compare.Less;
-  constant Integer n = Strings.length("CO2");
+  constant Integer n = Strings.length(Strings.substring("gas:CO2", 5, 7));
   Real code = (if same then 1 else 0) + (if folded then 10 else 0)
     + (if exact then 100 else 0) + (if less then 1000 else 0) + 10000*n;
 end MslStrings;
@@ -172,6 +192,6 @@ fn the_msl_string_functions_fold_at_translation() {
     assert_eq!(
         *result.data[column].last().expect("trace is nonempty"),
         31011.0,
-        "isEqual, case-folded isEqual, compare Less and length 3 of the MSL functions"
+        "isEqual, case-folded isEqual, compare Less and the length of an MSL substring"
     );
 }
