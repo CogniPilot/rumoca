@@ -116,10 +116,7 @@ const sources = readdirSync(viewer, {recursive: true}).filter(name => name.endsW
   .map(name => [name, readFileSync(new URL(name, viewer), 'utf8')])
   .filter(([, text]) => text.includes('requestAnimationFrame('));
 assert.ok(sources.length > 10, 'the viewer has its loops');
-// Not guarded yet: these draw only when something asks them to.
-const onDemand = ['empty-world.mjs', 'training-fleet-view.mjs', 'wreck-mesh.mjs', 'wreck-volume.mjs', 'yru-flow-layers.mjs', 'yru-tunnel-controls.mjs'];
 for (const [name, text] of sources) {
-  if (onDemand.includes(name)) continue;
   test(name + ' guards its animation frames', () => {
     for (const [, callback] of text.matchAll(/requestAnimationFrame\(([^;]{0,40})/g)) {
       const id = /^([\w$]+)\)/.exec(callback)?.[1];

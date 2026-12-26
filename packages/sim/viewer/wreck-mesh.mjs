@@ -1,4 +1,5 @@
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
+import {guardedFrame} from './frame-errors.mjs';
 
 const byId=id=>document.getElementById(id);
 const height=byId('height'),region=byId('region'),stage=byId('stage'),walls=byId('walls');
@@ -15,8 +16,9 @@ if(query.has('height')&&Number.isFinite(Number(query.get('height'))))
 function queueDraw(){
   if(pending)return;
   pending=true;
-  requestAnimationFrame(()=>{pending=false;draw();});
+  requestAnimationFrame(drawFrame);
 }
+const drawFrame=guardedFrame(()=>{pending=false;draw();});
 async function loadData(file){
   const response=await fetch(dataRoot+file);
   if(!response.ok)throw Error('Could not load '+file);

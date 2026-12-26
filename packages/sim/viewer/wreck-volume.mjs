@@ -8,6 +8,7 @@ import {sectionLayer} from './wreck-volume-section.mjs';
 import {satilRoute,sternRoute} from './wreck-cabin-route.mjs';
 import {cabinTour} from './wreck-tour.mjs';
 import {installOrbit} from './onrt-orbit.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 import {mountWorkerTimingPanel} from './worker-timing-panel.mjs';
 
 const timing=mountWorkerTimingPanel('Wreck current',{place:button=>document.querySelector('#meshLink').before(button),side:'left'});
@@ -46,6 +47,10 @@ const cabinHalf=new T.Vector3(2.3,2.3,1.6);
 let bedMesh,routeRegion,tour,touring=false,playing=false,travel=0,domain,spinRange=[.001,1];
 const doorway=new T.Vector3(...(isYatush?[-.4284,-.6427,3.4202]:[-3.6,0,3.4])),hull=new T.Vector3(0,0,site.height*.37);
 const origin=()=>focus.value==='door'?doorway:hull;
+// Either loop's failure stops both.
+let stopped=false;
+const stop=error=>{stopped=true;cancelAnimationFrame(frame);showPageError(error);};
+const refreshFrame=guardedFrame(refresh,stop),animationFrame=guardedFrame(advance,stop);
 let distance=site.halfLength*3.6,yaw=-1.06,pitch=.46,data,wreck,wallError='',scheduled=false,visibleCells=[];
 const offset=new T.Vector3(),target=new T.Vector3();
 function draw(){timing.draw(drawScene);}
@@ -225,20 +230,21 @@ function refresh(){
   animate();
   draw();
 }
-function schedule(){if(!scheduled){scheduled=true;requestAnimationFrame(refresh);}}
+function schedule(){if(!scheduled&&!stopped){scheduled=true;requestAnimationFrame(refreshFrame);}}
 let frame=0,last=0;
 function animate(){
-  if(frame||document.hidden||!(touring&&playing)&&!(el('particles').checked&&paths.length))return;
-  frame=requestAnimationFrame(now=>{
-    frame=0;
-    if(now-last>=32){
-      const seconds=last?Math.min(.15,(now-last)*.001):0;last=now;
-      const moving=touring&&playing;
-      if(moving){travel=Math.min(tour.length,travel+seconds*.30);if(travel>=tour.length)playing=false;tourUI();}
-      if(tracers.update(seconds*Number(el('rate').value))||moving)draw();
-    }
-    animate();
-  });
+  if(stopped||frame||document.hidden||!(touring&&playing)&&!(el('particles').checked&&paths.length))return;
+  frame=requestAnimationFrame(animationFrame);
+}
+function advance(now){
+  frame=0;
+  if(now-last>=32){
+    const seconds=last?Math.min(.15,(now-last)*.001):0;last=now;
+    const moving=touring&&playing;
+    if(moving){travel=Math.min(tour.length,travel+seconds*.30);if(travel>=tour.length)playing=false;tourUI();}
+    if(tracers.update(seconds*Number(el('rate').value))||moving)draw();
+  }
+  animate();
 }
 document.addEventListener('visibilitychange',()=>{last=0;animate();});
 for(const id of ['quantity','arrows','streams','particles','mode','density','lineCount','azimuth','elevation','depth'])el(id).oninput=schedule;
