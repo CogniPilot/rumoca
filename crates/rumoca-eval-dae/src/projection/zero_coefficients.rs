@@ -125,13 +125,10 @@ impl<'dae> ZeroCoefficients<'dae> {
             ) => true,
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter)) => {
                 let variable = view.variable(parameter.into()).unwrap();
-                // A parameter's `fixed` is uniform (flatten refuses non-uniform
-                // parameter arrays, EF033), so this reduction is exact.
-                !variable.is_tunable()
-                    && variable.fixed_uniform() != Some(false)
-                    && variable.binding().is_some_and(|binding| {
-                        self.prove(view, binding, scalar, Reach::Coefficient, active)
-                    })
+                crate::function_context::fixed_parameter_binding(variable).is_some_and(|binding| {
+                    self.prove(view, binding, scalar, Reach::Coefficient, active)
+                        || crate::FunctionCallContext::retained_field_is_zero(view, binding)
+                })
             }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) => {
                 let variable = dae::VariableId::from(variable).index() as usize;
