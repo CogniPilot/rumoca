@@ -73,6 +73,10 @@ impl Default for LintOptions {
 }
 
 impl LintOptions {
+    pub(crate) fn enabled(&self, rule: &str) -> bool {
+        !self.disabled_rules.iter().any(|disabled| disabled == rule)
+    }
+
     /// Create options that only report errors.
     pub fn errors_only() -> Self {
         LintOptions {
@@ -152,7 +156,7 @@ mod tests {
         };
         let merged = base.merge(overrides);
         assert_eq!(merged.min_level, LintLevel::Error);
-        assert!(merged.disabled_rules.contains(&"test-rule".to_string()));
+        assert!(merged.disabled_rules.iter().any(|item| item == "test-rule"));
     }
 
     #[test]
@@ -181,7 +185,8 @@ mod tests {
         assert_eq!(opts.min_level, LintLevel::Error);
         assert!(
             opts.disabled_rules
-                .contains(&"naming-convention".to_string())
+                .iter()
+                .any(|item| item == "naming-convention")
         );
     }
 

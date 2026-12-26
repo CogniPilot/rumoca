@@ -284,7 +284,8 @@ fn session_snapshot_keeps_loaded_source_root_membership_after_host_removal() {
     assert!(
         snapshot
             .document_uris()
-            .contains(&"Modelica/package.mo".to_string()),
+            .iter()
+            .any(|item| item == "Modelica/package.mo"),
         "snapshot should retain the source-root document view"
     );
     assert!(
@@ -947,7 +948,7 @@ fn query_helpers_expose_file_and_source_set_revisions() {
     );
     let changed_uris_after_default = session.changed_file_uris_since(RevisionId::default());
     assert!(
-        changed_uris_after_default.contains(&"a.mo".to_string()),
+        changed_uris_after_default.iter().any(|item| item == "a.mo"),
         "changed_file_uris_since should include changed file URIs"
     );
 

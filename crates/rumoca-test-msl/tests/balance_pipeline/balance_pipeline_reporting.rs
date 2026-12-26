@@ -504,7 +504,7 @@ fn finite_nonnegative_seconds(seconds: Option<f64>) -> Option<f64> {
 }
 
 fn avg_seconds(total_seconds: f64, count: usize) -> Option<f64> {
-    (count > 0).then(|| total_seconds / count as f64)
+    (count > 0).then_some(total_seconds / count as f64)
 }
 
 fn pass_rate_row(

@@ -85,7 +85,11 @@ fn fmi_runtime_projection_is_unconditional_but_export_apis_remain_feature_scoped
 
     let cli = manifest("rumoca");
     assert_eq!(feature_members(&cli, "fmi"), ["rumoca-sim/fmi"]);
-    assert!(feature_members(&cli, "fmu-packaging").contains(&"fmi".to_string()));
+    assert!(
+        feature_members(&cli, "fmu-packaging")
+            .iter()
+            .any(|feature| feature == "fmi")
+    );
     assert!(
         cli["dependencies"].get("rumoca-phase-solve").is_none(),
         "the CLI must reach FMI lowering only through rumoca-sim"

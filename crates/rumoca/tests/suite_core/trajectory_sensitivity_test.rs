@@ -92,8 +92,8 @@ fn a_named_parameter_set_selects_the_columns() {
     let wrt = ["b".to_string()];
     let trace = rumoca_sim::trajectory_sensitivity_for_dae(&result.dae, &options(1.0, 0.5), &wrt)
         .expect("forward sensitivity");
-    assert!(trace.names.contains(&"d(x)/d(b)".to_string()));
-    assert!(!trace.names.contains(&"d(x)/d(a)".to_string()));
+    assert!(trace.names.iter().any(|item| item == "d(x)/d(b)"));
+    assert!(!trace.names.iter().any(|item| item == "d(x)/d(a)"));
 }
 
 #[test]

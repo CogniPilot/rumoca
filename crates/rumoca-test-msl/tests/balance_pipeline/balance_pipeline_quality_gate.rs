@@ -485,7 +485,7 @@ pub(super) fn sim_success_rate(sim_ok: usize, sim_attempted: usize) -> Option<f6
 }
 
 fn tensor_preservation_percent(preserved: usize, total: usize) -> Option<f64> {
-    (total != 0).then(|| 100.0 * preserved as f64 / total as f64)
+    (total != 0).then_some(100.0 * preserved as f64 / total as f64)
 }
 
 pub(super) fn balance_success_rate(

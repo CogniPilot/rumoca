@@ -92,7 +92,7 @@ pub fn lint(source: &str, file_name: &str, options: &LintOptions) -> Vec<LintMes
     messages.retain(|m| m.level >= options.min_level);
 
     // Filter disabled rules
-    messages.retain(|m| !options.disabled_rules.contains(&m.rule.to_string()));
+    messages.retain(|m| options.enabled(m.rule));
 
     // Filter inline `// rumoca-lint: allow` directives
     messages.retain(|m| !directives.suppresses(m.line, m.rule));
@@ -173,28 +173,19 @@ fn get_enabled_rules(options: &LintOptions) -> Vec<Box<dyn LintRule>> {
     let mut rules: Vec<Box<dyn LintRule>> = Vec::new();
 
     // Add built-in rules
-    if !options
-        .disabled_rules
-        .contains(&"naming-convention".to_string())
-    {
+    if options.enabled("naming-convention") {
         rules.push(Box::new(NamingConventionRule));
     }
 
-    if !options
-        .disabled_rules
-        .contains(&"missing-documentation".to_string())
-    {
+    if options.enabled("missing-documentation") {
         rules.push(Box::new(MissingDocumentationRule));
     }
 
-    if !options.disabled_rules.contains(&"magic-number".to_string()) {
+    if options.enabled("magic-number") {
         rules.push(Box::new(MagicNumberRule));
     }
 
-    if !options
-        .disabled_rules
-        .contains(&"external-purity-undeclared".to_string())
-    {
+    if options.enabled("external-purity-undeclared") {
         rules.push(Box::new(ExternalPurityRule));
     }
 

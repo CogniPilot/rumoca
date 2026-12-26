@@ -108,7 +108,9 @@ fn render_scenario_config_command_renders_shared_toml() {
             .expect("execute command provider")
             .commands;
         assert!(
-            commands.contains(&"rumoca.scenario.renderScenarioConfig".to_string()),
+            commands
+                .iter()
+                .any(|item| item == "rumoca.scenario.renderScenarioConfig"),
             "render scenario config command must be advertised"
         );
     });
@@ -250,7 +252,7 @@ fn assert_full_scenario_config_commands_advertised() {
         "rumoca.model.parameterMetadata",
     ] {
         assert!(
-            commands.contains(&command.to_string()),
+            commands.iter().any(|item| item == command),
             "{command} must be advertised"
         );
     }

@@ -322,7 +322,8 @@ fn reload_scenario_config_rewarms_durable_libraries_when_paths_change() {
         assert!(
             wait_for_namespace_cache_prewarm(server)
                 .await
-                .contains(&"LibB.A".to_string()),
+                .iter()
+                .any(|item| item == "LibB.A"),
             "changing effective source-root paths should also prewarm namespace completion for the new durable root"
         );
         let source_root_path_keys = server

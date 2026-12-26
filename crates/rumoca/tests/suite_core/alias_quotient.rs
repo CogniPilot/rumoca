@@ -81,7 +81,7 @@ fn a_sign_chain_quotients_onto_the_state_and_keeps_every_name() {
         reads.contains(&vec!["a".to_string(), "x".to_string()])
             && !reads
                 .iter()
-                .any(|owner| owner.contains(&"a".to_string()) && owner.len() > 2),
+                .any(|owner| owner.iter().any(|item| item == "a") && owner.len() > 2),
         "the derivative equation reads the representative, and `a` keeps only its definition: {reads:?}"
     );
     let result = simulate_dae_with_diagnostics(

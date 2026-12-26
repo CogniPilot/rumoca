@@ -144,7 +144,7 @@ pub fn class_slowdown(
 ) -> Option<f64> {
     runner.filter(|runner| runner.charges())?;
     let seconds = charge_free_seconds(plain, control?).ok()?;
-    (plain.run_seconds > seconds).then(|| plain.run_seconds / seconds)
+    (plain.run_seconds > seconds).then_some(plain.run_seconds / seconds)
 }
 
 #[cfg(test)]

@@ -156,11 +156,11 @@ mod tests {
             packages: vec!["rumoca-core".to_string(), "xtask".to_string()],
             timings: false,
         });
-        assert!(!args.test.contains(&"--workspace".to_string()));
+        assert!(!args.test.iter().any(|item| item == "--workspace"));
         // `--no-clean` skips the clean step; cargo llvm-cov refuses it beside
         // `--no-report`, which cleans nothing anyway.
         assert_eq!(args.clean, None);
-        assert!(!args.test.contains(&"--no-clean".to_string()));
+        assert!(!args.test.iter().any(|item| item == "--no-clean"));
         let packages = ["--package", "rumoca-core", "--package", "xtask"];
         for list in [&args.test, &args.full_report, &args.summary_report] {
             assert!(list.windows(4).any(|window| window == packages), "{list:?}");
@@ -168,7 +168,7 @@ mod tests {
         // Neither package owns the host tests' features, which Cargo would
         // refuse for this run.
         assert!(
-            !args.test.contains(&"--features".to_string()),
+            !args.test.iter().any(|item| item == "--features"),
             "{:?}",
             args.test
         );

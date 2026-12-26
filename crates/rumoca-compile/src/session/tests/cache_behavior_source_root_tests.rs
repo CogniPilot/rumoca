@@ -387,7 +387,7 @@ fn source_set_scoped_invalidation_keeps_other_namespace_cache_entries_warm() {
 
     let class_names = namespace_class_names(&mut session);
     assert!(
-        class_names.contains(&"B.MB2".to_string()),
+        class_names.iter().any(|item| item == "B.MB2"),
         "updated B cache should include MB2"
     );
 
@@ -582,7 +582,7 @@ fn source_set_scoped_invalidation_keeps_other_namespace_cache_entries_warm_acros
 
         let class_names = namespace_class_names(&mut session);
         assert!(
-            class_names.contains(&"B.MB2".to_string()),
+            class_names.iter().any(|item| item == "B.MB2"),
             "{kind:?} updated B cache should include MB2"
         );
 
@@ -1204,7 +1204,7 @@ fn workspace_source_set_scoped_invalidation_keeps_other_namespace_cache_entries_
 
     let class_names = namespace_class_names(&mut session);
     assert!(
-        class_names.contains(&"B.MB2".to_string()),
+        class_names.iter().any(|item| item == "B.MB2"),
         "updated B cache should include MB2"
     );
 

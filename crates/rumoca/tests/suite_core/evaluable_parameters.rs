@@ -160,7 +160,7 @@ fn folding_replaces_every_evaluable_read_and_keeps_every_declaration() {
     assert_eq!(evaluable(&source), evaluable(&folded));
     let before = read_parameters(&source);
     for name in ["n", "e", "m", "tEvent", "w0"] {
-        assert!(before.contains(&name.to_string()), "{name}: {before:?}");
+        assert!(before.iter().any(|item| item == name), "{name}: {before:?}");
     }
     assert_eq!(read_parameters(&folded), ["k", "kk", "wFree"]);
 }
@@ -207,7 +207,7 @@ fn an_assertion_over_a_folded_parameter_is_still_enforced() {
     );
     let source = compile(&text, "Folded");
     let folded = fold_evaluable_parameters(&source).unwrap().unwrap();
-    assert!(!read_parameters(&folded).contains(&"m".to_string()));
+    assert!(!read_parameters(&folded).iter().any(|item| item == "m"));
     let result = simulate_dae_with_diagnostics(
         &source,
         &SimOptions {
@@ -250,7 +250,11 @@ fn a_folded_condition_selects_its_branch_and_drops_the_unselected_reads() {
     // selected `g` and `100*a` survive.
     assert_eq!(binding_reads(&folded, "a"), vec!["g".to_string()]);
     assert_eq!(binding_reads(&folded, "b"), vec!["a".to_string()]);
-    assert!(!read_parameters(&folded).contains(&"use_eps".to_string()));
+    assert!(
+        !read_parameters(&folded)
+            .iter()
+            .any(|item| item == "use_eps")
+    );
 
     let result = simulate_dae_with_diagnostics(
         &model,

@@ -542,8 +542,8 @@ operator record SE2
 end SE2;
 "#;
         let roots = extract_declared_root_names(source);
-        assert!(roots.contains(&"Modelica".to_string()));
-        assert!(roots.contains(&"SE2".to_string()));
+        assert!(roots.iter().any(|item| item == "Modelica"));
+        assert!(roots.iter().any(|item| item == "SE2"));
     }
 
     #[test]

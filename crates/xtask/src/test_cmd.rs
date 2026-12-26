@@ -289,7 +289,7 @@ mod tests {
             assert_eq!(part[whole.len()..], ["--partition", "count:2/4"]);
             let selection = workspace_test_selection(linux);
             assert!(whole.windows(selection.len()).any(|args| args == selection));
-            assert!(whole.contains(&MSL_SWEEP_DRIVERS_EXCLUDED.to_string()));
+            assert!(whole.iter().any(|item| item == MSL_SWEEP_DRIVERS_EXCLUDED));
         }
     }
 
