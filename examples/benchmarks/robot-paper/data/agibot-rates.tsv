@@ -1,0 +1,3 @@
+task	worlds	seeds	rumoca_wins	rumoca_steps_s	warp_steps_s	warp_first_ratio	rumoca_first_ratio	ratio	bootstrap_p025	bootstrap_p975
+agibot	1	8	8	291.9990	74.1422	4.073404	3.807799	3.938363	3.691290	4.185425
+agibot	8192	8	8	81124.6577	73379.8947	1.093125	1.118103	1.105543	1.082026	1.131693

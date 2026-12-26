@@ -1,0 +1,371 @@
+% SPDX-License-Identifier: Apache-2.0
+% Copyright 2026 CogniPilot Foundation
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[margin=0.91in,top=0.91in,bottom=0.90in,headheight=22pt,headsep=12pt,footskip=29pt]{geometry}
+\usepackage{amsmath,newtxtext,newtxmath}
+
+\usepackage{microtype,booktabs,tabularx,array,graphicx,enumitem,titlesec,fancyhdr,xcolor,tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[colorlinks=true,allcolors=teal]{hyperref}
+\hypersetup{pdftitle={Compiling Modelica robot dynamics for GPU simulation and learning},pdfsubject={Paired measurements on AgiBot, MicroDuck and Unitree G1},pdfauthor={Rumoca project, review draft},pdfkeywords={Modelica, CUDA, MuJoCo Warp, NablaEngine, robot learning, PPO}}
+\definecolor{ink}{HTML}{112B40}
+\definecolor{ocean}{HTML}{006F70}
+\definecolor{sky}{HTML}{356FA0}
+\definecolor{slate}{HTML}{455E71}
+\definecolor{hair}{HTML}{C2D3DA}
+\definecolor{mist}{HTML}{EAF4F3}
+\definecolor{copper}{HTML}{9A461D}
+\hypersetup{allcolors=ocean}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.3pt plus .5pt}
+\setlength{\abovedisplayskip}{5pt}
+\setlength{\belowdisplayskip}{5pt}
+\setlist{itemsep=2pt,topsep=3pt,parsep=1pt,leftmargin=1.4em}
+\renewcommand\arraystretch{1.15}
+\setlength{\tabcolsep}{5pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\footnotesize\color{ocean}\textbf{RUMOCA}\quad\color{slate} ROBOT DYNAMICS ON GPUs}
+\fancyhead[R]{\sffamily\footnotesize\color{slate}RESEARCH DRAFT\quad 26 DEC 2026}
+\fancyfoot[L]{\sffamily\footnotesize\color{slate}For technical review\enspace $\cdot$\enspace Preliminary results on a single RTX 3090}
+\fancyfoot[R]{\sffamily\small\bfseries\color{ink}\thepage}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{hair}\leaders\hrule height .55pt\hfill}}
+\titleformat{\section}{\sffamily\Large\bfseries\color{ink}}{\color{ocean}\thesection}{0.62em}{}
+\titleformat{\subsection}{\sffamily\large\bfseries\color{ink}}{\thesubsection}{0.55em}{}
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{1.5pt}
+\newcommand{\lab}[1]{{\color{ocean}\sffamily\bfseries #1}}
+\newcommand{\smcap}[2]{\par\begingroup\small\color{slate}\lab{#1}\enspace #2\par\endgroup}
+\newcommand{\ratio}[1]{\ensuremath{#1\times}}
+\newcommand{\rulebox}[1]{\par\begingroup\setlength{\fboxsep}{8pt}\colorbox{mist}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\small\color{ink}#1}}\par\endgroup}
+\newcommand{\pagesection}[1]{\clearpage\section{#1}}
+\newcommand{\feature}[1]{\textsf{\textbf{#1}}}
+\newcommand{\refitem}[3]{\par\hangindent=1.6em\hangafter=1\makebox[1.6em][l]{\lab{[#1]}}#2\enspace#3\par}
+\newcommand{\link}[2]{\href{#1}{\textsf{#2}}}
+\raggedbottom
+\begin{document}
+\color{ink}
+{\fontsize{25}{28}\selectfont\sffamily\bfseries Compiling Modelica robot dynamics\\for GPU simulation and learning\par}
+{\sffamily\large\color{slate}Paired measurements on AgiBot, MicroDuck and Unitree G1\par}
+\vspace{1pt}
+{\sffamily\small\lab{Rumoca project}\quad\href{https://github.com/CogniPilot/rumoca}{CogniPilot/rumoca}\quad$\cdot$\quad Working paper for technical review\par}
+\vspace{5pt}
+\begingroup\small
+\lab{Abstract}\enspace Can an equation-based compiler produce competitive GPU robot simulations while keeping the physical model separate from the hardware schedule? We study two training workloads and one forward-dynamics benchmark on a GeForce RTX 3090. Rumoca lowers Modelica equations into solve operations and generates CUDA for batches of independent worlds. For AgiBot, a native rollout and proximal policy optimization (PPO) update ran \ratio{1.106} as fast as an MJLab stack using MuJoCo Warp at 8,192 worlds. For MicroDuck, changing the simulator under a common PPO learner gave \ratio{1.681} at the same width. Both estimates use eight paired seeds. For Unitree G1, a cooperative deployment matched NablaEngine's recorded states bit for bit over four physics steps and achieved \ratio{1.125} to \ratio{1.139} its forward throughput on four 4,096-world contact sets. A separate MuJoCo Warp replay disagreed on contact membership. We report those timings separately. The experiments establish short-window throughput on one machine. Equal learning quality, gradient accuracy and performance on other processors remain open.\par
+\endgroup
+\section{What the measurements establish}
+Comparing simulators requires specifying what a step includes. A control decision can involve several physics solves, policy inference, and a share of a parameter update. Timing only the solves leaves out work that can dominate a real training loop. We therefore pose two questions. How many transitions can a complete update process? How quickly can an isolated simulator advance an identical batch, subject to a trajectory check?
+
+\begin{center}\vspace{-4pt}\small
+\begin{tabularx}{\linewidth}{@{}lLLL@{}}
+\toprule
+\textbf{Robot} & \textbf{Rumoca} & \textbf{MuJoCo / Warp} & \textbf{NablaEngine}\\
+\midrule
+AgiBot A3 Ultra & Native SONIC task and PPO & MJLab, Warp 4.1 and RSL-RL & No matched SONIC run\\[3pt]
+MicroDuck & 15-motor task, hosted PPO & Same learner with Warp 4.1 & Separate 14-motor physics fixture\\[3pt]
+Unitree G1 & Four-step CUDA forward pass & Warp 3.17 replay and CPU geometry check & Paired tree forward pass, same inputs\\
+\bottomrule
+\end{tabularx}\vspace{-4pt}
+\end{center}
+\smcap{Table 1.}{Coverage by workload. CPU MuJoCo serves as a geometric reference for G1. It has no timed training row here. Missing comparisons carry no implied ranking.}
+
+\vspace{4pt}
+\begin{center}
+\begin{tikzpicture}[x=6.7cm,y=0.44cm,font=\sffamily\footnotesize]
+\foreach \x/\lx in {0/1.0,0.25/1.25,0.5/1.5,0.75/1.75,1/2.0}{
+ \draw[hair] (\x,0.2)--(\x,4.45);
+ \node[below,slate] at (\x,0.2){$\lx\times$};}
+\draw[slate] (0,0.2)--(0,4.45);
+\foreach \y/\v/\t/\c in {4/.106/AgiBot PPO/ocean,3/.681/MicroDuck PPO/ocean,2/.134/G1 contact S2/sky,1/.139/G1 contact S3/sky}{
+\node[left,ink] at (-.014,\y){\t};
+\fill[\c] (0,\y-.21) rectangle (\v,\y+.21);
+\node[right,\c] at (\v,\y){\bfseries 1\v$\times$};}
+\node[anchor=west,ocean] at (1.035,3.5){vs.\ Warp};
+\node[anchor=west,sky] at (1.035,1.5){vs.\ Nabla};
+\end{tikzpicture}
+\end{center}
+\smcap{Figure 1.}{Throughput relative to the paired reference at 8,192 worlds for PPO and 4,096 worlds for G1 forward physics. Bars start at parity. S2 and S3 are validation inputs.}
+\vspace{2pt}
+\rulebox{\lab{Reading the ratios}\quad \ratio{1.106} means 10.6\% more transitions per second, or roughly 9.5\% less elapsed time for a fixed count. No measured G1 contact comparison reaches \ratio{2}. The different workloads do not support a pooled speedup.}
+
+\pagesection{From equations to a GPU step}
+\subsection{The model and the numerical contract}
+Modelica describes relations among physical quantities [1]. Rumoca's Rust compiler resolves the model, lowers equations to a differential-algebraic system, and represents the numerical work as solve operations. For these robot experiments, the libraries also supply explicit algorithms for rigid bodies, constraints and control. An arbitrary Modelica model will not automatically acquire a specialized contact solver.
+
+Let $q$ denote configuration, $v$ generalized velocity, $M(q)$ the positive-definite inertia matrix, $u$ the control and $b(q,v)$ the bias force. Write $a_0$ for the acceleration without constraints. For a fixed set of unilateral rows, a useful local representation of the pyramidal contact problem [2,3] is
+\begin{align}
+ M a_0 &= \tau(q,v,u)-b(q,v),\\
+ F(a)&=\tfrac12(a-a_0)^\top M(a-a_0)+\tfrac12\sum_i d_i \min(0,J_i a-r_i)^2,\\
+ H_{\mathcal A}&=M+J_{\mathcal A}^\top D_{\mathcal A}J_{\mathcal A},\qquad
+ H_{\mathcal A}\,p=-\nabla F(a).
+\end{align}
+Here $J_i$ is a constraint row, $r_i$ its reference acceleration, $d_i$ a nonnegative weight and $\mathcal A$ the rows with negative residual. A line search chooses a step along $p$. Joint limits and contact geometry determine which rows exist. The equations illustrate the local Newton solve. A reproducible implementation also fixes the warm start, active-set test, stopping rule, integration convention, precision and reduction order.
+
+\begin{center}
+\begin{tikzpicture}[font=\sffamily\footnotesize,box/.style={draw=hair,fill=mist,rounded corners=1.4pt,minimum height=1.13cm,align=center,text width=2.92cm,inner sep=2pt},arr/.style={-Stealth,line width=.8pt,ocean}]
+\node[box] (mo) {\textbf{Modelica}\\plant, task, policy};
+\node[box,right=6mm of mo] (ir) {\textbf{Solve graph}\\maps, dependencies};
+\node[box,right=6mm of ir] (sched) {\textbf{Schedule}\\tiles, workers, order};
+\node[box,right=6mm of sched] (cuda) {\textbf{Generated CUDA}\\binaries and graphs};
+\draw[arr] (mo)--(ir);\draw[arr] (ir)--(sched);\draw[arr] (sched)--(cuda);
+\node[align=center,below=7mm of ir,text=slate] (target) {Device description\\and measured costs};
+\node[align=center,below=7mm of cuda,text=slate] (probe) {Timing, resource use\\and replay checks};
+\draw[arr] (target.east) -| (sched.south);
+\draw[arr] (cuda)--(probe);
+\draw[arr] (probe.south) -- ++(0,-.24) -| (target.south);
+\end{tikzpicture}
+\end{center}
+\smcap{Figure 2.}{The target profile selects a legal deployment. Measured candidates inform subsequent choices. An independent replay check can reject an otherwise fast candidate.}
+
+\subsection{Why algebraic equivalence is insufficient}
+A change in the accumulation order of $J^\top D J$ can change a single floating-point bit. If a residual crosses zero, the next iteration can follow a different active set. In the G1 replay, reusing a triangular factor initially disagreed with the reference on the second direction. Traversing groups of eight columns in reverse order, with ascending order inside each group, resolved that discrepancy. This illustrates why we compare intermediate states and solver counts as well as the final pose.
+
+\subsection{Relation to the reference engines}
+MuJoCo defines the dynamics and contact conventions [2]. MuJoCo Warp deploys that family of algorithms in parallel on GPUs [4]. NablaEngine exploits a single warp per world, specialization of the articulated tree and implicit differentiation of the contact solve [3]. We adapted its forward execution ideas and portions of the implementation with attribution. The experiment here evaluates that forward path. It does not evaluate NablaEngine's adjoint or claim gradient equivalence.
+
+\pagesection{Mapping the solve graph onto hardware}
+\subsection{Where the GPU parallelism comes from}
+For an articulated robot, many branches can advance together once their parent transform is available. A backward traversal accumulates child contributions into parent bodies. Sparse Jacobian rows touch only the ancestors of a contact. The active inertia system can nevertheless be dense enough that a regular triangular solve is cheaper than a collection of scalar operations. We preserve structure where the compiler has an explicit representation of it and specialize the worker mapping separately.
+
+Our original G1 deployment assigned an entire world to a thread. The compiler reported 255 registers and 94,832 local bytes per thread for its final-state kernel. At 4,096 worlds on contact set S0, that version processed roughly 3,200 control intervals/s. Its poor performance prompted a change in how the work is distributed. This historical observation combines several implementation changes and cannot isolate a single cause.
+
+\begin{center}
+\begin{tikzpicture}[font=\sffamily\footnotesize,x=1cm,y=1cm]
+\foreach \xx/\name/\info in {0/Producer/Tree and contact rows,9.4/Consumer/Newton and integration}{
+ \node[anchor=west,inner sep=0,ink] at (\xx,1.02){\textbf{\name}};
+ \node[anchor=west,inner sep=0,slate] at (\xx,.60){\info};
+ \foreach \lane in {0,...,31}{
+ \pgfmathsetmacro{\xc}{\xx+.135*\lane}
+ \fill[ocean] (\xc,0) rectangle ++(.114,.32);}
+ \node[anchor=west,inner sep=0,slate] at (\xx,-.35){32 lanes share one world};}
+\draw[-Stealth,thick,ocean] (4.52,.19)--(5.28,.19);
+\draw[-Stealth,thick,ocean] (8.42,.19)--(9.17,.19);
+\node[align=center,ink] at (6.81,.95){\textbf{World indices}};
+\foreach \i/\j in {0/8,1/3,2/5,3/1,4/2}{
+\fill[mist] (5.41+.565*\i,-.08) rectangle ++(.53,.56);
+\node at (5.67+.565*\i,.2){\j};}
+\node[slate] at (6.81,-.35){Bucketed work queue};
+\draw[-Stealth,slate] (11.5,-.63)--(11.5,-.98)--(2.15,-.98)--(2.15,-.63);
+\node[fill=white,text=slate,inner sep=2pt] at (6.8,-.98){Next tick reads each world's own state};
+\end{tikzpicture}
+\end{center}
+\smcap{Figure 3.}{Two cooperative kernels per G1 physics tick. Queue entries are illustrative. Changing the processing order across worlds leaves their identities and within-world dependencies intact.}
+
+\subsection{The selected G1 deployment}
+The producer evaluates the articulated tree and assembles data for each world. The consumer solves for a search direction, updates the active rows and integrates the state. Each stage uses one 32-thread warp per block. The consumer retains a factor when the active set allows reuse. The 35 velocity coordinates require a tail beyond a warp. The selected schedule uses bands of eight pivots, unrolling by two, and 64 ordering buckets with a width of two. A launch bound requests 12 blocks per multiprocessor. Actual residency also depends on compiled register use, shared memory and hardware limits.
+
+\subsection{How the scheduler searches}
+The experimental cost model combines device limits with measurements. For each stage we fit resource use and relative duration from candidate features, then score alternatives using a prediction and an uncertainty allowance inspired by linear bandit methods [8]. For compatible choices $i,j$ and a shared layout $c$, a separable approximation is
+\[
+ \widehat{T}(i,j,c)=w_P\,\widehat{t}_P(i,c)+w_C\,\widehat{t}_C(j,c).
+\]
+The weights are the reference stages' mean time fractions. The scheduler ranks pairs without compiling the full product. Whole-graph timing tests the approximation, including interactions it misses.
+
+\rulebox{\lab{Negative result}\quad In one 20-configuration search the fastest alternative still took 5.18\% longer than the starting configuration. The retained schedule reflects engineering work and measurement. The learned search has yet to demonstrate an independent speedup on this task.}
+
+\pagesection{Paired training experiments}
+\subsection{Two definitions of a complete update}
+Each independent environment, or world, advances four 5\,ms physics ticks per action. A sample starts after the reset has synchronized and ends after the last optimizer update has synchronized. It includes host submission, inference, simulation, reward calculation, rollout storage, return estimation and PPO [5]. It excludes compilation, graph capture, warmup, restoring the starting state and validation. Both primary arms permit nondeterministic reductions.
+
+\feature{AgiBot.} The SONIC 089 velocity-tracking task uses the G1 flat PPO preset adapted to AgiBot. We compare native Rumoca with MJLab [6], MuJoCo Warp 4.1.0 and RSL-RL 5.5.2 [7]. A sample contains two successive updates of 24 decisions, each with five epochs of four minibatches, or 40 Adam steps. The actor and critic have 512, 256 and 128 hidden units and ELU activations. The policy clip is 0.2, $\gamma=0.99$ and $\lambda=0.95$. Both start with allocated, zeroed optimizer state. The Newton budget is ten iterations per tick with pyramidal friction and implicit-fast integration.
+
+\feature{MicroDuck.} We exchange the simulator under a shared task, BAM actuator model, noise, linear Gaussian policy and PPO implementation. Each sample includes six decisions, five intermediate force refreshes and five full-batch epochs. This controlled experiment isolates the simulator's contribution to this learner. It does not reproduce Pollen Robotics' released policy network.
+
+\subsection{Results with default Warp reductions}
+\begin{center}\vspace{-4pt}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Task & Worlds & Warp stack & Rumoca & Ratio & Seed bootstrap 95\%\\
+\midrule
+AgiBot & 1 & 74.14 & 292.00 & \textbf{3.938} & [3.691, 4.185]\\
+AgiBot & 8,192 & 73,380 & 81,125 & \textbf{1.106} & [1.082, 1.132]\\
+MicroDuck & 1 & 397.54 & 602.63 & \textbf{1.516} & [1.475, 1.575]\\
+MicroDuck & 8,192 & 168,893 & 283,911 & \textbf{1.681} & [1.631, 1.726]\\
+\bottomrule
+\end{tabular*}\vspace{-4pt}
+\end{center}
+\smcap{Table 2.}{Aggregate environment transitions/s, geometric means across eight seeds and both run orders. The Warp stack includes the same hosted learner on MicroDuck. Each row favors Rumoca for all eight seed blocks.}
+
+\begin{center}
+\begin{tikzpicture}[x=2.72cm,y=.71cm,font=\sffamily\footnotesize]
+\foreach \t in {1,1.5,2,2.5,3,3.5,4,4.5}{
+ \draw[hair] (\t,.55)--(\t,4.42);
+ \node[below,slate] at (\t,.55){$\t\times$};}
+\draw[slate,densely dashed,thick] (1,.55)--(1,4.42);
+\foreach \y/\labx/\lo/\hi/\m in {4/{AgiBot, 1}/3.691/4.185/3.938,3/{AgiBot, 8,192}/1.082/1.132/1.106,2/{MicroDuck, 1}/1.475/1.575/1.516,1/{MicroDuck, 8,192}/1.631/1.726/1.681}{
+\node[anchor=east,ink] at (.95,\y){\labx};
+\draw[line width=1.5pt,ocean] (\lo,\y+.29)--(\hi,\y+.29);
+\fill[ocean] (\m,\y+.29) circle (2.45pt);}
+\fill[sky,opacity=.68] (3.69676,3.832) circle (1.5pt);
+\fill[sky,opacity=.68] (4.08314,3.944) circle (1.5pt);
+\fill[sky,opacity=.68] (3.84430,4.056) circle (1.5pt);
+\fill[sky,opacity=.68] (4.00233,4.168) circle (1.5pt);
+\fill[sky,opacity=.68] (4.39761,3.832) circle (1.5pt);
+\fill[sky,opacity=.68] (3.83451,3.944) circle (1.5pt);
+\fill[sky,opacity=.68] (3.30579,4.056) circle (1.5pt);
+\fill[sky,opacity=.68] (4.47073,4.168) circle (1.5pt);
+\fill[sky,opacity=.68] (1.06485,2.832) circle (1.5pt);
+\fill[sky,opacity=.68] (1.15142,2.944) circle (1.5pt);
+\fill[sky,opacity=.68] (1.10817,3.056) circle (1.5pt);
+\fill[sky,opacity=.68] (1.07108,3.168) circle (1.5pt);
+\fill[sky,opacity=.68] (1.12880,2.832) circle (1.5pt);
+\fill[sky,opacity=.68] (1.07669,2.944) circle (1.5pt);
+\fill[sky,opacity=.68] (1.08243,3.056) circle (1.5pt);
+\fill[sky,opacity=.68] (1.16560,3.168) circle (1.5pt);
+\fill[sky,opacity=.68] (1.45990,1.832) circle (1.5pt);
+\fill[sky,opacity=.68] (1.53108,1.944) circle (1.5pt);
+\fill[sky,opacity=.68] (1.53192,2.056) circle (1.5pt);
+\fill[sky,opacity=.68] (1.71049,2.168) circle (1.5pt);
+\fill[sky,opacity=.68] (1.47698,1.832) circle (1.5pt);
+\fill[sky,opacity=.68] (1.47805,1.944) circle (1.5pt);
+\fill[sky,opacity=.68] (1.45084,2.056) circle (1.5pt);
+\fill[sky,opacity=.68] (1.50300,2.168) circle (1.5pt);
+\fill[sky,opacity=.68] (1.75120,0.832) circle (1.5pt);
+\fill[sky,opacity=.68] (1.67999,0.944) circle (1.5pt);
+\fill[sky,opacity=.68] (1.78427,1.056) circle (1.5pt);
+\fill[sky,opacity=.68] (1.68223,1.168) circle (1.5pt);
+\fill[sky,opacity=.68] (1.64706,0.832) circle (1.5pt);
+\fill[sky,opacity=.68] (1.53745,0.944) circle (1.5pt);
+\fill[sky,opacity=.68] (1.69748,1.056) circle (1.5pt);
+\fill[sky,opacity=.68] (1.67986,1.168) circle (1.5pt);
+\end{tikzpicture}
+\end{center}
+\smcap{Figure 4.}{Blue dots show individual seed ratios, staggered vertically to separate nearby points. Green dots and lines show the geometric mean and exploratory percentile interval. Each seed includes both engine orders.}
+
+The AgiBot ratio changes markedly with batch size. At one world, submission and synchronization costs can dominate. At 8,192 worlds the gain is smaller and sensitive to reduction order. Forcing deterministic Rumoca yields 59,706 transitions/s on AgiBot and 275,496 on MicroDuck at this width. Those are control measurements against the same workload, with a different repeatability requirement.
+
+\pagesection{How much variation is in a training run?}
+\subsection{Experimental unit and uncertainty}
+The workstation had a GeForce RTX 3090 (24\,GiB, compute capability 8.6), driver 595.71.05 and an AMD Ryzen 9 5950X. The desktop and CPU were shared. We used seeds 101, 203, 307, 409, 503, 607, 709 and 811. We alternated which width ran first across seeds. Each seed at each width has one Warp-first and one Rumoca-first comparison. This balances the two orders but cannot remove drift over hours or days.
+
+Let $d_{e,s,o}$ be the median of five synchronized elapsed times for engine $e$, seed $s$ and order $o$ after warmup. Each repeated sample restores the starting state and sampling stream. For $B$ worlds and $K$ decisions per world the rate is $BK/d_{e,s,o}$. We give each of the two orders the same weight in log space. With $S=8$ seeds, the reported speedup is
+\[
+  \widehat{\rho}
+  =\exp\left[\frac{1}{2S}\sum_{s=1}^S\sum_{o=1}^2
+  \log\left(\frac{d_{\mathrm{Warp},s,o}}{d_{\mathrm{Rumoca},s,o}}\right)\right].
+\]
+We resample the eight complete seed blocks with replacement 20,000 times and take the 2.5th and 97.5th percentiles. Five repetitions from one reset count as one median. The intervals describe seed variation conditional on this system. They exclude uncertainty due to devices, software revisions, tuning and day-to-day load. An interrupted AgiBot acquisition was resumed. The completed cohort should be independently repeated without interruption.
+
+\subsection{Replay and live trajectories answer different questions}
+Given recorded AgiBot observations, the learner check matched the two updates bitwise at 8,192 worlds. Live feedback changes the inputs. We measured the root mean square (RMS) difference between corresponding rewards in separate untimed executions, and repeated each engine against itself to estimate its own variability.
+
+\begin{center}\small\vspace{-4pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Task and update & Cross-engine & Warp repeat & Rumoca repeat & Peak cross error\\
+\midrule
+AgiBot 1 & $1.454\cdot10^{-3}$ & $1.475\cdot10^{-3}$ & $1.446\cdot10^{-3}$ & 0.4734\\
+AgiBot 2 & $4.708\cdot10^{-3}$ & $4.669\cdot10^{-3}$ & $4.809\cdot10^{-3}$ & 0.4100\\
+MicroDuck 1 & $1.619\cdot10^{-5}$ & $1.512\cdot10^{-5}$ & 0 & 0.00202\\
+\bottomrule
+\end{tabular*}\vspace{-4pt}
+\end{center}
+\smcap{Table 3.}{At 8,192 worlds the first three columns average per-replay reward RMS differences over 16 cross-engine or eight within-engine comparisons. The last column is the largest absolute cross-engine reward difference over all compared elements. Reward scales are task-specific.}
+
+No compared termination flag changed between engines in these large-batch checks. Nevertheless, the largest absolute difference in the updated AgiBot actor parameters reached $6.34\cdot10^{-3}$ after update two. MicroDuck actor weights differed by up to $1.92\cdot10^{-3}$. Similar reward RMS values cannot prove interchangeability of the policies.
+
+\rulebox{\lab{Solver limits}\quad Across 80 timed samples per primary arm at 8,192 worlds, AgiBot recorded iteration flags in 273--361 worlds per sample for Rumoca and 285--363 for Warp. We retained all worlds. Convergence and long-horizon returns require separate acceptance criteria.}
+
+\pagesection{G1 forward dynamics against NablaEngine}
+\subsection{What the timed call does}
+We used NablaEngine 1.0.5, commit \texttt{ac6f419}, its split tree forward path and the G1 contact fixtures [3]. The inputs are the same FP32 configuration, velocity, warm acceleration, held targets, friction and torso center-of-mass offset. Each call starts from the fixed resident batch and advances four 5\,ms ticks with up to ten Newton iterations per tick. A one-world case uses the first pose in its corpus. Timing excludes policy, reward, gradients, adjoint tape and PPO.
+
+Each process warmed up for at least one second and five calls. The measured rounds target 250\,ms with 1--200 calls per round and a synchronization at the end. We discard the first round and use the median per-call duration over the next five. Two blocks reverse engine order. The table gives geometric means across blocks. These repetitions do not constitute an independent multi-seed study.
+
+\subsection{Paired results}
+\begin{center}\vspace{-4pt}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Batch latency (ms)} & \multicolumn{2}{c}{World intervals/s} & Speedup\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Worlds & Input & Nabla & Rumoca & Nabla & Rumoca & R/N\\
+\midrule
+1 & Dev. free & 0.255 & 0.181 & 3,926 & 5,524 & 1.407\\
+ & Dev. S0 & 0.361 & 0.296 & 2,774 & 3,374 & 1.216\\
+ & Dev. S1 & 0.552 & 0.516 & 1,812 & 1,936 & 1.069\\
+ & Val. free & 0.301 & 0.210 & 3,321 & 4,754 & 1.432\\
+ & Val. S2 & 0.635 & 0.607 & 1,576 & 1,647 & 1.045\\
+ & Val. S3 & 0.492 & 0.456 & 2,033 & 2,191 & 1.078\\
+\midrule
+4,096 & Dev. free & 1.754 & 1.360 & 2,335,681 & 3,012,697 & 1.290\\
+ & Dev. S0 & 3.252 & 2.887 & 1,259,449 & 1,418,912 & 1.127\\
+ & Dev. S1 & 3.306 & 2.940 & 1,238,829 & 1,393,395 & 1.125\\
+ & Val. free & 2.135 & 1.653 & 1,918,877 & 2,477,689 & 1.291\\
+ & Val. S2 & 3.919 & 3.457 & 1,045,204 & 1,184,812 & 1.134\\
+ & Val. S3 & 4.016 & 3.525 & 1,019,901 & 1,161,954 & 1.139\\
+\bottomrule
+\end{tabular*}\vspace{-4pt}
+\end{center}
+\smcap{Table 4.}{S0--S3 correspond to the four \texttt{mf\_s} contact corpora. S0/S1 were used during development. We fixed the cooperative binary before running S2/S3. Those inputs had previously been used with an older scalar implementation. Both sessions include the free-motion control. Rates are calculated before rounding latency.}
+
+\subsection{A bounded claim about agreement}
+Outside the timers we checked the position, velocity and warm acceleration for every world after each of the four ticks. The two-stage path reproduced the reference bits and solver counters on these inputs. Agreement with a finite-iteration reference does not imply convergence to an exact solution. Nor does a short fixed-input experiment test recurrent stability. The G1 binary and the two training binaries use different deployments.
+
+At 4,096 worlds the free-control latency increased from 1.754 to 2.135\,ms for NablaEngine and from 1.360 to 1.653\,ms for Rumoca between sessions. Their ratio moved by less than 0.2\%. This is why we pair within a session and avoid interpreting absolute differences across sessions as changes in solver cost.
+
+\rulebox{\lab{Distance to the target}\quad At S0, a \ratio{2} result at the same reference time requires 1.626\,ms or less. Rumoca took 2.887\,ms. It would need to cut about 44\% of that time while preserving the replay checks.}
+
+\pagesection{Where the comparison breaks down}
+\subsection{G1 contact membership and the Warp baseline}
+We separately ran the upstream G1 procedure with MuJoCo and MuJoCo Warp 3.17.0 and Warp language 1.18.0. This version follows the reference procedure, whereas the PPO comparisons use Warp 4.1.0. Each G1 interval has four substeps and the same target posture. The earlier Warp timer gave 12.869\,ms on S0 and 12.983\,ms on S1 at 4,096 worlds. These are context for a failed equivalence check. They should not be divided by the forward times in Table 4.
+
+We checked contact pair multiplicities at each tick and absolute differences in configuration, velocity and warm acceleration against $10^{-5}$, $10^{-4}$ and $10^{-3}$ respectively. The comparison failed at the first tick. Warp generated additional floor contacts in three S0 worlds and one S1 world. CPU MuJoCo in double precision placed the disputed endpoints just above the floor.
+
+\begin{center}\small\vspace{-4pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrlrr@{}}
+\toprule
+Input & World & Endpoint pair & Points, Nabla / Warp / CPU & CPU gap (nm)\\
+\midrule
+S0 & 1,139 & Right foot 1 & 1 / 2 / 1 & 36.4\\
+S0 & 1,945 & Left foot 5  & 0 / 1 / 0 & 16.1\\
+S0 & 2,399 & Right foot 2 & 1 / 2 / 1 & 46.2\\
+S1 & 3,642 & Right foot 5 & 0 / 1 / 0 & 18.1\\
+\bottomrule
+\end{tabular*}\vspace{-4pt}
+\end{center}
+\smcap{Table 5.}{First-tick disagreements at the floor. The nanometer-scale gaps are numerical distances in the fixture, not estimates of physical sensing accuracy. All worlds remained in the analysis.}
+
+Changing Warp's Newton tolerance from $10^{-6}$ to $10^{-8}$ and its line-search budget from 8 to 40 lowered the number of flagged worlds from 107 per set to 7 and 6 respectively. It left the fourth-tick maximum absolute velocity component discrepancies against NablaEngine at 0.454 and 0.157. A common iteration budget cannot, by itself, align geometry or stopping rules. We have no three-engine G1 contact speedup at fixed accuracy.
+
+\subsection{MicroDuck and AgiBot coverage}
+NablaEngine's upstream MicroDuck fixture [9] uses 14 servos with four fitted contact spheres per sole. Separate runs measured 0.378\,ms per forward interval at one world and 4.761\,ms at 8,192 worlds. In the larger run, 8,176 worlds had contact on the last tick. Our 15-motor task includes PPO. Dividing these times would confound morphology, contact geometry and algorithm. We also lack a matched NablaEngine run for the AgiBot SONIC task. Both gaps require porting and validating the exact same plant, action mapping and objective across engines.
+
+\subsection{A different training algorithm}
+An upstream NablaMimic [10] G1 motion-tracking run measured 61,350 transitions/s at 512 worlds and 184,303 at 2,048 worlds, over ten 64-decision updates after two warmups. It uses first-order gradients through dynamics. G1 Table 4 has no reverse pass. The walking PPO tasks optimize different objectives. Comparing these rates requires a matched learner or a separate time-to-quality study with a common evaluation policy.
+
+\pagesection{Interpretation and replication priorities}
+The strongest result here is the scope of the comparison we can verify. On one device, a Modelica-based deployment outperformed a specialized G1 reference on short matched forward intervals. Two distinct PPO studies also showed a throughput advantage over their respective Warp baselines. The data provide no universal ordering across robots. They provide no evidence of faster convergence, hard real-time guarantees or efficiency on an embedded target.
+
+\subsection{Compile cost and the break-even point}
+For the frozen G1 build we measured 7.977\,s through CUDA source emission and 13.223\,s through the two device binaries on the loaded workstation. The end-to-end cold compile missed the ten-second target. This is one observation. It excludes compiler installation and the schedule search. For a job of $N$ transitions with setup costs $C$ and rates $R$, the comparison is
+\[
+ T_{\rm R}-T_{\rm ref}= C_{\rm R}-C_{\rm ref}
+          +N\left(R_{\rm R}^{-1}-R_{\rm ref}^{-1}\right).
+\]
+Even a throughput win can lose for a short run. We need paired fresh-cache and warm-cache setup measurements for each specific task before reporting a break-even point.
+
+\subsection{Independent checks for reviewers}
+\begin{enumerate}
+\item \textbf{Recompute the estimates.} Rebuild Tables 2--4 from the accompanying sample and replay tables. Check that the bootstrap draws whole seeds, both orders have equal weight and no slow or flagged worlds were removed.
+\item \textbf{Inspect the four boundary cases.} Replay Table 5 on CPU and GPU. Compare distances and pair identities before the first solver iteration. Specify contact and trajectory tolerances before acquiring a new validation set.
+\item \textbf{Rerun on a quiet host.} Pin versions, randomize paired order across independent days, log GPU clocks and power, separate build time from execution, and measure peak device memory per world. Include an ablation that compares a fixed cooperative schedule with a learned selection on unseen workloads.
+\item \textbf{Test transfer and learning.} Match the G1 policy and optimizer on both simulators. Measure return versus wall time, failure rate and energy to a fixed evaluation threshold. For an NXP target, identify the processor and memory system, calibrate its cost model and measure latency tails and power directly. No NXP device was tested here.
+\end{enumerate}
+
+\subsection*{References and implementation records}
+\begingroup\small\setlength{\parskip}{1.6pt}
+\refitem{1}{Modelica Association. \link{https://specification.modelica.org/maint/3.6/}{Modelica Language Specification 3.6}.}{\link{https://github.com/CogniPilot/rumoca}{Rumoca source and libraries}.}
+\refitem{2}{E. Todorov, T. Erez and Y. Tassa. MuJoCo, a physics engine for model-based control. IROS, 2012.}{\link{https://mujoco.readthedocs.io/en/stable/computation/index.html}{Dynamics and constraints}.}
+\refitem{3}{W. Lu, S. Yao, G. Zhu, W. Lai and Y. Chen. \link{https://arxiv.org/abs/2612.14423}{NablaEngine}, arXiv:2612.14423, 2026.}{\link{https://github.com/sailab-ai/NablaEngine/tree/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine}{G1 source at ac6f419}.}
+\refitem{4}{Google DeepMind. \link{https://mujoco.readthedocs.io/en/stable/mjwarp/index.html}{MuJoCo Warp documentation}.}{\link{https://github.com/google-deepmind/mujoco_warp}{Implementation}.}
+\refitem{5}{J. Schulman et al. \link{https://arxiv.org/abs/1707.06347}{Proximal Policy Optimization Algorithms}.}{arXiv:1707.06347, 2017.}
+\refitem{6}{MuJoCo Lab. \link{https://github.com/mujocolab/mjlab}{MJLab reinforcement learning framework}.}{}
+\refitem{7}{Robotic Systems Lab. \link{https://github.com/leggedrobotics/rsl_rl}{RSL-RL}, on-policy runner and PPO implementation.}{}
+\refitem{8}{L. Li et al. \link{https://arxiv.org/abs/1003.0146}{A Contextual-Bandit Approach to Personalized News Article Recommendation}.}{WWW, 2010.}
+\refitem{9}{NablaEngine. \link{https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/scripts/robots/microduck/README.md}{MicroDuck contact fixture and actuator checks}.}{}
+\refitem{10}{SAILab. \link{https://github.com/sailab-ai/NablaMimic/tree/98ff672828bdadd88753cb9eb3e40e76d7b8e7b6}{NablaMimic motion-tracking implementation at 98ff672}.}{}
+\endgroup
+
+\end{document}
