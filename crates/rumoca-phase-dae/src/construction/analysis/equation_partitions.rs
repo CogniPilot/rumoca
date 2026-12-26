@@ -818,7 +818,7 @@ pub(in crate::construction) fn discrete_value_assignment<'flat>(
         } if !elements.is_empty()
             && elements
                 .iter()
-                .all(|element| continuous_field_residual(element, roles)) =>
+                .all(|element| continuous_field_residual(calls, element, roles)) =>
         {
             Ok(None)
         }
@@ -833,6 +833,7 @@ pub(in crate::construction) fn discrete_value_assignment<'flat>(
 /// residuals (MLS §8.3.1). Each continuous field equation may read a
 /// discrete value on its right side (Appendix B.1a).
 fn continuous_field_residual(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
 ) -> bool {
@@ -844,8 +845,13 @@ fn continuous_field_residual(
     else {
         return false;
     };
-    matches!(lhs.as_ref(), Expression::VarRef { subscripts, .. } if subscripts.is_empty())
-        && direct_reference_role(lhs, roles).is_some_and(is_continuous_unknown)
+    // As for a standalone residual, an operator call on the left is an
+    // expression, not a receiver. Only the left side can define a discrete
+    // coordinate, even when the right side switches between two values.
+    !assignment_side_mentions_discrete_value(calls, lhs, roles)
+        && assignment_target_names(lhs)
+            .into_iter()
+            .all(|name| roles.get(name).copied().is_some_and(is_continuous_unknown))
 }
 
 pub(in crate::construction) fn structured_discrete_assignments<'flat>(

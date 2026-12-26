@@ -118,6 +118,14 @@ package Ops
   equation
     v = s*(if gate then 2.0 else 1.0);
   end SwitchedVoltage;
+  model SwitchedDifference
+    Boolean gate = time >= 0.25;
+    Voltage v;
+    Voltage n = C(1, -1);
+    C s = C(2, 3);
+  equation
+    v - n = s*(if gate then 2.0 else 1.0);
+  end SwitchedDifference;
   model SwitchedVector
     Boolean gate = time >= 0.25;
     C v[2];
@@ -296,6 +304,12 @@ fn a_continuous_operator_record_equation_can_read_a_discrete_switch() {
         assert!((result.data[column][0] - initial).abs() < 1e-9);
     }
     assert_complex(&result, "v", 4.0, 6.0);
+}
+
+#[test]
+fn an_operator_result_on_the_left_can_balance_a_switched_expression() {
+    let result = simulate("Ops.SwitchedDifference");
+    assert_complex(&result, "v", 5.0, 5.0);
 }
 
 #[test]
