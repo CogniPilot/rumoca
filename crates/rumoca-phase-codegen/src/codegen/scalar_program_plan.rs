@@ -367,6 +367,50 @@ impl PlanOpValue {
         }
     }
 
+    /// What the operation has in the program's borrowed matrix inputs: the
+    /// arguments of a call, or whether a load is skipped for one.
+    fn matrix_input_field(&self, arguments: bool) -> Option<Value> {
+        let matrices = self.metadata[self.program_index]
+            .matrix_inputs
+            .get_or_init(|| {
+                solve::BorrowedCallInputs::derive_matrices(
+                    &self.block.programs()[self.program_index],
+                )
+            });
+        if arguments {
+            matrices.arguments(self.op_index).map(Value::from_serialize)
+        } else {
+            Some(Value::from(matrices.skips(self.op_index)))
+        }
+    }
+
+    /// The lane coordinates a pure call reads its inputs at.
+    fn lane_coordinate_field(&self) -> Option<Value> {
+        if !matches!(self.op(), solve::LinearOp::PureCall { .. }) {
+            return None;
+        }
+        self.metadata[self.program_index]
+            .lane_coordinates
+            .get_or_init(|| {
+                super::scalar_lane_inputs::coordinates(&self.block.programs()[self.program_index])
+            })
+            .get(&self.op_index)
+            .map(Value::from_serialize)
+    }
+
+    /// The span of outputs the operation stores to.
+    fn output_span_field(&self) -> Option<Value> {
+        let span = self
+            .block
+            .program_output_span(self.program_index, self.op_index)?;
+        Some(minijinja::context! {
+            start => span.start(),
+            stride => span.stride(),
+            descending => span.descending(),
+            count => span.count(),
+        })
+    }
+
     fn op(&self) -> &solve::LinearOp {
         &self.metadata[self.program_index].ops(&self.block, self.program_index)[self.op_index]
     }
@@ -397,16 +441,7 @@ impl Object for PlanOpValue {
         let metadata = &self.metadata[self.program_index];
         match key.as_str()? {
             "borrowed_matrix_inputs" | "borrowed_matrix_load" => {
-                let matrices = metadata.matrix_inputs.get_or_init(|| {
-                    solve::BorrowedCallInputs::derive_matrices(
-                        &self.block.programs()[self.program_index],
-                    )
-                });
-                return if key.as_str()? == "borrowed_matrix_inputs" {
-                    matrices.arguments(self.op_index).map(Value::from_serialize)
-                } else {
-                    Some(Value::from(matrices.skips(self.op_index)))
-                };
+                return self.matrix_input_field(key.as_str()? == "borrowed_matrix_inputs");
             }
             "packed_call" => {
                 return metadata
@@ -420,20 +455,7 @@ impl Object for PlanOpValue {
                     .arguments(self.op_index)
                     .map(Value::from_serialize);
             }
-            "lane_coordinate_inputs" => {
-                if !matches!(self.op(), solve::LinearOp::PureCall { .. }) {
-                    return None;
-                }
-                return metadata
-                    .lane_coordinates
-                    .get_or_init(|| {
-                        super::scalar_lane_inputs::coordinates(
-                            &self.block.programs()[self.program_index],
-                        )
-                    })
-                    .get(&self.op_index)
-                    .map(Value::from_serialize);
-            }
+            "lane_coordinate_inputs" => return self.lane_coordinate_field(),
             "borrowed_call_results" | "retained_call_result" => {
                 return self.call_result_field(key.as_str()? == "borrowed_call_results");
             }
@@ -476,15 +498,7 @@ impl Object for PlanOpValue {
                 .map(Value::from);
         }
         if key.as_str()? == "output_span" {
-            let span = self
-                .block
-                .program_output_span(self.program_index, self.op_index)?;
-            return Some(minijinja::context! {
-                start => span.start(),
-                stride => span.stride(),
-                descending => span.descending(),
-                count => span.count(),
-            });
+            return self.output_span_field();
         }
         op_field(
             self.op(),

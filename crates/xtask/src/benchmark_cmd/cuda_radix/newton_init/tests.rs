@@ -96,7 +96,7 @@ fn cooperative_rollouts_skip_the_clock_build_and_legacy_layout() -> anyhow::Resu
 
     options.standalone_rollout = false;
     assert!(SearchBuild::prepare(path, &options, path).is_err());
-    options.reference_cooperative_search = vec!["initial".into(), "stable".into()];
+    options.pinned.reference_cooperative_search = vec!["initial".into(), "stable".into()];
     assert!(matches!(
         SearchBuild::prepare(path, &options, path)?,
         SearchBuild::Cooperative
@@ -635,7 +635,7 @@ fn initial_products_require_both_setup_and_row_update() -> anyhow::Result<()> {
         assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{only:?}");
     }
     let args = Cli::try_parse_from(audit.iter().chain(SETUP).chain(&rows))?.options;
-    assert_eq!(args.reference_initial_products.len(), 3);
+    assert_eq!(args.pinned.reference_initial_products.len(), 3);
     Ok(())
 }
 

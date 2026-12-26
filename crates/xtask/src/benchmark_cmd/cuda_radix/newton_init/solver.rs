@@ -363,25 +363,31 @@ impl<'a> Kernels<'a> {
                     args,
                     output,
                     GRADIENT_SCATTER,
-                    &args.reference_gradient_scatter,
+                    &args.pinned.reference_gradient_scatter,
                 )
             }
         });
         let mut deploy = |program, references: &'a [PathBuf]| {
             builds.submit(move || Deployment::build(root, args, output, program, references))
         };
-        let cooperative_search = deploy(COOPERATIVE_SEARCH, &args.reference_cooperative_search);
-        let ray = deploy(RAY, &args.reference_ray);
-        let line_search = deploy(LINE_SEARCH, args.reference_line_search.as_slice());
-        let row_update = deploy(ROW_UPDATE, args.reference_row_update.as_slice());
-        let force_transpose = deploy(FORCE_TRANSPOSE, &args.reference_force_transpose);
-        let setup = deploy(SETUP, &args.reference_setup);
-        let gradient_update = deploy(GRADIENT_UPDATE, args.reference_gradient_update.as_slice());
-        let convergence = deploy(CONVERGENCE, &args.reference_convergence);
+        let cooperative_search = deploy(
+            COOPERATIVE_SEARCH,
+            &args.pinned.reference_cooperative_search,
+        );
+        let ray = deploy(RAY, &args.pinned.reference_ray);
+        let line_search = deploy(LINE_SEARCH, args.pinned.reference_line_search.as_slice());
+        let row_update = deploy(ROW_UPDATE, args.pinned.reference_row_update.as_slice());
+        let force_transpose = deploy(FORCE_TRANSPOSE, &args.pinned.reference_force_transpose);
+        let setup = deploy(SETUP, &args.pinned.reference_setup);
+        let gradient_update = deploy(
+            GRADIENT_UPDATE,
+            args.pinned.reference_gradient_update.as_slice(),
+        );
+        let convergence = deploy(CONVERGENCE, &args.pinned.reference_convergence);
         move || {
             let kernels = Self {
                 setup: setup.finish()?,
-                initial_products: &args.reference_initial_products,
+                initial_products: &args.pinned.reference_initial_products,
                 row_update: row_update.finish()?,
                 ray: ray.finish()?,
                 convergence: convergence.finish()?,
@@ -500,7 +506,7 @@ impl<'a> Kernels<'a> {
         if let Some(cubin) = &self.gradient_update.cubin {
             run.arg(cubin);
         }
-        if args.standalone_rollout || args.reference_hessian_update.is_some() {
+        if args.standalone_rollout || args.pinned.reference_hessian_update.is_some() {
             run.arg("--incremental-hessian");
         }
         if args.standalone_rollout || args.second_search {

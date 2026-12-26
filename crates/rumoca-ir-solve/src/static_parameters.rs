@@ -52,21 +52,25 @@ impl ContinuousStaticParameters {
 mod tests {
     use super::*;
 
+    /// Every subset of eight coordinates is covered as its members are.
+    fn assert_coverage_matches_membership(parameters: ContinuousStaticParameters) {
+        for mask in 0u16..256 {
+            let reads = IndexIntervals::of((0..8).filter(|index| mask & (1 << index) != 0));
+            assert_eq!(
+                parameters.contains_intervals(&reads),
+                reads.iter().all(|index| parameters.contains(index))
+            );
+        }
+    }
+
     #[test]
     fn compact_read_coverage_matches_scalar_membership_with_or_without_a_gap() {
         for immutable_prefix in 0..8 {
             for homotopy_endpoint in (0..8).map(Some).chain([None]) {
-                let parameters = ContinuousStaticParameters {
+                assert_coverage_matches_membership(ContinuousStaticParameters {
                     immutable_prefix,
                     homotopy_endpoint,
-                };
-                for mask in 0u16..256 {
-                    let reads = IndexIntervals::of((0..8).filter(|index| mask & (1 << index) != 0));
-                    assert_eq!(
-                        parameters.contains_intervals(&reads),
-                        reads.iter().all(|index| parameters.contains(index))
-                    );
-                }
+                });
             }
         }
     }

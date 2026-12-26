@@ -285,20 +285,9 @@ impl DependencyFingerprintCache {
             .expect("all dependency indices come from the same reachable class set");
         for component in components {
             if component.recursive {
-                // Hash every member and every outgoing dependency before publishing any
-                // member. A back edge alone cannot stand for the source it points to.
-                let mut members: Vec<_> = component.members.iter().map(|&i| names[i]).collect();
-                members.sort_unstable();
-                let mut cycle = blake3::Hasher::new();
-                cycle.update(b"rumoca-dependency-cycle-v2");
-                for name in &members {
-                    cycle.update(&self.class_fingerprint(name));
-                }
-                for name in members {
-                    let fingerprint = cycle.clone().update(name.as_bytes()).finalize();
-                    self.model_fingerprints
-                        .insert(name.to_owned(), *fingerprint.as_bytes());
-                }
+                let members = component.members.iter().map(|&i| names[i]).collect();
+                let fingerprints = self.cycle_fingerprints(members);
+                self.model_fingerprints.extend(fingerprints);
             } else {
                 let name = names[component.members[0]];
                 let hash = self.class_fingerprint(name);
@@ -306,6 +295,25 @@ impl DependencyFingerprintCache {
             }
         }
         self.model_fingerprints[model_name]
+    }
+
+    /// The fingerprints of the members of one dependency cycle. Every member
+    /// and every outgoing dependency is hashed before any member's fingerprint
+    /// is published: a back edge alone cannot stand for the source it points to.
+    fn cycle_fingerprints(&self, mut members: Vec<&str>) -> Vec<(String, Fingerprint)> {
+        members.sort_unstable();
+        let mut cycle = blake3::Hasher::new();
+        cycle.update(b"rumoca-dependency-cycle-v2");
+        for name in &members {
+            cycle.update(&self.class_fingerprint(name));
+        }
+        members
+            .into_iter()
+            .map(|name| {
+                let fingerprint = cycle.clone().update(name.as_bytes()).finalize();
+                (name.to_owned(), *fingerprint.as_bytes())
+            })
+            .collect()
     }
 
     pub(crate) fn class_dependencies(&self) -> &IndexMap<String, IndexSet<String>> {

@@ -21,11 +21,13 @@ fn check_factors(
     solve: usize,
 ) -> Result<()> {
     for (index, (expected, actual)) in stock
-        .chunks_exact(WORD)
-        .zip(candidate.chunks_exact(WORD))
+        .as_chunks::<WORD>()
+        .0
+        .iter()
+        .zip(candidate.as_chunks::<WORD>().0)
         .enumerate()
     {
-        if expected == [SEED[0]; WORD] || actual == [SEED[1]; WORD] || expected != actual {
+        if *expected == [SEED[0]; WORD] || *actual == [SEED[1]; WORD] || expected != actual {
             let world = index / columns;
             let slot = index % columns;
             let field = if slot == FACTOR_CELLS {
@@ -126,8 +128,8 @@ pub(crate) fn compare_factors(
             )?;
         }
         for solve in 0..OUTPUTS.len() {
-            for (engine, host) in readback.iter_mut().enumerate() {
-                driver.copy_bytes_d2h(host, publishers[engine].factors[solve].data)?;
+            for (publisher, host) in publishers.iter().zip(&mut readback) {
+                driver.copy_bytes_d2h(host, publisher.factors[solve].data)?;
             }
             check_factors(&readback[0], &readback[1], columns, step, solve)?;
         }

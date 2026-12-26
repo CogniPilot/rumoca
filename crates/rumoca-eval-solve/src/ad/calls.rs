@@ -43,9 +43,7 @@ impl<'a> AdBuilder<'a> {
                     checked_ad_reg_offset(start, offset, self.span, "typed pure-call AD input")?;
                 let value = self.lookup(register)?;
                 primals.push(value.re);
-                if carries_tangent {
-                    tangents.push(value.du);
-                }
+                tangents.extend(carries_tangent.then_some(value.du));
             }
             directional_inputs.push(self.pack_registers(&primals)?);
             if carries_tangent {

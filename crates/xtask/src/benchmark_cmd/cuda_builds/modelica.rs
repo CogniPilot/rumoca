@@ -162,7 +162,7 @@ impl Entry {
         hash.update(compiler(Path::new(command.get_program()))?.as_bytes());
         field(&mut hash, model.as_bytes());
         hash.update(&(roots.len() as u64).to_le_bytes());
-        for pair in roots.chunks_exact(2) {
+        for pair in roots.as_chunks::<2>().0 {
             let path = Path::new(pair[1]);
             if pair[0] != "--source-root"
                 || path.parent() != Some(stage.join("sources").as_path())

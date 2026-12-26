@@ -169,7 +169,9 @@ impl Trace {
         let mut bytes = vec![0; expected_count * RECORD_WORDS * WORD];
         self.records.read_exact(&mut bytes)?;
         let expected: Vec<Record> = bytes
-            .chunks_exact(RECORD_WORDS * WORD)
+            .as_chunks::<{ RECORD_WORDS * WORD }>()
+            .0
+            .iter()
             .map(|row| std::array::from_fn(|i| word(row, i)))
             .collect();
         let actual = download_queue(driver, buffers, actual_count)?;

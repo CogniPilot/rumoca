@@ -5,6 +5,7 @@ mod contact_trace;
 mod convex_trace;
 mod dynamics_trace;
 mod mass_topology;
+mod pinned_args;
 mod rollout_batch;
 mod solver;
 
@@ -15,6 +16,7 @@ use super::{
 };
 use crate::benchmark_cmd::cuda_builds::{self as builds, BuildOptions, Builds};
 use anyhow::{Context, Result, ensure};
+use pinned_args::PinnedKernelArgs;
 use std::{
     env, fs,
     io::Read,
@@ -41,6 +43,8 @@ pub(crate) struct NewtonInitArgs {
     replay: super::super::CudaReplayArgs,
     #[command(flatten)]
     build: BuildOptions,
+    #[command(flatten)]
+    pinned: PinnedKernelArgs,
     /// Existing Warp NPZ capture from the SONIC 089 sparse Newton solver.
     #[arg(long, requires = "check")]
     trace: Vec<PathBuf>,
@@ -60,31 +64,6 @@ pub(crate) struct NewtonInitArgs {
     /// Standalone Binary32 binned reduction and publication build.
     #[arg(long, requires = "resident_hessian")]
     binned: Option<PathBuf>,
-    /// Pinned Warp sparse Hessian seed cubin for the launch ABI audit.
-    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_groups"])]
-    reference_hessian_seed: Option<PathBuf>,
-    /// Pinned Warp deterministic grouped Hessian cubin for the launch ABI audit.
-    #[arg(long, requires_all = ["resident_hessian", "reference_hessian_seed"])]
-    reference_hessian_groups: Option<PathBuf>,
-    /// Audit sparse Newton setup, including the two entries in the shared solver module.
-    #[arg(long, value_names = ["DOF_CUBIN", "SOLVER_CUBIN", "GRADIENT_CUBIN"], num_args = 3,
-          requires = "check", conflicts_with = "standalone_rollout")]
-    reference_setup: Vec<PathBuf>,
-    /// Audit the initial sparse products against the pinned deterministic solver.
-    #[arg(long, value_names = ["INERTIA_CUBIN", "JAREF_CUBIN", "INITIAL_ROWS_CUBIN"],
-          num_args = 3, requires_all = ["reference_setup", "reference_row_update"],
-          conflicts_with = "standalone_rollout")]
-    reference_initial_products: Vec<PathBuf>,
-    /// Compare the live mass and Jacobian ray products against these pinned Warp cubins.
-    #[arg(long, value_names = ["MASS_CUBIN", "JACOBIAN_CUBIN"], num_args = 2, requires = "resident_hessian")]
-    reference_ray: Vec<PathBuf>,
-    /// Extend the resident graph through the first line search and check it against pinned Warp.
-    #[arg(long, requires = "reference_ray")]
-    reference_line_search: Option<PathBuf>,
-    /// Compare the row updates with the matching Warp kernel. Use the deterministic
-    /// counter ABI with --row-counter and the ordinary atomic ABI otherwise.
-    #[arg(long, group = "row_mode", requires = "reference_line_search")]
-    reference_row_update: Option<PathBuf>,
     /// Rebuild the two-pass Newton row updates using this cuda-counter build.
     #[arg(
         long,
@@ -93,30 +72,12 @@ pub(crate) struct NewtonInitArgs {
         conflicts_with = "compare_atomic_scatter"
     )]
     row_counter: Option<PathBuf>,
-    /// Replay the retained and rebuilt gradients and audit the pinned Warp reset kernel.
-    #[arg(long, requires = "reference_row_update")]
-    reference_gradient_update: Option<PathBuf>,
-    /// Replay per-DOF gradients through the deterministic radix and binned reduction.
-    #[arg(long, value_names = ["INITIAL_CUBIN", "STABLE_CUBIN"], num_args = 2, requires = "reference_gradient_update")]
-    reference_gradient_scatter: Vec<PathBuf>,
-    /// Verify the deterministic constraint transpose with one block per world.
-    #[arg(long, value_names = ["SEED_CUBIN", "BLOCK_CUBIN"], num_args = 2, requires = "reference_gradient_scatter")]
-    reference_force_transpose: Vec<PathBuf>,
-    /// Replay the first incremental Hessian and audit the pinned deterministic Warp launch.
-    #[arg(long, requires = "reference_gradient_update")]
-    reference_hessian_update: Option<PathBuf>,
     /// Check the second factor and search direction using the live Newton updates.
     #[arg(long, requires = "reference_hessian_update")]
     second_search: bool,
-    /// Compare live convergence and force recovery to the pinned Warp cubins.
-    #[arg(long, value_names = ["DONE_CUBIN", "RECOVERY_CUBIN"], num_args = 2, requires = "second_search")]
-    reference_convergence: Vec<PathBuf>,
     /// Continue the standalone solver to termination and compare its final state.
     #[arg(long, group = "solve_mode", requires = "reference_convergence")]
     full_solve: bool,
-    /// Deploy the Modelica blocked Cholesky search with one CUDA warp per world.
-    #[arg(long, value_names = ["INITIAL_CUBIN", "STABLE_CUBIN"], num_args = 2, requires_all = ["full_solve", "reference_force_transpose"])]
-    reference_cooperative_search: Vec<PathBuf>,
     /// Also time initial, stable, and cached Cholesky at 8192 worlds using captured systems.
     #[arg(long, requires = "reference_cooperative_search")]
     cooperative_search_throughput: bool,
@@ -509,7 +470,7 @@ fn build_initial(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
         root,
         &args.device,
         output,
-        if args.standalone_rollout || !args.reference_force_transpose.is_empty() {
+        if args.standalone_rollout || !args.pinned.reference_force_transpose.is_empty() {
             // The separate transpose and gradient scatter stages own these reductions.
             "Agibot089NewtonRows"
         } else {
@@ -534,9 +495,10 @@ fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
         "Agibot089LiveHessian",
         "newton_hessian",
     )?;
-    if let (Some(seed), Some(groups)) =
-        (&args.reference_hessian_seed, &args.reference_hessian_groups)
-    {
+    if let (Some(seed), Some(groups)) = (
+        &args.pinned.reference_hessian_seed,
+        &args.pinned.reference_hessian_groups,
+    ) {
         machine_code::compare_entry_layout(
             seed,
             "_update_gradient_init_h_sparse__locals__kernel_cbd11649_cuda_kernel_forward",
@@ -550,7 +512,7 @@ fn build_hessian(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
             "sonic_newton_hessian_groups",
         )?;
     }
-    if let Some(reference) = &args.reference_hessian_update {
+    if let Some(reference) = &args.pinned.reference_hessian_update {
         machine_code::compare_entry_layout(
             reference,
             HESSIAN_UPDATE_ENTRY,
@@ -700,7 +662,7 @@ impl SearchBuild {
         if !args.search {
             return Ok(Self::Disabled);
         }
-        if args.standalone_rollout || !args.reference_cooperative_search.is_empty() {
+        if args.standalone_rollout || !args.pinned.reference_cooperative_search.is_empty() {
             return Ok(Self::Cooperative);
         }
         let (cubin, layout) = match args.replay_search_build.as_deref() {
@@ -867,7 +829,7 @@ fn stage_trace(source: &Path, target: &Path, args: &NewtonInitArgs) -> Result<()
         );
     }
     mass_topology::stage(&mut zip, target, args)?;
-    if args.standalone_rollout || args.reference_line_search.is_some() {
+    if args.standalone_rollout || args.pinned.reference_line_search.is_some() {
         stage_line_search_settings(&mut zip, target)?;
     }
     if args.standalone_rollout {
@@ -960,22 +922,22 @@ fn stage_solver_snapshots(
     if args.search {
         stage_search_trace(zip, target)?;
     }
-    if args.reference_line_search.is_some() {
+    if args.pinned.reference_line_search.is_some() {
         write_field(zip, target, "initial_inertia_scale", F32, &[SAMPLES])?;
     }
-    if args.reference_row_update.is_some() {
+    if args.pinned.reference_row_update.is_some() {
         write_field(zip, target, "type", I32, &[SAMPLES, ROWS])?;
     }
-    if args.reference_gradient_update.is_some() {
+    if args.pinned.reference_gradient_update.is_some() {
         stage_gradient_update_trace(zip, target)?;
     }
-    if args.reference_hessian_update.is_some() {
+    if args.pinned.reference_hessian_update.is_some() {
         stage_hessian_update_trace(zip, target)?;
     }
     if args.second_search {
         stage_second_search_trace(zip, target)?;
     }
-    if !args.reference_convergence.is_empty() {
+    if !args.pinned.reference_convergence.is_empty() {
         stage_convergence_trace(zip, target)?;
     }
     if args.full_solve {
@@ -1214,7 +1176,9 @@ fn stage_gradient_trace(zip: &mut ZipArchive<fs::File>, target: &Path) -> Result
 fn truncate_gradient(gradient: &Path) -> Result<()> {
     let payload = fs::read(gradient)?;
     let active = payload
-        .chunks_exact(GRADIENT_STORAGE * size_of::<f32>())
+        .as_chunks::<{ GRADIENT_STORAGE * size_of::<f32>() }>()
+        .0
+        .iter()
         .flat_map(|row| row[..DOFS * size_of::<f32>()].iter().copied())
         .collect::<Vec<_>>();
     fs::write(gradient, active)?;

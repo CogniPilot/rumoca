@@ -47,7 +47,9 @@ fn matrix_cases(
     let mut mass = vec![0; MASS_ENTRIES * WORLDS * WORD];
     let mut expected = [0; WORLDS];
     for (world, (row, expected)) in mass
-        .chunks_exact_mut(MASS_ENTRIES * WORD)
+        .as_chunks_mut::<{ MASS_ENTRIES * WORD }>()
+        .0
+        .iter_mut()
         .zip(&mut expected)
         .enumerate()
     {
@@ -79,7 +81,9 @@ fn check_status(
     solve: usize,
 ) -> Result<()> {
     for (world, (row, &expected)) in factors
-        .chunks_exact((FACTOR_CELLS + 1) * WORD)
+        .as_chunks::<{ (FACTOR_CELLS + 1) * WORD }>()
+        .0
+        .iter()
         .zip(expected)
         .enumerate()
     {
