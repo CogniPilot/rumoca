@@ -38,7 +38,7 @@ impl<'a> Emitter<'a> {
             unreachable!("checked assertion dispatch")
         };
         if self.linked.unit_plan(self.unit)?.observations.is_none() {
-            if self.linked.assertion_mode == super::super::link::AssertionMode::Value {
+            if self.linked.assertion_mode != super::super::link::AssertionMode::Standalone {
                 return self.value_assertion(index, spanned);
             }
             return self.assigned_read_check(index, spanned);

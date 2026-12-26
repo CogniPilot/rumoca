@@ -27,6 +27,8 @@ fn target_refusal(
 pub(super) enum AssertionMode {
     Standalone,
     Value,
+    /// The solver observes every predicate and capture in this checked root's tuple.
+    Transaction(solve::SolvePureCallOwnerId),
 }
 
 pub(super) struct LinkedOwners {
@@ -62,21 +64,15 @@ impl LinkedOwners {
     pub(super) fn construct(
         table: &solve::SolvePureCallTable,
         root: solve::SolvePureCallOwnerId,
-    ) -> Result<Self, TypedCallCompileError> {
-        Self::construct_roots(table, &[root])
-    }
-
-    pub(super) fn construct_roots(
-        table: &solve::SolvePureCallTable,
-        roots: &[solve::SolvePureCallOwnerId],
+        mode: AssertionMode,
     ) -> Result<Self, TypedCallCompileError> {
         Self::construct_admitted(
             table,
-            &all_outputs(roots),
+            &all_outputs(&[root]),
             None,
             (InputConvention::Packed, InputConvention::Packed, false),
             Form::Primal,
-            AssertionMode::Standalone,
+            mode,
         )
     }
 
@@ -489,7 +485,9 @@ fn check_outputs(
         .ok_or(TypedCallCompileError::SiteMismatch)?;
     // The canonical value form publishes predicates and failed-only messages;
     // only a separate checked invocation may observe or stop on their effects.
-    if mode == AssertionMode::Value && owner.assertion_flow().is_some() {
+    if mode == AssertionMode::Transaction(owner.id())
+        || (mode != AssertionMode::Standalone && owner.assertion_flow().is_some())
+    {
         return Ok(());
     }
     for (output, value) in outputs.iter().enumerate() {

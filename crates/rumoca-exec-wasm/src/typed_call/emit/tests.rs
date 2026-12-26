@@ -32,7 +32,9 @@ fn harness(body: impl FnOnce(&mut Emitter<'_>)) -> Vec<u8> {
         )
         .unwrap();
     let table = builder.finish();
-    let linked = LinkedOwners::construct(&table, root).unwrap();
+    let linked =
+        LinkedOwners::construct(&table, root, super::super::link::AssertionMode::Standalone)
+            .unwrap();
     let owner = table.owner(root).unwrap();
     let mut emitter = Emitter {
         code: Vec::new(),

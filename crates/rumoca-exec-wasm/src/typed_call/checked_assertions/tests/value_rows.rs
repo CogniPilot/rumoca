@@ -401,3 +401,46 @@ fn nested_directional_value_assertions_keep_source_output_roles_and_changed_seed
         }
     }
 }
+
+#[test]
+fn checked_transaction_returns_predicate_and_failure_capture_with_the_result() {
+    let level = solve::SolveAssertionLevel::Error;
+    let table = simple_table(level, false, false);
+    let site = table.owners()[0].call_site();
+    assert!(matches!(
+        crate::PreparedTypedCallWasm::compile(&table, &site),
+        Err(crate::WasmCompileError::TypedAdmission(
+            TypedCallCompileError::UnsupportedOutputKind { .. }
+        ))
+    ));
+    let program = solve::EventTransactionProgram::checked(
+        solve::EventTransactionConstruction {
+            inputs: vec![(solve::scalar_slot_p(0), site.inputs()[0].clone())],
+            targets: vec![(
+                solve::scalar_slot_p(1),
+                site.outputs()[0].value_type().clone(),
+                None,
+            )],
+            producer_owners: vec![solve::EventTransactionProducerOwner::ScalarRows {
+                start_row: 0,
+            }],
+            assertions: vec![action(site.clone(), level)],
+            assertion_action_indices: vec![vec![0]],
+            statement_count: 1,
+            clock_owners: Vec::new(),
+            site,
+        },
+        span(1)
+            .require_provenance("asserting event transaction")
+            .unwrap(),
+    )
+    .unwrap();
+    let compiled =
+        crate::PreparedTypedCallWasm::compile_event_transaction(&table, &program).unwrap();
+    let mut scratch = vec![0; compiled.artifact().layout().scratch_bytes as usize / 8];
+    let mut out = [0; 3];
+    for (condition, message) in [(0, 9_007_199_254_740_993), (1, 0)] {
+        compiled.call(&[condition], &mut out, &mut scratch).unwrap();
+        assert_eq!(out, [42, condition, message]);
+    }
+}

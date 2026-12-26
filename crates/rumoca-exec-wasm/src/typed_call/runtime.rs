@@ -17,16 +17,32 @@ impl PreparedTypedCallWasm {
         table: &solve::SolvePureCallTable,
         site: &solve::SolvePureCallSite,
     ) -> Result<Self, crate::WasmCompileError> {
+        Self::prepare(table, site, link::AssertionMode::Standalone)
+    }
+
+    pub fn compile_event_transaction(
+        table: &solve::SolvePureCallTable,
+        program: &solve::EventTransactionProgram,
+    ) -> Result<Self, crate::WasmCompileError> {
+        let site = program.site();
+        Self::prepare(table, site, link::AssertionMode::Transaction(site.owner()))
+    }
+
+    fn prepare(
+        table: &solve::SolvePureCallTable,
+        site: &solve::SolvePureCallSite,
+        mode: link::AssertionMode,
+    ) -> Result<Self, crate::WasmCompileError> {
         #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         {
-            let _ = (table, site);
+            let _ = (table, site, mode);
             Err(crate::WasmCompileError::Input(
                 "compiled typed calls have no admitted engine on this target".into(),
             ))
         }
         #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
         {
-            let artifact = compile_pure_call_wasm(table, site)
+            let artifact = compile_entry(table, site, mode)
                 .map_err(crate::WasmCompileError::TypedAdmission)?;
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             let runtime =

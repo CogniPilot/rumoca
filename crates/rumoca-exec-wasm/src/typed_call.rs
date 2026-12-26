@@ -185,6 +185,14 @@ pub fn compile_pure_call_wasm(
     table: &solve::SolvePureCallTable,
     site: &solve::SolvePureCallSite,
 ) -> Result<CompiledTypedCallWasm, TypedCallCompileError> {
+    compile_entry(table, site, link::AssertionMode::Standalone)
+}
+
+fn compile_entry(
+    table: &solve::SolvePureCallTable,
+    site: &solve::SolvePureCallSite,
+    mode: link::AssertionMode,
+) -> Result<CompiledTypedCallWasm, TypedCallCompileError> {
     if !table.matches_site(site) {
         return Err(TypedCallCompileError::SiteMismatch);
     }
@@ -194,7 +202,7 @@ pub fn compile_pure_call_wasm(
     let owner = table
         .owner(site.owner())
         .ok_or(TypedCallCompileError::SiteMismatch)?;
-    let linked = link::LinkedOwners::construct(table, owner.id())?;
+    let linked = link::LinkedOwners::construct(table, owner.id(), mode)?;
     let plan = linked.plan(owner.id())?;
     let layout = TypedCallLayout {
         input_bytes: plan.input_bytes,
