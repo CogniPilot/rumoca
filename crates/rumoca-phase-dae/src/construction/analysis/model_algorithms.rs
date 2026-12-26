@@ -960,15 +960,7 @@ fn validate_total_axis(
             .unwrap_or(Some(1))
             == Some(1)
         && settled_integer_value(end, model_values) == Some(extent);
-    let exact_subscript = matches!(
-        subscript,
-        Subscript::Expr { expr, .. }
-            if matches!(
-                expr.as_ref(),
-                Expression::VarRef { name, subscripts, .. }
-                    if name.as_str() == index.ident && subscripts.is_empty()
-            )
-    );
+    let exact_subscript = fixed_loops::indexes_axis(index, subscript);
     if exact_range && exact_subscript && extent >= 0 {
         Ok(())
     } else {

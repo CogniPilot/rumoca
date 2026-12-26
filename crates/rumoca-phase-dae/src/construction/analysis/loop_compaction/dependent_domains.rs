@@ -4,6 +4,7 @@
 mod tests;
 mod window;
 
+use super::super::fixed_loops;
 use super::super::guard_facts::{FactScope, GuardFacts, ValueKinds};
 use super::*;
 use rumoca_core::BuiltinFunction;
@@ -461,22 +462,7 @@ fn indexed_axis_extent(
         .iter()
         .zip(shape)
         .find_map(|(subscript, extent)| {
-            let Subscript::Expr { expr, .. } = subscript else {
-                return None;
-            };
-            let Expression::VarRef {
-                name, subscripts, ..
-            } = expr.as_ref()
-            else {
-                return None;
-            };
-            let bound = match index.binder {
-                rumoca_core::IndexBinderProvenance::Source(id) => name.target_def_id() == Some(id),
-                rumoca_core::IndexBinderProvenance::Generated => {
-                    name.is_generated() && name.as_str() == index.ident
-                }
-            };
-            (bound && subscripts.is_empty()).then_some(i64::from(*extent))
+            fixed_loops::indexes_axis(index, subscript).then_some(i64::from(*extent))
         })
 }
 
@@ -767,14 +753,7 @@ fn comprehension_body_reads_binder(
         fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             self.found |= subscripts.is_empty()
-                && match self.index.binder {
-                    rumoca_core::IndexBinderProvenance::Source(id) => {
-                        reference.target_def_id() == Some(id)
-                    }
-                    rumoca_core::IndexBinderProvenance::Generated => {
-                        reference.is_generated() && reference.as_str() == self.index.name
-                    }
-                };
+                && fixed_loops::references_binder(reference, self.index.binder, &self.index.name);
             self.walk_var_ref(reference, subscripts);
         }
     }

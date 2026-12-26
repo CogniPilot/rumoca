@@ -48,12 +48,14 @@ mod element_definitions;
 mod loops;
 mod relations;
 
+use super::function_definitions::ComprehensionValues;
 use super::*;
 pub(super) use checking_calls::{
     CheckingCall, checking_call, expand_checking_call, reject_unsupported_checking_call,
 };
 use dependent_definitions::DependentDefinitions;
 use element_definitions::{ElementDefinitions, ElementTarget, element_ordinal};
+pub(super) use loops::{has_array_pass, prepare_array_passes};
 use relations::{InitialEquationShape, InitialRelation, settle_initial_relations};
 use rumoca_core::ExpressionRewriter;
 
@@ -639,7 +641,13 @@ fn plan_initial_state_value(
             value.span,
         ));
     }
-    reject_unsettled_reads(flat, &value.expression, target, roles)?;
+    reject_unsettled_reads(
+        flat,
+        &value.expression,
+        target,
+        roles,
+        &ComprehensionValues::default(),
+    )?;
     validate_expression(flat, &value.expression, roles, states)?;
     Ok(value)
 }
@@ -670,17 +678,13 @@ fn plan_initial_discrete_value(
             value.span,
         ));
     }
-    if !variable.dims.is_empty() {
-        return Err(unsupported(
-            format!(
-                "discrete coordinate `{target}` is an array; the initialization system defines \
-                 one scalar discrete coordinate per algorithm target and has no vector \
-                 definition owner"
-            ),
-            value.span,
-        ));
-    }
-    reject_unsettled_reads(flat, &value.expression, target, roles)?;
+    reject_unsettled_reads(
+        flat,
+        &value.expression,
+        target,
+        roles,
+        &ComprehensionValues::default(),
+    )?;
     validate_expression(flat, &value.expression, roles, states)?;
     Ok(InitialDiscreteValue {
         value: value.expression,
@@ -755,7 +759,20 @@ fn reject_unsettled_reads(
     expression: &Expression,
     target: &VarName,
     roles: &HashMap<VarName, PlannedRole>,
+    binders: &ComprehensionValues,
 ) -> Result<(), ToDaeError> {
+    if let Expression::ArrayComprehension {
+        expr,
+        indices,
+        filter: None,
+        ..
+    } = expression
+    {
+        for index in indices {
+            reject_unsettled_reads(flat, &index.range, target, roles, binders)?;
+        }
+        return reject_unsettled_reads(flat, expr, target, roles, &binders.nested(indices));
+    }
     if let Expression::FunctionCall { name, span, .. } = expression
         && let Some(function) = flat.functions.get(name.var_name())
         && !function.body_is_pure()
@@ -772,6 +789,7 @@ fn reject_unsettled_reads(
     if let Expression::VarRef { name, span, .. } = expression {
         let referenced = name.var_name();
         let settled = referenced.as_str() == "time"
+            || binders.contains(name)
             || matches!(
                 roles.get(referenced),
                 Some(
@@ -792,7 +810,7 @@ fn reject_unsettled_reads(
         }
     }
     for child in expression_children(flat, expression) {
-        reject_unsettled_reads(flat, child, target, roles)?;
+        reject_unsettled_reads(flat, child, target, roles, binders)?;
     }
     Ok(())
 }
@@ -1215,9 +1233,29 @@ fn assignment_target(
 /// Substitute every coordinate the section has already written.
 struct Substitution<'values> {
     values: &'values ReplayValues,
+    binders: ComprehensionValues,
 }
 
 impl ExpressionRewriter for Substitution<'_> {
+    fn walk_array_comprehension_expression(
+        &mut self,
+        expr: &Expression,
+        indices: &[rumoca_core::ComprehensionIndex],
+        filter: Option<&Expression>,
+        span: Span,
+    ) -> Expression {
+        let mut body = Substitution {
+            values: self.values,
+            binders: self.binders.nested(indices),
+        };
+        Expression::ArrayComprehension {
+            expr: Box::new(body.rewrite_expression(expr)),
+            indices: self.rewrite_comprehension_indices(indices),
+            filter: filter.map(|filter| Box::new(body.rewrite_expression(filter))),
+            span,
+        }
+    }
+
     /// The read of a shared call keeps pointing at its entry: function
     /// bodies never hold one, and a model pass rewrites each entry once with
     /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
@@ -1235,6 +1273,7 @@ impl ExpressionRewriter for Substitution<'_> {
         span: Span,
     ) -> Expression {
         if subscripts.is_empty()
+            && !self.binders.contains(name)
             && let Some(value) = self.values.get(name.var_name())
         {
             return value.expression.clone();
@@ -1251,5 +1290,9 @@ fn substitute(expression: &Expression, values: &ReplayValues) -> Expression {
     if values.is_empty() {
         return expression.clone();
     }
-    Substitution { values }.rewrite_expression(expression)
+    Substitution {
+        values,
+        binders: ComprehensionValues::default(),
+    }
+    .rewrite_expression(expression)
 }

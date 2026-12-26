@@ -13,7 +13,7 @@ pub(super) fn prepared_flat(
     options: crate::ToDaeOptions,
 ) -> Result<(Cow<'_, flat::Model>, Option<ParameterBindings>), ToDaeError> {
     let carrying = model_algorithm_loops::has_carrying_loops(flat);
-    if !carrying && !has_decidable_conditionals(flat) {
+    if !carrying && !initial_algorithms::has_array_pass(flat) && !has_decidable_conditionals(flat) {
         let resolved = resolve_algorithm_coordinates(Cow::Borrowed(flat))?;
         return Ok((super::function_checking_calls::replay(resolved)?, None));
     }
@@ -35,6 +35,7 @@ pub(super) fn prepared_flat(
                 .into_owned(),
         ),
     };
+    let unrolled = initial_algorithms::prepare_array_passes(unrolled, shapes.model_values())?;
     let selected = select_structural_branches(unrolled, shapes.model_values());
     let resolved =
         super::function_checking_calls::replay(resolve_algorithm_coordinates(selected)?)?;
