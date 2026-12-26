@@ -153,18 +153,18 @@ where
     )))
 }
 
-/// A successful midpoint following a failed endpoint would otherwise
-/// immediately propose the same endpoint again. After that rejection, cap
-/// growth at half the remaining interval while it can still accommodate
-/// two steps. The final step always solves the actual system at λ = 1.
+/// Following a rejected endpoint, grow the successful step from at most
+/// half the remaining interval. The usual 1.5 growth then leaves at least
+/// a quarter for the next solve. Reserve a full minimum step whenever two
+/// still fit, and always solve the actual system at λ = 1.
 fn next_step(accepted: f64, step: f64, endpoint_rejected: bool) -> f64 {
     let remaining = 1.0 - accepted;
-    let limit = if endpoint_rejected && remaining >= 2.0 * MIN_CONTINUATION_STEP {
-        remaining * 0.5
+    let (base, limit) = if endpoint_rejected && remaining >= 2.0 * MIN_CONTINUATION_STEP {
+        (step.min(remaining * 0.5), remaining - MIN_CONTINUATION_STEP)
     } else {
-        remaining
+        (step, remaining)
     };
-    (step * 1.5).max(MIN_CONTINUATION_STEP).min(limit)
+    (base * 1.5).max(MIN_CONTINUATION_STEP).min(limit)
 }
 
 /// Alternate `project` with the discrete assignments `dependents` until the
@@ -514,6 +514,16 @@ mod tests {
                 .any(|pair| pair[1] > pair[0] + 0.2),
             "the regression must exercise a rejected oversized continuation step"
         );
+    }
+
+    #[test]
+    fn guarded_growth_reserves_a_final_step_and_preserves_small_steps() {
+        let min = MIN_CONTINUATION_STEP;
+        assert_eq!(next_step(0.5, 0.5, true), 0.375);
+        assert_eq!(next_step(0.5, 0.125, true), 0.1875);
+        assert_eq!(next_step(1.0 - 2.0 * min, 0.125, true), min);
+        assert_eq!(next_step(1.0 - min, 0.125, true), min);
+        assert_eq!(next_step(0.5, 0.5, false), 0.5);
     }
 
     #[test]
