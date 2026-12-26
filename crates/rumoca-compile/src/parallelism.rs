@@ -37,6 +37,11 @@ pub fn start_worker_pool(threads: NonZeroUsize) -> Result<(), WorkerPoolError> {
 /// Start the pool at its default size unless one exists. A pool the program
 /// started itself, here or as the host of this library, is kept.
 pub(crate) fn ensure_worker_pool() {
+    // Wasm hosts supply their own workers or use Rayon's single-thread fallback.
+    // A failed explicit build_global consumes the registry's one initialization.
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
     ENSURED.call_once(|| {
         let _ = build_pool(default_worker_threads());
     });
