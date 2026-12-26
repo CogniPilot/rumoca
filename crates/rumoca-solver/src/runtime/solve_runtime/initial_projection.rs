@@ -407,6 +407,11 @@ impl InitialProjectionModel<'_> {
                 self.tol,
                 self.max_iters,
             )?;
+            // The previous pass certified this exact view. With no bit
+            // changes from either update set, its certificate still holds.
+            if pass > 0 && !changed {
+                return Ok((settled_y, settled_p));
+            }
             match &subset {
                 Some((plan, indices)) => self.runtime.refresh_algebraic_block_subset(
                     (plan, indices),
@@ -421,9 +426,6 @@ impl InitialProjectionModel<'_> {
                     &settled_p,
                     (self.tol, self.max_iters),
                 )?,
-            }
-            if pass > 0 && !changed {
-                return Ok((settled_y, settled_p));
             }
         }
         Err(RuntimeSolveError::ProjectionNotConverged {
