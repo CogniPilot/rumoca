@@ -183,6 +183,12 @@ pub(crate) fn render(report: &Report) -> String {
             head.compile.instructions,
             phase_change(base.compile, head.compile),
         );
+        let _ = writeln!(
+            text,
+            "  every edge can be early by up to {:.2} s (base) and {:.2} s (head): the time from \
+             the last progress event to the run's end",
+            base.slack_secs, head.slack_secs
+        );
     }
     text
 }
@@ -210,7 +216,7 @@ mod tests {
             whole: 2 * total,
             compile: phase(first + 4.0 * giga, 4.0 * seconds),
             phases,
-            slack_secs: 0.004,
+            slack_secs: 1.25,
         }
     }
 
@@ -288,7 +294,12 @@ mod tests {
             lines[18],
             "  Compile               12.000      13.000     +8.3%"
         );
-        assert_eq!(lines.len(), 19);
+        assert_eq!(
+            lines[19],
+            "  every edge can be early by up to 1.25 s (base) and 1.25 s (head): the time from \
+             the last progress event to the run's end"
+        );
+        assert_eq!(lines.len(), 20);
     }
 
     #[test]

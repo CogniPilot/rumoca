@@ -43,6 +43,9 @@ pub(crate) const COMPARED_PHASES: [&str; 7] = [
 
 /// What perf writes in place of a count it did not take.
 const NOT_COUNTED: &str = "<not counted>";
+/// The share of the process's running time a counter ran for, as perf writes
+/// it when the counter ran for all of it.
+const COUNTED_THROUGHOUT: &str = "100.00";
 
 /// One slice of `perf stat -I` output: the instructions counted up to `end`
 /// seconds since the previous slice's end.
@@ -62,21 +65,31 @@ pub(crate) fn parse_slices(csv: &str) -> Result<Vec<Slice>> {
         }
         let number = index + 1;
         let fields: Vec<&str> = line.split(',').collect();
-        let [end, count, _unit, event, ..] = fields.as_slice() else {
-            bail!("perf line {number} has fewer than four fields: {line}");
+        let [end, count, _unit, event, running, share, ..] = fields.as_slice() else {
+            bail!("perf line {number} has fewer than six fields: {line}");
         };
         if *event != PERF_EVENT {
             bail!("perf line {number} counts {event}, not {PERF_EVENT}");
+        }
+        // The counter must have had the hardware for the whole slice. Where
+        // another counter held it for a part, the count is perf's estimate;
+        // where it held it throughout, perf writes what it writes for a
+        // process that waited, with this share at 0.
+        if *share != COUNTED_THROUGHOUT {
+            bail!(
+                "perf line {number}: the counter ran for {share}% of the time the process did, \
+                 not {COUNTED_THROUGHOUT}%, so the slice has no exact count"
+            );
         }
         let end: f64 = end
             .parse()
             .with_context(|| format!("perf line {number}: time {end}"))?;
         // `<not counted>` comes in the count's place for a slice in which
-        // the counter never ran, which perf says with a running time of 0:
-        // the process was waiting, so it ran no instruction. Anything else
-        // there (`<not supported>`, or uncounted with a running time) is no
-        // count at all.
-        let idle = *count == NOT_COUNTED && fields.get(4) == Some(&"0");
+        // the counter never ran, which perf says with a running time of 0.
+        // With the share above that means the process was waiting, so it
+        // ran no instruction. Anything else there (`<not supported>`, or
+        // uncounted with a running time) is no count at all.
+        let idle = *count == NOT_COUNTED && *running == "0";
         let instructions: u64 = if idle {
             0
         } else {
@@ -370,6 +383,20 @@ mod tests {
                 (0.524900058, 1_195_878),
             ])
         );
+    }
+
+    #[test]
+    fn a_slice_another_counter_held_the_hardware_in_is_an_error() {
+        // What perf wrote here for a busy loop crowded out by 41 events, and
+        // a slice it counted for part of the time and scaled up.
+        for (count, share) in [("<not counted>", "0.00"), ("3874319", "48.00")] {
+            let csv = format!("0.010,{count},,instructions:u,0,{share},,\n");
+            let error = parse_slices(&csv).unwrap_err();
+            let error = format!("{error:#}");
+            assert!(error.contains(&format!("ran for {share}%")), "{error}");
+        }
+        let error = parse_slices("0.010,3874319,,instructions:u\n").unwrap_err();
+        assert!(format!("{error:#}").contains("fewer than six fields"));
     }
 
     #[test]
