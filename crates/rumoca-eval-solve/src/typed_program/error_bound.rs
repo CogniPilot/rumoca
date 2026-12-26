@@ -331,10 +331,10 @@ impl BoundFrame<'_> {
         operand: SolveRegisterId,
         at: Span,
     ) -> Option<Bounded> {
-        let integer = &self.read(operand)?.value;
+        let integer = self.read(operand)?;
         let kind = self.program.register_types().get(destination.index())?;
         let operator = SolveConversionOperator::IntegerToReal;
-        let value = eval_convert_typed(operator, integer, kind.clone(), at).ok()?;
+        let value = eval_convert_typed(operator, &integer.value, kind.clone(), at).ok()?;
         let error = conversion_error(integer, &value);
         Some(Bounded::new(value, error))
     }
@@ -507,12 +507,14 @@ fn decides(lhs: &Bounded, rhs: &Bounded) -> bool {
     }
 }
 
-fn conversion_error(integer: &TypedValue, result: &TypedValue) -> Vec<Option<f64>> {
-    integer
-        .elements()
-        .iter()
+/// An exact Integer rounds where a Real cannot hold it. One that is not known
+/// to be exact may stand for any other.
+fn conversion_error(integer: &Bounded, result: &TypedValue) -> Vec<Option<f64>> {
+    let integers = integer.value.elements().iter().zip(&integer.error);
+    integers
         .zip(result.elements())
-        .map(|(integer, result)| match integer {
+        .map(|((integer, error), result)| match integer {
+            _ if *error != 0.0 => None,
             SolveValueKind::Integer(value) if value.unsigned_abs() <= EXACT_INTEGER => Some(0.0),
             SolveValueKind::Integer(_) => Some(rounding(real(*result)?)),
             _ => None,

@@ -3626,8 +3626,17 @@ jobs:
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-shell.mjs "$inputs/ocean_web" https://127.0.0.1:4173/sim/
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city.mjs https://127.0.0.1:4173/sim/
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city-rooms.mjs https://127.0.0.1:4173/sim/
-          node packages/sim/check-frame-queue.mjs https://127.0.0.1:4173/sim/
+          FRAME_QUEUE_SHOTS="$RUNNER_TEMP/frame-queue" node packages/sim/check-frame-queue.mjs https://127.0.0.1:4173/sim/
           EOF
+
+      - name: Upload the pages that failed the frame queue check
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: frame-queue-pages
+          path: ${{ runner.temp }}/frame-queue/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload WASM artifact
         uses: actions/upload-artifact@v6

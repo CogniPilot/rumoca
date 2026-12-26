@@ -691,6 +691,40 @@ mod tests {
         assert!(!bool_params.contains_key("useHeatPort"));
     }
 
+    /// Outside an instantiation no body or class has a path, so a modification
+    /// that names one is refused rather than read at the instance instead.
+    #[test]
+    fn scoped_record_alias_refuses_a_scope_no_instantiation_placed() {
+        for scope in [
+            ast::SourceScope::Occurrence(ast::BodyId(rumoca_core::InstanceId(7))),
+            ast::SourceScope::Lexical(rumoca_core::DefId::new(9)),
+        ] {
+            let source = component_ref_expr("cellData");
+            let mut mod_env = ast::ModificationEnvironment::new();
+            mod_env.add(
+                ast::QualifiedName::from_ident("cellData"),
+                ast::ModificationValue::with_source_scope(
+                    source.clone(),
+                    Some(source),
+                    Some(scope),
+                    1,
+                ),
+            );
+            let mut int_params = FxHashMap::from_iter([("cellData.nRC".to_string(), 2)]);
+
+            let fault = propagate_scoped_record_alias_integer_params(
+                &mut int_params,
+                &mod_env,
+                &ast::QualifiedName::from_dotted("cell.cell"),
+                &crate::eval_instantiate::NoScopePaths,
+            )
+            .expect_err("a scope with no path is a fault, not the instance scope");
+
+            assert_eq!(fault, ast::UnknownScope(scope));
+            assert!(!int_params.contains_key("cell.cell.cellData.nRC"));
+        }
+    }
+
     #[test]
     fn scoped_record_alias_uses_modifier_source_scope() {
         let source = component_ref_expr("cellData");

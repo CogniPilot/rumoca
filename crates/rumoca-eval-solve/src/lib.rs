@@ -114,7 +114,7 @@ use random_runtime::{
     projected_random_value, random_result_and_state, read_reg_range,
 };
 pub use runtime_state::{
-    SimulationContext, SimulationRuntimeState, SimulationRuntimeStateSnapshot, clear_runtime_state,
+    SimulationRuntimeState, SimulationRuntimeStateSnapshot, clear_runtime_state,
 };
 pub use sparsity::{
     derive_column_coloring, derive_jacobian_pattern_from_jvp,
