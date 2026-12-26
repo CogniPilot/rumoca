@@ -371,6 +371,35 @@ impl PlanOpValue {
         &self.metadata[self.program_index].ops(&self.block, self.program_index)[self.op_index]
     }
 
+    fn scalar_field(&self, key: &str) -> Option<Value> {
+        if key == "load_arg" {
+            return self.metadata[self.program_index]
+                .load_slots
+                .get(self.op_index)
+                .copied()
+                .flatten()
+                .map(Value::from);
+        }
+        if key == "output_span" {
+            let span = self
+                .block
+                .program_output_span(self.program_index, self.op_index)?;
+            return Some(minijinja::context! {
+                start => span.start(),
+                stride => span.stride(),
+                descending => span.descending(),
+                count => span.count(),
+            });
+        }
+        op_field(
+            self.op(),
+            self.metadata[self.program_index].output_targets[self.op_index]
+                .as_ref()
+                .map(|range| &self.block.output_indices()[range.clone()]),
+            key,
+        )
+    }
+
     fn deferral(&self) -> Option<&solve::DeferredStores> {
         self.metadata[self.program_index].deferred(&self.block, self.program_index)
     }
@@ -467,32 +496,7 @@ impl Object for PlanOpValue {
             }
             _ => {}
         }
-        if key.as_str()? == "load_arg" {
-            return self.metadata[self.program_index]
-                .load_slots
-                .get(self.op_index)
-                .copied()
-                .flatten()
-                .map(Value::from);
-        }
-        if key.as_str()? == "output_span" {
-            let span = self
-                .block
-                .program_output_span(self.program_index, self.op_index)?;
-            return Some(minijinja::context! {
-                start => span.start(),
-                stride => span.stride(),
-                descending => span.descending(),
-                count => span.count(),
-            });
-        }
-        op_field(
-            self.op(),
-            self.metadata[self.program_index].output_targets[self.op_index]
-                .as_ref()
-                .map(|range| &self.block.output_indices()[range.clone()]),
-            key.as_str()?,
-        )
+        self.scalar_field(key.as_str()?)
     }
 
     fn enumerate(self: &Arc<Self>) -> Enumerator {

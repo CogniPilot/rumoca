@@ -1,11 +1,39 @@
 use super::*;
 
 impl<'a> AdBuilder<'a> {
-    // SPEC_0021: Exception - exhaustive directional-ABI lowering for typed pure calls.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "all primal and tangent input/output forms are validated in one dispatcher"
-    )]
+    fn push_directional_input(
+        &mut self,
+        start: Reg,
+        value_type: &rumoca_ir_solve::SolveValueType,
+        directional_inputs: &mut Vec<Reg>,
+    ) -> Result<(), SolveDerivationError> {
+        let count = value_type.scalar_count() as usize;
+        let carries_tangent = matches!(
+            value_type.element_type(),
+            rumoca_ir_solve::SolveScalarType::Real { .. }
+        );
+        if carries_tangent && let Some((primal, tangent)) = self.planar_dual_range(start, count)? {
+            directional_inputs.extend([primal, tangent]);
+            return Ok(());
+        }
+        let mut primals = Vec::with_capacity(count);
+        let mut tangents = Vec::with_capacity(if carries_tangent { count } else { 0 });
+        for offset in 0..count {
+            let register =
+                checked_ad_reg_offset(start, offset, self.span, "typed pure-call AD input")?;
+            let value = self.lookup(register)?;
+            primals.push(value.re);
+            if carries_tangent {
+                tangents.push(value.du);
+            }
+        }
+        directional_inputs.push(self.pack_registers(&primals)?);
+        if carries_tangent {
+            directional_inputs.push(self.pack_registers(&tangents)?);
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_pure_call(
         &mut self,
         dst_start: Reg,
@@ -25,32 +53,7 @@ impl<'a> AdBuilder<'a> {
         })?;
         let mut directional_inputs = Vec::with_capacity(directional.inputs().len());
         for (&start, value_type) in input_starts.iter().zip(site.inputs()) {
-            let count = value_type.scalar_count() as usize;
-            let carries_tangent = matches!(
-                value_type.element_type(),
-                rumoca_ir_solve::SolveScalarType::Real { .. }
-            );
-            if carries_tangent
-                && let Some((primal, tangent)) = self.planar_dual_range(start, count)?
-            {
-                directional_inputs.extend([primal, tangent]);
-                continue;
-            }
-            let mut primals = Vec::with_capacity(count);
-            let mut tangents = Vec::with_capacity(if carries_tangent { count } else { 0 });
-            for offset in 0..count {
-                let register =
-                    checked_ad_reg_offset(start, offset, self.span, "typed pure-call AD input")?;
-                let value = self.lookup(register)?;
-                primals.push(value.re);
-                if carries_tangent {
-                    tangents.push(value.du);
-                }
-            }
-            directional_inputs.push(self.pack_registers(&primals)?);
-            if carries_tangent {
-                directional_inputs.push(self.pack_registers(&tangents)?);
-            }
+            self.push_directional_input(start, value_type, &mut directional_inputs)?;
         }
         if directional_inputs.len() != directional.inputs().len() {
             return Err(unsupported(

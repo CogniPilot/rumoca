@@ -83,7 +83,7 @@ fn seeded_tensor_call_argument_packs_both_planes_with_one_transpose() {
         &mut output,
     )
     .unwrap();
-    for ((dual, primal), tangent) in output.chunks_exact(2).zip(primal).zip(tangent) {
+    for ((dual, primal), tangent) in output.as_chunks::<2>().0.iter().zip(primal).zip(tangent) {
         assert_eq!(dual[0].to_bits(), primal.to_bits());
         assert_eq!(dual[1].to_bits(), tangent.to_bits());
     }
