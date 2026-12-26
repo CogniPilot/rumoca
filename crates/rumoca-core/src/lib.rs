@@ -92,7 +92,7 @@ pub use subscript::Subscript;
 
 /// Relative tolerance used by the scheduler and lowered clock-tick predicates.
 ///
-/// Both compare dimensionless tick coordinates using
+/// Both compare the scheduled instant and the event time in seconds using
 /// `tol * (1 + max(abs(a), abs(b)))`; keeping the constant here prevents
 /// clocked rows and runtime scheduling from recognizing different instants.
 pub const SCHEDULE_TIME_RELATIVE_TOLERANCE: f64 = 1.0e-12;

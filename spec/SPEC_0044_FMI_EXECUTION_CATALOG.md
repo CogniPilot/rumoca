@@ -435,6 +435,9 @@ states.
 
 The generated scalar event profile records the last successfully committed
 ordinal of each periodic schedule. Rounding identifies a candidate ordinal.
+Activation and scheduling compare the candidate tick instant with the event
+time in seconds using the same tolerance. The period cannot enlarge the
+window of the first tick.
 An event grants the activation lane only for a new ordinal, and the guarded
 equations and assertions use that same activation throughout the event.
 Time-event queries advance beyond committed ordinals. FMI state restoration

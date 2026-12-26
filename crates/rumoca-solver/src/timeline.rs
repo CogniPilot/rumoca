@@ -264,18 +264,26 @@ pub fn scheduled_time_in_horizon(event_t: f64, t_start: f64, t_end: f64) -> bool
         && (event_t < t_end || sample_time_match_with_tol(event_t, t_end))
 }
 
-pub fn periodic_schedule_matches_time(schedule: &solve::PeriodicEventSchedule, t: f64) -> bool {
+/// The instant of `schedule`'s tick at `t`, if `t` is one, compared in seconds.
+pub(crate) fn periodic_tick_time_at(
+    schedule: &solve::PeriodicEventSchedule,
+    t: f64,
+) -> Option<f64> {
     let period = schedule.period_seconds();
     let phase = schedule.phase_seconds();
-    if !period.is_finite() || !phase.is_finite() || period <= 0.0 || t + period < phase {
-        return false;
+    if !period.is_finite() || !phase.is_finite() || period <= 0.0 || !t.is_finite() {
+        return None;
     }
-    // The tick count is judged after rounding: a time a rounding error before
-    // the first tick (a step end `0.09 + 0.01 = 0.0999…`) lands at a count
-    // just below zero and still is that tick.
-    let ticks = (t - phase) / period;
-    let tick = ticks.round();
-    tick >= 0.0 && sample_time_match_with_tol(ticks, tick)
+    let tick = ((t - phase) / period).round();
+    if !tick.is_finite() || tick < 0.0 {
+        return None;
+    }
+    let tick_time = schedule_tick_time(schedule, tick);
+    sample_time_match_with_tol(tick_time, t).then_some(tick_time)
+}
+
+pub fn periodic_schedule_matches_time(schedule: &solve::PeriodicEventSchedule, t: f64) -> bool {
+    periodic_tick_time_at(schedule, t).is_some()
 }
 
 pub fn scheduled_root_matches_time(root: &solve::ScheduledRootCondition, t: f64) -> bool {
@@ -396,18 +404,8 @@ pub fn bounded_event_right_limit_time(t_event: f64, horizon: f64) -> f64 {
 
 /// Relative resolution of the semantic left-limit probe at an event boundary.
 ///
-/// This is deliberately looser than [`rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE`],
-/// and the difference is not an oversight. That constant bounds a
-/// *dimensionless* tick coordinate, so the width of a tick-recognition window
-/// measured in seconds scales with the clock period: for a period-`P` clock the
-/// window around tick `k` is `P * tol * (1 + k)`, i.e. about `tol * (P + t)`.
-/// A probe placed a fixed multiple of `tol * (1 + t)` before the event would
-/// therefore sit right on the edge of that window for any clock slower than a
-/// couple of seconds — including the 600 s and 1200 s clocks MSL's
-/// `PeriodicExactClock` builds via `subSample(Clock(factor), resolutionFactor)`.
-/// Keeping the probe three orders of magnitude coarser puts `t-` outside the
-/// tick window for every clock period the scheduler can represent, while
-/// staying far below any solver output resolution.
+/// Keep the probe well outside the scheduler's matching tolerance so
+/// discrete reads at the left limit see the preceding tick's values.
 const EVENT_BOUNDARY_PROBE_RELATIVE_RESOLUTION: f64 = 1.0e-9;
 
 fn event_boundary_probe_resolution(t_event: f64, tolerance: f64) -> f64 {
@@ -540,36 +538,25 @@ mod tests {
         assert!(event - left > rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE * (1.0 + event.abs()));
     }
 
-    /// Seconds width of the tick-recognition window of a period-`period` clock
-    /// at the tick nearest `t_event`, using the formula shared by
-    /// `rumoca_eval_dae::eval::clock_eval::is_clock_tick` and the lowered
-    /// clock rows in `rumoca_phase_solve::lower::clock`.
-    fn tick_window_seconds(period: f64, t_event: f64) -> f64 {
-        let ticks = t_event / period;
-        let nearest = ticks.round();
-        period
-            * rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE
-            * (1.0 + ticks.abs().max(nearest.abs()))
+    #[test]
+    fn a_long_period_does_not_widen_the_first_tick() {
+        let schedule = periodic(1.0e20, 0.5);
+        assert!(periodic_schedule_matches_time(&schedule, 0.5));
+        assert!(!periodic_schedule_matches_time(&schedule, 0.0));
+        assert!(!periodic_schedule_matches_time(&schedule, 0.6));
+        assert!(periodic_schedule_matches_time(&schedule, 1.0e20));
     }
 
     #[test]
     fn event_left_probe_clears_the_tick_window_of_slow_clocks() {
-        // MSL 4.1.0 `PeriodicExactClock(factor = 20, resolution = min)` is a
-        // 1200 s clock. The tick tolerance is dimensionless, so its width in
-        // seconds grows with the period; the probe resolution must be coarse
-        // enough that `t-` is unambiguously outside it, not merely adjacent.
         let period = 1200.0_f64;
+        let schedule = periodic(period, 0.0);
         for tick in [1.0_f64, 10.0, 1000.0] {
             let event = tick * period;
             let left = event_left_probe_time(event, 0.0);
-            let window = tick_window_seconds(period, event);
-
-            assert!(left < event);
-            assert!(
-                event - left > 100.0 * window,
-                "left probe at t={event} must clear the {window} s tick window, gap was {}",
-                event - left
-            );
+            assert!(periodic_schedule_matches_time(&schedule, event));
+            assert!(!periodic_schedule_matches_time(&schedule, left));
+            assert!(event - left > 100.0 * sample_time_tolerance(event, left));
         }
     }
 

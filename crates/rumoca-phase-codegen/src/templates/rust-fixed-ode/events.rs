@@ -572,12 +572,12 @@ fn clock_tick_time(clock: &Clock, tick: f64) -> f64 {
 }
 
 fn clock_active(clock: &Clock, t: f64) -> bool {
-    if !clock.period.is_finite() || !clock.phase.is_finite() || clock.period <= 0.0 || t + clock.period < clock.phase {
+    if !clock.period.is_finite() || !clock.phase.is_finite() || clock.period <= 0.0 || !t.is_finite() {
         return false;
     }
     let ticks = (t - clock.phase) / clock.period;
     let tick = ticks.round();
-    tick >= 0.0 && ev_time_match(ticks, tick)
+    tick >= 0.0 && tick.is_finite() && ev_time_match(clock_tick_time(clock, tick), t)
 }
 
 /// The first tick of `clock` after `current` and within `target`.

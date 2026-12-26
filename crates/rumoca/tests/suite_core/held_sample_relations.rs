@@ -106,3 +106,37 @@ end GatedSample;
         );
     }
 }
+
+#[test]
+fn a_held_relation_cannot_reactivate_an_unrelated_slow_clock() {
+    let source = r#"
+model SlowPulse
+  parameter Real period = 1e20;
+  Real stamped(start=-1,fixed=true);
+  Integer count(start=0,fixed=true);
+  Real y;
+equation
+  when pre(count) < 4 and sample(0, period) then
+    stamped = time;
+    count = pre(count) + 1;
+  end when;
+  y = if time < stamped + 0.1 then 1 else 0;
+end SlowPulse;
+"#;
+    let compiled = Compiler::new()
+        .model("SlowPulse")
+        .compile_str(source, "SlowPulse.mo")
+        .unwrap();
+    let result = simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.5,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    for (name, expected) in [("stamped", 0.0), ("count", 1.0), ("y", 0.0)] {
+        let index = result.names.iter().position(|key| key == name).unwrap();
+        assert_eq!(result.data[index].last(), Some(&expected), "{name}");
+    }
+}

@@ -317,10 +317,10 @@ static double rmc_clock_tick_time(size_t clock, double tick) {
 /* timeline.rs periodic_schedule_matches_time, retaining the matched ordinal. */
 static double rmc_matching_clock_tick(size_t clock, double t) {
     double period = rmc_clock_period[clock], phase = rmc_clock_phase[clock];
-    if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || t + period < phase) return -1.0;
+    if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || !isfinite(t)) return -1.0;
     double ticks = (t - phase) / period;
     double tick = round(ticks);
-    return tick >= 0.0 && isfinite(tick) && rmc_time_match(ticks, tick) ? tick : -1.0;
+    return tick >= 0.0 && isfinite(tick) && rmc_time_match(rmc_clock_tick_time(clock, tick), t) ? tick : -1.0;
 }
 {%- endif %}
 /* The answer of a time-event query: no event in the window, the next event, or
