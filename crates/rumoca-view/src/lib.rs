@@ -5,6 +5,8 @@ pub mod app;
 mod player;
 #[cfg(feature = "local")]
 pub use player::Player;
+mod motion;
+pub use motion::Tachometers;
 mod pacing;
 pub use pacing::StepPacer;
 pub mod actions;
@@ -121,6 +123,7 @@ pub struct Readout {
     label: &'static str,
     precision: usize,
     pub respawn_delay: f64,
+    rotation: Option<motion::Rotation>,
     factor: f64,
     display_unit: &'static str,
 }
@@ -163,6 +166,13 @@ impl Panel {
             }
             if self.controls[..i].iter().any(|d| d.id == c.id) || c.limit < 0. {
                 return Err(format!("Invalid control {}", c.id));
+            }
+        }
+        for readout in self.readouts {
+            if let Some(motion) = readout.rotation
+                && (motion.link == 0 || motion.repeats == 0)
+            {
+                return Err(format!("Invalid tachometer {}", readout.label));
             }
         }
         Ok(())
@@ -267,7 +277,7 @@ impl Panel {
     fn status(&self, values: &[f64], time: f64) -> String {
         let mut out = String::new();
         for (item, x) in self.readouts.iter().zip(values) {
-            if item.label.is_empty() {
+            if item.label.is_empty() || item.rotation.is_some() {
                 continue;
             }
             let space = match item.display_unit {

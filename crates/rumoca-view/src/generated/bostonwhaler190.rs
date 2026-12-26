@@ -75,6 +75,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "kt",
                 precision: 1,
                 factor: 1.94384449244,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -83,6 +84,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "rpm",
                 precision: 0,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -91,6 +93,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "L",
                 precision: 1,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
         ],

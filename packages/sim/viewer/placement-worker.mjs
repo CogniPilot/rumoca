@@ -1,6 +1,6 @@
 // The solver stays off the render thread. A completed frame acknowledges one step.
 import {beginWorkerJob} from './worker-profile.mjs';
-let player;
+let player, nextDetail = 0;
 
 async function start({entry,version,solids}) {
   if (!/^[a-f0-9]{64}$/.test(entry.sha256) || !/^[a-f0-9]{16}$/.test(version)) {
@@ -31,7 +31,11 @@ function sendFrame(requested,info) {
   job?.finish();
   const wall = (performance.now() - start) / 1000;
   player.observe(dt,wall);
-  postMessage({poses,info,limited:dt < requested,solids:player.active_solids(),time:player.time(),status:player.status()},[poses.buffer]);
+  const swept = player.swept_links();
+  const detail = start >= nextDetail || !dt ? player.instrument_detail() : undefined;
+  if (detail != null) nextDetail = start + 100;
+  postMessage({poses,info,limited:dt < requested,solids:player.active_solids(),
+    time:player.time(),status:player.status(),swept,detail},[poses.buffer]);
 }
 
 self.onmessage = async ({data}) => {

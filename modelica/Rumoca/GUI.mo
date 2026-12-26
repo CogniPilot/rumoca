@@ -33,6 +33,12 @@ package GUI "Shared host actions for simulation viewers"
     parameter Real respawnDelay(unit="s")=0 "For an event timestamp, reset after this delay. Negative timestamps mean no event";
   end Readout;
 
+  record Tachometer "Read shaft speed from an unwrapped angle in radians"
+    extends Readout(final displayUnit="RPM");
+    parameter Integer link(min=1) "One-based rendered link";
+    parameter Integer repeats(min=1)=1 "Identical features per revolution";
+  end Tachometer;
+
   record Widget "A typed control, group or live instrument in a host interface"
     extends Action;
     parameter String section="" "Parent, empty at the root";

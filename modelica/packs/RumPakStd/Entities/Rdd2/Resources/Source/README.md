@@ -4,7 +4,10 @@ Open [RDD2.blend](RDD2.blend) in Blender. Units are metres with X forward,
 Y left and Z up. The origin is the body reference in the source SDF.
 Select individual parts by vertex group in Edit Mode. The airframe uses
 a packed eight-colour palette with a matching roughness and metallic map.
-The two rotors with the same blade pitch share a mesh.
+The two rotors with the same blade pitch share a mesh. Each hub has a
+`_Sharp` child for resolved motion and a normally hidden `_Swept` child
+with opacity sampled from the blade over a full revolution. Leave
+`_Swept` at zero scale when exporting.
 
 Export all five meshes as binary glTF with materials, UVs, normals and
 **+Y Up** to [rdd2.glb](../../../../../../../packages/sim/viewer/assets/rdd2.glb).

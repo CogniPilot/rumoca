@@ -117,6 +117,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "",
                 precision: 0,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -125,6 +126,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "m",
                 precision: 1,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -133,6 +135,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "m/s",
                 precision: 1,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -141,6 +144,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "N",
                 precision: 1,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -149,6 +153,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "%",
                 precision: 1,
                 factor: 100.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -157,7 +162,56 @@ pub(super) fn panel() -> Panel {
                 display_unit: "",
                 precision: 0,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 1.0,
+            },
+            Readout {
+                output_name: "system.bladeAngle[1]",
+                label: "Front right",
+                display_unit: "RPM",
+                precision: 0,
+                factor: 1.0,
+                rotation: Some(crate::motion::Rotation {
+                    link: 1,
+                    repeats: 2,
+                }),
+                respawn_delay: 0.0,
+            },
+            Readout {
+                output_name: "system.bladeAngle[2]",
+                label: "Rear right",
+                display_unit: "RPM",
+                precision: 0,
+                factor: 1.0,
+                rotation: Some(crate::motion::Rotation {
+                    link: 2,
+                    repeats: 2,
+                }),
+                respawn_delay: 0.0,
+            },
+            Readout {
+                output_name: "system.bladeAngle[3]",
+                label: "Rear left",
+                display_unit: "RPM",
+                precision: 0,
+                factor: 1.0,
+                rotation: Some(crate::motion::Rotation {
+                    link: 3,
+                    repeats: 2,
+                }),
+                respawn_delay: 0.0,
+            },
+            Readout {
+                output_name: "system.bladeAngle[4]",
+                label: "Front left",
+                display_unit: "RPM",
+                precision: 0,
+                factor: 1.0,
+                rotation: Some(crate::motion::Rotation {
+                    link: 4,
+                    repeats: 2,
+                }),
+                respawn_delay: 0.0,
             },
         ],
     }

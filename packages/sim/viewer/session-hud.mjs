@@ -254,6 +254,7 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
       hud.paused = paused;
       set('pause',paused);
     },
+    detail:readouts.detail,
     held:readouts.held,
     speed:() => Number(prefs.value('speed')),
     begin:probe,

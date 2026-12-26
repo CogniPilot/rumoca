@@ -19,6 +19,7 @@ pub struct Runtime {
     panel: Panel,
     link_yaw: f32,
     pub time: f64,
+    pub motion: rumoca_view::Tachometers,
     last_reset: u32,
     point: Option<usize>,
     message: String,
@@ -75,6 +76,7 @@ impl Runtime {
         }
         let sample = self.panel.sample(&frame.values)?;
         self.time = frame.time;
+        self.motion.sample(&self.panel, sample.readouts, frame.time);
         let root = *sample.pose;
         *pose = asset_pose(&root, self.link_yaw)?;
         links.0.clear();
@@ -249,6 +251,23 @@ pub struct LinkPoses(pub Vec<Transform>);
 pub struct ArticulatedLink {
     owner: Entity,
     slot: usize,
+    part: Part,
+}
+
+enum Part {
+    Link,
+    Sharp,
+    Swept,
+}
+
+fn link_part(name: &str) -> (&str, Part) {
+    if let Some(root) = name.strip_suffix("_Sharp") {
+        (root, Part::Sharp)
+    } else if let Some(root) = name.strip_suffix("_Swept") {
+        (root, Part::Swept)
+    } else {
+        (name, Part::Link)
+    }
 }
 
 pub fn bind_links(
@@ -267,22 +286,42 @@ pub fn bind_links(
         return;
     }
     for (entity, name) in &nodes {
-        if let Some(slot) = links.iter().position(|link| link == name.as_str())
+        let (root, part) = link_part(name.as_str());
+        if let Some(slot) = links.iter().position(|link| link == root)
             && let Some(owner) = parents.iter_ancestors(entity).find(|e| owners.contains(*e))
         {
             commands
                 .entity(entity)
-                .insert(ArticulatedLink { owner, slot });
+                .insert(ArticulatedLink { owner, slot, part });
         }
     }
 }
-pub fn move_links(owners: Query<&LinkPoses>, mut nodes: Query<(&ArticulatedLink, &mut Transform)>) {
-    for (link, mut t) in &mut nodes {
-        if let Ok(poses) = owners.get(link.owner)
-            && let Some(pose) = poses.0.get(link.slot)
-        {
-            *t = *pose;
+pub fn move_links(
+    s: Res<Picker>,
+    runtime: Res<Runtime>,
+    owners: Query<(&LinkPoses, Has<Subject>)>,
+    mut nodes: Query<(&ArticulatedLink, &mut Transform, &mut Visibility)>,
+) {
+    for (link, mut t, mut visibility) in &mut nodes {
+        let Ok((poses, local)) = owners.get(link.owner) else {
+            continue;
+        };
+        if matches!(link.part, Part::Link) {
+            if let Some(pose) = poses.0.get(link.slot) {
+                *t = *pose;
+            }
+            continue;
         }
+        let swept = local && !s.paused && runtime.motion.swept(link.slot);
+        let visible = matches!(link.part, Part::Swept) == swept;
+        if visible {
+            t.scale = Vec3::ONE;
+        }
+        visibility.set_if_neq(if visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

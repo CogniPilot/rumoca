@@ -13,10 +13,16 @@ function frameBinding({body,entity}, entry) {
     if (!node) throw Error('Missing link ' + name);
     return node;
   });
+  const variants = parts.map((part, slot) => ({
+    slot,
+    sharp: part.getObjectByName(part.name + '_Sharp'),
+    swept: part.getObjectByName(part.name + '_Swept'),
+  })).filter(pair => pair.sharp && pair.swept);
+  for (const {swept} of variants) swept.scale.setScalar(1);
   const update = bindCables(body, entity.visualization?.cables ?? []);
   const link = new T.Object3D(), inverse = new T.Quaternion();
   const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),entity.preview?.yaw ?? glbForward);
-  return values => {
+  function pose(values) {
     linkToScene(values,0,body);
     for (let row = 1; row * 7 < values.length; row++) {
       linkToScene(values,row,link);
@@ -24,7 +30,14 @@ function frameBinding({body,entity}, entry) {
       placeChild(parts[row-1],link,inverse);
     }
     update();
-  };
+  }
+  function exposure(slots) {
+    for (const {slot,sharp,swept} of variants) {
+      swept.visible = slots.includes(slot);
+      sharp.visible = !swept.visible;
+    }
+  }
+  return {pose,exposure};
 }
 
 function bindControls(worker, info, signal, toggle, hud) {
@@ -105,6 +118,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
   const help = document.getElementById('cameraHelp');
   const worker = createProfiledWorker(new URL('./placement-worker.mjs',import.meta.url),placement.entity.name);
   const lifetime = new AbortController();
+  let swept = [];
   let busy = true, paused = false, last, frame, release, message = '';
   function show(text) {
     placement.systemStatus = text;
@@ -137,6 +151,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
   }, stop);
   function display() {
     canvas.dataset.session = paused ? 'paused' : 'live';
+    bind.exposure(paused ? [] : swept);
     hud.pause(paused);
     show((paused ? 'Paused · ' : '') + message);
   }
@@ -145,6 +160,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
     last = undefined;
     release?.();
     display();
+    redraw();
     schedule();
   }
   document.addEventListener('visibilitychange',() => {
@@ -158,7 +174,9 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
     if (data.error) return stop(data.error);
     if (data.phase) return show(data.phase);
     try {
-      bind(data.poses);
+      bind.pose(data.poses);
+      swept = data.swept ?? [];
+      if (data.detail != null) hud.detail(data.detail);
       if (data.info) {
         release = bindControls(worker,data.info,lifetime.signal,toggle,hud);
         hud.connect(release,toggle,() => {
