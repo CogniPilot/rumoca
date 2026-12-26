@@ -155,11 +155,7 @@ impl Context {
         }
 
         let alias_resolved = self.resolve_alias(reference);
-        if alias_resolved != reference && param_names.contains(alias_resolved.as_str()) {
-            return true;
-        }
-
-        false
+        alias_resolved != reference && param_names.contains(alias_resolved.as_str())
     }
 
     pub(crate) fn lookup_enum_reference_candidate(&self, reference: &str) -> Option<String> {

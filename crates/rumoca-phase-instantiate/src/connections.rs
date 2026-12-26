@@ -977,15 +977,8 @@ fn try_select_branch(
     params: &ConnectionEval<'_>,
 ) -> Option<Vec<ast::Equation>> {
     for block in cond_blocks {
-        if let Some(value) = try_eval_bool_expr(&block.cond, &params.bools, &params.integers, scope)
-        {
-            if value {
-                return Some(block.eqs.clone());
-            }
-            // Condition is false, continue to next branch
-        } else {
-            // Condition couldn't be evaluated, give up
-            return None;
+        if try_eval_bool_expr(&block.cond, &params.bools, &params.integers, scope)? {
+            return Some(block.eqs.clone());
         }
     }
 

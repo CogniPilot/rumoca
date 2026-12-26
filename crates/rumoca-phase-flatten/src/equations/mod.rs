@@ -1502,6 +1502,18 @@ fn expand_if_equation(
         return Ok(flattened);
     }
 
+    expand_runtime_if_equation(ctx, cond_blocks, else_block, prefix, span, origin, def_map)
+}
+
+fn expand_runtime_if_equation(
+    ctx: &Context,
+    cond_blocks: &[ast::EquationBlock],
+    else_block: &Option<Vec<ast::Equation>>,
+    prefix: &ast::QualifiedName,
+    span: rumoca_core::Span,
+    origin: &rumoca_ir_flat::EquationOrigin,
+    def_map: Option<&crate::ResolveDefMap>,
+) -> Result<FlattenedEquations, FlattenError> {
     // Non-constant conditions: expand each branch to simple equations first
     // This handles for-equations, nested constant if-equations, etc.
     // A multi-output call's receivers become one row of their own (#1017).

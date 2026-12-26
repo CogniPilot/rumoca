@@ -240,7 +240,7 @@ impl<'m> Substitution<'m> {
         let mut keys = Vec::new();
         for read in reads {
             let access = match read.access {
-                Some(access) => Some(self.interned.id(access).ok_or_else(&overflow)?),
+                Some(access) => Some(self.interned.id(access).ok_or_else(overflow)?),
                 None => None,
             };
             let key = (read.register, access);

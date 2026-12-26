@@ -120,10 +120,11 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             }
             Some(dae::SubscriptView::Index { expression, .. }) => {
                 let register = self.expression(expression, 0)?;
-                let index = self.integer_register(register).map_or_else(
-                    || Ok(solve::TensorIndex::Runtime(register)),
-                    |index| checked_index(index, extent, span).map(solve::TensorIndex::Constant),
-                )?;
+                let index = self
+                    .integer_register(register)
+                    .map_or(Ok(solve::TensorIndex::Runtime(register)), |index| {
+                        checked_index(index, extent, span).map(solve::TensorIndex::Constant)
+                    })?;
                 Ok(solve::TensorUpdateSubscript::Index(index))
             }
             Some(dae::SubscriptView::Slice { expression, .. }) => {
@@ -280,10 +281,11 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                     return Ok((solve::TensorIndex::Constant(index), 0));
                 }
                 let register = self.expression(expression, 0)?;
-                let index = self.integer_register(register).map_or_else(
-                    || Ok(solve::TensorIndex::Runtime(register)),
-                    |index| checked_index(index, extent, span).map(solve::TensorIndex::Constant),
-                )?;
+                let index = self
+                    .integer_register(register)
+                    .map_or(Ok(solve::TensorIndex::Runtime(register)), |index| {
+                        checked_index(index, extent, span).map(solve::TensorIndex::Constant)
+                    })?;
                 Ok((index, 0))
             }
             Some(dae::SubscriptView::Whole { .. }) | None => result_coordinates
@@ -311,10 +313,11 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                         )
                     })?;
                 let register = self.expression(expression, slice_scalar)?;
-                let index = self.integer_register(register).map_or_else(
-                    || Ok(solve::TensorIndex::Runtime(register)),
-                    |index| checked_index(index, extent, span).map(solve::TensorIndex::Constant),
-                )?;
+                let index = self
+                    .integer_register(register)
+                    .map_or(Ok(solve::TensorIndex::Runtime(register)), |index| {
+                        checked_index(index, extent, span).map(solve::TensorIndex::Constant)
+                    })?;
                 Ok((index, consumed))
             }
         }

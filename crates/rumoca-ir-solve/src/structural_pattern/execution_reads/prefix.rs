@@ -218,14 +218,13 @@ mod tests {
         };
         assert!(!proof.prefix(256).unwrap().contains(usize::MAX));
         assert!(proof.prefix(257).unwrap().contains(usize::MAX));
-        assert_eq!(
+        assert!(
             proof
                 .prefix(257)
                 .unwrap()
                 .union_with(&IndexIntervals::default())
                 .intervals()
-                .collect::<Vec<_>>(),
-            [0..=usize::MAX]
+                .eq(std::iter::once(0..=usize::MAX))
         );
     }
 }

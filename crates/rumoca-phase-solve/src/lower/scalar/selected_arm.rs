@@ -153,7 +153,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let mut live = Vec::new();
         let mut fallback_value = fallback;
         let selector = ScalarSelector::from_points(self.view, &self.domain_points);
-        for pair in arm_ids.chunks_exact(2) {
+        for pair in arm_ids.as_chunks::<2>().0 {
             let (condition, value) = (pair[0], pair[1]);
             match selector.translation_guard(condition)? {
                 Some(false) => {}

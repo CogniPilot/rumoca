@@ -476,11 +476,9 @@ fn statement_expressions(statement: &rumoca_core::Statement) -> Vec<&Expression>
             expressions.extend(indices.iter().map(|index| &index.range));
         }
         rumoca_core::Statement::While { block, .. } => expressions.push(&block.cond),
-        rumoca_core::Statement::If {
-            cond_blocks,
-            else_block: _,
-            ..
-        } => expressions.extend(cond_blocks.iter().map(|block| &block.cond)),
+        rumoca_core::Statement::If { cond_blocks, .. } => {
+            expressions.extend(cond_blocks.iter().map(|block| &block.cond))
+        }
         rumoca_core::Statement::When { blocks, .. } => {
             expressions.extend(blocks.iter().map(|block| &block.cond));
         }

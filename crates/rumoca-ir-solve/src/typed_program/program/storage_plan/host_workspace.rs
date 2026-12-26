@@ -112,9 +112,7 @@ impl SolveHostFrameRequest {
         let (register_frames, payload_frames) = rest.split_at(registers.len());
         // Only frame registers keep the cells they own in the shared prefix.
         let shared = (0..registers.len())
-            .map(|index| {
-                Some(cells?.offsets()[index]? as usize).filter(|_| register_frames[index] != 0)
-            })
+            .map(|index| (register_frames[index] != 0).then_some(cells?.offsets()[index]? as usize))
             .collect::<Vec<_>>();
         let prefix = shared_extent(&shared, register_frames)?;
         let lifetimes = std::iter::once(prefix)

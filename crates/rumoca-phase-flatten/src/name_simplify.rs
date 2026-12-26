@@ -468,8 +468,7 @@ fn remap_expression_with_locals(
             remap_expression_with_locals(value, ctx, locals)?;
             remap_string_conversion_format(format, ctx, locals)?;
         }
-        rumoca_core::Expression::Literal { value: _, .. }
-        | rumoca_core::Expression::Empty { .. } => {}
+        rumoca_core::Expression::Literal { .. } | rumoca_core::Expression::Empty { .. } => {}
         rumoca_core::Expression::If {
             branches,
             else_branch,

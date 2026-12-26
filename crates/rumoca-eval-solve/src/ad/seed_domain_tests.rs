@@ -121,7 +121,7 @@ fn partially_active_tensor_loads_split_at_domain_boundaries_without_scalar_opera
         let y = (0..count + 3).map(|i| i as f64).collect::<Vec<_>>();
         let seed = vec![2.0; count + 3];
         let output = evaluate(&block, &y, &[], 0.0, &seed);
-        for (offset, pair) in output.chunks_exact(2).enumerate() {
+        for (offset, pair) in output.as_chunks::<2>().0.iter().enumerate() {
             let coordinate = offset + 3;
             assert_eq!(pair[0], y[coordinate]);
             assert_eq!(

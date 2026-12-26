@@ -112,7 +112,9 @@ fn only_call_assertion_roots(program: &[LinearOp]) -> bool {
         return false;
     }
     outputs[1..]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .all(|(offset, ops)| {
             matches!(

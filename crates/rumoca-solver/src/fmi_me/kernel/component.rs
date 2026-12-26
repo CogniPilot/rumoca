@@ -1546,9 +1546,8 @@ impl SolveMeKernel {
     }
 
     fn take_pending_event_root_overrides(&mut self) -> Vec<(usize, f64)> {
-        let pending = self.pending_root_crossings.drain(..).collect::<Vec<_>>();
-        pending
-            .iter()
+        self.pending_root_crossings
+            .drain(..)
             .map(|crossing| (crossing.index, crossing.post_relation_memory_value))
             .collect()
     }

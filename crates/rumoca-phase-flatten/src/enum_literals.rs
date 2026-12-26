@@ -349,8 +349,7 @@ fn canonicalize_expr(
         rumoca_core::Expression::FieldAccess { base, .. } => {
             canonicalize_expr(base, enum_literals, variable_names);
         }
-        rumoca_core::Expression::Literal { value: _, .. }
-        | rumoca_core::Expression::Empty { .. } => {}
+        rumoca_core::Expression::Literal { .. } | rumoca_core::Expression::Empty { .. } => {}
     }
 }
 

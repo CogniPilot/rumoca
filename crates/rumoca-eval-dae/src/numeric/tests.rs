@@ -239,7 +239,9 @@ fn array_update_evaluates_whole_and_slice_selections_row_major() {
         dae.expressions(|expressions| {
             let values = real_literals(expressions, at, 1..=6)?;
             let rows = values
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|row| expressions.at(at).array(row.iter().copied()))
                 .collect::<Result<Vec<_>, _>>()?;
             let matrix = expressions.at(at).array(rows)?;
@@ -504,7 +506,9 @@ fn checked_transpose_permutes_nonsquare_and_rank_three_row_major_values() {
         dae.expressions(|expressions| {
             let matrix_values = real_literals(expressions, at, 1..=6)?;
             let matrix_rows = matrix_values
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|row| expressions.at(at).array(row.iter().copied()))
                 .collect::<Result<Vec<_>, _>>()?;
             let matrix = expressions.at(at).array(matrix_rows)?;
@@ -514,11 +518,15 @@ fn checked_transpose_permutes_nonsquare_and_rank_three_row_major_values() {
 
             let tensor_values = real_literals(expressions, at, 1..=12)?;
             let vectors = tensor_values
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|values| expressions.at(at).array(values.iter().copied()))
                 .collect::<Result<Vec<_>, _>>()?;
             let matrices = vectors
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|rows| expressions.at(at).array(rows.iter().copied()))
                 .collect::<Result<Vec<_>, _>>()?;
             let tensor = expressions.at(at).array(matrices)?;
@@ -1396,7 +1404,9 @@ fn an_integer_written_into_a_real_array_is_a_real_element() {
         dae.expressions(|expressions| {
             let values = real_literals(expressions, at, 1..=4)?;
             let rows = values
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|row| expressions.at(at).array(row.iter().copied()))
                 .collect::<Result<Vec<_>, _>>()?;
             let matrix = expressions.at(at).array(rows)?;

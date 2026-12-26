@@ -1283,15 +1283,16 @@ fn rebuild_conditional<'dae>(
     let Some((&fallback, branch_operands)) = operands.split_last() else {
         return Err(invalid_arity(1, 0, provenance));
     };
-    if branch_operands.len() % 2 != 0 {
+    let (pairs, remainder) = branch_operands.as_chunks::<2>();
+    if !remainder.is_empty() {
         return Err(invalid_arity(
             branch_operands.len() + 1,
             operands.len(),
             provenance,
         ));
     }
-    let branches = branch_operands
-        .chunks_exact(2)
+    let branches = pairs
+        .iter()
         .map(|pair| {
             Ok((
                 mapped(&ids.expressions, pair[0], "expression", provenance)?,
@@ -1396,8 +1397,8 @@ fn reconstruct_relations<'dae>(
     dae: &mut DaeConstruction<'dae>,
     ids: &mut WireIds<'dae>,
 ) -> Result<(), DaeConstructionError> {
-    for index in 0..wire.relations.len() {
-        let id = match &wire.relations[index] {
+    for (index, entry) in wire.relations.iter().enumerate() {
+        let id = match entry {
             RelationEntryWire::Relation {
                 expression,
                 provenance,
@@ -1466,8 +1467,8 @@ fn reconstruct_roots<'dae>(
     dae: &mut DaeConstruction<'dae>,
     ids: &mut WireIds<'dae>,
 ) -> Result<(), DaeConstructionError> {
-    for index in 0..wire.roots.len() {
-        match &wire.roots[index] {
+    for (index, entry) in wire.roots.iter().enumerate() {
+        match entry {
             RootEntryWire::Root {
                 relation,
                 activation,
