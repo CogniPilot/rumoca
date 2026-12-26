@@ -4,12 +4,25 @@ use egui_software_backend::ColorFieldOrder;
 use std::{num::NonZeroU32, sync::Arc};
 use winit::window::Window;
 
+#[cfg(not(target_arch = "wasm32"))]
+type CpuSurface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
+#[cfg(target_arch = "wasm32")]
+use super::canvas::Canvas as CpuSurface;
+
 pub enum Surface {
-    Cpu(softbuffer::Surface<Arc<Window>, Arc<Window>>, Box<Raster>),
+    Cpu(CpuSurface, Box<Raster>),
     #[cfg(feature = "gpu")]
     Gpu(Box<egui_wgpu::winit::Painter>),
 }
 impl Surface {
+    #[cfg(target_arch = "wasm32")]
+    pub fn cpu(window: &Arc<Window>) -> super::Result<Self> {
+        Ok(Self::Cpu(
+            CpuSurface::new(window)?,
+            Box::new(Raster::new(ColorFieldOrder::Rgba)),
+        ))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn cpu(window: &Arc<Window>) -> super::Result<Self> {
         let display = softbuffer::Context::new(window.clone())?;
         let surface = softbuffer::Surface::new(&display, window.clone())?;
@@ -53,6 +66,9 @@ impl Surface {
         output: FullOutput,
     ) -> super::Result<()> {
         match self {
+            #[cfg(target_arch = "wasm32")]
+            Self::Cpu(surface, renderer) => surface.present(renderer, ctx, output)?,
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Cpu(surface, renderer) => {
                 let mut buffer = surface.buffer_mut()?;
                 let size = [buffer.width().get(), buffer.height().get()];

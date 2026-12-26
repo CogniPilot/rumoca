@@ -82,22 +82,24 @@ fn resize_keeps_actions_visible_at_every_text_size_and_density() {
         vec2(880., 690.),
         vec2(1920., 1080.),
     ];
-    for field in FIELDS.iter() {
-        let Kind::Scale(scales) = field.kind else {
-            continue;
+    let scales = FIELDS
+        .iter()
+        .find_map(|field| match field.kind {
+            Kind::Scale(options) => Some(options),
+            _ => None,
+        })
+        .expect("text scale options");
+    for scale in scales {
+        let settings = Settings {
+            scale: scale.value.into(),
+            ..Settings::default()
         };
-        for scale in scales {
-            let settings = Settings {
-                scale: scale.value.into(),
-                ..Settings::default()
-            };
-            let mut panel = display(&settings);
-            for dpi in [1., 1.25, 1.5, 2., 3.] {
-                for size in sizes {
-                    let mut output = frame(&ctx, &mut panel, size, dpi, vec![]);
-                    output.textures_delta.clear();
-                    assert_eq!(output.pixels_per_point, dpi);
-                }
+        let mut panel = display(&settings);
+        for dpi in [1., 1.25, 1.5, 2., 3.] {
+            for size in sizes {
+                let mut output = frame(&ctx, &mut panel, size, dpi, vec![]);
+                output.textures_delta.clear();
+                assert_eq!(output.pixels_per_point, dpi);
             }
         }
     }
@@ -194,4 +196,54 @@ fn rate_counts_frame_intervals_over_elapsed_time() {
     assert_eq!(rate.sample(3.5), Some(60));
     assert_eq!(rate.sample(3.9), Some(60));
     assert_eq!(rate.sample(4.), Some(4));
+}
+
+#[test]
+fn new_counter_glyphs_stay_local_and_changed_images_repaint() {
+    let ctx = context();
+    let mut raster = Raster::new(ColorFieldOrder::Rgba);
+    let mut pixels = vec![[0; 4]; 800 * 600];
+    let mut icon = ctx.load_texture(
+        "icon",
+        egui::ColorImage::filled([4, 4], egui::Color32::WHITE),
+        Default::default(),
+    );
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+    for step in 0..3 {
+        if step == 2 {
+            icon.set(
+                egui::ColorImage::filled([4, 4], egui::Color32::RED),
+                Default::default(),
+            );
+        }
+        let raw = RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(raw, |ui| {
+            let painter = ui.painter();
+            painter.rect_filled(screen, 0., egui::Color32::BLACK);
+            painter.image(
+                icon.id(),
+                Rect::from_min_size(Pos2::ZERO, vec2(40., 40.)),
+                Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+            painter.text(
+                egui::pos2(780., 30.),
+                egui::Align2::RIGHT_CENTER,
+                if step == 0 { "60" } else { "59" },
+                egui::FontId::monospace(14.),
+                egui::Color32::WHITE,
+            );
+        });
+        let area = raster
+            .draw(&ctx, output, &mut pixels, [800, 600], true)
+            .unwrap();
+        match step {
+            1 => assert!(area.x > 720 && area.height.get() < 40),
+            2 => assert_eq!(pixels[20 * 800 + 20], egui::Color32::RED.to_array()),
+            _ => {}
+        }
+    }
 }

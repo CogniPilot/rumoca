@@ -151,19 +151,25 @@ impl Scenery {
                 self.capacity
             ));
         }
+        self.write_changes(inputs);
+        std::mem::swap(&mut self.active, &mut self.pending);
+        self.last = Some(point);
+        Ok(())
+    }
+    fn write_changes(&self, inputs: &mut Vec<(String, f64)>) {
         let full = self.last.is_none();
         for i in 0..self.active.len().max(self.pending.len()) {
             let prev = self.active.get(i).unwrap_or(&[0.; 7]);
             let next = self.pending.get(i).unwrap_or(&[0.; 7]);
-            for (j, &value) in next.iter().enumerate() {
-                if prev[j] != value || (full && value != 0.) {
-                    inputs.push((format!("placedObstacles[{},{}]", i + 1, j + 1), value));
-                }
+            let changes = next
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(j, value)| prev[j] != value || (full && value != 0.));
+            for (j, value) in changes {
+                inputs.push((format!("placedObstacles[{},{}]", i + 1, j + 1), value));
             }
         }
-        std::mem::swap(&mut self.active, &mut self.pending);
-        self.last = Some(point);
-        Ok(())
     }
 }
 

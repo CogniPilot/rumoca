@@ -1,3 +1,5 @@
+#[cfg(target_arch = "wasm32")]
+mod canvas;
 mod description;
 mod dialog;
 #[cfg(test)]
@@ -44,6 +46,18 @@ struct FrameRate {
 }
 
 impl FrameRate {
+    fn label(&mut self, ui: &Ui, device: &str, enabled: bool) -> String {
+        if !enabled {
+            *self = Self::default();
+            return device.to_owned();
+        }
+        ui.ctx().request_repaint();
+        match self.sample(ui.input(|i| i.time)) {
+            Some(fps) => format!("{device}   {fps} FPS"),
+            None => device.to_owned(),
+        }
+    }
+
     fn sample(&mut self, now: f64) -> Option<u32> {
         let elapsed = now - *self.start.get_or_insert(now);
         if elapsed >= 0.5 {
@@ -143,15 +157,7 @@ impl View {
                 FontId::proportional(19.),
                 t.text,
             );
-            let mut device = self.target.name().to_owned();
-            if settings.stats {
-                if let Some(fps) = self.rate.sample(ui.input(|i| i.time)) {
-                    device.push_str(&format!("   {fps} FPS"));
-                }
-                ui.ctx().request_repaint();
-            } else {
-                self.rate = FrameRate::default();
-            }
+            let device = self.rate.label(ui, self.target.name(), settings.stats);
             p.text(
                 rect.right_top() + vec2(-22., 32.),
                 Align2::RIGHT_CENTER,

@@ -35,10 +35,10 @@ struct Key(&'static str);
 
 impl Key {
     fn held(&self, keys: &impl Buttons) -> bool {
-        !self.0.is_empty() && (keys.held(&self.0) || keys.tapped(&self.0))
+        !self.0.is_empty() && (keys.held(self.0) || keys.tapped(self.0))
     }
     fn tapped(&self, keys: &impl Buttons) -> bool {
-        !self.0.is_empty() && keys.tapped(&self.0)
+        !self.0.is_empty() && keys.tapped(self.0)
     }
     fn label(&self) -> &str {
         match self.0 {
@@ -153,10 +153,11 @@ impl Panel {
 
     fn validate(&self) -> Result<(), String> {
         for (i, c) in self.controls.iter().enumerate() {
-            for reference in [c.requires_input, c.inhibited_by] {
-                if !reference.is_empty() && !self.controls.iter().any(|d| d.id == reference) {
-                    return Err(format!("Unknown dependency {reference} in {}", c.id));
-                }
+            if let Some(reference) = [c.requires_input, c.inhibited_by]
+                .into_iter()
+                .find(|id| !id.is_empty() && !self.controls.iter().any(|d| d.id == *id))
+            {
+                return Err(format!("Unknown dependency {reference} in {}", c.id));
             }
             if self.controls[..i].iter().any(|d| d.id == c.id) || c.limit < 0. {
                 return Err(format!("Invalid control {}", c.id));
@@ -218,23 +219,26 @@ impl Panel {
         for c in &mut self.controls {
             c.sample(keys, shift, dt);
         }
-        // Resolve interlocks after all gestures, independent of declaration order.
         for _ in 0..self.controls.len() {
-            let mut changed = false;
-            for i in 0..self.controls.len() {
-                let c = &self.controls[i];
-                let blocked = (!c.requires_input.is_empty() && !self.active(c.requires_input))
-                    || (!c.inhibited_by.is_empty() && self.active(c.inhibited_by));
-                if blocked && c.value != 0. {
-                    self.controls[i].value = 0.;
-                    changed = true;
-                }
-            }
-            if !changed {
+            if !self.resolve_interlocks() {
                 break;
             }
         }
         false
+    }
+
+    fn resolve_interlocks(&mut self) -> bool {
+        let mut changed = false;
+        for i in 0..self.controls.len() {
+            let c = &self.controls[i];
+            let blocked = (!c.requires_input.is_empty() && !self.active(c.requires_input))
+                || (!c.inhibited_by.is_empty() && self.active(c.inhibited_by));
+            if blocked && c.value != 0. {
+                self.controls[i].value = 0.;
+                changed = true;
+            }
+        }
+        changed
     }
     pub fn inputs(&self) -> Vec<(String, f64)> {
         self.controls

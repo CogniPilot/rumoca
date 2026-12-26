@@ -52,7 +52,7 @@ serde-wasm-bindgen = { version = "0.6", optional = true }
 wasm-bindgen = { version = "=0.2.126", optional = true }
 getrandom = { version = "0.3", optional = true, features = ["wasm_js"] }
 wasm-bindgen-futures = { version = "0.4", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["console", "HtmlCanvasElement", "Window", "Document", "Storage", "Location", "UrlSearchParams"] }
+web-sys = { version = "0.3", optional = true, features = ["console", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData", "Window", "Document", "Storage", "Location", "UrlSearchParams"] }
 
 [profile.dev]
 debug = 0

@@ -1,4 +1,4 @@
-use egui::{Context, FullOutput, Rect, epaint::ClippedShape, pos2};
+use egui::{Context, FullOutput, Rect, TextureId, TexturesDelta, epaint::ClippedShape, pos2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use softbuffer::Rect as Damage;
 use std::num::NonZeroU32;
@@ -29,8 +29,10 @@ impl Raster {
         retained: bool,
     ) -> Option<Damage> {
         let scale = frame.pixels_per_point;
-        let reuse =
-            retained && self.size == size && self.scale == scale && frame.textures_delta.is_empty();
+        let reuse = retained
+            && self.size == size
+            && self.scale == scale
+            && append_only(&frame.textures_delta);
         let region = if reuse {
             changes(&self.previous, &frame.shapes)
         } else {
@@ -40,7 +42,15 @@ impl Raster {
         self.scale = scale;
         self.previous = frame.shapes;
 
-        let area = pixel_bounds(region, scale, size)?;
+        let Some(area) = pixel_bounds(region, scale, size) else {
+            if !frame.textures_delta.is_empty() {
+                let mut buffer = BufferMutRef::new(pixels, size[0] as usize, size[1] as usize);
+                self.painter
+                    .render(&mut buffer, &[], &frame.textures_delta, scale);
+                frame.textures_delta.clear();
+            }
+            return None;
+        };
         let clip = Rect::from_min_max(
             pos2(area.x as f32, area.y as f32) / scale,
             pos2(
@@ -48,7 +58,7 @@ impl Raster {
                 (area.y + area.height.get()) as f32,
             ) / scale,
         );
-        let visible = self
+        let visible: Vec<_> = self
             .previous
             .iter()
             .filter(|s| bounds(s).expand(2. / scale).intersects(clip))
@@ -64,6 +74,14 @@ impl Raster {
         frame.textures_delta.clear();
         Some(area)
     }
+}
+
+fn append_only(textures: &TexturesDelta) -> bool {
+    // Partial updates of egui's font atlas append glyphs. Repacking replaces the whole atlas.
+    textures.free.is_empty()
+        && textures.set.iter().all(|(id, updates)| {
+            *id == TextureId::default() && updates.iter().all(|update| !update.is_whole())
+        })
 }
 
 fn bounds(shape: &ClippedShape) -> Rect {
