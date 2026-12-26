@@ -1,7 +1,6 @@
 use super::{Action, Catalog, Picker, Screen, ui::*};
 use bevy::prelude::*;
 
-#[path = "generated.rs"]
 mod generated;
 use super::RenderMode;
 use generated::{LAUNCHER, RENDERERS};

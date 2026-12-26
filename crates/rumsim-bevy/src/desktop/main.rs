@@ -7,15 +7,10 @@ use rumsim_bevy::renderer;
 use rumsim_bevy::{EntityPose, Result, SimulationEntity, apply_frame, fmu::Simulation};
 use std::{io, path::Path};
 
-#[path = "desktop/assets.rs"]
 mod assets;
-#[path = "desktop/instances.rs"]
 mod instances;
-#[path = "desktop/launch/mod.rs"]
 mod launch;
-#[path = "desktop/runner.rs"]
 mod runner;
-#[path = "desktop/terrain.rs"]
 mod terrain;
 
 use rumsim_bevy::hud::{ViewerAction, ViewerHud, ViewerHudPlugin};

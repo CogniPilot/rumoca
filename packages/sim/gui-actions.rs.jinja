@@ -1,4 +1,6 @@
 // Generated from Rumoca.GUI.Default by Rumoca.
+use serde::{Deserialize, Serialize};
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialOrd, Ord, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Id {

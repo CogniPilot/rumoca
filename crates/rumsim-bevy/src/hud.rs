@@ -1,8 +1,9 @@
 use bevy::{prelude::*, reflect::enums::Enum};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{collections::BTreeMap, sync::LazyLock};
 
-include!("hud_ids.rs");
+mod ids;
+pub use ids::Id;
 
 #[derive(Deserialize)]
 pub struct Choice {

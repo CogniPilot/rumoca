@@ -31,6 +31,7 @@ development environment with a C compiler, `zip`, and libclang for `fmi-sys`.
 demo=examples/bevy-world/target/fmu-demo
 rumoca compile examples/bevy-world/BevyWorld.mo --model BevyWorld \
   --source-root modelica/Rumoca/Simulation/Core/package.mo \
+  --source-root modelica/Rumoca/Simulation/Systems/Render.mo \
   --source-root "$MSL/Modelica/Icons.mo" --target fmi3 -o "$demo"
 headers="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers"
 (

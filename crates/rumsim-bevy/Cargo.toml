@@ -13,18 +13,18 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 camera = ["bevy/bevy_camera"]
-native-fmi = ["dep:fmi-sys", "dep:roxmltree", "dep:tempfile", "dep:zip"]
+native-fmi = ["dep:fmi", "dep:roxmltree", "dep:tempfile", "dep:zip"]
 hud = ["bevy/ui_picking", "bevy/bevy_ui", "bevy/bevy_ui_render", "bevy/default_font"]
 web = ["hud", "bevy/bevy_log", "bevy/bevy_winit", "bevy/webgpu", "dep:wasm-bindgen"]
 web-pbr = ["bevy/bevy_log", "bevy/bevy_pbr", "bevy/bevy_winit", "bevy/webgpu", "dep:wasm-bindgen"]
 web-scene = ["web-pbr"]
 web-ocean = ["hud", "web-pbr", "bevy/bevy_gltf", "bevy/png", "bevy/reflect_auto_register"]
 multiplayer = ["dep:tryst", "dep:tokio", "dep:http"]
-desktop = ["dep:dirs", "dep:rumsim-session", "dep:sha2", "dep:clap", "native-fmi", "multiplayer", "camera", "bevy/bevy_pbr", "hud", "bevy/bevy_gltf", "bevy/bevy_log", "bevy/bevy_winit", "bevy/mesh_picking", "bevy/png", "bevy/reflect_auto_register", "bevy/webp", "bevy/jpeg", "bevy/multi_threaded", "bevy/x11"]
+desktop = ["dep:rumoca-core", "dep:dirs", "dep:rumsim-session", "dep:sha2", "dep:clap", "native-fmi", "multiplayer", "camera", "bevy/bevy_pbr", "hud", "bevy/bevy_gltf", "bevy/bevy_log", "bevy/bevy_winit", "bevy/mesh_picking", "bevy/png", "bevy/reflect_auto_register", "bevy/webp", "bevy/jpeg", "bevy/multi_threaded", "bevy/x11"]
 
 [[bin]]
 name = "rumsim"
-path = "src/main.rs"
+path = "src/desktop/main.rs"
 required-features = ["desktop"]
 
 [[bin]]
@@ -33,6 +33,7 @@ path = "../../examples/bevy-world/headless.rs"
 required-features = ["native-fmi"]
 
 [dependencies]
+rumoca-core = { path = "../rumoca-core", optional = true }
 sha2 = { version = "0.10", optional = true }
 rumsim-session = { path = "../rumsim-session", optional = true }
 bevy = { version = "=0.20.0", default-features = false, features = ["std"] }
@@ -46,7 +47,7 @@ clap = { optional = true, version = "4.6", features = ["derive"] }
 http = { optional = true, version = "1" }
 tryst = { optional = true, version = "=0.1.0" }
 tokio = { optional = true, version = "1.53", features = ["rt", "sync", "time", "macros"] }
-fmi-sys = { optional = true, version = "=0.6.0", default-features = false, features = ["fmi3"] }
+fmi = { optional = true, version = "=0.8.0", default-features = false, features = ["fmi3"] }
 roxmltree = { optional = true, version = "0.21" }
 tempfile = { optional = true, version = "3" }
 zip = { optional = true, version = "8", default-features = false, features = ["deflate"] }

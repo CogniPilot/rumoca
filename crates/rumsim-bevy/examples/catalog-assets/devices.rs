@@ -38,7 +38,7 @@ fn strip(m: &mut Mesh, coat: u32, width: f32, height: f32, face: f32, depth: f32
         );
     }
 }
-pub fn depth_camera([w, h, d]: [f32; 3], baseline: f32) -> Mesh {
+pub(super) fn depth_camera([w, h, d]: [f32; 3], baseline: f32) -> Mesh {
     let mut m = Mesh::default();
     strip(&mut m, METAL, w, h, -1., d - 1.);
     strip(&mut m, TRIM, w - 1.5, h - 1.5, -0.5, 0.55);
@@ -63,7 +63,7 @@ pub fn depth_camera([w, h, d]: [f32; 3], baseline: f32) -> Mesh {
     m.drum(TRIM, [-0.53 * d, -h / 2., 0.], Vec3::Y, 3., 0.6);
     m
 }
-pub fn lidar() -> Mesh {
+pub(super) fn lidar() -> Mesh {
     let mut m = Mesh::default();
     for (paint, y, r, h) in [
         (BODY, 3., 31., 6.),
@@ -85,7 +85,7 @@ pub fn lidar() -> Mesh {
     m.block(0x20c8ba, [31., 15., 0.], [0.4, 2., 5.]);
     m
 }
-pub fn turret() -> Mesh {
+pub(super) fn turret() -> Mesh {
     let mut m = Mesh::default();
     for (y, r, h, paint) in [
         (14., 84., 28., METAL),

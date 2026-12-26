@@ -3,6 +3,7 @@ use super::{
     binding::Binding,
     catalog::{Point, Tile},
 };
+use rumoca_core::is_plain_class_path;
 use rumsim_session::Outputs;
 use rumsim_session::scenery::{Scenery, placement_rows};
 use serde_json::{Value, json};
@@ -38,36 +39,33 @@ impl Point {
         let [east, north, up] = self.position;
         let heading = self.compass();
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid catalog placement");
-        let valid = |class: &str| class.split('.').all(valid_identifier);
         if ![east, north, up, heading].into_iter().all(f32::is_finite) {
             return Err(invalid());
         }
         let pose = format!("positionENU={{{east},{north},{up}}},heading={heading}");
         let base = match binding {
-            Binding::Preset { model, world: None } if valid(model) => format!("{model}({pose})"),
+            Binding::Preset { model, world: None } if is_plain_class_path(model) => {
+                format!("{model}({pose})")
+            }
             Binding::Preset {
                 model,
                 world: Some(world),
-            } if valid(model) && valid(world) => {
+            } if is_plain_class_path(model) && is_plain_class_path(world) => {
                 format!("{model}(redeclare model Environment = {world},{pose})")
             }
-            Binding::Standalone { world, system } if valid(world) && valid(system) => format!(
-                "Rumoca.Simulation.Robotics.Scenario(redeclare model Environment = {world},\n    redeclare model PlatformType = {system}, system(spawn({pose})))"
-            ),
+            Binding::Standalone { world, system }
+                if is_plain_class_path(world) && is_plain_class_path(system) =>
+            {
+                format!(
+                    "Rumoca.Simulation.Robotics.Scenario(redeclare model Environment = {world},\n    redeclare model PlatformType = {system}, system(spawn({pose})))"
+                )
+            }
             _ => return Err(invalid()),
         };
         Ok(format!(
             "model PlacementScene\n  extends {base};\nend PlacementScene;\n"
         ))
     }
-}
-
-fn valid_identifier(value: &str) -> bool {
-    let mut chars = value.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 pub struct Session {
