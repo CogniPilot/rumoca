@@ -101,7 +101,7 @@ For the Linux example and FMU build instructions, see the
 chapter. After building the sample FMU, run it from the repository root.
 
 ```bash
-cargo run --locked --manifest-path crates/rumsim-bevy/Cargo.toml \
+cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
   --features native-fmi --bin rumoca-bevy-world -- \
   path/to/BevyWorld-native.fmu drive 1.25
 ```

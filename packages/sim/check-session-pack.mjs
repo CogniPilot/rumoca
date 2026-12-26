@@ -58,8 +58,8 @@ await addSessions((name,asset) => {
   if (name === 'sessions/index.json') index = JSON.parse(asset.text());
 }, folder, runtime);
 
-const {default:init, Player} = await import(pathToFileURL(resolve(runtime,'rumsim_session.js')));
-await init({module_or_path:await readFile(resolve(runtime,'rumsim_session_bg.wasm'))});
+const {default:init, Player} = await import(pathToFileURL(resolve(runtime,'rumoca_view.js')));
+await init({module_or_path:await readFile(resolve(runtime,'rumoca_view_bg.wasm'))});
 const sites = [];
 for (const entry of index.placements) {
   const {world,entity,spawn,sha256} = entry;

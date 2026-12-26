@@ -23,7 +23,7 @@ Edit the [GUI records](../../../../modelica/Rumoca/GUI.mo) for shared behavior o
 ```sh
 cargo sim-gui --entity Rdd2
 cargo sim-gui --check
-cargo test --locked --manifest-path crates/rumsim-session/Cargo.toml
+cargo test --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-features
 ```
 
 The [generator](../../../../crates/rumoca/examples/sim_gui.rs) uses this checkout's compiler. It reads only GUI and control declarations, so it works without the Modelica Standard Library. [The entity template](../../../../packages/sim/gui-controls.json.jinja) projects the flattened records into `packages/sim/viewer/gui-rdd2.json`. Commit the generated output together with the source. Run `cargo sim-gui` without an entity to refresh all panels, the launcher and shared actions.
@@ -35,8 +35,8 @@ Build the compiler and player from the same revision. Install MSL 4.1.0 and put 
 ```sh
 cargo build --locked -p rumoca
 node modelica/packs/assemble-library.mjs target/gui-library --builtin
-cargo run --locked --manifest-path crates/rumsim-bevy/Cargo.toml \
-  --features desktop --bin rumsim -- --world Ocean --entity Rdd2 --spawn launch \
+cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
+  --features desktop --bin rumoca-bevy -- --world Ocean --entity Rdd2 --spawn launch \
   --modelica target/gui-library --rumoca "$PWD/target/debug/rumoca" \
   --prepare-session target/gui-sessions
 ```
@@ -44,10 +44,10 @@ cargo run --locked --manifest-path crates/rumsim-bevy/Cargo.toml \
 This command prepares a session without opening a window. The browser player requires the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` CLI version pinned by the player.
 
 ```sh
-cargo build --locked --release --manifest-path crates/rumsim-session/Cargo.toml \
-  --features browser --target wasm32-unknown-unknown --target-dir target/gui-wasm
+cargo build --locked --release --lib --manifest-path crates/rumoca-view/Cargo.toml \
+  --no-default-features --features browser --target wasm32-unknown-unknown --target-dir target/gui-wasm
 wasm-bindgen --target web --out-dir target/gui-player \
-  target/gui-wasm/wasm32-unknown-unknown/release/rumsim_session.wasm
+  target/gui-wasm/wasm32-unknown-unknown/release/rumoca_view.wasm
 node packages/sim/check-session-pack.mjs "$PWD/target/debug/rumoca" \
   target/gui-sessions target/gui-player --match Rdd2 --report target/gui-report.json
 ```

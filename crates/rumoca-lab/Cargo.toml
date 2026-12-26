@@ -7,36 +7,14 @@ edition = "2024"
 rust-version = "1.98"
 license = "Apache-2.0"
 publish = false
-description = "Native Rust host for Rumoca simulations"
-
-[lib]
-crate-type = ["cdylib", "rlib"]
+description = "Modelica editor and simulation workbench using Rumoca View"
 
 [features]
 default = ["gpu"]
-gpu = ["dep:egui-wgpu"]
+gpu = ["rumoca-view/gpu"]
 
 [dependencies]
-egui = { version = "0.38.1", default-features = false, features = ["serde"] }
-egui-winit = { version = "0.38.1", default-features = false, features = ["wayland", "x11"] }
-egui-wgpu = { version = "0.38.1", features = ["winit", "x11", "wayland"], optional = true }
-hdrshot-egui-backend = "0.3"
-winit = "0.30"
-softbuffer = "0.4"
-bytemuck = "1"
-image = {version = "0.25", default-features = false, features = ["png"]}
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-dirs = "6"
-pollster = "0.4"
-clap = {version = "4.6", features = ["derive"]}
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = "=0.2.126"
-wasm-bindgen-futures = "0.4"
-web-sys = {version = "0.3", features = ["console", "HtmlCanvasElement", "Window", "Document", "Storage", "Location", "UrlSearchParams"]}
+rumoca-view = { path = "../rumoca-view", default-features = false, features = ["window"] }
 
 [profile.dev]
 debug = 0

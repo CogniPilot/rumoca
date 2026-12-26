@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use rumsim_bevy::{Result, SimulationEntity, apply_frame, fmu::Simulation};
+use rumoca_bevy::{Result, SimulationEntity, apply_frame, fmu::Simulation};
 use std::{
     io,
     path::Path,

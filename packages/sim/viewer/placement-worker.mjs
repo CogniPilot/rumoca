@@ -7,7 +7,7 @@ async function start({entry,version,solids}) {
     throw Error('Invalid session identity.');
   }
   const url = new URL('./sessions/',import.meta.url);
-  const module = await import(new URL(version + '/rumsim_session.js',url).href);
+  const module = await import(new URL(version + '/rumoca_view.js',url).href);
   const [response] = await Promise.all([fetch(new URL(entry.sha256 + '.rumsim',url)),module.default()]);
   if (!response.ok) throw Error('Could not load the prepared model.');
   const bytes = new Uint8Array(await response.arrayBuffer());

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 const PACK: &str = "modelica/packs/RumPakStd";
 const VIEWER: &str = "packages/sim/viewer";
-const BEVY: &str = "crates/rumsim-bevy/src";
+const BEVY: &str = "crates/rumoca-bevy/src";
 
 #[derive(Parser)]
 #[command(about = "Generate the simulator GUI from Rumoca.GUI and entity controls")]

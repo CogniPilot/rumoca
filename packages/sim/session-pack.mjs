@@ -27,7 +27,7 @@ async function manifest(folder, file) {
 export async function addSessions(add, folder, player) {
   if (!folder && !player) return;
   if (!folder || !player) throw Error('Supply --sessions and --session-player together.');
-  const names = ['rumsim_session.js', 'rumsim_session_bg.wasm'];
+  const names = ['rumoca_view.js', 'rumoca_view_bg.wasm'];
   const runtime = createHash('sha256');
   for (const name of names) runtime.update(await fileDigest(resolve(player,name)));
   const version = runtime.digest('hex').slice(0,16);

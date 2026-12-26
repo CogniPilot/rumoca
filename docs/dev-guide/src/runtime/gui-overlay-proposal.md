@@ -44,7 +44,7 @@ Modelica packs    Rumoca.GUI    component and system declarations
 | `rumoca-lab` | Editor, compiler integration, projects, debugging and the embedded viewer | Lab depends on the viewer in one direction |
 | `rumoca-bevy` | Optional engine integrations | No application dependency on this plugin |
 
-Use **Rumoca Sim** as the product name and keep `/sim/` as the browser entry. Retain `rumoca-sim` as the existing library. Put the small standalone executable in the viewer package. Keep the generic session interfaces usable with desktop, browser and graphics features disabled. Start with modules and feature gates. A further crate boundary needs a concrete consumer and a measurable dependency benefit. Migrate the existing `rumsim-session` and `rumsim-bevy` names with documented entry points and compatibility checks.
+Use **Rumoca Sim** as the product name and keep `/sim/` as the browser entry. Retain `rumoca-sim` as the existing library. Put the small standalone executable in the viewer package. Keep the generic session interfaces usable with desktop, browser and graphics features disabled. Start with modules and feature gates. A further crate boundary needs a concrete consumer and a measurable dependency benefit. Run `cargo sim` for the player, `cargo lab` for the workbench and `cargo sim-bevy` for the engine example. The host packages have independent manifests so the compiler workspace stays free of window and engine dependencies.
 
 ## Human control is part of the simulation contract
 

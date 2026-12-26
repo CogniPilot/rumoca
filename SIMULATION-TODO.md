@@ -11,15 +11,15 @@ Rumoca Sim is the standalone player shipped by `rumoca-view`. The existing `rumo
 | Rust crate | Starting point | Completion check |
 | --- | --- | --- |
 | `rumoca-sim` | Existing runtime, solver selection, scheduled execution, FMI, snapshots and traces | Run a prepared model without a display. Existing callers keep working. |
-| `rumoca-view` | Display prototype in `rumoca-lab` and portable presentation code in `rumsim-session` | The same Rust library drives native and web. An attached client can display a single committed frame without compiling or stepping. |
-| `rumoca-lab` | The current display prototype occupies this name | Embed View alongside the editor, compiler, diagnostics, experiments and training. A failed build leaves the last good session alive. |
-| `rumoca-bevy` | Plugin and host example in `rumsim-bevy` | Embed in a Bevy application with its own clock. Test scene presentation, rendering and collision adapters independently. |
+| `rumoca-view` | Shared player, window and portable presentation code | The same Rust library drives native and web. An attached client can display a single committed frame without compiling or stepping. |
+| `rumoca-lab` | A native consumer of View | Embed View alongside the editor, compiler, diagnostics, experiments and training. A failed build leaves the last good session alive. |
+| `rumoca-bevy` | Plugin and host example | Embed in a Bevy application with its own clock. Test scene presentation, rendering and collision adapters independently. |
 
 - [ ] **1. Stabilize the execution boundary.** Retain the headless API. Specify the capabilities, clock owner, typed commands, acknowledgments and committed snapshots that clients exchange. Prove repeatable step, reset, attach and detach.
-- [ ] **2. Extract View.** Move the standalone player out of Lab. Migrate presentation from `rumsim-session` into View and keep simulation execution in the runtime. Check the attached dependency tree and existing consumers before retiring the old package.
+- [x] **2. Extract View.** Standalone player, display host and shared presentation live in `rumoca-view`. Lab and Bevy depend on View. Only local execution requires `rumoca-sim`.
 - [ ] **3. Deliver Rumoca Sim.** Use View for the native player and `/sim/`. Restore launch, scenes, Ocean controls, input and audio. Keep Three.js compatibility while migrating.
 - [ ] **4. Embed View.** Add Lab authoring and attach Jupyter, JupyterLite and VS Code clients. Check that an external controller can own time, advance once and detach without stopping its simulation.
-- [ ] **5. Migrate the optional plugin.** Replace the `rumsim-bevy` entry points with documented `rumoca-bevy` equivalents after compatibility testing. Verify both standalone products build without Bevy.
+- [ ] **5. Verify the optional plugin.** Exercise the renamed `rumoca-bevy` plugin in the independent engine example and confirm that both standalone products build without Bevy.
 
 The authoring API stays in Modelica. `Rumoca.GUI` supplies the interface, `Rumoca.Rendering` supplies scene and shader math, and the proposed `Rumoca.Audio` package describes sound sources and triggers. Keep device hooks in View and existing input libraries. No separate Rust GUI crate is planned.
 
