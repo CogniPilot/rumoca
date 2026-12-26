@@ -46,6 +46,17 @@ pub(super) fn resolve_certificate(
         &mut values,
         &mut runtime_formal_extents,
     )?;
+    // MLS §12.4.5 sizes a colon output from its assigned expression. Its
+    // operands can include locals whose shapes are already fixed by their
+    // declarations. This establishes no value or assignment for a local.
+    if function.outputs.iter().any(has_colon) {
+        for local in &function.locals {
+            if local.dimensions().iter().all(|&axis| axis > 0) {
+                let shape = concrete_dimensions(local.dimensions(), local.span, "function local")?;
+                values.insert(VarName::new(&local.name), shape);
+            }
+        }
+    }
     let assigned = assigned_function_targets(&function.body);
     let record_sources = RecordFieldSources {
         assigned: &assigned,
@@ -64,14 +75,16 @@ pub(super) fn resolve_certificate(
     let mut results = Vec::with_capacity(function.outputs.len());
     let mut deferred_records = Vec::new();
     for result in &function.outputs {
-        if let Some(axes) =
-            runtime_result_axes(flat, analysis, function, result, &assigned, &values)?
-        {
-            values.bind_runtime_axes(VarName::new(&result.name), axes.clone());
-            results.push(FunctionValueShape::Runtime(axes));
-            continue;
-        }
-        let shape = resolve_declared_shape(result, None, Some(&function.body), &values)?;
+        let inferred = result_shape(flat, analysis, function, result, &assigned, &values)?;
+        let shape = match inferred {
+            Some(FunctionValueShape::Runtime(axes)) => {
+                values.bind_runtime_axes(VarName::new(&result.name), axes.clone());
+                results.push(FunctionValueShape::Runtime(axes));
+                continue;
+            }
+            Some(FunctionValueShape::Fixed(shape)) => shape,
+            None => resolve_declared_shape(result, None, Some(&function.body), &values)?,
+        };
         values.insert(VarName::new(&result.name), shape.clone());
         if let RecordFieldResolution::AfterLocals =
             bind_record_value(flat, analysis, result, output_sources, &mut values)?
@@ -96,23 +109,23 @@ pub(super) fn resolve_certificate(
     })
 }
 
-fn runtime_result_axes(
+fn result_shape(
     flat: &flat::Model,
     analysis: &FunctionShapeAnalysis,
     function: &rumoca_core::Function,
     output: &rumoca_core::FunctionParam,
     assigned: &HashSet<String>,
     values: &ShapeEnvironment,
-) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
+) -> Result<Option<FunctionValueShape>, CertificateError> {
     if let Some(axes) = super::mat_read::reader_result_axes(flat, function, output, values)? {
-        return Ok(Some(axes));
+        return Ok(Some(FunctionValueShape::Runtime(axes)));
     }
     let matched =
         runtime_record_fields::matching_fill_result_axes(flat, function, output, assigned, values)?;
-    if matched.is_some() {
-        return Ok(matched);
+    if let Some(axes) = matched {
+        return Ok(Some(FunctionValueShape::Runtime(axes)));
     }
-    runtime_value_axes(flat, analysis, output, &function.body, values)
+    whole_value_shape(flat, analysis, output, &function.body, values)
 }
 
 fn bind_parameters(
@@ -200,7 +213,8 @@ fn bind_local(
     values: &mut ShapeEnvironment,
 ) -> Result<(), CertificateError> {
     let name = VarName::new(&local.name);
-    if let Some(axes) = runtime_value_axes(flat, analysis, local, sources.body, values)? {
+    let inferred = whole_value_shape(flat, analysis, local, sources.body, values)?;
+    if let Some(FunctionValueShape::Runtime(axes)) = inferred {
         values.bind_runtime_axes(name, axes);
         return Ok(());
     }
@@ -211,7 +225,10 @@ fn bind_local(
         values.bind_runtime_axes(name, axes);
         return Ok(());
     }
-    let shape = resolve_declared_shape(local, None, Some(sources.body), values)?;
+    let shape = match inferred {
+        Some(FunctionValueShape::Fixed(shape)) => shape,
+        _ => resolve_declared_shape(local, None, Some(sources.body), values)?,
+    };
     // MLS §12.2 admits a declared dimension "given by the input formal
     // parameters ... or by constant or parameter expressions", and MLS §12.4.4
     // makes a protected declaration equation the value that holds on function
@@ -274,58 +291,52 @@ fn bind_record_value(
     )
 }
 
-/// A colon-sized value uses a descriptor if each whole-value source supplies
-/// one. Element writes preserve the declaration and do not size it.
-fn runtime_value_axes(
+/// A whole-value call supplies its certified fixed result as readily as a
+/// runtime descriptor (MLS §12.4.5). Check every axis against the receiving
+/// declaration and require all fixed writes to agree.
+fn whole_value_shape(
     flat: &flat::Model,
     analysis: &FunctionShapeAnalysis,
     value: &rumoca_core::FunctionParam,
     statements: &[rumoca_core::Statement],
     values: &ShapeEnvironment,
-) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
+) -> Result<Option<FunctionValueShape>, CertificateError> {
     if !has_colon(value) {
         return Ok(None);
     }
-    let mut sources = value
+    let sources = value
         .default
         .iter()
         .chain(expression_rules::whole_array_assignments(
             statements,
             &value.name,
         ));
-    let Some(first) = sources.next() else {
-        return Ok(None);
-    };
-    let source_axes = |source| runtime_source_axes(flat, analysis, source, values);
-    let Some(actual) = source_axes(first)? else {
-        return Ok(None);
-    };
-    let declared = runtime_record_fields::field_axes(value, values)?;
-    runtime_record_fields::check_field_axes(value, &declared, &actual)?;
+    let mut proven = None;
     for source in sources {
-        let Some(actual) = source_axes(source)? else {
+        let inferred = if let Some(axes) = values.runtime_expression_axes(source)? {
+            FunctionValueShape::Runtime(axes)
+        } else if let Some(shape) = ordinary_call_result_shape(flat, analysis, source, values)? {
+            shape
+        } else {
             return Ok(None);
         };
-        runtime_record_fields::check_field_axes(value, &declared, &actual)?;
+        let shape =
+            match inferred {
+                FunctionValueShape::Runtime(actual) => {
+                    let declared = runtime_record_fields::field_axes(value, values)?;
+                    runtime_record_fields::check_field_axes(value, &declared, &actual)?;
+                    FunctionValueShape::Runtime(declared)
+                }
+                FunctionValueShape::Fixed(actual) => FunctionValueShape::Fixed(
+                    resolve_declared_shape(value, Some(&actual), None, values)?,
+                ),
+            };
+        if proven.as_ref().is_some_and(|prior| prior != &shape) {
+            return Err(shape_error(value, "whole-value sources disagree on result shape").into());
+        }
+        proven = Some(shape);
     }
-    Ok(Some(declared))
-}
-
-fn runtime_source_axes(
-    flat: &flat::Model,
-    analysis: &FunctionShapeAnalysis,
-    source: &Expression,
-    values: &ShapeEnvironment,
-) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
-    if let Some(axes) = values.runtime_expression_axes(source)? {
-        return Ok(Some(axes));
-    }
-    Ok(
-        match ordinary_call_result_shape(flat, analysis, source, values)? {
-            Some(FunctionValueShape::Runtime(axes)) => Some(axes),
-            _ => None,
-        },
-    )
+    Ok(proven)
 }
 
 fn ordinary_call_result_shape(
