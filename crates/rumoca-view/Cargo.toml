@@ -18,7 +18,12 @@ name = "rumoca-sim"
 path = "src/main.rs"
 required-features = ["window"]
 
+[[example]]
+name = "world_chart"
+required-features = ["chart-tools"]
+
 [features]
+chart-tools = ["dep:gltf", "dep:glam", "dep:image", "image/jpeg", "image/webp"]
 default = ["gpu"]
 window = [
     "dep:egui", "dep:egui-winit", "dep:hdrshot-egui-backend", "dep:winit",
@@ -30,6 +35,8 @@ local = ["dep:rumoca-sim", "dep:getrandom"]
 browser = ["local", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
 
 [dependencies]
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extensions", "KHR_texture_transform", "allow_empty_texture"], optional = true }
+glam = { version = "0.33", optional = true }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.8", optional = true }
 rumoca-sim = { path = "../rumoca-sim", optional = true, default-features = false, features = ["session-image"] }

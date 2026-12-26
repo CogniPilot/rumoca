@@ -1,3 +1,4 @@
+import {style} from './gui-charts.mjs';
 import widgets from './gui-actions.mjs';
 
 export const section = name => Object.entries(widgets)
@@ -67,17 +68,37 @@ export function bearing({x,y,z,w}) {
   return Math.round(angle * 180 / Math.PI + 360) % 360;
 }
 
-export function mapLayout(points, here, width, height) {
+function labelCenters(points,width,height) {
+  const placed = [], gap = style.markerSize+2;
+  for (const [x,y] of points) {
+    const choices = [[x,y-gap],[x+gap,y],[x-gap,y],[x,y+gap]];
+    placed.push(choices.find(([u,v]) =>
+      u>=gap/2 && v>=gap/2 && u<=width-gap/2 && v<=height-gap/2 &&
+      placed.every(([a,b]) => Math.hypot(u-a,v-b)>=gap-.1) &&
+      points.every(([a,b]) => Math.hypot(u-a,v-b)>=gap*.65)
+    ) ?? [x,y]);
+  }
+  return placed;
+}
+
+export function mapLayout(points, here, width, height, {layer, steps=0, follow=false} = {}) {
   const positions = [...points.map(p => p.positionENU), here];
-  const east = positions.map(p => p[0]), north = positions.map(p => p[1]);
-  const left = Math.min(...east), right = Math.max(...east);
-  const top = Math.max(...north), bottom = Math.min(...north);
-  const scale = Math.max(.1, (right-left)/Math.max(1,width-32), (top-bottom)/Math.max(1,height-32));
-  return {
-    width:Math.round(width*scale),
-    marks:positions.map(([e,n]) => [
-      (e - (left+right)*.5)/scale + width*.5,
-      ((top+bottom)*.5 - n)/scale + height*.5
-    ]),
-  };
+  const center = here.slice(0,2);
+  let scale = layer ? layer.span/Math.max(1,width) : .1;
+  if (!follow) [width,height].forEach((size,i) => {
+    const values = positions.map(p => p[i]);
+    const lo = Math.min(...values), hi = Math.max(...values);
+    center[i] = (hi + lo) * .5;
+    scale = Math.max(scale,(hi-lo)/Math.max(1,size-2*style.inset));
+  });
+  scale /= 2 ** steps;
+  const project = ([e,n]) => [(e-center[0])/scale+width*.5, (center[1]-n)/scale+height*.5];
+  const bounds = layer && [
+    ...project([layer.west,layer.north]),
+    (layer.east-layer.west)/scale,
+    (layer.north-layer.south)/scale
+  ];
+  const marks = positions.map(project);
+  const tags = labelCenters(marks.slice(0,-1),width,height);
+  return {width:Math.round(width*scale), marks, tags, bounds};
 }

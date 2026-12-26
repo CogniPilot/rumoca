@@ -58,6 +58,35 @@ package GUI "Shared host actions for simulation viewers"
     parameter String label;
   end Choice;
 
+  record ChartLayer "North-up image bounds in world coordinates, in metres"
+    parameter String world "Qualified Modelica world";
+    parameter String file="chart.png" "Relative to the world's visualization assets";
+    parameter Boolean bathymetry=false "Tint depths below zero on survey images";
+    parameter Integer span(min=1)=30 "Minimum width in metres at the default zoom";
+    parameter Integer west;
+    parameter Integer south;
+    parameter Integer east;
+    parameter Integer north;
+  end ChartLayer;
+
+  record MapStyle "Common sizing in logical pixels"
+    parameter Integer width(min=1)=304;
+    parameter Integer height(min=1)=200;
+    parameter Integer inset(min=0)=16;
+    parameter Integer markerSize(min=1)=18;
+    parameter Integer positionSize(min=1)=10;
+    parameter String water="234957";
+    parameter String position="ffbf5e";
+    parameter String fit="Fit all";
+    parameter String follow="Follow";
+    parameter String north="North up";
+    parameter Integer zoomSteps(min=1)=4 "Number of doublings from the initial scale";
+    parameter String zoomIn="Zoom in";
+    parameter String zoomOut="Zoom out";
+    parameter String distance="m from spawn";
+    parameter String extent="m wide";
+  end MapStyle;
+
   record TimingPhase "One category shared across the frame and simulation workers"
     parameter String phase "Stable timing key";
     parameter String label;
@@ -99,7 +128,20 @@ package GUI "Shared host actions for simulation viewers"
     parameter TimingPhase other(phase="other", label="Other work", color="d8dfe3", pattern="dots");
   end PerformanceTimeline;
 
+  record SessionLayout "Logical pixels at the host text scale"
+    parameter Integer headingWidth(min=240)=404;
+    parameter Integer dockWidth(min=240)=432;
+    parameter Integer margin(min=0)=16;
+    parameter Integer dockHeight(min=32)=52;
+    parameter Integer panelInset(min=0)=12;
+    parameter Integer tabHeight(min=32)=38;
+    parameter Integer tabGap(min=0)=3;
+    parameter Integer minMapHeight(min=240)=400;
+    parameter Integer minTimelineHeight(min=240)=420;
+  end SessionLayout;
+
   model Default "Shared session layout. Hosts bind supported actions to their own devices."
+    parameter SessionLayout layout;
     parameter PerformanceTimeline profile;
     parameter Widget controls(id="controls", label="Controls", role="tab", row=1, key="KeyH");
     parameter Widget instruments(id="instruments", label="Instruments", role="tab", row=2);

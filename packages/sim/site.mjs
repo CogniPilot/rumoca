@@ -78,7 +78,7 @@ function replaceOnce(text, from, to, what) {
   return text.replace(from, () => to);
 }
 
-export const starterFiles = Object.freeze(['starter.css', 'performance-timeline.css', 'starter.mjs', 'empty-world.mjs', 'ground-buffers.mjs', 'ground-grid.mjs', 'gui-actions.mjs',
+export const starterFiles = Object.freeze(['starter.css', 'performance-timeline.css', 'starter.mjs', 'empty-world.mjs', 'ground-buffers.mjs', 'ground-grid.mjs', 'gui-actions.mjs', 'gui-charts.mjs',
   'empty-world-cameras.json', 'scene-camera.mjs', 'camera-system.mjs', 'presentation-system.mjs',
   'training-camera.mjs', 'entity-picker.mjs', 'model-explorer.mjs', 'model-explorer.css', 'favicon.svg', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
 

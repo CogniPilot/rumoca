@@ -3,7 +3,8 @@ import {test} from 'node:test';
 import widgets, {timeline} from '../viewer/gui-actions.mjs';
 import {timingCategories} from '../viewer/worker-profile.mjs';
 import {launcher} from '../viewer/gui-launcher.mjs';
-import {preferences, section} from '../viewer/session-controls.mjs';
+import {layers, style} from '../viewer/gui-charts.mjs';
+import {mapLayout, preferences, section} from '../viewer/session-controls.mjs';
 
 test('Modelica menu hierarchy and renderer options have shared sources', () => {
   assert.deepEqual(section('').map(([id]) => id), ['controls','instruments','settings','menu']);
@@ -44,4 +45,27 @@ test('HUD choices and pins restore individually and reset to Modelica defaults',
   assert.equal(entries.size, 0);
   assert.equal(preferences(storage).value('sky'), widgets.sky.initialValue);
   assert.equal(preferences(undefined).pinned('map'), widgets.map.pinned);
+});
+
+test('the chart keeps images, spawn labels and ownship registered after resize and zoom', () => {
+  const points = [[3,-15],[-42,-6.5],[36,34],[-182,105],[31.875,30.25],[16,18]].map(positionENU => ({positionENU}));
+  const layer = layers['RumPakStd.Worlds.Ocean.World'];
+  const here = points[0].positionENU;
+  for (const [w,h] of [[304,200],[250,200],[304,150]]) {
+    const {bounds:[x,y,width,height],marks,tags} = mapLayout(points,here,w,h,{layer});
+    const expected = ([e,n]) => [x+(e-layer.west)/(layer.east-layer.west)*width, y+(layer.north-n)/(layer.north-layer.south)*height];
+    for (const [i,p] of points.entries()) {
+      const [u,v] = expected(p.positionENU);
+      assert.ok(Math.hypot(u-marks[i][0],v-marks[i][1])<1e-5);
+      assert.ok(u>=0 && v>=0 && u<=w && v<=h);
+      assert.ok(tags.slice(0,i).every(([a,b]) => Math.hypot(a-tags[i][0],b-tags[i][1])>=style.markerSize));
+    }
+    assert.deepEqual(marks.at(-1),marks[0]);
+    const follow = mapLayout(points,here,w,h,{layer,steps:1,follow:true});
+    assert.deepEqual(follow.marks.at(-1), [w/2,h/2]);
+    assert.equal(follow.width, Math.round(layer.span/2));
+  }
+  const grid = mapLayout([],here,240,120);
+  assert.equal(grid.bounds,undefined);
+  assert.deepEqual(grid.marks,[[120,60]]);
 });

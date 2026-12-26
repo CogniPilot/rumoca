@@ -92,14 +92,15 @@ pub(super) struct Offset(Vec2);
 pub(super) fn position(
     windows: Query<&Window>,
     offset: Res<Offset>,
+    scale: Res<UiScale>,
     mut panels: Query<(&ComputedNode, &mut Node), With<TimelinePanel>>,
 ) {
     let Ok(window) = windows.single() else { return };
     for (layout, mut node) in &mut panels {
         let size = layout.size() * layout.inverse_scale_factor();
-        let room =
-            (Vec2::new(window.width(), window.height()) - size - Vec2::splat(10.)).max(Vec2::ZERO);
-        let base = if window.width() < 960. {
+        let room = (Vec2::new(window.width(), window.height()) / scale.0 - size - Vec2::splat(10.))
+            .max(Vec2::ZERO);
+        let base = if window.width() / scale.0 < 980. {
             Vec2::new(12., 76.)
         } else {
             Vec2::splat(16.)

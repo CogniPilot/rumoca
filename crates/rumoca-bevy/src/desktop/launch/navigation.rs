@@ -8,9 +8,15 @@ use super::{
 use bevy::prelude::*;
 use rumoca_bevy::hud::Id;
 
-const GOLD: Color = Color::srgb_u8(255, 191, 94);
-const WIDTH: f32 = 262.;
-const HEIGHT: f32 = 162.;
+use rumoca_view::chart::{Projection, STYLE, layer};
+
+const WIDTH: f32 = STYLE.width;
+const HEIGHT: f32 = STYLE.height;
+
+const fn color(rgb: u32) -> Color {
+    Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+const GOLD: Color = color(STYLE.position);
 
 #[derive(Component)]
 pub(super) enum Readout {
@@ -20,12 +26,20 @@ pub(super) enum Readout {
 }
 
 #[derive(Component)]
-pub(super) struct Marker(Option<usize>);
+pub(super) enum Marker {
+    Image,
+    Point(Option<usize>),
+    Leader(usize),
+}
 
 fn marker(p: &mut ChildSpawnerCommands, index: Option<usize>, active: bool) {
-    let diameter = if index.is_some() { 18. } else { 9. };
+    let diameter = if index.is_some() {
+        STYLE.marker_size
+    } else {
+        STYLE.position_size
+    };
     let mut node = p.spawn((
-        Marker(index),
+        Marker::Point(index),
         Node {
             position_type: PositionType::Absolute,
             width: px(diameter),
@@ -48,14 +62,14 @@ fn marker(p: &mut ChildSpawnerCommands, index: Option<usize>, active: bool) {
     }
 }
 
-fn chart(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
+fn chart(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog, server: &AssetServer) {
     let points = &c.worlds[s.world].spawn_points;
     p.spawn(row()).with_children(|r| {
         r.spawn(Node {
             flex_grow: 2.,
             ..default()
         })
-        .with_child(label("North up", 15., MINT));
+        .with_child(label(STYLE.north, 15., MINT));
         button(
             r,
             &Id::Close.widget().label,
@@ -72,9 +86,19 @@ fn chart(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(FIELD),
+        BackgroundColor(color(STYLE.water)),
     ))
     .with_children(|chart| {
+        if let Some(file) = &c.worlds[s.world].chart {
+            chart.spawn((
+                Marker::Image,
+                ImageNode::new(server.load(file.clone())),
+                Node {
+                    position_type: PositionType::Absolute,
+                    ..default()
+                },
+            ));
+        }
         for i in 1..8 {
             for vertical in [false, true] {
                 let mut grid = Node {
@@ -95,9 +119,31 @@ fn chart(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
             }
         }
         for i in 0..points.len() {
+            chart.spawn((
+                Marker::Leader(i),
+                Node {
+                    position_type: PositionType::Absolute,
+                    ..default()
+                },
+                BackgroundColor(TEXT),
+            ));
+        }
+        for i in 0..points.len() {
             marker(chart, Some(i), i == s.point);
         }
         marker(chart, None, false);
+    });
+    p.spawn(row()).with_children(|r| {
+        let active = |on| if on { (MINT, FIELD) } else { (FIELD, TEXT) };
+        let follow = s.overlay.chart.follow;
+        for (name, action, (bg, fg)) in [
+            ("−", Action::MapZoom(-1), active(false)),
+            (STYLE.fit, Action::MapFit, active(!follow)),
+            (STYLE.follow, Action::MapFollow, active(follow)),
+            ("+", Action::MapZoom(1), active(false)),
+        ] {
+            button(r, name, action, bg, fg, 34.);
+        }
     });
     p.spawn((label("", 14., GOLD), Readout::Range));
     let point = format!("{}   {}  >", s.point + 1, points[s.point].label);
@@ -106,7 +152,12 @@ fn chart(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
     });
 }
 
-pub(super) fn render(root: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
+pub(super) fn render(
+    root: &mut ChildSpawnerCommands,
+    s: &Picker,
+    c: &Catalog,
+    server: &AssetServer,
+) {
     let d = &s.overlay;
     if !d.compass && !d.map && !d.sticks {
         return;
@@ -120,7 +171,7 @@ pub(super) fn render(root: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
             p.spawn((label("", 17., MINT), Readout::Compass));
         }
         if d.map {
-            chart(p, s, c);
+            chart(p, s, c, server);
         }
         if d.sticks {
             p.spawn(label("Control inputs", 14., MUTED));
@@ -146,7 +197,7 @@ fn compass(hdg: f32) -> String {
 }
 
 fn position(point: [f32; 3]) -> Vec2 {
-    Vec2::new(point[0], -point[1])
+    Vec2::new(point[0], point[1])
 }
 
 pub(super) fn update(
@@ -169,36 +220,57 @@ pub(super) fn update(
     let Ok(pose) = poses.single() else {
         return;
     };
-    let here = Vec2::new(pose.translation.x, pose.translation.z);
+    let here = Vec2::new(pose.translation.x, -pose.translation.z);
     let points = &c.worlds[s.world].spawn_points;
     let origin = position(points[s.point].position);
     let hdg = heading(pose, c.entities[s.entity].link_yaw());
-    let mut lo = here;
-    let mut hi = here;
-    for p in points {
-        let pos = position(p.position);
-        lo = lo.min(pos);
-        hi = hi.max(pos);
-    }
-    let center = (lo + hi) * 0.5;
-    let size = Vec2::new(WIDTH, HEIGHT);
-    let scale = ((hi - lo) / (size - Vec2::splat(32.)))
-        .max_element()
-        .max(0.1);
+    let image = layer(&c.worlds[s.world].model);
+    let projection = Projection::new(
+        points.iter().map(|p| position(p.position).to_array()),
+        here.to_array(),
+        [WIDTH, HEIGHT],
+        s.overlay.chart,
+        image,
+    );
+    let anchors: Vec<_> = points
+        .iter()
+        .map(|p| projection.project(position(p.position).to_array()))
+        .collect();
+    let tags = rumoca_view::chart::labels(&anchors, [WIDTH, HEIGHT]);
     for (marker, mut node) in &mut markers {
-        let pos = marker.0.map_or(here, |i| position(points[i].position));
-        let r = if marker.0.is_some() { 9. } else { 4.5 };
-        let offset = (pos - center) / scale + size * 0.5 - Vec2::splat(r);
-        node.left = px(offset.x);
-        node.top = px(offset.y);
+        let [x, y] = match *marker {
+            Marker::Image => {
+                let Some(l) = image else {
+                    continue;
+                };
+                node.width = px((l.east - l.west) / projection.metres_per_pixel);
+                node.height = px((l.north - l.south) / projection.metres_per_pixel);
+                projection.project([l.west, l.north])
+            }
+            Marker::Leader(i) => {
+                let [x, y] = anchors[i];
+                let [u, v] = tags[i];
+                node.width = px((x - u).abs().max(2.));
+                node.height = px((y - v).abs().max(2.));
+                [x.min(u) - 1., y.min(v) - 1.]
+            }
+            Marker::Point(Some(i)) => tags[i].map(|c| c - STYLE.marker_size * 0.5),
+            Marker::Point(None) => projection
+                .project(here.to_array())
+                .map(|c| c - STYLE.position_size * 0.5),
+        };
+        node.left = px(x);
+        node.top = px(y);
     }
     for (readout, mut text) in &mut readouts {
         let next = match readout {
             Readout::Compass => compass(hdg),
             Readout::Range => format!(
-                "{:.0} m from spawn   /   {:.0} m wide",
+                "{:.0} {}   ·   {:.0} {}",
                 here.distance(origin),
-                WIDTH * scale
+                STYLE.distance,
+                projection.extent(),
+                STYLE.extent
             ),
             Readout::Inputs => runtime.controls().map_or_else(String::new, |p| {
                 p.inputs()

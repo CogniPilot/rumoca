@@ -81,6 +81,9 @@ enum Action {
     Color,
     Skin,
     Hud(rumoca_bevy::hud::Id),
+    MapZoom(i8),
+    MapFit,
+    MapFollow,
     Bars,
     Hold,
     ControlPage(usize),
@@ -135,6 +138,9 @@ impl Picker {
             Action::Color => self.color = (self.color + 1) % 5,
             Action::Skin => self.skin = (self.skin + 1) % 3,
             Action::Hud(id) => self.hud(id, catalog),
+            Action::MapZoom(by) => self.overlay.chart.zoom(by),
+            Action::MapFollow => self.overlay.chart.follow = true,
+            Action::MapFit => self.overlay.chart = default(),
             Action::Bars => {
                 self.overlay.window.bars_ms =
                     rumoca_view::timing::Window::next(self.overlay.window.bars_ms)

@@ -52,6 +52,19 @@ cargo test --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-f
 
 The [generator](../../../../crates/rumoca/examples/sim_gui.rs) uses this checkout's compiler. It reads only GUI and control declarations, so it works without the Modelica Standard Library. [The entity template](../../../../packages/sim/gui-controls.rs.jinja) compiles the flattened records into [the View panel](../../../../crates/rumoca-view/src/generated/rdd2.rs). A session identifies the entity and its control availability. Native, Wasm and Bevy all use the same typed panel and bind it against the actual session inputs. Commit the generated code with its source. Run `cargo sim-gui` without an entity to pick up new panels and refresh shared actions, the display form and launcher.
 
+## Add a map to a world
+
+The map follows the world’s east and north axes in metres. Add a `Rumoca.GUI.ChartLayer` to `RumPakStd.GUI.Charts` and set its qualified world and bounds. The top left pixel is west, north. Set `span` to the width of the local area you want to see when following a vehicle. For an ocean with sea level at zero, `bathymetry=true` shades the seafloor by depth. A world without an image still shows the live position and numbered spawn points on a grid.
+
+For example, regenerate the Ocean chart from the meshes already in the pack.
+
+```sh
+cargo sim-gui
+cargo run --release --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-features --features chart-tools --example world_chart -- Ocean
+```
+
+The tool combines the world’s static GLBs in `Resources/Visualization` into `chart.png`. Omit the world name to rebuild every standard chart. Keep the image alongside its source meshes. Both hosts load it on demand. Use **Fit all** to verify every spawn, then **Follow** to inspect a known landmark while moving.
+
 ## Check a live session
 
 Build the compiler and player from the same revision. Install MSL 4.1.0 and put its parent directory on `MODELICAPATH`. Use a fresh directory for prepared sessions so the test selects the model you just built.
