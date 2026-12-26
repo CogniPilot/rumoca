@@ -3,8 +3,8 @@ use super::{
     ui::{FIELD, MINT, MUTED, SELECT, TEXT, button, full, label, row},
 };
 use bevy::prelude::*;
-use rumoca_bevy::hud::Id;
 use rumoca_view::Panel;
+use rumoca_view::actions::Id;
 
 pub(super) fn shortcuts(
     p: &mut ChildSpawnerCommands,

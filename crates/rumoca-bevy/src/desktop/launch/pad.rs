@@ -61,7 +61,7 @@ pub(super) fn release(
     mut pad: ResMut<Pad>,
 ) {
     if picker.screen != Screen::Running
-        || picker.overlay.section != Some(rumoca_bevy::hud::Id::Controls)
+        || picker.overlay.section != Some(rumoca_view::actions::Id::Controls)
         || picker.paused
         || !windows.iter().any(|w| w.focused)
     {

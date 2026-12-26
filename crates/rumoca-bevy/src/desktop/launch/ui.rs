@@ -217,7 +217,7 @@ fn editor(p: &mut ChildSpawnerCommands, s: &Picker) {
 pub struct Status;
 pub(super) fn heading(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
     let item = &c.entities[s.entity];
-    use rumoca_bevy::hud::Id;
+    use rumoca_view::actions::Id;
     p.spawn(row()).with_children(|r| {
         r.spawn(Node {
             flex_grow: 3.,

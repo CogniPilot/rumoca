@@ -6,7 +6,7 @@ use super::{
     view::Subject,
 };
 use bevy::prelude::*;
-use rumoca_bevy::hud::Id;
+use rumoca_view::actions::Id;
 
 const GOLD: Color = Color::srgb_u8(255, 191, 94);
 const WIDTH: f32 = 262.;
