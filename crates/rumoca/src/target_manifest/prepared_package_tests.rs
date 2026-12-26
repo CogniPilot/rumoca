@@ -73,7 +73,7 @@ fn the_direct_wasm_target_refuses_a_state_that_the_general_target_packages() {
         .err()
         .expect("Tank has a state");
     assert!(
-        format!("{error:#}").contains("unsupported-feature:continuous_states"),
+        format!("{error:#}").contains("native evaluation has no continuous states"),
         "{error:#}"
     );
     prepare_packaged_target(&result, "Tank", "fmi-ls-wasm-kernel").unwrap();
