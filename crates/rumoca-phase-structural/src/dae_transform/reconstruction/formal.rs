@@ -115,6 +115,12 @@ pub(in crate::dae_transform) fn rebuild_formal(
     Ok((rebuilt, coordinates, equations))
 }
 
+#[derive(Default)]
+struct ProlongationFacts<'source> {
+    owned_relations: std::collections::BTreeSet<u32>,
+    products: rumoca_eval_dae::ZeroCoefficients<'source>,
+}
+
 fn append_derivatives<'source, 'target>(
     context: RebuildContext<'source, '_, 'target>,
     target: &mut dae::DaeConstruction<'target>,
@@ -123,7 +129,7 @@ fn append_derivatives<'source, 'target>(
     (equation_orders, refused): (&[u32], &mut Option<(usize, u32)>),
 ) -> Result<Vec<EquationProlongation>, dae::DaeConstructionError> {
     let mut row = 0;
-    let mut owned = std::collections::BTreeSet::new();
+    let mut facts = ProlongationFacts::default();
     let mut next = context.source.continuous_owner_count();
     let mut equations = Vec::with_capacity(next);
     for (original, owner) in context.source.continuous_owners().enumerate() {
@@ -160,7 +166,7 @@ fn append_derivatives<'source, 'target>(
                 variables,
                 rebuilt_state,
                 owner,
-                (level as u8, &mut owned),
+                (level as u8, &mut facts),
             )
             .inspect_err(|_| *refused = Some((start, level)))?;
         }
@@ -193,7 +199,7 @@ fn append_owner<'source, 'target>(
     variables: &[ReservedVariable<'target>],
     rebuilt_state: &mut [Option<dae::ExprId<'target>>],
     owner: dae::ContinuousOwnerView<'source>,
-    (order, owned): (u8, &mut std::collections::BTreeSet<u32>),
+    (order, facts): (u8, &mut ProlongationFacts<'source>),
 ) -> Result<(), dae::DaeConstructionError> {
     let provenance = dae::DaeProvenance::generated(
         dae::DaeGeneration::IndexReduction,
@@ -212,7 +218,7 @@ fn append_owner<'source, 'target>(
             None,
             rebuilt_state,
         )
-        .with_formal_derivatives();
+        .with_formal_derivatives(&mut facts.products);
         let derivatives = bodies
             .iter()
             .map(|&body| {
@@ -225,7 +231,7 @@ fn append_owner<'source, 'target>(
     // A derivative that jumps where a relation changes is fixed between that
     // relation's events only when the relation owns one (MLS §8.5).
     for (relation, span) in event_relations {
-        if owned.insert(relation.index()) {
+        if facts.owned_relations.insert(relation.index()) {
             super::loop_guards::own_relation(target, relation, span)?;
         }
     }

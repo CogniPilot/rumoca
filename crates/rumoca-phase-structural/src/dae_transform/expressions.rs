@@ -63,7 +63,8 @@ pub(super) struct ExpressionRebuilder<'source, 'borrow, 'storage, 'target> {
     pub(super) candidate: Option<DirectStateConstraint>,
     substitute_demoted_value: bool,
     pub(super) state_only_derivative: bool,
-    pub(super) formal_derivatives: bool,
+    /// Formal prolongation uses the same omission proof as its signature.
+    pub(super) formal_products: Option<&'borrow mut rumoca_eval_dae::ZeroCoefficients<'source>>,
     pub(super) derivative_anchors: super::equalities::DerivativeAnchors,
     pub(super) function_context: FunctionCallContext<'source>,
     pub(super) scoped_cache: ScopedReconstructionCache<'source, 'target>,
@@ -181,7 +182,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             candidate,
             substitute_demoted_value: false,
             state_only_derivative: false,
-            formal_derivatives: false,
+            formal_products: None,
             derivative_anchors: Default::default(),
             function_context: FunctionCallContext::default(),
             scoped_cache: ScopedReconstructionCache::default(),
@@ -220,9 +221,12 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         self
     }
 
-    pub(super) fn with_formal_derivatives(mut self) -> Self {
+    pub(super) fn with_formal_derivatives(
+        mut self,
+        products: &'borrow mut rumoca_eval_dae::ZeroCoefficients<'source>,
+    ) -> Self {
         assert!(self.candidate.is_none());
-        self.formal_derivatives = true;
+        self.formal_products = Some(products);
         self
     }
 

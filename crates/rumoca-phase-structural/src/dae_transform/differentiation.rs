@@ -193,7 +193,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         {
             return self.differentiate_order(branch, order, provenance);
         }
-        if !self.formal_derivatives
+        if self.formal_products.is_none()
             && let Some(element) = projected_element(self.source, self.facts, source_id)
         {
             return self.differentiate_order(element, order, provenance);
@@ -204,7 +204,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             source_id,
             order,
         ) {
-            if !self.formal_derivatives
+            if self.formal_products.is_none()
                 && self
                     .facts
                     .expression_is_zero(self.source, source_id, &self.function_context)
@@ -219,7 +219,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             self.function_context = previous;
             return differentiated;
         }
-        if !self.formal_derivatives
+        if self.formal_products.is_none()
             && self
                 .facts
                 .expression_is_zero(self.source, source_id, &self.function_context)
@@ -235,7 +235,14 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         {
             return Ok(Derivative::Zero);
         }
-        if self.formal_derivatives {
+        if let Some(products) = &mut self.formal_products {
+            // Structural projection did not issue rates for a factor read
+            // only by an omitted term. Never request those coordinates.
+            if self.function_context.is_empty()
+                && products.omits_scalar_product(self.source, source)
+            {
+                return Ok(Derivative::Zero);
+            }
             self.check_formal_operation(source_id, order, provenance)?;
         }
         match source.operation() {
@@ -315,7 +322,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         order: u8,
         provenance: dae::DaeProvenance,
     ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
-        if self.formal_derivatives
+        if self.formal_products.is_some()
             && let Some(derivative) = self.formal_coordinate(coordinate, order, provenance)?
         {
             return Ok(derivative);

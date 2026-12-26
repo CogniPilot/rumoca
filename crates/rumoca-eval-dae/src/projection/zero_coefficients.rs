@@ -35,6 +35,25 @@ pub struct ZeroCoefficients<'dae> {
 }
 
 impl<'dae> ZeroCoefficients<'dae> {
+    /// A scalar product for which incidence and lowering omit the only term.
+    /// A dot product has a scalar result too, but a single omitted term does
+    /// not prove its entire derivative zero.
+    pub fn omits_scalar_product(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        node: dae::ExpressionView<'dae>,
+    ) -> bool {
+        let dae::ExpressionOperation::Binary {
+            operator: dae::BinaryOperator::Multiply,
+            lhs,
+            rhs,
+        } = node.operation()
+        else {
+            return false;
+        };
+        scalar_operands(view, node, lhs, rhs) && self.omits_term(view, lhs, rhs, 0, 0)
+    }
+
     /// Whether the term `(lhs_index, rhs_index)` of `lhs * rhs` is an exactly
     /// zero product of a removable Real factor, which incidence omits.
     pub fn omits_term(

@@ -68,7 +68,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         operands: dae::ExpressionOperands<'source>,
         derivative_order: Option<u8>,
     ) -> Vec<dae::ExprId<'source>> {
-        let Some(order) = derivative_order.filter(|_| self.formal_derivatives) else {
+        let Some(order) = derivative_order.filter(|_| self.formal_products.is_some()) else {
             return Vec::new();
         };
         if super::super::smooth_order::admits_live_guards(self.smooth_certificate, order) {

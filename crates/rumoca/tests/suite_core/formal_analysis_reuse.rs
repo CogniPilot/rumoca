@@ -71,3 +71,37 @@ fn newly_required_rate_bounds_are_reanalyzed() {
         }
     });
 }
+
+#[test]
+fn an_omitted_zero_product_does_not_require_an_unissued_derivative() {
+    // With a fixed zero coefficient the second equation prescribes x. Its
+    // derivative determines i, for which there is no first-order coordinate.
+    for (factor, dimension) in [("0.0", 0), ("resistance", 1)] {
+        let source = format!(
+            r#"
+model Branch
+  parameter Real resistance = 0;
+  Real x;
+  Real i;
+equation
+  der(x) = i;
+  i * {factor} = x - time;
+end Branch;
+"#
+        );
+        let compiled = Compiler::new()
+            .model("Branch")
+            .compile_str(&source, "Branch.mo")
+            .unwrap();
+        let formal = construct_formal_derivatives(&compiled.dae).unwrap();
+        formal.inspect(|system| {
+            assert_eq!(system.formal_dimension(), dimension);
+            let (current, _) = system
+                .source
+                .variables()
+                .find(|(_, variable)| variable.name().as_str() == "i")
+                .unwrap();
+            assert!(system.coordinate(current, 1).is_none());
+        });
+    }
+}
