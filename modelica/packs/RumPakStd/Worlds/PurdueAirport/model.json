@@ -1,0 +1,39 @@
+{
+  "scenarios": {"F16":"Flight"},
+  "spawnPoints": [
+    {"id":"runway10","label":"Runway 10","positionENU":[-957.30255,116.91811,-2.38825],"heading":1.729531647,"surfaceOffset":0.04,"suggest":[{"any":["Aircraft","Fixed wing"]}]},
+    {"id":"apron","label":"Airport apron","positionENU":[450,200,-2.305],"suggest":[{"any":["Ground vehicle","Character","Humanoid"]}]}
+  ],
+  "name": "Purdue University Airport",
+  "tags": ["Airport", "Outdoor"],
+  "credits": [
+    {"text": "Imagery: USDA NAIP"},
+    {"text": "Buildings, water and mapped trees © OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"}
+  ],
+  "cameras": [
+    {
+      "id": "aerial",
+      "label": "Airport overview",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0],
+      "orbit": {"angle": 1.56, "tilt": 1.20, "distance": 2100, "minDistance": 10, "maxDistance": 10000},
+      "fovDegrees": 55
+    },
+    {
+      "id": "region",
+      "label": "Lafayette region",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0],
+      "orbit": {"angle": -1.57, "tilt": 1.51, "distance": 13000, "minDistance": 2100, "maxDistance": 15000},
+      "fovDegrees": 80
+    }
+  ]
+}

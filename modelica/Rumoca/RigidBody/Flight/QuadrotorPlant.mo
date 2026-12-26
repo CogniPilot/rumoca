@@ -18,13 +18,14 @@ model QuadrotorPlant
   parameter Real vehicle_iyy = 0.02166666666666667 "Body inertia yy [kg*m^2]";
   parameter Real vehicle_izz = 0.04000000000000001 "Body inertia zz [kg*m^2]";
 
+  parameter Real initialXY[2](each unit="m") = zeros(2) "Initial east and north coordinates";
   extends RigidBody.RigidBody6DOF(
     mass = vehicle_mass,
     g = gravity,
     ixx = vehicle_ixx,
     iyy = vehicle_iyy,
     izz = vehicle_izz,
-    p_start = {0, 0, ground_z - leg_z + initial_ground_clearance},
+    p_start = {initialXY[1], initialXY[2], ground_z - leg_z + initial_ground_clearance},
     qnorm_gain = 1.0
   );
 

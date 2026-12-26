@@ -1,0 +1,69 @@
+{
+  "sessionModel": "Flight",
+  "preview": {"distance":27,"lift":2.17,"height":1.05},
+  "name": "F-16",
+  "entry": "F16",
+  "tags": ["Aircraft", "Vehicle"],
+  "audio": [
+    {
+      "clip": "audio/engine-loop.opus",
+      "output": "exhaustPower",
+      "referenceDistance": 28,
+      "maxDistance": 420,
+      "curve": [[0, 0.47, 0.14], [0.2, 0.62, 0.25], [0.5, 0.84, 0.55], [1, 1.12, 0.92]]
+    },
+    {
+      "clip": "audio/engine-loop.opus",
+      "output": "jetIntensity",
+      "referenceDistance": 24,
+      "maxDistance": 115,
+      "curve": [[0, 0.32, 0], [0.1, 0.33, 0.055], [0.45, 0.38, 0.31], [1, 0.48, 0.76]]
+    },
+    {
+      "clip": "audio/airspeed.opus",
+      "output": "airspeed",
+      "referenceDistance": 35,
+      "maxDistance": 170,
+      "curve": [[0, 0.65, 0], [35, 0.75, 0.06], [120, 1, 0.22], [230, 1.2, 0.39], [420, 1.5, 0.63]]
+    }
+  ],
+  "cameras": [
+    {
+      "id": "chase",
+      "label": "Follow",
+      "mode": "orbit",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 1],
+      "orbit": {"levelHorizon": true, "angle": 3.141592653589793, "tilt": 0.26, "distance": 37, "minDistance": 8, "maxDistance": 2500},
+      "fovDegrees": 55
+    },
+    {
+      "id": "cockpit",
+      "label": "Cockpit",
+      "mode": "firstPerson",
+      "anchor": "root",
+      "frame": "root",
+      "forward": [1, 0, -0.10],
+      "up": [0, 0, 1],
+      "offset": [1.93, 0, 1.205],
+      "near": 0.025,
+      "lockPosition": true,
+      "showBody": true,
+      "fovDegrees": 54
+    }
+  ],
+  "visualization": {
+    "glb": "F16.glb",
+    "body": "Airframe",
+    "links": [
+      "LeadingEdgeLeft", "LeadingEdgeRight", "FlaperonLeft", "FlaperonRight",
+      "StabilatorLeft", "StabilatorRight", "Rudder", "NoseGear",
+      "MainGearLeft", "MainGearRight", "NoseGearDoor", "MainGearDoorLeft", "MainGearDoorRight", "Canopy",
+      "AirspeedNeedle", "AltitudeNeedle", "AttitudeSphere", "HeadingRose", "PowerNeedle",
+      "NoseWheel", "MainWheelLeft", "MainWheelRight", "SpeedBrakeUpper", "SpeedBrakeLower"
+    ]
+  }
+}

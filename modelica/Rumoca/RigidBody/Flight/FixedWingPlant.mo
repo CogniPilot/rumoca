@@ -21,6 +21,7 @@ model FixedWingPlant "Parameterized fixed-wing dynamics on RigidBody6DOF"
   parameter Real Jz(unit = "kg.m2") = 1.8e-3;
   parameter Real Jxz(unit = "kg.m2") = 1.0e-4;
 
+  parameter Real launchSite[3](each unit="m") = zeros(3) "Ground reference in ENU";
   extends RigidBody.RigidBody6DOF(
     mass = vehicle_mass,
     g = gravity,
@@ -28,7 +29,7 @@ model FixedWingPlant "Parameterized fixed-wing dynamics on RigidBody6DOF"
     iyy = Jy,
     izz = Jz,
     ixz = Jxz,
-    p_start = {0.0, 0.0, 0.1},
+    p_start = launchSite + {0.0, 0.0, 0.1},
     v_b_start = {0.0, 0.0, 0.0},
     qnorm_gain = 1.0
   );
