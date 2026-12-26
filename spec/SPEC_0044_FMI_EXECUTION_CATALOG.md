@@ -542,8 +542,12 @@ value there; a finite one shows the refused trial lay off the trajectory. An
 event or an input change forgets the refused times.
 
 Rumoca follows MLS 3.7 §3.7.2.1's variable-step guidance by respecting the
-current minimum positive delay time to avoid delay-buffer extrapolation. A
-delay-bearing `FmiComponent` therefore declares the optional FMI metadata and
+minimum positive delay time among channels that require history to advance.
+A held source cannot change between events. While its retained horizon contains
+no source jump, every legal query before the next event has the same value,
+so no step bound is needed for that channel. Committing a jump restores its
+ordinary bound until the jump leaves the retained horizon. Continuous sources
+always keep the ordinary bound. A delay-bearing `FmiComponent` therefore declares the optional FMI metadata and
 normal Float64 variable specified in §8. The host discovers that annotation
 from `modelDescription`, reads the value only with standard `fmi3GetFloat64`,
 maps the declared maximum-finite sentinel to no bound, and places any remaining
@@ -707,8 +711,9 @@ The maximum-step-duration annotation is optional FMI metadata and never a
 private component operation. In Rumoca's namespace it names a normal Float64
 local in the checked `FmiComponent` value-reference inventory with
 `variability="continuous"` and `initial="calculated"`. The value evaluates the
-current accepted coordinate's checked Modelica delay-time expressions rather
-than delay history. When no positive delay expression currently constrains a
+committed coordinate's checked Modelica delay-time expressions for channels
+that require the bound under §6. A speculative read cannot change this set.
+When no positive delay expression currently constrains a
 step it returns the documented IEEE 754 maximum finite Float64 sentinel. For a
 checked Rumoca delay-bearing component, preparation rejects a missing
 annotation, a non-Float64 or undeclared value reference, or an unreadable

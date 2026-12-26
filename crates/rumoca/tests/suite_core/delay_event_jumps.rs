@@ -2,10 +2,9 @@
 //! (MLS §3.7.2), and `integer` of that delayed value is an event-generating
 //! step (MLS §3.7.1, §8.5), so it switches at the transported instant.
 //!
-//! The pure-discrete fixture below is stepped at the delay time, so its
-//! periodic time events are reached by roundoff-coincident adoption rather
-//! than by an exact step end. Each tick must still record the source jump as
-//! an event-coordinate left/right pair and switch the delayed integer one
+//! The held source can span many delay intervals between periodic events.
+//! Each tick must still record the source jump as an event-coordinate
+//! left/right pair and switch the delayed integer one
 //! delay later, as the transport delay of `Modelica.Electrical.Digital` does.
 
 use rumoca::Compiler;
@@ -221,4 +220,18 @@ fn a_delay_two_arms_deep_is_a_typed_refusal() {
             || rendered.contains("more than one conditional arm deep"),
         "the refusal names the nested arm delay: {rendered}"
     );
+}
+
+#[test]
+fn delay_history_classification_follows_the_declarations_own_equation() {
+    for (source, held) in [("pre(c)", true), ("time + pre(c)", false)] {
+        let model = SOURCE.replace("xr = pre(c);", &format!("xr = {source};"));
+        let compiled = Compiler::new()
+            .model("DelayedToggle")
+            .compile_str(&model, "DelayedToggle.mo")
+            .unwrap();
+        let lowered =
+            rumoca_sim::lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).unwrap();
+        assert_eq!(lowered.problem.events.delays.source_is_discrete, [held]);
+    }
 }

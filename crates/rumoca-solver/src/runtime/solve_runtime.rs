@@ -1529,12 +1529,16 @@ impl SolveRuntime {
         self.delay_runtime
             .initialize(time, solver_y, params, self.row_eval_context())
     }
+    pub(crate) fn committed_delay_bound(&self) -> Option<f64> {
+        self.delay_runtime.accepted_step_limit()
+    }
+
     pub fn refresh_delay_values(
         &self,
         time: f64,
         solver_y: &[f64],
         params: &mut [f64],
-    ) -> Result<Option<f64>, RuntimeSolveError> {
+    ) -> Result<(), RuntimeSolveError> {
         self.delay_runtime
             .refresh(time, solver_y, params, self.row_eval_context())
     }

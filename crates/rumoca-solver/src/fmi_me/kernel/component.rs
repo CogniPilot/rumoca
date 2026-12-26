@@ -622,7 +622,6 @@ impl SolveMeKernel {
                 state.continuous_linearization_cache.as_ref(),
             )
             && observations_bit_eq(&self.initial_observations, &state.initial_observations)
-            && option_float_bit_eq(self.max_step_duration, state.max_step_duration)
             && self.last_projection_changed == state.last_projection_changed
             && termination_bit_eq(self.termination.as_ref(), state.termination.as_ref())
             && option_float_vec_bit_eq(
@@ -891,7 +890,6 @@ impl SolveMeKernel {
             root_cache: RefCell::new(None),
             continuous_linearization_cache: RefCell::new(None),
             initial_observations: Vec::new(),
-            max_step_duration: None,
             max_step_duration_value_reference,
             last_projection_changed: false,
             termination: None,
@@ -1258,7 +1256,7 @@ impl SolveMeKernel {
         }
         solver_y[..self.states.len()].copy_from_slice(&self.states);
         self.copy_cached_algebraic_solver_y(self.time, &self.states, &self.params, &mut solver_y);
-        self.max_step_duration = self.runtime.refresh_delay_values(
+        self.runtime.refresh_delay_values(
             self.time,
             &solver_y,
             Rc::make_mut(&mut self.params).as_mut_slice(),

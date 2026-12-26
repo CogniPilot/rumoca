@@ -760,7 +760,7 @@ fn certified_algebraic_delay_inputs_use_owned_values_before_duration_evaluation(
         0.0
     );
     kernel.commit_delay_point().unwrap();
-    assert_eq!(kernel.max_step_duration, Some(0.5));
+    assert_eq!(kernel.runtime.committed_delay_bound(), Some(0.5));
 }
 
 /// A tick at t = 1 shares its instant with the fixture's scheduled time event,
