@@ -12,6 +12,9 @@ import {requireWebGL2} from './webgl-probe.mjs';
 // Modelica viewport has test/modelica-viewport.test.mjs, because only the preview
 // server has its shader.)
 //
+// Last, a frame of each page throws. The page must show the error and a reload
+// button, and must not draw again.
+//
 // A page that fails says what it was doing, and leaves a picture in FRAME_QUEUE_SHOTS.
 //
 //   node packages/sim/check-frame-queue.mjs SIM_URL [PAGE,...]
@@ -44,6 +47,10 @@ function observe() {
   // Whether the current animation callback has drawn to the page.
   let counted = false;
   const draws = () => {
+    if (check.fail) {
+      check.fail = false;
+      throw new Error('This frame was made to fail.');
+    }
     if (!counted) happened('drawn');
     counted = true;
   };
@@ -144,6 +151,17 @@ try {
       await page.waitForFunction(from => window.frameCheck.drawn >= from + 3, after.drawn, {timeout: 60000, polling: 50});
       console.log(name + ': three more frames ' + ((await state()).at - after.at).toFixed(0) + ' ms after frames could finish again');
       assert.deepEqual(errors, []);
+      await page.evaluate(() => { window.frameCheck.fail = true; });
+      await page.waitForFunction(() => {
+        const shown = element => Boolean(element?.getClientRects().length);
+        const place = ['pageError', 'startupScreen'].map(id => document.getElementById(id)).find(shown);
+        return place?.textContent.includes('This frame was made to fail.') && shown(place.querySelector('button'));
+      }, null, {timeout: 180000, polling: 50});
+      const failed = await state();
+      await page.waitForFunction(from => window.frameCheck.callbacks >= from + 20, failed.callbacks, {timeout: 180000, polling: 50});
+      assert.equal((await state()).drawn, failed.drawn, name + ' drew again after a frame failed');
+      assert.deepEqual(errors, [], 'the page handles the failure itself');
+      console.log(name + ': shows the error of a failed frame, and stops');
     } catch (error) {
       const seen = await within(15000, page.evaluate(report).catch(reason => reason.message));
       failures.push([name + ': ' + error.message, 'page: ' + JSON.stringify(seen),

@@ -4,6 +4,7 @@ import {enuEulerQuaternion, worldRenderPose, yawOf} from './render-system.mjs';
 import {courseRenderFrame} from './regatta-render-system.mjs';
 import {oceanLighting} from './ocean-lighting.mjs';
 import {numberedFrameQueue} from './frame-queue.mjs';
+import {guardedFrame, showPageError} from './frame-errors.mjs';
 
 const $ = id => document.getElementById(id);
 const address = new URL(location.href);
@@ -230,16 +231,17 @@ async function run() {
     // Asked during an animation callback, winit would put off to the next one the
     // update it is about to make. A timer runs after this frame's callbacks.
     setTimeout(requestFrame);
-    requestAnimationFrame(next=>{try{draw(next);}catch(error){fail(error);}});
+    requestAnimationFrame(next);
   }
+  const next=guardedFrame(draw,fail);
   draw(performance.now());
 }
 
 function fail(error) {
   if(signal.aborted)return;
-  $('status').textContent=error.message;
-  $('startup').hidden=false;
+  $('startup').hidden=true;
   lifetime.abort();
+  showPageError(error);
 }
 addEventListener('error',event=>{if(!document.body.dataset.ready)fail(event.error??Error(event.message));},{signal});
 void run().catch(fail);

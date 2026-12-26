@@ -1,3 +1,5 @@
+import {guardedFrame,showPageError} from './frame-errors.mjs';
+
 // Retain each visible lane's identity, plus the selected lane when it is
 // outside the overview. Leave the other instances in the physics rollout.
 export function trainingReplay(overviewLanes){
@@ -70,10 +72,10 @@ export function trainingPlaybackView(view,playback,signal,overviewLanes){
     const frame=replay.sample(now,selected);
     if(frame)view.frames(frame);
   }
-  function play(now){
+  const play=guardedFrame(now=>{
     showRecorded(now);
     raf=requestAnimationFrame(play);
-  }
+  },error=>showPageError(error,{title:'The replay stopped',part:true}));
   function syncPlayback(){
     recorded.disabled=!replay.available(selected);
     if(recorded.disabled&&playback.value==='replay'){
