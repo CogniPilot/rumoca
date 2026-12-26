@@ -117,3 +117,44 @@ fn an_array_of_record_aliases_projects_one_column_in_declaration_order() {
         assert!((value - (3.0 * time + 7.0)).abs() < 1e-10);
     }
 }
+
+/// A numerical parameter evaluation can pass a record containing text to
+/// another function. The name occupies a field before the numeric coefficient.
+#[test]
+fn numeric_projections_of_named_records_keep_their_field_positions() {
+    let source = r#"
+model NamedCoefficients
+  package Lib
+    record Data
+      String name;
+      Real x;
+    end Data;
+    constant Data a(name="left", x=2);
+    constant Data b(name="right", x=3);
+    constant Data data[2]={a,b};
+    function scale
+      input Data arg;
+      input Real z;
+      output Real result;
+    algorithm
+      result := arg.x*z;
+    end scale;
+    function total
+      input Real z;
+      output Real result;
+    algorithm
+      result := sum(scale(data[i], z) for i in 1:2);
+    end total;
+  end Lib;
+  parameter Real p=1;
+  final parameter Real g=Lib.total(p);
+  Real y(start=g, fixed=true);
+equation
+  der(y)=g;
+end NamedCoefficients;
+"#;
+    let result = simulate(source, "NamedCoefficients");
+    for (time, value) in result.times.iter().zip(series(&result, "y")) {
+        assert!((value - 5.0 * (1.0 + time)).abs() < 1e-8);
+    }
+}

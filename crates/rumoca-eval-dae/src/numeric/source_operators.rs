@@ -58,11 +58,7 @@ pub(super) fn literal_value(
         dae::DaeLiteral::Integer(value) => Ok(Scalar::Integer(*value)),
         dae::DaeLiteral::Enumeration(value) => Ok(Scalar::Enumeration(*value)),
         dae::DaeLiteral::Boolean(value) => Ok(bool_value(*value)),
-        dae::DaeLiteral::String(_) => Err(failure(
-            NumericEvaluationErrorKind::UnsupportedOperation,
-            "String cannot be evaluated as a numeric value",
-            span,
-        )),
+        dae::DaeLiteral::String(_) => Err(super::value_checks::string_projection_error(span)),
     }
 }
 

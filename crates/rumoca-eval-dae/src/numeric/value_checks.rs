@@ -52,17 +52,36 @@ fn stored_cells(values: &SourceValues) -> u64 {
         .sum()
 }
 
+pub(super) fn string_projection_error(span: Span) -> NumericEvaluationError {
+    failure(
+        NumericEvaluationErrorKind::UnsupportedOperation,
+        "String cannot be evaluated as a numeric value",
+        span,
+    )
+}
+
 pub(super) fn require_finite(
     values: &SourceValues,
     span: Span,
 ) -> Result<(), NumericEvaluationError> {
-    finite_value_format(values, span).map(|_| ())
+    finite_value_format(values, false, span).map(|_| ())
 }
 
-fn finite_value_format(values: &SourceValues, span: Span) -> Result<bool, NumericEvaluationError> {
+fn finite_value_format(
+    values: &SourceValues,
+    record: bool,
+    span: Span,
+) -> Result<bool, NumericEvaluationError> {
     let mut finite = true;
     let mut already_real = true;
     for value in values.stored_values() {
+        if matches!(value, Scalar::UnreadString) {
+            if record {
+                already_real = false;
+                continue;
+            }
+            return Err(string_projection_error(span));
+        }
         if matches!(value, Scalar::Invalid) {
             return Err(failure(
                 NumericEvaluationErrorKind::Overflow,
@@ -130,9 +149,43 @@ where
     pub(super) fn check_finite(
         &mut self,
         values: &SourceValues,
+        kind: dae::ScalarType,
         span: Span,
     ) -> Result<bool, NumericEvaluationError> {
         self.work.cells_checked += stored_cells(values);
-        finite_value_format(values, span)
+        finite_value_format(values, kind == dae::ScalarType::Record, span)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_carried_only_inside_records_and_never_masks_numeric_faults() {
+        let mut sources = rumoca_core::SourceMap::new();
+        let source = sources.add("Record.mo", "x");
+        let span = Span::from_offsets(source, 0, 1);
+        let record = |number| SourceValues::literal(vec![Scalar::UnreadString, number]);
+        let valid = record(Scalar::Real(4.0));
+        assert!(!finite_value_format(&valid, true, span).unwrap());
+        assert_eq!(
+            require_finite(&valid, span).unwrap_err().kind(),
+            NumericEvaluationErrorKind::UnsupportedOperation
+        );
+        for (number, failure) in [
+            (Scalar::Invalid, NumericEvaluationErrorKind::Overflow),
+            (
+                Scalar::Real(f64::NAN),
+                NumericEvaluationErrorKind::InvalidValue,
+            ),
+        ] {
+            assert_eq!(
+                finite_value_format(&record(number), true, span)
+                    .unwrap_err()
+                    .kind(),
+                failure
+            );
+        }
     }
 }
