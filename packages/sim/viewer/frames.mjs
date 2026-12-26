@@ -1,6 +1,6 @@
 // One home for the frame change between a Modelica pose and the viewer's scene.
 //
-// The pose contract (ROADMAP §3.3, P1a): `r` is the position in ENU metres
+// The pose field `r` is the position in ENU metres
 // (east, north, up) and `q` a scalar-first unit quaternion {w, x, y, z} that
 // rotates the entity's body frame into ENU. The scene is three.js's Y-up frame,
 // so east is x, up is y and north is -z: the ENU frame turned -90 degrees about

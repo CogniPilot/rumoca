@@ -81,7 +81,7 @@ specification and its normative catalog.
 | SDO-020 | The first scope is PROVED-ACYCLIC scheduled equation owners plus ordinary Appendix-B iteration. | construction | Honest scope beats a silent gap |
 | SDO-021 | A legal coupled or nonlinear B.1b residual SCC is a TYPED REJECTION at its owning source spans; no topological order is ever invented among simultaneous equations. | construction | An invented order is a wrong answer |
 | SDO-022 | B.1c assignment cycles remain ILLEGAL, unchanged. | construction | Already illegal in MLS |
-| SDO-023 | SIM-010 stays `Partial` until a compact `ResidualSccOwner` carries its simultaneous tuple, solver contract, activation, rollback, and backend refinement — the preregistered successor to SDO-021. | roadmap | A rejection with a named successor |
+| SDO-023 | SIM-010 stays `Partial` until a compact `ResidualSccOwner` carries its simultaneous tuple, solver contract, activation, rollback, and backend refinement — the preregistered successor to SDO-021. | planned | A rejection with a named successor |
 
 ### 5. Execution Strata
 

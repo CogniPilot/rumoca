@@ -1318,7 +1318,5 @@ Increase the cell counts for finer fields. Each extra cell adds states and
 equations; the structural analysis and solver scale with the system size.
 For 1-D problems, tens of cells are usually plenty; for large 2-D/3-D
 fields you would generate the Modelica programmatically or move to a
-dedicated PDE solver. GPU-accelerated execution of large discretized fields
-is on the roadmap — the targets table already includes experimental CUDA
-backends (`rumoca targets`), and the same solve-IR pathway is how a
-WebGPU/WGSL backend would land.
+dedicated PDE solver. Run `rumoca targets` to list the available backends,
+including the experimental CUDA targets.

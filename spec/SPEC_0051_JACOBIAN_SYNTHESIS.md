@@ -218,7 +218,6 @@ function reviewable. Building AST nodes directly produces spans belonging to
 no source file (`EF017`).
 
 ## References
-- Roadmap "Twelve-hour window two", `dev/2026-08-22-verifiability-roadmap.md`
 - MLS §12 (functions), §12.4.6 (vectorized calls), §3.7.1 (mathematical
   functions), §8.3.2 (assert), §10.6 (array operators)
 - SPEC_0008 (diagnostics), SPEC_0021 (complexity), SPEC_0029 (crate boundaries)

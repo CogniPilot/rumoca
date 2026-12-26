@@ -38,11 +38,6 @@ For an interactive view, publish a completed scene snapshot and let the GPU rend
 
 Profile whole executions with the placement held fixed. Record execution and transfer times, buffer memory, launch overhead, overlap, and latency on the critical path. After the scheduler has a measurable cost model, search within placements permitted by the compiler's dependency and device-capability checks. Keep measured throughput and any required conservative deadline bounds as distinct objectives.
 
-## Production milestones
-
-1. **Scene and camera proof.** Connect a MultiBodyLie figure and a ground entity to `Simulation.Core.Systems.Render`. Render a small image on the CPU. Change a joint pose, camera, or material and verify the expected image changes. Exercise the same body order and local attachments in another backend.
-2. **GPU view and sensor pass.** Compile Modelica pixel math to WGSL and compare the GPU output with the CPU reference. Add mesh transforms, rasterization, depth and IDs, and keep per-frame transforms separate from static geometry. Measure GPU pass time, upload and readback separately at fixed resolution and scene size. Report sustained throughput and frame-time percentiles together.
-3. **Differentiable camera fitting.** Recover pose and intrinsics from several views of a known object. Compare smooth-region derivatives with central differences and visibility gradients against a coverage reference. Check derivative products with the adjoint identity. Benchmark the forward image and gradient passes separately, including memory and repeatability.
-4. **Higher-fidelity sensors.** Add physically based materials, textures and lighting. Evaluate ray tracing where it matters to the sensor output. At the same sample count and at equal total time, compare rendered observations and fitted parameters against a reference path tracer.
+## Current implementation
 
 The first Modelica proof draws primitives from the ECS poses and produces an RGB buffer. The CPU frame exposes pixels as simulation outputs, which limits the useful frame size. The GPU pixel model is stateless. The existing WGSL value-function backend renders its checked Solve assignment schedule as a callable shader function. An image dispatch uses the reported input and output slots to pass scene values and pixel indices and write the result. The same dispatch pattern works at different resolutions with the same shader. Production rasterization, GPU-resident sensor buffers, and visibility derivatives each require their own implementation and verification.

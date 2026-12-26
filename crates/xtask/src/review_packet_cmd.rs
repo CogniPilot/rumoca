@@ -162,7 +162,7 @@ fn render_review_packet(
     out.push_str(" --head ");
     out.push_str(head);
     out.push_str(" --out target/review/findings.json`\n");
-    out.push_str("- Relevant Cargo tests and clippy commands from the roadmap phase.\n");
+    out.push_str("- Cargo tests and Clippy checks for the affected crates.\n");
     out
 }
 
