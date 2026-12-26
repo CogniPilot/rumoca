@@ -1,5 +1,5 @@
 model SPKBench
-  package SPK = Rumoca.Parsing.SPK;
+  package SPK = Rumoca.IO.SPK;
   constant Integer queries = 20000;
 
   impure function wallTime

@@ -1,6 +1,6 @@
-within Rumoca.Parsing;
+within Rumoca.IO;
 package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 records"
-  import B=Rumoca.Parsing.Bytes;
+  import B=Rumoca.IO.Bytes;
   constant Integer summaryBytes=1024;
   constant Integer wordBytes=8;
 

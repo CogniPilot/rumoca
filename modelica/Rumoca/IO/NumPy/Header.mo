@@ -1,4 +1,4 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 record Header "Shape, storage order and element type from an NPY header"
   Integer shape[:];
   Integer first "One-based first data byte";

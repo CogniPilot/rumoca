@@ -11,7 +11,7 @@ RumPakStd.Entities.Actor.Rider passenger(appearance(seed=88, outfit=2, heightCm=
 
 ## Assets in Modelica
 
-`Resources/Momentum/body.npz` contains the original NumPy arrays for the neutral mesh, triangle indices, joint hierarchy, bind transforms and skinning. `shape_vectors.npy` retains the upstream channel order and centimetre units. Read a member with `Rumoca.Parsing.ZIP.readMember` and decode it with `Rumoca.Parsing.NumPy`. For the neutral mesh in metres use `RumPakStd.Entities.Actor.Momentum.restPositions()`.
+`Resources/Momentum/body.npz` contains the original NumPy arrays for the neutral mesh, triangle indices, joint hierarchy, bind transforms and skinning. `shape_vectors.npy` retains the upstream channel order and centimetre units. Read a member with `Rumoca.IO.ZIP.readMember` and decode it with `Rumoca.IO.NumPy`. For the neutral mesh in metres use `RumPakStd.Entities.Actor.Momentum.restPositions()`.
 
 The dressed mesh, hair and textures are in `Resources/Visualization/Momentum/Person.glb`. The stage command adds the shape basis in vertex-major order for the browser. The raw resources are shared across characters. `RumPakStd.Tests.ActorAssetTests` compares every rest vertex with the GLB and checks the weights. The original rigid-link figure remains available to link-based viewers. [Asset sources, licenses and rebuild inputs](Momentum/NOTICE.md)
 

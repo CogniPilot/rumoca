@@ -1,4 +1,4 @@
-within Rumoca.Parsing.NumPy;
+within Rumoca.IO.NumPy;
 function readInteger "Decode integer or boolean data representable as Modelica Integers"
   input Integer bytes[:];
   output Integer values[:];

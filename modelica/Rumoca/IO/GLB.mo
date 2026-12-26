@@ -1,7 +1,7 @@
-within Rumoca.Parsing;
+within Rumoca.IO;
 package GLB "Read embedded mesh and skin attributes from binary glTF 2.0"
-  import B=Rumoca.Parsing.Bytes;
-  import J=Rumoca.Parsing.JSON;
+  import B=Rumoca.IO.Bytes;
+  import J=Rumoca.IO.JSON;
   record Document
     J.Document json;
     Integer binaryStart,binaryLength;
@@ -47,18 +47,18 @@ package GLB "Read embedded mesh and skin attributes from binary glTF 2.0"
     input String path;
     output Document doc;
   protected
-    Integer sizeInBytes=B.fileSize(path), header[20]=B.readRange(path,0,20);
+    Integer sizeInBytes=FileIO.fileSize(path), header[20]=FileIO.readRange(path,0,20);
     Integer jsonLength=B.number(header,13,4),p,length,kind;
     Integer chunk[8];
   algorithm
     assert(B.ascii(header,1,4)=="glTF" and B.number(header,5,4)==2 and B.number(header,9,4)==sizeInBytes,"Invalid GLB header");
     assert(B.number(header,17,4)==1313821514 and mod(jsonLength,4)==0 and jsonLength<=sizeInBytes-20,"Invalid JSON chunk");
-    doc.json:=J.parse(B.readRange(path,20,jsonLength));
+    doc.json:=J.parse(FileIO.readRange(path,20,jsonLength));
     doc.binaryStart:=0;
     doc.binaryLength:=0;
     p:=20+jsonLength;
     while p<sizeInBytes loop
-      chunk:=B.readRange(path,p,8);
+      chunk:=FileIO.readRange(path,p,8);
       length:=B.number(chunk,1,4);
       kind:=B.number(chunk,5,4);
       assert(mod(length,4)==0 and length<=sizeInBytes-p-8,"Invalid GLB chunk");
@@ -155,6 +155,6 @@ package GLB "Read embedded mesh and skin attributes from binary glTF 2.0"
   protected
     Layout l=accessorLayout(doc,accessor);
   algorithm
-    values:=decode(B.readRange(path,l.first-1,(l.rows-1)*l.stride+l.cols*l.width),l,1);
+    values:=decode(FileIO.readRange(path,l.first-1,(l.rows-1)*l.stride+l.cols*l.width),l,1);
   end readFileAccessor;
 end GLB;
