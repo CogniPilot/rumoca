@@ -178,8 +178,40 @@ impl Sampler {
     pub(super) fn ordered_capture(&self, index: u32, atomic: bool) -> Option<PathBuf> {
         self.witness
             .as_ref()
-            .filter(|w| w.ordered && !atomic)
+            .filter(|w| w.mode == Comparison::Physics && !atomic)
             .map(|w| w.root.join(format!("update-{:03}", index + 1)))
+    }
+
+    pub(super) fn learner_inputs(&self) -> Option<&Path> {
+        self.witness
+            .as_ref()
+            .filter(|w| w.mode == Comparison::Learner)
+            .map(|w| w.root.as_path())
+    }
+
+    pub(super) fn restore_inputs(&self, rollout: &Rollout<'_>, update: u32) -> Result<PathBuf> {
+        let reference = self
+            .witness
+            .as_ref()
+            .filter(|w| w.mode == Comparison::Learner)
+            .ok_or("missing recorded learner inputs")?;
+        let dir = reference.root.join(format!("update-{:03}", update + 1));
+        if fs::read(dir.join("worlds.bin"))? != rollout.worlds.to_le_bytes() {
+            return Err("inconsistent recorded learner width".into());
+        }
+        rollout.observations.load(&dir, "observations")?;
+        for (dest, source) in [
+            (&rollout.rewards, &reference.rewards),
+            (&rollout.dones, &reference.dones),
+        ] {
+            let start = update as usize * dest.count;
+            let values = source
+                .get(start..start + dest.count)
+                .ok_or("incomplete recorded rewards or dones")?;
+            dest.driver.copy_h2d(dest.data, values)?;
+        }
+        self.fill(rollout, update)?;
+        Ok(dir)
     }
 
     pub(super) fn final_capture(&self, worlds: usize, atomic: bool) -> Option<(PathBuf, &[f32])> {
@@ -221,13 +253,32 @@ fn permutation(buffer: &Buffer<'_>, expected: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum Comparison {
+    Sampling,
+    Learner,
+    Physics,
+}
+
+impl Comparison {
+    fn select(mode: &[u8], initial: bool, observations: bool) -> Result<Self> {
+        match (mode, initial, observations) {
+            ([1], false, false) => Ok(Self::Physics),
+            ([0], true, true) => Ok(Self::Learner),
+            // Older sampling captures have neither initial parameters nor observations.
+            ([0], false, false) => Ok(Self::Sampling),
+            _ => Err("incomplete or ambiguous MJLab sampling capture".into()),
+        }
+    }
+}
+
 struct Witness {
     root: PathBuf,
     noise: Vec<f32>,
     permutation: Vec<u8>,
     rewards: Vec<f32>,
     dones: Vec<f32>,
-    ordered: bool,
+    mode: Comparison,
 }
 
 impl Witness {
@@ -240,15 +291,18 @@ impl Witness {
         if fs::read(dir.join("worlds.bin"))? != worlds.to_le_bytes()
             || fs::read(dir.join("updates.bin"))? != updates.to_le_bytes()
             || permutation.len() != rows * 4
-            || !matches!(mode.as_slice(), [0] | [1])
         {
             return Err("invalid MJLab sampling capture".into());
         }
         // A shared reset pose may come from a smaller checkpoint. The separate
         // sampling capture above always has the actual rollout width.
-        let ordered = mode == [1];
+        let mode = Comparison::select(
+            &mode,
+            dir.join("initial").try_exists()?,
+            dir.join("update-001/observations.bin").try_exists()?,
+        )?;
         let signals = |name| {
-            if ordered {
+            if mode != Comparison::Sampling {
                 super::verify::load(dir, name, rows)
             } else {
                 Ok(Vec::new())
@@ -260,7 +314,7 @@ impl Witness {
             permutation,
             rewards: signals("rewards")?,
             dones: signals("dones")?,
-            ordered,
+            mode,
         })
     }
 
@@ -281,7 +335,7 @@ impl Witness {
             )
         };
         compare("noise", &rollout.noise, &self.noise)?;
-        let signals = self.ordered && !atomic;
+        let signals = self.mode == Comparison::Physics && !atomic;
         if signals {
             compare("dones", &rollout.dones, &self.dones)?;
             compare("rewards", &rollout.rewards, &self.rewards)?;
@@ -290,6 +344,26 @@ impl Witness {
             "MJLab update {}: Gaussian draws and shuffle exact, ordered rewards and dones checked={signals}",
             i + 1
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Comparison, Result};
+
+    #[test]
+    fn incomplete_learner_captures_never_fall_back_to_sampling() -> Result<()> {
+        assert_eq!(
+            Comparison::select(&[0], false, false)?,
+            Comparison::Sampling
+        );
+        assert_eq!(Comparison::select(&[0], true, true)?, Comparison::Learner);
+        assert_eq!(Comparison::select(&[1], false, false)?, Comparison::Physics);
+        assert!(Comparison::select(&[0], true, false).is_err());
+        assert!(Comparison::select(&[0], false, true).is_err());
+        assert!(Comparison::select(&[1], true, true).is_err());
+        assert!(Comparison::select(&[2], false, false).is_err());
         Ok(())
     }
 }

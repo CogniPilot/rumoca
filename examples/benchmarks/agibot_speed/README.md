@@ -4087,9 +4087,15 @@ each tick in each world. Other error flags always fail the comparison.
 The check will also fail if a reset clears a reference flag that remains
 set in the native graph.
 
-Omit `--deterministic` to capture only the random stream and learner
-outputs without allocating a deterministic physics workspace. With this
-capture, the live comparison checks the Gaussian draws and permutations.
+Omit `--deterministic` to capture the random stream and both sides of
+the learner without allocating a deterministic physics workspace. Before
+warmup the runner checks the initial parameters and replays all learner
+updates on the recorded observations, rewards and termination flags. It
+compares the policy outputs, returns, normalized advantages, losses,
+weights, Adam moments, learning rate and normalization statistics after
+each update. It then resets the networks and physics. The live comparison
+checks the Gaussian draws and permutations. Older captures without the
+initial weights and observation history support only this latter check.
 On an RTX 3090 the pinned Warp 4.1 deterministic graph supports the
 256-world example in [the training tutorial](../robot-rl.md), while the
 8,192-world graph requested a 2,441,946,623-byte workspace and failed

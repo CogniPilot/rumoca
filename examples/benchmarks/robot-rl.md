@@ -227,8 +227,17 @@ cargo xtask "${agi[@]}" --worlds 8192 --updates 2 --repeats 5
 ```
 
 Pass `--mjlab-check-sampling "$BUILD/large-sampling"` to the live native
-run. This checks random draws and permutations at the deployment width.
-It leaves full state and gradient parity at that width unproven. Record
+run. The default-mode capture stores the initial weights, all 24
+observation frames, the bootstrap frame, rewards and termination flags.
+Before warmup, Rumoca checks the starting weights and runs its learner
+on these inputs. Each update carries the weights, learning rate, running
+statistics and Adam state into the next one. A mismatch stops the run.
+
+After the check, Rumoca resets the learner and runs live physics for
+warmup and timing. It checks random draws and permutations at the deployment
+width. Matching the learner on recorded observations leaves full physics
+parity at that width unproven. Legacy captures without observations or
+initial parameters check only the random draws and permutation. Record
 any solver limits, falls and resets. Report ordered and atomic results
 separately. Keep validation copies, compilation and graph warmup outside
 both timers. Include collection, rewards, returns, PPO and synchronization
@@ -240,3 +249,30 @@ rate to obtain the speedup. Report both rates, spread across repetitions,
 memory use, hardware and any failed checks. A short update measures
 throughput. Learning quality requires a separate comparison over multiple
 seeds at a shared evaluation score.
+
+### RTX 3090 result at 8,192 worlds
+
+These runs used the SONIC 089 task, Warp 4.1.0 compatibility configuration
+and RSL-RL 5.5.2 schedule. Each row reports five warmed wall-clock samples
+with two consecutive updates per sample, including all 40 PPO minibatches.
+All three runs finished without falls.
+
+| 8,192 worlds, rollout + PPO | Median transitions/s | Range | Median / reference |
+|---|---:|---:|---:|
+| MJLab, default MuJoCo Warp 4.1 | 71,767 | 69,995–72,490 | 1.00× |
+| Rumoca, ordered | 64,993 | 64,742–65,285 | 0.91× |
+| Rumoca, atomic | 88,462 | 88,329–88,602 | 1.23× |
+
+The reference and both native modes reported solver iteration limits.
+In the timed native runs, 302 worlds reached the limit with ordered
+reductions and 298–315 with atomic reductions. Peak memory was not
+measured. The two native modes differ in the order of the Hessian and
+generalized force reductions. The faster atomic mode can produce
+different trajectories on repeated runs.
+
+At this width the deterministic Warp workspace exceeded its signed
+32-bit array limit. On the recorded default-mode inputs, both native
+checks matched the initial weights and the outputs of both PPO updates
+bit for bit, including the final Adam moments and learning rate. Each
+update reduced 196,608 advantages in 24 groups. The largest run that
+checked every physics tick against deterministic Warp used 256 worlds.

@@ -110,12 +110,43 @@ impl Update<'_, '_> {
         Ok(())
     }
 
-    fn execute(&mut self, mut metrics: Option<&mut Metrics>) -> Result<()> {
+    fn execute(&mut self, metrics: Option<&mut Metrics>) -> Result<()> {
         for step in 0..STEPS {
             self.actor.predict(&self.rollout, step)?;
             self.critic.predict(&self.rollout, step)?;
             self.bridge.step(&self.rollout, step)?;
         }
+        self.learn(metrics)
+    }
+
+    // This diagnostic runs before warmup. It exercises the same inference,
+    // estimation and optimizer graphs as live training on MJLab's inputs.
+    fn check_learner(&mut self, sampler: &Sampler, capture: &Path, root: &Path) -> Result<()> {
+        self.reset(capture)?;
+        for (name, model) in [("actor", &self.actor), ("critic", &self.critic)] {
+            model
+                .training
+                .check_initial(&root.join("initial").join(name))?;
+        }
+        let mut metrics = Metrics::default();
+        for i in 0..sampler.updates {
+            let dir = sampler.restore_inputs(&self.rollout, i)?;
+            for step in 0..STEPS {
+                self.actor.predict(&self.rollout, step)?;
+                self.critic.predict(&self.rollout, step)?;
+            }
+            self.learn(Some(&mut metrics))?;
+            sampler.check(&self.rollout, i, capture, false)?;
+            self.check_witness(&dir, i + 1, metrics.losses)?;
+        }
+        println!(
+            "Recorded MJLab observations: {} learner updates exact, physics excluded",
+            sampler.updates
+        );
+        Ok(())
+    }
+
+    fn learn(&self, mut metrics: Option<&mut Metrics>) -> Result<()> {
         self.critic.predict(&self.rollout, STEPS)?;
         self.rollout.estimate()?;
         if let Some(metrics) = &mut metrics {
@@ -320,6 +351,11 @@ impl Timing {
             rollout,
             bridge,
         };
+        if let Some(sampler) = &self.sampling
+            && let Some(root) = sampler.learner_inputs()
+        {
+            update.check_learner(sampler, capture, root)?;
+        }
         let mut times = Vec::new();
         let mut delta = 0.0_f32;
         let mut totals = Metrics::default();

@@ -5,6 +5,7 @@
 extern "C" {
 __device__ __constant__ unsigned MlpReturnsWorldLimitV1 = 8192;
 __device__ __constant__ unsigned MlpStatisticsV2 = 1;
+__device__ __constant__ unsigned MlpStandardizeV2 = 1;
 }
 
 extern "C" __global__ void mlp_returns(
@@ -64,10 +65,10 @@ __device__ inline unsigned reduction_width(unsigned count, unsigned lanes) {
 }
 
 __device__ inline float thread_sum(const float *x, unsigned count, unsigned width) {
-    const unsigned t = threadIdx.x;
+    const unsigned t = blockIdx.x * width + threadIdx.x;
     if (count < 128) return t + width < count ? add(x[t], x[t + width]) : x[t];
     float part[4] = {};
-    for (unsigned base = 4 * t; base < count; base += 4 * width) {
+    for (unsigned base = 4 * t; base < count; base += 4 * width * gridDim.x) {
         #pragma unroll
         for (unsigned j = 0; j < 4; ++j) part[j] = add(part[j], x[base + j]);
     }
@@ -75,17 +76,62 @@ __device__ inline float thread_sum(const float *x, unsigned count, unsigned widt
 }
 
 __device__ inline Moments thread_moments(const float *x, unsigned count, unsigned width) {
-    const unsigned t = threadIdx.x;
+    const unsigned t = blockIdx.x * width + threadIdx.x;
     if (count < 128) {
         const Moments first = observe({}, x + t);
         return t + width < count ? combine(first, observe({}, x + t + width)) : first;
     }
     Moments left = {}, right = {};
-    for (unsigned base = 2 * t; base < count; base += 2 * width) {
+    for (unsigned base = 2 * t; base < count; base += 2 * width * gridDim.x) {
         left = observe(left, x + base);
         right = observe(right, x + base + 1);
     }
     return combine(left, right);
+}
+
+// The final CTA has one occupied lane per partial. Skipping identity lanes
+// keeps the Modelica Welford merge restricted to pairs of nonempty groups.
+__device__ inline void reduce_block(float *sums, Moments *moments, unsigned sum_width,
+                                    unsigned std_width, unsigned occupied) {
+    const unsigned t = threadIdx.x;
+    __syncthreads();
+    for (unsigned offset = std_width / 2; offset; offset /= 2) {
+        if (t < offset && t + offset < occupied) {
+            if (offset < sum_width) sums[t] = add(sums[t], sums[t + offset]);
+            moments[t] = combine(moments[t], moments[t + offset]);
+        }
+        __syncthreads();
+    }
+}
+
+__device__ inline void reduce_advantages(
+    const float *raw, unsigned count, float *sums, Moments *moments) {
+    const unsigned t = threadIdx.x;
+    const unsigned sum_width = reduction_width(count, 4);
+    const unsigned std_width = reduction_width(count, 2);
+    if (t < sum_width) sums[t] = thread_sum(raw, count, sum_width);
+    if (t < std_width) moments[t] = thread_moments(raw, count, std_width);
+    reduce_block(sums, moments, sum_width, std_width, std_width);
+}
+
+__device__ inline void project_advantages(
+    const float *sums, const Moments *moments, unsigned count, float *stats) {
+    if (threadIdx.x == 0) {
+        const int64_t n = count;
+        const void *in[] = {sums, moments[0].values+1, &n};
+        void *out[] = {stats};
+        if (RMC_RETURNS_STATS(in, out, nullptr)) stats[0] = stats[1] = NAN;
+    }
+}
+
+__device__ inline void apply_advantages(
+    const float *raw_advantage, const float *stats, float *advantages, unsigned count) {
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    for (unsigned i = t; i < count; i += blockDim.x * gridDim.x) {
+        const void *in[] = {raw_advantage+i, stats};
+        void *out[] = {advantages+i};
+        if (RMC_RETURNS_NORMALIZE(in, out, nullptr)) advantages[i] = NAN;
+    }
 }
 }
 
@@ -94,31 +140,42 @@ extern "C" __global__ void mlp_standardize(
 {
     __shared__ float sums[512], stats[2];
     __shared__ Moments moments[512];
+    reduce_advantages(raw_advantage, count, sums, moments);
+    project_advantages(sums, moments, count, stats);
+    __syncthreads();
+    apply_advantages(raw_advantage, stats, advantages, count);
+}
+
+extern "C" __global__ void mlp_standardize_partials(
+    const float *raw, float *partials, unsigned count) {
+    __shared__ float sums[512];
+    __shared__ Moments moments[512];
+    reduce_advantages(raw, count, sums, moments);
+    if (!threadIdx.x) {
+        float *slot = partials + 4 * blockIdx.x;
+        slot[0] = sums[0];
+        for (unsigned i = 0; i < 3; ++i) slot[i+1] = moments[0].values[i];
+    }
+}
+
+extern "C" __global__ void mlp_standardize_merge(
+    float *partials, unsigned count, unsigned blocks) {
+    __shared__ float sums[512];
+    __shared__ Moments moments[512];
     const unsigned t = threadIdx.x;
-    const unsigned sum_width = reduction_width(count, 4);
-    const unsigned std_width = reduction_width(count, 2);
-    if (t < sum_width) sums[t] = thread_sum(raw_advantage, count, sum_width);
-    if (t < std_width) moments[t] = thread_moments(raw_advantage, count, std_width);
-    __syncthreads();
-    for (unsigned offset = std_width / 2; offset; offset /= 2) {
-        if (t < offset) {
-            if (offset < sum_width) sums[t] = add(sums[t], sums[t + offset]);
-            moments[t] = combine(moments[t], moments[t + offset]);
-        }
-        __syncthreads();
+    if (t < blocks) {
+        const float *slot = partials + 4 * t;
+        sums[t] = slot[0];
+        for (unsigned i = 0; i < 3; ++i) moments[t].values[i] = slot[i+1];
     }
-    if (t == 0) {
-        const int64_t n = count;
-        const void *in[] = {sums, moments[0].values+1, &n};
-        void *out[] = {stats};
-        if (RMC_RETURNS_STATS(in, out, nullptr)) stats[0] = stats[1] = NAN;
-    }
-    __syncthreads();
-    for (unsigned i = t; i < count; i += blockDim.x) {
-        const void *in[] = {raw_advantage+i, stats};
-        void *out[] = {advantages+i};
-        if (RMC_RETURNS_NORMALIZE(in, out, nullptr)) advantages[i] = NAN;
-    }
+    reduce_block(sums, moments, blockDim.x, blockDim.x, blocks);
+    // All partials have been consumed. Reuse the first two words for the result.
+    project_advantages(sums, moments, count, partials);
+}
+
+extern "C" __global__ void mlp_standardize_apply(
+    const float *raw, const float *stats, float *advantages, unsigned count) {
+    apply_advantages(raw, stats, advantages, count);
 }
 
 // Reduce the stored, chronological observations along the row dimension.

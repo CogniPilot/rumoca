@@ -4,10 +4,13 @@
 //! Build rollout storage from the network outputs, the environment stream,
 //! standard normal draws and a single permutation shared by all epochs.
 
+mod standardize;
+
 use super::{
     Buffer, INPUTS, MINIBATCHES, Pass, Result, STEPS, launch, normalization::Statistics, verify,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
+use standardize::Standardize;
 use std::{fs, path::Path};
 
 pub(super) const ACTIONS: u32 = 29;
@@ -41,7 +44,7 @@ pub(super) struct Rollout<'a> {
     record_value: CUfunction,
     gather: CUfunction,
     estimate: CUfunction,
-    standardize: CUfunction,
+    standardize: Standardize<'a>,
     stats: Statistics<'a>,
 }
 
@@ -172,7 +175,7 @@ impl<'a> Rollout<'a> {
             record_value: driver.get_function(grad, record_value)?,
             gather: driver.get_function(grad, "mlp_gather")?,
             estimate: driver.get_function(gae, "mlp_returns")?,
-            standardize: driver.get_function(gae, "mlp_standardize")?,
+            standardize: Standardize::new(driver, gae, count)?,
             stats: Statistics::new(driver, gae, count)?,
         })
     }
@@ -266,16 +269,7 @@ impl<'a> Rollout<'a> {
             ],
             &[self.worlds],
         )?;
-        launch(
-            driver,
-            self.standardize,
-            CUstream::null(),
-            1,
-            512,
-            &[&self.raw, &self.advantages],
-            &[self.returns.count.try_into()?],
-        )?;
-        Ok(())
+        self.standardize.apply(&self.raw, &self.advantages)
     }
 
     pub(super) fn prepare(&self, dir: &Path) -> Result<()> {

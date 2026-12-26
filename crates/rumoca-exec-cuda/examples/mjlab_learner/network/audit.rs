@@ -8,6 +8,13 @@ use super::{Buffer, Network, Result, parameters};
 use std::path::Path;
 
 impl Network<'_> {
+    pub(in super::super) fn check_initial(&self, dir: &Path) -> Result<()> {
+        for (param, state) in self.checked_parameters()?.into_iter().zip(&self.params) {
+            param.verify(dir, &state.name)?;
+        }
+        Ok(())
+    }
+
     fn checked_parameters(&self) -> Result<Vec<&Buffer<'_>>> {
         let params = parameters(&self.pass, self.scale.as_ref());
         if params.len() != self.params.len() {

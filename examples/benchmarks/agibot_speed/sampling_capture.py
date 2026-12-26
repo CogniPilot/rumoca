@@ -25,9 +25,7 @@ def append_tensor(path, tensor, shape, dtype="<f4"):
         values.tofile(stream)
 
 
-def save_network(root, name, network, optimizer, steps, observations):
-    directory = root / name
-    directory.mkdir()
+def network_parameters(name, network):
     parameters = {"std_param": network.distribution.std_param} if name == "actor" else {}
     for index in range(4):
         layer = network.mlp[2 * index]
@@ -35,7 +33,13 @@ def save_network(root, name, network, optimizer, steps, observations):
         parameters[f"b{index}"] = layer.bias
     if list(map(id, parameters.values())) != list(map(id, network.parameters())):
         raise RuntimeError(f"Unexpected {name} parameter ordering")
-    for key, parameter in parameters.items():
+    return parameters
+
+
+def save_network(root, name, network, optimizer, steps, observations):
+    directory = root / name
+    directory.mkdir()
+    for key, parameter in network_parameters(name, network).items():
         state = optimizer.state[parameter]
         if state["step"].item() != steps:
             raise RuntimeError(f"Incomplete Adam updates for {name} {key}")
@@ -63,6 +67,7 @@ class SamplingCapture(ExitStack):
         self.completed = 0
         self.states = []
         self.physics = None
+        self.bootstrap = None
 
     def watch_physics(self, environment):
         self.physics = PhysicsCapture(environment.data, self.worlds, self.deterministic)
@@ -74,12 +79,27 @@ class SamplingCapture(ExitStack):
             raise RuntimeError("Expected five PPO epochs of four minibatches each")
         if not isinstance(learner.optimizer, torch.optim.Adam) or len(learner.optimizer.param_groups) != 1:
             raise RuntimeError("Expected one shared Adam parameter group")
+        if not self.deterministic:
+            # Keep the actual inputs to the learner even when the atomic physics
+            # trace is not repeatable. These copies never run in a timed sample.
+            for name in ("actor", "critic"):
+                network = getattr(learner, name)
+                normalizer_state(network.obs_normalizer, 0)
+                directory = self.root / "initial" / name
+                directory.mkdir(parents=True)
+                save_floats(directory, {k: v.detach() for k, v in network_parameters(name, network).items()})
+            returns = partial(self.compute_returns, learner.compute_returns)
+            self.enter_context(patch.object(learner, "compute_returns", returns))
         distribution = learner.actor.distribution
         sampler = partial(self.sample, distribution, distribution.sample)
         self.enter_context(patch.object(distribution, "sample", sampler))
         batches = partial(self.batches, learner.storage, learner.storage.mini_batch_generator)
         self.enter_context(patch.object(learner.storage, "mini_batch_generator", batches))
         self.enter_context(patch.object(learner, "update", partial(self.update, learner, learner.update)))
+
+    def compute_returns(self, original, observation):
+        self.bootstrap = snapshot(observation["policy"], (self.worlds, 32))
+        return original(observation)
 
     def update(self, learner, original):
         # RSL-RL updates both observation normalizers after the last Adam step.
@@ -122,6 +142,12 @@ class SamplingCapture(ExitStack):
         if self.physics is not None:
             self.physics.write_frames(root / "physics")
             self.physics.tick = 0
+        elif not self.deterministic:
+            history = snapshot(storage.observations["policy"], (*shape, 32))
+            if self.bootstrap is None:
+                raise RuntimeError("Missing bootstrap observation")
+            save_floats(root, {"observations": torch.cat((history, self.bootstrap.unsqueeze(0)))})
+            self.bootstrap = None
         (root / "worlds.bin").write_bytes(pack("<I", self.worlds))
         save_floats(root, {
             "actions": storage.actions,
