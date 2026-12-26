@@ -42,6 +42,10 @@ impl ScalarForwarding {
         }
     }
 
+    pub(super) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub(super) fn get(&self, cell: u32) -> Option<Value> {
         self.enabled
             .then(|| self.values.get(&cell).copied())

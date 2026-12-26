@@ -318,20 +318,14 @@ impl ProgramLowerer<'_, '_> {
         let mut prefix = 0u32;
         for element in elements {
             let element = self.register(*element)?.clone();
-            let element_prefix = prefix;
-            self.for_each_element(element.value_type.scalar_count(), |this, index| {
-                let value = this.load_scalar(&element, index)?;
-                let destination_index = this
-                    .builder
-                    .ins()
-                    .iadd_imm(index, i64::from(element_prefix));
-                this.store_scalar(&destination, destination_index, value)
-            })?;
-            prefix = prefix
-                .checked_add(element.value_type.scalar_count())
-                .ok_or_else(|| {
-                    CompileError::Backend("typed aggregate construction overflows".into())
-                })?;
+            let segment = ValueLocation {
+                base: destination.base,
+                cell: super::checked_cells(destination.cell, prefix, "aggregate segment")?,
+                value_type: element.value_type.clone(),
+            };
+            self.copy(&element, &segment)?;
+            prefix =
+                super::checked_cells(prefix, element.value_type.scalar_count(), "aggregate width")?;
         }
         if prefix != destination.value_type.scalar_count() {
             return Err(CompileError::Backend(

@@ -536,3 +536,64 @@ fn literal_tables_keep_private_storage_and_shared_scalar_readers() {
         }
     }
 }
+
+fn reordered_rows(width: u32) -> solve::SolvePureCallTable {
+    let row = solve::SolveValueType::tensor(real().element_type(), vec![width]).unwrap();
+    let grid = solve::SolveValueType::tensor(real().element_type(), vec![3, width]).unwrap();
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![row.clone(), row],
+            vec![solve::SolvePureCallOutput::result(grid)],
+            at(),
+            |b, inputs, outputs| {
+                let a = b.load(inputs[0], at())?;
+                let b_row = b.load(inputs[1], at())?;
+                let rows = b.construct_aggregate(&[b_row, a, b_row], vec![3, width], at())?;
+                b.store(outputs[0], rows, at())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn dynamic_aggregate_copies_checked_segments_bit_for_bit() {
+    for width in [1, 7, 16, 17, 64] {
+        let table = reordered_rows(width);
+        let width = width as usize;
+        let (mut call, report) = crate::record_expansion_report(|| {
+            CompiledF64Call::compile(&table, &table.owners()[0].call_site(), &[width, width])
+                .unwrap()
+        });
+        let a: Vec<_> = (0..width).map(|i| -(i as f64)).collect();
+        let b: Vec<_> = (0..width)
+            .map(|i| f64::from_bits(0x7ff8_0000_0000_0100 + i as u64))
+            .collect();
+        let mut output = vec![0.0; 3 * width];
+        for (left, right) in [(&a, &b), (&b, &a)] {
+            call.call(&[left, right], &mut output).unwrap();
+            for (actual, expected) in output.chunks_exact(width).zip([right, left, right]) {
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(x, y)| x.to_bits() == y.to_bits())
+                );
+            }
+        }
+        assert!(report.complete);
+        let assembly = report
+            .entries
+            .iter()
+            .find(|entry| entry.kind == "ConstructAggregate")
+            .unwrap();
+        // Short segments need at most a load and a store for each cell.
+        // Longer segments are block moves, independent of their width.
+        assert!(
+            assembly.instructions <= 2 * assembly.elements,
+            "{assembly:?}"
+        );
+    }
+}
