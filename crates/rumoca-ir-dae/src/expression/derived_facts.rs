@@ -63,3 +63,18 @@ pub(super) fn max_variability(
             Ok(maximum.max(storage.expr_variability(*expression, at)?))
         })
 }
+
+/// The one type every operand has, or converts to (MLS §10.4.1, §10.4.2).
+pub(super) fn common_type(
+    storage: &Storage,
+    operands: &[ExprId<'_>],
+    at: DaeProvenance,
+) -> Result<ValueType, DaeConstructionError> {
+    let Some((&first, rest)) = operands.split_first() else {
+        return Err(invalid_arity(1, 0, at));
+    };
+    let first = storage.expr_type(first, at)?.clone();
+    rest.iter().try_fold(first, |common, &operand| {
+        common_value_type(&common, storage.expr_type(operand, at)?, at)
+    })
+}

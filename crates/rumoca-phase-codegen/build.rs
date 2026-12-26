@@ -389,7 +389,9 @@ fn collect_asset_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Build
 }
 
 /// Check that every `[[assets]]` bundle the manifest declares is backed by
-/// files, and return the bundles this target borrows from another one.
+/// files, and return the bundles this target borrows from another one. A
+/// bundle borrowed for several destinations is returned once: its files are
+/// lent once, and every destination copies them.
 ///
 /// A borrowed bundle has no directory here by construction, so it is checked
 /// after discovery instead, once its lender is known
@@ -429,6 +431,8 @@ fn validate_manifest_assets(
             .into());
         }
     }
+    borrowed.sort();
+    borrowed.dedup();
     Ok(borrowed)
 }
 

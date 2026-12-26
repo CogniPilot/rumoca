@@ -20,7 +20,7 @@ use crate::{
         DECIMATION, STEPS, ticks,
         transitions::{Graph, History},
     },
-    sonic_free_prefix::policy_bridge::mapping::{ACTIONS, Mapping, upload_indices},
+    sonic_resident::mapping::{ACTIONS, Mapping, upload_indices},
     world_count, worlds,
 };
 use std::cell::Cell;

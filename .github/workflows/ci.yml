@@ -757,6 +757,20 @@ jobs:
           # sharding it buys no overall wall-clock, only jobs + runner cost.
           bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
 
+      # The direct `fmi-ls-wasm` export is built only with `rumoca/native-fmi-ls-build`,
+      # which embeds the workspace source in the binary, so the workspace run
+      # above leaves it out (its 256 MiB address-space test would not fit).
+      # This run builds the three crates with it and runs the tests it gates.
+      - name: Run direct Wasm export tests (Linux)
+        if: runner.os == 'Linux' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo nextest run --no-fail-fast --lib \
+            -p rumoca -p rumoca-sim -p rumoca-exec-wasm \
+            --features rumoca/native-fmi-ls-build \
+            -E 'test(/^native_fmi_ls::/) | test(/^component_build::/)'
+
       - name: Retain native tensor expansion fixture census
         if: runner.os == 'Linux' && matrix.part == 'test' && always()
         uses: actions/upload-artifact@v6
@@ -1041,7 +1055,7 @@ jobs:
           esac
           EOF
 
-      - name: Cache MSL (fmi-ls-wasm Fourbar1 check, FMI replay of the Simulation examples)
+      - name: Cache MSL (fmi-ls-wasm-kernel Fourbar1 check, FMI replay of the Simulation examples)
         if: matrix.backend == 'wasm' || matrix.backend == 'fmi'
         uses: actions/cache@v5
         continue-on-error: true
@@ -1049,7 +1063,7 @@ jobs:
           path: target/msl/ModelicaStandardLibrary-4.1.0
           key: msl-v4.1.0-release-zip-layout-v3
 
-      - name: Ensure MSL (fmi-ls-wasm Fourbar1 check, FMI replay of the Simulation examples)
+      - name: Ensure MSL (fmi-ls-wasm-kernel Fourbar1 check, FMI replay of the Simulation examples)
         if: matrix.backend == 'wasm' || matrix.backend == 'fmi'
         shell: bash
         run: |
@@ -1163,7 +1177,7 @@ jobs:
           node packages/sim/check-fmu-compliance.mjs "$SIM_TEST_FIXTURES/StandIn.fmu"
           node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/frame-errors.test.mjs packages/sim/test/frame-queue.test.mjs packages/sim/test/modelica-viewport.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs packages/sim/test/split-files.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+            -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/city"
           node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
             --built-from "$(git rev-parse HEAD)" --library "$library"
@@ -3274,7 +3288,7 @@ jobs:
           node modelica/packs/assemble-library.mjs "$library" --builtin
           node packages/sim/check-library-scenarios.mjs target/release/rumoca "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+            -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/city"
           jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
           node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
@@ -3282,25 +3296,25 @@ jobs:
           cities_library="$work/cities-library"
           node modelica/packs/assemble-library.mjs "$cities_library" --builtin modelica/packs/RumPakCities/source-pack.json
           target/release/rumoca compile "$cities_library/Rumoca/package.mo" --source-root "$cities_library" \
-            -m RumPakCities.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm -o "$work/indianapolis"
+            -m RumPakCities.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/indianapolis"
           node packages/sim/check-fmu-compliance.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$cities_library"
           node packages/sim/check-indianapolis-crossing.mjs "$work/city-runtime/indianapolis" \
             modelica/packs/RumPakCities/Worlds/Indianapolis/Resources/Visualization/districts.json
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m "RumPakStd.Worlds.PurdueAirport.Flight" --target fmi-ls-wasm -o "$work/purdue-airport"
+            -m "RumPakStd.Worlds.PurdueAirport.Flight" --target fmi-ls-wasm-kernel -o "$work/purdue-airport"
           fmu="$work/purdue-airport/RumPakStd_Worlds_PurdueAirport_Flight.fmu"
           node packages/sim/check-fmu-compliance.mjs "$fmu"
           node packages/sim/build-runtime.mjs "$fmu" "$work/city-runtime/purdue-airport" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
+            -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/empty"
           node packages/sim/check-fmu-compliance.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu"
           node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.City.HobiePlacement --target fmi-ls-wasm -o "$work/hobie-on-land"
+            -m RumPakStd.Worlds.City.HobiePlacement --target fmi-ls-wasm-kernel -o "$work/hobie-on-land"
           target/release/rumoca compile "$library/RumPakStd/Worlds/City/HobiePlacement.mo" \
             --emit ast-json -o "$work/hobie-render.ast.json"
           node packages/sim/check-fmu-compliance.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu"
@@ -3311,7 +3325,7 @@ jobs:
           node packages/sim/build-weather-runtime.mjs target/release/rumoca "$library" "$CC_wasm32_wasip2" "$work/modelica-render/weather.wasm"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m RumPakStd.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
+            -m RumPakStd.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm-kernel -o "$work/microduck"
           node packages/sim/check-fmu-compliance.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu"
           node packages/sim/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"

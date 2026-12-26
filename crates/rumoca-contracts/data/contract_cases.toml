@@ -2757,14 +2757,14 @@ outcome = 'Reject'
 [[cases]]
 contract_id = 'ARR-048'
 case_id = 'arr_048_fill_of_an_array_repeats_the_whole_value'
-test_file = 'tests/integration/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts/fill.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-048'
 case_id = 'arr_048_fill_of_an_array_with_a_zero_extent_is_empty'
-test_file = 'tests/integration/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts/fill.rs'
 kind = 'Compile'
 outcome = 'Accept'
 

@@ -5,21 +5,21 @@
 
 #![allow(unsafe_code)]
 
+mod convex_shapes;
 mod resident_limits;
 mod sonic_convex_gjk {
-    pub(super) mod geometry;
-    pub(super) mod launch;
     pub(super) mod manifold;
 }
 
+use convex_shapes::{
+    geometry::{self, FAMILIES, GEOMETRIES, bytes, ints, upload},
+    launch,
+};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraphStage, CudaKernelArgument as Arg,
     CudaKernelStage,
 };
-use sonic_convex_gjk::{
-    geometry::{self, FAMILIES, GEOMETRIES, bytes, ints, upload},
-    launch, manifold,
-};
+use sonic_convex_gjk::manifold;
 use std::{error::Error, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;

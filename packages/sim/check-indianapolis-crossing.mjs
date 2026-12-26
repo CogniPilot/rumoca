@@ -22,10 +22,10 @@ async function drive(start, axis, crossing, finish) {
   assert.ok(spawn, 'The crossing has a starting point');
   const {id} = spawn;
   const parameters = {
-    'system.initialState[1]': spawn.east,
-    'system.initialState[2]': spawn.north,
-    'system.initialState[3]': spawn.heading,
-    'system.initialState[7]': spawn.up,
+    'positionENU[1]': spawn.east,
+    'positionENU[2]': spawn.north,
+    'positionENU[3]': spawn.up,
+    heading: spawn.heading,
   };
   const run = await openFmuSession({index, base, parameters, fetch: fetchFile, instanceName: id});
   try {

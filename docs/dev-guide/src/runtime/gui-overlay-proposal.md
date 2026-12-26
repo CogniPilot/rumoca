@@ -73,7 +73,7 @@ Keep the public vocabulary small and composable. The defaults work for a new wor
 | Theme and typography | Semantic colors, text roles, font asset and fallback family, weight, size, line height, numeric alignment and focus treatment | Glyph shaping, font fallback, atlas caching and physical pixel scale |
 | Instrument | Reusable map, time series, timing bars, camera feed, compass or gauge with named inputs and relevant interaction | A shared drawing primitive and an accessible text equivalent |
 
-The existing display dialog illustrates the declaration style. This excerpt is from [GUI.mo](../../../../modelica/Rumoca/GUI.mo).
+The existing display dialog illustrates the declaration style. This excerpt is from [GUI/package.mo](../../../../modelica/Rumoca/GUI/package.mo).
 
 ```modelica
 parameter Dialog display(id="display", label="Display options", row=1);
@@ -165,7 +165,7 @@ This is a design review of relevant research, standards and working toolkits. It
 
 ## Where we are
 
-The [Modelica library](../../../../modelica/Rumoca/GUI.mo) declares the default controls, launcher and display options. The [action template](../../../../packages/sim/gui-actions.rs.jinja) generates Rust widgets for View and Bevy. A [second template](../../../../packages/sim/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](../../../../packages/sim/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
+The [Modelica library](../../../../modelica/Rumoca/GUI/package.mo) declares the default controls, launcher and display options. The [action template](../../../../packages/sim/gui-actions.rs.jinja) generates Rust widgets for View and Bevy. A [second template](../../../../packages/sim/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](../../../../packages/sim/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
 
 ### Checking the display layout
 

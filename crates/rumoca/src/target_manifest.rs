@@ -1382,14 +1382,32 @@ mod prepared_package_tests;
 mod deployment_admission_tests {
     use super::*;
 
-    #[test]
-    fn fmi_ls_wasm_refuses_unimplemented_string_access() {
+    fn published_string() -> crate::CompilationResult {
         let source = r#"model PublishedString parameter String label = "sensor"; output Real y; equation y = 1; end PublishedString;"#;
-        let result = crate::Compiler::new()
+        crate::Compiler::new()
             .model("PublishedString")
             .compile_str(source, "PublishedString.mo")
-            .unwrap();
-        let error = prepare_packaged_target(&result, "PublishedString", "fmi-ls-wasm")
+            .unwrap()
+    }
+
+    #[test]
+    fn fmi_ls_wasm_kernel_publishes_string_access() {
+        let prepared =
+            prepare_packaged_target(&published_string(), "PublishedString", "fmi-ls-wasm-kernel")
+                .expect("the WIT deployment admits String access");
+        let request = prepared.build_request("component").unwrap();
+        let file = |path: &str| {
+            String::from_utf8(request.files()[Path::new(path)].clone()).expect("UTF-8 build input")
+        };
+        assert!(file("modelDescription.xml").contains("<String name=\"label\""));
+        let adapter = file("src/lib.rs");
+        assert!(adapter.contains("_fmi3GetString\""));
+        assert!(adapter.contains("_fmi3SetString\""));
+    }
+
+    #[test]
+    fn fmi_ls_wasm_refuses_unimplemented_string_access() {
+        let error = prepare_packaged_target(&published_string(), "PublishedString", "fmi-ls-wasm")
             .err()
             .expect("the fixed runtime cannot expose String getters");
         assert!(

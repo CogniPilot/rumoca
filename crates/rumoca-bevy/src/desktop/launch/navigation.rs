@@ -6,7 +6,7 @@ use super::{
     view::Subject,
 };
 use bevy::prelude::*;
-use rumoca_bevy::hud::Id;
+use rumoca_view::actions::Id;
 
 use rumoca_view::chart::{Projection, STYLE, layer};
 

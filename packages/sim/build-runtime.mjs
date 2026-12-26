@@ -23,7 +23,7 @@ export const JCO_TRANSPILE_VERSION = '0.23.0';
 export const LS_NAME = 'org.modelica.fmi-ls-wasm';
 export const INDEX_SCHEMA = 1;
 // The component imports the page may satisfy: the FMI callbacks and the WASI p2 interfaces
-// of the fmi-ls-wasm target. The session provides stdout/stderr and insecure-seed and
+// of the fmi-ls-wasm-kernel target. The session provides stdout/stderr and insecure-seed and
 // traps every other WASI function; anything outside this set fails the build.
 export const ALLOWED_IMPORTS = Object.freeze({
   fmi: {version: /^3\.0\.0$/, interfaces: ['fmi:fmi3/types', 'fmi:fmi3/callbacks', 'fmi:fmi3/intermediate-update-callbacks']},

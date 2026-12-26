@@ -42,7 +42,7 @@ A fraction of `0.625` should appear as **Battery 62.5%**. Conversion belongs in 
 
 ## Change the panel
 
-Edit the [GUI records](../../../../modelica/Rumoca/GUI.mo) for shared behavior or a pack's `Controls.mo` for one vehicle. A `Control.id` identifies an input. A `Readout.outputName` identifies an output. Use the names on the scenario, including inherited declarations. Use `extends` for shared controls as the [powerboats](../../../../modelica/packs/RumPakStd/GUI.mo) do.
+Edit the [GUI records](../../../../modelica/Rumoca/GUI/package.mo) for shared behavior or a pack's `Controls.mo` for one vehicle. A `Control.id` identifies an input. A `Readout.outputName` identifies an output. Use the names on the scenario, including inherited declarations. Use `extends` for shared controls as the [powerboats](../../../../modelica/packs/RumPakStd/GUI.mo) do.
 
 ```sh
 cargo sim-gui --entity Rdd2

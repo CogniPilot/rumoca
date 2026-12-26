@@ -374,7 +374,7 @@ int main(void) {
 }
 
 #[test]
-fn fmi_ls_wasm_refuses_serialization_with_retained_factors_and_owned_strings() {
+fn fmi_ls_wasm_kernel_refuses_serialization_with_retained_factors_and_owned_strings() {
     let model = "RetainedWasmChain";
     let source = chain(model, 12, "1.0").replacen(
         "  parameter Real Rm",
@@ -382,7 +382,7 @@ fn fmi_ls_wasm_refuses_serialization_with_retained_factors_and_owned_strings() {
         1,
     );
     let compiled = compile(model, &source);
-    let files = rumoca::render_target_files(&compiled, model, "fmi-ls-wasm", None).unwrap();
+    let files = rumoca::render_target_files(&compiled, model, "fmi-ls-wasm-kernel", None).unwrap();
     let file = |name| &files.iter().find(|file| file.path == name).unwrap().content;
     assert!(file("csrc/model.h").contains("double* rmc_keep_d"));
     assert!(file("modelDescription.xml").contains("<String name=\"label\""));

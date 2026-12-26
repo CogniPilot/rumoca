@@ -21,7 +21,6 @@ impl<'dae> ExpressionAt<'_, 'dae> {
                 self.provenance,
             ));
         }
-        let mut variability = ExpressionVariability::Constant;
         for (ordinal, field) in fields.iter().copied().enumerate() {
             self.storage.expect_value_type_compatible(
                 record
@@ -30,8 +29,8 @@ impl<'dae> ExpressionAt<'_, 'dae> {
                 definition_type(self.storage, field, self.provenance)?,
                 self.provenance,
             )?;
-            variability = variability.max(self.storage.expr_variability(field, self.provenance)?);
         }
+        let variability = max_variability(self.storage, &fields, self.provenance)?;
         let binder_domain =
             merged_binder_domain(self.storage, fields.iter().copied(), self.provenance)?;
         let operands = self

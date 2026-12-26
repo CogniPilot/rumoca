@@ -5,7 +5,7 @@ use super::{
     ui::{self, CARD, EDGE, FIELD, MINT, SELECT, TEXT, button, full},
 };
 use bevy::prelude::*;
-use rumoca_bevy::hud::Id;
+use rumoca_view::actions::Id;
 use rumoca_view::{Panel, actions::LAYOUT};
 
 #[derive(Default)]
@@ -169,9 +169,9 @@ impl Picker {
             name.push_str(&format!("   {view}"));
         } else if let Some(choice) = self.overlay.preferences.choice(id) {
             name.push_str(&format!("   {}", choice.label));
-        } else if id.widget().role == rumoca_bevy::hud::Role::Group {
+        } else if id.widget().role == rumoca_view::actions::Role::Group {
             name.push_str("   >");
-        } else if id.widget().role == rumoca_bevy::hud::Role::Toggle
+        } else if id.widget().role == rumoca_view::actions::Role::Toggle
             && id.widget().active_label.is_empty()
         {
             name.push_str(if on { "   On" } else { "   Off" });
