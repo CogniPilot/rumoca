@@ -388,6 +388,18 @@ fn test_lookup_parameter_in_scope_prefers_indexed_scope_override() {
 }
 
 #[test]
+fn size_without_an_axis_does_not_supply_a_scalar_loop_bound() {
+    let mut ctx = Context::new();
+    ctx.values.dimensions_mut().insert("a".into(), vec![3]);
+    let array = ast::Expression::ComponentReference(make_comp_ref("a"));
+    let prefix = QualifiedName::default();
+    let shape = make_call("size", vec![array.clone()]);
+    let extent = make_call("size", vec![array, make_int(1)]);
+    assert_eq!(try_eval_integer_with_ctx(&ctx, &shape, &prefix), None);
+    assert_eq!(try_eval_integer_with_ctx(&ctx, &extent, &prefix), Some(3));
+}
+
+#[test]
 fn test_size_call_uses_unindexed_array_element_scope() {
     let mut ctx = Context::new();
     ctx.values

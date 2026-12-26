@@ -82,10 +82,12 @@ fn end_tolerance(end: f64) -> f64 {
     1e-6 * end.abs().max(1.0)
 }
 
-/// Whether two experiments are the same run request, up to roundoff.
-fn same_experiment(a: TraceExperiment, b: TraceExperiment) -> bool {
-    let close = |x: f64, y: f64| (x - y).abs() <= end_tolerance(x.abs().max(y.abs()));
-    close(a.start_time, b.start_time) && close(a.stop_time, b.stop_time)
+impl TraceExperiment {
+    /// Whether two experiments cover the same interval, up to endpoint roundoff.
+    pub fn matches(self, other: Self) -> bool {
+        let close = |x: f64, y: f64| (x - y).abs() <= end_tolerance(x.abs().max(y.abs()));
+        close(self.start_time, other.start_time) && close(self.stop_time, other.stop_time)
+    }
 }
 
 /// One trace's sample times and the experiment it says it ran, if any.
@@ -108,7 +110,7 @@ fn expected_range(rumoca: TraceRange<'_>, reference: TraceRange<'_>) -> Option<E
     let ((rumoca_start, rumoca_end), (reference_start, reference_end)) =
         (span(rumoca.0)?, span(reference.0)?);
     Some(match (rumoca.1, reference.1) {
-        (Some(rumoca), Some(reference)) if !same_experiment(rumoca, reference) => {
+        (Some(rumoca), Some(reference)) if !rumoca.matches(reference) => {
             ExpectedRange::Mismatch(rumoca, reference)
         }
         (Some(experiment), _) | (None, Some(experiment)) => {

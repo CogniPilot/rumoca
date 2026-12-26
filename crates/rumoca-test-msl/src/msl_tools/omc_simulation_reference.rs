@@ -207,6 +207,8 @@ struct TraceModelMetric {
     metric: ModelDeviationMetric,
     #[serde(skip_serializing_if = "Option::is_none")]
     state_selection: Option<StateSelectionMetric>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matched_termination: Option<simulation_result::MatchedTermination>,
     rumoca_sim_wall_seconds: Option<f64>,
     rumoca_sim_seconds: Option<f64>,
     rumoca_sim_build_seconds: Option<f64>,
@@ -1409,7 +1411,7 @@ fn compare_one_candidate(
             )
         })?;
     let spill_dir = trace_store::spill_dir(paths);
-    let rumoca_trace =
+    let mut rumoca_trace =
         TraceStore::from_trace_json(&rumoca_trace_path, &spill_dir).map_err(|error| {
             TraceExitRecord::new(
                 TraceExitKind::RumocaTraceMissing,
@@ -1431,14 +1433,21 @@ fn compare_one_candidate(
             },
         )
     })?;
-    let omc_trace = TraceStore::from_trace_json(&omc_trace_path, &spill_dir).map_err(|error| {
-        TraceExitRecord::new(
-            TraceExitKind::OmcTraceMissing,
-            format!("failed to load omc trace: {error:#}"),
-        )
-    })?;
+    let mut omc_trace =
+        TraceStore::from_trace_json(&omc_trace_path, &spill_dir).map_err(|error| {
+            TraceExitRecord::new(
+                TraceExitKind::OmcTraceMissing,
+                format!("failed to load omc trace: {error:#}"),
+            )
+        })?;
     let omc_tight = tight_reference::required_tight_reference(paths, omc_model, &omc_trace)
         .map_err(|why| TraceExitRecord::new(TraceExitKind::TightReferenceMissing, why))?;
+    let matched_termination = simulation_result::bind_experiment(
+        model_name,
+        omc_model,
+        &mut rumoca_trace,
+        &mut omc_trace,
+    )?;
     let metric = trace_store::compare_stored_traces(
         model_name,
         &rumoca_trace,
@@ -1452,19 +1461,10 @@ fn compare_one_candidate(
             format!("trace compare failed: {error:#}"),
         )
     })?
-    .map_err(|error| {
-        // "nothing was comparable" is a property of the two traces; every other
-        // error is a defect in the comparison itself. The distinction is decided
-        // here, where the typed error is in hand, so no reader downstream has to
-        // recover it from the message text.
-        let kind = match error {
-            TraceCompareError::NoComparableSamples => TraceExitKind::NoComparableSamples,
-            _ => TraceExitKind::ComparatorFailed,
-        };
-        TraceExitRecord::new(kind, format!("trace compare failed: {error}"))
-    })?;
+    .map_err(comparison_exit)?;
     Ok(TraceModelMetric {
         metric,
+        matched_termination,
         state_selection: state_selection::compare_model_state_selection(
             paths,
             model_name,
@@ -1478,6 +1478,16 @@ fn compare_one_candidate(
         omc_total_system_seconds: omc_model.total_system_seconds,
         omc_wall_seconds: omc_model.omc_wall_seconds,
     })
+}
+
+fn comparison_exit(error: TraceCompareError) -> TraceExitRecord {
+    // No comparable samples describes the traces. All other errors identify
+    // a defect in the comparison itself.
+    let kind = match error {
+        TraceCompareError::NoComparableSamples => TraceExitKind::NoComparableSamples,
+        _ => TraceExitKind::ComparatorFailed,
+    };
+    TraceExitRecord::new(kind, format!("trace compare failed: {error}"))
 }
 
 fn pointwise_nonidentifiability_exit(

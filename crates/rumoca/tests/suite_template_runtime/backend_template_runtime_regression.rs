@@ -14,6 +14,7 @@ mod issue_818;
 mod jax_compact_stencils;
 mod jax_lazy_conditionals;
 mod mode_search_fixed_roots;
+mod oversize_mode_search;
 mod rust_fixed_ode_event_guards;
 mod rust_fixed_ode_event_semantics;
 mod rust_fixed_ode_events;
@@ -845,7 +846,7 @@ typedef int64_t fmi3Int64;
 typedef const char* fmi3String;
 typedef int fmi3Boolean;
 typedef unsigned int fmi3ValueReference;
-typedef enum {{ fmi3OK = 0, fmi3Discard = 2, fmi3Error = 3 }} fmi3Status;
+typedef enum {{ fmi3OK = 0, fmi3Warning = 1, fmi3Discard = 2, fmi3Error = 3 }} fmi3Status;
 typedef void (*fmi3LogMessageCallback)(void*, fmi3Status, fmi3String, fmi3String);
 enum {{ fmi3False = 0, fmi3True = 1 }};
 {model_h}
@@ -856,7 +857,15 @@ enum {{ fmi3False = 0, fmi3True = 1 }};
 int main(void) {{
     ModelInstance model = {{0}};
     if (!rmc_instance_init(&model)) return 91;
+#ifdef RMC_MODE_LIMIT
+    /* The isolated driver omits the FMI event and initialization entry points. */
+    (void)rmc_seed_initial_equations;
+    (void)rmc_events_initialize;
+    (void)rmc_cs_start;
+    (void)rmc_next_event;
+#else
     if (initialize_assertions(&model) != fmi3OK) return 90;
+#endif
 {body}
     rmc_instance_release(&model);
     return 0;

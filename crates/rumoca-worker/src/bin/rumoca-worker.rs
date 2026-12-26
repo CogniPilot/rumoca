@@ -313,6 +313,8 @@ struct SimTraceArtifact<'a> {
     variable_meta: Option<Vec<rumoca_sim::sim_trace_compare::SimTraceVariableMeta>>,
     /// The time range the run was asked to cover (#1002).
     experiment: rumoca_sim::sim_trace_compare::TraceExperiment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    termination: Option<rumoca_worker::TraceTermination>,
     /// The channels the model requires the trace to record (#1002).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     required_channels: Vec<String>,
@@ -537,6 +539,7 @@ fn write_sim_trace_artifact(
                 .map(rumoca_sim::sim_trace_compare::SimTraceVariableMeta::of)
                 .collect()
         }),
+        termination: rumoca_worker::TraceTermination::of(result),
         experiment: rumoca_sim::sim_trace_compare::TraceExperiment {
             start_time: opts.t_start,
             stop_time: opts.t_end,

@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         generated,
         "    EmbeddedPackage {{ name: \"Rumoca\", files: &[(\"Rumoca/package.mo\", include_str!({root_package:?}))] }},"
     )?;
+    let mut embedded_files = vec![list.clone(), root_package];
     for name in fs::read_to_string(&list)?.lines() {
         if name.trim().is_empty() {
             return Err(format!("{}: blank line", list.display()).into());
@@ -46,6 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let relative = file.strip_prefix(&root)?.to_str().ok_or("non-UTF-8 path")?;
             let uri = format!("Rumoca/{name}/{}", relative.replace('\\', "/"));
             let path = file.canonicalize()?;
+            embedded_files.push(path.clone());
             writeln!(generated, "        ({uri:?}, include_str!({path:?})),")?;
         }
         generated.push_str("    ] },\n");
@@ -56,7 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         generated,
     )?;
     ast_fingerprint(&manifest_dir)?;
-    compiler_fingerprint(&manifest_dir)?;
+    compiler_fingerprint(&manifest_dir, embedded_files)?;
     Ok(())
 }
 
@@ -90,14 +92,19 @@ fn ast_fingerprint(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
 /// sources it was built from, not on the files now on disk (#995). Crates
 /// outside the closure can't change what rumoca-compile writes to the cache,
 /// and editing one doesn't rebuild it.
-fn compiler_fingerprint(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
+fn compiler_fingerprint(
+    manifest_dir: &Path,
+    embedded_files: Vec<PathBuf>,
+) -> Result<(), Box<dyn Error>> {
     let mut fingerprint = closure_fingerprint(manifest_dir, &["rumoca-compile"])?;
     let lockfile = manifest_dir.join("../../Cargo.lock");
     if fingerprint != "packaged" && lockfile.is_file() {
         println!("cargo:rerun-if-changed={}", lockfile.display());
         let mut hash = u64::from_str_radix(&fingerprint, 16)?;
-        for byte in fs::read(&lockfile)? {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        for path in std::iter::once(lockfile).chain(embedded_files) {
+            for byte in fs::read(path)? {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
         }
         fingerprint = format!("{hash:016x}");
     }

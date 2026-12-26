@@ -794,26 +794,18 @@ fn lookup_array_dimensions_in_scope(
     None
 }
 
-/// Try to evaluate a size() function call.
-///
-/// Supports:
-/// - `size(A, i)` - returns the size of dimension i (1-indexed)
-/// - `size(A)` with single dimension array - returns the size of dimension 1
-///
-/// Uses scope resolution per MLS to find array dimensions in current or parent scopes.
+/// Only the two-argument form of `size` is a scalar integer (MLS §10.3.1).
 fn try_eval_size_call(
     ctx: &Context,
     args: &[ast::Expression],
     prefix: &QualifiedName,
 ) -> Option<i64> {
-    if args.is_empty() || args.len() > 2 {
-        #[cfg(feature = "tracing")]
-        warn!(arg_count = args.len(), "size() requires 1 or 2 arguments");
+    let [array, axis] = args else {
         return None;
-    }
+    };
 
     // First argument should be a component reference to an array
-    let cr = match &args[0] {
+    let cr = match array {
         ast::Expression::ComponentReference(cr) => cr,
         _ => {
             #[cfg(feature = "tracing")]
@@ -835,33 +827,9 @@ fn try_eval_size_call(
         }
     };
 
-    if args.len() == 1 {
-        // size(A) for 1D array returns the size
-        if dims.len() == 1 {
-            #[cfg(feature = "tracing")]
-            debug!(array = %array_name, size = dims[0], "size(A) for 1D array");
-            Some(dims[0])
-        } else {
-            #[cfg(feature = "tracing")]
-            warn!(array = %array_name, ndims = dims.len(), "size(A) needs explicit dim for multi-dimensional");
-            // For multi-dimensional arrays, size(A) without dim is not directly evaluable
-            // to an integer - it returns a vector. Return None.
-            None
-        }
-    } else {
-        // size(A, dim) - second argument is the dimension (1-indexed)
-        let dim = try_eval_integer_with_ctx(ctx, &args[1], prefix)?;
-        if dim >= 1 && (dim as usize) <= dims.len() {
-            let result = dims[(dim as usize) - 1];
-            #[cfg(feature = "tracing")]
-            debug!(array = %array_name, dim = dim, result = result, "size(A, dim) evaluated");
-            Some(result)
-        } else {
-            #[cfg(feature = "tracing")]
-            warn!(array = %array_name, dim = dim, ndims = dims.len(), "dimension out of range");
-            None
-        }
-    }
+    let dim = try_eval_integer_with_ctx(ctx, axis, prefix)?;
+    let index = usize::try_from(dim.checked_sub(1)?).ok()?;
+    dims.get(index).copied()
 }
 
 /// Try to evaluate max(a, b) or min(a, b) function call.

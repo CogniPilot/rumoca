@@ -110,6 +110,21 @@ package Ops
   equation
     a + b = C(0, 0);
   end Balance;
+  operator record Voltage = C(re(unit="V"), im(unit="V"));
+  model SwitchedVoltage
+    Boolean gate = time >= 0.25;
+    Voltage v;
+    C s = C(2, 3);
+  equation
+    v = s*(if gate then 2.0 else 1.0);
+  end SwitchedVoltage;
+  model SwitchedVector
+    Boolean gate = time >= 0.25;
+    C v[2];
+    C s[2] = {C(2, 3), C(4, 5)};
+  equation
+    v = {s[i]*(if gate then 2.0 else 1.0) for i in 1:2};
+  end SwitchedVector;
   model Vectors
     C v[2] = {C(1, 2), C(time, 1)};
     C w[2] = {C(3, 4), C(5, 6)};
@@ -267,6 +282,27 @@ fn each_operator_calls_its_operator_function() {
 fn a_record_equation_over_an_operator_is_one_equation_per_field() {
     let result = simulate("Ops.Balance");
     assert_complex(&result, "b", -1.0, -1.0);
+}
+
+#[test]
+fn a_continuous_operator_record_equation_can_read_a_discrete_switch() {
+    let result = simulate("Ops.SwitchedVoltage");
+    for (name, initial) in [("v.re", 2.0), ("v.im", 3.0)] {
+        let column = result
+            .names
+            .iter()
+            .position(|n| n == name)
+            .expect("the result records the voltage field");
+        assert!((result.data[column][0] - initial).abs() < 1e-9);
+    }
+    assert_complex(&result, "v", 4.0, 6.0);
+}
+
+#[test]
+fn each_vector_element_can_read_the_same_discrete_switch() {
+    let result = simulate("Ops.SwitchedVector");
+    assert_complex(&result, "v[1]", 4.0, 6.0);
+    assert_complex(&result, "v[2]", 8.0, 10.0);
 }
 
 #[test]

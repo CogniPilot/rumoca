@@ -801,6 +801,7 @@ fn trace_output_summary_rolls_up_initial_condition_stats() {
         TraceModelMetric {
             metric,
             state_selection: None,
+            matched_termination: None,
             rumoca_sim_wall_seconds: None,
             rumoca_sim_seconds: None,
             rumoca_sim_build_seconds: None,
@@ -840,6 +841,7 @@ fn trace_output_summary_does_not_call_missing_initial_evidence_accurate() {
         TraceModelMetric {
             metric,
             state_selection: None,
+            matched_termination: None,
             rumoca_sim_wall_seconds: None,
             rumoca_sim_seconds: None,
             rumoca_sim_build_seconds: None,
@@ -1473,4 +1475,167 @@ fn a_not_started_run_counts_no_attempt_and_is_never_reused() {
         let cached = failure_result(OMC_NOT_STARTED, "not started", attempts);
         assert!(!cached_omc_result_is_reusable(&paths, model_name, &cached));
     }
+}
+
+type TerminationChange = fn(&mut Value, &mut Value, &mut SimModelResult);
+
+/// The two independently recorded times on RobotR3.OneAxis, where the
+/// path planner calls terminate() before the experiment stop.
+fn termination_comparison(change: TerminationChange) -> Result<TraceModelMetric, TraceExitRecord> {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = fixture_paths(temp.path());
+    let mut candidate = json!({
+        "model_name": "M", "times": [0.0, 1.0, 1.498131700797734],
+        "names": ["x"], "data": [[1.0, 1.0, 1.0]],
+        "experiment": {"start_time": 0.0, "stop_time": 1.6},
+        "termination": {"time": 1.498131700797734, "message": "done"},
+    });
+    let mut reference = json!({
+        "model_name": "M", "times": [0.0, 1.0, 1.498131701097548],
+        "names": ["x"], "data": [[1.0, 1.0, 1.0]],
+    });
+    let mut result = SimModelResult {
+        status: "success".into(),
+        rumoca_status: Some("sim_ok".into()),
+        rumoca_trace_file: Some("candidate.json".into()),
+        trace_file: Some("reference.json".into()),
+        omc_settings: Some(omc_session::OmcSimSettings {
+            start_time: Some(0.0),
+            stop_time: Some(1.6),
+            ..Default::default()
+        }),
+        omc_diagnostics: Some(
+            "LOG_SUCCESS | info | The initialization finished successfully.\n\
+             LOG_STDOUT  | info | Simulation call terminate() at time 1.498132\n\
+             |           | |    | Message : done\n\
+             LOG_SUCCESS | info | The simulation finished successfully."
+                .into(),
+        ),
+        ..empty_omc_result()
+    };
+    change(&mut candidate, &mut reference, &mut result);
+    let path = paths.results_dir.join("candidate.json");
+    write_pretty_json(&path, &candidate).expect("candidate");
+    write_pretty_json(&paths.results_dir.join("reference.json"), &reference).expect("reference");
+    let row = compare_one_candidate(&paths, "M", &result, &BTreeMap::new());
+    let saved = load_trace_json(&path).expect("saved candidate");
+    assert_eq!(json!(saved.experiment), candidate["experiment"]);
+    row
+}
+
+fn termination_metric(change: TerminationChange) -> TraceModelMetric {
+    termination_comparison(change).expect("metric")
+}
+
+#[test]
+fn termination_cannot_override_a_conflicting_omc_request() {
+    let cases: [TerminationChange; 2] = [
+        |_, o, _| o["experiment"] = json!({"start_time": 0.0, "stop_time": 1.7}),
+        |c, o, _| {
+            c["experiment"]["stop_time"] = json!(1.498131700797734);
+            o["experiment"] = c["experiment"].clone();
+        },
+    ];
+    for change in cases {
+        let exit = termination_comparison(change)
+            .err()
+            .expect("conflicting request");
+        assert_eq!(exit.kind, TraceExitKind::OmcTraceMissing);
+    }
+}
+
+#[test]
+fn matched_termination_records_the_request_and_both_terminal_instants() {
+    let row = termination_metric(|_, _, _| {});
+    let evidence = json!(row.matched_termination);
+    assert_eq!(evidence["requested"]["stop_time"], 1.6);
+    assert_eq!(evidence["rumoca"]["time"], 1.498131700797734);
+    assert_eq!(evidence["omc_time"], 1.498131701097548);
+    assert!(row.metric.candidate_coverage_gaps.is_empty());
+    assert!(row.metric.reference_defects.is_empty());
+    let bands = rumoca_sim::sim_trace_compare::count_agreement_bands_default([&row.metric]);
+    assert_eq!(bands.high_agreement, 1);
+}
+
+#[test]
+fn matching_short_traces_need_both_termination_records_at_the_final_sample() {
+    let cases: [TerminationChange; 16] = [
+        |_, _, r| {
+            r.omc_diagnostics = r
+                .omc_diagnostics
+                .take()
+                .map(|text| text.replace(" | Message", " | spoof | Message"))
+        },
+        |_, _, r| r.rumoca_trace_error = Some("write failed".into()),
+        |_, _, r| {
+            r.omc_diagnostics = r
+                .omc_diagnostics
+                .take()
+                .map(|text| text.replace("LOG_STDOUT", "LOG_ASSERT"))
+        },
+        |_, o, _| o["model_name"] = json!("Other"),
+        |c, _, _| c["experiment"] = Value::Null,
+        |c, _, _| {
+            c["termination"] = Value::Null;
+            c["experiment"]["stop_time"] = json!(1.498131700797734);
+        },
+        |_, _, r| {
+            r.omc_diagnostics = r
+                .omc_diagnostics
+                .take()
+                .map(|text| text.replace("LOG_SUCCESS", "LOG_SUCCESS_FAKE"));
+        },
+        |_, _, r| {
+            r.omc_diagnostics = r
+                .omc_diagnostics
+                .take()
+                .map(|text| text.replace("successfully.", "successfully?"));
+        },
+        |c, _, _| c["termination"] = Value::Null,
+        |_, _, r| r.omc_diagnostics = None,
+        |c, _, _| c["termination"]["message"] = json!("other"),
+        |c, _, _| c["termination"]["time"] = json!(1.4),
+        |c, _, _| {
+            c["termination"]["time"] = json!(1.4);
+            c["times"][2] = json!(1.4);
+        },
+        |_, o, _| o["times"][2] = json!(1.49),
+        |_, _, r| r.omc_settings.as_mut().expect("settings").stop_time = Some(1.7),
+        |_, _, r| {
+            r.omc_diagnostics
+                .as_mut()
+                .expect("diagnostics")
+                .push_str("\nLOG_STDOUT | info | Simulation call terminate() at time 1.498132")
+        },
+    ];
+    for change in cases {
+        let row = termination_metric(change);
+        assert!(row.matched_termination.is_none());
+        assert!(!row.metric.candidate_coverage_gaps.is_empty());
+    }
+}
+
+#[test]
+fn matched_termination_keeps_channel_errors_and_coverage_checks() {
+    let row = termination_metric(|c, _, _| c["data"][0][0] = json!(-3.0));
+    let before = termination_metric(|c, _, _| {
+        c["data"][0][0] = json!(-3.0);
+        c["termination"] = Value::Null;
+    });
+    assert!(!before.metric.candidate_coverage_gaps.is_empty());
+    assert_eq!(row.metric.samples_compared, before.metric.samples_compared);
+    assert_eq!(
+        row.metric.compared_variables,
+        before.metric.compared_variables
+    );
+    assert_eq!(
+        row.metric.bounded_normalized_l1_score,
+        before.metric.bounded_normalized_l1_score
+    );
+    assert!(row.matched_termination.is_some());
+    assert_eq!(row.metric.initial_condition.deviation_count, 1);
+    assert_eq!(row.metric.channel_deviation_count, 1);
+    let row = termination_metric(|c, _, _| c["data"][0][2] = Value::Null);
+    assert!(row.matched_termination.is_some());
+    assert!(!row.metric.candidate_coverage_gaps.is_empty());
 }

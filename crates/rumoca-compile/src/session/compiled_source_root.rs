@@ -61,10 +61,9 @@ impl CompiledSourceRoot {
         def: ast::StoredDefinition,
         source_map: SourceMap,
     ) -> Result<Self> {
-        let mut tree = ast::ClassTree::from_parsed(def);
-        tree.source_map = source_map;
+        let parsed = crate::external_modelica::parsed_tree(def, source_map)?;
         let resolved = Arc::new(
-            rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
+            rumoca_phase_resolve::resolve(parsed)
                 .map_err(|diagnostics| diagnostics_to_anyhow(&diagnostics))?,
         );
         let model_names = collect_model_names(&resolved.inner().definitions);

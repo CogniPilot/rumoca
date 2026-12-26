@@ -717,11 +717,12 @@ impl ScalarExecutionView<'_> {
         for (root, _) in &candidates {
             roots.push(*root);
         }
-        if candidates.is_empty() || candidates.len() > limit {
-            return Ok(ModeSearch::Unsearched { roots, limit });
+        let attempts = mode_attempts(candidates.len(), limit);
+        if attempts == 0 {
+            return Ok(ModeSearch::Incomplete { roots, limit });
         }
         let (base_y, base_p) = (input.y.to_vec(), input.p.to_vec());
-        for mode in 0..(1usize << candidates.len()) {
+        for mode in 0..attempts {
             let sides = mode_sides(mode, candidates.len());
             // The overrides that hold this mode while it is tested are the
             // ones that pin it when it is taken.
@@ -738,6 +739,11 @@ impl ScalarExecutionView<'_> {
             }
             input.y.copy_from_slice(&base_y);
             input.p.copy_from_slice(&base_p);
+        }
+        // A failed first candidate alone proves nothing about the other
+        // modes. Only exhaustive failure authorizes a surface settle.
+        if attempts == 1 {
+            return Ok(ModeSearch::Incomplete { roots, limit });
         }
         Ok(ModeSearch::NoneConsistent { roots })
     }
@@ -769,7 +775,7 @@ impl ScalarExecutionView<'_> {
                 crate::runtime::fallbacks::note_relation_surface(&roots);
                 Ok(false)
             }
-            ModeSearch::Unsearched { roots, limit } => Err(RuntimeSolveError::solve_ir(format!(
+            ModeSearch::Incomplete { roots, limit } => Err(RuntimeSolveError::solve_ir(format!(
                 "event iteration at t={} cycles among relations {roots:?}, which the \
                  mode search (limit {limit} relations) cannot cover",
                 input.t
@@ -1737,9 +1743,8 @@ enum ModeSearch {
     Found,
     /// Every joint mode of these roots was projected and none was consistent.
     NoneConsistent { roots: Vec<usize> },
-    /// The cycle has no relation candidates, or more than `limit`, so it was
-    /// not searched.
-    Unsearched { roots: Vec<usize>, limit: usize },
+    /// No consistent mode was found within a non-exhaustive search.
+    Incomplete { roots: Vec<usize>, limit: usize },
     /// Every relation that changed across the cycle is fixed for a pass: the
     /// values change only as `pre` advances, so no mode of a pass settles them.
     PreDriven { roots: Vec<usize> },
@@ -1777,12 +1782,25 @@ fn drop_overrides_of(overrides: &mut Vec<(usize, f64)>, roots: &[usize]) {
     *overrides = kept;
 }
 
+/// With at least one candidate there are at least two joint modes.
+/// Above the exhaustive limit the first can still be checked in full.
+fn mode_attempts(count: usize, limit: usize) -> usize {
+    if count == 0 || limit == 0 {
+        0
+    } else if count > limit || count >= usize::BITS as usize {
+        1
+    } else {
+        1usize << count
+    }
+}
+
 /// The relation sides one joint mode assigns: bit `k` of `mode` picks the
 /// upper side for candidate `k`.
-fn mode_sides(mode: usize, count: usize) -> Vec<f64> {
+fn mode_sides(mut mode: usize, count: usize) -> Vec<f64> {
     let mut sides = Vec::with_capacity(count);
-    for bit in 0..count {
-        sides.push(if mode >> bit & 1 == 1 { 1.0 } else { 0.0 });
+    for _ in 0..count {
+        sides.push((mode & 1) as f64);
+        mode >>= 1;
     }
     sides
 }
@@ -1826,5 +1844,27 @@ mod override_tests {
             vec![(3, 1.0), (5, 1.0), (1, 1.0), (4, 0.0)]
         );
         assert_eq!(mode_overrides(&[], &[7], &[1.0]), vec![(7, 1.0)]);
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::{mode_attempts, mode_sides};
+
+    #[test]
+    fn the_search_budget_distinguishes_empty_partial_and_exhaustive() {
+        assert_eq!(mode_attempts(0, 4), 0);
+        assert_eq!(mode_attempts(3, 0), 0);
+        assert_eq!(mode_attempts(1, 4), 2);
+        assert_eq!(mode_attempts(4, 4), 16);
+        assert_eq!(mode_sides(5, 4), [1.0, 0.0, 1.0, 0.0]);
+        assert_eq!(mode_attempts(5, 4), 1);
+    }
+
+    #[test]
+    fn the_first_mode_covers_a_neighborhood_wider_than_a_machine_word() {
+        let count = usize::BITS as usize + 10;
+        assert_eq!(mode_attempts(count, 4), 1);
+        assert_eq!(mode_sides(0, count), vec![0.0; count]);
     }
 }

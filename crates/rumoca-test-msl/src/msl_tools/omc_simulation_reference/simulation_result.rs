@@ -4,8 +4,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use rumoca_sim::sim_trace_compare::TraceExperiment;
+use rumoca_worker::TraceTermination;
+
 use super::super::common::has_fatal_omc_error;
-use super::{OmcSimOutcome, SimModelResult, empty_omc_result, omc_assertion_failure_lines};
+use super::{
+    OmcSimOutcome, SimModelResult, TraceExitKind, TraceExitRecord, TraceStore, empty_omc_result,
+    omc_assertion_failure_lines,
+};
 use super::{round3, summarize_omc_error_with_assertions};
 
 #[cfg(test)]
@@ -96,17 +102,37 @@ impl FreshResultFile {
     }
 }
 
+const INIT_SUCCESS: &str = "The initialization finished successfully";
+const SIM_SUCCESS: &str = "The simulation finished successfully";
+
+fn reports_success(line: &str, message: &str) -> bool {
+    line.starts_with("LOG_SUCCESS") && line.contains(message)
+}
+
+fn termination_success(line: &str, message: &str) -> bool {
+    let mut fields = line.splitn(3, '|').map(str::trim);
+    if fields.next() != Some("LOG_SUCCESS") || fields.next() != Some("info") {
+        return false;
+    }
+    let text = fields.next().unwrap_or_default();
+    let text = text.strip_suffix('.').unwrap_or(text);
+    if text == message {
+        return true;
+    }
+    message == INIT_SUCCESS
+        && text.strip_prefix(message).is_some_and(|suffix| {
+            suffix == " without homotopy method"
+                || suffix
+                    .strip_prefix(" with ")
+                    .and_then(|s| s.strip_suffix(" homotopy steps"))
+                    .is_some_and(|s| s.parse::<u32>().is_ok())
+        })
+}
+
 fn simulation_finished(messages: &str) -> bool {
-    [
-        "The initialization finished successfully",
-        "The simulation finished successfully",
-    ]
-    .iter()
-    .all(|message| {
-        messages
-            .lines()
-            .any(|line| line.starts_with("LOG_SUCCESS") && line.contains(message))
-    })
+    [INIT_SUCCESS, SIM_SUCCESS]
+        .iter()
+        .all(|message| messages.lines().any(|line| reports_success(line, message)))
 }
 
 pub(super) fn build_session_model_result(outcome: &OmcSimOutcome, elapsed: f64) -> SimModelResult {
@@ -163,6 +189,130 @@ pub(super) fn build_session_model_result(outcome: &OmcSimOutcome, elapsed: f64) 
         result_file: outcome.result_file.clone(),
         ..empty_omc_result()
     }
+}
+
+/// The requested span and both independently observed MLS §8.3.8 endpoints.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(super) struct MatchedTermination {
+    requested: TraceExperiment,
+    rumoca: TraceTermination,
+    omc_time: f64,
+}
+
+/// CSV references do not carry a requested span. Use the OMC run settings
+/// even when there is no termination evidence on the candidate side.
+pub(super) fn bind_experiment(
+    model_name: &str,
+    result: &SimModelResult,
+    candidate: &mut TraceStore,
+    reference: &mut TraceStore,
+) -> Result<Option<MatchedTermination>, TraceExitRecord> {
+    let Some((start_time, stop_time)) = result
+        .omc_settings
+        .as_ref()
+        .and_then(|settings| settings.start_time.zip(settings.stop_time))
+    else {
+        return Ok(None);
+    };
+    let request = TraceExperiment {
+        start_time,
+        stop_time,
+    };
+    if reference
+        .experiment
+        .is_some_and(|saved| !saved.matches(request))
+    {
+        return Err(TraceExitRecord::new(
+            TraceExitKind::OmcTraceMissing,
+            "OMC trace experiment conflicts with the simulation request",
+        ));
+    }
+    reference.experiment = Some(request);
+    Ok(bind_termination(model_name, result, candidate, reference))
+}
+
+/// The saved traces keep the requested interval. Only a pair of independent
+/// termination witnesses can shorten the interval used for comparison.
+fn bind_termination(
+    model_name: &str,
+    result: &SimModelResult,
+    candidate: &mut TraceStore,
+    reference: &mut TraceStore,
+) -> Option<MatchedTermination> {
+    let event = candidate.termination.as_ref()?;
+    let requested = candidate.experiment?;
+    let omc_requested = reference.experiment?;
+    let omc_time = *reference.times.last()?;
+    if result.status != "success"
+        || result.error.is_some()
+        || result.trace_error.is_some()
+        || result.rumoca_status.as_deref() != Some("sim_ok")
+        || result.rumoca_trace_error.is_some()
+        || reference.termination.is_some()
+        || candidate.model_name.as_deref() != Some(model_name)
+        || reference.model_name.as_deref() != Some(model_name)
+        || !requested.matches(omc_requested)
+        || candidate.times.last().copied() != Some(event.time)
+        || !omc_terminated_at(result.omc_diagnostics.as_deref()?, omc_time, &event.message)
+    {
+        return None;
+    }
+    let actual = TraceExperiment {
+        stop_time: event.time,
+        ..requested
+    };
+    let omc_actual = TraceExperiment {
+        stop_time: omc_time,
+        ..omc_requested
+    };
+    if event.time <= requested.start_time
+        || event.time >= requested.stop_time
+        || omc_time <= omc_requested.start_time
+        || omc_time >= omc_requested.stop_time
+        || !actual.matches(omc_actual)
+    {
+        return None;
+    }
+    candidate.experiment = Some(actual);
+    reference.experiment = Some(omc_actual);
+    Some(MatchedTermination {
+        requested,
+        rumoca: event.clone(),
+        omc_time,
+    })
+}
+
+/// OMC prints the event time to six decimal places. Use the unrounded CSV
+/// coordinate only if it reproduces the successful termination record.
+fn omc_terminated_at(diagnostics: &str, time: f64, message: &str) -> bool {
+    let entries = log_entries(diagnostics);
+    let mut events = entries.iter().enumerate().filter_map(|(index, entry)| {
+        let mut fields = entry[0].splitn(3, '|').map(str::trim);
+        if fields.next()? != "LOG_STDOUT" || fields.next()? != "info" {
+            return None;
+        }
+        let stamp = fields
+            .next()?
+            .strip_prefix("Simulation call terminate() at time ")?;
+        Some((index, stamp, entry.as_slice()))
+    });
+    let Some((index, stamp, [_, body])) = events.next() else {
+        return false;
+    };
+    let mut fields = body.splitn(5, '|');
+    events.next().is_none()
+        && stamp == format!("{time:.6}")
+        && fields.by_ref().take(4).all(|field| field.trim().is_empty())
+        && fields
+            .next()
+            .and_then(|field| field.trim_start().strip_prefix("Message : "))
+            == Some(message)
+        && entries[..index]
+            .iter()
+            .any(|entry| termination_success(entry[0], INIT_SUCCESS))
+        && entries[index + 1..]
+            .iter()
+            .any(|entry| termination_success(entry[0], SIM_SUCCESS))
 }
 
 fn simulation_assertion_failures(error: &str, messages: &str) -> Vec<String> {

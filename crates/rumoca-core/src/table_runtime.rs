@@ -1,4 +1,6 @@
-use rumoca_core::ExternalTableData;
+//! Native interpolation and table events shared by DAE and Solve evaluation.
+
+use crate::ExternalTableData;
 
 const NO_NEXT_TIME_EVENT: f64 = f64::MAX;
 const TIME_EVENT_EPS: f64 = 1.0e-12;
@@ -127,7 +129,7 @@ pub fn eval_table_lookup_slope_value_in(
     Ok(eval_table_1d_lookup(table, col_idx, x)?.slope)
 }
 
-pub(super) fn eval_table_curvature(
+pub fn eval_table_curvature(
     table_id: f64,
     col_arg: f64,
     x: f64,

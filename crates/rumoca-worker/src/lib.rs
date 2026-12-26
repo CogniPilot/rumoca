@@ -33,6 +33,23 @@ pub const MSL_SIM_TIMEOUT_SECS: f64 = 12.0;
 /// intervals. Solver event instants remain additional output points.
 pub const MSL_SIM_OUTPUT_INTERVALS: usize = 500;
 
+/// The simulation's termination event, independent of its last recorded row.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceTermination {
+    pub time: f64,
+    pub message: String,
+}
+
+impl TraceTermination {
+    pub fn of(result: &rumoca_sim::SimResult) -> Option<Self> {
+        let event = result.termination.as_ref()?;
+        Some(Self {
+            time: event.time,
+            message: event.message.clone(),
+        })
+    }
+}
+
 /// The number of output intervals of an MSL simulation, by the rule OMC's
 /// `simulate` applies: a valid experiment `Interval` gives the span divided
 /// by it, rounded to the nearest count, and a model without one takes
