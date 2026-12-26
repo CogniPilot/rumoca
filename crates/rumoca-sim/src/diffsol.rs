@@ -303,18 +303,35 @@ pub fn check_prepared_initialization(prepared: &PreparedSimulation) -> Result<()
     prepared.check_initialization()
 }
 
+/// Lower and instantiate a single DAE invocation. Only an explicitly
+/// prepared simulation needs to warm up its component before the first run.
+fn instantiate_one_shot(
+    dae_model: &dae::Dae,
+    opts: &rumoca_solver::SimOptions,
+) -> Result<PreparedSimulation, SimulationDiagnosticError> {
+    crate::backend_options::validate_for_backend(opts, BDF_INTEGRATOR.backend)?;
+    crate::backend_build::within_backend_build(|| {
+        let (artifact, backend) =
+            crate::solve_lowering::lower_runtime_fmi_artifact(dae_model, opts)?;
+        instantiate_prepared_simulation(artifact, opts, backend)
+            .map_err(|error| error.at_stage(SimFailureStage::BackendBuild).into())
+    })
+}
+
 pub fn check_initialization(
     dae_model: &dae::Dae,
     opts: &rumoca_solver::SimOptions,
 ) -> Result<(), SimError> {
-    build_simulation(dae_model, opts)?.check_initialization()
+    instantiate_one_shot(dae_model, opts)
+        .map_err(diagnostic_sim_error)?
+        .check_initialization()
 }
 
 pub fn simulate(
     dae_model: &dae::Dae,
     opts: &rumoca_solver::SimOptions,
 ) -> Result<rumoca_solver::SimResult, SimError> {
-    build_simulation(dae_model, opts)?.run()
+    simulate_with_diagnostics(dae_model, opts, None).map_err(diagnostic_sim_error)
 }
 
 pub use simulate as simulate_dae;
@@ -324,8 +341,8 @@ pub(crate) fn simulate_with_diagnostics(
     opts: &rumoca_solver::SimOptions,
     observation: Option<&SettingsCollector>,
 ) -> Result<rumoca_solver::SimResult, SimulationDiagnosticError> {
-    build_simulation_with_observation(dae_model, opts, |_| {}, |_| {}, observation)
-        .and_then(|(prepared, _)| simulate_prepared_with_observation(&prepared, observation))
+    let prepared = instantiate_one_shot(dae_model, opts)?;
+    simulate_prepared_with_observation(&prepared, observation)
         .map_err(SimulationDiagnosticError::from)
 }
 

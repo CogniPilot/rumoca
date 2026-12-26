@@ -190,17 +190,16 @@ fn rk_only_auto_observation_never_constructs_or_probes_bdf() {
 }
 
 #[cfg(feature = "solver-diffsol")]
-#[test]
-fn generic_auto_observation_labels_actual_probe_and_selected_bdf_separately() {
+fn observed_bdf_constructions(mode: SimSolverMode) -> Vec<(NumericalBackend, ConstructionPurpose)> {
     let model = model();
-    let opts = options(SimSolverMode::Auto);
+    let opts = options(mode);
     let expected = simulate_with_diagnostics(&model, &opts).unwrap();
     let collector = SettingsCollector::new(1024, 8192).unwrap();
     let actual = simulate_with_numerical_observation(&model, &opts, &collector).unwrap();
     assert_equal(&actual, &expected);
     let snapshot = collector.finish();
     assert_eq!(snapshot.incomplete, 0);
-    let constructed: Vec<_> = snapshot
+    snapshot
         .records
         .iter()
         .filter_map(|record| match record.kind {
@@ -211,9 +210,23 @@ fn generic_auto_observation_labels_actual_probe_and_selected_bdf_separately() {
             } => Some((backend, purpose)),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+#[cfg(feature = "solver-diffsol")]
+#[test]
+fn explicit_bdf_initializes_the_dae_only_for_the_selected_run() {
     assert_eq!(
-        constructed,
+        observed_bdf_constructions(SimSolverMode::Bdf),
+        [(NumericalBackend::Bdf, ConstructionPurpose::SelectedRun)]
+    );
+}
+
+#[cfg(feature = "solver-diffsol")]
+#[test]
+fn generic_auto_observation_labels_actual_probe_and_selected_bdf_separately() {
+    assert_eq!(
+        observed_bdf_constructions(SimSolverMode::Auto),
         [
             (
                 NumericalBackend::Bdf,
