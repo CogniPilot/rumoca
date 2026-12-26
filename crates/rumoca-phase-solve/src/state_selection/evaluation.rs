@@ -175,10 +175,41 @@ impl TrialPoint {
             overrides: overrides.clone(),
             input_policy,
         };
+        point.seed_missing_alias_guesses(formal);
         seed_initial_pins(&mut point, formal, |expression| {
             evaluator.expression(expression).map_err(failure)
         })?;
         Ok(point)
+    }
+
+    /// A preferred coordinate with no authored start can have a usable
+    /// guess on an exact copy. Preserve actual starts, overrides and pins.
+    fn seed_missing_alias_guesses(&mut self, formal: FormalDerivativeView<'_, '_, '_>) {
+        let guesses = crate::model_values::alias_starts::guesses(
+            formal.source,
+            &self.overrides,
+            |variable, scalar| {
+                let id = formal.coordinate(variable.id(), 0)?;
+                self.values[id.index() as usize]
+                    .as_ref()?
+                    .get(scalar)
+                    .copied()
+            },
+        );
+        for (variable, scalar, guess) in guesses {
+            if variable.start_confidence(scalar).is_some()
+                || variable.fixed_scalar(scalar) == Some(true)
+                || self.overrides(variable, scalar)
+            {
+                continue;
+            }
+            if let Some(id) = formal.coordinate(variable.id(), 0)
+                && let Some(values) = &mut self.values[id.index() as usize]
+                && values[scalar] == 0.0
+            {
+                values[scalar] = guess;
+            }
+        }
     }
 
     pub(super) fn settle(

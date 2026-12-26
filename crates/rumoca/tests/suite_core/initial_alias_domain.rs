@@ -125,3 +125,39 @@ fn an_unfixed_alias_start_seeds_the_state_without_pinning_it() {
         assert!((result.data[column][0] - expected).abs() < 1e-9);
     }
 }
+
+#[test]
+fn a_preferred_coordinate_borrows_an_alias_guess_for_formal_selection() {
+    let source = r#"
+    model AliasTrial
+      Real p(stateSelect=StateSelect.prefer);
+      Real q(start=2);
+      Real d;
+      Real m(start=1);
+    initial equation
+      p*p = 9;
+    equation
+      p = q;
+      d = log(p);
+      m = 3*d;
+      der(m) = 1;
+    end AliasTrial;
+    "#;
+    let compiled = Compiler::new()
+        .model("AliasTrial")
+        .compile_str(source, "AliasTrial.mo")
+        .unwrap();
+    let withheld = rumoca_phase_solve::withheld_state_preferences(&compiled.dae).unwrap();
+    assert!(withheld.is_empty(), "{withheld:?}");
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.01,
+            dt: Some(0.001),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.names[0], "p");
+    assert!((result.data[0][0] - 3.0).abs() < 1e-6);
+}

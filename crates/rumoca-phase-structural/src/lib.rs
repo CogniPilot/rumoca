@@ -59,6 +59,7 @@ pub use differential_structure::{
 };
 pub use incidence::{Incidence, solver_incidence};
 pub use report::{BlockReport, StructuralReport, TearingReport};
+pub use residual_normalization::equation_sides;
 pub use runtime_defined::{
     runtime_defined_continuous_unknown_names, runtime_defined_unknown_names,
 };
