@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
+import {join} from 'node:path';
 import {requireWebGL2} from './webgl-probe.mjs';
 
 // A page must not queue frames the GPU has not drawn. Each page is opened, then
@@ -9,6 +11,8 @@ import {requireWebGL2} from './webgl-probe.mjs';
 // each, so a page has to finish some before the check begins. (The empty world's
 // Modelica viewport has test/modelica-viewport.test.mjs, because only the preview
 // server has its shader.)
+//
+// A page that fails says what it was doing, and leaves a picture in FRAME_QUEUE_SHOTS.
 //
 //   node packages/sim/check-frame-queue.mjs SIM_URL [PAGE,...]
 const [trial, chosen] = process.argv.slice(2);
@@ -30,16 +34,22 @@ for (const name of names) assert.ok(pages[name], 'unknown page ' + name);
 
 // Runs before the page's own scripts.
 function observe() {
-  const check = window.frameCheck = {stalled: false, callbacks: 0, drawn: 0, finished: 0};
+  const check = window.frameCheck = {stalled: false, callbacks: 0, drawn: 0, finished: 0, asked: 0, last: {}, longest: {callbacks: 0}, contexts: new Set()};
+  const happened = what => {
+    const now = performance.now();
+    if (what in check.longest) check.longest[what] = Math.max(check.longest[what], now - (check.last[what] ?? now));
+    check.last[what] = now;
+    check[what]++;
+  };
   // Whether the current animation callback has drawn to the page.
   let counted = false;
   const draws = () => {
-    if (!counted) check.drawn++;
+    if (!counted) happened('drawn');
     counted = true;
   };
   const request = window.requestAnimationFrame.bind(window);
   request(function next() {
-    check.callbacks++;
+    happened('callbacks');
     counted = false;
     request(next);
   });
@@ -48,15 +58,17 @@ function observe() {
   for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
     const draw = gl[name];
     gl[name] = function(...args) {
+      check.contexts.add(this);
       if (this.canvas.isConnected && !this.getParameter(this.DRAW_FRAMEBUFFER_BINDING)) draws();
       return draw.apply(this, args);
     };
   }
   const wait = gl.clientWaitSync;
   gl.clientWaitSync = function(...args) {
+    happened('asked');
     if (check.stalled) return this.TIMEOUT_EXPIRED;
     const status = wait.apply(this, args);
-    if (this.canvas.isConnected && status !== this.TIMEOUT_EXPIRED) check.finished++;
+    if (this.canvas.isConnected && status !== this.TIMEOUT_EXPIRED) happened('finished');
     return status;
   };
 
@@ -66,11 +78,35 @@ function observe() {
   const held = [];
   GPUQueue.prototype.onSubmittedWorkDone = function() {
     const done = onSubmittedWorkDone.call(this);
-    done.then(() => { check.finished++; }, () => {});
+    done.then(() => happened('finished'), () => {});
     return check.stalled ? new Promise(resolve => held.push(resolve)).then(() => done) : done;
   };
   check.resume = () => { for (const resolve of held.splice(0)) resolve(); };
 }
+
+// What a page that fails was doing. While its loop runs it goes on asking whether
+// its frames are finished; `ago` says when it last did, in seconds.
+function report() {
+  const {stalled, callbacks, drawn, finished, asked, last, longest, contexts} = window.frameCheck;
+  const seconds = ms => +(ms / 1000).toFixed(1), now = performance.now();
+  const element = id => document.getElementById(id);
+  return {
+    stalled, callbacks, drawn, finished, asked,
+    ago: Object.fromEntries(Object.entries(last).map(([what, at]) => [what, seconds(now - at)])),
+    longestWithoutCallback: seconds(longest.callbacks),
+    contexts: [...contexts].map(gl => ({lost: gl.isContextLost(), shown: Boolean(gl.canvas.isConnected),
+      size: gl.canvas.width + 'x' + gl.canvas.height})),
+    hidden: document.hidden,
+    starting: element('startupScreen') && !element('startupScreen').hidden,
+    status: element('startupStatus')?.textContent,
+    retry: element('startupRetry') && !element('startupRetry').hidden,
+    readout: element('readout')?.textContent,
+    simTime: document.body?.dataset.simTime,
+    age: seconds(now),
+  };
+}
+// A stuck page may not answer: do not wait for it.
+const within = (ms, answer) => Promise.race([answer, new Promise(resolve => setTimeout(resolve, ms, 'no answer in ' + ms / 1000 + ' s').unref())]);
 
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const browser = await chromium.launch({
@@ -82,8 +118,11 @@ try {
   await requireWebGL2(browser);
   for (const name of names) {
     const context = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 480, height: 320}});
-    const page = await context.newPage(), errors = [];
+    const page = await context.newPage(), errors = [], said = [];
     page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (['error', 'warning'].includes(message.type())) said.push(message.type() + ': ' + message.text()); });
+    page.on('framenavigated', frame => { if (frame === page.mainFrame()) said.push('opened ' + frame.url()); });
+    page.on('crash', () => said.push('the page crashed'));
     try {
       await page.addInitScript(observe);
       await page.goto(new URL(pages[name].path, trial).href);
@@ -106,7 +145,14 @@ try {
       console.log(name + ': three more frames ' + ((await state()).at - after.at).toFixed(0) + ' ms after frames could finish again');
       assert.deepEqual(errors, []);
     } catch (error) {
-      failures.push(name + ': ' + error.message + (errors.length ? '\n  page errors: ' + errors.join('; ') : ''));
+      const seen = await within(15000, page.evaluate(report).catch(reason => reason.message));
+      failures.push([name + ': ' + error.message, 'page: ' + JSON.stringify(seen),
+        ...errors.map(message => 'page error: ' + message), ...said.slice(-30)].join('\n  '));
+      const shots = process.env.FRAME_QUEUE_SHOTS;
+      if (shots) {
+        await mkdir(shots, {recursive: true});
+        await page.screenshot({path: join(shots, name + '.png'), timeout: 60000}).catch(reason => failures.push(name + ': no picture: ' + reason.message));
+      }
     } finally {
       await context.close();
     }
