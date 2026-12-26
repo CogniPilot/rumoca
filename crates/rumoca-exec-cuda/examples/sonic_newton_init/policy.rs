@@ -123,7 +123,12 @@ impl Signals {
         )
     }
 
-    fn initialize(source: &Source<'_>, mapping: &Mapping, pose: &[f32]) -> Result<Self> {
+    fn initialize(
+        source: &Source<'_>,
+        mapping: &Mapping,
+        pose: &[f32],
+        status_rows: usize,
+    ) -> Result<Self> {
         let device = source.device;
         let layout = Layout::read(source)?;
         let module = device.load_cubin(&source.root.join("policy_signals.cubin"))?;
@@ -172,7 +177,7 @@ impl Signals {
             module,
             y,
             p,
-            status: source.output(world_count() * refreshes())?,
+            status: source.output(world_count() * status_rows)?,
         })
     }
 
@@ -218,6 +223,7 @@ impl Signals {
 
 struct Drive {
     signals: Signals,
+    bridge: CUmodule,
     gather: Kernel,
     held: Kernel,
     updated: Kernel,
@@ -231,10 +237,11 @@ impl Drive {
         time: CUdeviceptr,
         controls: CUdeviceptr,
         pose: &[f32],
+        status_rows: usize,
     ) -> Result<Self> {
         let device = source.device;
         let mapping = Mapping::from_archive(source.root)?;
-        let signals = Signals::initialize(source, &mapping, pose)?;
+        let signals = Signals::initialize(source, &mapping, pose, status_rows)?;
         let bridge = device.load_cubin(&source.root.join("policy_signals_bridge.cubin"))?;
         let gather = Kernel::linear(
             source,
@@ -280,6 +287,7 @@ impl Drive {
         let updated = scatter(3)?;
         Ok(Self {
             signals,
+            bridge,
             gather,
             held,
             updated,
@@ -362,7 +370,16 @@ impl<'device> Controller<'device> {
             gather,
             held,
             updated,
-        } = Drive::new(source, position, velocity, time, controls, &pose)?;
+            ..
+        } = Drive::new(
+            source,
+            position,
+            velocity,
+            time,
+            controls,
+            &pose,
+            refreshes(),
+        )?;
         let actor = Actor::load(source)?;
         let history = signals.history(source)?;
         let mut steps = Vec::with_capacity(ticks());

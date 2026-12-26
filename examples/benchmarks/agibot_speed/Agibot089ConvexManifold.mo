@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Multicontact feature selection, polygon clipping, and contact publication
-// adapted from MuJoCo Warp 4.1.0, collision_gjk.py and collision_convex.py.
+// adapted from MuJoCo Warp 4.1.0, collision_gjk.py and collision_convex.py,
+// with optional edge matching and clipping from MuJoCo Warp 4.2.0, collision_gjk.py.
 // Copyright 2025 The Newton Developers.
 // Copyright 2026 CogniPilot Foundation.
 model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex pair"
   import C = Agibot089ConvexSupport;
   import G = Agibot089ConvexGjk;
   import E = Agibot089ConvexEpa;
+  import Rumoca.MathUtilities.fusedMultiplyAdd;
   constant Integer maxVertices = 143;
   constant Integer supportSlots = 18;
   constant Integer polygons = 278;
@@ -218,17 +220,21 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
 
   function alignedEdge
     input Real candidates[degree+1,6], faces[degree+1,4], direction[3], tolerance;
+    input Boolean warp42;
     output Integer match[2];
   protected
-    Real directions[2,3];
+    Real directions[2,3], best, score;
   algorithm
     match := {0,0};
     directions := zeros(2,3);
+    // Warp 4.2 keeps the face most aligned with the contact direction.
+    best := tolerance;
     for i in 1:degree loop
-      if i > faces[degree+1,1] or match[1] > 0 then
+      if i > faces[degree+1,1] or (not warp42 and match[1] > 0) then
         break;
       end if;
-      if C.projection(faces[i,1:3],direction) > tolerance then
+      score := C.projection(faces[i,1:3],direction);
+      if score > best then
         for j in 1:degree loop
           if j > candidates[degree+1,4] then
             break;
@@ -236,6 +242,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
           directions[1,:] := candidates[j,1:3];
           directions[2,:] := faces[i,1:3];
           if C.manifoldEdgeAligned(directions) <> 0 then
+            best := score;
             match := {j,i};
             break;
           end if;
@@ -358,8 +365,69 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     end for;
   end reduceSegment;
 
+  function clipSegment "MuJoCo Warp 4.2 _edge_clip, for bounded convex faces"
+    input Real reference[corners+1,3], incident[corners+1,3], plane[3], direction[3], margin;
+    output Real witnesses[5,7];
+  protected
+    Real first[3], second[3], span[3], boundary[4], point[3], separation[3];
+    Real firstDistance, secondDistance, denominator, fraction, scale2;
+    Integer nref, j, count;
+    Boolean insideFirst, insideSecond, emit;
+  algorithm
+    witnesses := zeros(5,7);
+    nref := integer(reference[corners+1,1]);
+    first := incident[1,:];
+    second := incident[2,:];
+    span := second-first;
+    for edge in 1:corners loop
+      if edge > nref then
+        break;
+      end if;
+      j := if edge == nref then 1 else edge+1;
+      boundary := C.clipPlane(reference[edge,:],reference[j,:],plane);
+      firstDistance := C.projection(first-reference[edge,:],boundary[1:3]);
+      secondDistance := C.projection(second-reference[edge,:],boundary[1:3]);
+      insideFirst := firstDistance > -1e-10;
+      insideSecond := secondDistance > -1e-10;
+      if not insideFirst and not insideSecond then
+        return;
+      end if;
+      denominator := firstDistance-secondDistance;
+      if insideFirst <> insideSecond and denominator <> 0 then
+        fraction := min(1,max(firstDistance/denominator,0));
+        for axis in 1:3 loop
+          point[axis] := fusedMultiplyAdd(fraction,second[axis]-first[axis],first[axis]);
+        end for;
+        if insideFirst then
+          second := point;
+        else
+          first := point;
+        end if;
+      end if;
+    end for;
+    count := 0;
+    if C.clipWithinMargin(first,reference[1,:],plane,margin) <> 0 then
+      witnesses[1,:] := C.clipWitness(first,reference[1,:],plane,direction);
+      count := 1;
+    end if;
+    if C.clipWithinMargin(second,reference[1,:],plane,margin) <> 0 then
+      emit := true;
+      if count == 1 then
+        scale2 := max(C.projection(span,span),max(C.projection(first,first),C.projection(second,second)));
+        separation := second-first;
+        emit := C.projection(separation,separation) > 1e-12*scale2;
+      end if;
+      if emit then
+        count := count+1;
+        witnesses[count,:] := C.clipWitness(second,reference[1,:],plane,direction);
+      end if;
+    end if;
+    witnesses[5,1] := count;
+  end clipSegment;
+
   function clip
     input Real reference[corners+1,3], incident[corners+1,3], plane[3], direction[3], margin;
+    input Boolean warp42;
     output Real witnesses[5,7] "Four pairs of contact points and distances, count in last row";
   protected
     Real polygon[clipLimit,3], next[clipLimit,3], boundary[4], state[5];
@@ -369,6 +437,10 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     nref := integer(reference[corners+1,1]);
     nincident := integer(incident[corners+1,1]);
     if nref < 3 then
+      return;
+    end if;
+    if warp42 and nincident == 2 then
+      witnesses := clipSegment(reference,incident,plane,direction,margin);
       return;
     end if;
     n := nincident;
@@ -435,6 +507,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     input Real firstNormals[polygons,3], secondNormals[polygons,3];
     input Integer firstMap[maxVertices,degree+1], secondMap[maxVertices,degree+1];
     input Integer firstPolygons[polygons,corners+1], secondPolygons[polygons,corners+1];
+    input Boolean warp42;
     output Real result[5,7];
   protected
     Integer leftIds[4], rightIds[4], match[2], side, i, j;
@@ -467,15 +540,16 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
           break;
         end if;
         tryFirst := (trial == 1) <> (plan[2] <> 0);
-        tolerance := if trial == 1 then 1e-15 else limits[1];
+        tolerance := if warp42 then max(-limits[2]*sqrt(C.projection(direction,direction)),1e-15)
+          else if trial == 1 then 1e-15 else limits[1];
         if tryFirst and plan[3] <> 0 then
           candidates := edges(kinds[1],leftIds,firstRotation,zeros(3),firstSize,penetration[2:4],
             firstVertices,firstMap,firstPolygons,boxPair);
-          match := alignedEdge(candidates,right,direction,tolerance);
+          match := alignedEdge(candidates,right,direction,tolerance,warp42);
         elseif not tryFirst and plan[4] <> 0 then
           candidates := edges(kinds[2],rightIds,secondRotation,origin,secondSize,penetration[5:7],
             secondVertices,secondMap,secondPolygons,boxPair);
-          match := alignedEdge(candidates,left,-direction,tolerance);
+          match := alignedEdge(candidates,left,-direction,tolerance,warp42);
         end if;
         if match[1] <> 0 then
           side := if tryFirst then 1 else 2;
@@ -509,12 +583,12 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
       plane := right[j,1:3];
       incidentDirection := -plane;
       normal := incidentDirection;
-      clipped := clip(secondFace,firstFace,plane,incidentDirection,margins[3]);
+      clipped := clip(secondFace,firstFace,plane,incidentDirection,margins[3],warp42);
     else
       plane := left[i,1:3];
       incidentDirection := if side == 2 then -plane else right[j,1:3];
       normal := -incidentDirection;
-      clipped := clip(firstFace,secondFace,plane,incidentDirection,margins[3]);
+      clipped := clip(firstFace,secondFace,plane,incidentDirection,margins[3],warp42);
     end if;
     if clipped[5,1] > 0 then
       result[5,1] := clipped[5,1];
@@ -538,6 +612,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     input Integer firstMap[maxVertices,degree+1], secondMap[maxVertices,degree+1];
     input Integer firstPolygons[polygons,corners+1], secondPolygons[polygons,corners+1];
     input Real penetration[33];
+    input Boolean warp42;
     output Real records[26] "Count, four distance/midpoint records by collision ID, and shared contact frame";
   protected
     Real marginGap[2], placement[4], adjusted[2], witnesses[5,7], frame[3,3], rawNormal[3];
@@ -552,7 +627,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     placement := C.ccdPairOrigin(firstPosition,secondPosition,marginGap[2],-1);
     witnesses := manifold(kinds,penetration,marginGap[1],placement[1:3],C.ccdGeometryRotation(firstOrientation,false),
       C.ccdGeometryRotation(secondOrientation,true),firstSize,secondSize,firstVertices,secondVertices,firstNormals,
-      secondNormals,firstMap,secondMap,firstPolygons,secondPolygons);
+      secondNormals,firstMap,secondMap,firstPolygons,secondPolygons,warp42);
     rawNormal := witnesses[1,1:3]-witnesses[1,4:6];
     frame := C.ccdContactFrame(if adjusted[1] <= marginGap[1] then rawNormal else -rawNormal);
     for i in 1:4 loop
@@ -583,6 +658,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
   input Real firstVertices[maxVertices,3] = zeros(maxVertices,3), secondVertices[maxVertices,3] = zeros(maxVertices,3);
   input Real firstGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4), secondGraph[maxVertices,supportSlots,4] = zeros(maxVertices,supportSlots,4);
   input Integer kinds[2] = {3,7};
+  input Boolean warp42 = false "Use MuJoCo Warp 4.2 matching and clipping for incident edges";
   input Real tolerance = 1e-6, firstMarginGap[2] = zeros(2), secondMarginGap[2] = zeros(2);
   input Real firstPosition[3] = zeros(3), secondPosition[3] = ones(3);
   input Real firstOrientation[4] = {1,0,0,0}, secondOrientation[4] = {1,0,0,0};
@@ -594,5 +670,5 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     firstVertices, secondVertices, firstGraph, secondGraph, phase);
   output Real records[26] = contacts(kinds,firstMarginGap,secondMarginGap,firstPosition,secondPosition,
     firstOrientation,secondOrientation,firstSize,secondSize,firstVertices,secondVertices,firstNormals,secondNormals,
-    firstMap,secondMap,firstPolygons,secondPolygons,penetration);
+    firstMap,secondMap,firstPolygons,secondPolygons,penetration,warp42);
 end Agibot089ConvexManifold;

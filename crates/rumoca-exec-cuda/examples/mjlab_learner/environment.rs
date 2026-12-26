@@ -8,6 +8,7 @@ use super::{
     rollout::{ACTIONS, Rollout},
 };
 use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver};
+use std::path::Path;
 
 pub(crate) struct Ports {
     pub observation: CUdeviceptr,
@@ -25,6 +26,9 @@ pub(crate) trait Environment {
     fn start(&mut self) -> Result<Ports>;
     fn advance(&mut self, step: usize) -> Result<()>;
     fn reset(&mut self) -> Result<()>;
+    fn resume(&mut self) -> Result<()>;
+    fn check_rollout(&mut self, capture: &Path) -> Result<()>;
+    fn check_final(&self, capture: &Path, dones: &[f32]) -> Result<()>;
     fn step(&mut self, step: usize) -> Result<()>;
     fn audit(&mut self, atomic: bool) -> Result<()>;
 }
@@ -87,6 +91,19 @@ impl<'e> Bridge<'e> {
 
     pub(super) fn audit(&mut self, atomic: bool) -> Result<()> {
         self.environment.audit(atomic)
+    }
+
+    pub(super) fn resume(&mut self, rollout: &Rollout<'_>) -> Result<()> {
+        self.environment.resume()?;
+        self.observe(rollout, 0)
+    }
+
+    pub(super) fn check_rollout(&mut self, capture: &Path) -> Result<()> {
+        self.environment.check_rollout(capture)
+    }
+
+    pub(super) fn check_final(&self, capture: &Path, dones: &[f32]) -> Result<()> {
+        self.environment.check_final(capture, dones)
     }
 
     pub(super) fn advance(&mut self, rollout: &Rollout<'_>, step: usize) -> Result<()> {

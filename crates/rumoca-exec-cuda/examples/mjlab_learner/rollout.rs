@@ -10,11 +10,17 @@ use std::{fs, path::Path};
 
 pub(super) const ACTIONS: u32 = 29;
 
+pub(super) enum Inputs {
+    Recorded,
+    LiveWithFixedDraws,
+    Live,
+}
+
 pub(super) struct Rollout<'a> {
     pub(super) worlds: u32,
     pub(super) rows: u32,
-    permutation: Buffer<'a>,
-    noise: Buffer<'a>,
+    pub(super) permutation: Buffer<'a>,
+    pub(super) noise: Buffer<'a>,
     pub(super) observations: Buffer<'a>,
     pub(super) rewards: Buffer<'a>,
     pub(super) dones: Buffer<'a>,
@@ -72,25 +78,27 @@ impl<'a> Rollout<'a> {
         gae: CUmodule,
         capture: &Path,
         worlds: u32,
-        live: bool,
+        inputs: Inputs,
     ) -> Result<Self> {
         let storage = capture.join("rollout");
         let dir = &storage;
         let count = STEPS as u32 * worlds;
         let tensor = |width| Buffer::matrix(driver, count, width);
         let permutation = tensor(1)?;
-        let bytes = fs::read(dir.join("permutation.bin"))?;
-        check_permutation(&bytes, permutation.count)?;
-        driver.copy_bytes_h2d(permutation.data, &bytes)?;
         let noise = tensor(ACTIONS)?;
-        noise.load(dir, "noise")?;
+        if !matches!(inputs, Inputs::Live) {
+            let bytes = fs::read(dir.join("permutation.bin"))?;
+            check_permutation(&bytes, permutation.count)?;
+            driver.copy_bytes_h2d(permutation.data, &bytes)?;
+            noise.load(dir, "noise")?;
+        }
         let rewards = tensor(1)?;
         let dones = tensor(1)?;
         let flags = verify::load(dir, "dones", dones.count)?;
         if !flags.iter().all(|&v| v == 0.0 || v == 1.0) {
             return Err("expected binary termination flags".into());
         }
-        let observations = if live {
+        let observations = if !matches!(inputs, Inputs::Recorded) {
             if flags.iter().any(|&v| v != 0.0) {
                 return Err("live PPO check requires an uninterrupted rollout".into());
             }
@@ -230,13 +238,17 @@ impl<'a> Rollout<'a> {
     pub(super) fn verify(&self, dir: &Path) -> Result<()> {
         self.rewards.verify(dir, "rewards")?;
         self.dones.verify(dir, "dones")?;
+        self.verify_learning_inputs(dir)
+    }
+
+    pub(super) fn verify_learning_inputs(&self, dir: &Path) -> Result<()> {
         self.actions.verify(dir, "actions")?;
         self.old_log.verify(dir, "old_log_prob")?;
         self.returns.verify(dir, "returns")?;
         self.advantages.verify(dir, "advantages")
     }
 
-    pub(super) fn audit_atomic(&self) -> Result<()> {
+    pub(super) fn audit_finite(&self, resets: bool) -> Result<()> {
         for tensor in [
             &self.dones,
             &self.rewards,
@@ -248,10 +260,12 @@ impl<'a> Rollout<'a> {
             let mut data = vec![0.0f32; tensor.count];
             tensor.driver.copy_d2h(&mut data, tensor.data)?;
             if data.iter().any(|v| !v.is_finite()) {
-                return Err("nonfinite atomic rollout".into());
+                return Err("nonfinite PPO rollout".into());
             }
-            if tensor.data == self.dones.data && data.iter().any(|&v| v != 0.0) {
-                return Err("atomic rollout needs a reset".into());
+            if tensor.data == self.dones.data
+                && data.iter().any(|&v| v != 0.0 && (!resets || v != 1.0))
+            {
+                return Err("unexpected termination in PPO rollout".into());
             }
         }
         Ok(())

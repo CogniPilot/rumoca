@@ -49,9 +49,11 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
 
   function sampleAction "A standard normal draw scaled by the actor distribution"
     input Real channel[3] "Mean, standard deviation parameter, standard normal draw";
-    output Real value;
+    output Real draw[2] "Action and standard deviation used by the behavior policy";
   algorithm
-    value := channel[1] + min(1e6, max(1e-6, channel[2])) * channel[3];
+    // RSL-RL 5.5.2 GaussianDistribution.params stores the clamped scale for the next KL.
+    draw[2] := min(1e6, max(1e-6, channel[2]));
+    draw[1] := channel[1] + draw[2] * channel[3];
   end sampleAction;
 
   function environmentAction "Saturate only the command sent to the motor task"
@@ -62,9 +64,9 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
     command := min(limits[2], max(limits[1], draw));
   end environmentAction;
 
-  function density "Log probability and KL(old || current) per independent action"
+  function density "Log probability, KL(old || current) and entropy per independent action"
     input Real action, mean, scale, oldMean, oldScale;
-    output Real y[2];
+    output Real y[3];
   protected
     Real sigma, dx, ratio, displacement;
   algorithm
@@ -74,6 +76,8 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
     displacement := (oldMean - mean) / sigma;
     y[1] := (-(dx*dx) / (2 * (sigma*sigma)) - log(sigma)) - 0.9189385332046727;
     y[2] := 0.5 * (((ratio*ratio + displacement*displacement) - 1) - log(ratio*ratio));
+    // PyTorch Normal.entropy rounds the scalar 0.5 + 0.5 * log(2*pi) once.
+    y[3] := 1.4189385332046727 + log(sigma);
   end density;
 
   function surrogate "Adjoint of the summed log probability and the clipped policy objective"
@@ -109,21 +113,22 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
   end distributionGradient;
 
   function valueGradient "Squared value loss with clipping and equal subgradients at a tie"
-    input Real value, oldValue, target;
+    input Real prediction[3] "Current value, old value and return target";
     input Integer rows;
-    output Real y;
+    output Real y[2] "Value gradient and clipped loss";
   protected
     Real delta, raw, bounded, raw2, bounded2, weight, left, right;
   algorithm
-    delta := value - oldValue;
-    raw := value - target;
-    bounded := oldValue + min(0.2, max(-0.2, delta)) - target;
+    delta := prediction[1] - prediction[2];
+    raw := prediction[1] - prediction[3];
+    bounded := prediction[2] + min(0.2, max(-0.2, delta)) - prediction[3];
     raw2 := raw*raw;
     bounded2 := bounded*bounded;
     weight := (if raw2 == bounded2 then 0.5 else 1.0) / rows;
     left := if raw2 < bounded2 then 0 else weight * (2 * raw);
     right := if bounded2 < raw2 or abs(delta) > 0.2 then 0 else weight * (2 * bounded);
-    y := left + right;
+    y[1] := left + right;
+    y[2] := max(raw2, bounded2);
   end valueGradient;
 
   function adam "One parameter, with the current step's bias corrections"
@@ -139,13 +144,14 @@ model MjlabGradient "Reverse-mode operators for the flat velocity PPO minibatch"
   input Real x = 0, y = 0, z = 1, a = 0, b = 1, c = 1;
   input Integer rows = 24;
   output Real action, applied, total, square, norm, clipped, adjoint, valueSlope, divergence;
-  output Real channel[2], policy[2], slopes[2], next[3];
+  output Real draw[2], channel[3], policy[2], slopes[2], valueResult[2], next[3];
 protected
   Clock minibatch = Clock(1,50);
 equation
   when minibatch then
     divergence = meanDivergence(sample(x),sample(rows));
-    action = sampleAction({sample(x), sample(z), sample(y)});
+    draw = sampleAction({sample(x), sample(z), sample(y)});
+    action = draw[1];
     applied = environmentAction(action, {-1.0,1.0});
     total = add(sample(x),sample(y));
     square = normSquare({sample(x),sample(y)});
@@ -155,7 +161,8 @@ equation
     channel = density(sample(x),sample(y),sample(z),sample(a),sample(b));
     policy = surrogate(sample(x),sample(y),sample(z),sample(rows));
     slopes = distributionGradient(sample(x),sample(y),sample(z),sample(a),sample(rows));
-    valueSlope = valueGradient(sample(x),sample(y),sample(z),sample(rows));
+    valueResult = valueGradient({sample(x),sample(y),sample(z)},sample(rows));
+    valueSlope = valueResult[1];
     next = adam(sample(x), sample(y), sample(z), sample(a), sample(b), sample(c));
   end when;
 end MjlabGradient;

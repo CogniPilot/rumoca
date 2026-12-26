@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Raw MJLab physics frames for an uninterrupted 24-decision rollout.
+//! Raw MJLab physics frames for a 24-decision rollout.
 
 use crate::{
     CUdeviceptr, CudaDriver, DOFS, Result, WORD,
@@ -83,6 +83,34 @@ struct Field {
     width: usize,
     integer: bool,
     bytes: Vec<u8>,
+}
+
+// Tick captures precede the environment reset. The learner observes the
+// post-reset pose and zero controls only in the lanes that just terminated.
+fn boundary_words(end: &[u8], reset: Option<&[u8]>, dones: &[f32]) -> Result<Vec<u8>> {
+    if dones.is_empty()
+        || end.len() < dones.len()
+        || !end.len().is_multiple_of(dones.len())
+        || reset.is_some_and(|start| start.len() != end.len())
+    {
+        return Err("invalid MJLab boundary dimensions".into());
+    }
+    let stride = end.len() / dones.len();
+    let mut expected = end.to_vec();
+    for (i, &done) in dones.iter().enumerate() {
+        if done == 0.0 {
+            continue;
+        }
+        if done != 1.0 {
+            return Err("invalid termination flag".into());
+        }
+        let range = i * stride..(i + 1) * stride;
+        match reset {
+            Some(start) => expected[range.clone()].copy_from_slice(&start[range]),
+            None => expected[range].fill(0),
+        }
+    }
+    Ok(expected)
 }
 
 impl Field {
@@ -295,6 +323,34 @@ impl Witness {
         report(tick, errors)
     }
 
+    pub(super) fn check_boundary(
+        &self,
+        driver: &CudaDriver,
+        addresses: &Addresses,
+        initial: &Self,
+        dones: &[f32],
+    ) -> Result<()> {
+        if dones.len() != world_count() {
+            return Err("expected one termination flag per world".into());
+        }
+        let mut errors = Vec::new();
+        let mut check = |field: &Field, ptr, expected: Vec<u8>| -> Result<()> {
+            let mut actual = vec![0; expected.len()];
+            driver.copy_bytes_d2h(&mut actual, ptr)?;
+            if let Some(error) = field.mismatch(&expected, &actual) {
+                errors.push(error);
+            }
+            Ok(())
+        };
+        for ((field, first), ptr) in self.state.iter().zip(&initial.state).zip(addresses.state()) {
+            let expected = boundary_words(field.frame(TICKS), Some(first.frame(0)), dones)?;
+            check(field, ptr, expected)?;
+        }
+        let controls = boundary_words(self.controls.frame(TICKS - 1), None, dones)?;
+        check(&self.controls, addresses.controls, controls)?;
+        report(TICKS - 1, errors)
+    }
+
     pub(super) fn after_tick(
         &self,
         driver: &CudaDriver,
@@ -335,6 +391,21 @@ fn report(tick: usize, errors: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_finished_worlds_return_to_the_initial_pose_and_clear_controls() -> Result<()> {
+        let start = [10, 20, 30, 40, 50, 60];
+        let end = [1, 2, 3, 4, 5, 6];
+        let dones = [0., 1., 0.];
+        assert_eq!(
+            boundary_words(&end, Some(&start), &dones)?,
+            [1, 2, 30, 40, 5, 6]
+        );
+        assert_eq!(boundary_words(&end, None, &dones)?, [1, 2, 0, 0, 5, 6]);
+        assert!(boundary_words(&end, None, &[f32::NAN]).is_err());
+        assert!(boundary_words(&end, Some(&start[2..]), &dones).is_err());
+        Ok(())
+    }
 
     #[test]
     fn atomic_audit_rejects_nonfinite_components_but_accepts_finite_roundoff() {

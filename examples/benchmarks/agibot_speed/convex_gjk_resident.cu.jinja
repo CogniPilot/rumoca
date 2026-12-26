@@ -19,6 +19,8 @@ extern "C" {
 __device__ __constant__ unsigned long long SonicConvexFrameBytes = frame_bytes;
 // High bits distinguish packed support rows from archived indexed graphs.
 __device__ __constant__ unsigned SonicConvexFamilyQueueV1 = families | (support_slots << 16);
+// Preserve the original 4.1 deployment unless the driver selects 4.2.
+__device__ __constant__ unsigned SonicConvexWarp42 = 0;
 }
 
 // The host supplies one six-bit type pair per family in the requested order.
@@ -142,6 +144,7 @@ void SonicConvexPairContactsFramed(const int* count, const int2* pairs, const in
         if (!evaluate<RMC_CONVEX_PHASE_PREDICATES, RMC_CONVEX_PHASE>(inputs, phase + 65 * row, frame)) continue;
         status[row] = -3;
         if (!evaluate<RMC_CONVEX_EPA_PREDICATES, RMC_CONVEX_EPA>(inputs, penetration + 33 * row, frame)) continue;
+        const bool warp42 = SonicConvexWarp42 != 0;
         const void* manifold[] = {
             kinds, left_margin_gap, right_margin_gap, position + 3 * left, position + 3 * right,
             orientation + 4 * left, orientation + 4 * right, size + 3 * pair.x, size + 3 * pair.y,
@@ -149,7 +152,7 @@ void SonicConvexPairContactsFramed(const int* count, const int2* pairs, const in
             normals + 278 * 3 * first_mesh, normals + 278 * 3 * second_mesh,
             incidence + 143 * 13 * first_mesh, incidence + 143 * 13 * second_mesh,
             polygons + 278 * 20 * first_mesh, polygons + 278 * 20 * second_mesh,
-            penetration + 33 * row,
+            penetration + 33 * row, &warp42,
         };
         status[row] = -4;
         if (!evaluate<RMC_CONVEX_CONTACTS_PREDICATES, RMC_CONVEX_CONTACTS>(manifold, records + 26 * row, frame)) continue;

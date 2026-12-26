@@ -88,6 +88,11 @@ class PhysicsCapture:
     def write(self, path, dones):
         if self.tick != 96 or dones.any():
             raise RuntimeError("Expected 96 uninterrupted MJLab physics ticks with no resets")
+        self.write_frames(path)
+
+    def write_frames(self, path):
+        if self.tick != 96:
+            raise RuntimeError("Expected every physics tick of the rollout")
         path.mkdir()
         save_floats(path, {key: self.frames[key] for key in (*self.state, "ctrl", *self.stages)})
         for key in self.diagnostics:

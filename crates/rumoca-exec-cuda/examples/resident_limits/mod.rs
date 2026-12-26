@@ -49,6 +49,12 @@ pub(crate) struct Config {
         required_if_eq_all = [("learner", "mjlab_update"), ("atomic_scatter", "true")],
         value_parser = clap::value_parser!(u32).range(1..=1000))]
     pub(crate) mjlab_samples: Option<u32>,
+    /// Consecutive live updates per sample with device RNG. Stay below 1,000 decisions.
+    #[arg(long, requires = "mjlab_samples", value_parser = clap::value_parser!(u32).range(1..=41))]
+    pub(crate) mjlab_updates: Option<u32>,
+    /// Check random streams and ordered task signals against a separate MJLab run.
+    #[arg(long, requires = "mjlab_updates")]
+    pub(crate) mjlab_check_sampling: Option<PathBuf>,
     /// Replay captured physics ticks for MJLab policy diagnostics.
     #[arg(long, requires = "mjlab_update")]
     pub(crate) mjlab_recorded_physics: bool,

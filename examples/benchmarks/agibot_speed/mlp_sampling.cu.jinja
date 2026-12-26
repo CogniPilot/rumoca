@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// CUDA Toolkit sampler for the checked actor. Only the random inputs are
+// generated here. The Modelica draw owner applies the mean and scale.
+#include <curand_kernel.h>
+#include <cub/block/block_radix_sort.cuh>
+
+extern "C" __global__ void mlp_noise(
+    float *draws, unsigned seed, unsigned offset, unsigned width) {
+    for (unsigned i = threadIdx.x; i < width; i += blockDim.x) {
+        curandStatePhilox4_32_10_t rng;
+        curand_init(seed, i, offset + 4 * blockIdx.x, &rng);
+        draws[blockIdx.x * width + i] = curand_normal4(&rng).x;
+    }
+}
+
+// The pinned randperm uses the low bits of signed random integers followed
+// by an independent shuffle of each equal-key group. The full 24 x 32
+// transition buffer fits in one block, so no device-wide scratch is needed.
+extern "C" __global__ void mlp_permutation(
+    unsigned *ids, unsigned seed, unsigned offset, unsigned count, unsigned bits) {
+    constexpr unsigned items = 4;
+    using Sort = cub::BlockRadixSort<unsigned, 256, items, unsigned>;
+    __shared__ typename Sort::TempStorage temp;
+    __shared__ unsigned sorted[1024];
+    unsigned key[items], index[items];
+    const unsigned mask = (1u << bits) - 1;
+    for (unsigned j = 0; j < items; ++j) {
+        const unsigned lane = items * threadIdx.x + j;
+        index[j] = lane;
+        key[j] = mask;
+        if (lane < count) {
+            curandStatePhilox4_32_10_t rng;
+            curand_init(seed, lane, offset, &rng);
+            const uint4 r = curand4(&rng);
+            const unsigned long long pair = (static_cast<unsigned long long>(r.x) << 32) | r.y;
+            key[j] = static_cast<unsigned>(pair % 0xffffffffu) & mask;
+        }
+    }
+    Sort(temp).Sort(key, index, 0, bits);
+    for (unsigned j = 0; j < items; ++j) {
+        const unsigned lane = items * threadIdx.x + j;
+        if (lane < count) {
+            sorted[lane] = key[j];
+            ids[lane] = index[j];
+        }
+    }
+    __syncthreads();
+    for (unsigned first = threadIdx.x; first < count; first += blockDim.x) {
+        if (first && sorted[first - 1] == sorted[first]) continue;
+        unsigned end = first + 1;
+        while (end < count && sorted[end] == sorted[first]) ++end;
+        if (end == first + 1) continue;
+        curandStatePhilox4_32_10_t rng;
+        curand_init(seed, first, offset + 4, &rng);
+        while (end > first + 1) {
+            const unsigned pick = first + curand(&rng) % (end - first);
+            --end;
+            const unsigned saved = ids[end];
+            ids[end] = ids[pick];
+            ids[pick] = saved;
+        }
+    }
+}

@@ -11,11 +11,14 @@ use super::{
     environment::{Bridge, Environment},
     launch,
     network::{Network, Reverse},
-    rollout::{ACTIONS, Rollout},
+    rollout::{ACTIONS, Inputs, Rollout},
     update_checks::UpdateChecks,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph};
 use std::path::Path;
+
+const BATCHES: usize = EPOCHS * MINIBATCHES;
+const METRICS: usize = 3;
 
 struct Batch<'a> {
     actions: Buffer<'a>,
@@ -26,14 +29,15 @@ struct Batch<'a> {
     old_values: Buffer<'a>,
     returns: Buffer<'a>,
     grad_scale: Buffer<'a>,
-    kl: Buffer<'a>,
+    terms: Buffer<'a>,
+    metrics: Buffer<'a>,
     mean: Buffer<'a>,
     rate: Buffer<'a>,
     corrections: Buffer<'a>,
     steps: Buffer<'a>,
     policy: CUfunction,
     value: CUfunction,
-    mean_kl: CUfunction,
+    means: CUfunction,
     schedule: CUfunction,
 }
 
@@ -51,14 +55,15 @@ impl<'a> Batch<'a> {
             old_values: tensor(1)?,
             returns: tensor(1)?,
             grad_scale: tensor(ACTIONS)?,
-            kl: tensor(1)?,
+            terms: tensor((METRICS + 1) as u32)?,
+            metrics: Buffer::matrix(driver, BATCHES as u32, METRICS as u32)?,
             mean: Buffer::matrix(driver, 1, 1)?,
             rate,
             corrections: Buffer::matrix(driver, 1, 2)?,
             steps,
-            policy: driver.get_function(grad, "mlp_actor_grad")?,
-            value: driver.get_function(grad, "mlp_value_grad")?,
-            mean_kl: driver.get_function(grad, "mlp_mean_kl")?,
+            policy: driver.get_function(grad, "mlp_actor_grad_metrics")?,
+            value: driver.get_function(grad, "mlp_value_grad_metrics")?,
+            means: driver.get_function(grad, "mlp_batch_means")?,
             schedule: driver.get_function(sched, "mlp_schedule")?,
         };
         batch.reset()?;
@@ -69,7 +74,27 @@ impl<'a> Batch<'a> {
         let driver = self.rate.driver;
         driver.copy_h2d(self.rate.data, &[0.001f64])?;
         driver.copy_bytes_h2d(self.steps.data, &0u32.to_le_bytes())?;
+        driver.copy_h2d(self.metrics.data, &[f32::NAN; BATCHES * METRICS])?;
         Ok(())
+    }
+
+    /// RSL-RL averages the FP32 minibatch means in order using Python floats.
+    /// Read the whole update once, after the final synchronized replay.
+    fn loss_metrics(&self) -> Result<[f64; 3]> {
+        let mut values = [0.0_f32; BATCHES * METRICS];
+        self.metrics
+            .driver
+            .copy_d2h(&mut values, self.metrics.data)?;
+        let mut totals = [0.0_f64; METRICS];
+        for (index, batch) in values.chunks_exact(METRICS).enumerate() {
+            if batch.iter().any(|v| !v.is_finite()) {
+                return Err(format!("nonfinite PPO loss or entropy at minibatch {index}").into());
+            }
+            for (total, &value) in totals.iter_mut().zip(batch) {
+                *total += f64::from(value);
+            }
+        }
+        Ok(totals.map(|sum| sum / BATCHES as f64))
     }
 
     fn check_inputs(&self, dir: &Path) -> Result<()> {
@@ -89,7 +114,7 @@ impl<'a> Batch<'a> {
         rev: &Reverse,
         stream: CUstream,
     ) -> Result<()> {
-        let driver = self.kl.driver;
+        let driver = self.terms.driver;
         let rows = actor.pass.rows;
         let std = actor.scale.as_ref().ok_or("missing actor scale")?;
         launch(
@@ -108,29 +133,11 @@ impl<'a> Batch<'a> {
                 &self.advantages,
                 &actor.grad_affine[3],
                 &self.grad_scale,
-                &self.kl,
+                &self.terms,
             ],
             &[rows],
         )?;
         rev.sum_columns(stream, &self.grad_scale, actor.scale_gradient())?;
-        launch(
-            driver,
-            self.mean_kl,
-            stream,
-            1,
-            32,
-            &[&self.kl, &self.mean],
-            &[rows],
-        )?;
-        launch(
-            driver,
-            self.schedule,
-            stream,
-            1,
-            1,
-            &[&self.mean, &self.rate, &self.corrections, &self.steps],
-            &[],
-        )?;
         launch(
             driver,
             self.value,
@@ -142,8 +149,27 @@ impl<'a> Batch<'a> {
                 &self.old_values,
                 &self.returns,
                 &critic.grad_affine[3],
+                &self.terms,
             ],
             &[rows],
+        )?;
+        launch(
+            driver,
+            self.means,
+            stream,
+            (METRICS + 1) as u32,
+            32,
+            &[&self.terms, &self.mean, &self.metrics, &self.steps],
+            &[rows, BATCHES as u32],
+        )?;
+        launch(
+            driver,
+            self.schedule,
+            stream,
+            1,
+            1,
+            &[&self.mean, &self.rate, &self.corrections, &self.steps],
+            &[],
         )
     }
 }
@@ -164,7 +190,11 @@ pub(super) fn verify_update(
         returns,
         capture,
         worlds.try_into()?,
-        environment.is_some(),
+        if environment.is_some() {
+            Inputs::LiveWithFixedDraws
+        } else {
+            Inputs::Recorded
+        },
     )?;
     let bridge = environment
         .map(|env| Bridge::start(env, driver, gradient, &rollout))
@@ -185,7 +215,7 @@ pub(super) fn verify_update(
     rollout.prepare(&dir)?;
     let mut checks = UpdateChecks::default();
     let graph = batch_graph(ops, blas, &rev, &rollout, &batch, &actor, &critic)?;
-    for i in 0..EPOCHS * MINIBATCHES {
+    for i in 0..BATCHES {
         let a = capture.join(format!("actor/{:03}", STEPS + i));
         let c = capture.join(format!("critic/{:03}", STEPS + i + 1));
         unsafe {
@@ -201,6 +231,8 @@ pub(super) fn verify_update(
         critic.compare(&c, &mut checks)?;
     }
     drop(graph);
+    let [value, surrogate, entropy] = batch.loss_metrics()?;
+    println!("PPO update value {value}, surrogate {surrogate}, entropy {entropy}");
     rollout.finish(&dir, &actor.pass, &critic.pass)?;
     actor.finish(worlds, ACTIONS)?;
     critic.finish(worlds, 1)?;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Verify one 24-decision rollout from a captured environment stream.
-//! The learner carries its weights, rate and Adam moments through five
-//! epochs before updating both observation normalizers.
+//! Verify 24-decision rollouts and time live PPO updates. The learner carries
+//! its weights, rate and Adam moments through five epochs before updating both
+//! observation normalizers and starting the next rollout.
 
 #![allow(unsafe_code)]
 
@@ -13,6 +13,7 @@ mod linear;
 mod network;
 mod normalization;
 mod rollout;
+mod sampling;
 mod train;
 mod update_checks;
 mod verify;
@@ -312,6 +313,8 @@ pub(crate) fn run(
     paths: &[PathBuf],
     environment: Option<&mut dyn Environment>,
     samples: Option<u32>,
+    updates: Option<u32>,
+    witness: Option<&Path>,
     atomic: bool,
 ) -> Result<()> {
     let [build, capture, library] = paths else {
@@ -346,6 +349,9 @@ pub(crate) fn run(
         samples,
         atomic,
         worlds,
+        sampling: updates
+            .map(|n| sampling::Sampler::new(driver, build, n, worlds, witness))
+            .transpose()?,
     };
     timing.run(&ops, &blas, modules, capture, task)
 }

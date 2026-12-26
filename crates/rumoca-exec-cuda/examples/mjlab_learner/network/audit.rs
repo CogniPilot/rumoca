@@ -8,13 +8,17 @@ use super::{Buffer, Network, Result, parameters};
 use std::path::Path;
 
 impl Network<'_> {
-    pub(in super::super) fn audit(&self, dir: &Path, atomic: bool) -> Result<f32> {
+    fn checked_parameters(&self) -> Result<Vec<&Buffer<'_>>> {
         let params = parameters(&self.pass, self.scale.as_ref());
         if params.len() != self.params.len() {
             return Err("learner parameter and Adam state counts differ".into());
         }
+        Ok(params)
+    }
+
+    pub(in super::super) fn audit(&self, dir: &Path, atomic: bool) -> Result<f32> {
         let mut max_abs = 0.0_f32;
-        for (param, state) in params.into_iter().zip(&self.params) {
+        for (param, state) in self.checked_parameters()?.into_iter().zip(&self.params) {
             for (stage, tensor) in [
                 ("updated", param),
                 ("first", &state.first),
@@ -26,6 +30,30 @@ impl Network<'_> {
         }
         Ok(max_abs)
     }
+
+    /// Fresh random draws invalidate the captured final weights. Compare
+    /// against the common starting parameters and check both Adam moments.
+    pub(in super::super) fn audit_finite(&self, initial: &Path) -> Result<f32> {
+        let mut max_abs = 0.0_f32;
+        for (param, state) in self.checked_parameters()?.into_iter().zip(&self.params) {
+            max_abs = max_abs.max(max_delta(initial, &state.name, param)?);
+            check_moment("first", &state.name, &state.first)?;
+            check_moment("second", &state.name, &state.second)?;
+        }
+        if max_abs == 0.0 {
+            return Err(format!("no parameter changed from {}", initial.display()).into());
+        }
+        Ok(max_abs)
+    }
+}
+
+fn check_moment(stage: &str, name: &str, tensor: &Buffer<'_>) -> Result<()> {
+    let mut values = vec![0.0_f32; tensor.count];
+    tensor.driver.copy_d2h(&mut values, tensor.data)?;
+    if let Some(i) = values.iter().position(|x| !x.is_finite()) {
+        return Err(format!("nonfinite Adam {stage}_{name}[{i}]").into());
+    }
+    Ok(())
 }
 
 fn audit_tensor(dir: &Path, name: &str, tensor: &Buffer<'_>, atomic: bool) -> Result<f32> {
@@ -33,6 +61,10 @@ fn audit_tensor(dir: &Path, name: &str, tensor: &Buffer<'_>, atomic: bool) -> Re
         tensor.verify(dir, name)?;
         return Ok(0.0);
     }
+    max_delta(dir, name, tensor)
+}
+
+fn max_delta(dir: &Path, name: &str, tensor: &Buffer<'_>) -> Result<f32> {
     let expected = verify::load(dir, name, tensor.count)?;
     let mut actual = vec![0.0_f32; tensor.count];
     tensor.driver.copy_d2h(&mut actual, tensor.data)?;

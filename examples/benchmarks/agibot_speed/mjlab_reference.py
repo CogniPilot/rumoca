@@ -137,7 +137,9 @@ def measure(args, worlds):
         raise RuntimeError(f"Expected four 5 ms physics substeps per action, got {seconds} s")
     stream = wp.Stream("cuda:0")
     with wp.ScopedStream(stream), torch.cuda.stream(wp.stream_to_torch(stream)):
-        if args.capture_policy is not None:
+        if args.capture_policy is not None or args.capture_sampling is not None:
+            if agent.num_steps_per_env != 24:
+                raise RuntimeError("Expected a 24-decision MJLab rollout")
             sim = CaptureSimulation(worlds, task.sim, model, device="cuda:0", deterministic=args.deterministic)
         else:
             sim = Simulation(worlds, task.sim, model, device="cuda:0")
@@ -150,12 +152,18 @@ def measure(args, worlds):
             if args.capture_policy is not None:
                 from policy_capture import PolicyCapture
 
-                if agent.num_steps_per_env != 24:
-                    raise RuntimeError("Expected a 24-decision MJLab rollout")
                 with PolicyCapture(worlds) as capture:
                     if args.deterministic:
                         capture.watch_physics(environment, sim.captured_mode == DeterminismType.ALL)
                     train(environment, agent.num_steps_per_env, 1, agent.seed, config, capture=capture)
+            elif args.capture_sampling is not None:
+                from sampling_capture import SamplingCapture
+
+                deterministic = sim.captured_mode == DeterminismType.ALL
+                with SamplingCapture(args.capture_sampling, worlds, args.updates, deterministic) as capture:
+                    if deterministic:
+                        capture.watch_physics(environment)
+                    train(environment, agent.num_steps_per_env, args.updates, agent.seed, config, capture=capture)
             elif args.rollout_steps is None:
                 train(environment, agent.num_steps_per_env, 1, agent.seed, config)
                 training = profiled_training if args.profile else train
@@ -169,6 +177,9 @@ def measure(args, worlds):
             signals.kernel.close()
         if args.capture_policy is not None:
             capture.write(args.capture_policy)
+            return
+        if args.capture_sampling is not None:
+            capture.finish()
             return
     return dict(worlds=worlds, steps_per_env=args.rollout_steps or agent.num_steps_per_env,
                 measurement="rollout" if args.rollout_steps else "rollout and PPO", decision_seconds=seconds,
@@ -187,17 +198,25 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--rollout-steps", type=int)
     parser.add_argument("--profile", action="store_true")
-    parser.add_argument("--capture-policy", type=Path)
+    capture = parser.add_mutually_exclusive_group()
+    capture.add_argument("--capture-policy", type=Path)
+    capture.add_argument("--capture-sampling", type=Path)
     parser.add_argument("--deterministic", action="store_true")
     args = parser.parse_args()
-    if args.deterministic and args.capture_policy is None:
-        parser.error("--deterministic requires --capture-policy")
+    if args.deterministic and args.capture_policy is None and args.capture_sampling is None:
+        parser.error("--deterministic requires --capture-policy or --capture-sampling")
     if args.capture_policy is not None:
         if args.updates != 1 or args.repeats != 1 or args.profile or args.rollout_steps is not None:
             parser.error("--capture-policy requires --updates 1 --repeats 1 without --profile or --rollout-steps")
         if len(args.worlds) != 1 or not 4 <= args.worlds[0] <= 32:
             parser.error("--capture-policy requires one --worlds count from 4 to 32")
         args.capture_policy.mkdir(parents=True)
+    if args.capture_sampling is not None:
+        if not 1 <= args.updates <= 41 or args.repeats != 1 or args.profile or args.rollout_steps is not None:
+            parser.error("--capture-sampling requires --updates 1..41 --repeats 1 without --profile or --rollout-steps")
+        if len(args.worlds) != 1 or not 4 <= args.worlds[0] <= 32:
+            parser.error("--capture-sampling requires one --worlds count from 4 to 32")
+        args.capture_sampling.mkdir(parents=True)
     versions = {name: version(name) for name in VERSIONS}
     if versions != VERSIONS:
         raise RuntimeError(f"Expected locked reference packages {VERSIONS}, found {versions}")
@@ -205,7 +224,7 @@ def main():
     wp.init()
     for worlds in args.worlds:
         result = measure(args, worlds)
-        if args.capture_policy is None:
+        if result is not None:
             print(json.dumps(result), flush=True)
 
 

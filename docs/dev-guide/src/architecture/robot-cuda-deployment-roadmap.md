@@ -1352,6 +1352,62 @@ before PPO. Rumoca uses device-resident draws and a fixed permutation.
 These runs do not isolate physics performance or demonstrate a sustained
 training speedup at large batch sizes.
 
+#### Consecutive SONIC 089 neural PPO updates
+
+The [continuous benchmark](../../../../examples/benchmarks/agibot_speed/README.md#measure-consecutive-mjlab-updates)
+starts each sample from the same checkpoint and seed. Within a sample
+it keeps live physics, the controller, both networks, Adam, the adaptive
+rate and observation statistics across updates. It generates rollout
+draws and shuffles on the GPU, accounts for unused learner draws in the
+random stream, collects rewards and terminations, computes PPO losses
+and synchronizes at both the rollout and optimizer boundaries.
+Each update includes 24 decisions per world, four physics ticks per
+decision and 20 minibatches. Setup, reset between samples, capture
+and validation are outside the timer.
+
+On the RTX 3090 the deterministic check matched the recorded physics
+fields at all 1,152 world ticks over three updates at four worlds and
+all 6,144 over two at 32 worlds. The checks covered the motor commands,
+poses, packed mass, smooth forces and accelerations, constraint forces,
+solver counters and integrated state. The draws, permutation, actions,
+rewards, terminal flags, log probabilities, returns, advantages, loss
+metrics, weights, Adam moments, learning rates and normalizers also
+matched bitwise at each checked update. Native atomic runs check the
+same random streams, numerical health and update completion. Their
+floating-point results differ.
+
+The first mismatch with the previous contact model came at tick 193
+in the four-world rollout. Warp 4.2 clips an incident edge by moving
+the outside endpoint. At tick 203 it also rejected a torso–head face
+whose normal was insufficiently aligned with the collision direction.
+The versioned Modelica equations fixed both cases and retained the
+4.1 results across 91 directed contacts. With the local array budget
+set to 128 bytes, the linked contact entry used 3,776 bytes of stack
+per thread.
+
+The following medians count aggregate policy transitions per wall
+second, including PPO. The last column divides native atomic throughput
+by default MJLab throughput. The two trainers ran separately on the same
+card. MJLab used the SONIC 089 adapter with the flat velocity preset,
+MuJoCo Warp 4.2.0 and RSL-RL 5.5.2.
+
+| Worlds | Updates per sample | Samples | Ordered | Atomic | MJLab | Atomic / MJLab |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 2 | 7 | 924.99 | 1,058.53 | 182.86 | 5.79× |
+| 4 | 3 | 7 | 572.61 | 616.29 | 135.99 | 4.53× |
+| 32 | 2 | 5 | 5,100.71 | 5,714.71 | 1,316.18 | 4.34× |
+
+At four worlds the median atomic time per update rose from 90.692 ms
+for two updates to 155.771 ms for three. The two ordered captures
+agree byte for byte through the second update. At 32 worlds the
+two-update run took 134.390 ms per update. The 32-world reference
+hit the ten-iteration solver limit in its third update. The parity
+gate rejected that longer sequence. No timed runs had falls. The host
+was heavily loaded. Default MJLab rates spanned 146–241, 107–167 and
+822–1,579 transitions/s in table order. These short measurements
+include framework overhead. Peak throughput, instruction parity,
+reset behavior after a fall and time to learn a gait remain open.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

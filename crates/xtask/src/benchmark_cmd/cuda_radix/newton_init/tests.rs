@@ -318,6 +318,13 @@ fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::R
     let args = parse(&with_replay)?.options;
     assert!(args.compare_atomic_scatter);
     assert_eq!(args.mjlab_samples, Some(7));
+    let check = &["--mjlab-check-sampling", "witness"][..];
+    assert!(parse(&[update, timing, check].concat()).is_err());
+    assert!(parse(&[update, &["--mjlab-updates", "2"]].concat()).is_err());
+    for count in ["0", "1", "41", "42"] {
+        let flags = [update, timing, &["--mjlab-updates", count], check].concat();
+        assert_eq!(parse(&flags).is_ok(), matches!(count, "1" | "41"));
+    }
     rollout_batch::validate(&args)?;
     assert!(parse(&[&with_replay[..], &["--row-counter", "counter"]].concat()).is_err());
     Ok(())

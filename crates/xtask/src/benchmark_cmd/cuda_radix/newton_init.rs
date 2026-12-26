@@ -197,6 +197,12 @@ pub(crate) struct NewtonInitArgs {
     #[arg(long, groups = ["atomic_learner", "atomic_timing"], requires = "mjlab_update",
         conflicts_with = "mjlab_recorded_physics", value_parser = clap::value_parser!(u32).range(1..=1000))]
     mjlab_samples: Option<u32>,
+    /// Consecutive live updates per sample with device RNG. Stay below 1,000 decisions.
+    #[arg(long, requires = "mjlab_samples", value_parser = clap::value_parser!(u32).range(1..=41))]
+    mjlab_updates: Option<u32>,
+    /// Check random streams and ordered task signals against a separate MJLab run.
+    #[arg(long, requires = "mjlab_updates")]
+    mjlab_check_sampling: Option<PathBuf>,
     /// Diagnose the MJLab update with recorded 4.2 tick states in place of native Newton.
     #[arg(long, requires = "mjlab_update")]
     mjlab_recorded_physics: bool,
@@ -339,6 +345,12 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
             }
             if let Some(samples) = args.mjlab_samples {
                 run.arg("--mjlab-samples").arg(samples.to_string());
+            }
+            if let Some(updates) = args.mjlab_updates {
+                run.arg("--mjlab-updates").arg(updates.to_string());
+            }
+            if let Some(path) = &args.mjlab_check_sampling {
+                run.arg("--mjlab-check-sampling").arg(path.canonicalize()?);
             }
             if args.mjlab_recorded_physics {
                 run.arg("--mjlab-recorded-physics");

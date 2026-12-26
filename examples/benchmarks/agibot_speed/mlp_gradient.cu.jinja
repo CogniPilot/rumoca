@@ -91,31 +91,41 @@ extern "C" __global__ void mlp_bias_grad(
     if (t % split == 0) out[col] = total;
 }
 
-// One warp per decision, two independent 16-lane reductions over 29 channels.
-extern "C" __global__ void mlp_actor_grad(
+// Row-major minibatch reductions in the order used by RSL-RL. The last
+// reduction feeds the learning rate schedule before either network steps.
+namespace {
+enum Metric : unsigned { Value, Surrogate, Entropy, Divergence };
+}
+
+// One warp per decision, three independent 16-lane reductions over 29 channels.
+extern "C" __global__ void mlp_actor_grad_metrics(
     const float *action, const float *mean, const float *scale, const float *old_mean,
     const float *old_scale, const float *prior, const float *advantage, float *grad_mean,
-    float *grad_scale, float *kl, unsigned rows) {
+    float *grad_scale, float *terms, unsigned rows) {
     const unsigned row = blockIdx.x, lane = threadIdx.x;
     const int64_t count = rows;
-    float log_prob = 0, divergence = 0;
+    float log_prob = 0, divergence = 0, entropy = 0;
     for (unsigned col = lane; col < channels && lane < 16; col += 16) {
         const unsigned i = row * channels + col;
         const void *in[] = {action+i, mean+i, scale+col, old_mean+i, old_scale+i};
-        float pair[2];
-        void *out[] = {pair};
-        if (RMC_GRAD_DENSITY(in, out, nullptr)) pair[0] = pair[1] = NAN;
-        log_prob = add(log_prob, pair[0]);
-        divergence = add(divergence, pair[1]);
+        float density[3];
+        void *out[] = {density};
+        if (RMC_GRAD_DENSITY(in, out, nullptr)) density[0] = density[1] = density[2] = NAN;
+        log_prob = add(log_prob, density[0]);
+        divergence = add(divergence, density[1]);
+        entropy = add(entropy, density[2]);
     }
     log_prob = row_sum(log_prob, 16);
     divergence = row_sum(divergence, 16);
+    entropy = row_sum(entropy, 16);
     float partial[2];
     if (lane == 0) {
-        kl[row] = divergence;
         const void *in[] = {&log_prob, prior+row, advantage+row, &count};
         void *out[] = {partial};
-        if (RMC_GRAD_SURROGATE(in, out, nullptr)) partial[0] = NAN;
+        if (RMC_GRAD_SURROGATE(in, out, nullptr)) partial[0] = partial[1] = NAN;
+        terms[Surrogate*rows + row] = partial[1];
+        terms[Entropy*rows + row] = entropy;
+        terms[Divergence*rows + row] = divergence;
     }
     const float slope = __shfl_sync(0xffffffff, lane == 0 ? partial[0] : 0.0f, 0);
     if (lane < channels) {
@@ -129,24 +139,35 @@ extern "C" __global__ void mlp_actor_grad(
     }
 }
 
-extern "C" __global__ void mlp_mean_kl(const float *kl, float *mean, unsigned rows) {
-    const float total = vector_sum(kl, rows);
+// Gather and this reduction read the same step counter before mlp_schedule
+// increments it. Store exactly one update of telemetry on the device.
+extern "C" __global__ void mlp_batch_means(
+    const float *terms, float *mean_kl, float *metrics, const unsigned *steps,
+    unsigned rows, unsigned batches) {
+    const unsigned metric = blockIdx.x;
+    const float total = vector_sum(terms + metric*rows, rows);
     const int64_t count = rows;
     if (threadIdx.x == 0) {
+        float *mean = metric == Divergence ? mean_kl : metrics + (*steps % batches)*Divergence + metric;
         const void *in[] = {&total, &count};
         void *out[] = {mean};
         if (RMC_GRAD_MEAN(in, out, nullptr)) *mean = NAN;
     }
 }
 
-extern "C" __global__ void mlp_value_grad(
-    const float *value, const float *old_value, const float *target, float *grad, unsigned rows) {
+extern "C" __global__ void mlp_value_grad_metrics(
+    const float *value, const float *old_value, const float *target, float *grad,
+    float *terms, unsigned rows) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= rows) return;
     const int64_t count = rows;
-    const void *in[] = {value+i, old_value+i, target+i, &count};
-    void *out[] = {grad+i};
-    if (RMC_GRAD_VALUE(in, out, nullptr)) grad[i] = NAN;
+    const float prediction[] = {value[i], old_value[i], target[i]};
+    const void *in[] = {prediction, &count};
+    float result[2];
+    void *out[] = {result};
+    if (RMC_GRAD_VALUE(in, out, nullptr)) result[0] = result[1] = NAN;
+    grad[i] = result[0];
+    terms[Value*rows + i] = result[1];
 }
 
 extern "C" __global__ void mlp_adam(

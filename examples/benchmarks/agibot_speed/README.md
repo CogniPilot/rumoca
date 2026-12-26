@@ -3656,8 +3656,8 @@ come from a separate measured rollout. The training comparison above
 keeps the gradient width fixed at 128 on both paths. These counts
 describe the CLI settings and exclude compiler decisions inside kernels.
 
-For the RTX 3090 result, build the convex stage separately with
-`--convex-local-bytes 256` as shown under
+The earlier RTX 3090 result used `--convex-local-bytes 256`. For the
+current dual-version kernel use `--convex-local-bytes 128` as shown under
 [directed checks](#directed-convex-collision-checks). Supply that build
 with `--convex-cubin "$BUILD/boxes/convex_gjk.cubin"` in place of
 `--live-convex-contacts`.
@@ -3779,9 +3779,9 @@ nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-in
 ```
 
 To generate a new cubin instead, replace `--replay-cubin` and its path
-with `--convex-local-bytes 256` and use a fresh output directory. This
+with `--convex-local-bytes 128` and use a fresh output directory. This
 sets `cuda_local_arrays = true` in the generated CUDA Solve target
-and `local_budget_bytes = 256` in its `[specialization]` table. Admission
+and `local_budget_bytes = 128` in its `[specialization]` table. Admission
 and code generation use that same budget for typed C call owners.
 Omitting the option preserves existing array placement. Always check
 the linked stack separately, since the compiler can also spill registers.
@@ -3929,7 +3929,10 @@ following check also uses the four-world, 24-decision `implicitfast`
 archive from [standalone GPU training](#standalone-gpu-training). The
 archive supplies the SONIC 089 model and checks its batch shape. The
 4.2.0 capture supplies the reset state, network parameters, Gaussian
-draws, permutation and comparison tensors.
+draws, permutation and comparison tensors. Build the convex kernel with
+the [directed check](#directed-convex-collision-checks) and the 128-byte
+local array budget. The SM86 build with NVCC 13.4.92 reported 3,776 bytes
+of stack per thread for the linked entry.
 
 ```bash
 check_mjlab=(
@@ -3939,7 +3942,7 @@ check_mjlab=(
   --euler-build "$FREE_PREFIX_BUILD" --euler-inertia "$INERTIA_BUILD/inertia_abi.cubin"
   --live-actuation --live-dynamics --live-contact-rows --live-contact-jacobian
   --live-contact-allocation --live-collision-geometry --live-contact-publication
-  --live-constraint-prefix --live-convex-contacts --standalone-rollout
+  --live-constraint-prefix --convex-cubin "$BUILD/boxes/convex_gjk.cubin" --standalone-rollout
   --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024
   --warp-gradient --direct-scatter --packed-mass-gather --warp-contact-pack
   --fused-scatter --cache-search-panels --trace "$BUILD/long/reference.npz"
@@ -3991,8 +3994,62 @@ moments and statistics bitwise. Unordered samples use ordinary FP32 atomics
 for Hessian and generalized force accumulation. They check for finite
 values, faults, completion and unexpected episode termination, and report
 the largest absolute difference in a parameter or moment against the
-ordered reference. A throughput comparison against a continuously running
-trainer also needs matched random generation and episode resets.
+ordered reference.
+
+### Measure consecutive MJLab updates
+
+Build the policy with `--curand-include "$CURAND_INCLUDE"` on the
+`cuda-mjlab-policy` command above. Point it at the CUDA Toolkit directory
+containing `curand_kernel.h`. Rebuild the convex cubin if caching it.
+The MJLab run selects the Warp 4.2 face alignment and incident-edge rules in
+[Agibot089ConvexManifold.mo](Agibot089ConvexManifold.mo). Standalone
+4.1 checks keep the original polygon rule. An older convex cubin has
+no version selector and fails the MJLab check.
+
+Use the deterministic policy capture and `check_mjlab` arguments above.
+Capture an independent sequence for verification, then time both native
+reductions and the default MJLab trainer in separate processes.
+
+```bash
+reference=(
+  path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin
+  --python path/to/mjlab-venv/bin/python --worlds 4 --updates 3
+)
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  "${reference[@]}" --repeats 1 --deterministic --capture-sampling "$BUILD/sequence"
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/continuous" "${check_mjlab[@]}" \
+  --mjlab-samples 7 --mjlab-updates 3 --mjlab-check-sampling "$BUILD/sequence" \
+  --compare-atomic-scatter
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  "${reference[@]}" --repeats 7
+```
+
+Each sample starts from the original seed and checkpoint. Physics, previous
+actions, normalizers, parameters, Adam state and the adaptive learning
+rate carry across updates. The timed interval includes generating all
+rollout draws and one new permutation per update, reward and fall totals,
+the rollout boundary synchronization, PPO losses and final synchronization.
+The sampler uses CUDA Toolkit Philox and CUB, following the pinned
+[ATen permutation algorithm](https://github.com/pytorch/pytorch/blob/08187d9e0fba026dc8217405802ab5381dc88d90/aten/src/ATen/native/cuda/Randperm.cu).
+It advances past RSL-RL's unused minibatch action draws without evaluating
+them. The motor task and objective arithmetic stay in Modelica.
+
+With `--mjlab-check-sampling`, both warmups check the draws and permutations.
+For a deterministic capture the ordered warmup also checks each physics
+tick and each rollout's rewards, dones, sampled actions, log probabilities,
+returns, advantages, losses, updated weights, moments, learning rate and
+normalizers. After the timer stops, the ordered run repeats the final
+learner comparison and checks the position, velocity, warm start, time
+and controls of each world, accounting for resets on the last decision.
+The atomic run checks finite state, completed updates and changes to both
+networks. Measure policy decisions across worlds per wall second, counting
+each group of four physics ticks once.
+
+The live sampler supports 4–32 worlds and 1–41 updates per sample. This
+keeps each permutation within a single block and the longest rollout below
+the 1,000-decision episode timeout. The task resets fallen worlds on the
+device. A run with zero falls provides no evidence for that branch.
 
 ## Run locally
 

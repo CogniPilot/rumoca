@@ -28,21 +28,35 @@ pub(crate) struct PolicyArgs {
     /// cuBLASLt shared library used by the pinned comparison.
     #[arg(long, requires = "check")]
     cublas_lt: Option<PathBuf>,
+    /// Also build the device sampler using the CUDA Toolkit cuRAND headers.
+    #[arg(long)]
+    curand_include: Option<PathBuf>,
 }
 
 fn compile(policy: &PolicyArgs, output: &Path, stem: &str) -> Result<PathBuf> {
     let generated = output.join("generated");
     let cubin = output.join(format!("{stem}.cubin"));
+    let mut command = Command::new(&policy.nvcc);
+    command.args([
+        "-arch=sm_86",
+        "--std=c++17",
+        "-O3",
+        "--ftz=false",
+        "--cubin",
+    ]);
+    if stem == "mlp_sampling" {
+        let include = policy
+            .curand_include
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing cuRAND headers"))?;
+        // Keep the toolkit's fused Box-Muller implementation separate from
+        // the Modelica policy, which specifies its own rounding boundaries.
+        command.arg("-I").arg(include);
+    } else {
+        command.arg("--fmad=false");
+    }
     checked(
-        Command::new(&policy.nvcc)
-            .args([
-                "-arch=sm_86",
-                "--std=c++17",
-                "-O3",
-                "--fmad=false",
-                "--ftz=false",
-                "--cubin",
-            ])
+        command
             .arg(generated.join(format!("{stem}.cu")))
             .arg("-o")
             .arg(&cubin),
@@ -93,10 +107,13 @@ pub(super) fn run(root: &Path, policy: &PolicyArgs) -> Result<()> {
         &output.join("target"),
         CallPrecision::Binary32,
         "mlp_owners.cuh",
-        &["mlp.cu"],
+        &["mlp.cu", "mlp_sampling.cu"],
     )?;
     compile_with_roots(&policy.compiler, &output, &fixture, "MjlabPolicy", &[])?;
     compile(policy, &output, "mlp")?;
+    if policy.curand_include.is_some() {
+        compile(policy, &output, "mlp_sampling")?;
+    }
     compile_reverse_stage(
         root,
         policy,

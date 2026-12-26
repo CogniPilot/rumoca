@@ -89,7 +89,7 @@ pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
     if args.training_updates > 1 {
         ensure!(
             args.mjlab_update.is_empty(),
-            "--mjlab-update verifies a single update"
+            "use --mjlab-updates for continuous MJLab training, not --training-updates"
         );
         ensure!(
             !args.compare_atomic_scatter,

@@ -3,10 +3,12 @@
 
 {%- set layout = solve.layout %}
 {%- set joints = layout.shapes["jointPosition"][0] %}
+{%- set features = layout.shapes["observation"][0] %}
 {%- for name, bank, width in [
     ("rootQuat", "P", 4), ("worldVelocity", "P", 3), ("rootAngularVelocity", "P", 3),
     ("jointPosition", "P", joints), ("jointVelocity", "P", joints), ("gaitTime", "P", 1),
-    ("rootHeight", "P", 1), ("motorEffort", "Y", joints)] %}
+    ("rootHeight", "P", 1), ("motorEffort", "Y", joints), ("terminal", "Y", 1),
+    ("observation", "Y", features), ("action", "P", joints)] %}
   {%- set offset = layout.bindings[name][bank].index %}
   {%- set stride = layout.p_scalars if bank == "P" else layout.y_scalars %}
   {%- if offset < 0 or offset + width > stride or (width > 1 and layout.shapes[name] != [width]) %}
@@ -49,4 +51,31 @@ extern "C" __global__ void sonic_policy_scatter_motor(
     const unsigned joint = index % joints;
     controls[world * control_stride + motor_index[joint]] =
         static_cast<float>(values[world * {{ layout.y_scalars }} + motorEffort + joint]);
+}
+
+// The Modelica task has already published the transition's terminal flag and
+// reward. Restore only the next observation and plant inputs of finished worlds.
+extern "C" __global__ void sonic_policy_reset_done(
+    double *values, double *parameters, float *position, float *velocity,
+    float *warmstart, float *time, float *controls,
+    const double *initial_values, const float *initial_position,
+    const float *initial_velocity, const float *initial_warmstart, const float *initial_time,
+    unsigned position_stride, unsigned velocity_stride, unsigned control_stride)
+{
+    const unsigned world = blockIdx.x, lane = threadIdx.x;
+    const size_t row = world * {{ layout.y_scalars }};
+    if (values[row + terminal] != 1.0) return;
+    if (lane < position_stride) {
+        const size_t i = world * position_stride + lane;
+        position[i] = initial_position[i];
+    }
+    if (lane < velocity_stride) {
+        const size_t i = world * velocity_stride + lane;
+        velocity[i] = initial_velocity[i];
+        warmstart[i] = initial_warmstart[i];
+    }
+    if (!lane) time[world] = initial_time[world];
+    if (lane < control_stride) controls[world * control_stride + lane] = 0.0f;
+    if (lane < {{ joints }}) parameters[world * {{ layout.p_scalars }} + action + lane] = 0.0;
+    if (lane < {{ features }}) values[row + observation + lane] = initial_values[row + observation + lane];
 }

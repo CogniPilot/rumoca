@@ -31,6 +31,18 @@ pub(super) fn bind(
     let narrowphase = source
         .device
         .load_cubin_or_baseline(&source.root.join("convex_gjk.cubin"), launch::LEGACY)?;
+    if !crate::resident_limits::config().mjlab_update.is_empty() {
+        // MJLab pins 4.2. Older cubins implement polygon clipping for edges
+        // and can silently diverge after the first mesh contact.
+        let (flag, bytes) = source
+            .device
+            .module_global(narrowphase, "SonicConvexWarp42")
+            .map_err(|e| format!("rebuild --convex-cubin with Warp 4.2 edge clipping: {e}"))?;
+        if bytes != size_of::<u32>() {
+            return Err("invalid convex clipping selector".into());
+        }
+        source.device.copy_bytes_h2d(flag, &1_u32.to_le_bytes())?;
+    }
     let publication = source
         .device
         .load_cubin(&source.root.join("convex_publication.cubin"))?;
