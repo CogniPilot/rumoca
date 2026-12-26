@@ -104,4 +104,83 @@ package ReinforcementLearningTests "Tests for native policy training"
     error = directionalError(time);
     assert(error < 1e-8,"The PPO reverse pass must match the numerical derivative");
   end GradientSmoke;
+
+  model FirstOrderPoint "Both paths should improve the same closed-loop return"
+    extends RL.Examples.FirstOrderPoint;
+  equation
+    assert(objective[4] > objective[1]+0.01,"Direct policy update did not improve return");
+  end FirstOrderPoint;
+
+  model TargetPoint "The target is held fixed during the two regression passes"
+    extends RL.Examples.FirstOrderPoint(regressionSteps=2);
+  equation
+    assert(objective[4] > objective[1]+0.01,"Target regression did not improve return");
+  end TargetPoint;
+
+  model FirstOrderGradient "Check both policy coefficients over a reset and a partial episode"
+    import FO = Rumoca.ReinforcementLearning.FirstOrderPolicyOptimization;
+    import Env = Rumoca.ReinforcementLearning.Examples;
+    output Real gradientError[2];
+    output Real returnError;
+  protected
+    function evaluate "Forward-only reference with a reset after step three"
+      input Real weights[2];
+      output Real score;
+    protected
+      Real x;
+    algorithm
+      score := 0;
+      x := 0;
+      for t in 1:5 loop
+        x := x+0.2*(weights[1]*x+weights[2]);
+        score := score-0.8^mod(t-1,3)*(1-x)^2/5;
+        if t == 3 then
+          x := 0;
+        end if;
+      end for;
+    end evaluate;
+
+    function check
+      input Real weights[2];
+      output Real errors[2];
+      output Real mismatch;
+    protected
+      constant Real h = 1e-5;
+      Real unused[2];
+      Real values[1];
+      Real gradient[2];
+      Real delta[2];
+    algorithm
+      (unused,values,gradient) := FO.train(function Env.resetPoint(),function Env.stepPoint(),
+        function Env.reversePoint(),function FO.affine(),function FO.affinePullback(),
+        weights,2,1,{0.2},2,5,1,0.01,discount=0.8);
+      mismatch := abs(values[1]-evaluate(weights));
+      for i in 1:2 loop
+        delta := {if i == j then h else 0.0 for j in 1:2};
+        errors[i] := abs(gradient[i]-(evaluate(weights+delta)-evaluate(weights-delta))/(2*h));
+      end for;
+    end check;
+  equation
+    (gradientError,returnError) = check({0.4+time,-0.3});
+    assert(returnError < 1e-12 and max(gradientError) < 1e-8,
+      "Check discount, observation feedback and the terminal cut in the rollout derivative");
+  end FirstOrderGradient;
+
+  model ActionTargetCheck "Check live rows, physical units, and clipping one outlier"
+    output Real target[5,2];
+    output Real inactive[2,2];
+    Integer live;
+    Integer emptyCount;
+    Real rms;
+  equation
+    (target,live) = RL.ActionTargets.build(zeros(5,2),[1,0;0,3;5,0;0,-999;0,0],{2,1},1,1);
+    (inactive,emptyCount) = RL.ActionTargets.build(ones(2,2),zeros(2,2),{1,1},1,2);
+    rms = sqrt((4*(target[:,1]*target[:,1])+target[:,2]*target[:,2])/8);
+    assert(live == 4 and abs(rms-1) < 1e-10 and max(abs(target[5,:])) < 1e-12,
+      "Inactive rows must stay fixed and be excluded from the physical RMS");
+    assert(abs(target[3,1]-4*target[1,1]) < 1e-10 and abs(target[4,2]+target[3,1]) < 1e-10,
+      "Expected clipping to the median of the four nonzero norms");
+    assert(emptyCount == 0 and max(abs(inactive-ones(2,2))) < 1e-12,
+      "An entirely masked batch must not move");
+  end ActionTargetCheck;
 end ReinforcementLearningTests;
