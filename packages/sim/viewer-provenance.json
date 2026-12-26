@@ -70,7 +70,9 @@
   "training-replay.mjs": "show an error over the replay when a frame fails and stop playing it",
   "wreck-mesh.mjs": "show an error on the page when a frame fails and stop drawing",
   "yru-flow-layers.mjs": "show an error on the page when a frame fails and stop drawing",
-  "yru-tunnel-controls.mjs": "show an error on the page when a fan frame fails and stop updating"
+  "yru-tunnel-controls.mjs": "show an error on the page when a fan frame fails and stop updating",
+  "performance-timeline.css": "name bar patterns for the phase styles authored in Modelica and take the timeline's width from its layout there",
+  "worker-timing-panel.mjs": "take the button's label from the widgets authored in Modelica and leave the frame target to the shared panel"
  },
  "files": {
   "performance-hud.mjs": "46bb98a507ca87a5e1606868309d2e42a0f7dae99e7078a33fd0f45b080dc6e9",
