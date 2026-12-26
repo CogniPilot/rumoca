@@ -60,6 +60,7 @@ pub(super) fn lower_equation_systems<'dae>(
             families: analysis.templates.continuous(flat),
             excluded_families: &continuous_excluded_families,
             environment: Some(StructuredEquationEnvironment {
+                semi_linear: &analysis.semi_linear_rules,
                 flat,
                 roles: &analysis.roles,
                 topology: &analysis.discrete_value_topology,

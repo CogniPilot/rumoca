@@ -50,9 +50,10 @@
 //! # Acceptance contract
 //!
 //! A row is *recognized* when its residual is exactly `y - semiLinear(x, a, b)`
-//! or `semiLinear(x, a, b) - y` with `y`, `x`, `a`, `b` all subscript-free
-//! scalar variable references, and the row is lowered as an unconditional
-//! continuous equation. Recognized rows are grouped by the signed alias class
+//! or `semiLinear(x, a, b) - y` in an unconditional continuous equation.
+//! Each operand is a whole variable. The flow `x` is scalar and `y`, `a`, `b`
+//! have the same shape, so one flow direction selects the entire slope.
+//! Recognized rows are grouped by the signed alias class
 //! of `(y, x)`. A group is *transformed* when
 //!
 //! * Rule 2: the `x` class and the `y` class are both proven identically zero;
@@ -140,10 +141,38 @@ pub(in crate::construction) struct SemiLinearRules {
 }
 
 impl SemiLinearRules {
-    /// The residual row `index` is lowered from, when a rule replaced it.
-    pub(in crate::construction) fn residual(&self, index: usize) -> Option<&Expression> {
-        self.rows.get(&index)
+    /// The ordinary and projected-array owners use the same proven replacement.
+    pub(in crate::construction) fn residual<'a>(
+        &'a self,
+        index: usize,
+        source: &'a Expression,
+        generation: Option<dae::DaeGeneration>,
+    ) -> (&'a Expression, Option<dae::DaeGeneration>) {
+        match self.rows.get(&index) {
+            Some(replacement) => (replacement, Some(dae::DaeGeneration::SemiLinearLowering)),
+            None => (source, generation),
+        }
     }
+}
+
+/// A selected whole-array equation owns exactly one residual. A single
+/// replacement therefore preserves its shape and applies to every cell.
+/// A binder template instead represents many potentially different rows.
+fn whole_array_rows(flat: &flat::Model, families: SelectedFamilies<'_>) -> HashSet<usize> {
+    families
+        .iter()
+        .filter_map(|family| {
+            let template = family.template?;
+            let [body] = template.body.as_slice() else {
+                return None;
+            };
+            let index = family.first_equation_index;
+            (template.scalar_view == rumoca_core::ComprehensionScalarView::RowMajorProjection
+                && family.equations_per_point == 1
+                && body.semantically_eq_ignoring_spans(&flat.equations.get(index)?.residual))
+            .then_some(index)
+        })
+        .collect()
 }
 
 /// Which `flat::Model::equations` rows this owner may read as a fact and which
@@ -156,36 +185,56 @@ impl SemiLinearRules {
 /// lets Rule 2 see the `x = 0` an unconnected flow variable states. Replacing a
 /// row, by contrast, requires that this owner is the row's only owner, so the
 /// replacement set additionally excludes every row already claimed elsewhere.
-pub(in crate::construction) struct SemiLinearRowFilter<'analysis> {
-    pub(in crate::construction) excluded: &'analysis HashSet<usize>,
-    pub(in crate::construction) records: &'analysis HashMap<usize, RecordEquationPlan>,
-    pub(in crate::construction) clocked: &'analysis HashMap<usize, ClockPlan>,
+struct SemiLinearRowFilter<'a> {
+    analysis: &'a Analysis,
+    whole_arrays: HashSet<usize>,
 }
 
 impl SemiLinearRowFilter<'_> {
-    /// A row whose residual states an unconditional fact about the model.
     fn admits_fact(&self, index: usize, equation: &flat::Equation) -> bool {
-        equation.scalar_count == 1 && !self.clocked.contains_key(&index)
+        (equation.scalar_count == 1 || self.whole_arrays.contains(&index))
+            && !self.analysis.clocked_equation_owners.contains_key(&index)
     }
 
-    /// A row this owner may rewrite: unconditional, unclocked, continuous, and
-    /// claimed by no other semantic owner.
-    fn admits_rewrite(&self, index: usize, equation: &flat::Equation, continuous: bool) -> bool {
+    fn admits_rewrite(&self, flat: &flat::Model, index: usize) -> bool {
+        let analysis = self.analysis;
+        let equation = &flat.equations[index];
         self.admits_fact(index, equation)
-            && continuous
-            && !self.excluded.contains(&index)
-            && !self.records.contains_key(&index)
+            && (!analysis.continuous_family_rows.contains(&index)
+                || self.whole_arrays.contains(&index))
+            && !analysis.clock_equation_rows.contains(&index)
+            && !analysis.derived_parameter_rows.contains(&index)
+            && !analysis.record_equations.contains_key(&index)
+            && matches!(
+                equation_partition(
+                    flat,
+                    index,
+                    equation,
+                    &analysis.roles,
+                    &analysis.discrete_connection_ranks,
+                    &analysis.aggregate_discrete_connections,
+                ),
+                Ok(EquationPartition::Continuous)
+            )
     }
 }
 
 /// Prove the MLS §3.7.4.5 rule transformations over the model equation set.
 pub(super) fn analyze_semi_linear_rules(
     flat: &flat::Model,
-    roles: &HashMap<VarName, PlannedRole>,
-    connection_ranks: &DiscreteConnectionRanks,
-    aggregate_connections: &AggregateDiscreteConnections,
-    filter: &SemiLinearRowFilter<'_>,
+    analysis: &Analysis,
 ) -> SemiLinearRules {
+    let mut calls: Vec<_> = (0..flat.equations.len())
+        .filter_map(|row| recognize(flat, row))
+        .collect();
+    if calls.is_empty() {
+        return SemiLinearRules::default();
+    }
+    let filter = SemiLinearRowFilter {
+        analysis,
+        whole_arrays: whole_array_rows(flat, analysis.templates.continuous(flat)),
+    };
+    calls.retain(|call| filter.admits_rewrite(flat, call.row));
     let facts: Vec<usize> = flat
         .equations
         .iter()
@@ -193,33 +242,7 @@ pub(super) fn analyze_semi_linear_rules(
         .filter(|(index, equation)| filter.admits_fact(*index, equation))
         .map(|(index, _)| index)
         .collect();
-    let rows: Vec<usize> = facts
-        .iter()
-        .copied()
-        .filter(|index| {
-            let equation = &flat.equations[*index];
-            filter.admits_rewrite(
-                *index,
-                equation,
-                matches!(
-                    equation_partition(
-                        flat,
-                        *index,
-                        equation,
-                        roles,
-                        connection_ranks,
-                        aggregate_connections,
-                    ),
-                    Ok(EquationPartition::Continuous)
-                ),
-            )
-        })
-        .collect();
     let aliases = SignedAliases::prove(flat, &facts);
-    let calls: Vec<SemiLinearCall> = rows
-        .iter()
-        .filter_map(|index| recognize(flat, *index))
-        .collect();
     let mut rules = SemiLinearRules::default();
     for group in group_by_pair(&aliases, &calls) {
         transform_group(&aliases, &calls, &group, &mut rules);
@@ -238,7 +261,7 @@ struct SemiLinearCall {
     negative: VarOccurrence,
 }
 
-/// A subscript-free scalar variable reference and its flat ordinal.
+/// A whole variable reference and its flat ordinal.
 #[derive(Clone)]
 struct VarOccurrence {
     ordinal: u32,
@@ -264,14 +287,20 @@ fn recognize(flat: &flat::Model, row: usize) -> Option<SemiLinearCall> {
     let [operand, positive, negative] = call else {
         return None;
     };
-    Some(SemiLinearCall {
+    let call = SemiLinearCall {
         row,
         span: equation.span,
         value: occurrence(flat, value)?,
         operand: occurrence(flat, operand)?,
         positive: occurrence(flat, positive)?,
         negative: occurrence(flat, negative)?,
-    })
+    };
+    let shape = |v: &VarOccurrence| &flat.variables[v.ordinal as usize].dims;
+    let dims = shape(&call.value);
+    (shape(&call.operand).is_empty()
+        && shape(&call.positive) == dims
+        && shape(&call.negative) == dims)
+        .then_some(call)
 }
 
 fn semi_linear_arguments(expression: &Expression) -> Option<&[Expression]> {
@@ -652,7 +681,7 @@ fn real_zero(span: Span) -> Expression {
 
 /// Signed variable classes proven by the model's own additive equations.
 ///
-/// An accepted row states a signed sum of subscript-free scalar variables plus
+/// An accepted row states a signed sum of whole variables plus
 /// a numeric constant. With the constant zero, one surviving term proves the
 /// variable identically zero and two surviving terms prove `a ≡ ±b`; terms
 /// already proven zero drop out, which is what turns the three-term flow
@@ -772,7 +801,7 @@ impl SignedAliases {
     }
 }
 
-/// Read a residual as a signed sum of scalar variables plus a constant.
+/// Read a residual as a signed sum of whole variables plus a constant.
 fn signed_sum(flat: &flat::Model, residual: &Expression) -> Option<SignedSum> {
     let mut sum = SignedSum {
         terms: Vec::new(),
@@ -814,6 +843,11 @@ fn accumulate(
             },
             None => false,
         },
+        // MLS §10.3.3. The extent never contributes a summand.
+        Expression::BuiltinCall {
+            function: BuiltinFunction::Zeros,
+            ..
+        } => true,
         Expression::Literal { value, .. } => match numeric_literal(value) {
             Some(number) => {
                 sum.constant += if negated { -number } else { number };

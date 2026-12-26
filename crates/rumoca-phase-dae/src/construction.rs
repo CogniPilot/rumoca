@@ -909,6 +909,7 @@ struct EventGuard<'dae> {
 
 #[derive(Clone, Copy)]
 struct StructuredEquationEnvironment<'scope, 'dae> {
+    semi_linear: &'scope SemiLinearRules,
     flat: &'scope flat::Model,
     roles: &'scope HashMap<VarName, PlannedRole>,
     topology: &'scope DiscreteValueTopologyPlan,
@@ -1027,6 +1028,14 @@ fn lower_structured_equations<'dae>(
                         values: None,
                         owner_clock: None,
                     };
+                    let (body, generated_root) =
+                        rows.environment.map_or((body, generated_root), |env| {
+                            env.semi_linear.residual(
+                                family.first_equation_index,
+                                body,
+                                generated_root,
+                            )
+                        });
                     lower_structured_body(
                         construction,
                         symbols,

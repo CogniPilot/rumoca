@@ -103,8 +103,8 @@ use expression_events::analyze_expression_events;
 pub(super) use expression_events::{
     DynamicTimeEventOperand, ExpressionEventPlan, ExpressionEventPlans,
 };
+pub(super) use expression_semi_linear::SemiLinearRules;
 use expression_semi_linear::analyze_semi_linear_rules;
-pub(super) use expression_semi_linear::{SemiLinearRowFilter, SemiLinearRules};
 use expression_validation::{
     PreContext, validate_expression, validate_expression_in_context_with_literals,
     validate_expression_scoped_with_record_array_fields, validate_model_algorithm_expression,
@@ -1343,20 +1343,7 @@ impl Analysis {
     /// `balance_detail` deliberately is not, because the source balance the
     /// rules preserve is counted on the untransformed rows.
     pub(super) fn with_semi_linear_rules(mut self, flat: &flat::Model) -> Self {
-        let mut claimed = self.continuous_family_rows.clone();
-        claimed.extend(&self.clock_equation_rows);
-        claimed.extend(&self.derived_parameter_rows);
-        self.semi_linear_rules = analyze_semi_linear_rules(
-            flat,
-            &self.roles,
-            &self.discrete_connection_ranks,
-            &self.aggregate_discrete_connections,
-            &SemiLinearRowFilter {
-                excluded: &claimed,
-                records: &self.record_equations,
-                clocked: &self.clocked_equation_owners,
-            },
-        );
+        self.semi_linear_rules = analyze_semi_linear_rules(flat, &self);
         self
     }
 }
