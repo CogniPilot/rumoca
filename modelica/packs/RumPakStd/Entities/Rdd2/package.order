@@ -1,3 +1,4 @@
+Airframe
 RotorGeometry
 RotorVibration
 Plant
@@ -6,6 +7,7 @@ CommandMapping
 ProportionalController
 ScriptedTransmitter
 FlightModeSelector
+ManualSettings
 ManualTrajectorySource
 Mixer
 RateControlAllocator

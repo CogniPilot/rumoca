@@ -198,14 +198,14 @@ fn adjacency<const ROWS: usize, const WIDTH: usize>(
     let offsets = MeshRows::read(root, name, rows)?;
     let values = ints(root, &format!("mesh_{name}"), 6328)?;
     let mut storage = vec![0; MESHES * ROWS * WIDTH * 8];
-    for (mesh, &size) in sizes.counts[..MESHES].iter().enumerate() {
+    for (mesh, &count) in sizes.counts[..MESHES].iter().enumerate() {
         let group = groups.range(mesh, rows)?;
         if group.is_empty() || group.len() > ROWS {
             return Err(format!("unsupported {name} shape").into());
         }
         for (row, index) in group.enumerate() {
             let ids = &values[offsets.range(index, values.len())?];
-            if ids.len() >= WIDTH || ids.iter().any(|&id| id < 0 || id >= size) {
+            if ids.len() >= WIDTH || ids.iter().any(|&id| id < 0 || id >= count) {
                 return Err(format!("invalid {name} neighborhood").into());
             }
             let offset = (mesh * ROWS + row) * WIDTH * 8;

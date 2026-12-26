@@ -7,10 +7,10 @@ package Rdd2 "RDD2 vehicle configuration and flight-control models"
       "Quad-X roll/pitch lever arm";
     parameter Real rotorTorqueRatio_m(unit = "m") = 0.016 annotation(Evaluate = true);
     Real positionBodyFlu_m[4, 3] = [
-       effectiveMomentArm_m, -effectiveMomentArm_m, 0.0;
-      -effectiveMomentArm_m, -effectiveMomentArm_m, 0.0;
-      -effectiveMomentArm_m,  effectiveMomentArm_m, 0.0;
-       effectiveMomentArm_m,  effectiveMomentArm_m, 0.0];
+       effectiveMomentArm_m, -effectiveMomentArm_m, Airframe.hubHeight;
+      -effectiveMomentArm_m, -effectiveMomentArm_m, Airframe.hubHeight;
+      -effectiveMomentArm_m,  effectiveMomentArm_m, Airframe.hubHeight;
+       effectiveMomentArm_m,  effectiveMomentArm_m, Airframe.hubHeight];
     final parameter Real spinDirection[4] = {1, -1, 1, -1}
       "Right-hand rotation about body up, positive counterclockwise from above";
     Real yawMomentPerThrust_m[4] = -rotorTorqueRatio_m * spinDirection

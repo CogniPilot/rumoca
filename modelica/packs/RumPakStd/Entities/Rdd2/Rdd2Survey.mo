@@ -1,6 +1,6 @@
 within RumPakStd.Entities.Rdd2;
 model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
-  import dronePartCount = Rumoca.Marine.Sailing.Shore.dronePartCount;
+  import dronePartCount = RumPakStd.Entities.Rdd2.Airframe.partCount;
   model LaunchAircraft "Release a carried airframe into unconstrained rigid-body flight"
     // The start state reaches the protected dynamics through this extends clause, the one
     // place Modelica allows a modifier on a protected element.
@@ -22,7 +22,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   input Real windENU[3] "Wind velocity at the aircraft [m/s]";
   input Real rotorWakeTraffic[4,12]=zeros(4,12)
     "Source type (0 empty, 1 measured rotors, 2 scripted patrol), ENU position, WXYZ quaternion, four speeds [rad/s]";
-  parameter Real propellerRadius=.125 "Effective RDD2 rotor disk radius [m]";
+  parameter Real propellerRadius=Airframe.bladeRadius "Effective RDD2 rotor disk radius [m]";
   parameter Real washThrustSensitivity=.035 "Fractional thrust loss per m/s of incident axial wash";
   output Real rotorWakeWind[3] "Added air velocity at the vehicle center [m/s]";
   output Real rotorWakeWrench[6] "Rotor thrust correction, then moment, in ENU [N, N.m]";
@@ -111,7 +111,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   Real waterSlip[3],waterLoad[3];
   input Real droneTraffic[4,14]=zeros(4,14) "Active, ENU position, WXYZ quaternion, ENU linear and angular velocity";
   discrete output Real droneContactWrench[6](each start=0,each fixed=true) "Drone contact force and moment in ENU";
-  LaunchAircraft aircraft(initialGroundClearance_m=initialAltitude-.10-bedHeight,groundAltitude=bedHeight,
+  LaunchAircraft aircraft(initialGroundClearance_m=initialAltitude-Airframe.skidDrop-bedHeight,groundAltitude=bedHeight,
     startQuaternion=airborneStartQuaternion,startBodyVelocity=transpose(initialRotation)*airborneStartVelocity,
     startBodyRate=transpose(initialRotation)*airborneStartAngularVelocity,
     release=spoolTime>=spoolDuration,releasePosition=carrierPosition-{activeOrigin[1],activeOrigin[2],0},
@@ -129,7 +129,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   parameter Real airborneStartQuaternion[4]={1,0,0,0} "Free-flight starting body orientation, WXYZ";
   parameter Real airborneStartVelocity[3]=zeros(3) "Free-flight starting velocity in ENU m/s";
   parameter Real airborneStartAngularVelocity[3]=zeros(3) "Free-flight starting angular velocity in ENU rad/s";
-  final parameter Real initialAltitude=if islandLaunch then islandPad[3]+.10 else airborneStartAltitude;
+  final parameter Real initialAltitude=if islandLaunch then islandPad[3]+Airframe.skidDrop else airborneStartAltitude;
   final parameter Real initialRotation[3,3]=Rumoca.LieGroups.SO3.Quat.to_DCM(airborneStartQuaternion);
   constant Real spoolDuration(unit="s")=.075 "Six motor spin-up time constants";
   Real spoolTime(unit="s",start=if carrierLaunch then 0 else -1,fixed=true);
@@ -166,7 +166,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   output Real sailWrench[12] "Contact on aircraft then sailboat in ENU";
   discrete Real committeeImpact[12](each start=0,each fixed=true);
   output Real deckWrench[12] "World force and torque on drone then launch";
-  final parameter Real droneContactParts[dronePartCount,8,3]=Rumoca.Marine.Sailing.Shore.droneParts(aircraft.rotorGeometry.positionBodyFlu_m,propellerRadius);
+  final parameter Real droneContactParts[dronePartCount,8,3]=Airframe.contactParts(aircraft.rotorGeometry.positionBodyFlu_m,propellerRadius);
   final parameter Real droneContactRadius=sqrt(max({sum(droneContactParts[part,i,:].^2) for part in 1:dronePartCount, i in 1:8}));
   final parameter Real droneContactLower[3]={min(droneContactParts[:,:,axis]) for axis in 1:3};
   final parameter Real droneContactUpper[3]={max(droneContactParts[:,:,axis]) for axis in 1:3};

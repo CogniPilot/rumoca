@@ -1,6 +1,6 @@
-// The solver stays off the render thread. A completed frame acknowledges one step.
+// The worker owns the playback clock. The viewport consumes completed poses.
 import {beginWorkerJob} from './worker-profile.mjs';
-let player;
+let player, nextDetail = 0;
 
 async function start({entry,version,solids}) {
   if (!/^[a-f0-9]{64}$/.test(entry.sha256) || !/^[a-f0-9]{16}$/.test(version)) {
@@ -22,16 +22,41 @@ async function start({entry,version,solids}) {
   sendFrame(0,{keys:player.keys(),shortcuts:player.shortcuts(),help:player.help(),receipt:player.receipt()});
 }
 
-function sendFrame(requested,info) {
-  const dt = player.interval(requested);
+function sendFrame(dt,info) {
   const start = performance.now();
-  const job = beginWorkerJob('Modelica step',dt*1000);
+  const job = beginWorkerJob('Modelica step',speed ? dt*1000/speed : 0);
   const poses = player.frame(dt);
   job?.phase('Modelica step','solve');
   job?.finish();
   const wall = (performance.now() - start) / 1000;
   player.observe(dt,wall);
-  postMessage({poses,info,limited:dt < requested,solids:player.active_solids(),time:player.time(),status:player.status()},[poses.buffer]);
+  const swept = player.swept_links();
+  const detail = start >= nextDetail || !dt ? player.instrument_detail() : undefined;
+  if (detail != null) nextDetail = start + 100;
+  postMessage({poses,info,solids:player.active_solids(),
+    time:player.time(),status:player.status(),swept,detail},[poses.buffer]);
+}
+
+function fail(error) {
+  postMessage({error:error?.message ?? String(error)});
+  close();
+}
+
+let timer, speed = 0, queued = false;
+const ready = new MessageChannel();
+ready.port1.onmessage = () => { queued = false; run(); };
+
+function run() {
+  if (!speed) return;
+  try {
+    const dt = player.tick(performance.now(), speed);
+    if (dt) sendFrame(dt);
+    const delay = player.wait_ms(performance.now());
+    if (delay > 0) timer = setTimeout(run, Math.ceil(delay));
+    else { queued = true; ready.port2.postMessage(null); }
+  } catch (error) {
+    fail(error);
+  }
 }
 
 self.onmessage = async ({data}) => {
@@ -40,12 +65,18 @@ self.onmessage = async ({data}) => {
     else if (data.code) player.key(data.code,data.down);
     else if (data.blur) player.blur();
     else if (data.reset) {
+      player.tick(performance.now(),0);
       player.key('Home',true);
       player.key('Home',false);
       sendFrame(0);
-    } else sendFrame(data.dt);
+      player.tick(performance.now(),speed);
+    } else if (data.speed != null && speed !== data.speed) {
+      speed = data.speed;
+      clearTimeout(timer);
+      player.tick(performance.now(),speed);
+      if (speed && !queued) run();
+    }
   } catch (error) {
-    postMessage({error:error?.message ?? String(error)});
-    close();
+    fail(error);
   }
 };

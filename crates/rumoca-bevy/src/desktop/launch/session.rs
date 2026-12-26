@@ -1,4 +1,5 @@
 //! Nonblocking adapter to the existing Rumoca simulation session protocol.
+mod playback;
 use super::{
     binding::Binding,
     catalog::{Point, Tile},
@@ -11,15 +12,16 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     process::{Child, ChildStdin, ChildStdout, Stdio},
     sync::{
-        Mutex,
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        Arc, Mutex,
+        mpsc::{self, Receiver, SyncSender},
     },
     thread,
 };
 
+#[derive(Default)]
 pub struct Request {
     pub inputs: Vec<(String, f64)>,
-    pub dt: f64,
+    pub speed: f64,
     pub reset: bool,
 }
 pub struct Frame {
@@ -72,7 +74,8 @@ pub struct Session {
     _source: tempfile::TempDir,
     child: Mutex<Child>,
     command: SyncSender<Request>,
-    response: Mutex<Receiver<Reply>>,
+    latest: Arc<Mutex<Option<Reply>>>,
+    worker: thread::JoinHandle<()>,
 }
 impl Session {
     pub fn open(
@@ -90,35 +93,37 @@ impl Session {
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (command, rx) = mpsc::sync_channel(1);
-        let (tx, response) = mpsc::sync_channel(1);
+        let latest = Arc::new(Mutex::new(None));
+        let output = Arc::clone(&latest);
         let solids = tiles
             .iter()
             .flat_map(|tile| tile.obstacles.iter().copied())
             .collect();
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             let mut port = Port {
                 writer: stdin,
                 reader: BufReader::new(stdout),
             };
-            if let Err(err) = port.run(outputs, solids, rx, &tx) {
-                let _ = tx.send(Err(err.to_string()));
+            if let Err(err) = port.run(outputs, solids, rx, &output) {
+                *output.lock().unwrap() = Some(Err(err.to_string()));
             }
         });
         Ok(Self {
             _source: source,
             child: Mutex::new(child),
             command,
-            response: Mutex::new(response),
+            latest,
+            worker,
         })
     }
     pub fn poll(&self) -> Option<Reply> {
-        match self.response.lock().ok()?.try_recv() {
-            Ok(frame) => Some(frame),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("Modelica session stopped".into())),
-        }
+        self.latest.lock().ok()?.take().or_else(|| {
+            self.worker
+                .is_finished()
+                .then(|| Err("Modelica session stopped".into()))
+        })
     }
-    pub fn step(&self, request: Request) -> bool {
+    pub fn control(&self, request: Request) -> bool {
         self.command.try_send(request).is_ok()
     }
 }
@@ -190,11 +195,12 @@ impl Port {
         outputs: Outputs,
         solids: Vec<[f64; 7]>,
         rx: Receiver<Request>,
-        tx: &SyncSender<Reply>,
+        latest: &Mutex<Option<Reply>>,
     ) -> io::Result<()> {
         let (mut scenery, inputs, names) = self.setup(outputs, solids)?;
         let mut input_names = Some(inputs);
-        let mut pacer = rumoca_view::StepPacer::default();
+        let mut clock = playback::Playback::default();
+        let mut pending: Option<(f64, std::time::Instant)> = None;
         let query = json!({"command":"values","names":names}).to_string();
         loop {
             writeln!(self.writer, "{query}")?;
@@ -214,17 +220,17 @@ impl Port {
                 .first_chunk::<3>()
                 .copied()
                 .ok_or_else(|| io::Error::other("Missing placement position"))?;
-            if tx
-                .send(Ok(Frame {
-                    time,
-                    values,
-                    input_names: input_names.take(),
-                }))
-                .is_err()
-            {
-                break;
+            *latest.lock().unwrap() = Some(Ok(Frame {
+                time,
+                values,
+                input_names: input_names.take(),
+            }));
+            if let Some((dt, start)) = pending.take() {
+                clock.observe(dt, start.elapsed());
             }
-            let Ok(mut request) = rx.recv() else { break };
+            let Some((request, dt)) = clock.next(&rx) else {
+                break;
+            };
             if request.reset {
                 writeln!(self.writer, "{}", json!({"command":"reset"}))?;
                 self.read("ok")?;
@@ -232,21 +238,21 @@ impl Port {
                 continue;
             }
             let start = std::time::Instant::now();
+            let mut inputs = request.inputs.clone();
             scenery
-                .update(point, &mut request.inputs)
+                .update(point, &mut inputs)
                 .map_err(io::Error::other)?;
-            if !request.inputs.is_empty() {
+            if !inputs.is_empty() {
                 writeln!(
                     self.writer,
                     "{}",
-                    json!({"command":"set_inputs","inputs":request.inputs})
+                    json!({"command":"set_inputs","inputs":inputs})
                 )?;
                 self.read("ok")?;
             }
-            let dt = pacer.interval(request.dt);
             writeln!(self.writer, "{}", json!({"command":"step","dt":dt}))?;
             self.read("ok")?;
-            pacer.observe(dt, start.elapsed().as_secs_f64());
+            pending = Some((dt, start));
         }
         Ok(())
     }

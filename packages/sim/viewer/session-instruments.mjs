@@ -60,12 +60,13 @@ export function instruments({header, canvas, placement, onAction, signal}) {
   for (const id of ['compass','telemetry','stats','sticks']) rows[id] = output(header,id,widgets[id].label);
   const meter = frameMeter(rows.stats);
   const {body} = placement;
-  let last = -Infinity;
+  let last = -Infinity, detail = '';
   return {
     visible(id, on) {
       if (rows[id]) rows[id].hidden = !on;
       last = -Infinity;
     },
+    detail(text) { detail = text ? '\n' + text : ''; },
     held(keys) {
       rows.sticks.textContent = keys.length ? keys.map(code => code.replace(/^(Key|Arrow)/,'')).join(' + ') : 'Inputs neutral';
     },
@@ -75,7 +76,7 @@ export function instruments({header, canvas, placement, onAction, signal}) {
       last = now;
       const {x,y,z} = body.position;
       if (!rows.telemetry.hidden) rows.telemetry.textContent =
-        'East ' + x.toFixed(1) + ' m   North ' + (-z).toFixed(1) + ' m   Up ' + y.toFixed(1) + ' m';
+        'East ' + x.toFixed(1) + ' m   North ' + (-z).toFixed(1) + ' m   Up ' + y.toFixed(1) + ' m' + detail;
       if (!rows.compass.hidden) {
         const hdg = bearing(body.quaternion);
         const name = ['N','NE','E','SE','S','SW','W','NW'][Math.round(hdg/45)%8];

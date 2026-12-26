@@ -72,34 +72,32 @@ pub(super) fn schedule<'a>(
     args: &'a NewtonInitArgs,
     output: &'a Path,
 ) -> Option<impl FnOnce() -> Result<Artifacts> + use<>> {
-    if !args.live.live_collision_geometry {
+    if !args.live_collision_geometry {
         return None;
     }
     let needs_meshes = !args.compare_warp.is_empty()
-        || args.policy_build.is_some()
-        || !args.mjlab.mjlab_update.is_empty();
-    let convex = (args.live.live_convex_contacts
-        || needs_meshes
-        || args.live.convex_cubin.is_some())
-    .then(|| {
-        let kernel = builds.submit(move || convex_kernel(root, args, output));
-        let publication = builds.submit(move || {
-            let device = Args {
-                output: output.join("convex-publication"),
-                ..args.device.clone()
-            };
-            build_resident(
-                root,
-                (&device, args.replay_stages.as_deref()),
-                "Agibot089ConvexPublication",
-                "convex_publication_owners.cuh",
-                &["convex_publication_resident.cu"],
-                "convex_publication.cubin",
-                PRECISE_CUDA,
-            )
+        || args.training.policy_build.is_some()
+        || !args.training.mjlab_update.is_empty();
+    let convex =
+        (args.live_convex_contacts || needs_meshes || args.convex_cubin.is_some()).then(|| {
+            let kernel = builds.submit(move || convex_kernel(root, args, output));
+            let publication = builds.submit(move || {
+                let device = Args {
+                    output: output.join("convex-publication"),
+                    ..args.device.clone()
+                };
+                build_resident(
+                    root,
+                    (&device, args.replay_stages.as_deref()),
+                    "Agibot089ConvexPublication",
+                    "convex_publication_owners.cuh",
+                    &["convex_publication_resident.cu"],
+                    "convex_publication.cubin",
+                    PRECISE_CUDA,
+                )
+            });
+            (kernel, publication)
         });
-        (kernel, publication)
-    });
     let capsule = builds.submit(move || {
         let device = Args {
             output: output.join("plane-capsule"),
@@ -131,8 +129,8 @@ pub(super) fn schedule<'a>(
 }
 
 fn convex_kernel(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<PathBuf> {
-    let kernel = match &args.live.convex_cubin {
-        Some(path) if !args.live.live_convex_contacts => path.clone(),
+    let kernel = match &args.convex_cubin {
+        Some(path) if !args.live_convex_contacts => path.clone(),
         _ => {
             let device = Args {
                 output: output.join("convex-narrowphase"),
@@ -148,7 +146,7 @@ fn convex_kernel(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<Pa
     );
     super::machine_code::convex::check(
         &kernel,
-        args.live.convex_cubin.is_some() || args.replay_stages.is_some(),
+        args.convex_cubin.is_some() || args.replay_stages.is_some(),
     )?;
     Ok(kernel.canonicalize()?)
 }

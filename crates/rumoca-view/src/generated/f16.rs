@@ -369,6 +369,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "KTAS",
                 precision: 0,
                 factor: 1.94384449244,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -377,6 +378,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "ft MSL",
                 precision: 0,
                 factor: 3.280839895,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -385,6 +387,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "deg",
                 precision: 0,
                 factor: 20.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -393,6 +396,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "deg",
                 precision: 0,
                 factor: 57.295779513,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -401,6 +405,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "%",
                 precision: 0,
                 factor: 100.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -409,6 +414,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "",
                 precision: 0,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 3.0,
             },
         ],

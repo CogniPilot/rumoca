@@ -28,6 +28,7 @@ impl Buttons for Keyboard {
 #[cfg_attr(all(feature = "browser", target_arch = "wasm32"), wasm_bindgen)]
 pub struct Player {
     session: SimulationSession,
+    motion: super::Tachometers,
     pacer: super::StepPacer,
     panel: Panel,
     keys: Keyboard,
@@ -60,6 +61,7 @@ impl Player {
         let outputs = layout.bind(count)?;
         let mut player = Self {
             session,
+            motion: super::Tachometers::default(),
             pacer: super::StepPacer::default(),
             panel,
             keys: Keyboard::default(),
@@ -114,11 +116,27 @@ impl Player {
     pub fn interval(&self, requested: f64) -> f64 {
         self.pacer.interval(requested)
     }
+    pub fn tick(&mut self, now_ms: f64, speed: f64) -> f64 {
+        let now = std::time::Duration::from_secs_f64(now_ms * 0.001);
+        self.pacer.tick(now, speed)
+    }
+
+    pub fn wait_ms(&self, now_ms: f64) -> f64 {
+        let now = std::time::Duration::from_secs_f64(now_ms * 0.001);
+        self.pacer.wait(now).as_secs_f64() * 1000.
+    }
+
     pub fn observe(&mut self, advanced: f64, wall: f64) {
         self.pacer.observe(advanced, wall);
     }
     pub fn time(&self) -> f64 {
         self.session.time()
+    }
+    pub fn swept_links(&self) -> Vec<u32> {
+        self.motion.slots()
+    }
+    pub fn instrument_detail(&self) -> String {
+        self.motion.detail()
     }
     pub fn status(&self) -> String {
         self.status.clone()
@@ -165,6 +183,8 @@ impl Player {
         let mut rows = self.values()?;
         let frame = self.panel.sample(&rows)?;
         self.position = frame.pose.first_chunk().copied();
+        self.motion
+            .sample(&self.panel, frame.readouts, self.session.time());
         (self.status, self.reset) = self.panel.message(frame.readouts, self.session.time());
         rows.drain(7..7 + self.panel.readouts.len());
         Ok(rows)

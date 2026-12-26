@@ -50,6 +50,14 @@ pub(super) fn panel() -> Panel {
                 display_unit: {{ text(prefix, "displayUnit") }},
                 precision: {{ flat.variables[prefix ~ "precision"].binding.Literal.value.Integer }},
                 factor: {{ number(flat.variables[prefix ~ "factor"].binding) }},
+                {%- if flat.variables[prefix ~ "repeats"] is defined %}
+                rotation: Some(crate::motion::Rotation {
+                    link: {{ flat.variables[prefix ~ "link"].binding.Literal.value.Integer }},
+                    repeats: {{ flat.variables[prefix ~ "repeats"].binding.Literal.value.Integer }},
+                }),
+                {%- else %}
+                rotation: None,
+                {%- endif %}
                 respawn_delay: {{ number(flat.variables[prefix ~ "respawnDelay"].binding) }},
             },
             {%- endfor %}

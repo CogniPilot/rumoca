@@ -95,6 +95,7 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
     for (const row of panels.get('keyboard').children) row.hidden = !available(widgets[row.dataset.binding]);
     for (const menu of drawer.querySelectorAll('select[data-action]')) menu.value = prefs.value(menu.dataset.action);
     environment.update(prefs,active.has('physics'));
+    session?.syncSpeed();
     redraw();
   }
   function set(id,on) {
@@ -234,8 +235,8 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
   readouts.held([]);
   return {
     panel:controls,
-    connect(stop,toggle,respawn,lifetime) {
-      session = {stop,toggle,respawn};
+    connect(stop,toggle,respawn,lifetime,syncSpeed) {
+      session = {stop,toggle,respawn,syncSpeed};
       services.add('session');
       if (controls.children.length) services.add('commands');
       lifetime.addEventListener('abort',() => {
@@ -254,6 +255,7 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
       hud.paused = paused;
       set('pause',paused);
     },
+    detail:readouts.detail,
     held:readouts.held,
     speed:() => Number(prefs.value('speed')),
     begin:probe,

@@ -21,7 +21,7 @@ pub(super) fn schedule<'a>(
     args: &'a NewtonInitArgs,
     output: &'a Path,
 ) -> Option<impl FnOnce() -> Result<Artifacts> + use<>> {
-    if !args.live.live_contact_rows {
+    if !args.live_contact_rows {
         return None;
     }
     let mut submit = |stage: &'static str,
@@ -56,28 +56,28 @@ pub(super) fn schedule<'a>(
         true,
     );
     // Archived kernels assume a physical lane for each resident slot.
-    let jacobian = args.live.live_contact_jacobian.then(|| {
+    let jacobian = args.live_contact_jacobian.then(|| {
         submit(
             "contact-jacobian",
             "Agibot089ContactJacobian",
             "contact_jacobian_owners.cuh",
             &["contact_jacobian_resident.cu", "warp_launch_abi.cuh"],
             "contact_jacobian.cubin",
-            args.mjlab.mjlab_live_worlds.is_none(),
+            args.training.mjlab_live_worlds.is_none(),
         )
     });
     // The warp entry has a different grid contract from a replayed scalar stage.
-    let allocation = args.live.live_contact_allocation.then(|| {
+    let allocation = args.live_contact_allocation.then(|| {
         submit(
             "contact-allocation",
             "Agibot089ContactLayout",
             "contact_allocation_owners.cuh",
             &["contact_allocation_resident.cu"],
             "contact_allocation.cubin",
-            !args.warp_contact_pack && args.mjlab.mjlab_live_worlds.is_none(),
+            !args.warp_contact_pack && args.training.mjlab_live_worlds.is_none(),
         )
     });
-    let prefix = args.live.live_constraint_prefix.then(|| {
+    let prefix = args.live_constraint_prefix.then(|| {
         let joints = submit(
             "joint-rows",
             "Agibot089JointRows",

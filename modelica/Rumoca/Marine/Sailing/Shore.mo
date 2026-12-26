@@ -365,36 +365,6 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     end if;
   end committeeGap;
 
-  constant Integer dronePartCount=20;
-  function droneParts "Rigid RDD2 contact envelopes in body FLU metres"
-    input Real hubs[4,3],rotorRadius;
-    output Real vertices[dronePartCount,8,3];
-  protected
-    Real sx,sy,t,side,level;
-  algorithm
-    vertices[1,:,:]:=boxVertices({0,0,-.025},{.076,.058,.034});
-    for k in 1:4 loop
-      sx:=sign(hubs[k,1]);
-      sy:=sign(hubs[k,2]);
-      // Each skid is split at midspan for four independent roof friction sites.
-      vertices[5+k,:,:]:=boxVertices({.059*sx,.099*sy,-.158},{.059,.008,.008});
-      vertices[9+k,:,:]:=boxVertices(hubs[k,:],{rotorRadius,rotorRadius,.006});
-      for i in 1:8 loop
-        t:=mod(i-1,2);
-        side:=2*mod(div(i-1,2),2)-1;
-        level:=div(i-1,4);
-        vertices[1+k,i,:]:={
-          (.037*sx*(1-t)+hubs[k,1]*t)-sy*side*(.008+.006*t),
-          (.037*sy*(1-t)+hubs[k,2]*t)+sx*side*(.008+.006*t),
-          -.049+.007*t+(.018+.021*t)*level+hubs[k,3]*t};
-        vertices[13+k,i,:]:={sx*(.074-.022*level)+.007*(2*t-1),
-          sy*(.099-.05*level)+.007*side,-.157+.105*level};
-      end for;
-    end for;
-    vertices[18,:,:]:=boxVertices({-.054,.021,.027},{.003,.003,.045});
-    vertices[19,:,:]:=boxVertices({-.054,.021,.073},{.022,.022,.005});
-    vertices[20,:,:]:=boxVertices({-.052,-.039,.017},{.003,.003,.038});
-  end droneParts;
   function closestEdge = Geometry.closestSegmentPoint;
 
   function pontoonGap "Signed distance and normal of the nearest face of the closed triangle mesh"

@@ -268,33 +268,6 @@ fn completion_timing_summary_reports_query_backed_member_reuse() {
     );
 }
 
-/// Ask for the same completion twice, the second time while background
-/// indexing holds its lane: a warm completion doesn't wait for it.
-async fn assert_cold_and_warm_completions_contain_label(
-    server: &ModelicaLanguageServer,
-    request: impl Fn() -> CompletionParams,
-    label: &str,
-) {
-    for warm in [false, true] {
-        let _indexing = if warm {
-            Some(server.work_lanes.indexing.lock().await)
-        } else {
-            None
-        };
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            server.completion(request()),
-        )
-        .await
-        .expect("a warm namespace completion must not queue behind background indexing")
-        .expect("completion request");
-        let Some(CompletionResponse::Array(items)) = response else {
-            panic!("expected array completion response");
-        };
-        assert!(items.iter().any(|item| item.label == label));
-    }
-}
-
 #[test]
 fn completion_timing_summary_reports_warm_source_root_namespace_cache_reuse() {
     let _guard = session_stats_test_guard();
@@ -335,7 +308,24 @@ fn completion_timing_summary_reports_warm_source_root_namespace_cache_reuse() {
             context: None,
         };
 
-        assert_cold_and_warm_completions_contain_label(server, request, "A").await;
+        for warm in [false, true] {
+            let _indexing = if warm {
+                Some(server.work_lanes.indexing.lock().await)
+            } else {
+                None
+            };
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                server.completion(request()),
+            )
+            .await
+            .expect("a warm namespace completion must not queue behind background indexing")
+            .expect("completion request");
+            let Some(CompletionResponse::Array(items)) = response else {
+                panic!("expected array completion response");
+            };
+            assert!(items.iter().any(|item| item.label == "A"));
+        }
         assert!(
             server
                 .session
@@ -353,8 +343,13 @@ fn completion_timing_summary_reports_warm_source_root_namespace_cache_reuse() {
         "expected cold and warm completion timings"
     );
 
-    let cold = &entries[0];
-    let warm = &entries[1];
+    assert_namespace_cache_reuse(&entries[0], &entries[1]);
+}
+
+fn assert_namespace_cache_reuse(
+    cold: &LoggedCompletionTimingSummary,
+    warm: &LoggedCompletionTimingSummary,
+) {
     assert_eq!(cold.semantic_layer, "package_def_map");
     assert_eq!(warm.semantic_layer, "package_def_map");
     assert!(

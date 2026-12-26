@@ -161,7 +161,15 @@ pub(super) fn refresh(
     for (what, mut text) in &mut displays {
         let next = match what {
             Display::Stats => meter.status.clone(),
-            Display::Pose => poses.single().map_or_else(|_| String::new(), telemetry),
+            Display::Pose => {
+                let mut detail = poses.single().map_or_else(|_| String::new(), telemetry);
+                let rpm = runtime.motion.detail();
+                if !rpm.is_empty() {
+                    detail.push('\n');
+                    detail.push_str(&rpm);
+                }
+                detail
+            }
             Display::Worst => format!("Frame peak {worst:.1} ms / 16.7 ms   |   Last 10 s"),
         };
         if text.0 != next {

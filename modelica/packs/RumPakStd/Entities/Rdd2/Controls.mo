@@ -2,6 +2,7 @@ within RumPakStd.Entities.Rdd2;
 model Controls "Manual RDD2 flight"
   import Rumoca.GUI.Control;
   import Rumoca.GUI.Readout;
+  import Rumoca.GUI.Tachometer;
   parameter Control arm(id="arm", label="Arm or disarm", activeLabel="Armed (E)", key="KeyE");
   parameter Control forward(id="forward", label="Forward or back", gesture="axis", key="KeyW", negativeKey="KeyS", requiresInput="arm");
   parameter Control right(id="right", label="Right or left", gesture="axis", key="KeyD", negativeKey="KeyA", requiresInput="arm");
@@ -13,4 +14,8 @@ model Controls "Manual RDD2 flight"
   parameter Readout thrust(outputName="thrust", label="Thrust", displayUnit="N", precision=1);
   parameter Readout battery(outputName="stateOfCharge", label="Battery", factor=100, displayUnit="%", precision=1);
   parameter Readout waterContact(outputName="impactTime", label="", respawnDelay=1);
+  parameter Tachometer shaft1(outputName="system.bladeAngle[1]", label="Front right", link=1, repeats=2);
+  parameter Tachometer shaft2(outputName="system.bladeAngle[2]", label="Rear right", link=2, repeats=2);
+  parameter Tachometer shaft3(outputName="system.bladeAngle[3]", label="Rear left", link=3, repeats=2);
+  parameter Tachometer shaft4(outputName="system.bladeAngle[4]", label="Front left", link=4, repeats=2);
 end Controls;

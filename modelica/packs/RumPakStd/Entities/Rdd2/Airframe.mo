@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+within RumPakStd.Entities.Rdd2;
+package Airframe "Dimensions in body FLU metres, relative to the vehicle centre of mass"
+  constant Real hubHeight = 0.060;
+  constant Real bladeRadius = 0.146385;
+  constant Real skidHalfLength = 0.125;
+  constant Real skidOffset = 0.1323;
+  constant Real skidRadius = 0.010;
+  constant Real skidDrop = 0.2176 + skidRadius;
+  constant Integer partCount = 20;
+
+  function contactParts "Convex contact envelopes for the airframe, skids and payload"
+    import box = Rumoca.Collision.ConvexPolytope.boxVertices;
+    input Real hubs[4,3];
+    input Real radius;
+    output Real vertices[partCount,8,3];
+  protected
+    Real sx,sy,t,side,level;
+    constant Real eye[3,3]=identity(3);
+  algorithm
+    vertices[1,:,:]:=box({0,0,.026},eye,{.076,.076,.031});
+    for k in 1:4 loop
+      sx:=sign(hubs[k,1]);
+      sy:=sign(hubs[k,2]);
+      // Each skid has independent front and rear deck contacts.
+      vertices[5+k,:,:]:=box({skidHalfLength/2*sx,skidOffset*sy,skidRadius-skidDrop},eye,
+        {skidHalfLength/2,skidRadius,skidRadius});
+      vertices[9+k,:,:]:=box(hubs[k,:]-{0,0,.003},eye,{radius,radius,.013});
+      for i in 1:8 loop
+        t:=mod(i-1,2);
+        side:=2*mod(div(i-1,2),2)-1;
+        level:=div(i-1,4);
+        vertices[1+k,i,:]:={
+          .037*sx*(1-t)+hubs[k,1]*t-sy*side*(.008+.013*t),
+          .037*sy*(1-t)+hubs[k,2]*t+sx*side*(.008+.013*t),
+          .004+.016*level+t*(-.006+.025*level)};
+      end for;
+    end for;
+    for k in 1:2 loop
+      sy:=2*k-3;
+      for i in 1:8 loop
+        level:=div(i-1,4);
+        vertices[13+k,i,:]:={.018*(2*mod(i-1,2)-1),
+          sy*(skidOffset*(1-level)+.056*level)+.014*(2*mod(div(i-1,2),2)-1),
+          (skidRadius-skidDrop)*(1-level)};
+      end for;
+    end for;
+    vertices[16,:,:]:=box({.122,0,.004},eye,{.042,.040,.030});
+    vertices[17,:,:]:=box({0,0,-.023},eye,{.061,.023,.024});
+    vertices[18,:,:]:=box({-.052,.021,.076},eye,{.003,.003,.048});
+    vertices[19,:,:]:=box({-.052,.021,.126},eye,{.022,.022,.005});
+    vertices[20,:,:]:=box({-.052,-.039,.068},eye,{.003,.003,.036});
+  end contactParts;
+end Airframe;

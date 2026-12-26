@@ -118,7 +118,7 @@ pub(super) fn stage(
     target: &Path,
     args: &NewtonInitArgs,
 ) -> Result<()> {
-    let topology = read_topology(zip, args.live.live_dynamics || args.standalone_rollout)?;
+    let topology = read_topology(zip, args.live_dynamics || args.standalone_rollout)?;
     let mut emit = |name: &str,
                     format,
                     shape: &[usize],
@@ -144,10 +144,10 @@ pub(super) fn stage(
         (
             "mass",
             args.standalone_rollout
-                || args.pinned.reference_line_search.is_some()
+                || args.audit.reference_line_search.is_some()
                 || args.euler_build.is_some(),
         ),
-        ("M", args.live.live_dynamics),
+        ("M", args.live_dynamics),
     ] {
         if enabled {
             emit(&format!("{prefix}_rowadr"), I32, &[DOFS], |t| {

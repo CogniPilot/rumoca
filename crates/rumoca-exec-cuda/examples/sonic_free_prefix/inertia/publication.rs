@@ -127,9 +127,9 @@ pub(crate) fn compare_factors(
                 OUTPUTS,
             )?;
         }
-        for solve in 0..OUTPUTS.len() {
-            for (publisher, host) in publishers.iter().zip(&mut readback) {
-                driver.copy_bytes_d2h(host, publisher.factors[solve].data)?;
+        for (solve, _) in OUTPUTS.iter().enumerate() {
+            for (engine, host) in readback.iter_mut().enumerate() {
+                driver.copy_bytes_d2h(host, publishers[engine].factors[solve].data)?;
             }
             check_factors(&readback[0], &readback[1], columns, step, solve)?;
         }

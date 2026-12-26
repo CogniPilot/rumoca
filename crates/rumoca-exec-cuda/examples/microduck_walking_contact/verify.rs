@@ -144,26 +144,16 @@ impl Reference {
 
     fn check(&self, lane: usize, actual: &[f32], material: &[f32]) -> Result<()> {
         let indices = &self.slots[lane];
-        let n = actual
-            .as_chunks::<14>()
-            .0
-            .iter()
-            .take_while(|r| r[4] >= 0.)
-            .count();
-        if n != indices.len()
-            || actual[n * 14..]
-                .as_chunks::<14>()
-                .0
-                .iter()
-                .any(|r| r[4] != -1.)
-        {
+        let rows = actual.as_chunks::<14>().0;
+        let n = rows.iter().take_while(|r| r[4] >= 0.).count();
+        if n != indices.len() || rows[n..].iter().any(|r| r[4] != -1.) {
             return Err(format!(
                 "lane {lane} expected {} contacts, got {n}: {actual:?}",
                 indices.len()
             )
             .into());
         }
-        for (&i, row) in indices.iter().zip(actual.as_chunks::<14>().0) {
+        for (&i, row) in indices.iter().zip(rows) {
             same("distance", i, &[self.distance[i]], &row[..1])?;
             same("position", i, &self.positions[i * 3..i * 3 + 3], &row[1..4])?;
             same("collision ID", i, &[self.ids[i] as f32], &row[4..5])?;

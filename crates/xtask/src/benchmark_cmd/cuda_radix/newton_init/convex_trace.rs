@@ -32,7 +32,7 @@ pub(super) fn build(root: &Path, device: &super::Args, replay: Option<&Path>) ->
 
 pub(super) fn verify(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     ensure!(
-        !args.gradient && !args.full_solve && args.live.convex_cubin.is_none(),
+        !args.gradient && !args.full_solve && args.convex_cubin.is_none(),
         "convex GJK checks precede the full Newton replay"
     );
     let device = &args.device;
@@ -46,7 +46,7 @@ pub(super) fn verify(root: &Path, args: &NewtonInitArgs) -> Result<()> {
             MODEL,
             OWNERS,
             &[SOURCE],
-            args.live.convex_local_bytes,
+            args.convex_local_bytes,
         )?;
         compile_kernel(device, &output, SOURCE, ARTIFACT, PRECISE_CUDA)?
     };

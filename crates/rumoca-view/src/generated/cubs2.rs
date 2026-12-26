@@ -96,6 +96,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "m/s",
                 precision: 1,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -104,6 +105,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "m",
                 precision: 1,
                 factor: 1.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
             Readout {
@@ -112,6 +114,7 @@ pub(super) fn panel() -> Panel {
                 display_unit: "%",
                 precision: 0,
                 factor: 100.0,
+                rotation: None,
                 respawn_delay: 0.0,
             },
         ],
