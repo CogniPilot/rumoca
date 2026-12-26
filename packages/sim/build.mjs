@@ -2,7 +2,7 @@ import {copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {contentOf, describeSite, libraryMusic, librarySounds, stagedPack, starterFiles, starterPage} from './site.mjs';
+import {contentOf, describeSite, libraryMusic, librarySounds, simIcon, stagedPack, starterFiles, starterPage} from './site.mjs';
 
 // Writes /sim as plain files into a folder that is published as a static
 // site. site-size.mjs measures the finished folder against the host's limit.
@@ -18,6 +18,7 @@ if (sitePath && values['core-only']) {
   const sim = join(resolve(sitePath), 'sim');
   const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
   await mkdir(sim, {recursive: true});
+  await copyFile(simIcon, join(sim, 'favicon.svg'));
   for (const file of starterFiles) {
     const destination = join(sim, file);
     await mkdir(dirname(destination), {recursive: true});
