@@ -224,7 +224,9 @@ main:has(.session-dock) #worldPicker { display: none; }
   .camera.session-dock { width: 49vw; }
   .session-drawer { max-height: calc(100dvh - 5.5rem); }
   main:has(.session-dock) .scene-panels { top: .65rem; }
-  main:has(.session-dock) .heading { max-width: 52vw; }
+  main:has(.session-dock) .heading { max-width: calc(49vw - 1rem); }
+  main:has(.session-dock) #performanceTimeline { width: min(var(--timeline-width), 49vw); bottom: max(.65rem, env(safe-area-inset-bottom)); max-height: calc(100dvh - 1.3rem); }
+  main:has(#performanceTimeline:not([hidden])) .scene-panels { visibility: hidden; }
 }
 
 .session-dock [hidden], .heading.compact .session-pins, .session-map[hidden] { display: none; }

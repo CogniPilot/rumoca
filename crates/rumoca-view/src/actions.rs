@@ -1,7 +1,75 @@
 //! Shared commands, menu hierarchy and shortcuts from Rumoca.GUI.Default.
 mod generated;
-pub use generated::Id;
 use generated::WIDGETS;
+pub use generated::{Id, PHASES, Phase, RANGES, TIMELINE};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    Vertical,
+    Diagonal,
+    Grid,
+    Wave,
+    Checker,
+    Pulse,
+    Dash,
+    Dots,
+}
+
+pub struct PhaseStyle {
+    pub phase: Phase,
+    pub label: &'static str,
+    pub color: u32,
+    pub pattern: Pattern,
+}
+
+impl PhaseStyle {
+    /// One repeated swatch for both a phase's legend and its measured work.
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let [_, r, g, b] = self.color.to_be_bytes();
+        let ink = match self.pattern {
+            Pattern::Vertical => x % 6 < 2,
+            Pattern::Diagonal => (x + y) % 8 < 2,
+            Pattern::Grid => x.is_multiple_of(6) || y.is_multiple_of(6),
+            Pattern::Wave => y % 6 == [2, 1, 1, 2, 3, 4, 4, 3][x as usize % 8],
+            Pattern::Checker => x % 6 < 3 && y % 6 < 3,
+            Pattern::Pulse => match x % 8 {
+                0 | 4 => y % 6 == 3,
+                2 | 6 => true,
+                _ => y % 6 == 1 + 3 * (x % 8 > 3) as u32,
+            },
+            Pattern::Dash => x % 8 < 5 && y % 6 == 3,
+            Pattern::Dots => x % 6 < 2 && y % 6 < 2,
+        };
+        if ink {
+            [34, 57, 69, 255]
+        } else {
+            [r, g, b, 255]
+        }
+    }
+}
+
+pub struct TimeRange {
+    pub duration_ms: u32,
+    pub label: &'static str,
+    pub hold: &'static str,
+}
+
+pub struct TimelineStyle {
+    pub width: u32,
+    pub target_hz: u32,
+    pub initial_ms: u32,
+    pub idle_color: u32,
+    pub move_label: &'static str,
+    pub move_hint: &'static str,
+    pub bars: &'static str,
+    pub peak: &'static str,
+    pub lane: &'static str,
+    pub waiting: &'static str,
+    pub idle: &'static str,
+    pub legend: &'static str,
+    pub frame: &'static str,
+    pub workers: &'static str,
+}
 
 pub struct Choice {
     pub label: &'static str,

@@ -14,6 +14,7 @@ mod generated;
 mod outputs;
 pub use outputs::{Outputs, Sample};
 pub mod scenery;
+pub mod timing;
 mod shortcuts;
 pub use shortcuts::{Chord, Shortcut};
 

@@ -776,3 +776,103 @@ pub(super) const WIDGETS: &[Widget] = &[
         choices: &[],
     },
 ];
+
+use super::{Pattern, PhaseStyle, TimeRange, TimelineStyle};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Input,
+    Control,
+    Solve,
+    Waves,
+    Graphics,
+    Audio,
+    Io,
+    Other,
+}
+
+pub const PHASES: &[PhaseStyle] = &[
+    PhaseStyle {
+        phase: Phase::Input,
+        label: "Setup & inputs",
+        color: 0xffd49b,
+        pattern: Pattern::Vertical,
+    },
+    PhaseStyle {
+        phase: Phase::Control,
+        label: "Control & AI",
+        color: 0xd7bcff,
+        pattern: Pattern::Diagonal,
+    },
+    PhaseStyle {
+        phase: Phase::Solve,
+        label: "Physics & solvers",
+        color: 0xf5df80,
+        pattern: Pattern::Grid,
+    },
+    PhaseStyle {
+        phase: Phase::Waves,
+        label: "Water & waves",
+        color: 0x78cfff,
+        pattern: Pattern::Wave,
+    },
+    PhaseStyle {
+        phase: Phase::Graphics,
+        label: "Graphics & UI",
+        color: 0x89e2bf,
+        pattern: Pattern::Checker,
+    },
+    PhaseStyle {
+        phase: Phase::Audio,
+        label: "Audio",
+        color: 0xffc4df,
+        pattern: Pattern::Pulse,
+    },
+    PhaseStyle {
+        phase: Phase::Io,
+        label: "Readback & network",
+        color: 0xa0dfe5,
+        pattern: Pattern::Dash,
+    },
+    PhaseStyle {
+        phase: Phase::Other,
+        label: "Other work",
+        color: 0xd8dfe3,
+        pattern: Pattern::Dots,
+    },
+];
+
+pub const RANGES: &[TimeRange] = &[
+    TimeRange {
+        duration_ms: 0,
+        label: "Live · every frame",
+        hold: "Off",
+    },
+    TimeRange {
+        duration_ms: 2000,
+        label: "Worst · last 2 s",
+        hold: "2 s",
+    },
+    TimeRange {
+        duration_ms: 10000,
+        label: "Worst · last 10 s",
+        hold: "10 s",
+    },
+];
+
+pub const TIMELINE: TimelineStyle = TimelineStyle {
+    width: 490,
+    target_hz: 60,
+    initial_ms: 2000,
+    idle_color: 0x354e60,
+    move_label: "Move performance timeline",
+    move_hint: "Drag to move, or use arrow keys. Home restores the default position.",
+    bars: "Timing bars",
+    peak: "Peak hold",
+    lane: "Main thread · frame time",
+    waiting: "Waiting for a completed draw",
+    idle: "Unused budget",
+    legend: "Timing categories for all bars",
+    frame: "Selected frame time breakdown",
+    workers: "Worker task timings",
+};

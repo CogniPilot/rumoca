@@ -27,3 +27,24 @@ export default Object.freeze({
   }{% if not loop.last %},{% endif %}
 {%- endfor %}
 });
+
+export const timeline = Object.freeze({
+  {%- for field in ["width", "targetHz", "initialMs"] %}
+  {{ field }}: {{ flat.variables["profile." ~ field].binding.Literal.value.Integer }},
+  {%- endfor %}
+  {%- for field in ["bars", "peak", "lane", "waiting", "idle", "idleColor", "move", "moveHint", "legend", "frame", "workers"] %}
+  {{ field }}: {{ flat.variables["profile." ~ field].binding.Literal.value.String | tojson }},
+  {%- endfor %}
+  phases: [
+    {%- for name, var in flat.variables | items if name[-6:] == ".phase" %}
+    {%- set prefix = name[:-5] %}
+    {phase: {{ var.binding.Literal.value.String | tojson }}, label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | tojson }}, color: {{ flat.variables[prefix ~ "color"].binding.Literal.value.String | tojson }}, pattern: {{ flat.variables[prefix ~ "pattern"].binding.Literal.value.String | tojson }}},
+    {%- endfor %}
+  ],
+  ranges: [
+    {%- for name, var in flat.variables | items if name[-11:] == ".durationMs" %}
+    {%- set prefix = name[:-10] %}
+    {durationMs: {{ var.binding.Literal.value.Integer }}, label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | tojson }}, hold: {{ flat.variables[prefix ~ "hold"].binding.Literal.value.String | tojson }}},
+    {%- endfor %}
+  ],
+});
