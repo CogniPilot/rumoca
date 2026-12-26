@@ -192,6 +192,19 @@ impl CompiledPrograms {
                 &source.model().problem.events.action_conditions
             }
         };
+        // Only numeric actions can use a shared entry. Retained assertions
+        // bind a message and condition to the same observed invocation.
+        if matches!(which, solve::RetainedAssertionSource::ActionConditions)
+            && block.row_count() > 1
+            && backend.selects_programs()
+            && (0..block.row_count()).all(|index| {
+                source
+                    .event_program(which, index)
+                    .is_some_and(|program| !program.has_observations())
+            })
+        {
+            return Self::new("event_action_conditions", block, backend);
+        }
         let mut programs = Vec::new();
         for index in 0..block.row_count() {
             let program =
@@ -480,6 +493,24 @@ impl ScalarExecutionView<'_> {
             &selections.evaluated
         };
         Some(selection.as_ref()?.call(self, &lifecycle.roots, point, out))
+    }
+
+    /// A complete observation may use the numeric whole-block entry unless
+    /// its instance or parameter receipts need individual program visits.
+    pub(super) fn eval_complete_action_conditions(
+        &self,
+        point: RowEvalPoint<'_>,
+        out: &mut [f64],
+    ) -> Option<Result<(), RuntimeSolveError>> {
+        let code = &self.scalar.lifecycle()?.event_conditions;
+        if matches!(
+            self.instance_parameter_access,
+            InstanceParameterAccess::Observe(_)
+        ) || !self.scalar.parameter_assertion_receipts.borrow().is_empty()
+        {
+            return None;
+        }
+        code.call_whole(point, self.model.external_tables.as_slice(), out)
     }
 
     pub(super) fn event_action_message(

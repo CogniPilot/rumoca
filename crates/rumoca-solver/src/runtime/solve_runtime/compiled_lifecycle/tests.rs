@@ -5,6 +5,7 @@ use std::cell::Cell;
 #[derive(Clone, Copy)]
 enum FamilyMode {
     Bind,
+    ActionBlock,
     Decline,
     DeclineEntries,
     BindingError,
@@ -61,6 +62,14 @@ impl CompiledSolveExpression for Family {
         tables: &[rumoca_core::ExternalTableData],
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        if self.entry.is_none() && matches!(self.mode, FamilyMode::ActionBlock) {
+            self.executed
+                .borrow_mut()
+                .push(self.source.program_span(0).unwrap());
+            return super::super::test_kernels::expression(&self.source)
+                .unwrap()
+                .call(y, p, t, tables, out);
+        }
         let (inner, span) = self
             .entry
             .as_ref()
@@ -77,6 +86,15 @@ impl CompiledSolveExpression for Family {
 }
 
 impl SolveExecutionBackend for Backend {
+    fn selects_programs(&self) -> bool {
+        matches!(self.mode, FamilyMode::ActionBlock)
+    }
+    fn compile_jacobian_expression(
+        &self,
+        source: &solve::ScalarProgramBlock,
+    ) -> Result<Rc<dyn CompiledSolveJacobianExpression>, crate::CompileRefusal> {
+        super::super::test_kernels::jacobian(source).map_err(Into::into)
+    }
     fn compile_selectable_expression(
         &self,
         source: &solve::ScalarProgramBlock,
@@ -98,6 +116,9 @@ impl SolveExecutionBackend for Backend {
         source: &solve::ScalarProgramBlock,
     ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
         self.individuals.set(self.individuals.get() + 1);
+        if matches!(self.mode, FamilyMode::ActionBlock) {
+            return super::super::test_kernels::expression(source).map_err(Into::into);
+        }
         assert_eq!(source.row_count(), 1);
         if self.refused == source.program_span(0) {
             return Err("mandatory base unavailable".into());
@@ -317,4 +338,38 @@ fn unplanned_visible_rows_all_request_code() {
     let (_, backend) = fixture(FamilyMode::DeclineEntries);
     CompiledPrograms::visible(&source, None, &backend).unwrap();
     assert_eq!((backend.families.get(), backend.individuals.get()), (1, 6));
+}
+
+#[test]
+fn a_reported_warning_switches_the_block_to_selected_action_calls() {
+    let (spans, backend) = fixture(FamilyMode::ActionBlock);
+    let mut model = super::super::tests::scalar_dispatch::warning_model();
+    let events = &mut model.problem.events;
+    let row = events.action_conditions.program(0).unwrap().to_vec();
+    let first = spans.program_span(0).unwrap();
+    let second = spans.program_span(1).unwrap();
+    events.action_conditions = solve::ScalarProgramBlock::with_program_spans(
+        vec![
+            row,
+            vec![
+                solve::LinearOp::LoadTime { dst: 0 },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ],
+        ],
+        vec![first, second],
+    )
+    .unwrap();
+    events.actions.push(events.actions[0].clone());
+    let backend = Rc::new(backend);
+    let runtime = SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap();
+    runtime.observe_warnings(&[], &[], 0.0).unwrap();
+    assert_eq!(runtime.diagnostics().len(), 1);
+    assert_eq!(&*backend.executed.borrow(), &[first], "one full call");
+    runtime.observe_warnings(&[], &[], 1.0).unwrap();
+    assert_eq!(runtime.diagnostics().len(), 2);
+    assert_eq!(
+        &*backend.executed.borrow(),
+        &[first, second],
+        "only the pending program"
+    );
 }

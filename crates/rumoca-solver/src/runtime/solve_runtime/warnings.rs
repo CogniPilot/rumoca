@@ -259,25 +259,31 @@ impl ScalarExecutionView<'_> {
             event_observations: Some(&observations),
             ..self.row_eval_context()
         };
-        self.eval_program_selection(
-            SpecializedRows {
-                block: &self.scalar.event_action_conditions,
-                cache: &self.scalar.compiled_event_action_rows,
-                failed: &self.scalar.failed_event_action_rows,
-            },
-            &observed.selection,
-            RowEvalPoint { y, p: &action_p, t },
-            &mut values,
-            context,
-        )?;
+        let point = RowEvalPoint { y, p: &action_p, t };
+        // Rows are a subsequence of the action indices, with no duplicates.
+        // A clocked, transaction-owned or already reported action leaves
+        // the selection partial and must not run in a whole-block call.
+        if observed.rows.len() == events.actions.len()
+            && let Some(result) = self.eval_complete_action_conditions(point, &mut values)
+        {
+            result?;
+        } else {
+            self.eval_program_selection(
+                SpecializedRows {
+                    block: &self.scalar.event_action_conditions,
+                    cache: &self.scalar.compiled_event_action_rows,
+                    failed: &self.scalar.failed_event_action_rows,
+                },
+                &observed.selection,
+                point,
+                &mut values,
+                context,
+            )?;
+        }
         for &row in &observed.rows {
             let action = &events.actions[row];
             if action.kind == solve::SolveEventActionKind::Assert && values[row] > 0.5 {
-                let message = self.event_action_message(
-                    action,
-                    RowEvalPoint { y, p: &action_p, t },
-                    context,
-                )?;
+                let message = self.event_action_message(action, point, context)?;
                 return Ok(EventActionOutcome::AssertionFailed { time: t, message });
             }
         }

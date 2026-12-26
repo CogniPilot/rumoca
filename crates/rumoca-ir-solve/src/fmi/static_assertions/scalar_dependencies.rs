@@ -96,10 +96,9 @@ fn region_outputs(
                     .arms
                     .iter()
                     .flat_map(|arm| {
-                        let initial_only = initial_flag.is_some_and(|flag| {
-                            crate::parameter_reads::scalar_parameter_output(&arm.condition)
-                                == Some(flag)
-                        });
+                        let initial_only = initial_flag.is_some()
+                            && crate::parameter_reads::scalar_parameter_output(&arm.condition)
+                                == initial_flag;
                         std::iter::once(&arm.condition)
                             .chain((!initial_only).then_some(&arm.result))
                     })
