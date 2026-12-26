@@ -476,10 +476,9 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
             settled: false,
         });
     }
-    let jacobian = initial_block_jacobian(model, y, p, t, rows, y_indices)?;
-    let structure = model
-        .initial_projection_block_structure(block_index)
-        .map(solve::ColoredJacobianStructure::pattern);
+    let structure = model.initial_projection_block_structure(block_index);
+    let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
+    let structure = structure.map(solve::ColoredJacobianStructure::pattern);
     let row_scales = jacobian_row_scales(&jacobian, &variable_scales, &fallback_scales, structure);
     let context = InitialBlockDeltaCtx {
         row_scales: &row_scales,
@@ -548,7 +547,7 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
             settled: false,
         });
     };
-    let update = accept_initial_block_delta(context, y, delta.as_slice())?;
+    let update = accept_initial_block_delta(context, y, residual, delta.as_slice())?;
     tracing::debug!(
         target: "rumoca_solver::projection",
         rows = ?context.rows,
@@ -773,11 +772,11 @@ impl<M: AlgebraicProjectionModel> Clone for InitialBlockDeltaCtx<'_, M> {
 fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
     ctx: InitialBlockDeltaCtx<'_, M>,
     y: &mut [f64],
+    residual: &[f64],
     delta: &[f64],
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let snapshot = y.to_vec();
-    let before =
-        initial_selected_residual_norm(ctx.model, y, ctx.p, ctx.t, ctx.rows, ctx.row_scales)?;
+    let before = scaled_residual_norm(residual, ctx.row_scales);
     let mut alpha = 1.0;
     for _ in 0..12 {
         y.copy_from_slice(&snapshot);
@@ -984,6 +983,17 @@ pub(super) fn y_index_for_slot(slot: solve::ScalarSlot) -> Option<usize> {
     }
 }
 
+fn projection_storage(
+    rows: usize,
+    columns: usize,
+    structure: Option<&solve::ColoredJacobianStructure>,
+) -> BlockJacobian {
+    match structure {
+        Some(structure) => BlockJacobian::compact(structure.compact_layout()),
+        None => BlockJacobian::zeros(rows, columns),
+    }
+}
+
 pub(super) fn algebraic_block_jacobian(
     model: &dyn ImplicitProjectionModel,
     y: &[f64],
@@ -993,10 +1003,7 @@ pub(super) fn algebraic_block_jacobian(
     y_indices: &[usize],
     structure: Option<&solve::ColoredJacobianStructure>,
 ) -> Result<BlockJacobian, RuntimeSolveError> {
-    let jacobian = match structure {
-        Some(structure) => BlockJacobian::compact(structure.compact_layout()),
-        None => BlockJacobian::zeros(rows.len(), y_indices.len()),
-    };
+    let jacobian = projection_storage(rows.len(), y_indices.len(), structure);
     algebraic_block_jacobian_in(model, y, p, t, (rows, y_indices), structure, jacobian)
 }
 
@@ -1492,26 +1499,24 @@ pub(super) fn initial_block_jacobian(
     y: &[f64],
     p: &[f64],
     t: f64,
-    rows: &[usize],
-    y_indices: &[usize],
+    block: &solve::AlgebraicProjectionBlock,
+    structure: Option<&solve::ColoredJacobianStructure>,
 ) -> Result<BlockJacobian, RuntimeSolveError> {
-    let mut jacobian = DMatrix::<f64>::zeros(rows.len(), y_indices.len());
-    model.eval_initial_jacobian_columns(
-        (y, p, t),
-        y.len(),
-        (Some(rows), y_indices),
-        &mut |col, jvp| {
-            for (row_idx, residual_idx) in rows.iter().copied().enumerate() {
-                jacobian[(row_idx, col)] = initial_residual_at(
-                    jvp,
-                    residual_idx,
-                    "initial block Jacobian-vector product",
-                )?;
-            }
+    let rows = &block.rows;
+    let columns = &block.y_indices;
+    if let Some(structure) = structure {
+        validate_projection_structure(structure.pattern(), rows.len(), columns.len(), "initial")?;
+    }
+    let directions = InitialDirections::for_block(block, structure);
+    let mut jacobian = projection_storage(rows.len(), columns.len(), structure);
+    model.eval_initial_products((y, p, t), y.len(), directions, &mut |product, jvp| {
+        directions.for_each_entry(product, |row, column| {
+            jacobian[(row, column)] =
+                initial_residual_at(jvp, rows[row], "initial block Jacobian-vector product")?;
             Ok(())
-        },
-    )?;
-    Ok(BlockJacobian::dense(jacobian))
+        })
+    })?;
+    Ok(jacobian)
 }
 
 pub(super) fn residual_at(

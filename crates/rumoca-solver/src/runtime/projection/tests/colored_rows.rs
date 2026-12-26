@@ -158,6 +158,57 @@ fn expected_jacobian() -> DMatrix<f64> {
 }
 
 #[test]
+fn settled_initial_colors_and_unit_seeds_agree_in_the_block_layout() {
+    let model = ColoredRows::new();
+    let block = &model.plan.blocks.scalar_blocks()[0];
+    for (structure, expected_calls) in [(None, 3), (Some(&model.structure), 2)] {
+        let directions = InitialDirections::for_block(block, structure);
+        let mut calls = 0;
+        let mut matrix = DMatrix::<f64>::zeros(3, 3);
+        directions
+            .evaluate(
+                (5, 5),
+                |seed, out| {
+                    calls += 1;
+                    for &row in &block.rows {
+                        out[row] = ColoredRows::jvp(row, seed);
+                    }
+                    Ok(())
+                },
+                &mut |product, out| {
+                    directions.for_each_entry(product, |row, column| {
+                        matrix[(row, column)] = out[block.rows[row]];
+                        Ok(())
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(calls, expected_calls);
+        assert_eq!(matrix, expected_jacobian());
+    }
+}
+
+#[test]
+fn arbitrary_sensitivity_columns_keep_request_order_and_repetitions() {
+    let directions = InitialDirections::units(&[4, 1, 4]);
+    let mut products = Vec::new();
+    directions
+        .evaluate(
+            (5, 1),
+            |seed, out| {
+                out[0] = ColoredRows::jvp(1, seed);
+                Ok(())
+            },
+            &mut |index, out| {
+                products.push((index, out[0]));
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(products, [(0, 13.0), (1, 5.0), (2, 13.0)]);
+}
+
+#[test]
 fn colored_row_scaling_uses_only_selected_rows_with_nonidentity_layout() {
     let model = ColoredRows::new();
     assert_eq!(model.structure.coloring().groups().len(), 2);

@@ -7,8 +7,8 @@ mod settled_view_tests;
 
 use crate::RuntimeSolveError;
 use crate::runtime::projection::{
-    AlgebraicProjectionModel, ImplicitProjectionModel, InitialHomotopySystem, JacobianColumnSink,
-    ScaledNewtonSystem, project_initial_variables_with_homotopy, unit_jacobian_columns,
+    AlgebraicProjectionModel, ImplicitProjectionModel, InitialDirections, InitialHomotopySystem,
+    InitialProductSink, ScaledNewtonSystem, project_initial_variables_with_homotopy,
 };
 use nalgebra::DVector;
 use rumoca_core::Span;
@@ -271,30 +271,27 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
         self.eval_partial_initial_jacobian_v(y, p, t, v, out)
     }
 
-    /// Every column reads the same settled view, so it is settled once for
-    /// the block instead of once per column.
-    fn eval_initial_jacobian_columns(
+    /// Every direction reads the same settled view, so prepare it once.
+    fn eval_initial_products(
         &self,
         (y, p, t): (&[f64], &[f64], f64),
         seed_len: usize,
-        (rows, y_indices): (Option<&[usize]>, &[usize]),
-        column: &mut JacobianColumnSink<'_>,
+        directions: InitialDirections<'_>,
+        sink: &mut InitialProductSink<'_>,
     ) -> Result<(), RuntimeSolveError> {
         let lens = (seed_len, self.initial_residual_len());
-        if !self.refreshes_algebraic_reads || y_indices.is_empty() {
-            return unit_jacobian_columns(
+        if !self.refreshes_algebraic_reads || directions.is_empty() {
+            return directions.evaluate(
                 lens,
-                y_indices,
-                |seed, out| self.eval_initial_jacobian_v(y, p, t, seed, rows, out),
-                column,
+                |seed, out| self.eval_initial_jacobian_v(y, p, t, seed, directions.rows(), out),
+                sink,
             );
         }
-        let point = self.initial_tangent_point((y, p, t), seed_len, rows)?;
-        unit_jacobian_columns(
+        let point = self.initial_tangent_point((y, p, t), seed_len, directions.rows())?;
+        directions.evaluate(
             lens,
-            y_indices,
             |seed, out| self.eval_settled_tangent_jacobian_v(&point, seed, out),
-            column,
+            sink,
         )
     }
 
@@ -539,10 +536,10 @@ impl ScalarExecutionView<'_> {
             max_iters: settle.max_iters,
             refreshes_algebraic_reads: self.initial_rows_read_settled_view(),
         }
-        .eval_initial_jacobian_columns(
+        .eval_initial_products(
             (y, p, t),
             y.len() + p.len(),
-            (None, columns),
+            InitialDirections::units(columns),
             &mut |column, jvp| {
                 out[column].copy_from_slice(jvp);
                 Ok(())

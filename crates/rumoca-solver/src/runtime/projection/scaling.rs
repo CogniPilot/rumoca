@@ -275,10 +275,9 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
         })
         .collect::<Vec<_>>();
     for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-        let jacobian = initial_block_jacobian(model, y, p, t, &block.rows, &block.y_indices)?;
-        let structure = model
-            .initial_projection_block_structure(block_index)
-            .map(solve::ColoredJacobianStructure::pattern);
+        let structure = model.initial_projection_block_structure(block_index);
+        let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
+        let structure = structure.map(solve::ColoredJacobianStructure::pattern);
         let block_scales = initial_block_scales(model, y, block, &jacobian, structure).0;
         for (&row, scale) in block.rows.iter().zip(block_scales) {
             let Some(slot) = scales.get_mut(row) else {

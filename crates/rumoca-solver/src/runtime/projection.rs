@@ -6,6 +6,7 @@ mod converged_correction;
 mod homotopy;
 mod initial;
 mod initial_diagnostics;
+mod initial_directions;
 mod manifold;
 mod plan;
 mod scaling;
@@ -34,6 +35,7 @@ use block_step::{
 };
 use converged_correction::Correction;
 use initial_diagnostics::initial_projection_error;
+pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
     CertificateScales, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
     algebraic_plan_row_scales, fallback_targets, initial_block_fallback_scales,
@@ -512,36 +514,6 @@ pub(crate) enum KernelAnswer {
     TornJacobianSingular,
 }
 
-/// Receives one Jacobian column, with its position among the requested
-/// columns.
-pub(crate) type JacobianColumnSink<'a> =
-    dyn FnMut(usize, &[f64]) -> Result<(), RuntimeSolveError> + 'a;
-
-/// Evaluate `eval(seed, out)` along each unit direction `y_indices[column]` of
-/// a `seed_len`-value seed into an `out_len`-value buffer, handing each result
-/// to `column` in order.
-pub(crate) fn unit_jacobian_columns(
-    (seed_len, out_len): (usize, usize),
-    y_indices: &[usize],
-    mut eval: impl FnMut(&[f64], &mut [f64]) -> Result<(), RuntimeSolveError>,
-    column: &mut JacobianColumnSink<'_>,
-) -> Result<(), RuntimeSolveError> {
-    let mut seed = vec![0.0; seed_len];
-    let mut jvp = vec![0.0; out_len];
-    for (col, y_idx) in y_indices.iter().copied().enumerate() {
-        if y_idx >= seed.len() {
-            return Err(RuntimeSolveError::solve_ir(format!(
-                "initial projection Jacobian references y index {y_idx}, but the model has only {seed_len} variables"
-            )));
-        }
-        seed[y_idx] = 1.0;
-        eval(&seed, &mut jvp)?;
-        seed[y_idx] = 0.0;
-        column(col, &jvp)?;
-    }
-    Ok(())
-}
-
 pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
     /// The initialization residual at `(y, p, t)`. With `rows`, only those
     /// entries are exact and the others unspecified: a model evaluating its
@@ -591,24 +563,19 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError>;
 
-    /// The initialization residual's Jacobian columns at one point: for each
-    /// `y_indices[column]`, the directional derivative along that unit
-    /// direction of a `seed_len`-value seed, exact on `rows` (every row when
-    /// `None`), handed to `column` in order. Each column is [`Self::eval_initial_jacobian_v`]
-    /// along that direction; a model that prepares the point before
-    /// differentiating can prepare it once for every column.
-    fn eval_initial_jacobian_columns(
+    /// Evaluate a batch of directions at one point. The batch owns the
+    /// translation from each directional product to its requested columns.
+    fn eval_initial_products(
         &self,
         (y, p, t): (&[f64], &[f64], f64),
         seed_len: usize,
-        (rows, y_indices): (Option<&[usize]>, &[usize]),
-        column: &mut JacobianColumnSink<'_>,
+        directions: InitialDirections<'_>,
+        sink: &mut InitialProductSink<'_>,
     ) -> Result<(), RuntimeSolveError> {
-        unit_jacobian_columns(
+        directions.evaluate(
             (seed_len, self.initial_residual_len()),
-            y_indices,
-            |seed, out| self.eval_initial_jacobian_v(y, p, t, seed, rows, out),
-            column,
+            |seed, out| self.eval_initial_jacobian_v(y, p, t, seed, directions.rows(), out),
+            sink,
         )
     }
 
@@ -1858,16 +1825,16 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
         self.model.eval_initial_jacobian_v(y, p, t, v, rows, out)
     }
 
-    fn eval_initial_jacobian_columns(
+    fn eval_initial_products(
         &self,
         (values, _p, t): (&[f64], &[f64], f64),
         seed_len: usize,
-        selection: (Option<&[usize]>, &[usize]),
-        column: &mut JacobianColumnSink<'_>,
+        directions: InitialDirections<'_>,
+        sink: &mut InitialProductSink<'_>,
     ) -> Result<(), RuntimeSolveError> {
         let (y, p) = self.split_values(values)?;
         self.model
-            .eval_initial_jacobian_columns((y, p, t), seed_len, selection, column)
+            .eval_initial_products((y, p, t), seed_len, directions, sink)
     }
 
     fn eval_initial_target_value(
