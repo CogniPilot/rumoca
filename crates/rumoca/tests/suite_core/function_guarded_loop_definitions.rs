@@ -13,6 +13,7 @@ mod exhaustive_flow;
 mod generated_captures;
 mod lazy_assignments;
 mod mixed_conditional_types;
+mod ordered_reads;
 mod original_build_pairs;
 mod partial_base_reads;
 mod record_gated_flow;

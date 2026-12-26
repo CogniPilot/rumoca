@@ -17,6 +17,8 @@
 //! every read against that summary. The cost depends on the body, not on the
 //! extent of the domain.
 
+mod order;
+
 use super::function_definitions::{generated_boolean_value, reads_only_immutable};
 use super::*;
 use rumoca_core::{AffineForm, IndexAxis, IndexBox, IndexUnion, Progression, SetAnswer, image};
@@ -39,6 +41,8 @@ struct FoldScope {
     /// Per region coordinate, the origin `L(p)` of a binder re-based on its
     /// offset within a dependent range: the binder's value is `L(p) + t`.
     origins: Vec<Option<AffineForm>>,
+    /// Strict binder comparisons known on the current path.
+    orders: Vec<order::StrictOrder>,
     /// Certainty relative to this scope's issued entry path.
     exact: bool,
     enclosing_entry: Option<EnclosingFoldEntry>,
@@ -136,6 +140,7 @@ impl FoldScopes {
                 .collect(),
             region: IndexBox(region),
             origins,
+            orders: Vec::new(),
             exact: true,
             enclosing_entry,
             writes: Vec::new(),
@@ -245,12 +250,22 @@ impl FoldScopes {
             return;
         }
         let whole = IndexUnion::of([scope.region.clone()]);
-        let Some((first, rest)) = all.split_first() else {
+        let Some(first) = all.first() else {
             return;
         };
-        for write in first.iter().filter(|write| !write.certain) {
-            if write.region == whole && rest.iter().all(|writes| write.is_made_by(writes, &whole)) {
+        for write in first {
+            if write.certain && write.region == whole {
+                continue;
+            }
+            let complete = branches.iter().zip(&all).all(|(branch, writes)| {
+                branch.scopes.last().is_some_and(|arm| {
+                    arm.origins == scope.origins
+                        && write.is_made_by(writes, &IndexUnion::of([arm.region.clone()]))
+                })
+            });
+            if complete {
                 scope.writes.push(SymbolicWrite {
+                    region: whole.clone(),
                     certain: scope.exact,
                     ..write.clone()
                 });
@@ -301,9 +316,11 @@ impl FoldScopes {
             None if value => self.dependent_membership(scope, condition, context),
             None => None,
         };
+        let order = self.strict_order(condition, value, context);
         let Some(scope) = self.scopes.last_mut() else {
             return true;
         };
+        scope.orders.extend(order);
         match narrowed {
             Some((region, origins)) => {
                 scope.region = region;
@@ -782,6 +799,16 @@ impl FoldScopes {
                 .iter()
                 .filter(|write| &write.target == target)
             {
+                if self
+                    .scopes
+                    .iter()
+                    .flat_map(|path| &path.orders)
+                    .any(|order| {
+                        order.proves_read(scope, coordinate, binder.descending, write, axes)
+                    })
+                {
+                    return region.clone();
+                }
                 defined.extend(earlier_points(axes, write, (coordinate, binder), region));
             }
         }
