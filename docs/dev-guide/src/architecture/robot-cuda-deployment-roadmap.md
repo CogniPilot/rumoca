@@ -165,19 +165,23 @@ supplies expected values to the comparator.
 
 | sm86 kernel | Rumoca instruction bytes | Warp instruction bytes | First different byte | Rumoca registers | Warp registers |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Seed | 12,928 | 11,392 | `0x32` | 28 | 48 |
+| Seed | 11,392 | 11,392 | none | 48 | 48 |
 | Grouped scatter | 12,544 | 16,896 | `0x42` | 40 | 56 |
 
-Both seed entries have zero-byte frames. Both grouped entries have
-eight-byte frames and one local-memory instruction site. Compiling the
-same generated source through NVRTC 13.4.92, or enabling FMA contraction in
-NVCC 13.4.92, preserved every seed instruction byte and changed only 42 or
-40 grouped instruction bytes, respectively. As a second control, using
-Warp-style negative-index wrapping and 64-bit stride arithmetic grew the
-grouped entry from 12,544 to 18,944 bytes and shrank the seed from 12,928 to
-11,008 bytes. The wrapped-only group was 14,720 bytes and the wide-only
-group was 16,384 bytes. All three controls emit different instructions
-from the stock 16,896-byte group. These are static code comparisons.
+Both seed entries have zero-byte frames. The seed matches with NVCC and
+NVRTC 13.4.92. The match required the reference's signed index wrapping,
+64-bit byte strides, paired loop iterations and separate predicates for
+the guarded loads and selections. The generated Modelica operator still
+computes each seed value. Index wrapping and wider strides alone took the
+earlier 12,928-byte seed to 11,008 bytes and left a mismatch.
+
+Both grouped entries have eight-byte frames and one local-memory
+instruction site. Changing to NVRTC or enabling FMA contraction in NVCC
+changed 42 or 40 grouped instruction bytes respectively. The wrapped-only
+group was 14,720 bytes, the wide-only group was 16,384 bytes and the
+combined group was 18,944 bytes. All three controls emit different
+instructions from the stock 16,896-byte group. These are static code
+comparisons.
 
 The replay reads the device counter after execution. The collision capture
 emits 50,851 records, or 1.64% of the 3,096,576 slots sorted. The free-motion
@@ -283,18 +287,18 @@ SM86 with CUDA 13.4.92. Applying the minus sign to the gradient inside
 Modelica's explicit fused multiply-add reduced that to six bytes in
 three instructions. The load, fused operation and store still differ
 in register assignment or sign encoding. The audit matched the CUDA
-parameter layouts for all 24 audited Newton entries. Ten SM86 instruction
+parameter layouts for all 24 audited Newton entries. Eleven SM86 instruction
 sections match byte for byte.
 These are solver initialization, empty-world retirement, gradient
 initialization, the force seed, gradient update, mass ray, Jacobian ray,
-inertia scale, initial Jacobian residual and row counter reset.
+inertia scale, initial Jacobian residual, row counter reset and Hessian seed.
 The ray matches cover the reference sparse traversal, including signed
 coordinates and row bounds. The optional packed gather is measured separately.
 
 Three more sections differ only in the constant-bank addresses used to
 call `vprintf`. The audit resolves the callee and format string in both
 cubins and still counts those bytes as differences. Warm start differs in
-one signed comparison instruction (`>= 1` versus `> 0`). Ten other
+one signed comparison instruction (`>= 1` versus `> 0`). Nine other
 sections, including force recovery, still have instruction differences.
 
 The live graph resets the Newton status on the device before evaluating

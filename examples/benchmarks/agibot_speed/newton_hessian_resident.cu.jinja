@@ -86,6 +86,37 @@ __device__ void record_value(ScatterFloat records, int phase, int debug, int* ov
 }
 }
 
+namespace {
+// Warp's tensor addressing normalizes signed coordinates before computing
+// byte offsets. The sparse Hessian uses floor division at sector boundaries.
+__device__ size_t seed_offset(int index, int extent, int stride) {
+    if (index < 0) index += extent;
+    return index * size_t(stride);
+}
+
+template<typename T, typename... Index>
+__device__ T& seed_at(const Tensor<T>& tensor, Index... index) {
+    int axis = 0;
+    size_t offset = 0;
+    ((offset += seed_offset(index, tensor.shape[axis], tensor.strides[axis]), ++axis), ...);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ int seed_sector(int entry) {
+    int q = entry / sector;
+    if (entry % sector < 0) --q;
+    return q;
+}
+
+__device__ float seed_value(float inertia, float friction, bool upper, bool padded,
+                            bool diag, bool quadratic) {
+    const void* in[] = {&inertia, &friction, &upper, &padded, &diag, &quadratic};
+    float value;
+    void* out[] = {&value};
+    return RMC_NEWTON_HESSIAN_SEED(in, out, nullptr) ? NAN : value;
+}
+}
+
 extern "C" __global__ void sonic_newton_hessian_seed(
     Launch3 dim, int dofs, Tensor<int> mass_index, Tensor<int> friction_count,
     Tensor<float> mass, Tensor<float> diagonal, Tensor<int> state, Tensor<int> friction_row,
@@ -93,34 +124,62 @@ extern "C" __global__ void sonic_newton_hessian_seed(
 {
     for (size_t thread = thread_index(); thread < dim.size; thread += grid_stride()) {
         const auto [world, row, lane] = coord(thread, dim);
-        if (at(done, world)) continue;
-        const int padded = output.shape[1];
-        const int start = row * padded;
-        const int end = (row + 1) * padded;
-        const int first = max((start + sector - 1) / sector, (start + row) / sector);
-        const int last = (end - 1) / sector;
-        for (int s = first; s <= last; ++s) {
+        if (seed_at(done, world)) continue;
+        const int n = output.shape[1];
+        const int following = row + 1;
+        const int row_end = following * n;
+        const int first = max(seed_sector(row * n + sector - 1), seed_sector(row * n + row));
+        const int stop = seed_sector(row_end - 1) + 1;
+        int next = first;
+        // Keep Warp's two-sector loop and its guarded loads followed by
+        // selects. Carrying the column predicate across the sparse loads
+        // changes register allocation on sm_86.
+#pragma unroll 2
+        while (next < stop) {
+            const int s = next++;
             const int entry = s * sector + lane;
-            const int r = entry >= end ? row + 1 : row;
-            const int col = entry - r * padded;
-            const bool upper = col >= r, tail = r >= dofs, diag = col == r;
-            float inertia = 0.0f, friction = 0.0f;
-            bool quadratic = false;
-            if (upper && col < dofs) {
-                const int index = at(mass_index, col, r);
-                if (index >= 0) inertia = at(mass, world, index);
-                if (diag && at(friction_count, world) > 0) {
-                    const int address = at(friction_row, world, r);
-                    if (address >= 0 && at(state, world, address) == {{ quadratic_state }}) {
-                        quadratic = true;
-                        friction = at(diagonal, world, address);
+            const bool next_row = entry >= row_end;
+            const int r = next_row ? following : row;
+            const int col = entry - r * n;
+            const bool upper = col >= r;
+            float value;
+            if (upper) {
+                const bool tail = r >= dofs;
+                float fill, interior;
+                if (tail) {
+                    fill = seed_value(0.0f, 0.0f, true, true, r == col, false);
+                } else {
+                    float result;
+                    if (col < dofs) {
+                        const int index = seed_at(mass_index, col, r);
+                        const bool has_mass = index >= 0;
+                        float mass_entry;
+                        if (has_mass) mass_entry = seed_at(mass, world, index);
+                        const float base = has_mass ? mass_entry : 0.0f;
+                        const bool friction = r == col && seed_at(friction_count, world) > 0;
+                        float applied;
+                        if (friction) {
+                            const int address = seed_at(friction_row, world, r);
+                            const bool present = address >= 0;
+                            float adjusted;
+                            if (present) {
+                                const bool active = seed_at(state, world, address) == int({{ quadratic_state }});
+                                float combined;
+                                if (active) {
+                                    const float weight = seed_at(diagonal, world, address);
+                                    combined = seed_value(base, weight, true, false, true, true);
+                                }
+                                adjusted = active ? combined : base;
+                            }
+                            applied = present ? adjusted : base;
+                        }
+                        result = friction ? applied : base;
                     }
+                    interior = col < dofs ? result : 0.0f;
                 }
+                value = tail ? fill : interior;
             }
-            const void* in[] = {&inertia, &friction, &upper, &tail, &diag, &quadratic};
-            float* dst = &at(output, world, r, col);
-            void* out[] = {dst};
-            if (RMC_NEWTON_HESSIAN_SEED(in, out, nullptr)) *dst = NAN;
+            seed_at(output, world, r, col) = upper ? value : 0.0f;
         }
     }
 }
