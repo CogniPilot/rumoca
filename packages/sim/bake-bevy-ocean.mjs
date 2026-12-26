@@ -26,6 +26,9 @@ const browser = await chromium.launch({executablePath, args: ['--use-angle=gl','
 try {
   const page = await browser.newPage({viewport: {width: 1280,height: 800}});
   page.on('pageerror', error => console.error(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') console.error(message.text());
+  });
   await page.route('**/__ocean-bake/**', async route => {
     const path = new URL(route.request().url()).pathname.split('/__ocean-bake/')[1];
     if (!['bake.mjs','simplifier.mjs','exporters/GLTFExporter.js','utils/TextureUtils.js','utils/BufferGeometryUtils.js'].includes(path)) {
@@ -49,8 +52,8 @@ try {
       body:'<!doctype html><script src="./propulsion.js"></script><script src="./subsea-materials.js"></script><script src="./vehicle.js"></script>'}));
   }
   await page.goto(url.href, {waitUntil: 'domcontentloaded'});
-  if (!standalone) await page.waitForFunction(() => document.querySelector('#startupScreen')?.hidden && window.oceanBakeScene,
-    undefined, {timeout: 90000});
+  if (!standalone) await page.waitForFunction(() => typeof window.oceanBakeScene === 'function',
+    undefined, {timeout: 180000});
   for (const asset of assets) {
     if(asset==='contacts'){
       const contacts=await page.evaluate(()=>window.oceanBakeScene('contacts'));

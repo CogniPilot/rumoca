@@ -887,7 +887,7 @@ async function run(saved=readReset(),carried){
       throw new Error('The island boardwalk spawn area is full.');
     },
   });
-  void Promise.all([import('./island-boardwalk-props.mjs'),openMicroduckWalk()]).then(([{boardwalkProps},walk])=>{
+  const boardwalkAccessories=Promise.all([import('./island-boardwalk-props.mjs'),openMicroduckWalk()]).then(([{boardwalkProps},walk])=>{
     if(signal.aborted)return;
     islandDress=boardwalkProps(T,scene,islandWalk,walk.deckHeight,microduckGround,
       (x,y)=>walk.heightAt(x,y)??microduckGround(x,y),point=>audio.glassImpact(point,camera));
@@ -5850,6 +5850,22 @@ async function run(saved=readReset(),carried){
       ocean.U.under.value=under;ocean.dome.visible=dome;
     }
   }
+  if(url.searchParams.get('oceanBake')==='1'){
+    await Promise.all([boardwalk,boardwalkAccessories]);
+    const sceneAsset=async name=>{
+      if(name==='contacts'){
+        const [{layout,guards},walk]=await Promise.all([boardwalkAsset,openMicroduckWalk()]);
+        return {layout:{...layout,towel:walk.terrain.layout.towel},roof:walk.terrain.roof,guards};
+      }
+      const origin={whaler:poweredHull?.group,mark:course.marks[0],committee:course.committee}[name];
+      const roots=name==='harbor'?[island,shorePad,station?.group,boardwalkMesh,jetty,
+        scene.getObjectByName('Boardwalk guards'),scene.getObjectByName('Island boardwalk accessories')]:[origin];
+      return {roots,origin};
+    };
+    window.oceanBakeScene=sceneAsset;
+    cleanup(()=>{if(window.oceanBakeScene===sceneAsset)delete window.oceanBakeScene;});
+    return;
+  }
   if(sub?.active)await prepareCoast();
   else if(sharedViewport?.selected||agibotWalking){
     // The first frames warm the selected island or WebGPU camera.
@@ -5870,20 +5886,6 @@ async function run(saved=readReset(),carried){
   if(sharedViewport?.selected){
     reportStartup('Preparing '+sharedViewport.label+' viewport',.79);
     await sharedViewport.ready();
-  }
-  if(url.searchParams.get('oceanBake')==='1'){
-    const sceneAsset=async name=>{
-      if(name==='contacts'){
-        const [{layout,guards},walk]=await Promise.all([boardwalkAsset,openMicroduckWalk()]);
-        return {layout:{...layout,towel:walk.terrain.layout.towel},roof:walk.terrain.roof,guards};
-      }
-      const origin={whaler:poweredHull?.group,mark:course.marks[0],committee:course.committee}[name];
-      const roots=name==='harbor'?[island,shorePad,station?.group,boardwalkMesh,jetty,
-        scene.getObjectByName('Boardwalk guards'),scene.getObjectByName('Island boardwalk accessories')]:[origin];
-      return {roots,origin};
-    };
-    window.oceanBakeScene=sceneAsset;
-    cleanup(()=>{if(window.oceanBakeScene===sceneAsset)delete window.oceanBakeScene;});
   }
   const groundSpeed=raceGroundTrack(compass);
   let physicsTimer,courseTarget,courseDial,drawDeadline,appliedRaceStart=0;
