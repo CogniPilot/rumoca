@@ -183,3 +183,29 @@ fn sampled_component_instances_keep_their_own_event_updates() {
         assert_eq!(value_at(&result, "second.timer", 30.0), 30.0);
     }
 }
+
+#[test]
+fn a_mixed_loop_updates_the_scalar_before_the_next_element() {
+    let source = r#"
+model SplitWord
+  parameter Integer width = 4;
+  Integer bits[width](each start=0, each fixed=true);
+  Integer word(start=0, fixed=true);
+algorithm
+  when time >= 0.25 then
+    word := 13;
+    for i in 1:width loop
+      bits[i] := mod(word, 2);
+      word := div(word, 2);
+    end for;
+  end when;
+end SplitWord;
+"#;
+    let result = simulate("SplitWord", source).expect("the event has one ordered assignment list");
+    for (i, value) in [1.0, 0.0, 1.0, 1.0].into_iter().enumerate() {
+        let name = format!("bits[{}]", i + 1);
+        assert_eq!(value_at(&result, &name, 0.0), 0.0);
+        assert_eq!(value_at(&result, &name, 1.0), value);
+    }
+    assert_eq!(value_at(&result, "word", 1.0), 0.0);
+}
