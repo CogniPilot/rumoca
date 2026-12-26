@@ -460,6 +460,14 @@ impl rumoca_solver::SolveExecutionBackend for CraneliftExecutionBackend {
             .map_err(|error| error.to_string().into())
     }
 
+    fn compile_expression_batch(
+        &self,
+        block: rumoca_ir_solve::ScalarProgramBlock,
+    ) -> Result<Option<Rc<dyn rumoca_solver::CompiledSolveExpression>>, rumoca_solver::CompileRefusal>
+    {
+        self.compile_expression(&block).map(Some)
+    }
+
     fn selects_programs(&self) -> bool {
         true
     }

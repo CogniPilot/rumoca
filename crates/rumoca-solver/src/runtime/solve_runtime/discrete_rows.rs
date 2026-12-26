@@ -1334,6 +1334,9 @@ impl ScalarExecutionView<'_> {
         eval_p_cache: &mut EventEvalParamCache,
         row_values: &mut Vec<DiscreteRowValue>,
     ) -> Result<Option<RuntimeSolveError>, RuntimeSolveError> {
+        if self.try_settle_batch(input, eval_p_cache, row_values)? {
+            return Ok(None);
+        }
         let mut pending_fault = None;
         let ordered_clocked = self.clock_partition_owns_clocked_rows();
         for row_idx in 0..self.model.problem.discrete.rhs.len() {
@@ -1382,6 +1385,42 @@ impl ScalarExecutionView<'_> {
             row_values.push((self.model.problem.discrete.update_targets[row_idx], value));
         }
         Ok(pending_fault)
+    }
+
+    fn try_settle_batch(
+        &self,
+        input: DiscreteSnapshotEvalInput<'_, '_, '_>,
+        cache: &mut EventEvalParamCache,
+        writes: &mut Vec<DiscreteRowValue>,
+    ) -> Result<bool, RuntimeSolveError> {
+        if input.scope.observation_only
+            || input.scope.initialization_equations_only
+            || input.scope.skip_solver_or_time_rows
+            || solve_eval::nan_trace::nan_trace_enabled()
+            || tracing::enabled!(target: "rumoca_solver::discrete_rows", tracing::Level::TRACE)
+        {
+            return Ok(false);
+        }
+        let Some(batch) = self
+            .scalar
+            .lifecycle()
+            .and_then(|code| code.settle.select(input.snapshot.row_filter))
+        else {
+            return Ok(false);
+        };
+        let point = RowEvalPoint {
+            y: input.eval_y,
+            p: input.eval_p,
+            t: input.t,
+        };
+        match batch.evaluate(self, input.snapshot, point, cache, writes) {
+            Ok(()) => Ok(true),
+            // The private call publishes nothing on a fault. The ordinary
+            // pass must still evaluate succeeding rows and defer the first
+            // fault until the iterate has settled.
+            Err(RuntimeSolveError::SourceFault { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn discrete_row_reads_solver_or_time(&self, row_idx: usize) -> Result<bool, RuntimeSolveError> {

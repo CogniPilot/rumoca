@@ -323,7 +323,8 @@ pub(super) struct CompiledLifecycle {
     runtime_assignments: CompiledPrograms,
     post_commit_assignments: CompiledPrograms,
     pub(super) guarded: Box<[Rc<dyn CompiledSolveExpression>]>,
-    pub(super) condition_memory: Option<condition_batches::ConditionMemoryBatch>,
+    pub(super) settle: condition_batches::SettleBatches,
+    pub(super) condition_memory: Option<condition_batches::DiscreteBatch>,
 }
 
 impl CompiledLifecycle {
@@ -420,7 +421,13 @@ impl CompiledLifecycle {
                 &discrete.post_commit_assignment_rhs,
             )?,
             guarded,
-            condition_memory: condition_batches::ConditionMemoryBatch::prepare(
+            settle: condition_batches::SettleBatches::prepare(
+                model,
+                discrete_rhs,
+                coverage,
+                backend,
+            )?,
+            condition_memory: condition_batches::DiscreteBatch::prepare(
                 model,
                 discrete_rhs,
                 coverage,
