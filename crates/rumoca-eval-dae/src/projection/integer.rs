@@ -91,6 +91,13 @@ impl<'dae> Projection<'_, 'dae> {
                 arguments,
                 ..
             } => self.integer_call(function, output, arguments, scalar_index, span),
+            dae::ExpressionOperation::Comprehension { domain, body } => self
+                .with_comprehension_point(
+                    domain,
+                    self.scalar_count(body),
+                    scalar_index,
+                    |this, component| this.integer(body, component),
+                ),
             dae::ExpressionOperation::Array(elements) => {
                 let first = elements.get(0).expect("checked array is nonempty");
                 let element_count = self.scalar_count(first);
