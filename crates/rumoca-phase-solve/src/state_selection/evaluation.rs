@@ -519,6 +519,7 @@ pub(super) fn equation_variables(inputs: &[dae::CoordinateView<'_>]) -> Vec<u32>
 pub(super) fn variable(coordinate: dae::CoordinateView<'_>) -> Option<u32> {
     match coordinate {
         dae::CoordinateView::Algebraic(v) => Some(v.index()),
+        dae::CoordinateView::State(v) => Some(v.index()),
         dae::CoordinateView::Parameter(v) => Some(v.index()),
         dae::CoordinateView::Input(v) => Some(v.index()),
         dae::CoordinateView::DiscreteReal(v) => Some(v.index()),

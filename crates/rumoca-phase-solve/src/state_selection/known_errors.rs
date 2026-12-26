@@ -63,8 +63,9 @@ impl KnownErrors {
             | dae::CoordinateView::DiscreteValue(_) => formal.source.variables().find(|(id, _)| {
                 formal.coordinate(*id, 0).map(|target| target.index()) == variable(input)
             }),
-            dae::CoordinateView::Algebraic(id) => {
-                let solved = self.solved.get(&id.index()).cloned();
+            dae::CoordinateView::Algebraic(_) | dae::CoordinateView::State(_) => {
+                let id = variable(input).expect("formal continuous coordinate");
+                let solved = self.solved.get(&id).cloned();
                 return solved.unwrap_or_else(|| unproven(value));
             }
             _ => None,

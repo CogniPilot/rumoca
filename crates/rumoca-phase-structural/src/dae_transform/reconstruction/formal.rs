@@ -5,6 +5,26 @@ use super::*;
 
 type RebuiltFormal = (dae::Dae, Vec<Vec<u32>>, Vec<EquationProlongation>);
 
+/// A reset owns a whole state identity (MLS §8.3.6). Keep that value and
+/// its event owner together. Its derivatives still use the same algebraic
+/// successors as every other coordinate in the formal system.
+pub(super) fn demoted_states(source: dae::DaeView<'_>) -> Vec<u32> {
+    let retained = (0..source.event_action_count())
+        .filter_map(|index| source.event_action(source.event_action_id(index)?))
+        .filter_map(|action| match action.operation() {
+            dae::EventActionOperation::Reinitialize { state, .. } => Some(state.index()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    source
+        .variables()
+        .filter(|(id, variable)| {
+            variable.role() == dae::VariableRole::State && !retained.contains(&id.index())
+        })
+        .map(|(id, _)| id.index())
+        .collect()
+}
+
 /// A refused formal rebuild. `owner` names the continuous equation owner whose
 /// prolongation was refused, by its first canonical scalar row, with the first
 /// derivative level it could not construct; it is `None` for any other refusal.

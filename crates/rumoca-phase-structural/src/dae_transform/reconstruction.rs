@@ -516,12 +516,7 @@ impl RebuildRequest<'_> {
         types: &[dae::ValueTypeId<'target>],
     ) -> Result<Vec<ReservedVariable<'target>>, dae::DaeConstructionError> {
         let demoted = if self.formal_orders.is_some() {
-            source
-                .variables()
-                .filter_map(|(id, variable)| {
-                    (variable.role() == dae::VariableRole::State).then_some(id.index())
-                })
-                .collect::<Vec<_>>()
+            formal::demoted_states(source)
         } else {
             self.candidate
                 .map(|candidate| candidate.state)
