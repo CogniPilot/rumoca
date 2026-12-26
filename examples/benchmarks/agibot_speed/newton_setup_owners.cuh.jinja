@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_SETUP" %}
+{%- set signatures = [
+    ("PREVIOUS", ["integer", "boolean", "boolean"], [[], [], []], "boolean", [], false),
+    ("SKIP", ["integer", "boolean"], [[], []], "boolean", [], false),
+    ("RESET", ["real", "real", "real", "real", "boolean"], [[], [], [], [], []], "real", [], false),
+] %}
+{%- set result_tuples = {"RESET": ["real", "real"]} %}

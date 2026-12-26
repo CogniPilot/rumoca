@@ -213,7 +213,7 @@ r{{ result }}[0] = {{ real_math("fma", program.register_types[result]) }}(r{{ op
 {% set result = op.destinations[0] -%}
 {% set a = op.operands[0] -%}
 {% if op.body.ptx == "reciprocal_square_root" -%}
-asm("rsqrt.approx.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
+r{{ result }}[0] = rsqrtf(r{{ a }}[0]);
 {% elif op.body.ptx == "square_root_ftz" -%}
 asm("sqrt.approx.ftz.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
 {% elif op.body.ptx == "divide_ftz" -%}

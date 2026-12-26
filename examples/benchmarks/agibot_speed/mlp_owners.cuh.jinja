@@ -1,0 +1,64 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_MLP" %}
+{# A row may use the target's affine GEMM only for the multiply/add dataflow below.
+   In particular, matching the input and output extents alone is insufficient. #}
+{%- set shape = solve.layout.shapes %}
+{%- set widths = [shape["observation"][0], shape["first"][0], shape["second"][0], shape["third"][0]] %}
+{%- for width in widths %}
+  {%- set found = namespace(rows=0) %}
+  {%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+    {%- if owner.inputs|map(attribute="dimensions")|list == [[width], [width], []]
+        and owner.outputs|length == 1 and owner.outputs[0].role.kind == "result"
+        and owner.outputs[0].value_type.dimensions == [] %}
+      {%- for value in owner.inputs + [owner.outputs[0].value_type] %}
+        {%- if value.scalar.kind != "real" or value.scalar.profile.format != real_format %}
+          {{- fail("Expected a Binary32 affine layer") }}
+        {%- endif %}
+      {%- endfor %}
+      {%- set ops = owner.body.operations|map(attribute="operation")|list %}
+      {%- if ops|map(attribute="operation")|list == ["load","load","load","matrix_multiply","binary","store"] %}
+        {%- set x, row, bias, product, sum, out = ops %}
+        {%- if x.slot == 0 and row.slot == 1 and bias.slot == 2
+            and product.lhs == row.destination and product.rhs == x.destination
+            and sum.operator == "add" and sum.lhs == product.destination and sum.rhs == bias.destination
+            and out.slot == 3 and out.source == sum.destination %}
+          {%- set found.rows = found.rows + 1 %}
+        {%- endif %}
+      {%- endif %}
+    {%- endif %}
+  {%- endfor %}
+  {%- if found.rows != 1 %}{{ fail("Expected exactly one row * x + bias owner at width " ~ width) }}{% endif %}
+{%- endfor %}
+{# This target contracts only the Modelica exponentialMinusOne dataflow.
+   Rounding exp(x) to binary32 before subtracting one loses small activations. #}
+{%- set expm1 = namespace(matches=0) %}
+{%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+  {%- if owner.inputs|length == 1 and owner.outputs|length == 1
+      and owner.outputs[0].role.kind == "result"
+      and owner.inputs[0].dimensions == [] and owner.inputs[0].scalar.kind == "real"
+      and owner.inputs[0].scalar.profile.format == real_format
+      and owner.outputs[0].value_type == owner.inputs[0] %}
+    {%- set ops = owner.body.operations|map(attribute="operation")|list %}
+    {%- if ops|map(attribute="operation")|list == ["load","unary","constant","convert","binary","store"] %}
+      {%- set x, exponential, one, cast, diff, out = ops %}
+      {%- if x.slot == 0 and exponential.operator == "exp" and exponential.operand == x.destination
+          and one.value.kind.kind == "integer" and one.value.kind.bits == 1
+          and cast.operator == "integer_to_real" and cast.operand == one.destination
+          and diff.operator == "subtract" and diff.lhs == exponential.destination and diff.rhs == cast.destination
+          and out.slot == 1 and out.source == diff.destination %}
+        {%- set expm1.matches = expm1.matches + 1 %}
+      {%- endif %}
+    {%- endif %}
+  {%- endif %}
+{%- endfor %}
+{%- if expm1.matches != 1 %}{{ fail("Expected exactly one binary32 exp(x) - 1 owner") }}{% endif %}
+#define RMC_MLP_EXPM1 expm1f
+extern "C" {
+__device__ __constant__ unsigned MlpWidthsV1[] = { {{ widths|join(", ") }} };
+}
+{%- set signatures = [
+    ("NORMALIZE", ["real", "real", "real"], [[], [], []], "real", [], false),
+    ("ELU", ["real", "real"], [[], []], "real", [], false),
+] %}

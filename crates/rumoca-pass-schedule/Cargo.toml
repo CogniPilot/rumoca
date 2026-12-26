@@ -1,0 +1,11 @@
+[package]
+name = "rumoca-pass-schedule"
+description = "Execution costs and hardware assignment for checked Rumoca deployments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation
-// Arithmetic order adapted from MuJoCo Warp 4.1.0, forward.py, math.py, and util_misc.py.
+// Arithmetic order adapted from MuJoCo Warp 4.1.0, forward.py, derivative.py, math.py, and util_misc.py.
 // Copyright 2025 The Newton Developers.
 model Agibot089EulerKinematics "Scalar, joint, and world updates in the SONIC 089 Euler step"
   import Rumoca.Benchmarks.MuJoCo.Warp.Integration;
@@ -121,6 +121,18 @@ model Agibot089EulerKinematics "Scalar, joint, and world updates in the SONIC 08
     next := Integration.dampedDiagonal(inputs[1], inputs[2], inputs[3]);
   end dampingDiagonal;
 
+  function implicitfastMassEntry
+    "Rigid, fixed-gain direct motors have no actuation velocity derivative"
+    input Real inertia, stepSize, linear, polynomial[2], speed;
+    input Boolean diagonal;
+    output Real next;
+  protected
+    Real forceDerivative;
+  algorithm
+    forceDerivative := if diagonal then -dampingDerivative(linear, polynomial, speed) else 0;
+    next := fusedMultiplyAdd(-stepSize, forceDerivative, inertia);
+  end implicitfastMassEntry;
+
   input Real position[7] = zeros(7);
   input Real velocity[6] = zeros(6);
   input Real acceleration = 0;
@@ -131,6 +143,7 @@ model Agibot089EulerKinematics "Scalar, joint, and world updates in the SONIC 08
   input Real polynomialDamping[2] = zeros(2);
   input Real actuatorDamping[3] = zeros(3), gear = 1;
   input Real inertiaDiagonal = 1;
+  input Boolean diagonal = true;
   input Real derivative = 0;
   input Integer jointType = 3;
   output Real steppedVelocity = nextVelocity(velocity[1], acceleration, stepSize, scale);
@@ -144,4 +157,6 @@ model Agibot089EulerKinematics "Scalar, joint, and world updates in the SONIC 08
   output Real combinedDamping = addScalars(accumulatedDamping, jointDamping);
   output Real combinedDampingPoly[2] = totalJointDampingPoly(accumulatedDampingPoly, polynomialDamping);
   output Real dampedMass = dampingDiagonal({inertiaDiagonal, stepSize, derivative});
+  output Real implicitfastMass = implicitfastMassEntry(
+    inertiaDiagonal, stepSize, jointDamping, polynomialDamping, velocity[1], diagonal);
 end Agibot089EulerKinematics;

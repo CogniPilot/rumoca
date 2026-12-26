@@ -8,14 +8,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::cache_store::FamilyDir;
 use crate::instrumentation::record_source_root_cache_result;
 use crate::package_layout::{
-    collect_source_root_source_files, validate_source_root_package_layout,
+    collect_source_root_source_files, invalid_modelica_child_dirs,
+    validate_source_root_package_layout,
 };
 use crate::parsed_artifact_cache::{
-    parse_file_from_hashed_source, resolve_parsed_artifact_cache_dir_from_root,
+    ParsedArtifactCacheStatus, parse_file_from_hashed_source,
+    resolve_parsed_artifact_cache_dir_from_root,
 };
 use crate::session::ParsedSourceDocument;
 
-const SOURCE_ROOT_CACHE_SCHEMA_VERSION: u32 = 1;
+const SOURCE_ROOT_CACHE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceRootCacheStatus {
@@ -161,17 +163,20 @@ fn system_time_to_nanos(time: SystemTime) -> Result<Duration> {
     })
 }
 
-fn recursive_collect_dirs(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    out.push(dir.to_path_buf());
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|entry| entry.path());
-    for entry in entries {
-        let path = entry.path();
-        if path.is_dir() {
-            recursive_collect_dirs(&path, out)?;
+/// Strict replay skips layout validation. A new entity below a child missing
+/// package.mo can change that validation without changing any selected file.
+fn layout_inputs(root: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut invalid = Vec::new();
+    if root.is_dir() {
+        for file in files {
+            if file.file_name().is_some_and(|name| name == "package.mo")
+                && let Some(dir) = file.parent()
+            {
+                invalid.extend(invalid_modelica_child_dirs(dir)?);
+            }
         }
     }
-    Ok(())
+    Ok(invalid)
 }
 
 fn collect_modelica_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
@@ -201,11 +206,7 @@ fn hash_source_root_inputs<Contents: Send>(
     capture: impl Fn(Vec<u8>) -> Contents + Sync,
 ) -> Result<SourceRootInputHash<Contents>> {
     let canonical_root = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut dirs = Vec::new();
-    if path.is_dir() {
-        recursive_collect_dirs(path, &mut dirs)?;
-        dirs.sort();
-    }
+    let invalid_dirs = layout_inputs(path, files)?;
     crate::parallelism::ensure_worker_pool();
     let entries = files
         .par_iter()
@@ -228,17 +229,18 @@ fn hash_source_root_inputs<Contents: Send>(
     let mut hasher = blake3::Hasher::new();
     hasher.update(format!("schema={}\n", SOURCE_ROOT_CACHE_SCHEMA_VERSION).as_bytes());
     hasher.update(format!("compiler={}\n", source_root_cache_compiler_version()?).as_bytes());
-    hasher.update(canonical_root.to_string_lossy().as_bytes());
-    hasher.update(b"\n");
-    for dir in dirs {
+    let root = canonical_root.as_os_str().as_encoded_bytes();
+    hasher.update(&(root.len() as u64).to_le_bytes());
+    hasher.update(root);
+    hasher.update(&(invalid_dirs.len() as u64).to_le_bytes());
+    for dir in invalid_dirs {
         let rel = source_root_relative(path, &canonical_root, &dir);
-        hasher.update(b"dir:");
+        hasher.update(&(rel.len() as u64).to_le_bytes());
         hasher.update(rel.as_bytes());
-        hasher.update(b"\n");
     }
     for (_, rel, size, digest) in sorted {
+        hasher.update(&(rel.len() as u64).to_le_bytes());
         hasher.update(rel.as_bytes());
-        hasher.update(b"\n");
         hasher.update(&size.to_le_bytes());
         hasher.update(digest.as_bytes());
     }
@@ -388,17 +390,18 @@ fn load_source_root_documents_from_artifact_cache(
     files: Vec<HashedSourceRootFile<Vec<u8>>>,
     cache_dir: Option<&FamilyDir>,
     write_misses: bool,
-) -> Result<(Vec<ParsedSourceDocument>, bool)> {
+) -> Result<(Vec<ParsedSourceDocument>, usize)> {
     let docs = files
         .into_par_iter()
         .map(|file| parse_file_from_hashed_source(file, cache_dir, write_misses))
         .collect::<Result<Vec<_>>>()?;
-    let all_hits = docs
+    let parsed_files = docs
         .iter()
-        .all(|(_, status)| *status == crate::parsed_artifact_cache::ParsedArtifactCacheStatus::Hit);
+        .filter(|(_, status)| *status == ParsedArtifactCacheStatus::Miss)
+        .count();
     Ok((
         docs.into_iter().map(|(document, _)| document).collect(),
-        all_hits,
+        parsed_files,
     ))
 }
 
@@ -436,38 +439,27 @@ fn parse_source_root_with_artifacts(
     let parsed_artifact_cache_dir =
         usable_cache_dir(resolve_parsed_artifact_cache_dir_from_root(cache_dir));
     let load_started = Instant::now();
-    let (docs, all_hits) = load_source_root_documents_from_artifact_cache(
+    let (docs, parsed_files) = load_source_root_documents_from_artifact_cache(
         input_hash.files,
         parsed_artifact_cache_dir.as_ref(),
         write_misses,
     )
     .with_context(|| format!("parse source-root files under {}", path.display()))?;
     let load_ms = elapsed_ms(load_started);
-    if cache_dir.is_some() {
-        if all_hits {
-            timing.cache_deserialize_ms = load_ms;
-        } else {
-            timing.parse_files_ms = load_ms;
-        }
+    if parsed_files == 0 {
+        timing.cache_deserialize_ms = load_ms;
     } else {
         timing.parse_files_ms = load_ms;
     }
     let validate_started = Instant::now();
     validate_source_root_package_layout(path, &docs)?;
     timing.validate_layout_ms = elapsed_ms(validate_started);
-    let cache_status = match (parsed_artifact_cache_dir.is_some(), all_hits) {
+    let cache_status = match (parsed_artifact_cache_dir.is_some(), parsed_files == 0) {
         (true, true) => SourceRootCacheStatus::Hit,
         (true, false) => SourceRootCacheStatus::Miss,
         (false, _) => SourceRootCacheStatus::Disabled,
     };
-    record_source_root_cache_result(
-        cache_status,
-        if cache_status == SourceRootCacheStatus::Hit {
-            0
-        } else {
-            files.len()
-        },
-    );
+    record_source_root_cache_result(cache_status, parsed_files);
     timing.total_ms = elapsed_ms(total_started);
     Ok(ParsedSourceRoot {
         documents: docs,
@@ -564,6 +556,8 @@ pub fn parse_source_root_with_string_escape_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parse::parse_files_parallel_with_cache_statuses;
+    use crate::source_roots::PackageLayoutError;
 
     #[test]
     fn a_root_snapshot_parses_the_bytes_it_fingerprinted() {
@@ -597,8 +591,64 @@ mod tests {
             .unwrap();
         assert_eq!(source.as_ref(), "model Probe Real before; end Probe;");
     }
-    use crate::parse::parse_files_parallel_with_cache_statuses;
-    use crate::source_roots::PackageLayoutError;
+
+    #[test]
+    fn strict_inventory_tracks_layout_failures_without_invalidating_for_resources() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Lib");
+        let child = root.join("Resources");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("package.mo"), "package Lib end Lib;").unwrap();
+        let valid = fingerprint_source_root(&root).unwrap();
+
+        fs::create_dir_all(child.join("Images")).unwrap();
+        fs::write(child.join("Images/logo.svg"), "<svg/>").unwrap();
+        assert_eq!(
+            valid.cache_key,
+            fingerprint_source_root(&root).unwrap().cache_key
+        );
+
+        let unowned = child.join("Probe.mo");
+        fs::write(&unowned, "model Probe end Probe;").unwrap();
+        let broken = fingerprint_source_root(&root).unwrap();
+        assert_eq!(broken.files.len(), valid.files.len());
+        assert_ne!(broken.cache_key, valid.cache_key);
+        let error = parse_source_root_with_cache_in(&root, None).unwrap_err();
+        let layout = error.downcast_ref::<PackageLayoutError>().unwrap();
+        assert_eq!(layout.diagnostics()[0].code.as_deref(), Some("PKG-006"));
+
+        fs::remove_file(unowned).unwrap();
+        assert_eq!(
+            valid.cache_key,
+            fingerprint_source_root(&root).unwrap().cache_key
+        );
+    }
+
+    #[test]
+    fn partial_root_reload_counts_only_freshly_parsed_sources() {
+        let root = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let cache = resolve_parsed_artifact_cache_dir_from_root(Some(store.path()));
+        let files = [root.path().join("A.mo"), root.path().join("B.mo")];
+        fs::write(&files[0], "model A end A;").unwrap();
+        fs::write(&files[1], "model B Real x; end B;").unwrap();
+        let reload = || {
+            let inputs =
+                hash_source_root_inputs(root.path(), &files, std::convert::identity).unwrap();
+            load_source_root_documents_from_artifact_cache(inputs.files, cache.as_ref(), true)
+                .unwrap()
+        };
+        assert_eq!(reload().1, 2);
+        fs::write(&files[1], "model B Real y; end B;").unwrap();
+        let (docs, parsed) = reload();
+        assert_eq!(parsed, 1);
+        assert!(
+            docs[1].definition().classes["B"]
+                .components
+                .contains_key("y")
+        );
+        assert_eq!(reload().1, 0);
+    }
 
     #[test]
     fn compiler_timestamp_rejects_pre_epoch_time() {

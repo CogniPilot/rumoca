@@ -274,6 +274,51 @@ fn load_two_workspace_source_sets(
 }
 
 #[test]
+fn namespace_snapshot_shares_reads_and_revalidates_on_edits() {
+    let mut session = Session::default();
+    load_two_workspace_source_sets(&mut session);
+    let before = session.snapshot();
+    let index = session.current_namespace_index().unwrap();
+    before.inspect_detached_session(|snapshot| {
+        assert!(std::ptr::eq(
+            snapshot.current_namespace_index().unwrap(),
+            index
+        ));
+    });
+    assert_eq!(before.current_namespace_class_count(), Some(4));
+    let first = before.namespace_index_query("A.").unwrap();
+    assert_eq!(first[0].0, "MA");
+
+    session.update_document("active.mo", "model Active end Active;");
+    assert!(session.current_namespace_index().is_none());
+    let unrelated = session.snapshot();
+    assert_eq!(unrelated.namespace_index_query("A.").unwrap(), first);
+    assert_eq!(unrelated.current_namespace_class_count(), Some(4));
+
+    let mut edit = SessionChange::default();
+    edit.set_file_text("active.mo", "model Active Real x = 1; end Active;");
+    session.apply_change(edit);
+    assert_eq!(session.snapshot().current_namespace_class_count(), Some(4));
+    assert_eq!(
+        session.snapshot().namespace_index_query("A.").unwrap(),
+        first
+    );
+
+    let parsed = parse_definition("package A model New end New; end A;", "A/package.mo");
+    session.replace_parsed_source_set(
+        "workspace::A",
+        SourceRootKind::Workspace,
+        vec![("A/package.mo".to_owned(), parsed)],
+        None,
+    );
+    let after = session.snapshot();
+    assert_eq!(after.current_namespace_class_count(), None);
+    assert_eq!(after.namespace_index_query("A.").unwrap()[0].0, "New");
+    assert_eq!(before.namespace_index_query("A.").unwrap(), first);
+    assert_eq!(unrelated.namespace_index_query("A.").unwrap(), first);
+}
+
+#[test]
 fn external_source_root_namespace_fingerprint_ignores_unrelated_external_root_changes() {
     let mut session = Session::default();
 

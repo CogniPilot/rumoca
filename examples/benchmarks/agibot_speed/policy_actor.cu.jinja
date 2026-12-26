@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "policy_actor_owners.cuh"
+
+extern "C" __global__ void hosted_policy_actor(
+    const double *weights, const double *observations, const double *perturbations,
+    double *actions, unsigned worlds, unsigned action_count, unsigned linear,
+    unsigned observation_stride, unsigned action_stride)
+{
+    const size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(worlds) * action_count) return;
+    const size_t world = index / action_count;
+    const unsigned action = index % action_count;
+    const bool use_linear = linear != 0;
+    const void *inputs[] = {weights + action * policy_features, observations + world * observation_stride,
+                            perturbations + index, &use_linear};
+    double *destination = actions + world * action_stride + action;
+    void *outputs[] = {destination};
+    if (RMC_POLICY_ACTION(inputs, outputs, nullptr) != 0) *destination = NAN;
+}

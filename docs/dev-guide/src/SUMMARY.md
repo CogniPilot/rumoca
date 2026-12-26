@@ -40,6 +40,8 @@
 - [Crate Map](./architecture/crate-boundaries.md)
 - [Target Template Layout Proposal](./architecture/target-template-layout-proposal.md)
 - [Heterogeneous execution and WCET roadmap](./architecture/heterogeneous-execution-roadmap.md)
+- [Predicting execution time for GPU training](./architecture/execution-time-model.md)
+- [Choosing scalar, sparse and dense regions](./architecture/hybrid-expression-graphs.md)
 - [Standalone CUDA deployment for AgiBot and MicroDuck](./architecture/robot-cuda-deployment-roadmap.md)
 - [Totality Debt Audit, 2026-08-22](./architecture/totality-debt-audit-2026-08-22.md)
 

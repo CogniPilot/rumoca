@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary64" %}
+{%- set prefix = "RMC_PPO" %}
+{%- set shape = solve.layout.shapes %}
+{%- set decisions = shape["rewards"][0] %}
+{%- set signatures = [
+    ("PREDICT", ["real", "real", "real", "boolean"], [[32], [32], [32], []], "real", [2], false),
+    ("ADVANTAGE", ["real", "real"], [[decisions], [decisions]], "real", [2 * decisions], false),
+    ("SLOPES", ["real", "real", "real", "real", "real", "real"], [[29], [29], [], [], [], []], "real", [30], false),
+    ("GRADIENT", ["real", "real", "real"], [[], [decisions], [decisions]], "real", [], false),
+    ("DIVISOR", ["real", "real"], [[960], []], "real", [], false),
+    ("ADAM", ["real", "real", "real", "real", "real", "integer"], [[], [], [], [], [], []], "real", [3], true),
+] %}

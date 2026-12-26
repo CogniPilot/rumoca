@@ -163,31 +163,26 @@ impl Session {
         exclude_uri: Option<&str>,
     ) -> usize {
         let mut desired_docs: IndexMap<String, Document> = IndexMap::new();
+        let mut detached_docs = IndexMap::new();
         for document in documents {
             let uri = document.uri.clone();
-            if exclude_uri.is_some_and(|excluded| same_path(&uri, excluded)) {
-                let mut source_root_keys = IndexSet::new();
-                source_root_keys.insert(source_set_id.to_string());
-                self.cache_detached_source_root_document(&uri, document, source_root_keys);
-                continue;
-            }
-            if self
-                .documents
-                .get(&uri)
-                .is_some_and(|existing| !existing.content.is_empty())
+            if exclude_uri.is_some_and(|excluded| same_path(&uri, excluded))
+                || self
+                    .documents
+                    .get(&uri)
+                    .is_some_and(|existing| !existing.content.is_empty())
             {
-                let mut source_root_keys = IndexSet::new();
-                source_root_keys.insert(source_set_id.to_string());
-                self.cache_detached_source_root_document(&uri, document, source_root_keys);
-                continue;
+                detached_docs.insert(uri, document);
+            } else {
+                desired_docs.insert(uri, document);
             }
-
-            desired_docs.insert(uri, document);
         }
         let inserted_uris: IndexSet<String> = desired_docs.keys().cloned().collect();
 
         if let Some(previous_uris) = self.source_set_uris(source_set_id)
             && previous_uris == &inserted_uris
+            && self.source_root_kind(source_set_id) == Some(kind)
+            && self.detached_source_root_documents_match(source_set_id, &detached_docs)
         {
             let unchanged = desired_docs.iter().all(|(uri, desired)| {
                 self.documents
@@ -201,6 +196,12 @@ impl Session {
         }
 
         let revision = self.bump_revision();
+        self.drop_detached_source_root_membership(source_set_id);
+        for (uri, document) in detached_docs {
+            let mut source_root_keys = IndexSet::new();
+            source_root_keys.insert(source_set_id.to_string());
+            self.cache_detached_source_root_document(&uri, document, source_root_keys);
+        }
         let previous_uris = self
             .source_set_uris(source_set_id)
             .cloned()
@@ -245,6 +246,29 @@ impl Session {
         }
         self.mark_source_root_graph_changed();
         inserted_count
+    }
+
+    fn detached_source_root_documents_match(
+        &self,
+        source_set_id: &str,
+        desired: &IndexMap<String, Document>,
+    ) -> bool {
+        // Live overlays contribute their declarations through root membership,
+        // even when the set of attached files is unchanged.
+        let mut count = 0;
+        for backing in self.detached_source_root_documents.values() {
+            if !backing.source_root_keys.contains(source_set_id) {
+                continue;
+            }
+            let Some(doc) = desired.get(&backing.document.uri) else {
+                return false;
+            };
+            if !source_root_document_matches(&backing.document, doc) {
+                return false;
+            }
+            count += 1;
+        }
+        count == desired.len()
     }
 
     /// Tolerantly load one source-root path into a parsed source-set.

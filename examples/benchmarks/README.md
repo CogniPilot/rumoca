@@ -2,6 +2,9 @@
 
 This directory contains reproducible comparison scripts for the example models.
 
+See [robot training and physics comparisons](robot-comparisons.md) for
+the MuJoCo Warp and NablaEngine baselines, timing rules and remaining checks.
+
 ## Benchmark commands and environments
 
 Use a Cargo xtask command to run repository benchmarks and report timings and
@@ -31,6 +34,9 @@ Run with `nix develop .#python --command cargo xtask …` when the reference
 needs that shell. Keep environment-specific setup out of the benchmark's
 numerical comparison, and keep the same Cargo entry point available with
 equivalent dependencies installed outside Nix.
+
+Start with [two PPO walkthroughs on MuJoCo Warp 4.1](robot-rl.md) to compare
+Pollen's released MicroDuck checkpoint and the AgiBot SONIC 089 task.
 
 ## MicroDuck training
 

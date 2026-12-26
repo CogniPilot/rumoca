@@ -228,6 +228,17 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
         }
 {%- endmacro %}
 
+{%- macro ordered_primal_matrix_product(dst, lhs, rhs, rows, inner, columns) %}
+    for (size_t i=0; i<{{ rows }}; ++i) for (size_t j=0; j<{{ columns }}; ++j) {
+        /* The first term is its own sum; an empty dot is +0.0. */
+        double sum=0.0;
+        for (size_t k=0; k<{{ inner }}; ++k) {
+            double t=({{ lhs }})[i*{{ inner }}+k]*({{ rhs }})[k*{{ columns }}+j];
+            sum = k ? sum+t : t;
+        }
+        ({{ dst }})[i*{{ columns }}+j]=sum;
+    }
+{%- endmacro %}
 {%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none, outline=none, outline_workspace=none) %}
 {%- if op.passed_away is defined and op.passed_away %}
 {#- A pure call reads this range where its values already are. #}
@@ -344,12 +355,8 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- endfor %}
         for (size_t l=0; l<{{ w }}; ++l) r[z+l] = p[l];
     }
-{%- elif op.kind == "MatrixMultiply" and op.lanes == 1 %}    for (size_t i=0; i<{{ op.rows }}; ++i) for (size_t j=0; j<{{ op.columns }}; ++j) {
-        /* The first term is its own sum; an empty dot is +0.0. */
-        double sum=0.0;
-        for (size_t k=0; k<{{ op.inner }}; ++k) { double t=r[{{ op.lhs_start }}+i*{{ op.inner }}+k]*r[{{ op.rhs_start }}+k*{{ op.columns }}+j]; sum = k ? sum+t : t; }
-        r[{{ op.dst }}+i*{{ op.columns }}+j]=sum;
-    }
+{%- elif op.kind == "MatrixMultiply" and op.lanes == 1 %}
+{{ ordered_primal_matrix_product("r+" ~ op.dst, "r+" ~ op.lhs_start, "r+" ~ op.rhs_start, op.rows, op.inner, op.columns) }}
 {%- elif op.kind == "TensorTranspose" and op.lanes == 1 %}    for (size_t i=0; i<{{ op.rows }}; ++i) for (size_t j=0; j<{{ op.columns }}; ++j) for (size_t k=0; k<{{ op.element_width }}; ++k)
         r[{{ op.dst }}+(i*{{ op.columns }}+j)*{{ op.element_width }}+k]=r[{{ op.src_start }}+(j*{{ op.rows }}+i)*{{ op.element_width }}+k];
 {%- elif op.kind == "TensorFill" %}    for (size_t k=0; k<{{ op.count }}; ++k) for (size_t l=0; l<{{ op.lanes }}; ++l) r[{{ op.dst }}+k*{{ op.lanes }}+l] = r[{{ op.value_start }}+l];

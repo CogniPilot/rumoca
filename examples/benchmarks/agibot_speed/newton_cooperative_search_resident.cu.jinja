@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: Apache-2.0
+// Blocked scheduling follows MuJoCo Warp 4.1.0, block_cholesky.py and solver.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_cooperative_search_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+using sonic_warp::Launch1;
+using sonic_warp::Tensor;
+constexpr int width = 16, padded = 64, dofs = 61, lanes = 32;
+constexpr int product_stride = width + 1;
+constexpr unsigned full_warp = 0xffffffffu;
+
+struct alignas(16) Work {
+    float diagonal[width * width];
+#ifdef RMC_CACHE_SEARCH_PANELS
+    // The packed factorization scratch becomes a padded vector tile during the solve.
+    float panel[width * product_stride];
+    float panels[6][width * product_stride];
+    __device__ float* vector_tile() { return panel; }
+#else
+    float panel[width * width];
+    float left[width * product_stride];
+    float right[width * product_stride];
+    __device__ float* vector_tile() { return left; }
+#endif
+    float gradient[padded];
+    float solution[padded];
+    float reciprocal[padded];
+#ifndef RMC_CACHE_SEARCH_PANELS
+    float first_panels[2][width * product_stride];
+#endif
+};
+#ifdef RMC_CACHE_SEARCH_PANELS
+static_assert(padded == 4 * width && sizeof(Work) == 9408);
+
+// Strictly upper block triangle, column by column.
+__device__ constexpr int panel_index(int row, int col)
+{
+    const int column = col / width;
+    return column * (column - 1) / 2 + row / width;
+}
+#else
+static_assert(sizeof(Work) <= 7504);
+#endif
+
+template<typename T>
+__device__ T* world_data(Tensor<T> tensor, int world)
+{
+    return reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + world * tensor.strides[0]);
+}
+
+__device__ float scale_entry(float entry, float scale)
+{
+    const float operands[] = {entry, scale};
+    const void* in[] = {operands};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_SCALE(in, out, nullptr) ? NAN : result;
+}
+
+__device__ float eliminate(float entry, float first, float second)
+{
+    const float operands[] = {entry, first, second};
+    const void* in[] = {operands};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_ELIMINATE(in, out, nullptr) ? NAN : result;
+}
+
+__device__ float subtract_product(const float* a, const float* b, float base)
+{
+    const void* in[] = {a, b, &base};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_PRODUCT(in, out, nullptr) ? NAN : result;
+}
+
+__device__ float accumulate_product(float a, float b, float prior)
+{
+    const void* in[] = {&a, &b, &prior};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_ACCUMULATE(in, out, nullptr) ? NAN : result;
+}
+
+__device__ float subtract_sum(float base, float sum)
+{
+    const void* in[] = {&base, &sum};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_SUBTRACT_SUM(in, out, nullptr) ? NAN : result;
+}
+
+__device__ void factor_pivot(float entry, float (&values)[2])
+{
+    const void* in[] = {&entry};
+    void* out[] = {values};
+    if (RMC_NEWTON_SEARCH_PIVOT(in, out, nullptr)) values[0] = values[1] = NAN;
+}
+
+__device__ float inverse_diagonal(float diagonal)
+{
+    const void* in[] = {&diagonal};
+    float result;
+    void* out[] = {&result};
+    return RMC_NEWTON_SEARCH_RECIPROCAL(in, out, nullptr) ? NAN : result;
+}
+
+template<int stride = width>
+__device__ void load_tile(float* tile, const float* source, int row, int col, bool transpose)
+{
+    // The padded matrix and 16-column tile boundaries align each four-float load.
+    constexpr int span = 4;
+    for (int cell = threadIdx.x * span; cell < width * width; cell += lanes * span) {
+        const int i = cell / width, j = cell % width;
+        const auto v = *reinterpret_cast<const float4*>(source + (row + i) * padded + col + j);
+        if (transpose) {
+            tile[(j + 0) * stride + i] = v.x;
+            tile[(j + 1) * stride + i] = v.y;
+            tile[(j + 2) * stride + i] = v.z;
+            tile[(j + 3) * stride + i] = v.w;
+        } else if constexpr (stride % span == 0) {
+            *reinterpret_cast<float4*>(tile + i * stride + j) = v;
+        } else {
+            float* out = tile + i * stride + j;
+            out[0] = v.x;
+            out[1] = v.y;
+            out[2] = v.z;
+            out[3] = v.w;
+        }
+    }
+    __syncwarp();
+}
+
+__device__ void store_tile(float* destination, const float* tile, int row, int col)
+{
+    constexpr int span = 4;
+    for (int cell = threadIdx.x * span; cell < width * width; cell += lanes * span) {
+        const int i = cell / width, j = cell % width;
+        auto* out = destination + (row + i) * padded + col + j;
+        if (row != col || i <= j) {
+            *reinterpret_cast<float4*>(out) = *reinterpret_cast<const float4*>(tile + cell);
+        } else if (i < j + span) {
+            #pragma unroll
+            for (int k = 1; k < span; ++k) {
+                if (i <= j + k) out[k] = tile[cell + k];
+            }
+        }
+    }
+    __syncwarp();
+}
+
+template<bool right = false>
+__device__ const float* factor_panel(Work& work, const float* factor, int row, int col)
+{
+#ifdef RMC_CACHE_SEARCH_PANELS
+    return work.panels[panel_index(row, col)];
+#else
+    if (row == 0 && col < 3 * width) return work.first_panels[col / width - 1];
+    float* scratch = right ? work.right : work.left;
+    load_tile<product_stride>(scratch, factor, row, col, true);
+    return scratch;
+#endif
+}
+
+__device__ void keep_panel(Work& work, int row, int col)
+{
+#ifdef RMC_CACHE_SEARCH_PANELS
+    auto* transposed = work.panels[panel_index(row, col)];
+#else
+    if (row != 0 || col >= 3 * width) return;
+    auto* transposed = work.first_panels[col / width - 1];
+#endif
+    for (int cell = threadIdx.x; cell < width * width; cell += lanes) {
+        const int i = cell / width, j = cell % width;
+        transposed[j * product_stride + i] = work.panel[cell];
+    }
+    __syncwarp();
+}
+
+__device__ void subtract_panel(const float* left, const float* right, float* destination,
+                              bool symmetric)
+{
+    constexpr int rows = 4, columns = 2;
+    const int row = (threadIdx.x / (width / columns)) * rows;
+    const int column = (threadIdx.x % (width / columns)) * columns;
+    left += row * product_stride;
+    right += column * product_stride;
+    float sums[rows][columns] = {};
+    #pragma unroll
+    for (int k = 0; k < width; ++k) {
+        float rhs[columns];
+        #pragma unroll
+        for (int j = 0; j < columns; ++j)
+            rhs[j] = right[j * product_stride + k];
+        #pragma unroll
+        for (int i = 0; i < rows; ++i) {
+            const float lhs = left[i * product_stride + k];
+            #pragma unroll
+            for (int j = 0; j < columns; ++j)
+                sums[i][j] = accumulate_product(lhs, rhs[j], sums[i][j]);
+        }
+    }
+    #pragma unroll
+    for (int i = 0; i < rows; ++i) {
+        #pragma unroll
+        for (int j = 0; j < columns; ++j) {
+            if (!symmetric || row + i <= column + j) {
+                float& entry = destination[(row + i) * width + column + j];
+                entry = subtract_sum(entry, sums[i][j]);
+            }
+        }
+    }
+    __syncwarp();
+}
+
+__device__ void factor_tile(Work& work)
+{
+    const int lane = threadIdx.x;
+    if (lane < width) {
+        constexpr unsigned columns = (1u << width) - 1;
+        float col[width];
+        #pragma unroll
+        for (int row = 0; row < width; ++row)
+            col[row] = work.diagonal[row * width + lane];
+        #pragma unroll
+        for (int pivot = 0; pivot < width; ++pivot) {
+            float values[2];
+            // Broadcast the pivot before the Modelica operators to keep the lanes in step.
+            factor_pivot(__shfl_sync(columns, col[pivot], pivot), values);
+            const float scaled = scale_entry(col[pivot], values[0]);
+            col[pivot] = lane == pivot ? values[1] : scaled;
+            #pragma unroll
+            for (int row = pivot + 1; row < width; ++row) {
+                const float left = __shfl_sync(columns, col[pivot], row);
+                // Entries in finished columns are private and never used as pivots.
+                col[row] = eliminate(col[row], left, col[pivot]);
+            }
+        }
+        #pragma unroll
+        for (int row = 0; row < width; ++row)
+            work.diagonal[row * width + lane] = col[row];
+    }
+    __syncwarp();
+}
+
+__device__ void solve_panel(Work& work, const float* reciprocal)
+{
+    const int lane = threadIdx.x;
+    if (lane < width) {
+        float col[width];
+        #pragma unroll
+        for (int row = 0; row < width; ++row)
+            col[row] = work.panel[row * width + lane];
+        #pragma unroll
+        for (int pivot = 0; pivot < width; ++pivot) {
+            col[pivot] = scale_entry(col[pivot], reciprocal[pivot]);
+            #pragma unroll
+            for (int row = pivot + 1; row < width; ++row)
+                col[row] = eliminate(col[row], work.diagonal[pivot * width + row], col[pivot]);
+        }
+        #pragma unroll
+        for (int row = 0; row < width; ++row)
+            work.panel[row * width + lane] = col[row];
+    }
+    __syncwarp();
+}
+
+__device__ void factor_augmented(Work& work, const float* hessian, float* factor)
+{
+    for (int current = 0; current < padded; current += width) {
+        load_tile(work.diagonal, hessian, current, current, false);
+        if (current + width == padded && threadIdx.x < width) {
+            const int i = threadIdx.x;
+            work.diagonal[i * width + width - 1] = i < width - 1 ? work.gradient[current + i] : 1.0e30f;
+        }
+        __syncwarp();
+        for (int j = 0; j < current; j += width) {
+            const auto* panel = factor_panel(work, factor, j, current);
+            subtract_panel(panel, panel, work.diagonal, true);
+        }
+        factor_tile(work);
+        if (threadIdx.x < width) {
+            const int lane = threadIdx.x;
+            work.reciprocal[current + lane] = inverse_diagonal(work.diagonal[lane * width + lane]);
+        }
+        if (current + width == padded && threadIdx.x < width - 1)
+            work.solution[current + threadIdx.x] = work.diagonal[threadIdx.x * width + width - 1];
+        store_tile(factor, work.diagonal, current, current);
+        for (int col = current + width; col < padded; col += width) {
+            load_tile(work.panel, hessian, current, col, false);
+            if (col + width == padded && threadIdx.x < width)
+                work.panel[threadIdx.x * width + width - 1] = work.gradient[current + threadIdx.x];
+            __syncwarp();
+            for (int j = 0; j < current; j += width) {
+                const auto* left = factor_panel(work, factor, j, current);
+                const auto* right = factor_panel<true>(work, factor, j, col);
+                subtract_panel(left, right, work.panel, false);
+            }
+            solve_panel(work, work.reciprocal + current);
+            keep_panel(work, current, col);
+            if (col + width == padded && threadIdx.x < width)
+                work.solution[current + threadIdx.x] = work.panel[threadIdx.x * width + width - 1];
+            store_tile(factor, work.panel, current, col);
+        }
+    }
+}
+
+template<bool forward>
+__device__ void triangular_vector(Work& work, int start)
+{
+    const int lane = threadIdx.x;
+    if (lane < width) {
+        constexpr unsigned rows = (1u << width) - 1;
+        float value = work.solution[start + lane];
+        #pragma unroll
+        for (int iteration = 0; iteration < width; ++iteration) {
+            const int pivot = forward ? iteration : width - 1 - iteration;
+            const float pivot_input = __shfl_sync(rows, value, pivot);
+            const float pivot_value = scale_entry(pivot_input, work.reciprocal[start + pivot]);
+            const float factor = forward ? work.diagonal[pivot * width + lane]
+                                         : work.vector_tile()[pivot * product_stride + lane];
+            const float updated = eliminate(value, factor, pivot_value);
+            if (forward ? lane > pivot : lane < pivot) value = updated;
+            if (lane == pivot) value = pivot_value;
+        }
+        work.solution[start + lane] = value;
+    }
+    __syncwarp();
+}
+
+template<bool forward>
+__device__ const float* vector_panel(Work& work, const float* factor, int current, int previous)
+{
+#ifdef RMC_CACHE_SEARCH_PANELS
+    // Factorization fills the upper panels. For a reused factor the forward solve fills them.
+    if constexpr (forward) {
+        auto* tile = work.panels[panel_index(previous, current)];
+        load_tile<product_stride>(tile, factor, previous, current, true);
+        return tile;
+    }
+    const auto* transposed = work.panels[panel_index(current, previous)];
+    for (int cell = threadIdx.x; cell < width * width; cell += lanes) {
+        const int i = cell / width, j = cell % width;
+        work.vector_tile()[i * product_stride + j] = transposed[j * product_stride + i];
+    }
+    __syncwarp();
+#else
+    load_tile<product_stride>(work.left, factor, forward ? previous : current,
+                              forward ? current : previous, forward);
+#endif
+    return work.vector_tile();
+}
+
+template<bool forward>
+__device__ void substitute(Work& work, const float* factor)
+{
+    for (int i = 0; i < padded; i += width) {
+        const int current = forward ? i : padded - width - i;
+        for (int previous = forward ? 0 : current + width;
+             previous < (forward ? current : padded); previous += width) {
+            const auto* panel = vector_panel<forward>(work, factor, current, previous);
+            if (threadIdx.x < width) {
+                float& value = work.solution[current + threadIdx.x];
+                value = subtract_product(panel + threadIdx.x * product_stride,
+                                         work.solution + previous, value);
+            }
+            __syncwarp();
+        }
+        if constexpr (forward) {
+            load_tile(work.diagonal, factor, current, current, false);
+            if (threadIdx.x < width) {
+                const int lane = threadIdx.x;
+                work.reciprocal[current + lane] = inverse_diagonal(work.diagonal[lane * width + lane]);
+            }
+            __syncwarp();
+        } else {
+            // Transpose so the lanes load a pivot's coefficients contiguously.
+            load_tile<product_stride>(work.vector_tile(), factor, current, current, true);
+        }
+        triangular_vector<forward>(work, current);
+    }
+}
+
+__device__ void publish(const Work& work, float* search, float* squared, float* decrement)
+{
+    const int lane = threadIdx.x;
+    const int64_t point = lane + 1;
+    float terms[2];
+    const void* in[] = {work.gradient, work.solution, &point};
+    void* out[] = {terms};
+    if (RMC_NEWTON_SEARCH_TERMS(in, out, nullptr)) terms[0] = terms[1] = NAN;
+    search[lane] = -work.solution[lane];
+    if (lane + lanes < dofs)
+        search[lane + lanes] = -work.solution[lane + lanes];
+    for (int offset = lanes / 2; offset > 0; offset /= 2) {
+        terms[0] += __shfl_down_sync(full_warp, terms[0], offset);
+        terms[1] += __shfl_down_sync(full_warp, terms[1], offset);
+    }
+    if (lane == 0) {
+        *squared = terms[0];
+        *decrement = terms[1];
+    }
+}
+
+__device__ void solve(int world, bool reuse, Tensor<float> gradient, Tensor<float> hessian,
+                      Tensor<float> factor, Tensor<float> search, Tensor<float> squared,
+                      Tensor<float> decrement)
+{
+    extern __shared__ __align__(16) unsigned char shared[];
+    auto& work = *reinterpret_cast<Work*>(shared);
+    auto* upper = world_data(factor, world);
+    const auto* g = world_data(gradient, world);
+    for (int i = threadIdx.x; i < padded; i += lanes) {
+        work.gradient[i] = i < dofs ? g[i] : 0.0f;
+        work.solution[i] = reuse ? work.gradient[i] : 0.0f;
+    }
+    __syncwarp();
+    if (reuse) substitute<true>(work, upper);
+    else factor_augmented(work, world_data(hessian, world), upper);
+    substitute<false>(work, upper);
+    publish(work, world_data(search, world), world_data(squared, world), world_data(decrement, world));
+}
+}
+
+#ifdef RMC_CACHE_SEARCH_PANELS
+extern "C" {
+__device__ __constant__ unsigned SonicCachedPanelBytes = sizeof(Work);
+}
+#endif
+
+extern "C" __global__ __launch_bounds__(32) void sonic_newton_cooperative_initial(
+    Launch1 dim, Tensor<int>, Tensor<bool> done, Tensor<float> gradient, Tensor<float> hessian,
+    Tensor<float> factor, Tensor<float> search, Tensor<float> squared, Tensor<float> decrement)
+{
+    const int world = blockIdx.x;
+    if (world >= dim.shape[0] || *world_data(done, world)) return;
+    solve(world, false, gradient, hessian, factor, search, squared, decrement);
+}
+
+extern "C" __global__ __launch_bounds__(32) void sonic_newton_cooperative_stable(
+    Launch1 dim, Tensor<int>, Tensor<bool> done, Tensor<float> gradient, Tensor<float> hessian,
+    Tensor<int> quadratic, Tensor<int> changed, Tensor<float> factor, Tensor<float> search,
+    Tensor<float> squared, Tensor<float> decrement)
+{
+    const int world = blockIdx.x;
+    if (world >= dim.shape[0] || *world_data(done, world) || *world_data(changed, world) == 0) return;
+    solve(world, *world_data(quadratic, world) == 0, gradient, hessian, factor, search, squared, decrement);
+}

@@ -22,6 +22,7 @@ pub(super) fn validate(
     model: &rumoca_ir_solve::SolveModel,
     manifest: &TargetManifest,
     capabilities: &TargetCapabilities,
+    calls: rumoca_phase_codegen::CudaLaneCalls<'_>,
 ) -> Result<()> {
     // The lane kernels run a staged refresh made of exact-assignment stages
     // themselves (`solve_blocks.lanes.refresh`) and one that retains
@@ -75,7 +76,8 @@ pub(super) fn validate(
     if let Some(limit) = capabilities_ref.and_then(|caps| caps.max_lane_workspace_cells)
         && let Some(owner) = model.pure_calls.owners().first()
     {
-        let cells = rumoca_phase_codegen::lane_workspace(&model.pure_calls)
+        let cells = calls
+            .workspace(&model.pure_calls)
             .map(|workspace| workspace.cells as u64);
         if cells.is_none_or(|cells| cells > limit) {
             let size = cells.map_or_else(|| "unbounded".to_string(), |cells| cells.to_string());

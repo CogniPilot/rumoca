@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_CONTACT" %}
+{%- set signatures = [
+    ("ROW", ["real", "real", "real", "real", "real", "real", "real", "real", "real", "boolean", "boolean"],
+     [[], [], [], [], [], [], [], [2], [5], [], []], "real", [3], false),
+    ("VELOCITY", ["real", "real", "real"], [[], [], []], "real", [], false),
+    ("PAIR_WEIGHT", ["real", "real"], [[], []], "real", [], false),
+] %}
+{%- set scalar_binary_operators = {"PAIR_WEIGHT": "add"} %}
+{%- set operation_sequences = {"VELOCITY": ["load", "load", "load", "native", "store"]} %}

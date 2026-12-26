@@ -123,6 +123,33 @@ impl Fixture {
         fixture
     }
 
+    fn bin_boundaries() -> Self {
+        let mut fixture = Self {
+            components: 1,
+            keys: Vec::new(),
+            values: Vec::new(),
+            initial: Vec::new(),
+        };
+        // Test every finite exponent, both signs and the subnormal split.
+        // Cancellation exposes a low bin that would otherwise round away.
+        for exponent in 0..255u32 {
+            for sign in [0, 1 << 31] {
+                for fraction in [0, 1, 131071, 131072, 131073, 0x3fffff, 0x7ffffe, 0x7fffff] {
+                    let value = f32::from_bits(sign | (exponent << 23) | fraction);
+                    for distance in [0, 13, 26, 39] {
+                        let shifted = exponent.saturating_sub(distance);
+                        let tail = f32::from_bits(sign | (shifted << 23) | fraction);
+                        let key = (fixture.initial.len() as i64) << 32;
+                        fixture.keys.extend([key, key | 1, key | 2]);
+                        fixture.values.extend([value, tail, -value]);
+                        fixture.initial.push(0.0);
+                    }
+                }
+            }
+        }
+        fixture
+    }
+
     fn verify_exact(&self, published: &[f32]) -> io::Result<()> {
         let width = self.components as usize;
         let mut sums = vec![0.0f64; self.initial.len()];
@@ -361,6 +388,11 @@ fn main() -> io::Result<()> {
             }
             compared += expected.len();
         }
+        let boundaries = Fixture::bin_boundaries();
+        let actual = boundaries.run(&stream, None)?;
+        let expected = reference.replay(&boundaries, &stream, None)?;
+        compare_bits(&actual, &expected)?;
+        compared += expected.len();
         println!("Matched {compared} Binary32 destinations bitwise against native Warp 1.20.1");
     }
     Ok(())

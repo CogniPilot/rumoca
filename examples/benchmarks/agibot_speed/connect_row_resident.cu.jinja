@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+// Body-connect row scheduling follows MuJoCo Warp 4.1.0, constraint.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "connect_row_owners.cuh"
+
+namespace {
+constexpr unsigned BODIES = 47;
+constexpr unsigned DOFS = 61;
+constexpr unsigned ANCESTOR_STRIDE = 64;
+constexpr unsigned CONNECTIONS = 6;
+constexpr unsigned ROWS = 448;
+constexpr unsigned PACKED = 10640;
+constexpr int EQUALITY = 0;
+static_assert(CONNECTIONS * 3 <= ROWS && CONNECTIONS * 3 * DOFS <= PACKED);
+
+struct Support {
+    int64_t first, second;
+
+    __device__ bool remaining() const { return first >= 0 || second >= 0; }
+
+    __device__ int advance(const int* parent) {
+        const int64_t a = first >= 0 ? parent[first] : -1;
+        const int64_t b = second >= 0 ? parent[second] : -1;
+        const void* in[] = {&first, &second, &a, &b};
+        int64_t next[3];
+        void* out[] = {next};
+        if (RMC_CONNECT_ADVANCE(in, out, nullptr)) return -1;
+        first = next[1];
+        second = next[2];
+        return int(next[0]);
+    }
+};
+
+__device__ int support_width(Support chain, const int* parent, int* members = nullptr) {
+    int width = 0;
+    while (chain.remaining()) {
+        if (width >= DOFS) return -1;
+        const int member = chain.advance(parent);
+        if (member < 0) return -1;
+        if (members) members[width] = member;
+        ++width;
+    }
+    return width;
+}
+
+struct Body {
+    unsigned index;
+    const float* center;
+    const float* motion;
+    float point[3];
+
+    __device__ bool bind(int object, const int* weld, const int* root, const float* positions,
+                         const float* orientations, const float* centers, const float* velocities,
+                         const float* local) {
+        index = weld[object];
+        center = centers + 3 * root[index];
+        motion = velocities + 6 * index;
+        const void* in[] = {positions + 3 * object, orientations + 4 * object, local};
+        void* out[] = {point};
+        return !RMC_CONNECT_ANCHOR(in, out, nullptr);
+    }
+};
+
+struct Axes {
+    const int *joint_type, *joint_start, *body, *joint, *ancestor;
+    const float *speed, *axes, *body_velocity, *derivative;
+
+    __device__ bool column(int64_t dof, const Body& a, const Body& b, float* partial, float* values) const {
+        const int64_t kind = joint_type[joint[dof]], start = joint_start[joint[dof]];
+        const void* axis_id[] = {&kind, &start, &dof};
+        bool rotation;
+        void* axis_kind[] = {&rotation};
+        if (RMC_CONNECT_ROTATION(axis_id, axis_kind, nullptr)) return false;
+        const bool affects_a = ancestor[ANCESTOR_STRIDE * a.index + dof] != 0;
+        const bool affects_b = ancestor[ANCESTOR_STRIDE * b.index + dof] != 0;
+        const void* in[] = {
+            axes + 6 * dof, derivative + 6 * dof, body_velocity + 6 * body[dof],
+            a.point, b.point, a.center, b.center, a.motion, b.motion, partial,
+            speed + dof, &affects_a, &affects_b, &rotation,
+        };
+        void* out[] = {values};
+        if (RMC_CONNECT_COLUMN(in, out, nullptr)) return false;
+        #pragma unroll
+        for (int i = 0; i < 6; ++i) partial[i] = values[3 + i];
+        return true;
+    }
+};
+}
+
+{% for warp in [false, true] %}
+extern "C" __global__ __launch_bounds__({{ 32 if warp else 256 }})
+void SonicConnectRows{{ "Warp" if warp else "" }}(
+    const int* root, const int* weld, const int* dof_count, const int* dof_start, const float* weight,
+    const int* joint_type, const int* joint_start, const int* dof_body, const int* dof_joint,
+    const int* parent, const int* ancestor, const int* object1, const int* object2, const float* solref,
+    const float* solimp, const float* local, const int* connect, const int* active, const float* speed,
+    const float* positions, const float* orientations, const float* centers, const float* axes,
+    const float* body_velocity, const float* derivative, const float* timestep, bool reference_safe,
+    int* ne, int* start, int64_t* start_wide, int* width, int64_t* width_wide,
+    int* head, int64_t* head_wide, int* size, int64_t* size_wide,
+    int* columns_word, int64_t* columns, float* jacobian, int* type, int* id, float* position,
+    float* margin, float* diagonal, float* velocity, float* reference, float* friction_loss,
+    int* status, unsigned worlds)
+{
+    // Body topology is shared. Activation and deterministic packing vary by world.
+    __shared__ int widths[CONNECTIONS];
+{% if warp %}
+    // A warp owns one connection for a tile of worlds. Its ordered support
+    // comes from the same Modelica traversal used to count the columns.
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned slot = blockIdx.y;
+    __shared__ int parents[DOFS], members[DOFS];
+    for (unsigned i = threadIdx.x; i < DOFS; i += blockDim.x) parents[i] = parent[i];
+    __syncwarp();
+{% endif %}
+    if (threadIdx.x < CONNECTIONS) {
+        const int eq = connect[threadIdx.x];
+        const int a = weld[object1[eq]], b = weld[object2[eq]];
+        const Support chain{dof_start[a] + dof_count[a] - 1, dof_start[b] + dof_count[b] - 1};
+{% if warp %}
+        widths[threadIdx.x] = support_width(chain, parents, threadIdx.x == slot ? members : nullptr);
+{% else %}
+        widths[threadIdx.x] = support_width(chain, parent);
+{% endif %}
+    }
+{% if warp %}
+    __syncwarp();
+{% else %}
+    __syncthreads();
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned world = worker / CONNECTIONS, slot = worker % CONNECTIONS;
+{% endif %}
+    if (world >= worlds) return;
+    active += world * CONNECTIONS;
+    const int eq = connect[slot];
+    int group = 0, offset = 0;
+    for (unsigned i = 0; i < slot; ++i) {
+        if (active[connect[i]]) {
+            if (widths[i] < 0) { atomicExch(status + world, -1); return; }
+            ++group;
+            offset += 3 * widths[i];
+        }
+    }
+    if (slot + 1 == CONNECTIONS) ne[world] = 3 * (group + (active[eq] != 0));
+    if (!active[eq]) return;
+    const int count = widths[slot];
+    const unsigned body_base = world * BODIES, axis_base = world * DOFS;
+    positions += 3 * body_base;
+    orientations += 4 * body_base;
+    centers += 3 * body_base;
+    body_velocity += 6 * body_base;
+    local += 12 * eq;
+    Body a, b;
+    if (count < 0 ||
+        !a.bind(object1[eq], weld, root, positions, orientations, centers, body_velocity, local) ||
+        !b.bind(object2[eq], weld, root, positions, orientations, centers, body_velocity, local + 3)) {
+        atomicExch(status + world, -1);
+        return;
+    }
+{% if not warp %}
+    Support chain{dof_start[a.index] + dof_count[a.index] - 1, dof_start[b.index] + dof_count[b.index] - 1};
+{% endif %}
+    const Axes frame{joint_type, joint_start, dof_body, dof_joint, ancestor, speed + axis_base,
+                     axes + 6 * axis_base, body_velocity, derivative + 6 * axis_base};
+    float partial[6] = {};
+    for (int member = 0; member < count; ++member) {
+        const int dof = {{ "members[member]" if warp else "chain.advance(parent)" }};
+        float values[9];
+        if (dof < 0 || !frame.column(dof, a, b, partial, values)) {
+            atomicExch(status + world, -1);
+            return;
+        }
+        #pragma unroll
+        for (int i = 0; i < 3; ++i) {
+            const unsigned entry = world * PACKED + offset + i * count + member;
+            columns_word[entry] = columns[entry] = dof;
+            jacobian[entry] = values[i];
+        }
+    }
+    float pair[4], properties[7];
+    const void* pair_in[] = {a.point, b.point, weight + 2 * a.index, weight + 2 * b.index};
+    void* pair_out[] = {pair};
+    const void* in[] = {pair, partial, partial + 3, pair + 3, timestep, solref + 2 * eq,
+                        solimp + 5 * eq, &reference_safe};
+    void* out[] = {properties};
+    if (RMC_CONNECT_PAIR(pair_in, pair_out, nullptr) || RMC_CONNECT_ROW(in, out, nullptr)) {
+        atomicExch(status + world, -1);
+        return;
+    }
+    const unsigned block = world * ROWS + group;
+    head[block] = head_wide[block] = 3 * group;
+    size[block] = size_wide[block] = 3;
+    #pragma unroll
+    for (int i = 0; i < 3; ++i) {
+        const unsigned row = world * ROWS + 3 * group + i;
+        start[row] = start_wide[row] = offset + i * count;
+        width[row] = width_wide[row] = count;
+        type[row] = EQUALITY;
+        id[row] = eq;
+        position[row] = properties[4 + i];
+        margin[row] = 0.0f;
+        diagonal[row] = properties[0];
+        velocity[row] = partial[i];
+        reference[row] = properties[1 + i];
+        friction_loss[row] = 0.0f;
+    }
+}
+{% endfor %}

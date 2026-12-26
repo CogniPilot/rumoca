@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+#define RMC_CUDA_KEEP_LONG_FOLDS
+#include "microduck_policy_owners.cuh"
+#undef RMC_CUDA_KEEP_LONG_FOLDS
+
+namespace {
+constexpr unsigned positions = {{ solve.layout.shapes["position"][0] }};
+constexpr unsigned velocities = {{ solve.layout.shapes["velocity"][0] }};
+constexpr unsigned actions = {{ solve.layout.shapes["action"][0] }};
+constexpr unsigned features = {{ solve.layout.shapes["observation"][0] }};
+
+__device__ unsigned lane() { return blockIdx.x * blockDim.x + threadIdx.x; }
+
+template<unsigned count>
+__device__ void gather(const float *source, double (&destination)[count])
+{
+    for (unsigned index = 0; index < count; ++index) destination[index] = source[index];
+}
+}
+
+extern "C" __global__ void microduck_observe(
+    const float *qpos, const float *qvel, double *observations, unsigned worlds)
+{
+    const unsigned world = lane();
+    if (world >= worlds) return;
+    double position[positions], velocity[velocities];
+    gather(qpos + world * positions, position);
+    gather(qvel + world * velocities, velocity);
+    const void *in[] = {position, velocity};
+    double *row = observations + world * features;
+    void *out[] = {row};
+    if (RMC_MICRODUCK_OBSERVE(in, out, nullptr))
+        for (unsigned i = 0; i < features; ++i) row[i] = NAN;
+}
+
+extern "C" __global__ void microduck_target(
+    const double *previous_action, float *target, unsigned action_stride, unsigned worlds, unsigned ticks)
+{
+    const unsigned world = lane();
+    if (world >= worlds) return;
+    const double initial[actions] = {};
+    const void *in[] = {previous_action ? previous_action + world * action_stride : initial};
+    double command[actions];
+    void *out[] = {command};
+    const int error = RMC_MICRODUCK_TARGET(in, out, nullptr);
+    for (unsigned tick = 0; tick < ticks; ++tick) {
+        float *row = target + (tick * worlds + world) * actions;
+        for (unsigned j = 0; j < actions; ++j) row[j] = error ? NAN : static_cast<float>(command[j]);
+    }
+}
+
+// The native integrator packs the final pose and velocity in one per-world output record.
+// The paired reference exposes separate contiguous state arrays.
+extern "C" __global__ void microduck_reward(
+    const float *qpos, const float *qvel, const double *action, const double *previous_action,
+    double *reward, double *terminal, unsigned q_stride, unsigned v_stride,
+    unsigned action_stride, unsigned worlds)
+{
+    const unsigned world = lane();
+    if (world >= worlds) return;
+    double position[positions], velocity[velocities], outcome[2];
+    gather(qpos + world * q_stride, position);
+    gather(qvel + world * v_stride, velocity);
+    const double initial[actions] = {};
+    const void *in[] = {position, velocity, action + world * action_stride,
+                        previous_action ? previous_action + world * action_stride : initial};
+    void *out[] = {outcome};
+    const int error = RMC_MICRODUCK_REWARD(in, out, nullptr);
+    reward[world] = error ? NAN : outcome[0];
+    terminal[world] = error ? NAN : outcome[1];
+}

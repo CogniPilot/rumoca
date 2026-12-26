@@ -613,6 +613,8 @@ def main():
     parser.add_argument("--worlds", type=int, default=16)
     parser.add_argument("--graph-directory", type=Path, help="Write both CUDA graphs for each scene to a new directory")
     parser.add_argument("--training-signals", type=Path, help="Run paired PPO training using the generated policy signals cubin")
+    parser.add_argument("--training-policy", type=Path,
+                        help="Exact learner settings from a pinned MJLab comparison report")
     parser.add_argument("--training-updates", type=int, default=2)
     parser.add_argument("--training-rollout-steps", type=int, default=8)
     parser.add_argument("--training-seed", type=int, default=42)
@@ -625,11 +627,19 @@ def main():
     validate_scatter_arguments(parser, args)
     if args.worlds < 1:
         parser.error("--worlds must be positive")
+    args.training_config = None
+    if args.training_policy is not None:
+        if args.training_signals is None:
+            parser.error("--training-policy requires --training-signals")
+        args.training_config = json.loads(args.training_policy.read_text())
+        if args.training_config["num_steps_per_env"] != args.training_rollout_steps:
+            parser.error("The learner configuration and paired rollout length must agree")
+    minibatches = 4 if args.training_config is None else args.training_config["algorithm"]["num_mini_batches"]
     if args.training_signals is not None and (
         args.training_updates < 1 or args.training_pairs < 1 or args.training_rollout_steps < 2
-        or args.training_rollout_steps * args.worlds % 4
+        or minibatches < 1 or args.training_rollout_steps * args.worlds % minibatches
     ):
-        parser.error("Training requires positive pairs and updates, at least two rollout steps, and four equal minibatches")
+        parser.error("Training requires positive pairs and updates, at least two rollout steps, and equal minibatches")
     if args.profile_graph_step is not None:
         if not 1 <= args.profile_graph_step <= STEPS or args.scene is None:
             parser.error("--profile-graph-step requires one scene and a step in the rollout")

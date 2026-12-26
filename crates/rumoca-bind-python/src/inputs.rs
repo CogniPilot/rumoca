@@ -1,0 +1,176 @@
+//! Ownership of local Python compiler inputs. A directory scan can withdraw
+//! files it loaded from disk, never inline documents or a library source set.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use rumoca_compile::compile::{Session, SessionChange, SessionConfig};
+use rumoca_compile::parsing::collect_compile_unit_source_files;
+use rumoca_compile::source_roots::canonical_path_key;
+
+use crate::PyRuntimeStringError;
+
+pub(crate) enum Source<'a> {
+    File(&'a str),
+    Inline(&'a str),
+}
+
+pub(crate) struct CompileSession {
+    pub(crate) compiler: Session,
+    disk_files: BTreeSet<String>,
+}
+
+impl CompileSession {
+    pub(crate) fn new(config: SessionConfig) -> Self {
+        Self {
+            compiler: Session::new(config),
+            disk_files: BTreeSet::new(),
+        }
+    }
+
+    pub(crate) fn load_local(
+        &mut self,
+        input: Source<'_>,
+        source: &str,
+    ) -> Result<String, PyRuntimeStringError> {
+        let (filename, on_disk) = match input {
+            Source::File(path) => (path, true),
+            Source::Inline(path) => (path, false),
+        };
+        let uri = canonical_path_key(filename);
+        let mut change = SessionChange::default();
+        if Path::new(filename).is_file() {
+            self.scan_siblings(&uri, &mut change)?;
+        }
+        if on_disk {
+            self.disk_files.insert(uri.clone());
+        } else {
+            self.disk_files.remove(&uri);
+        }
+        self.queue_if_changed(&mut change, &uri, source);
+        self.compiler.apply_change(change);
+        Ok(uri)
+    }
+
+    fn scan_siblings(
+        &mut self,
+        requested: &str,
+        change: &mut SessionChange,
+    ) -> Result<(), PyRuntimeStringError> {
+        let files = collect_compile_unit_source_files(Path::new(requested))
+            .map_err(|e| PyRuntimeStringError(format!("Compile-unit error: {e}")))?;
+        let mut seen = BTreeSet::new();
+        for path in files {
+            let uri = canonical_path_key(&path.to_string_lossy());
+            if uri == requested
+                || (self.compiler.get_document(&uri).is_some() && !self.disk_files.contains(&uri))
+            {
+                continue;
+            }
+            let text = fs::read_to_string(&path)
+                .map_err(|e| PyRuntimeStringError(format!("Failed to read {uri}: {e}")))?;
+            self.queue_if_changed(change, &uri, &text);
+            seen.insert(uri);
+        }
+        // Other compile units stay loaded. Only withdraw paths absent on disk.
+        let mut removed = Vec::new();
+        for uri in self.disk_files.difference(&seen) {
+            if uri != requested
+                && !Path::new(uri)
+                    .try_exists()
+                    .map_err(|e| PyRuntimeStringError(format!("Failed to inspect {uri}: {e}")))?
+            {
+                change.remove_file(uri);
+                removed.push(uri.clone());
+            }
+        }
+        for uri in removed {
+            self.disk_files.remove(&uri);
+        }
+        self.disk_files.extend(seen);
+        Ok(())
+    }
+
+    // apply_change processes every entry if any part of the batch changed.
+    fn queue_if_changed(&self, change: &mut SessionChange, uri: &str, text: &str) {
+        if self
+            .compiler
+            .get_document(uri)
+            .is_none_or(|doc| doc.content.as_ref() != text)
+        {
+            change.set_file_text(uri, text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compile_source_in_session;
+    use rumoca_compile::compile::{RecomputePhase, capture_recomputes};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn sibling_edits_reuse_unchanged_documents_and_removals_drop_old_classes() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("rumoca-py-{}-{stamp}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let main = root.join("Main.mo");
+        let dependency = root.join("Part.mo");
+        let independent = root.join("Other.mo");
+        let source = "model Main Part part; end Main;";
+        let part = "model Part Real x; equation x = 1; end Part;";
+        fs::write(&main, source).unwrap();
+        fs::write(&dependency, part).unwrap();
+        fs::write(&independent, "model Other end Other;").unwrap();
+        let load = |inputs: &mut CompileSession| {
+            compile_source_in_session(
+                inputs,
+                source,
+                Some("Main"),
+                Source::File(main.to_str().unwrap()),
+                &[],
+            )
+        };
+        let mut inputs = CompileSession::new(SessionConfig::default());
+        let (_, cold) = capture_recomputes(|| load(&mut inputs).unwrap());
+        assert!(
+            cold.iter()
+                .any(|event| matches!(event.phase, RecomputePhase::Model(_)))
+        );
+        let (_, warm) = capture_recomputes(|| load(&mut inputs).unwrap());
+        assert!(warm.is_empty(), "{warm:?}");
+
+        fs::write(&independent, "model Other Real y = 2; end Other;").unwrap();
+        let (_, edited) = capture_recomputes(|| load(&mut inputs).unwrap());
+        assert_eq!(
+            edited
+                .iter()
+                .filter(|e| e.phase == RecomputePhase::Parse)
+                .count(),
+            1
+        );
+        assert!(
+            !edited
+                .iter()
+                .any(|e| matches!(e.phase, RecomputePhase::Model(_))),
+            "{edited:?}"
+        );
+
+        fs::remove_file(&dependency).unwrap();
+        assert!(load(&mut inputs).is_err());
+        fs::write(&dependency, part).unwrap();
+        load(&mut inputs).unwrap();
+        // An inline overlay now owns the former disk URI.
+        inputs
+            .load_local(Source::Inline(dependency.to_str().unwrap()), part)
+            .unwrap();
+        fs::remove_file(&dependency).unwrap();
+        load(&mut inputs).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+}

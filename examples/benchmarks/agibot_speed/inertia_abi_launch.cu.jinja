@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Launch and tile lifetime conventions adapted from MuJoCo Warp 4.1.0
+// and NVIDIA Warp 1.20.1. Copyright 2025 The Newton Developers.
+// SPDX-FileCopyrightText: Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES.
+
+#include "free_prefix_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+
+constexpr int lane_count = 32;
+constexpr int dofs = 61;
+constexpr int matrix_cells = dofs * dofs;
+
+using sonic_warp::Launch;
+using sonic_warp::Tensor;
+
+template <typename T>
+__device__ T* byte_offset(T* base, size_t offset) {
+    return reinterpret_cast<T*>(reinterpret_cast<char*>(base) + offset);
+}
+
+template <typename Element>
+__device__ Element read_at(const Tensor<Element>& src, int coordinate)
+{
+    if (coordinate < 0)
+        coordinate += src.shape[0];
+
+    return *byte_offset(src.data, coordinate * static_cast<size_t>(src.strides[0]));
+}
+
+}
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Single-axis projection adapted from NVIDIA Warp 1.20.1 native/array.h.
+
+namespace {
+
+struct RowSelector {
+    int start;
+    int stop;
+    int step;
+};
+
+template <typename Array>
+__device__ size_t projection_offset(const Array& array, const RowSelector (&selection)[1])
+{
+    return selection[0].start * static_cast<size_t>(array.strides[0]);
+}
+
+template <typename Element>
+__device__ Element* projected_pointer(Element* data, size_t offset)
+{
+    return reinterpret_cast<Element*>(reinterpret_cast<char*>(data) + offset);
+}
+
+template <typename Array>
+__device__ Array project_row(Array& source, const int& world)
+{
+    constexpr int total_axes = 4;
+    constexpr int indexed_axes = 1;
+    RowSelector selections[indexed_axes] = { {world, world, 1} };
+    for (int axis = 0; axis < indexed_axes; ++axis) {
+        if (selections[axis].start < 0)
+            selections[axis].start += source.shape[axis];
+    }
+
+    const size_t offset = projection_offset(source, selections);
+    Array result(source);
+    result.flags = 0;
+    result.data = projected_pointer(source.data, offset);
+    if (source.grad)
+        result.grad = projected_pointer(source.grad, offset);
+
+    int axis = 0;
+    for (; axis < total_axes - indexed_axes; ++axis) {
+        result.shape[axis] = source.shape[axis + indexed_axes];
+        result.strides[axis] = source.strides[axis + indexed_axes];
+    }
+    for (; axis < total_axes; ++axis) {
+        result.shape[axis] = 0;
+        result.strides[axis] = 0;
+    }
+    result.rank = source.rank - indexed_axes;
+    return result;
+}
+
+}  // namespace
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// One-dimensional register tiling follows NVIDIA Warp 1.20.1 native/tile.h.
+// Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+template <int Cells, int Lanes>
+struct IndexedFragment {
+    static constexpr int slots = (Cells + Lanes - 1) / Lanes;
+    float words[slots];
+
+    __device__ IndexedFragment(float value = 0.0f) {
+        for (int slot = 0; slot < slots; ++slot)
+            words[slot] = value;
+    }
+
+    template <typename Visit>
+    __device__ void apply(Visit visit) {
+        #pragma unroll
+        for (int slot = 0; slot < slots; ++slot) {
+            const int entry = threadIdx.x + slot * Lanes;
+            if (entry >= Cells)
+                break;
+            visit(slot, entry % Cells);
+        }
+    }
+};
+
+template <int Rank>
+struct GatherCoordinate {
+    int indices[Rank];
+    __device__ int operator[](int axis) const { return indices[axis]; }
+    __device__ int& operator[](int axis) { return indices[axis]; }
+    __host__ __device__ static constexpr int size() { return Rank; }
+};
+
+template <int Cells, typename PackedArray, typename Coord>
+__device__ bool gather_index(
+    PackedArray& src, const int* lookup, int axis, Coord offset, Coord coordinate, int64_t& element)
+{
+    int64_t byte_index = 0;
+    #pragma unroll
+    for (int dim = 0; dim < Coord::size(); ++dim) {
+        if (dim == axis) {
+            int index = offset[dim] + lookup[coordinate[dim]];
+            if (index < 0 || index >= src.shape[dim])
+                return false;
+            else
+                byte_index += static_cast<int64_t>(src.strides[dim]) * index;
+        } else {
+            int index = offset[dim] + coordinate[dim];
+            if (index < 0 || index >= src.shape[dim])
+                return false;
+            else
+                byte_index += static_cast<int64_t>(src.strides[dim]) * index;
+        }
+    }
+    element = byte_index / sizeof(float);
+    return true;
+}
+
+template <int Cells, int Lanes, typename PackedArray>
+__device__ auto load_indexed_fragment(PackedArray& packed, const int* lookup, int axis, int offset)
+{
+    auto fragment = IndexedFragment<Cells, Lanes>();
+    const GatherCoordinate<1> origin{ {offset} };
+    fragment.apply([&](int slot, int coordinate) {
+        const GatherCoordinate<1> coordinates{ {coordinate} };
+        int64_t element;
+        if (gather_index<Cells>(packed, lookup, axis, origin, coordinates, element))
+            fragment.words[slot] = packed.data[element];
+        else
+            fragment.words[slot] = 0.0f;
+    });
+    return fragment;
+}
+
+template <typename Element, int Cells, int Lanes, typename Array, typename SharedTile>
+__device__ void load_shared_line(const Array& src, int offset, SharedTile& destination)
+{
+    if (destination.initialized)
+        __syncthreads();
+    const int stride = src.strides[0];
+    const int64_t base = static_cast<int64_t>(offset) * stride;
+    #pragma unroll
+    for (int cell = threadIdx.x; cell < Cells; cell += Lanes) {
+        bool valid = true;
+        if (offset + cell >= src.shape[0])
+            valid = false;
+        destination.data(cell) = valid
+            ? *reinterpret_cast<const Element*>(
+                reinterpret_cast<const char*>(src.data) + base + cell * static_cast<int64_t>(stride))
+            : Element{};
+    }
+    destination.initialized = true;
+    __syncthreads();
+}
+
+template <typename Element, int Cells, int Lanes, typename Array, typename SharedTile>
+__device__ void store_shared_line(Array& dest, int offset, const SharedTile& source)
+{
+    const int stride = dest.strides[0];
+    const int64_t base = static_cast<int64_t>(offset) * stride;
+    #pragma unroll
+    for (int cell = threadIdx.x; cell < Cells; cell += Lanes) {
+        bool valid = true;
+        if (offset + cell >= dest.shape[0])
+            valid = false;
+        if (valid)
+            *reinterpret_cast<Element*>(
+                reinterpret_cast<char*>(dest.data) + base + cell * static_cast<int64_t>(stride)) = source.data(cell);
+    }
+}
+
+template <class Matrix, class Forward>
+__device__ int factor_upper_tile(Forward forward, Matrix& matrix)
+{
+    __shared__ int info[1];
+    if (threadIdx.x == 0)
+        info[0] = 0;
+    __syncthreads();
+    forward(matrix.data.ptr, info);
+    __syncthreads();
+
+    #pragma unroll
+    for (int entry = threadIdx.x; entry < Matrix::Layout::Size; entry += 32) {
+        auto cell = Matrix::Layout::coord_from_linear(entry);
+        if (cell[0] > cell[1])
+            matrix.data(cell) = 0.0;
+    }
+    __syncthreads();
+    return info[0];
+}
+
+template <class Matrix, class Vector, class Forward>
+__device__ Vector& substitute_tile(Forward forward, Matrix& matrix, Vector& rhs, Vector& result)
+{
+    if (result.initialized)
+        __syncthreads();
+    #pragma unroll
+    for (int entry = threadIdx.x; entry < Vector::Layout::Size; entry += 32) {
+        auto coordinate = Vector::Layout::coord_from_linear(entry);
+        result.data(coordinate) = rhs.data(coordinate);
+    }
+    result.initialized = true;
+    __syncthreads();
+
+    __syncthreads();
+    forward(matrix.data.ptr, result.data.ptr);
+    __syncthreads();
+    return result;
+}
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Shared tiles and coordinate layouts adapted from NVIDIA Warp 1.20.1 native/tile.h.
+// SPDX-FileCopyrightText: Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES.
+
+namespace {
+
+class SharedTileArena {
+public:
+    __device__ SharedTileArena() { reset(); }
+
+    __device__ static void reset() {
+        cursor()[threadIdx.x] = 0;
+    }
+
+    __device__ static void* allocate(int bytes)
+    {
+        auto* slots = cursor();
+        extern __shared__ char dynamic_tiles[];
+        constexpr int alignment = 16;
+        const unsigned offset = slots[threadIdx.x] * alignment;
+        const int magnitude = bytes < 0 ? -bytes : bytes;
+        const int sign = bytes < 0 ? -1 : 1;
+        const int rounded = sign * ((magnitude + alignment - 1) / alignment) * alignment;
+        slots[threadIdx.x] += rounded / alignment;
+        return &dynamic_tiles[offset];
+    }
+
+private:
+    __device__ static unsigned* cursor() {
+        __shared__ unsigned slots[32];
+        return slots;
+    }
+};
+
+template <int... Values>
+struct TileAxes {
+    static constexpr int rank = sizeof...(Values);
+    __host__ __device__ static constexpr int dim(int axis) {
+        const int dimensions[] = {Values...};
+        return dimensions[axis];
+    }
+    static constexpr int size() { return (Values * ... * 1); }
+};
+
+template <typename Shape, typename Stride>
+struct StridedLayout {
+    using Coord = GatherCoordinate<Shape::rank>;
+    static constexpr int Size = Shape::size();
+
+    __device__ static Coord coord_from_linear(int linear)
+    {
+        Coord result;
+        #pragma unroll
+        for (int axis = Shape::rank - 1; axis >= 0; --axis) {
+            result[axis] = linear % Shape::dim(axis);
+            linear /= Shape::dim(axis);
+        }
+        return result;
+    }
+
+    __device__ static int index_from_coord(Coord coordinate)
+    {
+        int index = 0;
+        #pragma unroll
+        for (int axis = 0; axis < Shape::rank; ++axis)
+            index += coordinate[axis] * Stride::dim(axis);
+        return index;
+    }
+};
+
+template <typename Element, typename TileLayout, bool OwnsStorage>
+struct SharedTile {
+    using Layout = TileLayout;
+    using Coord = typename Layout::Coord;
+
+    struct Storage {
+        Element* ptr;
+        __device__ Storage(Element* ptr) : ptr(ptr) {}
+        __device__ Element& operator()(Coord coord) { return ptr[Layout::index_from_coord(coord)]; }
+        __device__ const Element& operator()(Coord coord) const { return ptr[Layout::index_from_coord(coord)]; }
+        __device__ Element& operator()(int entry) { return (*this)(Layout::coord_from_linear(entry)); }
+        __device__ const Element& operator()(int entry) const { return (*this)(Layout::coord_from_linear(entry)); }
+    };
+
+    Storage data;
+    Storage grad;
+    bool initialized;
+
+    __device__ SharedTile(Element* data, Element* grad = nullptr, bool initialized = true)
+        : data(data), grad(grad), initialized(initialized) {}
+
+    __device__ ~SharedTile()
+    {
+        if constexpr (OwnsStorage) {
+            if (data.ptr)
+                SharedTileArena::allocate(-Layout::Size * int(sizeof(Element)));
+            if (grad.ptr)
+                SharedTileArena::allocate(-Layout::Size * int(sizeof(Element)));
+        }
+    }
+
+    __device__ SharedTile& operator=(const SharedTile& source)
+    {
+        if constexpr (OwnsStorage) {
+            if (initialized)
+                __syncthreads();
+            #pragma unroll
+            for (int entry = threadIdx.x; entry < Layout::Size; entry += 32) {
+                const auto coordinate = Layout::coord_from_linear(entry);
+                data(coordinate) = source.data(coordinate);
+            }
+            initialized = true;
+            __syncthreads();
+        } else {
+            data.ptr = source.data.ptr;
+            grad.ptr = source.grad.ptr;
+            initialized = source.initialized;
+        }
+        return *this;
+    }
+};
+
+template <typename Element, int Cells>
+using TileLine = SharedTile<Element, StridedLayout<TileAxes<Cells>, TileAxes<1>>, true>;
+
+template <typename Element, int Cells>
+__device__ auto allocate_tile_line()
+{
+    auto* data = static_cast<Element*>(SharedTileArena::allocate(Cells * sizeof(Element)));
+    return TileLine<Element, Cells>(data);
+}
+
+template <typename Element, int Order>
+using TileMatrixView = SharedTile<Element, StridedLayout<TileAxes<Order, Order>, TileAxes<Order, 1>>, false>;
+
+template <typename Element, int Cells, int Order>
+__device__ auto reshape_square(TileLine<Element, Cells>& line)
+{
+    static_assert(Cells == Order * Order);
+    Element* grad = nullptr;
+    if (line.grad.ptr)
+        grad = line.grad.ptr;
+    return TileMatrixView<Element, Order>(line.data.ptr, grad);
+}
+
+}  // namespace
+
+extern "C" __device__ void rumoca_inertia_factor(float*, int*);
+extern "C" __device__ void rumoca_inertia_solve(float*, float*);
+
+#ifdef RMC_INERTIA_COMPACT
+// Mirror the arena's 16-byte rounding for one matrix and two vectors.
+constexpr unsigned tile_bytes(unsigned cells) { return (cells * sizeof(float) + 15u) & ~15u; }
+extern "C" {
+__device__ __constant__ unsigned SonicInertiaCompactBytes =
+    tile_bytes(matrix_cells) + 2 * tile_bytes(dofs);
+}
+#endif
+
+extern "C" __global__ void SonicResidentInertiaAbi(
+    Launch launch, Tensor<int>, Tensor<int>, Tensor<float> mass, Tensor<int>,
+    Tensor<int> lookup, Tensor<int> block_start, Tensor<float> rhs, Tensor<float> output, Tensor<float> factors)
+{
+    SharedTileArena arena;
+    for (size_t index = static_cast<size_t>(blockDim.x) * static_cast<size_t>(blockIdx.x)
+                        + static_cast<size_t>(threadIdx.x);
+         index < launch.size;
+         index += static_cast<size_t>(blockDim.x) * static_cast<size_t>(gridDim.x)) {
+        SharedTileArena::reset();
+#ifndef RMC_INERTIA_COMPACT
+        auto indices = allocate_tile_line<int, matrix_cells>();
+#endif
+        auto dense = allocate_tile_line<float, matrix_cells>();
+        TileMatrixView<float, dofs> matrix = nullptr;
+        auto vector = allocate_tile_line<float, dofs>();
+        auto result = allocate_tile_line<float, dofs>();
+
+        size_t coordinate = index;
+        if (launch.lanes_per_coordinate > 1)
+            coordinate /= launch.lanes_per_coordinate;
+        const int block = coordinate % launch.shape[1];
+        coordinate /= launch.shape[1];
+        const int world = coordinate;
+        const int start = read_at(block_start, block);
+
+#ifdef RMC_INERTIA_COMPACT
+        // The ABI binds a contiguous packed row. Modelica owns the zero sentinel.
+        auto packed_row = project_row(mass, world);
+        if (packed_row.shape[0] != 654 || packed_row.strides[0] != sizeof(float))
+            __trap();
+        #pragma unroll 8
+        for (int cell = threadIdx.x; cell < matrix_cells; cell += lane_count) {
+            const int64_t slot = read_at(lookup, block * matrix_cells + cell);
+            const void* inputs[] = {packed_row.data, &slot};
+            void* outputs[] = {dense.data.ptr + cell};
+            if (RMC_INERTIA_LOAD(inputs, outputs, nullptr) != 0)
+                __trap();
+        }
+#else
+        load_shared_line<int, matrix_cells, lane_count>(lookup, block * matrix_cells, indices);
+        auto packed_row = project_row(mass, world);
+        const auto fragment = load_indexed_fragment<matrix_cells, lane_count>(packed_row, indices.data.ptr, 0, 0);
+        if (dense.initialized)
+            __syncthreads();
+        #pragma unroll
+        for (int slot = 0; slot < decltype(fragment)::slots; ++slot) {
+            const int entry = threadIdx.x + slot * lane_count;
+            if (entry >= matrix_cells)
+                break;
+            dense.data(entry) = fragment.words[slot];
+        }
+#endif
+        dense.initialized = true;
+        __syncthreads();
+        matrix = reshape_square<float, matrix_cells, dofs>(dense);
+
+        const int factor_status = factor_upper_tile(rumoca_inertia_factor, matrix);
+#ifdef RMC_INERTIA_PUBLISH_FACTOR
+        if (factors.data) {
+            const auto factor_row = project_row(factors, world);
+            for (int cell = threadIdx.x; cell < matrix_cells; cell += lane_count)
+                *byte_offset(factor_row.data, cell * static_cast<size_t>(factor_row.strides[0])) = matrix.data.ptr[cell];
+            if (threadIdx.x == 0 && factor_row.shape[0] > matrix_cells)
+                *byte_offset(factor_row.data, matrix_cells * static_cast<size_t>(factor_row.strides[0])) = static_cast<float>(factor_status);
+        }
+#endif
+        auto rhs_row = project_row(rhs, world);
+        load_shared_line<float, dofs, lane_count>(rhs_row, start, vector);
+        result = substitute_tile(rumoca_inertia_solve, matrix, vector, result);
+        auto output_row = project_row(output, world);
+        store_shared_line<float, dofs, lane_count>(output_row, start, result);
+    }
+}

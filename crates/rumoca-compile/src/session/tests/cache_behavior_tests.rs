@@ -806,6 +806,105 @@ fn test_compile_cache_invalidates_when_dependency_changes() {
 }
 
 #[test]
+fn mutual_import_change_reaches_a_model_compiled_second() {
+    // The import graph has a cycle, but the values depend only on A.a.
+    let mut session = Session::default();
+    let a = "package A import B.b; constant Real a = 1; end A;";
+    let roots = "model Warm import A.a; Real x; equation x = a; end Warm;
+                 model Root import B.b; Real y; equation y = b; end Root;";
+    let b = "package B import A.a; constant Real b = a; end B;";
+    session.add_document("a.mo", a).unwrap();
+    session.add_document("b.mo", b).unwrap();
+    session.add_document("models.mo", roots).unwrap();
+    session.compile_model("Warm").unwrap();
+    let before = session.compile_model("Root").unwrap();
+    let changed = a.replace("a = 1", "a = 2");
+    assert!(session.update_document("a.mo", &changed).is_none());
+    session.compile_model("Warm").unwrap();
+    let actual = session.compile_model("Root").unwrap();
+
+    let mut clean = Session::default();
+    clean.add_document("a.mo", &changed).unwrap();
+    clean.add_document("b.mo", b).unwrap();
+    clean.add_document("models.mo", roots).unwrap();
+    let expected = clean.compile_model("Root").unwrap();
+    let expected = &expected.flat.equations[0].residual;
+    assert_ne!(&before.flat.equations[0].residual, expected);
+    assert_eq!(&actual.flat.equations[0].residual, expected);
+}
+
+#[test]
+fn oversized_batch_runs_each_model_once_and_keeps_last_uses() {
+    let mut session = Session::default();
+    let names: Vec<_> = (0..=MAX_SESSION_COMPILE_CACHE_ENTRIES)
+        .map(|index| format!("M{index}"))
+        .collect();
+    let source: String = names
+        .iter()
+        .map(|name| format!("model {name} Real x; equation x = 1; end {name};\n"))
+        .collect();
+    session.add_document("models.mo", &source).unwrap();
+    let mut requests: Vec<_> = names.iter().map(String::as_str).collect();
+    requests.push("M0");
+
+    for expected_builds in [names.len(), 1] {
+        let (results, events) = recompute_log::capture_recomputes(|| {
+            session.compile_models_parallel(&requests).unwrap()
+        });
+        let built = events
+            .iter()
+            .filter(|event| event.phase == RecomputePhase::Model(FailedPhase::Instantiate))
+            .count();
+        assert_eq!(built, expected_builds);
+        assert_eq!(results.len(), requests.len());
+        for ((name, result), expected) in results.iter().zip(&requests) {
+            assert_eq!(name, expected);
+            assert!(matches!(result, PhaseResult::Success(_)));
+        }
+        let (PhaseResult::Success(first), PhaseResult::Success(last)) =
+            (&results[0].1, &results[requests.len() - 1].1)
+        else {
+            unreachable!();
+        };
+        assert!(Arc::ptr_eq(&first.dae, &last.dae));
+        let cache = &session.query_state.dae.compile_results;
+        assert_eq!(cache.keys().count(), MAX_SESSION_COMPILE_CACHE_ENTRIES);
+        assert!(cache.contains_key("M0"));
+        assert!(!cache.contains_key("M1"));
+    }
+}
+
+#[test]
+fn warning_batch_keeps_warm_dae_queries_until_used() {
+    let mut session = Session::new(SessionConfig {
+        unit_metadata_policy: UnitMetadataPolicy::Warn,
+        ..SessionConfig::default()
+    });
+    let names: Vec<_> = (0..=MAX_SESSION_MODEL_QUERY_CACHE_ENTRIES)
+        .map(|index| format!("W{index}"))
+        .collect();
+    let source: String = names
+        .iter()
+        .map(|name| format!("model {name} Real x(unit=\"kV RMSLL\"); equation x=1; end {name};\n"))
+        .collect();
+    session.add_document("warnings.mo", &source).unwrap();
+    let requests: Vec<_> = names.iter().map(String::as_str).collect();
+    for expected_builds in [names.len(), 1] {
+        let (_, events) = recompute_log::capture_recomputes(|| {
+            session.compile_models_parallel(&requests).unwrap()
+        });
+        let built = events
+            .iter()
+            .filter(|event| event.phase == RecomputePhase::Model(FailedPhase::ToDae))
+            .count();
+        assert_eq!(built, expected_builds);
+        for name in &names {
+            assert_eq!(session.unit_metadata_warnings(name).len(), 1, "{name}");
+        }
+    }
+}
+
+#[test]
 fn test_compile_models_parallel_reuses_cache() {
     let mut session = Session::default();
     session

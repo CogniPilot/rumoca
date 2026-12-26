@@ -1,0 +1,12 @@
+Model parameters in Data.mo were converted from the G1 training fixture.
+The following attribution is excerpted from the upstream NOTICE.
+
+NablaEngine
+Copyright 2026 The NablaEngine Authors
+
+The model fixtures/mjlab/g1_train.mjb is derived from the Unitree G1 description of
+MuJoCo Menagerie (https://github.com/google-deepmind/mujoco_menagerie), Copyright (c)
+2016-2023 HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics"), licensed under the
+BSD 3-Clause License (see fixtures/mjlab/LICENSE). Its modifications follow the G1
+configuration of mjlab (https://github.com/mujocolab/mjlab), Copyright 2025, The mjlab
+Developers, licensed under the Apache License, Version 2.0.

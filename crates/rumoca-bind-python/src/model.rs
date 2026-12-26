@@ -2,12 +2,11 @@
 //! artifact. Introspection, IR access, structure, codegen, and simulation all
 //! hang off it, backed directly by the Rust `CompilationResult` (no JSON).
 
+use crate::{CompileSession, Source};
 use ::rumoca::CompilationResult as HighLevelCompilationResult;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt};
-use rumoca_compile::compile::{
-    Session as CompileSession, SessionConfig, StructuralOverride, VariableRole,
-};
+use rumoca_compile::compile::{SessionConfig, StructuralOverride, VariableRole};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -761,12 +760,12 @@ impl Model {
             user_numerics: ctx.numerics,
             ..SessionConfig::default()
         });
-        session.set_structural_overrides(overrides);
+        session.compiler.set_structural_overrides(overrides);
         let (result, name) = crate::compile_source_in_session(
             &mut session,
             &ctx.source,
             Some(&self.name),
-            &ctx.filename,
+            Source::Inline(&ctx.filename),
             &ctx.roots,
         )
         .map_err(|e| ApiError::Compile(e.0))?;

@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_JOINT" %}
+{%- set signatures = [
+    ("FRICTION", ["real"], [[]], "boolean", [], false),
+    ("DISTANCES", ["real", "real", "real", "real"], [[], [], [], []], "real", [4], false),
+    ("ROW", ["real", "real", "real", "real", "real", "real", "real", "boolean", "boolean"],
+     [[], [], [], [], [], [2], [5], [], []], "real", [3], false),
+    ("LIMIT", ["real", "real", "real", "real", "real", "real", "real", "boolean", "boolean"],
+     [[4], [], [], [], [], [2], [5], [], []], "real", [5], false),
+] %}

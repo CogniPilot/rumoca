@@ -1,3 +1,8 @@
+mod archive;
+mod launch;
+mod training;
+
+use super::cuda_builds::{BuildOptions, Builds, checked, stage_compiler};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use sha2::{Digest, Sha256};
@@ -17,12 +22,84 @@ pub(crate) struct MicroduckCudaArgs {
     compiler: PathBuf,
     modelica_standard_library: PathBuf,
     output: PathBuf,
+    #[command(flatten)]
+    replay: super::CudaReplayArgs,
+    #[command(flatten)]
+    build: BuildOptions,
     /// Run both pinned scenes against MuJoCo Warp on an RTX 3090.
     #[arg(long, requires = "python")]
     compare_warp: bool,
+    /// Isolate free-flight fusion at 1024 and 8192 worlds. Does not run the contact gate.
+    #[arg(long, requires = "compare_warp", conflicts_with_all = ["baseline", "cuda_arch", "archived_contact"])]
+    free_scaling: bool,
+    /// Calibrate one-warp launch bounds before the paired free-flight timing runs.
+    #[arg(long, requires = "free_scaling")]
+    launch_bounds: bool,
+    /// Verify the historical prescribed-contact binary from this local archive.
+    #[arg(long, requires = "compare_warp", conflicts_with = "baseline")]
+    archived_contact: Option<PathBuf>,
+    /// Record and check the archive's complete trace before its timing run.
+    #[arg(long, requires = "archived_contact")]
+    archive_trace: bool,
     /// Build the implicit integration solver for the pinned flat Pollen task.
     #[arg(long, conflicts_with = "compare_warp")]
     implicit_kernel: bool,
+    /// Verify a native walking rollout. Repeat to check multiple traces on one cubin.
+    #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel", "compile_only"])]
+    walking_contact: Vec<PathBuf>,
+    /// Use the generated Modelica headers from this cuda-binned build.
+    #[arg(long, requires = "walking_contact")]
+    binned: Option<PathBuf>,
+    /// Use the walking cubin already built in OUTPUT to check additional traces.
+    #[arg(long, requires = "walking_contact")]
+    replay_walking: bool,
+    /// Compile walking physics and servo with the full Rumoca and MSL trees.
+    #[arg(long, requires = "walking_contact")]
+    full_source_roots: bool,
+    /// Compile the Modelica BAM controller in a fresh directory and drive the walking graph with it.
+    #[arg(long, requires = "walking_contact", group = "walking_servo")]
+    walking_servo_build: Option<PathBuf>,
+    /// Reuse an existing Modelica BAM controller instead of compiling it.
+    #[arg(long, requires = "walking_contact", group = "walking_servo")]
+    walking_servo_cubin: Option<PathBuf>,
+    /// Use the native task, actor and PPO update from a MicroDuck hosted policy build.
+    #[arg(long, requires = "walking_servo")]
+    walking_policy_build: Option<PathBuf>,
+    /// Build the task, actor and PPO update in a fresh --walking-policy-build directory.
+    #[arg(long, requires_all = ["walking_contact", "walking_policy_build", "cccl_include", "cudart_dir"])]
+    build_walking_policy: bool,
+    #[arg(long, requires = "build_walking_policy")]
+    cccl_include: Option<PathBuf>,
+    #[arg(long, requires = "build_walking_policy")]
+    cudart_dir: Option<PathBuf>,
+    /// Independent worlds per six-decision hosted walking rollout.
+    #[arg(long, default_value_t = 24, requires = "walking_policy_build", value_parser = clap::value_parser!(u32).range(1..=8192))]
+    walking_worlds: u32,
+    /// Capture a fresh paired Warp reference in one new --walking-contact directory.
+    #[arg(long, num_args = 2, value_names = ["PYTHON", "CHECKPOINT"],
+        requires_all = ["walking_policy_build", "timing_samples"])]
+    walking_reference: Vec<PathBuf>,
+    /// Use MJLab's step and forward graphs to avoid duplicating Warp scratch space.
+    #[arg(long, requires = "walking_reference")]
+    reuse_physics_graphs: bool,
+    /// Also time Warp with its non-deterministic default reductions as a throughput-only comparison.
+    #[arg(long, requires = "walking_reference")]
+    default_warp_control: bool,
+    /// Verify deterministic training first, then time nondeterministic reductions on the same cubins.
+    #[arg(long, requires_all = ["walking_policy_build", "timing_samples"])]
+    compare_nondeterministic: bool,
+    /// Full-batch PPO passes (default 5 for a fresh reference).
+    #[arg(long, requires = "walking_policy_build", value_parser = clap::value_parser!(u32).range(1..))]
+    ppo_epochs: Option<u32>,
+    /// Measure this many complete training updates after checking all transitions.
+    #[arg(long, requires = "walking_policy_build", value_parser = clap::value_parser!(u32).range(1..))]
+    timing_samples: Option<u32>,
+    /// Emit the free and contact CUDA sources without running the replay.
+    #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel"])]
+    compile_only: bool,
+    /// Also time compilation through the GPU binaries with a fresh cache per scene.
+    #[arg(long, requires = "compile_only")]
+    assemble: bool,
     /// CUDA architecture for the standalone free replay.
     #[arg(long, default_value = "sm_86")]
     cuda_arch: String,
@@ -40,11 +117,13 @@ pub(crate) struct MicroduckCudaArgs {
 struct Benchmark {
     compiler: PathBuf,
     msl: PathBuf,
+    full_source_roots: bool,
     library: PathBuf,
     gate: PathBuf,
     free_fixture: PathBuf,
     training: PathBuf,
     cuda_template: PathBuf,
+    newton: PathBuf,
     nvcc: OsString,
     arch: String,
 }
@@ -54,14 +133,9 @@ enum CudaTarget {
     Free,
     Contact,
     Implicit,
-}
-
-fn checked(command: &mut Command) -> Result<()> {
-    let status = command
-        .status()
-        .with_context(|| format!("start {command:?}"))?;
-    ensure!(status.success(), "{command:?} exited with {status}");
-    Ok(())
+    Walking,
+    Newton,
+    Servo,
 }
 
 fn log(command: &mut Command, path: &Path) -> Result<()> {
@@ -70,7 +144,7 @@ fn log(command: &mut Command, path: &Path) -> Result<()> {
     checked(command).with_context(|| format!("see {}", path.display()))
 }
 
-fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
+pub(super) fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
     command.env("CUDA_VISIBLE_DEVICES", "0");
     let driver = Path::new(NIX_CUDA_DRIVER);
     if driver.join("libcuda.so.1").exists() {
@@ -81,7 +155,7 @@ fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
     Ok(command)
 }
 
-fn hash(path: &Path) -> Result<String> {
+pub(super) fn hash(path: &Path) -> Result<String> {
     let mut digest = Sha256::new();
     std::io::copy(&mut File::open(path)?, &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))
@@ -101,6 +175,49 @@ fn verify_checksums(dir: &Path) -> Result<()> {
 }
 
 impl Benchmark {
+    fn stage_walking_template(&self, target: &Path, variant: CudaTarget) -> Result<&'static str> {
+        let shared = &self.newton;
+        let (name, owners) = match variant {
+            CudaTarget::Servo => ("walking_servo.cu.jinja", "walking_servo_owners.cuh.jinja"),
+            CudaTarget::Newton => ("walking_newton.cu.jinja", "walking_newton_owners.cuh.jinja"),
+            _ => (
+                "walking_contact.cu.jinja",
+                "walking_contact_owners.cuh.jinja",
+            ),
+        };
+        let mut parts = vec![
+            shared.join("resident_operators.cuh.jinja"),
+            self.training.join(owners),
+            shared.join("resident_owner_bindings.cuh.jinja"),
+        ];
+        if matches!(variant, CudaTarget::Newton) {
+            for group in [
+                "cooperative_search",
+                "row_update",
+                "gradient_update",
+                "gradient_scatter",
+                "convergence",
+                "line",
+            ] {
+                parts.push(shared.join(format!("newton_{group}_owners.cuh.jinja")));
+                parts.push(shared.join("resident_owner_bindings.cuh.jinja"));
+            }
+            parts.push(shared.join("newton_dense_factor.cuh.jinja"));
+            parts.push(shared.join("newton_line_resident.cu.jinja"));
+            parts.push(shared.join("newton_binned_warp.cuh.jinja"));
+        }
+        if matches!(variant, CudaTarget::Walking | CudaTarget::Newton) {
+            parts.push(self.training.join("walking_apply.cuh.jinja"));
+        }
+        parts.push(self.training.join(name));
+        let body = parts
+            .iter()
+            .map(fs::read_to_string)
+            .collect::<Result<Vec<_>, _>>()?;
+        fs::write(target.join(name), body.join("\n"))?;
+        Ok(name)
+    }
+
     fn stage_target(&self, target: &Path, variant: CudaTarget) -> Result<()> {
         fs::create_dir(target)?;
         let mut manifest: Table =
@@ -130,6 +247,11 @@ impl Benchmark {
                 .insert("tile_bytes".into(), Value::Integer(4096));
         }
         match variant {
+            CudaTarget::Walking | CudaTarget::Newton | CudaTarget::Servo => {
+                let name = self.stage_walking_template(target, variant)?;
+                source.insert("template".into(), Value::String(name.into()));
+                profile["specialization"]["integer_deployment"] = Value::String("wide".into());
+            }
             CudaTarget::Implicit => {
                 let name = "implicit_solve.cu.jinja";
                 source.insert("template".into(), Value::String(name.into()));
@@ -179,20 +301,41 @@ impl Benchmark {
     fn compile(&self, dir: &Path, model: &str, src: &Path) -> Result<()> {
         let path = dir.join("export.log");
         let start = Instant::now();
-        let threads = env::var_os("RAYON_NUM_THREADS").unwrap_or_else(|| "2".into());
+        let roots = if matches!(
+            model,
+            "MicroDuckWalkingContact" | "MicroDuckWalkingNewton" | "MicroDuckWalkingServo"
+        ) {
+            super::cuda_radix::resident_sources::walking(
+                &self.library,
+                dir,
+                &self.msl,
+                model,
+                self.full_source_roots,
+            )?
+        } else {
+            vec![
+                self.library.join("Rumoca"),
+                self.library.join("packs/RumPakStd"),
+                self.msl.clone(),
+            ]
+        };
+        let entry = super::cuda_radix::resident_sources::local_entry(
+            src,
+            dir,
+            roots.first().map(PathBuf::as_path),
+        )?;
+        let mut command = stage_compiler(&self.compiler);
+        command
+            .arg("--cache-dir")
+            .arg(dir.join("cache"))
+            .arg("compile")
+            .arg(entry)
+            .args(["--model", model]);
+        for root in roots {
+            command.arg("--source-root").arg(root);
+        }
         let result = log(
-            Command::new(&self.compiler)
-                .env("RAYON_NUM_THREADS", threads)
-                .arg("--cache-dir")
-                .arg(dir.join("cache"))
-                .arg("compile")
-                .arg(src)
-                .args(["--model", model, "--source-root"])
-                .arg(self.library.join("Rumoca"))
-                .arg("--source-root")
-                .arg(self.library.join("packs/RumPakStd"))
-                .arg("--source-root")
-                .arg(&self.msl)
+            command
                 .arg("--target")
                 .arg(dir.join("target"))
                 .arg("-o")
@@ -217,7 +360,7 @@ impl Benchmark {
         command
     }
 
-    fn build(&self, dir: &Path, model: &str, free: bool) -> Result<()> {
+    fn compile_scene(&self, dir: &Path, model: &str, free: bool) -> Result<()> {
         fs::create_dir(dir)?;
         let variant = if free {
             CudaTarget::Free
@@ -238,20 +381,31 @@ impl Benchmark {
             )?;
             entry
         };
+        let start = Instant::now();
         self.compile(dir, model, &source)?;
+        let scene = if free { "free" } else { "contact" };
+        println!(
+            "microduck/{scene} compile {:.3} s",
+            start.elapsed().as_secs_f64()
+        );
+        Ok(())
+    }
+
+    fn build(&self, dir: &Path, model: &str, free: bool) -> Result<()> {
+        self.compile_scene(dir, model, free)?;
         self.compile_cubin(dir, model, "model.cubin")?;
-        let generated = dir.join("generated");
-        if !free {
-            checked(
-                self.nvcc()
-                    .args(["--cubin", "-I"])
-                    .arg(&generated)
-                    .arg(self.gate.join("actions.cu"))
-                    .arg("-o")
-                    .arg(dir.join("actions.cubin")),
-            )?;
+        if free {
+            return Ok(());
         }
-        let replay = if free { &self.free_fixture } else { &self.gate };
+        let generated = dir.join("generated");
+        checked(
+            self.nvcc()
+                .args(["--cubin", "-I"])
+                .arg(&generated)
+                .arg(self.gate.join("actions.cu"))
+                .arg("-o")
+                .arg(dir.join("actions.cubin")),
+        )?;
         checked(
             self.nvcc()
                 .args([
@@ -262,20 +416,45 @@ impl Benchmark {
                     "-I",
                 ])
                 .arg(generated)
-                .arg(replay.join("replay.cpp"))
+                .arg(self.gate.join("replay.cpp"))
                 .args(["-lcuda", "-o"])
                 .arg(dir.join("replay")),
         )
     }
 
     fn compile_cubin(&self, dir: &Path, model: &str, artifact: &str) -> Result<()> {
+        self.compile_variant(dir, model, artifact, launch::Bound::Default)
+    }
+
+    fn compile_variant(
+        &self,
+        dir: &Path,
+        model: &str,
+        artifact: &str,
+        bound: launch::Bound,
+    ) -> Result<()> {
+        let mut nvcc = self.nvcc();
+        let log_path = match bound {
+            launch::Bound::Default => dir.join("nvcc.log"),
+            launch::Bound::ThreadsOnly => {
+                nvcc.arg("-DRMC_SEQUENCE_THREADS_ONLY");
+                dir.join("nvcc-threads-only.log")
+            }
+            launch::Bound::Minimum(blocks) => {
+                nvcc.arg(format!("-DRMC_SEQUENCE_MIN_BLOCKS={blocks}"));
+                dir.join(format!("nvcc-{blocks}.log"))
+            }
+        };
+        if matches!(model, "MicroDuckWalkingContact" | "MicroDuckWalkingNewton") {
+            super::cuda_builds::split_compile(&mut nvcc);
+            nvcc.arg("-DRMC_CUDA_KEEP_LONG_FOLDS");
+        }
         log(
-            self.nvcc()
-                .args(["--fmad=false", "-lineinfo", "-Xptxas=-v", "--cubin"])
+            nvcc.args(["--fmad=false", "-lineinfo", "-Xptxas=-v", "--cubin"])
                 .arg(dir.join("generated").join(format!("{model}_ode.cu")))
                 .arg("-o")
                 .arg(dir.join(artifact)),
-            &dir.join("nvcc.log"),
+            &log_path,
         )
     }
 
@@ -289,8 +468,187 @@ impl Benchmark {
         Ok(())
     }
 
-    fn replay(&self, dir: &Path, model: &str, trial: &str, free: bool) -> Result<()> {
-        let mut command = Command::new(dir.join("replay"));
+    fn build_newton(&self, root: &Path, args: &MicroduckCudaArgs) -> Result<()> {
+        let solver = args.output.join("newton");
+        fs::create_dir(&solver)?;
+        let model = "MicroDuckWalkingNewton";
+        self.stage_target(&solver.join("target"), CudaTarget::Newton)?;
+        super::compile_cuda_scene(
+            "microduck/walking-newton",
+            true,
+            || {
+                self.compile(&solver, model, &self.training.join(format!("{model}.mo")))?;
+                Self::stage_gradient_headers(root, args)
+            },
+            || self.compile_cubin(&solver, model, "walking-newton.cubin"),
+        )
+    }
+
+    fn build_walking(&self, root: &Path, args: &MicroduckCudaArgs) -> Result<Option<PathBuf>> {
+        let dir = &args.output;
+        if !args.replay_walking {
+            fs::create_dir(dir)?;
+        }
+        let policy = training::new_policy(self, args)?;
+        let mut builds = Builds::default();
+        builds.prefetch_toolkit(&args.build, Path::new(&self.nvcc));
+        let servo = builds.submit(|| self.build_servo(args));
+        let mut jobs = Vec::new();
+        if !args.replay_walking {
+            jobs.push(builds.submit(|| self.build_newton(root, args)));
+            jobs.push(builds.submit(|| {
+                let model = "MicroDuckWalkingContact";
+                self.stage_target(&dir.join("target"), CudaTarget::Walking)?;
+                super::compile_cuda_scene(
+                    "microduck/walking-contact",
+                    true,
+                    || self.compile(dir, model, &self.training.join(format!("{model}.mo"))),
+                    || self.compile_cubin(dir, model, "walking-contact.cubin"),
+                )
+            }));
+        }
+        if let Some(policy) = &policy {
+            jobs.extend(super::cuda_radix::submit_walking(
+                &mut builds,
+                root,
+                policy,
+                &policy.output,
+            ));
+        }
+        builds.run(&args.build, self.full_source_roots);
+        for job in jobs {
+            job.finish()?;
+        }
+        servo.finish()
+    }
+
+    fn build_servo(&self, args: &MicroduckCudaArgs) -> Result<Option<PathBuf>> {
+        if let Some(servo) = &args.walking_servo_build {
+            fs::create_dir(servo)?;
+            self.stage_target(&servo.join("target"), CudaTarget::Servo)?;
+            let model = "MicroDuckWalkingServo";
+            super::compile_cuda_scene(
+                "microduck/walking-servo",
+                true,
+                || self.compile(servo, model, &self.training.join(format!("{model}.mo"))),
+                || self.compile_cubin(servo, model, "walking-servo.cubin"),
+            )?;
+            Ok(Some(servo.join("walking-servo.cubin")))
+        } else {
+            Ok(args.walking_servo_cubin.clone())
+        }
+    }
+
+    fn verify_walking_contact(&self, root: &Path, args: &MicroduckCudaArgs) -> Result<()> {
+        training::validate(args)?;
+        let start = Instant::now();
+        let servo = self.build_walking(root, args)?;
+        println!(
+            "Walking CUDA build {:.3} s (excludes prebuilt inputs, reference and replay)",
+            start.elapsed().as_secs_f64()
+        );
+        println!(
+            "Walking cubin SHA-256 {}",
+            hash(&args.output.join("walking-contact.cubin"))?
+        );
+        let newton = args.output.join("newton/walking-newton.cubin");
+        if newton.is_file() {
+            println!("Newton cubin SHA-256 {}", hash(&newton)?);
+        }
+        for trace in &args.walking_contact {
+            if let Some(build) = &args.walking_policy_build {
+                let servo = servo
+                    .as_deref()
+                    .context("walking policy needs a BAM servo")?;
+                training::prepare(self, args, trace, build, servo)?;
+            }
+            println!("Walking reference {}", trace.display());
+            Self::replay_walking(args, trace, servo.as_deref(), false)?;
+            if args.compare_nondeterministic {
+                Self::replay_walking(args, trace, servo.as_deref(), true)?;
+            }
+            if let Some(count) = args.timing_samples {
+                training::report(trace, count, args)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn stage_gradient_headers(root: &Path, args: &MicroduckCudaArgs) -> Result<()> {
+        let binned = args
+            .binned
+            .clone()
+            .unwrap_or_else(|| args.output.with_file_name("binned"));
+        super::cuda_radix::binned::stage_gradient_headers(
+            root,
+            &binned,
+            &args.output.join("newton/generated"),
+        )
+    }
+
+    fn replay_walking(
+        args: &MicroduckCudaArgs,
+        trace: &Path,
+        servo: Option<&Path>,
+        atomic: bool,
+    ) -> Result<()> {
+        let mut run = Command::new("cargo");
+        run.args([
+            "run",
+            "--quiet",
+            "--locked",
+            "--profile",
+            "msl-fast",
+            "-p",
+            "rumoca-exec-cuda",
+            "--example",
+            "microduck_walking_contact",
+            "--",
+        ]);
+        args.replay.append(&mut run, args.walking_worlds);
+        let newton = args.output.join("newton/walking-newton.cubin");
+        if newton.is_file() {
+            run.arg("--walking-newton").arg(newton);
+        }
+        if atomic {
+            run.arg("--atomic-scatter");
+        }
+        run.arg(args.output.join("walking-contact.cubin"))
+            .arg(trace)
+            .args(servo);
+        if let Some(build) = &args.walking_policy_build {
+            run.arg(build)
+                .arg(args.timing_samples.unwrap_or(0).to_string());
+        }
+        checked(cuda_runtime(&mut run)?)
+    }
+
+    fn replay(
+        &self,
+        dir: &Path,
+        model: &str,
+        trial: &str,
+        free: bool,
+        scaling: Option<(usize, &str)>,
+    ) -> Result<()> {
+        let mut command = if free {
+            let mut cargo = Command::new("cargo");
+            cargo.args([
+                "run",
+                "--quiet",
+                "--locked",
+                "--profile",
+                "msl-fast",
+                "-p",
+                "rumoca-exec-cuda",
+                "--example",
+                "microduck_free",
+                "--",
+            ]);
+            cargo
+        } else {
+            Command::new(dir.join("replay"))
+        };
         cuda_runtime(&mut command)?;
         command.arg(dir.join("model.cubin")).arg(model);
         if !free {
@@ -298,12 +656,15 @@ impl Benchmark {
         }
         command
             .arg(self.gate.join("fixture/commands.f32"))
-            .arg("1024");
+            .arg(scaling.map_or(1024, |(worlds, _)| worlds).to_string());
         let full_trace = dir.join(format!("{trial}.full.f32"));
         if free {
             command.arg(&full_trace);
         }
         command.arg(dir.join(format!("{trial}.f32")));
+        if let Some((_, mode)) = scaling {
+            command.arg(mode);
+        }
         log(&mut command, &dir.join(format!("{trial}.tsv")))?;
         if free {
             ensure!(
@@ -316,11 +677,30 @@ impl Benchmark {
     }
 }
 
-fn hardware(bench: &Benchmark, out: &Path) -> Result<()> {
+fn native_arch(description: &str) -> Result<String> {
+    ensure!(
+        description.trim().lines().count() == 1,
+        "expected a single GPU"
+    );
+    let (_, capability) = description
+        .trim()
+        .rsplit_once(',')
+        .context("missing compute capability")?;
+    let (major, minor) = capability
+        .trim()
+        .split_once('.')
+        .context("invalid compute capability")?;
+    let major = major.parse::<u16>()?;
+    let minor = minor.parse::<u8>()?;
+    ensure!(major > 0 && minor < 10, "invalid compute capability");
+    Ok(format!("sm_{major}{minor}"))
+}
+
+fn hardware(bench: &mut Benchmark, out: &Path, native: bool) -> Result<()> {
     let gpu = Command::new("nvidia-smi")
         .args([
             "--id=0",
-            "--query-gpu=name,driver_version",
+            "--query-gpu=name,driver_version,compute_cap",
             "--format=csv,noheader",
         ])
         .output()
@@ -330,10 +710,20 @@ fn hardware(bench: &Benchmark, out: &Path) -> Result<()> {
         "nvidia-smi exited with {}",
         gpu.status
     );
-    ensure!(
-        String::from_utf8_lossy(&gpu.stdout).starts_with("NVIDIA GeForce RTX 3090, "),
-        "the pinned comparison requires an RTX 3090 as device 0"
-    );
+    let description = std::str::from_utf8(&gpu.stdout)?;
+    if native {
+        bench.arch = native_arch(description)?;
+        println!(
+            "Free replay targeting {} on {}",
+            bench.arch,
+            description.trim()
+        );
+    } else {
+        ensure!(
+            description.starts_with("NVIDIA GeForce RTX 3090, "),
+            "the pinned comparison requires an RTX 3090 as device 0"
+        );
+    }
     let nvcc = Command::new(&bench.nvcc).arg("--version").output()?;
     ensure!(
         nvcc.status.success(),
@@ -344,13 +734,65 @@ fn hardware(bench: &Benchmark, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn compare(root: &Path, bench: &Benchmark, args: &MicroduckCudaArgs) -> Result<()> {
+fn paired_trials(
+    bench: &Benchmark,
+    dir: &Path,
+    python: &Path,
+    scene: &str,
+    model: &str,
+    scaling: Option<usize>,
+) -> Result<()> {
+    let order = (1..=5).flat_map(|run| [(run, run % 2 == 1), (run, run % 2 == 0)]);
+    for (run, rumoca) in order {
+        if rumoca {
+            bench.replay(
+                dir,
+                model,
+                &format!("rumoca-{run}"),
+                scene == "free",
+                scaling.map(|worlds| (worlds, "--compare-fusion")),
+            )?;
+            continue;
+        }
+        let reference = |zero_rows: bool| {
+            let prefix = if zero_rows { "warp-zero" } else { "warp" };
+            let mut command = Command::new(python);
+            command
+                .arg(bench.gate.join("warp_replay.py"))
+                .arg(scene)
+                .arg(dir.join(format!("{prefix}-{run}.f32")))
+                .arg(scaling.unwrap_or(1024).to_string())
+                .env("OPENBLAS_NUM_THREADS", "1")
+                .env("OMP_NUM_THREADS", "1")
+                .env("MKL_NUM_THREADS", "1");
+            if zero_rows {
+                command.arg("--zero-constraints");
+            }
+            log(
+                cuda_runtime(&mut command)?,
+                &dir.join(format!("{prefix}-{run}.log")),
+            )
+        };
+        if scaling.is_some() {
+            reference(run % 2 == 0)?;
+            reference(run % 2 != 0)?;
+        } else {
+            reference(false)?;
+        }
+    }
+    Ok(())
+}
+
+fn compare(root: &Path, bench: &mut Benchmark, args: &MicroduckCudaArgs) -> Result<()> {
     let out = &args.output;
     let python = args
         .python
         .as_ref()
         .context("select the MuJoCo Warp Python interpreter")?;
-    hardware(bench, out)?;
+    hardware(bench, out, args.free_scaling)?;
+    if let Some(path) = &args.archived_contact {
+        return archive::compare(path, python, out, args.archive_trace);
+    }
     let profile = bench.gate.join("gpu_profile.toml");
     let reference = bench.free_fixture.join("reference.f32");
     let revision = super::git(root, &["rev-parse", "HEAD"])?;
@@ -363,32 +805,31 @@ fn compare(root: &Path, bench: &Benchmark, args: &MicroduckCudaArgs) -> Result<(
             hash(&reference)?,
         ),
     )?;
+    if args.free_scaling {
+        let model = "MicroDuckSparseEuler";
+        let build = out.join("free-build");
+        bench.build(&build, model, true)?;
+        for worlds in [1024, 8192] {
+            let dir = out.join(format!("free-{worlds}"));
+            fs::create_dir(&dir)?;
+            let cubin = if args.launch_bounds {
+                launch::select(bench, &build, &dir, model, worlds)?
+            } else {
+                build.join("model.cubin")
+            };
+            fs::hard_link(cubin, dir.join("model.cubin"))?;
+            paired_trials(bench, &dir, python, "free", model, Some(worlds))?;
+            super::microduck_speed::free_scaling(&dir, worlds)?;
+        }
+        return Ok(());
+    }
     for (scene, model, free) in [
         ("free", "MicroDuckSparseEuler", true),
         ("contact", "MuJoCoMicroDuckCollision", false),
     ] {
         let dir = out.join(scene);
         bench.build(&dir, model, free)?;
-        // Five runs, each replaying both sides; the side that goes first alternates.
-        let order = (1..=5).flat_map(|run| [(run, run % 2 == 1), (run, run % 2 == 0)]);
-        for (run, rumoca) in order {
-            if rumoca {
-                bench.replay(&dir, model, &format!("rumoca-{run}"), free)?;
-            } else {
-                log(
-                    cuda_runtime(
-                        Command::new(python)
-                            .arg(bench.gate.join("warp_replay.py"))
-                            .arg(scene)
-                            .arg(dir.join(format!("warp-{run}.f32")))
-                            .env("OPENBLAS_NUM_THREADS", "1")
-                            .env("OMP_NUM_THREADS", "1")
-                            .env("MKL_NUM_THREADS", "1"),
-                    )?,
-                    &dir.join(format!("warp-{run}.log")),
-                )?;
-            }
-        }
+        paired_trials(bench, &dir, python, scene, model, None)?;
     }
     super::microduck_speed::check(
         super::microduck_speed::Backend::Gpu,
@@ -403,28 +844,95 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
         "comparison requires sm_86"
     );
     let benchmarks = root.join("examples/benchmarks");
-    let bench = Benchmark {
+    let mut bench = Benchmark {
         compiler: args.compiler.canonicalize()?,
         msl: args.modelica_standard_library.canonicalize()?,
+        full_source_roots: args.full_source_roots,
         library: root.join("modelica"),
         gate: benchmarks.join("microduck_gate"),
         free_fixture: benchmarks.join("microduck_gpu"),
         training: benchmarks.join("microduck_training"),
         cuda_template: root.join("crates/rumoca-phase-codegen/src/templates/cuda-ode"),
+        newton: root.join(super::cuda_radix::NEWTON_TEMPLATES),
         nvcc: args.nvcc.clone(),
         arch: args.cuda_arch.clone(),
     };
     if args.implicit_kernel {
         return bench.build_implicit(&args.output);
     }
+    if !args.walking_contact.is_empty() {
+        return bench.verify_walking_contact(root, &args);
+    }
     verify_checksums(&bench.gate.join("fixture"))?;
     verify_checksums(&bench.free_fixture)?;
-    if args.compare_warp {
+    if args.compile_only {
         fs::create_dir(&args.output)?;
-        return compare(root, &bench, &args);
+        for (scene, model) in [
+            ("free", "MicroDuckSparseEuler"),
+            ("contact", "MuJoCoMicroDuckCollision"),
+        ] {
+            let dir = args.output.join(scene);
+            super::compile_cuda_scene(
+                &format!("microduck/{scene}"),
+                args.assemble,
+                || bench.compile_scene(&dir, model, scene == "free"),
+                || bench.compile_cubin(&dir, model, "model.cubin"),
+            )?;
+        }
+        return Ok(());
+    }
+    if args.compare_warp {
+        if args.archived_contact.is_none() || args.archive_trace {
+            fs::create_dir(&args.output)?;
+        }
+        return compare(root, &mut bench, &args);
     }
     bench.build(&args.output, "MicroDuckSparseEuler", true)?;
-    bench.replay(&args.output, "MicroDuckSparseEuler", "replay", true)?;
+    bench.replay(&args.output, "MicroDuckSparseEuler", "replay", true, None)?;
     print!("{}", fs::read_to_string(args.output.join("replay.tsv"))?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MicroduckCudaArgs, native_arch};
+    use clap::Parser;
+
+    #[test]
+    fn launch_bounds_are_opt_in_and_limited_to_free_scaling() {
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            run: MicroduckCudaArgs,
+        }
+        let args = "test compiler msl out --compare-warp --python python".split_whitespace();
+        assert!(Cli::try_parse_from(args.clone().chain(["--launch-bounds"])).is_err());
+        let default = Cli::try_parse_from(args.clone().chain(["--free-scaling"])).unwrap();
+        assert!(!default.run.launch_bounds);
+        let tuned = Cli::try_parse_from(args.chain(["--free-scaling", "--launch-bounds"])).unwrap();
+        assert!(tuned.run.launch_bounds);
+    }
+
+    #[test]
+    fn native_arch_accepts_single_and_double_digit_capability_majors() {
+        assert_eq!(
+            native_arch("NVIDIA GeForce RTX 3090, 595.71.05, 8.6\n").unwrap(),
+            "sm_86"
+        );
+        assert_eq!(native_arch("NVIDIA device, 600.1, 12.0").unwrap(), "sm_120");
+    }
+
+    #[test]
+    fn native_arch_rejects_ambiguous_or_malformed_input() {
+        for invalid in [
+            "8.6",
+            "gpu, N/A",
+            "gpu, 0.1",
+            "gpu, 8.10",
+            "gpu, 8.6.1",
+            "gpu, 8.6\ngpu, 9.0",
+        ] {
+            assert!(native_arch(invalid).is_err(), "{invalid}");
+        }
+    }
 }

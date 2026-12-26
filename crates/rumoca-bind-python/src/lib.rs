@@ -16,9 +16,7 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
 use pyo3::{PyErr, exceptions::PyRuntimeError};
 use rumoca_compile::codegen::targets::RenderedTargetFile;
 use rumoca_compile::compile::{FailedPhase, PhaseResult, Session, SourceRootKind};
-use rumoca_compile::parsing::{
-    collect_compile_unit_source_files, collect_model_names, validate_source_syntax,
-};
+use rumoca_compile::parsing::{collect_model_names, validate_source_syntax};
 use rumoca_compile::scenario::{EffectiveSimulationConfig, ScenarioConfig, ScenarioTask};
 use rumoca_compile::source_roots::{
     canonical_path_key, merge_source_root_paths, source_root_source_set_key,
@@ -28,13 +26,13 @@ use rumoca_tool_fmt::FormatOptions;
 use rumoca_tool_lint::{LintLevel, LintOptions, lint as lint_source};
 use serde_json::Value;
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod codegen;
 pub mod diagnostics;
 pub mod error;
 pub mod gradient;
+mod inputs;
 mod library;
 pub mod linearization;
 pub mod metadata;
@@ -48,6 +46,7 @@ pub mod targets;
 mod tests;
 
 use diagnostics::Diagnostic;
+use inputs::{CompileSession, Source};
 
 /// Internal error carrier; converts to a Python `RuntimeError`. Public only so
 /// it can appear in the signatures of pyo3-exported functions.
@@ -373,38 +372,6 @@ fn ensure_required_source_roots_loaded(
     Ok(())
 }
 
-fn load_local_compile_unit(
-    session: &mut Session,
-    source: &str,
-    file_name: &str,
-) -> Result<(), PyRuntimeStringError> {
-    let path = Path::new(file_name);
-    if !path.is_file() {
-        let _ = session.update_document(file_name, source);
-        return Ok(());
-    }
-
-    let files = collect_compile_unit_source_files(path)
-        .map_err(|e| PyRuntimeStringError(format!("Compile-unit error: {e}")))?;
-    // The directory scan can yield the requested file under a different spelling
-    // (`./test.mo` vs `test.mo`), so compare canonical paths.
-    let requested_canonical = path.canonicalize().ok();
-    for sibling in files {
-        if sibling == path
-            || (requested_canonical.is_some() && sibling.canonicalize().ok() == requested_canonical)
-        {
-            continue;
-        }
-        let sibling_path = sibling.to_string_lossy().to_string();
-        let sibling_source = fs::read_to_string(&sibling)
-            .map_err(|e| PyRuntimeStringError(format!("Failed to read {sibling_path}: {e}")))?;
-        let _ = session.update_document(&sibling_path, &sibling_source);
-    }
-
-    let _ = session.update_document(file_name, source);
-    Ok(())
-}
-
 fn infer_model_name_from_session(
     session: &mut Session,
     uri: &str,
@@ -551,14 +518,15 @@ fn compile_requested_model(
 }
 
 pub(crate) fn compile_source_in_session(
-    session: &mut Session,
+    inputs: &mut CompileSession,
     source: &str,
     model_name: Option<&str>,
-    file_name: &str,
+    input: Source<'_>,
     source_root_paths: &[String],
 ) -> Result<(HighLevelCompilationResult, String), PyRuntimeStringError> {
-    ensure_required_source_roots_loaded(session, source, source_root_paths)?;
-    load_local_compile_unit(session, source, file_name)?;
+    ensure_required_source_roots_loaded(&mut inputs.compiler, source, source_root_paths)?;
+    let file_name = inputs.load_local(input, source)?;
+    let session = &mut inputs.compiler;
     while session
         .load_next_embedded_package()
         .map_err(|error| PyRuntimeStringError(format!("{error:#}")))?
@@ -568,7 +536,7 @@ pub(crate) fn compile_source_in_session(
     }
     let model_name = match model_name {
         Some(name) => name.to_string(),
-        None => infer_model_name_from_session(session, file_name)?,
+        None => infer_model_name_from_session(session, &file_name)?,
     };
     let result = compile_requested_model(session, &model_name)?;
     Ok((result, model_name))

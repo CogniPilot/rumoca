@@ -48,6 +48,7 @@ end Example;
 | `GeneralRelativity` | Metric curvature, stress-energy, weak-field perturbation theory, geodesics and field solvers in the (-+++) convention |
 | `Geodesy` | Local-frame and geodetic conversion helpers |
 | `GNSS` | Satellite geometry and receiver observations for a local world |
+| `Hardware` | Execution time estimates for prepared work groups |
 | `LieGroups` | Lie group library for rigid body mechanics |
 | `FEA` | Structural finite elements |
 | `FFT` | Fast Fourier transforms of any length in Modelica |

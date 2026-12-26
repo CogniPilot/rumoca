@@ -19,6 +19,7 @@ MicroduckSceneTests
 MicroduckTests
 ReinforcementLearningTests
 AgibotDynamicsTests
+UnitreeG1Tests
 AgibotSensorTests
 SonicActuatorTests
 ImplicitJointDriveTests

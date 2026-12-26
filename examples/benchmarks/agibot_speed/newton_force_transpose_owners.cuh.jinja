@@ -1,0 +1,7 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_FORCE_TRANSPOSE" %}
+{%- set signatures = [
+    ("ROW", ["real"], [[3]], "real", [], false),
+    ("SEED", ["real", "boolean"], [[], []], "real", [], false),
+] %}

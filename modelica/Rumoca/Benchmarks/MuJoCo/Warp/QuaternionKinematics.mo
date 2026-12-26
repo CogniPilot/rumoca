@@ -91,6 +91,34 @@ both inner products first.</p>
 </html>"));
   end worldFrames;
 
+  function bodyFrame "One fixed body or single-joint frame on a parent-first branch"
+    input Real parentPosition[3], parentOrientation[4];
+    input Real localPosition[3], localOrientation[4];
+    input Real localAnchor[3], localAxis[3];
+    input Real q[7], referencePosition;
+    input Integer kind "A fixed body uses -1, otherwise Warp's joint type";
+    output Real frame[13] "Body position and quaternion, joint anchor and axis";
+  protected
+    Real pose[7], attachment[6];
+  algorithm
+    if kind == 0 then
+      frame[1:3] := q[1:3];
+      frame[4:7] := normalizeQuaternion(q[4:7]);
+      frame[8:10] := q[1:3];
+      frame[11:13] := localAxis;
+    else
+      pose := mountPose(parentPosition, parentOrientation, localPosition, localOrientation);
+      attachment := zeros(6);
+      if kind <> -1 then
+        attachment := jointFrame(pose, localAnchor, localAxis);
+        pose := displaceJoint(pose, attachment, localAnchor, localAxis, q[1:4], referencePosition, kind);
+      end if;
+      frame[1:3] := pose[1:3];
+      frame[4:7] := normalizeQuaternion(pose[4:7], roundScalarSquare = true);
+      frame[8:13] := attachment;
+    end if;
+  end bodyFrame;
+
   function mountPose "Body position and scalar-first quaternion before joint motion"
     input Real parentPosition[3], parentOrientation[4];
     input Real localPosition[3], localOrientation[4];
@@ -169,6 +197,15 @@ both inner products first.</p>
     world := rotateVector(orientation, local,
       roundFirstXSquare = false, roundScaledVector = false);
   end transformDirection;
+
+  function composeDirection "Warp 4.2 lane composition rounds the scaled vector before adding the projection"
+    input Real orientation[4];
+    input Real local[3];
+    output Real world[3];
+  algorithm
+    world := rotateVector(orientation, local,
+      roundFirstXSquare = false, roundScaledVector = true);
+  end composeDirection;
 
   function axisAngle "Form a scalar-first quaternion from a unit axis and half angle"
     input Real axis[3];

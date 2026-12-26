@@ -3,6 +3,8 @@ Step
 Random
 PPO
 HostedPPO
+ActionTargets
+FirstOrderPolicyOptimization
 SonicNetwork
 CrossEntropy
 Examples

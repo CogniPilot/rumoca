@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Geometry and dynamics scheduling adapted from MuJoCo Warp 4.1.0 smooth.py.
+// Copyright 2025 The Newton Developers.
+
+namespace {
+constexpr unsigned GEOMETRIES = 73;
+constexpr unsigned BODIES = 18;
+constexpr unsigned BRANCHES = 4;
+constexpr unsigned JOINTS = 16;
+constexpr unsigned COORDINATES = 22;
+constexpr unsigned SOLES = 2;
+constexpr unsigned VERTICES = 64;
+constexpr unsigned INCIDENT = 9;
+}
+
+// One lane per root-to-leaf path. A repeated prefix is recomputed locally
+// and only its first branch writes the shared body and joint buffers.
+extern "C" __global__ __launch_bounds__(256)
+void MicroDuckBranches(const int* starts, const int* schedule, const float* qpos,
+    const float* reference, const float* localPosition, const float* localOrientation,
+    const float* localAnchor, const float* localAxis, float* position, float* orientation,
+    float* anchor, float* axis, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned lane = blockIdx.x * blockDim.x + threadIdx.x;
+    if (lane >= worlds * BRANCHES) return;
+    const unsigned world = *cursor + lane / BRANCHES;
+    const unsigned branch = lane % BRANCHES;
+    float parent[7] = {0,0,0,1,0,0,0};
+    if (branch == 0) {
+        for (int i = 0; i < 3; ++i) position[world * BODIES * 3 + i] = parent[i];
+        for (int i = 0; i < 4; ++i) orientation[world * BODIES * 4 + i] = parent[i+3];
+    }
+    for (int row = starts[branch]; row < starts[branch + 1]; ++row) {
+        const int* entry = schedule + 5 * row;
+        const int body = entry[0], joint = entry[1], start = entry[3];
+        const int64_t kind = entry[2];
+        float q[7] = {};
+        const int width = kind == 0 ? 7 : kind == 3 ? 1 : 0;
+        for (int i = 0; i < width; ++i) q[i] = qpos[world * COORDINATES + start + i];
+        const void* inputs[] = {parent, parent + 3, localPosition + 3 * body,
+            localOrientation + 4 * body, localAnchor + 3 * joint, localAxis + 3 * joint,
+            q, reference + start, &kind};
+        float frame[13];
+        bool predicates[1 + RMC_SOLE_BODY_PREDICATES];
+        void* output[1 + RMC_SOLE_BODY_PREDICATES] = {frame};
+        for (int i = 0; i < RMC_SOLE_BODY_PREDICATES; ++i) output[1+i] = predicates + i;
+        int error = RMC_SOLE_BODY(inputs, output, nullptr);
+        for (int i = 0; i < RMC_SOLE_BODY_PREDICATES; ++i) error = error || !predicates[i];
+        if (error) {
+            atomicExch(status, 6);
+            return;
+        }
+        for (int i = 0; i < 7; ++i) parent[i] = frame[i];
+        if (!entry[4]) continue;
+        const unsigned target = world * BODIES + body;
+        for (int i = 0; i < 3; ++i) position[3 * target + i] = frame[i];
+        for (int i = 0; i < 4; ++i) orientation[4 * target + i] = frame[i+3];
+        if (kind < 0) continue;
+        const unsigned address = world * JOINTS + joint;
+        for (int i = 0; i < 3; ++i) {
+            anchor[3 * address + i] = frame[i+7];
+            axis[3 * address + i] = frame[i+10];
+        }
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void MicroDuckGeometry(const int* parent, const float* localPosition, const float* localQuaternion,
+    const float* bodyPosition, const float* bodyQuaternion,
+    float* position, float* quaternion, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= worlds * GEOMETRIES) return;
+    const unsigned lane = *cursor * GEOMETRIES + batch;
+    const unsigned geometry = lane % GEOMETRIES;
+    const unsigned body = (lane / GEOMETRIES) * BODIES + parent[geometry];
+    const void* point[] = {bodyPosition + 3 * body, bodyQuaternion + 4 * body, localPosition + 3 * geometry};
+    const void* orientation[] = {bodyQuaternion + 4 * body, localQuaternion + 4 * geometry};
+    void* center[] = {position + 3 * lane};
+    void* rotation[] = {quaternion + 4 * lane};
+    if (RMC_SOLE_CENTER(point, center, nullptr) || RMC_SOLE_ORIENTATION(orientation, rotation, nullptr))
+        atomicExch(status, 1);
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void MicroDuckWalkingContact(const int* soles, const float* position, const float* quaternion,
+    const float* vertex, const int64_t* neighbor, const int64_t* faceCounts, const float* normals,
+    const int64_t* cornerCounts, const float* corners,
+    const int* priority, const int* dimension, const float* friction, const float* reference,
+    const float* impedance, const float* adhesion, const float* margin, const float* gap,
+    float* contacts, float* material, int* status, const unsigned* cursor, unsigned worlds)
+{
+    const unsigned batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= SOLES * worlds) return;
+    const unsigned lane = *cursor * SOLES + batch;
+    const unsigned foot = lane % SOLES;
+    const unsigned plane = (lane / SOLES) * GEOMETRIES;
+    const unsigned sole = soles[foot];
+    const unsigned index = plane + sole;
+    float rotation[9];
+    int64_t anchor, face;
+    const void* pose[] = {quaternion + 4 * index};
+    void* matrix[] = {rotation};
+    const void* support[] = {rotation, vertex + foot * VERTICES * 3, neighbor + foot * VERTICES * INCIDENT};
+    void* seed[] = {&anchor};
+    if (RMC_SOLE_ROTATION(pose, matrix, nullptr) || RMC_SOLE_SUPPORT(support, seed, nullptr)
+        || anchor < 1 || anchor > VERTICES) {
+        atomicExch(status, 2);
+        return;
+    }
+    const unsigned root = foot * VERTICES + anchor - 1;
+    const void* incident[] = {rotation, normals + 3 * INCIDENT * root, faceCounts + root};
+    void* selected[] = {&face};
+    if (RMC_SOLE_FACE(incident, selected, nullptr) || face < 1 || face > faceCounts[root]) {
+        atomicExch(status, 3);
+        return;
+    }
+    const unsigned polygon = INCIDENT * root + face - 1;
+    const void* inputs[] = {position + 3 * index, rotation, corners + 12 * polygon,
+        cornerCounts + polygon, margin + sole, gap + sole};
+    void* samples[] = {contacts + 56 * lane};
+    if (RMC_SOLE_CONTACTS(inputs, samples, nullptr)) {
+        atomicExch(status, 4);
+        return;
+    }
+    const int64_t priorities[] = {priority[0], priority[sole]};
+    const int64_t dims[] = {dimension[0], dimension[sole]};
+    float pairFriction[6], pairReference[4], pairImpedance[10];
+    const float pairAdhesion[] = {adhesion[0], adhesion[sole]};
+    for (unsigned i = 0; i < 3; ++i) {
+        pairFriction[i] = friction[3 * plane + i];
+        pairFriction[3 + i] = friction[3 * index + i];
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        pairReference[i] = reference[i];
+        pairReference[2 + i] = reference[2 * sole + i];
+    }
+    for (unsigned i = 0; i < 5; ++i) {
+        pairImpedance[i] = impedance[i];
+        pairImpedance[5 + i] = impedance[5 * sole + i];
+    }
+    const void* properties[] = {priorities, dims, pairFriction, pairReference, pairImpedance, pairAdhesion};
+    void* output[1 + RMC_SOLE_MATERIAL_PREDICATES] = {material + 14 * lane};
+    bool predicates[1 + RMC_SOLE_MATERIAL_PREDICATES];
+    for (unsigned p = 0; p < RMC_SOLE_MATERIAL_PREDICATES; ++p) output[p + 1] = predicates + p;
+    int error = RMC_SOLE_MATERIAL(properties, output, nullptr);
+    for (unsigned p = 0; p < RMC_SOLE_MATERIAL_PREDICATES; ++p) error = error || !predicates[p];
+    if (error) atomicExch(status, 5);
+}
+
+// One warp per world. Compact body zero is the floor, one is the floating base.
+// The base subtree must finish before the floor moment and all motion axes.
+extern "C" __global__ __launch_bounds__(32)
+void MicroDuckSpatial(const float* position, const float* orientation, const float* anchor,
+    const float* axis, const float* localCenter, const float* localRotation, const float* mass,
+    const float* subtreeMass, const float* inertia, float* spatial, int* status, const unsigned* cursor, unsigned worlds)
+{
+    using walking::apply;
+    if (blockIdx.x >= worlds) return;
+    const unsigned world = *cursor + blockIdx.x;
+    const unsigned first = world * BODIES + 1;
+    const unsigned lane = threadIdx.x, body = first + lane;
+    float* state = spatial + world * 21 * 26;
+    __shared__ float centers[17][3], rotations[17][4], subtree[17][3];
+    if (lane < 17) {
+        apply<RMC_SOLE_CENTER, 0, 7>(status, centers[lane],
+            position + 3*body, orientation + 4*body, localCenter + 3*body);
+        apply<RMC_SOLE_ORIENTATION, 0, 7>(status, rotations[lane],
+            orientation + 4*body, localRotation + 4*body);
+    }
+    __syncwarp();
+    if (lane > 0 && lane < 17) {
+        const int64_t index = lane + 1;
+        apply<RMC_SOLE_SUBTREE, RMC_SOLE_SUBTREE_PREDICATES, 7>(status, subtree[lane],
+            centers, mass + first, subtreeMass + body, &index);
+    }
+    __syncwarp();
+    if (lane == 0) {
+        apply<RMC_SOLE_FLOOR, 0, 7>(status, subtree[0],
+            centers[0], mass + first, subtree[1], subtreeMass + first + 1, subtreeMass + first);
+        float base[36];
+        apply<RMC_SOLE_FREE_AXES, 0, 7>(status, base,
+            orientation + 4*(first + 1), subtree[1], anchor + 3*JOINTS*world);
+        for (unsigned i = 0; i < 6; ++i)
+            for (unsigned k = 0; k < 6; ++k) state[26*i+k] = base[6*i+k];
+    }
+    if (lane > 0 && lane < JOINTS) {
+        const unsigned joint = world * JOINTS + lane;
+        apply<RMC_SOLE_HINGE_AXIS, 0, 7>(status, state + 26*(lane+5),
+            axis + 3*joint, subtree[1], anchor + 3*joint);
+    }
+    if (lane < 17) {
+        float* row = state + 26*lane;
+        for (unsigned k = 0; k < 3; ++k) row[6+k] = centers[lane][k];
+        for (unsigned k = 0; k < 4; ++k) row[9+k] = rotations[lane][k];
+        for (unsigned k = 0; k < 3; ++k) row[13+k] = subtree[lane][k];
+        apply<RMC_SOLE_SHIFT, 0, 7>(status, row + 16,
+            centers[lane], rotations[lane], mass + body, inertia + 3*body, subtree[lane ? 1 : 0]);
+    } else if (lane < 21) {
+        for (unsigned k = 6; k < 26; ++k) state[26*lane+k] = 0;
+    }
+}
+
+// Warp zero follows the body paths and projects their ordered wrenches. Warp
+// one builds independent packed inertia rows from the same resident state.
+extern "C" __global__ __launch_bounds__(64)
+void MicroDuckDynamics(const float* spatial, const float* velocity, const float* armature,
+    const float* damping, const float* gravity, const float* control, const float* controlRange,
+    const float* forceRange, const float* applied, float* smooth, int* status, const unsigned* cursor, unsigned worlds)
+{
+    using walking::apply;
+    if (blockIdx.x >= worlds) return;
+    const unsigned world = *cursor + blockIdx.x;
+    const unsigned lane = threadIdx.x % 32;
+    const int64_t index = lane + 1;
+    const float* state = spatial + world * 21 * 26;
+    const float* rates = velocity + world * 21;
+    float* result = smooth + world * 219;
+    __shared__ float axes[21][6], inertia[17][10], base[12], wrenches[17][6];
+    if (threadIdx.x < 21)
+        for (unsigned k = 0; k < 6; ++k) axes[lane][k] = state[26*lane+k];
+    if (threadIdx.x >= 32 && lane < 17)
+        for (unsigned k = 0; k < 10; ++k) inertia[lane][k] = state[26*lane+16+k];
+    __syncthreads();
+    if (threadIdx.x >= 32) {
+        if (lane >= 21) return;
+        int64_t span[2];
+        float row[11];
+        apply<RMC_SOLE_MASS_SPAN, RMC_SOLE_MASS_SPAN_PREDICATES, 8>(status, span, &index);
+        apply<RMC_SOLE_MASS_ROW, RMC_SOLE_MASS_ROW_PREDICATES, 8>(status, row,
+            inertia, axes, armature + world*21 + lane, &index);
+        for (int64_t i = span[0]; i <= span[1]; ++i) result[i-1] = row[i-span[0]];
+        return;
+    }
+    if (lane == 0)
+        apply<RMC_SOLE_BASE_MOTION, 0, 8>(status, base, axes, rates, gravity);
+    __syncwarp();
+    if (lane > 0 && lane < 17)
+        apply<RMC_SOLE_WRENCH, RMC_SOLE_WRENCH_PREDICATES, 8>(status, wrenches[lane],
+            base, axes, rates, inertia[lane], &index);
+    __syncwarp();
+    if (lane < 21) {
+        const unsigned motor = lane < 6 ? 0 : lane-6;
+        float forces[3];
+        apply<RMC_SOLE_FORCES, RMC_SOLE_FORCES_PREDICATES, 8>(status, forces,
+            wrenches, axes[lane], rates + lane, damping + world*21 + lane, applied + world*21 + lane,
+            control + world*15 + motor, controlRange + 2*motor, forceRange + 2*motor, &index);
+        for (unsigned k = 0; k < 3; ++k) result[156+21*k+lane] = forces[k];
+    }
+}
+
+namespace walking {
+// Warp zero handles stops in (joint, side) order. Warp one fills the fifteen
+// fixed friction slots. Only the compacted stop count crosses the warp boundary.
+__device__ void joint_rows(unsigned lane, bool stop, const float* qpos, const float* velocity,
+    const float* dry, const float* dofWeight, const float* dryRef, const float* dryImp,
+    const float* stopRef, const float* stopImp, const float* bounds, const float* safety,
+    const float* timestep, float* table, unsigned* firstContact, int* status)
+{
+    const unsigned hinge = stop ? lane / 2 : lane;
+    const unsigned axis = hinge + 6, joint = hinge + 1;
+    const int64_t side = stop ? 1 + lane % 2 : 0;
+    float row[5] = {};
+    if (hinge < 15) {
+        apply<RMC_SOLE_JOINT, RMC_SOLE_JOINT_PREDICATES, 9>(status, row,
+            qpos + axis + 1, velocity + axis, dry + axis, dofWeight + axis,
+            stop ? stopRef + 2*joint : dryRef + 2*axis,
+            stop ? stopImp + 5*joint : dryImp + 5*axis,
+            bounds + 2*joint, safety + joint, timestep, &side);
+    }
+    const unsigned mask = __ballot_sync(0xffffffffu, row[0] != 0);
+    if (stop && lane == 0) *firstContact = 15 + __popc(mask);
+    if (!(mask & (1u << lane))) return;
+    const unsigned index = stop ? 15 + __popc(mask & ((1u << lane) - 1)) : hinge;
+    float* dst = table + 28*index;
+    dst[axis] = row[0];
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) dst[24+k] = row[1+k];
+}
+
+// One warp per eligible point. Match Reduction.sumLanes with 24 participating
+// lanes, including projection of the final three padded columns.
+__device__ void contact_rows(unsigned lane, int64_t foot, const float* spatial,
+    const float* velocity, const float* point, const float* pair, const float* bodyWeight,
+    const float* ratio, const float* timestep, float* table, int* status)
+{
+    float entries[8] = {};
+    if (lane < 24) {
+        const int64_t column = lane + 1;
+        apply<RMC_SOLE_AXIS, 0, 9>(status, entries, spatial, point, pair, velocity, &foot, &column);
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) table[28*i + lane] = entries[i];
+    }
+    float speed = 0;
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        float product = entries[4+i];
+        #pragma unroll
+        for (unsigned offset = 16; offset; offset >>= 1) {
+            const float other = __shfl_down_sync(0xffffffffu, product, offset);
+            if (lane < offset && lane + offset < 24) {
+                const float local = product;
+                apply<RMC_SOLE_ADD, 0, 9>(status, &product, &local, &other);
+            }
+        }
+        const float total = __shfl_sync(0xffffffffu, product, 0);
+        if (lane == i) speed = total;
+    }
+    if (lane < 4)
+        apply<RMC_SOLE_TAIL, 0, 9>(status, table + 28*lane + 24,
+            point, pair, bodyWeight, ratio, timestep, &speed, &foot);
+}
+} // namespace walking
+
+extern "C" __global__ __launch_bounds__(256)
+void MicroDuckRows(const float* spatial, const float* qpos, const float* velocity,
+    const float* contacts, const float* material, const float* bodyWeight, const float* dry,
+    const float* dofWeight, const float* dryRef, const float* dryImp, const float* stopRef,
+    const float* stopImp, const float* bounds, const float* safety, const float* ratio,
+    const float* timestep, float* rows, int* status, const unsigned* cursor, unsigned worlds)
+{
+    if (blockIdx.x >= worlds) return;
+    const unsigned world = *cursor + blockIdx.x;
+    const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+    float* table = rows + world * 64 * 28;
+    const float* points = contacts + 112 * world;
+    __shared__ unsigned firstContact, contactMask;
+    for (unsigned i = threadIdx.x; i < 64 * 28; i += blockDim.x) table[i] = 0;
+    __syncthreads();
+
+    if (warp < 2) {
+        walking::joint_rows(lane, warp == 0, qpos + COORDINATES * world,
+            velocity + 21 * world, dry + 21 * world, dofWeight + 21 * world, dryRef,
+            dryImp, stopRef, stopImp, bounds, safety, timestep, table, &firstContact, status);
+    } else if (warp == 2) {
+        bool eligible = false;
+        if (lane < 8)
+            walking::apply<RMC_SOLE_ACTIVE, 0, 9>(status, &eligible, points + 14*lane);
+        const unsigned mask = __ballot_sync(0xffffffffu, eligible);
+        if (lane == 0) contactMask = mask;
+    }
+    __syncthreads();
+    if (firstContact + 4*__popc(contactMask) > 64) {
+        if (threadIdx.x == 0) atomicExch(status, 9);
+        return;
+    }
+    if (!(contactMask & (1u << warp))) return;
+    const unsigned row = firstContact + 4*__popc(contactMask & ((1u << warp) - 1));
+    const unsigned sole = warp / 4;
+    walking::contact_rows(lane, sole + 1, spatial + 21 * 26 * world, velocity + 21 * world,
+        points + 14*warp, material + 28*world + 14*sole, bodyWeight + 2*(world*BODIES + 1),
+        ratio, timestep, table + 28*row, status);
+}

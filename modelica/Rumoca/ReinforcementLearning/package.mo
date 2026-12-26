@@ -13,6 +13,9 @@ The learning method adjusts policy parameters using the rewards it receives.</p>
 <tr><td><a href='modelica://Rumoca.ReinforcementLearning.HostedPPO'>HostedPPO</a></td>
 <td>Train a continuous-action policy in independently stepped simulation instances</td>
 <td>Finite rollouts containing observations, sampled action noise, and rewards</td></tr>
+<tr><td><a href='modelica://Rumoca.ReinforcementLearning.FirstOrderPolicyOptimization'>FirstOrderPolicyOptimization</a></td>
+<td>Differentiate the return through a finite rollout or fit fixed action targets</td>
+<td>State transitions, observations, rewards and their transpose derivatives</td></tr>
 <tr><td><a href='modelica://Rumoca.ReinforcementLearning.CrossEntropy'>CrossEntropy</a></td>
 <td>Search a vector of policy parameters</td><td>Score for each completed episode</td></tr>
 </table>

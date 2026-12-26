@@ -4,6 +4,8 @@
 # Copyright 2026 CogniPilot Foundation
 
 import argparse
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 import ctypes as ct
 import hashlib
 from importlib.metadata import version
@@ -12,6 +14,7 @@ from math import ceil
 from pathlib import Path
 from statistics import median
 from time import perf_counter
+import tomllib
 
 import mujoco_warp as mjw
 import torch
@@ -28,25 +31,42 @@ def tensor_pointer(tensor):
     return ct.c_uint64(tensor.data_ptr())
 
 
+def signal_layout(cubin):
+    if cubin.name == "policy_signals.cubin":
+        table = tomllib.loads((cubin.parent / "generated/policy_signals_layout.toml").read_text())
+
+        def slots(name, kind, size):
+            start = table[name]
+            if not 0 <= start <= table[f"{kind.lower()}_stride"] - size:
+                raise RuntimeError(f"Out-of-bounds signal {name}")
+            return slice(start, start + size)
+
+        return table["y_stride"], table["p_stride"], table["workspace"], slots
+    # Earlier external captures used the full layout manifest.
+    manifest = json.loads(cubin.with_name("layout.json").read_text())
+    layout = manifest["layout"]
+    return (layout["y_scalars"], layout["p_scalars"], manifest["workspace_bytes"],
+            lambda *args: slot_range(layout, *args))
+
+
 class PolicySignals:
     """Exchange simulator arrays with the compiled Modelica policy signals."""
 
     def __init__(self, cubin, worlds, initial, motor_ids, joint_position, joint_velocity):
-        manifest = json.loads(cubin.with_name("layout.json").read_text())
-        layout = manifest["layout"]
+        y_stride, p_stride, workspace, slots = signal_layout(cubin)
         self.device = torch.device("cuda", wp.get_device().ordinal)
-        self.y = torch.empty((worlds, layout["y_scalars"]), dtype=torch.float64, device=self.device)
-        self.p = torch.empty((worlds, layout["p_scalars"]), dtype=torch.float64, device=self.device)
+        self.y = torch.empty((worlds, y_stride), dtype=torch.float64, device=self.device)
+        self.p = torch.empty((worlds, p_stride), dtype=torch.float64, device=self.device)
         self.status = torch.empty(worlds, dtype=torch.int32, device=self.device)
-        self.workspace = torch.empty(worlds * manifest["workspace_bytes"], dtype=torch.uint8, device=self.device)
+        self.workspace = torch.empty(worlds * workspace, dtype=torch.uint8, device=self.device)
         self.kernel = Kernel(cubin, f"{SIGNALS}_refresh_batch")
         self.launch = dimensions(ceil(worlds / 128), 128)
-        self.inputs = {name: slot_range(layout, name, "P", size) for name, size in (
+        self.inputs = {name: slots(name, "P", size) for name, size in (
             ("command", 3), ("rootQuat", 4), ("worldVelocity", 3), ("rootAngularVelocity", 3),
             ("jointPosition", 29), ("jointVelocity", 29), ("standingPosition", 29), ("action", 29),
             ("gaitTime", 1), ("rootHeight", 1),
         )}
-        self.outputs = {name: slot_range(layout, name, "Y", size) for name, size in (
+        self.outputs = {name: slots(name, "Y", size) for name, size in (
             ("observation", 32), ("trainingReward", 1), ("terminal", 1), ("motorEffort", 29),
         )}
         self.lanes = (ct.c_int(self.y.shape[1]), ct.c_int(self.p.shape[1]), ct.c_int(worlds))
@@ -95,12 +115,21 @@ class Sonic089Rollout:
         self.actions = torch.zeros((self.num_envs, self.num_actions), device=self.device)
         self.episode_length_buf = torch.zeros(self.num_envs, dtype=torch.int32, device=self.device)
 
-    def reset(self, mask):
+    def reset_physics(self, mask):
         mjw.reset_data(self.engine, self.data, wp.from_torch(mask))
+
+    def advance_physics(self):
+        wp.capture_launch(self.graph)
+
+    def reset(self, mask):
+        """Reset selected lanes and return whether observations need a refresh."""
+        self.reset_physics(mask)
         self.position.copy_(torch.where(mask[:, None], self.signals.pose, self.position))
         self.velocity.copy_(torch.where(mask[:, None], self.signals.velocity, self.velocity))
         self.episode_length_buf.masked_fill_(mask, 0)
         self.actions.masked_fill_(mask[:, None], 0)
+        # This adapter submits a device mask without checking it on the host.
+        return True
 
     def evaluate(self):
         self.signals.evaluate(self.position, self.velocity, self.time, self.actions)
@@ -113,15 +142,15 @@ class Sonic089Rollout:
         for _ in range(4):
             self.evaluate()
             self.controls.index_copy_(1, self.signals.motor_ids, self.signals.output("motorEffort"))
-            wp.capture_launch(self.graph)
+            self.advance_physics()
         self.evaluate()
         reward = self.signals.output("trainingReward").squeeze(-1)
         terminal = self.signals.output("terminal").squeeze(-1) > 0.5
         self.episode_length_buf.add_(1)
         timeout = (self.episode_length_buf >= self.max_episode_length) & ~terminal
         done = terminal | timeout
-        self.reset(done)
-        self.evaluate()
+        if self.reset(done):
+            self.evaluate()
         return self.observation(), reward, done, {"time_outs": timeout}, terminal
 
 
@@ -142,7 +171,31 @@ def parameters(network):
     return torch.cat([parameter.detach().reshape(-1) for parameter in network.parameters()])
 
 
-def train(environment, steps, updates, seed):
+class TrainingProfile:
+    """CUDA stream intervals and NVTX ranges for the reference training phases."""
+
+    def __init__(self):
+        self.events = {}
+
+    @contextmanager
+    def phase(self, name):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        with torch.cuda.nvtx.range(name):
+            start.record()
+            try:
+                yield
+            finally:
+                end.record()
+                self.events.setdefault(name, []).append((start, end))
+
+    def milliseconds(self):
+        return {name: sum(start.elapsed_time(end) for start, end in records)
+                for name, records in self.events.items()}
+
+
+def train(environment, steps, updates, seed, learner_config=None, profile=None, *, capture=None):
+    phase = profile.phase if profile is not None else lambda _: nullcontext()
     def synchronize():
         if environment.device.type == "cuda":
             torch.cuda.synchronize(environment.device)
@@ -152,38 +205,49 @@ def train(environment, steps, updates, seed):
         environment.reset(torch.ones(environment.num_envs, dtype=torch.bool, device=environment.device))
         environment.evaluate()
         observation = environment.observation()
-    config = rollout_configuration(steps)
+    config = rollout_configuration(steps) if learner_config is None else deepcopy(learner_config)
     learner = PPO.construct_algorithm(observation, environment, config, str(environment.device))
+    if capture is not None:
+        capture.attach(learner)
+    clock = perf_counter if capture is None else lambda: 0.0
     before = {name: parameters(getattr(learner, name)) for name in ("actor", "critic")}
     losses, phases = [], []
     totals = torch.zeros(2, dtype=torch.float64, device=environment.device)
     synchronize()
-    started = perf_counter()
+    started = clock()
     for _ in range(updates):
-        begin_rollout = perf_counter()
+        begin_rollout = clock()
         with torch.inference_mode():
             for _ in range(steps):
-                action = learner.act(observation)
-                observation, reward, done, extras, terminal = environment.step(action)
-                learner.process_env_step(observation, reward, done, extras)
-                totals[0].add_(reward.sum(dtype=torch.float64))
-                totals[1].add_(terminal.count_nonzero())
-            learner.compute_returns(observation)
+                with phase("policy inference"):
+                    action = learner.act(observation)
+                with phase("environment step"):
+                    observation, reward, done, extras, terminal = environment.step(action)
+                with phase("rollout storage"):
+                    learner.process_env_step(observation, reward, done, extras)
+                    totals[0].add_(reward.sum(dtype=torch.float64))
+                    totals[1].add_(terminal.count_nonzero())
+            with phase("compute returns"):
+                learner.compute_returns(observation)
         synchronize()
-        end_rollout = perf_counter()
-        losses.append(learner.update())
+        end_rollout = clock()
+        with phase("PPO update"):
+            losses.append(learner.update())
         synchronize()
-        phases.append((end_rollout - begin_rollout, perf_counter() - end_rollout))
-    elapsed = perf_counter() - started
+        phases.append((end_rollout - begin_rollout, clock() - end_rollout))
+    elapsed = clock() - started
     weights = {name: parameters(getattr(learner, name)) for name in before}
     changes = {name: (weights[name] - previous).abs().max().item() for name, previous in before.items()}
     if any(not torch.isfinite(value).all() for value in [*weights.values(), reward, observation["policy"]]):
         raise RuntimeError("Nonfinite AgiBot training result")
     if any(change <= 0 for change in changes.values()) or environment.signals.status.any():
         raise RuntimeError("The Modelica policy signals or a PPO network update failed")
+    if capture is not None:
+        return
     transitions = updates * steps * environment.num_envs
     return dict(transitions=transitions, training_wall_seconds=elapsed,
                 transitions_per_wall_second=transitions / elapsed, rollout_and_update_seconds=phases,
+                **({"phase_device_interval_ms": profile.milliseconds()} if profile else {}),
                 last_losses=losses[-1], weight_change=changes, last_reward=reward.mean().item(),
                 mean_reward=totals[0].item() / transitions, fall_resets=int(totals[1].item()),
                 weight_sha256={name: hashlib.sha256(value.cpu().numpy().tobytes()).hexdigest()
@@ -191,6 +255,7 @@ def train(environment, steps, updates, seed):
 
 
 def train_pair(args, model, initial, engine, reference, candidate, reference_graph, rumoca_graph):
+    config = args.training_config
     # SONIC's XML orders legs before the waist and arms. VelocityTask uses
     # waist and arms first, then legs. Head drives remain at their reset value.
     motor_ids = [*range(12, 29), *range(12)]
@@ -204,12 +269,12 @@ def train_pair(args, model, initial, engine, reference, candidate, reference_gra
                 ("mujoco-warp", reference, reference_graph), ("rumoca-substitutions", candidate, rumoca_graph),
             )}
             for environment in cases.values():
-                train(environment, args.training_rollout_steps, 1, args.training_seed)
+                train(environment, args.training_rollout_steps, 1, args.training_seed, config)
             results = {label: [] for label in cases}
             for pair in range(args.training_pairs):
                 order = cases if pair % 2 == 0 else reversed(cases)
                 for label in order:
-                    result = train(cases[label], args.training_rollout_steps, args.training_updates, args.training_seed)
+                    result = train(cases[label], args.training_rollout_steps, args.training_updates, args.training_seed, config)
                     results[label].append(result)
         finally:
             stream.synchronize()
@@ -221,6 +286,7 @@ def train_pair(args, model, initial, engine, reference, candidate, reference_gra
              for label, samples in results.items()}
     return dict(model="SONIC 089", worlds=reference.nworld, physics_steps_per_transition=4,
                 updates=args.training_updates, rollout_steps=args.training_rollout_steps, seed=args.training_seed,
+                policy=rollout_configuration(args.training_rollout_steps) if config is None else config,
                 reset_pose_sha256=hashlib.sha256(initial.qpos.tobytes() + initial.qvel.tobytes()).hexdigest(),
                 signals_sha256=hashlib.sha256(args.training_signals.read_bytes()).hexdigest(),
                 mujoco_warp_version=version("mujoco-warp"), rsl_rl_version=version("rsl-rl-lib"),

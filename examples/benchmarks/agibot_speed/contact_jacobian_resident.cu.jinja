@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+// Sparse contact ownership follows MuJoCo Warp 4.1.0, constraint.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "contact_jacobian_owners.cuh"
+#include "warp_launch_abi.cuh"
+
+namespace {
+constexpr unsigned BODIES = 47;
+constexpr unsigned DOFS = 61;
+constexpr unsigned PACKED = 10640;
+constexpr unsigned ROWS = 448;
+constexpr unsigned LANES = 8;
+constexpr unsigned COMPONENTS = 4;
+
+__device__ void advance(const int* parents, int& first, int& second, unsigned skip) {
+    for (unsigned step = 0; step < skip; ++step) {
+        const int dof = max(first, second);
+        if (dof < 0 || first == second) break;
+        if (first == dof) first = parents[first];
+        if (second == dof) second = parents[second];
+    }
+}
+
+__device__ void emit(sonic_warp::ScatterFloat records, unsigned worker, unsigned index,
+                     float value, int* status) {
+    const int slot = atomicAdd(records.count, 1);
+    if (slot < records.capacity) {
+        records.keys[slot] = (int64_t(index) << 32) | worker;
+        records.values[slot] = value;
+    } else {
+        atomicExch(status, -1);
+    }
+}
+}
+
+extern "C" {
+__device__ __constant__ unsigned SonicContactTeamsV1 = 1;
+}
+
+extern "C" __global__ __launch_bounds__(128)
+void SonicContactJacobian(const int* addresses, const int* start, const long long* widths,
+    const int* root, const int* weld, const int* body_dof_count, const int* body_dof_start,
+    const int* parent, const int* geom_body, const int* geom, const int* dimension,
+    const float* points, const float* frames, const float* friction, const float* centers,
+    const float* axes, const float* velocity, long long* columns, int* columns_word, float* jacobian,
+    int* status, sonic_warp::ScatterFloat records, unsigned worlds, const int* counts, unsigned teams)
+{
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned team = worker / LANES;
+    if (team >= teams) return;
+    // Warp traverses a pooled contact list. Distribute the same team budget
+    // over pitched worlds, including a partial last wave of teams.
+    const unsigned world = team % worlds;
+    const unsigned stride = 1 + (teams - world - 1) / worlds;
+    const unsigned end = counts ? min(unsigned(counts[world]), ROWS) : ROWS;
+    const unsigned lane = worker % LANES;
+    for (unsigned slot = team / worlds; slot < end; slot += stride) {
+        const unsigned contact = world * ROWS + slot;
+        const int* rows = addresses + contact * COMPONENTS;
+        if (rows[0] < 0) continue;
+        const unsigned row_base = world * ROWS;
+        const unsigned width = unsigned(widths[row_base + rows[0]]);
+        if (lane >= width) continue;
+
+        const int body1 = weld[geom_body[geom[2 * contact]]];
+        const int body2 = weld[geom_body[geom[2 * contact + 1]]];
+        const float* center1 = centers + 3 * (world * BODIES + root[body1]);
+        const float* center2 = centers + 3 * (world * BODIES + root[body2]);
+        int first = body_dof_start[body1] + body_dof_count[body1] - 1;
+        int second = body_dof_start[body2] + body_dof_count[body2] - 1;
+        const bool pyramidal = dimension[contact] > 1;
+        advance(parent, first, second, lane);
+        float partial[COMPONENTS] = {};
+        for (unsigned member = lane; member < width; member += LANES) {
+            const int dof = max(first, second);
+            if (dof < 0 || first == second) {
+                atomicExch(status + world, -1);
+                return;
+            }
+            const bool negative_side = first == dof;
+            const unsigned axis = world * DOFS + dof;
+            const void* in[] = {
+                axes + 6 * axis, points + 3 * contact, negative_side ? center1 : center2,
+                frames + 9 * contact, friction + 5 * contact, partial, velocity + axis,
+                &negative_side, &pyramidal,
+            };
+            float values[2 * COMPONENTS];
+            void* out[] = {values};
+            if (RMC_CONTACT_JAC_COLUMN(in, out, nullptr)) {
+                atomicExch(status + world, -1);
+                return;
+            }
+            #pragma unroll
+            for (unsigned component = 0; component < COMPONENTS; ++component) {
+                if (rows[component] < 0) continue;
+                const unsigned entry = world * PACKED + start[row_base + rows[component]] + member;
+                columns[entry] = dof;
+                columns_word[entry] = dof;
+                jacobian[entry] = values[component];
+                partial[component] = values[COMPONENTS + component];
+            }
+            if (member + LANES < width) advance(parent, first, second, LANES);
+        }
+        #pragma unroll
+        for (unsigned component = 0; component < COMPONENTS; ++component) {
+            if (rows[component] >= 0) {
+                emit(records, contact * LANES + lane, row_base + rows[component], partial[component], status + world);
+            }
+        }
+    }
+}

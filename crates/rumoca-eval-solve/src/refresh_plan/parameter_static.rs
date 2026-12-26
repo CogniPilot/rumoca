@@ -1,9 +1,10 @@
 //! Algebraic refresh targets that are static during continuous-time mode.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rumoca_ir_solve as solve;
-use rumoca_ir_solve::RefreshPlan;
+use rumoca_ir_solve::{IndexIntervals, RefreshPlan};
 
 use super::RefreshProgramAccess;
 use rumoca_ir_solve::ContinuousStaticParameters;
@@ -112,7 +113,7 @@ fn greatest_static_targets(
 /// The dependencies of one refresh program, as unions over its outputs.
 struct ParameterStaticDependencies {
     y: BTreeSet<usize>,
-    parameters: BTreeSet<usize>,
+    parameters: Arc<IndexIntervals>,
     time: bool,
     seed: bool,
     effect: bool,
@@ -122,7 +123,7 @@ impl ParameterStaticDependencies {
     fn derive(program: &[solve::LinearOp]) -> Option<Self> {
         Some(Self {
             y: solve::StructuralPattern::derive_execution_y_dependency_union(program, None).ok()?,
-            parameters: solve::StructuralPattern::derive_execution_p_dependency_union(
+            parameters: solve::StructuralPattern::derive_execution_p_dependency_ranges(
                 program, None,
             )
             .ok()?,
@@ -135,9 +136,7 @@ impl ParameterStaticDependencies {
     /// Whether the program reads only static parameters and no time, seed, or
     /// effect.
     fn independent(&self, continuous_static_parameters: ContinuousStaticParameters) -> bool {
-        self.parameters
-            .iter()
-            .all(|index| continuous_static_parameters.contains(*index))
+        continuous_static_parameters.contains_intervals(&self.parameters)
             && !self.time
             && !self.seed
             && !self.effect
@@ -200,7 +199,7 @@ mod tests {
     fn reads(y: &[usize]) -> Option<ParameterStaticDependencies> {
         Some(ParameterStaticDependencies {
             y: y.iter().copied().collect(),
-            parameters: BTreeSet::new(),
+            parameters: Arc::default(),
             time: false,
             seed: false,
             effect: false,
@@ -325,7 +324,7 @@ mod tests {
             "the value-only union omits the guard input"
         );
         let reads = ParameterStaticDependencies::derive(&parameter).unwrap();
-        assert_eq!(reads.parameters, BTreeSet::from([9]));
+        assert_eq!(*reads.parameters, IndexIntervals::singleton(9));
         let time =
             crate::execution_read_tests::guarded_program(solve::LinearOp::LoadTime { dst: 1 });
         assert!(ParameterStaticDependencies::derive(&time).unwrap().time);

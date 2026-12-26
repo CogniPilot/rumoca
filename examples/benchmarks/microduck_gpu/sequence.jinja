@@ -73,7 +73,13 @@ extern "C" __global__ void {{ model_name }}_clock_tick_batch(
 }
 
 // Fuse any positive number of ticks with a time-major, world-strided action buffer.
-extern "C" __global__ void {{ model_name }}_clock_sequence_batch(
+extern "C" __global__ void
+#ifdef RMC_SEQUENCE_MIN_BLOCKS
+__launch_bounds__(32, RMC_SEQUENCE_MIN_BLOCKS)
+#elif defined(RMC_SEQUENCE_THREADS_ONLY)
+__launch_bounds__(32)
+#endif
+{{ model_name }}_clock_sequence_batch(
     double* p, int pstride, const double* actions, int ticks, int worlds, int* status)
 {
     const unsigned world = blockIdx.x;

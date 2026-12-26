@@ -23,6 +23,10 @@ mod template_runtime_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use crate::benchmark_cmd as bench;
+use crate::{
+    lsp_benchmark_cmd, modelica_dependency_cache, run_status, test_cmd, vscode_cmd, wasm_smoke,
+};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -35,10 +39,6 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use template_runtime_groups::TEMPLATE_RUNTIME_GROUPS;
-
-use crate::{
-    lsp_benchmark_cmd, modelica_dependency_cache, run_status, test_cmd, vscode_cmd, wasm_smoke,
-};
 
 use corpus_pin::VerifyCorpusPinArgs;
 use embedded::VerifyEmbeddedArgs;
@@ -591,30 +591,37 @@ fn write_parity_config(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq)]
 pub(crate) enum VerifyCommand {
     /// Fetch the pinned reference firmware into a separate estimator benchmark checkout.
-    EstimatorSources { destination: std::path::PathBuf },
+    EstimatorSources { destination: PathBuf },
     /// Record source, capture, and result provenance for a native estimator comparison.
-    EstimatorManifest(crate::benchmark_cmd::manifest::Args),
+    EstimatorManifest(bench::manifest::Args),
     /// Benchmark the Modelica DE440s reader against Ephemerides.jl.
-    EphemerisBenchmark(crate::benchmark_cmd::ephemeris::Args),
+    EphemerisBenchmark(bench::ephemeris::Args),
     /// Screen reference implementations and confirm paired neural-network timings.
-    NeuralBenchmark {
-        config: std::path::PathBuf,
-        output: std::path::PathBuf,
-    },
+    NeuralBenchmark { config: PathBuf, output: PathBuf },
+    /// Compile and check the RTX 3090 execution time model against optional profiles.
+    GpuExecutionTime(bench::gpu_execution_time::Args),
     /// Run the pinned MicroDuck CUDA replay and optionally compare it against Warp.
-    MicroduckCuda(crate::benchmark_cmd::microduck_cuda::MicroduckCudaArgs),
+    MicroduckCuda(Box<bench::microduck_cuda::MicroduckCudaArgs>),
+    /// Run a pinned external Unitree G1 physics or motion tracking reference.
+    Nabla(bench::nabla::Args),
     /// Run the pinned MicroDuck CPU replay and compare it against MuJoCo.
-    MicroduckCpu(crate::benchmark_cmd::microduck_cpu::Args),
+    MicroduckCpu(bench::microduck_cpu::Args),
     /// Report the archived paired MicroDuck CPU timings.
     MicroduckCpuHistory,
     /// Verify the retained renderer-free Hobie physics and shore replays.
-    HobieReplay(crate::benchmark_cmd::hobie_replay::Args),
+    HobieReplay(bench::hobie_replay::Args),
+    /// Run Pollen's alpha_walking release trainer with MuJoCo Warp 4.1.
+    MicroduckPollen(bench::microduck_pollen::Args),
     /// Compile and compare the pinned AgiBot free and collision physics steps.
-    AgibotSpeed(crate::benchmark_cmd::agibot_speed::Args),
+    AgibotSpeed(bench::agibot_speed::Args),
+    /// Replay the captured SONIC 089 collision graphs with four worlds.
+    AgibotWarpReplay(bench::agibot_warp_replay::Args),
+    /// Measure the stock MJLab CUDA graph on the pinned SONIC 089 robot.
+    MjlabAgibot(bench::mjlab_agibot::Args),
     #[command(flatten)]
-    Cuda(crate::benchmark_cmd::cuda_radix::CudaCommand),
+    Cuda(bench::cuda_radix::CudaCommand),
     /// Check MicroDuck replay timing, trajectory agreement and an optional baseline.
-    MicroduckSpeedGate(crate::benchmark_cmd::microduck_speed::Args),
+    MicroduckSpeedGate(bench::microduck_speed::Args),
     /// Architecture-hardening gates (env-var registry, file-size, layering)
     Architecture,
     /// Rust formatting, traversal policy, and clippy
@@ -632,7 +639,7 @@ pub(crate) enum VerifyCommand {
     /// Compare the Modelica RF scene trace with the pinned Sionna RT reference.
     RfReference { trace: PathBuf },
     /// Run a benchmark adapter requiring an upstream Python API.
-    PythonReference(crate::benchmark_cmd::python_reference::PythonReferenceArgs),
+    PythonReference(bench::python_reference::PythonReferenceArgs),
     /// Fetch example Modelica library caches and compile example models
     Examples,
     /// Real VS Code extension-host MSL smoke check
@@ -843,25 +850,22 @@ impl VerifySuite {
 
 pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
     match args.command {
-        VerifyCommand::EstimatorSources { destination } => {
-            crate::benchmark_cmd::estimator_sources(&destination)
-        }
-        VerifyCommand::NeuralBenchmark { config, output } => {
-            crate::benchmark_cmd::neural::run(&config, &output)
-        }
-        VerifyCommand::EstimatorManifest(args) => crate::benchmark_cmd::manifest::run(root, &args),
-        VerifyCommand::EphemerisBenchmark(args) => {
-            crate::benchmark_cmd::ephemeris::run(root, &args)
-        }
-        VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
-        VerifyCommand::MicroduckCpu(args) => crate::benchmark_cmd::microduck_cpu::run(root, &args),
-        VerifyCommand::MicroduckCpuHistory => crate::benchmark_cmd::microduck_cpu::historical(root),
-        VerifyCommand::HobieReplay(args) => crate::benchmark_cmd::hobie_replay::run(&args),
-        VerifyCommand::AgibotSpeed(args) => crate::benchmark_cmd::agibot_speed::run(root, &args),
+        VerifyCommand::EstimatorSources { destination } => bench::estimator_sources(&destination),
+        VerifyCommand::NeuralBenchmark { config, output } => bench::neural::run(&config, &output),
+        VerifyCommand::EstimatorManifest(args) => bench::manifest::run(root, &args),
+        VerifyCommand::EphemerisBenchmark(args) => bench::ephemeris::run(root, &args),
+        VerifyCommand::GpuExecutionTime(args) => bench::gpu_execution_time::run(root, &args),
+        VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),
+        VerifyCommand::Nabla(args) => bench::nabla::run(&args),
+        VerifyCommand::MicroduckCpu(args) => bench::microduck_cpu::run(root, &args),
+        VerifyCommand::MicroduckCpuHistory => bench::microduck_cpu::historical(root),
+        VerifyCommand::HobieReplay(args) => bench::hobie_replay::run(&args),
+        VerifyCommand::MicroduckPollen(args) => bench::microduck_pollen::run(root, &args),
+        VerifyCommand::AgibotSpeed(args) => bench::agibot_speed::run(root, &args),
+        VerifyCommand::AgibotWarpReplay(args) => bench::agibot_warp_replay::run(root, &args),
+        VerifyCommand::MjlabAgibot(args) => bench::mjlab_agibot::run(root, &args),
         VerifyCommand::Cuda(command) => command.run(root),
-        VerifyCommand::MicroduckSpeedGate(args) => {
-            crate::benchmark_cmd::microduck_speed::run(&args)
-        }
+        VerifyCommand::MicroduckSpeedGate(args) => bench::microduck_speed::run(&args),
         VerifyCommand::Lint => run_lint_job(root),
         VerifyCommand::Clippy => test_cmd::run_workspace_clippy(root),
         VerifyCommand::Kani(args) => kani::run(root, &args),
@@ -869,9 +873,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::Workspace(args) => args.run(root),
         VerifyCommand::TemplateRuntimes(args) => run_template_runtime_checks(root, args),
         VerifyCommand::RfReference { trace } => rf_reference::run(root, &trace),
-        VerifyCommand::PythonReference(args) => {
-            crate::benchmark_cmd::python_reference::run(root, &args)
-        }
+        VerifyCommand::PythonReference(args) => bench::python_reference::run(root, &args),
         VerifyCommand::Examples => run_examples_smoke(root),
         VerifyCommand::VscodeMsl(args) => run_vscode_editor_msl_smoke(root, args.install_prereqs),
         VerifyCommand::LspMslCompletionTimings(args) => run_lsp_msl_completion_timings(root, args),

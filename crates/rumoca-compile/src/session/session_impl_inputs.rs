@@ -41,6 +41,13 @@ impl Session {
             return;
         }
 
+        if change.source_root_changes.is_empty()
+            && let [FileInputChange::SetText { uri, text }] = change.file_changes.as_slice()
+        {
+            self.apply_single_text_change(uri, text);
+            return;
+        }
+
         let revision = self.bump_revision();
         for change in change.source_root_changes {
             match change {
@@ -61,7 +68,34 @@ impl Session {
         }
     }
 
-    pub(crate) fn apply_text_document_change_at_revision(
+    /// A normal keystroke in an open file leaves the library index intact.
+    /// For a live source-root overlay, the indexed summary must also match.
+    /// Bulk changes and attachment transitions still validate the full signature.
+    pub(super) fn apply_single_text_change(&mut self, uri: &str, text: &str) -> Option<String> {
+        let previous = self.current_revision;
+        let revision = self.bump_revision();
+        let existing = self.documents.get(uri).cloned();
+        let standalone = !self.is_source_root_backed_uri(uri);
+        let stable_membership = !self.uri_is_in_source_set(uri)
+            && existing.as_ref().is_some_and(|doc| !doc.content.is_empty());
+        let error = self.apply_text_document_change_at_revision(uri, text, revision);
+        if stable_membership
+            && let Some(doc) = self.documents.get(uri)
+            && !doc.content.is_empty()
+            && (standalone
+                || existing.as_ref().is_some_and(|old| {
+                    old.parsed().is_some() == doc.parsed().is_some()
+                        && old.summary_fingerprint() == doc.summary_fingerprint()
+                }))
+            && let Some(cache) = self.query_state.ast.source_root_namespace_cache.as_mut()
+            && cache.validated_revision == Some(previous)
+        {
+            cache.validated_revision = Some(revision);
+        }
+        error
+    }
+
+    fn apply_text_document_change_at_revision(
         &mut self,
         uri: &str,
         content: &str,

@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// CUDA Toolkit sampler for the checked actor. Only the random inputs are
+// generated here. The Modelica draw owner applies the mean and scale.
+#include <curand_kernel.h>
+#include <cub/block/block_radix_sort.cuh>
+
+extern "C" __global__ void mlp_noise(
+    float *draws, unsigned seed, unsigned offset, unsigned width) {
+    for (unsigned i = threadIdx.x; i < width; i += blockDim.x) {
+        curandStatePhilox4_32_10_t rng;
+        curand_init(seed, i, offset + 4 * blockIdx.x, &rng);
+        draws[blockIdx.x * width + i] = curand_normal4(&rng).x;
+    }
+}
+
+// Follow ATen DistributionTemplates.h (PyTorch 08187d9e0fba). Each
+// subsequence produces a vector whose components are a grid stride apart.
+extern "C" __global__ void mlp_noise_strided(
+    float *draws, unsigned seed, unsigned offset, unsigned width,
+    unsigned steps, unsigned words) {
+    const unsigned step = blockIdx.x % steps;
+    const unsigned lane = (blockIdx.x / steps) * blockDim.x + threadIdx.x;
+    if (lane >= width) return;
+    const unsigned stride = (gridDim.x / steps) * blockDim.x;
+    curandStatePhilox4_32_10_t rng;
+    curand_init(seed, lane, offset + words * step, &rng);
+    float *row = draws + step * width;
+    for (unsigned i = lane; i < width; i += 4 * stride) {
+        const float4 normal = curand_normal4(&rng);
+        row[i] = normal.x;
+        if (i + stride < width) row[i + stride] = normal.y;
+        if (i + 2 * stride < width) row[i + 2 * stride] = normal.z;
+        if (i + 3 * stride < width) row[i + 3 * stride] = normal.w;
+    }
+}
+
+// The pinned randperm uses the low bits of signed random integers followed
+// by an independent shuffle of each equal-key group. The full 24 x 32
+// transition buffer fits in one block, so no device-wide scratch is needed.
+extern "C" __global__ void mlp_permutation(
+    unsigned *ids, unsigned seed, unsigned offset, unsigned count, unsigned bits) {
+    constexpr unsigned items = 4;
+    using Sort = cub::BlockRadixSort<unsigned, 256, items, unsigned>;
+    __shared__ typename Sort::TempStorage temp;
+    __shared__ unsigned sorted[1024];
+    unsigned key[items], index[items];
+    const unsigned mask = (1u << bits) - 1;
+    for (unsigned j = 0; j < items; ++j) {
+        const unsigned lane = items * threadIdx.x + j;
+        index[j] = lane;
+        key[j] = mask;
+        if (lane < count) {
+            curandStatePhilox4_32_10_t rng;
+            curand_init(seed, lane, offset, &rng);
+            const uint4 r = curand4(&rng);
+            const unsigned long long pair = (static_cast<unsigned long long>(r.x) << 32) | r.y;
+            key[j] = static_cast<unsigned>(pair % 0xffffffffu) & mask;
+        }
+    }
+    Sort(temp).Sort(key, index, 0, bits);
+    for (unsigned j = 0; j < items; ++j) {
+        const unsigned lane = items * threadIdx.x + j;
+        if (lane < count) {
+            sorted[lane] = key[j];
+            ids[lane] = index[j];
+        }
+    }
+    __syncthreads();
+    for (unsigned first = threadIdx.x; first < count; first += blockDim.x) {
+        if (first && sorted[first - 1] == sorted[first]) continue;
+        unsigned end = first + 1;
+        while (end < count && sorted[end] == sorted[first]) ++end;
+        if (end == first + 1) continue;
+        curandStatePhilox4_32_10_t rng;
+        curand_init(seed, first, offset + 4, &rng);
+        while (end > first + 1) {
+            const unsigned pick = first + curand(&rng) % (end - first);
+            --end;
+            const unsigned saved = ids[end];
+            ids[end] = ids[pick];
+            ids[pick] = saved;
+        }
+    }
+}
+
+// Sort by ATen's masked key, then by row for stable global merges. The
+// row occupies 18 bits, the key at most 38. Tile padding exceeds both.
+using ShuffleKey = unsigned long long;
+constexpr unsigned index_bits = 18;
+__device__ ShuffleKey shuffle_key(unsigned seed, unsigned offset, unsigned i,
+                                  unsigned stride, unsigned bits) {
+    const unsigned component = i / stride;
+    curandStatePhilox4_32_10_t rng;
+    curand_init(seed, i % stride, offset + 4 * (component / 2), &rng);
+    const uint4 draw = curand4(&rng);
+    const unsigned hi = component % 2 ? draw.z : draw.x;
+    const unsigned lo = component % 2 ? draw.w : draw.y;
+    const ShuffleKey pair = (static_cast<ShuffleKey>(hi) << 32) | lo;
+    // Signed random_ draws exclude the upper endpoint. The radix sort's
+    // sign-bit flip cancels the signed minimum added by that transform.
+    const ShuffleKey key = bits <= 32 ? pair % 0xffffffffu : pair % ~0ull;
+    return key & ((1ull << bits) - 1);
+}
+
+extern "C" __global__ void mlp_shuffle_strided_tiles(
+    ShuffleKey *keys, unsigned seed, unsigned offset, unsigned count,
+    unsigned stride, unsigned bits) {
+    constexpr unsigned items = 4;
+    using Sort = cub::BlockRadixSort<ShuffleKey, 256, items>;
+    __shared__ typename Sort::TempStorage temp;
+    ShuffleKey local[items];
+    const unsigned base = (blockIdx.x * blockDim.x + threadIdx.x) * items;
+    for (unsigned j = 0; j < items; ++j) {
+        const unsigned i = base + j;
+        local[j] = ~0ull;
+        if (i < count) {
+            const ShuffleKey key = shuffle_key(seed, offset, i, stride, bits);
+            local[j] = (key << index_bits) | i;
+        }
+    }
+    Sort(temp).Sort(local);
+    for (unsigned j = 0; j < items; ++j)
+        if (base + j < count) keys[base+j] = local[j];
+}
+
+extern "C" __global__ void mlp_shuffle_merge(
+    const ShuffleKey *source, ShuffleKey *target, unsigned count, unsigned span) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    // The global rank in this pair of runs is the sum of the local rank
+    // and the number of smaller keys in the opposite run.
+    const unsigned base = i / (2 * span) * (2 * span);
+    const unsigned other = i < base + span ? min(base + span, count) : base;
+    unsigned lo = other, hi = min(other + span, count);
+    const ShuffleKey key = source[i];
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        if (source[mid] < key) lo = mid + 1;
+        else hi = mid;
+    }
+    target[base + i % span + (lo - other)] = key;
+}
+
+// One writer per equal-key run, including runs crossing tile boundaries.
+// Duplicate groups use Philox subsequences indexed by their sorted start.
+extern "C" __global__ void mlp_shuffle_runs(
+    const ShuffleKey *source, unsigned *ids, unsigned count,
+    unsigned seed, unsigned offset) {
+    const unsigned first = blockIdx.x * blockDim.x + threadIdx.x;
+    if (first >= count) return;
+    const ShuffleKey key = source[first] >> index_bits;
+    if (first && (source[first - 1] >> index_bits) == key) return;
+    unsigned end = first;
+    do {
+        ids[end] = source[end] & ((1u << index_bits) - 1);
+        ++end;
+    } while (end < count && (source[end] >> index_bits) == key);
+    if (end == first + 1) return;
+    curandStatePhilox4_32_10_t rng;
+    curand_init(seed, first, offset, &rng);
+    while (end > first + 1) {
+        const unsigned pick = first + curand(&rng) % (end - first);
+        --end;
+        const unsigned saved = ids[end];
+        ids[end] = ids[pick];
+        ids[pick] = saved;
+    }
+}

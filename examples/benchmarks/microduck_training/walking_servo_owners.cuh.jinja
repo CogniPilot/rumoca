@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_WALK" %}
+{%- set signatures = [
+    ("GEARBOX", ["real","real","real","real","real"],
+        [[15],[15],[15],[15],[15]], "real", [45], false),
+    ("SERVO", ["real","real","real","real","real","real"],
+        [[15,16],[7],[15],[15],[15],[45]], "real", [46], true),
+] %}

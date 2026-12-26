@@ -7,16 +7,30 @@
 #![allow(unsafe_code)]
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
-mod packed_gather;
-pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
-mod graph;
-pub use graph::{CudaGraph, CudaKernelArgument, CudaKernelStage};
-mod pointwise_map;
-pub use pointwise_map::{CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage};
-
+mod cubin;
 mod error;
+mod frames;
+mod graph;
+mod graph_timer;
+mod packed_gather;
+mod pointwise_map;
+mod symbols;
+
 pub use error::CudaError;
+pub use frames::{CudaFramePool, CudaFrameUse};
+pub use graph::{
+    CudaGraph, CudaGraphSection, CudaGraphStage, CudaKernelArgument, CudaKernelStage,
+    CudaWhileGraph, CudaWhileSection,
+};
+pub use graph_timer::{CudaGraphTimer, CudaSubmissionCost};
+pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
+pub use pointwise_map::{
+    CudaKernelResources, CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage, CudaSmLimits,
+};
+
+use std::cell::RefCell;
 use std::ffi::{CString, c_void};
+use std::num::NonZeroU32;
 use std::path::Path;
 
 pub type CUresult = i32;
@@ -40,6 +54,11 @@ impl CUstream {
     pub const fn null() -> Self {
         Self(std::ptr::null_mut())
     }
+
+    /// Native stream handle for device libraries that enqueue into this context.
+    pub const fn as_raw(self) -> *mut c_void {
+        self.0
+    }
 }
 
 /// A real a device buffer holds: binary32 or binary64. Byte counts come from
@@ -54,6 +73,14 @@ type FnCuInit = unsafe extern "C" fn(u32) -> CUresult;
 type FnCuDeviceGet = unsafe extern "C" fn(*mut CUdevice, i32) -> CUresult;
 type FnCuDeviceGetAttribute = unsafe extern "C" fn(*mut i32, i32, CUdevice) -> CUresult;
 type FnCuOccupancy = unsafe extern "C" fn(*mut i32, CUfunctionRaw, i32, usize) -> CUresult;
+type FnCuPotentialBlockSize = unsafe extern "C" fn(
+    *mut i32,
+    *mut i32,
+    CUfunctionRaw,
+    Option<unsafe extern "C" fn(i32) -> usize>,
+    usize,
+    i32,
+) -> CUresult;
 type FnCuCtxCreate = unsafe extern "C" fn(*mut CUcontext, u32, CUdevice) -> CUresult;
 type FnCuCtxPush = unsafe extern "C" fn(CUcontext) -> CUresult;
 type FnCuCtxPop = unsafe extern "C" fn(*mut CUcontext) -> CUresult;
@@ -86,6 +113,8 @@ type FnCuStreamDestroy = unsafe extern "C" fn(CUstreamRaw) -> CUresult;
 /// Holds the dynamically-loaded CUDA driver library and all resolved symbols.
 pub struct CudaDriver {
     _lib: libloading::Library,
+    calibration: RefCell<Option<graph_timer::Calibration>>,
+    stack_limit: Option<NonZeroU32>,
     cu_module_load_data: FnCuModuleLoadData,
     cu_module_get_function: FnCuModuleGetFunction,
     cu_mem_alloc: FnCuMemAlloc,
@@ -101,6 +130,7 @@ pub struct CudaDriver {
     device: CUdevice,
     device_attribute: FnCuDeviceGetAttribute,
     occupancy: FnCuOccupancy,
+    potential_block_size: FnCuPotentialBlockSize,
     push_context: FnCuCtxPush,
     pop_context: FnCuCtxPop,
     owned_context: CUcontext,
@@ -136,6 +166,10 @@ impl CudaDriver {
             b"cuOccupancyMaxActiveBlocksPerMultiprocessor\0",
             FnCuOccupancy
         );
+        let potential_block_size = sym!(
+            b"cuOccupancyMaxPotentialBlockSize\0",
+            FnCuPotentialBlockSize
+        );
         let cu_ctx_create: FnCuCtxCreate = sym!(b"cuCtxCreate_v2\0", FnCuCtxCreate);
 
         let push_context = sym!(b"cuCtxPushCurrent_v2\0", FnCuCtxPush);
@@ -163,6 +197,8 @@ impl CudaDriver {
 
         Ok(Self {
             _lib: lib,
+            calibration: RefCell::new(None),
+            stack_limit: None,
             cu_module_load_data,
             cu_module_get_function,
             cu_mem_alloc,
@@ -178,6 +214,7 @@ impl CudaDriver {
             device,
             device_attribute,
             occupancy,
+            potential_block_size,
             push_context,
             pop_context,
             owned_context: ctx,
@@ -220,8 +257,49 @@ impl CudaDriver {
         Ok(CUmodule(module))
     }
 
+    /// Require every kernel in subsequently loaded cubins to fit this per-thread
+    /// budget, including any compiled helper call stack reported by the linker.
+    #[must_use]
+    pub fn with_cubin_stack_limit(mut self, bytes: NonZeroU32) -> Self {
+        self.stack_limit = Some(bytes);
+        self
+    }
+
     /// Load an assembled CUDA image for this device without driver-side PTX JIT.
     pub fn load_cubin(&self, path: &Path) -> Result<CUmodule, CudaError> {
+        self.load_image(path, None)
+    }
+
+    /// Allow a pinned, single-entry baseline to reproduce a historical launch.
+    /// A different symbol or an additional entry retains the normal budget.
+    pub fn load_cubin_or_baseline(&self, path: &Path, entry: &str) -> Result<CUmodule, CudaError> {
+        self.load_image(path, Some(entry))
+    }
+
+    fn load_image(&self, path: &Path, baseline: Option<&str>) -> Result<CUmodule, CudaError> {
+        if let Some(limit) = self.stack_limit {
+            let image = std::fs::read(path).map_err(|err| CudaError::InvalidInput {
+                operation: "load cubin",
+                message: format!("{}: {err}", path.display()),
+            })?;
+            let usage = cubin::check_image(&image, limit.get(), baseline)?;
+            println!(
+                "CUDA stack {}: {} entries, peak {} B/thread ({})",
+                path.display(),
+                usage.entries,
+                usage.max_bytes,
+                usage.largest
+            );
+            // Load the exact bytes inspected above, even if the path changes.
+            return self.in_context(|| {
+                let mut module = std::ptr::null_mut();
+                cuda_check(
+                    unsafe { (self.cu_module_load_data)(&mut module, image.as_ptr().cast()) },
+                    "cuModuleLoadData",
+                )?;
+                Ok(CUmodule(module))
+            });
+        }
         type Load = unsafe extern "C" fn(*mut CUmoduleRaw, *const i8) -> CUresult;
         let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|error| {
             CudaError::InvalidInput {
@@ -241,15 +319,42 @@ impl CudaDriver {
     /// Resolve a kernel function by name within a loaded module.
     pub fn get_function(&self, module: CUmodule, name: &str) -> Result<CUfunction, CudaError> {
         let cname = CString::new(name).map_err(|err| CudaError::InvalidInput {
-            operation: "cuModuleGetFunction",
+            operation: symbols::GET_FUNCTION,
             message: format!("kernel name contains an interior NUL byte: {err}"),
         })?;
         let mut func: CUfunctionRaw = std::ptr::null_mut();
         cuda_check(
             unsafe { (self.cu_module_get_function)(&mut func, module.0, cname.as_ptr()) },
-            "cuModuleGetFunction",
+            symbols::GET_FUNCTION,
         )?;
         Ok(CUfunction(func))
+    }
+
+    /// Resolve the address and byte size of a device global in a loaded module.
+    pub fn module_global(
+        &self,
+        module: CUmodule,
+        name: &str,
+    ) -> Result<(CUdeviceptr, usize), CudaError> {
+        type Lookup =
+            unsafe extern "C" fn(*mut CUdeviceptr, *mut usize, CUmoduleRaw, *const i8) -> CUresult;
+        let name = CString::new(name).map_err(|error| CudaError::InvalidInput {
+            operation: symbols::GET_GLOBAL,
+            message: format!("CUDA global name contains an interior NUL byte: {error}"),
+        })?;
+        let lookup: libloading::Symbol<'_, Lookup> = unsafe {
+            self._lib.get(b"cuModuleGetGlobal_v2\0")
+        }
+        .map_err(|error| CudaError::MissingSymbol(format!("cuModuleGetGlobal_v2: {error}")))?;
+        self.in_context(|| {
+            let mut address = 0;
+            let mut bytes = 0;
+            cuda_check(
+                unsafe { lookup(&mut address, &mut bytes, module.0, name.as_ptr()) },
+                symbols::GET_GLOBAL,
+            )?;
+            Ok((address, bytes))
+        })
     }
 
     /// Allocate `n` values of `T` on the device and return the device pointer.

@@ -37,7 +37,7 @@ def export(args):
     source.write_text(
         "#ifndef NULL\n#define NULL nullptr\n#endif\n"
         + "namespace wide {\n" + wide + "\n}\n#undef RMC_FMI_CALL_REAL_BITS\n"
-        + single + "\n" + (SOURCE / source.name).read_text()
+        + single + "\n" + (SOURCE.parents[2] / "crates/rumoca-exec-cuda/fixtures/scatter" / source.name).read_text()
     )
     cubin = source.with_suffix(".cubin")
     build.build_cuda(str(source), 86, str(cubin), pch_dir=context.runtime.get_nvrtc_pch_dir(), fuse_fp=False)

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+// The actor stores its original samples for the PPO density ratio. Only
+// the task's binary64 parameter receives a saturated binary32 command.
+extern "C" __global__ void mlp_publish_action(
+    const float *history, double *task_action, unsigned stride, unsigned step) {
+    const unsigned world = blockIdx.x, lane = threadIdx.x;
+    const unsigned i = (step * gridDim.x + world) * channels + lane;
+    const float limits[2] = {-1.f, 1.f};
+    const void *in[] = {history + i, limits};
+    float applied;
+    void *out[] = {&applied};
+    if (RMC_GRAD_BOUND(in, out, nullptr)) applied = NAN;
+    task_action[world * stride + lane] = applied;
+}
+
+extern "C" __global__ void mlp_collect_signals(
+    const double *state, const double *reward, const double *done,
+    float *observations, float *rewards, float *dones, unsigned stride, unsigned step) {
+    const unsigned world = blockIdx.x, lane = threadIdx.x;
+    const unsigned row = step * gridDim.x + world;
+    observations[row * blockDim.x + lane] = static_cast<float>(state[world * stride + lane]);
+    if (!lane && step) {
+        rewards[row - gridDim.x] = static_cast<float>(reward[world * stride]);
+        dones[row - gridDim.x] = static_cast<float>(done[world * stride]);
+    }
+}
+
+extern "C" __global__ void mlp_read_observation(
+    const float *observations, float *input, unsigned step) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    input[i] = observations[step * gridDim.x * blockDim.x + i];
+}
+
+// Each warp publishes one environment's sampled action and distribution.
+extern "C" __global__ void mlp_record_action(
+    const float *mean, const float *scale, const float *noise,
+    float *means, float *deviations, float *actions, float *old_log,
+    unsigned step) {
+    const unsigned world = blockIdx.x, lane = threadIdx.x;
+    const unsigned row = step * gridDim.x + world;
+    float log_prob = 0;
+    for (unsigned col = lane; col < channels && lane < 16; col += 16) {
+        const unsigned i = row * channels + col;
+        const float channel[] = {mean[world*channels + col], scale[col], noise[i]};
+        const void *sample_in[] = {channel};
+        float draw[2];
+        void *sample_out[] = {draw};
+        if (RMC_GRAD_DRAW(sample_in, sample_out, nullptr)) draw[0] = draw[1] = NAN;
+        actions[i] = draw[0];
+        means[i] = channel[0];
+        deviations[i] = draw[1];
+        const void *density_in[] = {draw, channel, draw+1, channel, draw+1};
+        float terms[3];
+        void *density_out[] = {terms};
+        if (RMC_GRAD_DENSITY(density_in, density_out, nullptr)) terms[0] = NAN;
+        log_prob = add(log_prob, terms[0]);
+    }
+    const float total = row_sum(log_prob, 16);
+    if (lane == 0) old_log[row] = total;
+}
+
+extern "C" __global__ void mlp_record_value(const float *values, float *history, unsigned step) {
+    history[step * blockDim.x + threadIdx.x] = values[threadIdx.x];
+}
+
+extern "C" __global__ void mlp_record_value_grid(
+    const float *values, float *history, unsigned step, unsigned worlds) {
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    if (world < worlds) history[step * worlds + world] = values[world];
+}
+
+// The same permutation is used for every epoch. The schedule advances the
+// step counter only after the minibatch has consumed its inputs.
+extern "C" __global__ void mlp_gather(
+    const unsigned *ids, const unsigned *steps, const float *observations,
+    const float *actions, const float *means, const float *scales, const float *probs,
+    const float *values, const float *advantages, const float *returns,
+    float *actor, float *critic, float *action, float *mean, float *scale,
+    float *prob, float *old_value, float *advantage, float *target, unsigned batches) {
+    const unsigned row = blockIdx.x, lane = threadIdx.x;
+    const unsigned source = ids[(*steps % batches) * gridDim.x + row];
+    actor[32*row + lane] = critic[32*row + lane] = observations[32*source + lane];
+    if (lane < channels) {
+        action[channels*row + lane] = actions[channels*source + lane];
+        mean[channels*row + lane] = means[channels*source + lane];
+        scale[channels*row + lane] = scales[channels*source + lane];
+    }
+    if (lane == 0) {
+        prob[row] = probs[source];
+        old_value[row] = values[source];
+        advantage[row] = advantages[source];
+        target[row] = returns[source];
+    }
+}

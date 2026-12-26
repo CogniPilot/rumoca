@@ -5,9 +5,16 @@
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
 {%- from "fmi-matrix-product.jinja" import matrix_product %}
 
-{%- macro static_axis(binder, axis, end, guard="", initialized=false) -%}
+{%- macro static_axis(binder, axis, end, guard="", initialized=false, device_continuation=false) -%}
 {% if not initialized -%}
 int64_t b{{ axis }}[1]={ {{ integer(binder.lower) }} };
+{% endif -%}
+{# A continuation may exit far short of its static bound. Keep NVCC from
+   cloning every guarded pass when the deployment requests compact loops. -#}
+{% if device_continuation and trip_count(binder)|int >= 32 -%}
+#ifdef RMC_CUDA_KEEP_LONG_FOLDS
+#pragma unroll 1
+#endif
 {% endif -%}
 {% if end is not none -%}
 for (; b{{ axis }}[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(end) }}{{ guard }}; b{{ axis }}[0] += {{ integer(binder.step) }}) {
@@ -342,8 +349,9 @@ for (int64_t pass=0; pass<(int64_t){{ trip_count(binder) }}; ++pass) {
 RMC_PASS_FRAME(pass_fork, pass_status, pass);
 int64_t b0[1]={ {{ integer(binder.lower) }}+pass*{{ integer(binder.step) }} };
 {% else -%}
+{% set device_continuation = device and device != "host_unit" and op.continuation and not once -%}
 {% for binder in op.domain.binders -%}
-{{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none), "" if once else " && !fold_done", once) }}
+{{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none), "" if once else " && !fold_done", once, device_continuation) }}
 {% endfor -%}
 {% endif -%}
 {% if op.continuation and not once -%}

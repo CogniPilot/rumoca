@@ -151,6 +151,15 @@ impl Session {
         uris: IndexSet<String>,
         revision: RevisionId,
     ) {
+        // Replacing a root consumes any pending reindex. Record its prefixes
+        // before the new membership starts with an empty dirty set.
+        if self
+            .source_sets
+            .get(source_set_key)
+            .is_some_and(|record| record.needs_refresh)
+        {
+            self.clear_source_root_refresh(source_set_key);
+        }
         let previous_record = self.source_sets.get(source_set_key).cloned();
         let previous_source_root_path = previous_record
             .as_ref()

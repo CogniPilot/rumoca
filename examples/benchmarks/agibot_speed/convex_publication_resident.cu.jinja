@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+#include "convex_publication_owners.cuh"
+
+namespace {
+constexpr unsigned rows = 448;
+constexpr unsigned width = 26;
+
+template<unsigned N>
+__device__ void gather(const float* input, int2 pair, float (&values)[2*N])
+{
+    for (unsigned i = 0; i < N; ++i) {
+        values[i] = input[N * pair.x + i];
+        values[N+i] = input[N * pair.y + i];
+    }
+}
+}
+
+// Only active pairs enter these per-world lists. Atomic insertion order is
+// immaterial because publication assigns the final slot by pair rank.
+extern "C" __global__ void SonicCollectConvex(
+    const int* count, const int2* pairs, const int* world_ids, const int* geometry_type,
+    const float* records, const int* outcome, int* active, int* status,
+    unsigned capacity, unsigned worlds)
+{
+    const unsigned row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= capacity || row >= unsigned(*count)) return;
+    const unsigned world = world_ids[row];
+    if (world >= worlds) return;
+    const int kind = geometry_type[pairs[row].x];
+    const int other = geometry_type[pairs[row].y];
+    if (other != 7 && !(kind == 6 && other == 6)) return;
+    if (kind != 2 && kind != 3 && kind != 6 && kind != 7) {
+        atomicExch(status + world, -8);
+        return;
+    }
+    const int contacts = int(records[width * row]);
+    if (outcome[row] != 1 || contacts < 0 || contacts > 4) {
+        atomicExch(status + world, -2);
+        return;
+    }
+    if (contacts == 0) return;
+    int* list = active + world * (1 + rows);
+    const unsigned slot = atomicAdd(list, 1);
+    if (slot >= rows) {
+        atomicExch(status + world, -3);
+        return;
+    }
+    list[1+slot] = row;
+}
+
+extern "C" __global__ void SonicPublishConvex(
+    const int* active, const float* records, const int2* pairs,
+    const int* priority, const int* dimensions, const float* margin, const float* friction,
+    const float* solref, const float* solimp, float* distance, float* position,
+    float* frame, int2* geometry, int* endpoint, int* type,
+    int* dimension, float* contact_margin, float* contact_friction, float* contact_solref,
+    float* contact_solimp, int* generated, int* status, unsigned worlds)
+{
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    if (world >= worlds || status[world] != 0) return;
+    const int* list = active + world * (1 + rows);
+    const unsigned count = list[0];
+    const unsigned start = generated[world];
+    unsigned total = start;
+    for (unsigned slot = 0; slot < count; ++slot) {
+        const unsigned row = list[slot+1];
+        const int2 pair = pairs[row];
+        const float* record = records + width * row;
+        const unsigned n = unsigned(record[0]);
+        unsigned offset = start;
+        for (unsigned i = 0; i < count; ++i) {
+            const unsigned other = list[i+1];
+            const int2 key = pairs[other];
+            if (key.x < pair.x || (key.x == pair.x && key.y < pair.y)) {
+                offset += unsigned(records[width * other]);
+            }
+        }
+        total += n;
+        if (offset + n > rows || total > rows) {
+            status[world] = -4;
+            return;
+        }
+        const int64_t priorities[] = {priority[pair.x], priority[pair.y]};
+        const int64_t dims[] = {dimensions[pair.x], dimensions[pair.y]};
+        float coefficients[6], reference[4], impedance[10], result[18];
+        gather<3>(friction, pair, coefficients);
+        gather<2>(solref, pair, reference);
+        gather<5>(solimp, pair, impedance);
+        const void* inputs[] = {priorities, dims, margin + pair.x, margin + pair.y,
+            coefficients, reference, impedance, record};
+        bool passed[1 + RMC_CONVEX_ORDER_PREDICATES] = {};
+        void* outputs[1 + RMC_CONVEX_ORDER_PREDICATES] = {result};
+        for (unsigned p = 0; p < RMC_CONVEX_ORDER_PREDICATES; ++p) outputs[p+1] = passed+p;
+        if (RMC_CONVEX_ORDER(inputs, outputs, nullptr)) {
+            status[world] = -5;
+            return;
+        }
+        for (unsigned p = 0; p < RMC_CONVEX_ORDER_PREDICATES; ++p) {
+            if (!passed[p]) {
+                status[world] = -6;
+                return;
+            }
+        }
+        for (unsigned i = 0; i < n; ++i) {
+            const unsigned cell = world * rows + offset + i;
+            const unsigned id = unsigned(result[14+i]);
+            if (id >= n) {
+                status[world] = -7;
+                return;
+            }
+            geometry[cell] = pair;
+            endpoint[cell] = id;
+            distance[cell] = record[1 + id*4];
+            type[cell] = 1;
+            dimension[cell] = int(result[1]);
+            contact_margin[cell] = result[0];
+            for (unsigned j = 0; j < 3; ++j) position[3*cell+j] = record[2+id*4+j];
+            for (unsigned j = 0; j < 9; ++j) frame[9*cell+j] = record[17+j];
+            for (unsigned j = 0; j < 5; ++j) {
+                contact_friction[5*cell+j] = result[2+j];
+                contact_solimp[5*cell+j] = result[9+j];
+            }
+            for (unsigned j = 0; j < 2; ++j) contact_solref[2*cell+j] = result[7+j];
+        }
+    }
+    generated[world] = total;
+}

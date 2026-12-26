@@ -142,7 +142,7 @@ def emit_operators(args):
         ],
         predicate_owners=("FINISH", "MERGE"),
     )
-    bridge = (SOURCE / "binned_reduce_operators.cuh").read_text()
+    bridge = (SOURCE.parents[2] / "crates/rumoca-exec-cuda/fixtures/scatter/binned_reduce_operators.cuh").read_text()
     return "namespace rumoca_binned {\nnamespace word {\n" + encoding + "\n}\n" + reduce + "\n" + bridge + "\n}\n"
 
 

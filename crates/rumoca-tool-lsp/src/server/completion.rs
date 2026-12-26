@@ -3,8 +3,7 @@ use std::time::Instant;
 
 use crate::completion_metrics::extract_namespace_completion_prefix;
 use rumoca_compile::compile::{
-    PhaseResult, SessionCacheStatsSnapshot, SessionSnapshot, StrictCompileReport,
-    session_cache_stats,
+    PhaseResult, SessionCacheStatsSnapshot, StrictCompileReport, session_cache_stats,
 };
 use tower_lsp::lsp_types::Position;
 
@@ -246,6 +245,14 @@ impl ModelicaLanguageServer {
             return NamespaceCompletionPrimeResult::default();
         }
         self.wait_for_source_root_read_prewarm_if_pending().await;
+        if self
+            .session_snapshot()
+            .await
+            .current_namespace_class_count()
+            .is_some()
+        {
+            return NamespaceCompletionPrimeResult::default();
+        }
         let started = Instant::now();
         let stats_before = session_cache_stats();
         let _indexing_guard = self.work_lanes.indexing.lock().await;
@@ -332,21 +339,6 @@ impl ModelicaLanguageServer {
         source_roots.request_was_stale = self.completion_request_is_stale(request_edit_epoch);
         source_roots
     }
-
-    pub(super) fn cached_completion_class_name_count(
-        snapshot: &SessionSnapshot,
-        completion_prefix: Option<&str>,
-    ) -> usize {
-        if completion_prefix.is_none() {
-            return snapshot.namespace_class_names_cached().len();
-        }
-        let namespace_class_names = cached_namespace_class_names(snapshot);
-        if namespace_class_names.is_empty() {
-            snapshot.namespace_class_names_cached().len()
-        } else {
-            namespace_class_names.len()
-        }
-    }
 }
 
 fn namespace_completion_prime_detail(delta: SessionCacheStatsSnapshot) -> String {
@@ -368,20 +360,6 @@ fn namespace_completion_prime_detail(delta: SessionCacheStatsSnapshot) -> String
         delta.namespace_refresh_build_ms,
         delta.namespace_refresh_finalize_ms,
     )
-}
-
-fn cached_namespace_class_names(snapshot: &SessionSnapshot) -> Vec<String> {
-    let class_names = snapshot
-        .namespace_index_query("")
-        .ok()
-        .into_iter()
-        .flat_map(|entries| entries.into_iter().map(|entry| entry.1))
-        .collect::<Vec<_>>();
-    if !class_names.is_empty() {
-        return class_names;
-    }
-
-    snapshot.namespace_class_names_cached()
 }
 
 pub(super) fn code_lens_title_from_strict_report(mut report: StrictCompileReport) -> String {

@@ -69,7 +69,7 @@ mod errors;
 pub(crate) mod views;
 
 pub use codegen::{
-    AlgorithmCodeTemplateRenderer, CodegenInput, NativeFmiTemplateRenderer,
+    AlgorithmCodeTemplateRenderer, CodegenInput, CudaLaneCalls, NativeFmiTemplateRenderer,
     SolveBlockTemplateRenderer, SolveTemplateRenderer, dae_template_json,
     explicit_algebraic_assignment_complete, explicit_algebraic_assignment_complete_with_calls,
     explicit_initialization_renderable_with_calls, lane_refresh_admissible, lane_workspace,
@@ -82,7 +82,7 @@ pub use codegen::{
     render_template_for_input, render_template_with_name, render_template_with_name_for_input,
     render_wgsl_value_function,
 };
-pub use cuda_map_launch::CudaMapLaunch;
+pub use cuda_map_launch::{CudaMapLaunch, CudaMapTiming};
 pub use errors::CodegenError;
 
 /// Built-in template sources.

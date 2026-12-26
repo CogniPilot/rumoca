@@ -41,6 +41,7 @@ struct Report {
 
 #[derive(Deserialize)]
 struct WarpRun {
+    njmax: Option<usize>,
     worlds: usize,
     steps: usize,
     contacts: Vec<usize>,
@@ -55,7 +56,7 @@ fn positive(value: f64) -> Result<f64> {
     Ok(value)
 }
 
-fn median(mut values: Vec<f64>) -> Result<f64> {
+pub(super) fn median(mut values: Vec<f64>) -> Result<f64> {
     ensure!(!values.is_empty(), "no timing samples");
     for &value in &values {
         positive(value)?;
@@ -108,9 +109,17 @@ fn trace(path: &Path) -> Result<Vec<f32>> {
     Ok(values)
 }
 
-fn gpu_pair(directory: &Path, scene: &str, attempt: usize) -> Result<f64> {
+fn gpu_pair(
+    directory: &Path,
+    scene: &str,
+    attempt: usize,
+    worlds: usize,
+    column: usize,
+    rows: Option<usize>,
+) -> Result<(f64, f64)> {
+    let prefix = if rows == Some(0) { "warp-zero" } else { "warp" };
     let current = trace(&directory.join(format!("rumoca-{attempt}.f32")))?;
-    let reference = trace(&directory.join(format!("warp-{attempt}.f32")))?;
+    let reference = trace(&directory.join(format!("{prefix}-{attempt}.f32")))?;
     for (index, (a, b)) in current.into_iter().zip(reference).enumerate() {
         let tolerance = if index % 43 < 22 { 1e-5 } else { 1e-4 };
         ensure!(
@@ -124,16 +133,17 @@ fn gpu_pair(directory: &Path, scene: &str, attempt: usize) -> Result<f64> {
         .map(|line| -> Result<f64> {
             Ok(line
                 .split_whitespace()
-                .nth(1)
+                .nth(column)
                 .context("missing Rumoca timing")?
                 .parse()?)
         })
         .collect::<Result<Vec<_>>>()?;
-    let reference = fs::read_to_string(directory.join(format!("warp-{attempt}.log")))?;
+    let reference = fs::read_to_string(directory.join(format!("{prefix}-{attempt}.log")))?;
     let reference: WarpRun =
         serde_json::from_str(reference.lines().last().context("missing Warp timing")?)?;
     ensure!(
-        reference.worlds == 1024
+        reference.worlds == worlds
+            && (rows.is_none() || reference.njmax == rows)
             && reference.steps == 24
             && reference.contacts.len() == 24
             && reference.contacts.iter().any(|count| *count > 0) == (scene == "contact"),
@@ -143,7 +153,35 @@ fn gpu_pair(directory: &Path, scene: &str, attempt: usize) -> Result<f64> {
         candidate.len() == 10 && reference.timings_us.len() == 10,
         "{scene} pair {attempt}: expected ten samples from each engine"
     );
-    positive(median(candidate)? / median(reference.timings_us)?)
+    Ok((median(candidate)?, median(reference.timings_us)?))
+}
+
+/// This diagnostic deliberately cannot issue a passing free + contact gate.
+pub(super) fn free_scaling(directory: &Path, worlds: usize) -> Result<()> {
+    let mut report = String::from("worlds\tnjmax\tticks_per_launch\trumoca_us\twarp_us\tspeedup\n");
+    for rows in [8, 0] {
+        for (column, ticks) in ["24", "4", "1", "selected"].into_iter().enumerate() {
+            let mut rumoca = Vec::new();
+            let mut warp = Vec::new();
+            let mut speedup = Vec::new();
+            for attempt in 1..=5 {
+                let (us, reference) =
+                    gpu_pair(directory, "free", attempt, worlds, column + 1, Some(rows))?;
+                rumoca.push(us);
+                warp.push(reference);
+                speedup.push(positive(reference / us)?);
+            }
+            report.push_str(&format!(
+                "{worlds}\t{rows}\t{ticks}\t{:.3}\t{:.3}\t{:.4}\n",
+                median(rumoca)?,
+                median(warp)?,
+                median(speedup)?
+            ));
+        }
+    }
+    print!("{report}");
+    fs::write(directory.join("scaling.tsv"), report)?;
+    Ok(())
 }
 
 fn gpu(directory: &Path) -> Result<BTreeMap<String, f64>> {
@@ -151,7 +189,11 @@ fn gpu(directory: &Path) -> Result<BTreeMap<String, f64>> {
         .into_iter()
         .map(|scene| {
             let pairs = (1..=5)
-                .map(|attempt| gpu_pair(&directory.join(scene), scene, attempt))
+                .map(|attempt| {
+                    let (us, reference) =
+                        gpu_pair(&directory.join(scene), scene, attempt, 1024, 1, None)?;
+                    positive(us / reference)
+                })
                 .collect::<Result<Vec<_>>>()?;
             Ok((scene.to_owned(), median(pairs)?))
         })
@@ -225,6 +267,36 @@ mod tests {
             fs::write(output.path().join("summary.json"), summary.to_string()).unwrap();
             assert_eq!(check(Backend::Cpu, output.path(), None).is_ok(), passed);
         }
+    }
+
+    #[test]
+    fn scaling_targets_the_device_and_cannot_claim_a_contact_win() {
+        let output = tempfile::tempdir().unwrap();
+        let dir = output.path();
+        for trial in 1..=5 {
+            let trace = [0u8; 1032 * 4];
+            fs::write(dir.join(format!("rumoca-{trial}.f32")), trace).unwrap();
+            fs::write(
+                dir.join(format!("rumoca-{trial}.tsv")),
+                "0\t2\t3\t4\t2\n".repeat(10),
+            )
+            .unwrap();
+            for (prefix, rows) in [("warp", 8), ("warp-zero", 0)] {
+                let run = json!({"worlds":8192,"steps":24,"contacts":vec![0;24],"njmax":rows,"timings_us":vec![10.;10]});
+                fs::write(dir.join(format!("{prefix}-{trial}.f32")), trace).unwrap();
+                fs::write(dir.join(format!("{prefix}-{trial}.log")), run.to_string()).unwrap();
+            }
+        }
+        free_scaling(dir, 8192).unwrap();
+        assert!(
+            fs::read_to_string(dir.join("scaling.tsv"))
+                .unwrap()
+                .contains("8192\t0\tselected\t2.000\t10.000\t5.0000")
+        );
+        assert!(!dir.join("gate.json").exists());
+        assert!(free_scaling(dir, 1024).is_err());
+        fs::copy(dir.join("warp-1.log"), dir.join("warp-zero-1.log")).unwrap();
+        assert!(free_scaling(dir, 8192).is_err());
     }
 
     #[test]

@@ -13,6 +13,12 @@ sim Rumoca.Tests.DifferentialEquationTests 0.0
 sim RumPakStd.Tests.ReinforcementLearningTests.Smoke 0.01
 sim RumPakStd.Tests.ReinforcementLearningTests.TrainPoint 0.0
 sim RumPakStd.Tests.ReinforcementLearningTests.GradientSmoke 0.01
+sim RumPakStd.Tests.ReinforcementLearningTests.FirstOrderPoint 0.0
+sim RumPakStd.Tests.ReinforcementLearningTests.TargetPoint 0.0
+sim RumPakStd.Tests.ReinforcementLearningTests.FirstOrderGradient 0.01
+sim RumPakStd.Tests.ReinforcementLearningTests.ActionTargetCheck 0.01
+sim RumPakStd.Tests.UnitreeG1Tests.DrivenFlight 0.0
+sim RumPakStd.Tests.UnitreeG1Tests.Grounded 0.02
 sim Rumoca.Tests.LieGroupTests.SO2 0.0
 sim Rumoca.Tests.LieGroupTests.SE2 0.0
 sim Rumoca.Tests.CovarianceRootTests 0.0

@@ -1,0 +1,37 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_SOLE" %}
+{%- set scalar_binary_operators = {"ADD": "add"} %}
+{%- set signatures = [
+    ("ADD", ["real", "real"], [[], []], "real", [], false),
+    ("BODY", ["real","real","real","real","real","real","real","real","integer"],
+        [[3],[4],[3],[4],[3],[3],[7],[],[]], "real", [13], true),
+    ("CENTER", ["real","real","real"], [[3],[4],[3]], "real", [3], false),
+    ("ORIENTATION", ["real","real"], [[4],[4]], "real", [4], false),
+    ("ROTATION", ["real"], [[4]], "real", [3,3], false),
+    ("SUPPORT", ["real","real","integer"], [[3,3],[64,3],[64,9]], "integer", [], false),
+    ("FACE", ["real","real","integer"], [[3,3],[9,3],[]], "integer", [], false),
+    ("CONTACTS", ["real","real","real","integer","real","real"], [[3],[3,3],[4,3],[],[],[]],
+        "real", [4,14], false),
+    ("MATERIAL", ["integer","integer","real","real","real","real"],
+        [[2],[2],[2,3],[2,2],[2,5],[2]], "real", [14], true),
+    ("SUBTREE", ["real","real","real","integer"], [[17,3],[17],[],[]], "real", [3], true),
+    ("FLOOR", ["real","real","real","real","real"], [[3],[],[3],[],[]], "real", [3], false),
+    ("SHIFT", ["real","real","real","real","real"], [[3],[4],[],[3],[3]], "real", [10], false),
+    ("FREE_AXES", ["real","real","real"], [[4],[3],[3]], "real", [6,6], false),
+    ("HINGE_AXIS", ["real","real","real"], [[3],[3],[3]], "real", [6], false),
+    ("BASE_MOTION", ["real","real","real"], [[6,6],[6],[3]], "real", [2,6], false),
+    ("WRENCH", ["real","real","real","real","integer"], [[2,6],[21,6],[21],[10],[]], "real", [6], true),
+    ("FORCES", ["real","real","real","real","real","real","real","real","integer"],
+        [[17,6],[6],[],[],[],[],[2],[2],[]], "real", [3], true),
+    ("MASS_SPAN", ["integer"], [[]], "integer", [2], true),
+    ("MASS_ROW", ["real","real","real","integer"], [[17,10],[21,6],[],[]], "real", [11], true),
+    ("JOINT", ["real","real","real","real","real","real","real","real","real","integer"],
+        [[],[],[],[],[2],[5],[2],[],[],[]], "real", [5], true),
+    ("ACTIVE", ["real"], [[14]], "boolean", [], false),
+    ("AXIS", ["real","real","real","real","integer","integer"],
+        [[21,26],[14],[14],[21],[],[]], "real", [8], false),
+    ("TAIL", ["real","real","real","real","real","real","integer"],
+        [[14],[14],[17,2],[],[],[],[]], "real", [4], false),
+] %}

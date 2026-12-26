@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWTON_SEARCH" %}
+{%- if dense_factor|default(false) %}
+{%- set operation_sequences = {"ELIMINATE":
+    ["load", "project_element", "unary", "project_element", "project_element", "call", "store"]} %}
+{%- endif %}
+{%- set signatures = [
+    ("PIVOT", ["real"], [[]], "real", [2], false),
+    ("RECIPROCAL", ["real"], [[]], "real", [1], false),
+    ("SCALE", ["real"], [[2]], "real", [], false),
+    ("ELIMINATE", ["real"], [[3]], "real", [], false),
+] %}
+{%- if not dense_factor|default(false) %}
+{%- set signatures = signatures + [
+    ("ACCUMULATE", ["real", "real", "real"], [[], [], []], "real", [1], false),
+    ("SUBTRACT_SUM", ["real", "real"], [[], []], "real", [1], false),
+    ("PRODUCT", ["real", "real", "real"], [[16], [16], []], "real", [], false),
+    ("TERMS", ["real", "real", "integer"], [[64], [64], []], "real", [2], false),
+] %}
+{%- endif %}

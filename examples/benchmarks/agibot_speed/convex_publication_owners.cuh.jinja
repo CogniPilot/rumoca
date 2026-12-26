@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_CONVEX" %}
+{%- set signatures = [
+    ("ORDER", ["integer","integer","real","real","real","real","real","real"],
+      [[2],[2],[],[],[2,3],[2,2],[2,5],[26]], "real", [18], true),
+] %}

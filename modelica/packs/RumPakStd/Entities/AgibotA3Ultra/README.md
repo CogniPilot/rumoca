@@ -77,11 +77,12 @@ lane with its own Modelica plant state and sends rollouts to the shared
 scratch and uses a 20 ms plant tick with four 5 ms substeps. The SONIC walking
 checkpoint is a separate motion-tracking policy.
 
-`Sonic.mo` defines the observation history, motion-reference encoding, and
-action-to-position mapping. `Rumoca.ReinforcementLearning.SonicNetwork` defines
-the released 089 encoder, finite scalar quantizer, and decoder. The released
-checkpoint supplies the tensors. The kinematics component computes the link transforms needed by a
-terrain sampler without evaluating the plant's mass matrix or contact solve.
+`Sonic.PolicyStep` connects the observation history, motion-reference encoding,
+089 encoder, finite scalar quantizer, decoder, and joint position targets in
+Modelica. A caller sets the A3-fast checkpoint tensors and action scales as
+parameters before initialization. At each policy tick the caller supplies
+the new observations and feeds back `nextHistory` and `action`. The kinematics
+component supplies the link transforms for terrain sampling.
 
 ## SONIC 089 physics reference
 

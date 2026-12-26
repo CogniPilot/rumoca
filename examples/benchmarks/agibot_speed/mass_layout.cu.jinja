@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Every path uses the same generated Modelica FP32 accumulation function.
+#include "newton_init_owners.cuh"
+
+namespace {
+__device__ float step(float m, float x, float prior) {
+    const void* input[] = {&m, &x, &prior};
+    float value;
+    void* output[] = {&value};
+    return RMC_NEWTON_INIT_MASS_STEP(input, output, nullptr) ? NAN : value;
+}
+}
+
+// First full rows of the symmetric gather, verified before upload.
+extern "C" __global__ void mass_panel(const float* mass, const uint64_t* entries,
+    float* panel, unsigned worlds, unsigned count, unsigned width)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= worlds * width) return;
+    panel[i] = mass[(i / width) * count + (entries[i % width] >> 32)];
+}
+
+// Keep full and partial rows in separate runs of lanes. No padded zeros,
+// parallel reductions or reordered product terms are introduced.
+{% for name in ["packed", "split", "hybrid"] %}
+extern "C" __global__ void mass_{{ name }}(const float* mass, const uint32_t* starts,
+    const uint64_t* entries, const float* vectors, const float* panel, float* result,
+    unsigned worlds, unsigned n, unsigned count, unsigned full)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= worlds * n) return;
+    float sum = 0.0f;
+{% if name != "packed" %}
+    if (i < worlds * full) {
+        const unsigned world = i / full, row = i % full;
+        const float* x = vectors + world * n;
+        #pragma unroll 8
+        for (unsigned col = 0; col < n; ++col) {
+{% if name == "hybrid" %}
+            const float m = panel[i * n + col];
+{% else %}
+            const float m = mass[world * count + (entries[row * n + col] >> 32)];
+{% endif %}
+            sum = step(m, x[col], sum);
+        }
+        result[world * n + row] = sum;
+        return;
+    }
+    const unsigned tail = i - worlds * full;
+    const unsigned world = tail / (n - full), row = full + tail % (n - full);
+{% else %}
+    const unsigned world = i / n, row = i % n;
+{% endif %}
+    const float* coefficients = mass + world * count;
+    const float* x = vectors + world * n;
+    const unsigned end = starts[row + 1];
+    #pragma unroll 8
+    for (unsigned p = starts[row]; p < end; ++p) {
+        const uint64_t entry = entries[p];
+        sum = step(coefficients[entry >> 32], x[uint32_t(entry)], sum);
+    }
+    result[world * n + row] = sum;
+}
+{% endfor %}

@@ -231,9 +231,20 @@ impl Session {
     }
 
     pub(crate) fn sync_query_state_from_snapshots(&mut self) {
-        self.sync_ast_query_state_from_snapshot(self.snapshot_cache.clone());
-        self.sync_ast_query_state_from_snapshot(self.lightweight_snapshot_cache.clone());
-        self.sync_ast_query_state_from_snapshot(self.workspace_symbol_snapshot_cache.clone());
+        self.sync_ast_query_state_from_snapshot(
+            self.snapshot_cache.clone(),
+            AstQueryState::merge_from,
+        );
+        self.sync_ast_query_state_from_snapshot(
+            self.lightweight_snapshot_cache.clone(),
+            AstQueryState::merge_from,
+        );
+        // A symbol snapshot can omit entire source sets. Its namespace is
+        // incomplete even when the revision matches the host.
+        self.sync_ast_query_state_from_snapshot(
+            self.workspace_symbol_snapshot_cache.clone(),
+            AstQueryState::merge_workspace_symbols,
+        );
     }
 
     /// Capture one immutable analysis snapshot from the current host revision.
@@ -283,7 +294,11 @@ impl Session {
         (snapshot, timing)
     }
 
-    fn sync_ast_query_state_from_snapshot(&mut self, cache: SharedSessionSnapshotCache) {
+    fn sync_ast_query_state_from_snapshot(
+        &mut self,
+        cache: SharedSessionSnapshotCache,
+        merge: fn(&mut AstQueryState, &AstQueryState),
+    ) {
         let Ok(shared_snapshot) = cache.read() else {
             return;
         };
@@ -298,9 +313,10 @@ impl Session {
         };
         // Host mutations only need the AST-tier warmth discovered by read snapshots.
         // Resolved/model artifacts remain owned by the host mutation/compile path.
-        self.query_state
-            .ast
-            .merge_from(&snapshot_state.session.query_state.ast);
+        merge(
+            &mut self.query_state.ast,
+            &snapshot_state.session.query_state.ast,
+        );
     }
 
     fn cached_snapshot(
@@ -620,7 +636,27 @@ impl SessionSnapshot {
     }
 
     pub fn namespace_index_query(&self, prefix: &str) -> Result<Vec<(String, String, bool)>> {
+        if let Some(children) = self.with_session_ref(|session| {
+            session
+                .current_namespace_index()
+                .map(|index| index.children(prefix))
+        }) {
+            record_namespace_completion_cache_hit();
+            record_namespace_index_query_hit();
+            return Ok(children);
+        }
         self.with_session(|session| session.namespace_index_query(prefix))
+    }
+
+    /// Nonblocking readiness probe for editor requests and timing counters.
+    /// Returns None when busy or stale, and Some(0) for a ready, empty index.
+    pub fn current_namespace_class_count(&self) -> Option<usize> {
+        self.detached_state
+            .try_read()
+            .ok()?
+            .session
+            .current_namespace_index()
+            .map(|index| index.class_names().len())
     }
 
     pub fn namespace_class_names_cached(&self) -> Vec<String> {

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <stddef.h>
+
+{%- set layout = solve.layout %}
+{%- set joints = layout.shapes["jointPosition"][0] %}
+{%- set features = layout.shapes["observation"][0] %}
+{%- for name, bank, width in [
+    ("rootQuat", "P", 4), ("worldVelocity", "P", 3), ("rootAngularVelocity", "P", 3),
+    ("jointPosition", "P", joints), ("jointVelocity", "P", joints), ("gaitTime", "P", 1),
+    ("rootHeight", "P", 1), ("motorEffort", "Y", joints), ("terminal", "Y", 1),
+    ("observation", "Y", features), ("action", "P", joints)] %}
+  {%- set offset = layout.bindings[name][bank].index %}
+  {%- set stride = layout.p_scalars if bank == "P" else layout.y_scalars %}
+  {%- if offset < 0 or offset + width > stride or (width > 1 and layout.shapes[name] != [width]) %}
+    {{- fail("Invalid resident bridge port " ~ name) }}
+  {%- endif %}
+constexpr unsigned {{ name }} = {{ offset }};
+{%- endfor %}
+
+extern "C" __global__ void sonic_policy_gather_state(
+    double *parameters, const float *position, const float *velocity, const float *time,
+    const int *position_index, const int *velocity_index, unsigned worlds,
+    unsigned position_stride, unsigned velocity_stride)
+{
+    const size_t world = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (world >= worlds) return;
+    double *p = parameters + world * {{ layout.p_scalars }};
+    const float *q = position + world * position_stride;
+    const float *v = velocity + world * velocity_stride;
+    for (unsigned axis = 0; axis < 4; ++axis) p[rootQuat + axis] = q[3 + axis];
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        p[worldVelocity + axis] = v[axis];
+        p[rootAngularVelocity + axis] = v[3 + axis];
+    }
+    for (unsigned joint = 0; joint < {{ joints }}; ++joint) {
+        p[jointPosition + joint] = q[position_index[joint]];
+        p[jointVelocity + joint] = v[velocity_index[joint]];
+    }
+    p[gaitTime] = time[world];
+    p[rootHeight] = q[2];
+}
+
+extern "C" __global__ void sonic_policy_scatter_motor(
+    const double *values, float *controls, const int *motor_index,
+    unsigned worlds, unsigned control_stride)
+{
+    constexpr unsigned joints = {{ joints }};
+    const size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(worlds) * joints) return;
+    const size_t world = index / joints;
+    const unsigned joint = index % joints;
+    controls[world * control_stride + motor_index[joint]] =
+        static_cast<float>(values[world * {{ layout.y_scalars }} + motorEffort + joint]);
+}
+
+// The Modelica task has already published the transition's terminal flag and
+// reward. Restore only the next observation and plant inputs of finished worlds.
+extern "C" __global__ void sonic_policy_reset_done(
+    double *values, double *parameters, float *position, float *velocity,
+    float *warmstart, float *time, float *controls,
+    const double *initial_values, const float *initial_position,
+    const float *initial_velocity, const float *initial_warmstart, const float *initial_time,
+    unsigned position_stride, unsigned velocity_stride, unsigned control_stride)
+{
+    const unsigned world = blockIdx.x, lane = threadIdx.x;
+    const size_t row = world * {{ layout.y_scalars }};
+    if (values[row + terminal] != 1.0) return;
+    if (lane < position_stride) {
+        const size_t i = world * position_stride + lane;
+        position[i] = initial_position[i];
+    }
+    if (lane < velocity_stride) {
+        const size_t i = world * velocity_stride + lane;
+        velocity[i] = initial_velocity[i];
+        warmstart[i] = initial_warmstart[i];
+    }
+    if (!lane) time[world] = initial_time[world];
+    if (lane < control_stride) controls[world * control_stride + lane] = 0.0f;
+    if (lane < {{ joints }}) parameters[world * {{ layout.p_scalars }} + action + lane] = 0.0;
+    if (lane < {{ features }}) values[row + observation + lane] = initial_values[row + observation + lane];
+}

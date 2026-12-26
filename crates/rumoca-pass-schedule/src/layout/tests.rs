@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+use super::*;
+use std::collections::BTreeSet;
+
+const SCALAR: u32 = 0;
+const DENSE: u32 = 1;
+const SPARSE: u32 = 2;
+
+fn variant(inputs: &[u32], output: u32, duration_ns: u64, conversions: &[(u32, u64)]) -> Variant {
+    Variant {
+        inputs: inputs.to_vec(),
+        output,
+        duration_ns,
+        conversions: conversions.iter().copied().collect(),
+    }
+}
+
+// Price a complete assignment from the union of consumer demands. This needs
+// neither a live frontier nor any assumptions about when conversions occur.
+fn replay(regions: &[Region], choices: &[usize]) -> Option<u64> {
+    assert_eq!(choices.len(), regions.len());
+    let mut demands = BTreeSet::new();
+    let mut total = 0;
+    for (region, &choice) in regions.iter().zip(choices) {
+        let selected = &region.variants[choice];
+        total += selected.duration_ns;
+        demands.extend(
+            region
+                .inputs
+                .iter()
+                .copied()
+                .zip(selected.inputs.iter().copied()),
+        );
+    }
+    for (source, layout) in demands {
+        let producer = &regions[source].variants[choices[source]];
+        if producer.output != layout {
+            total += *producer.conversions.get(&layout)?;
+        }
+    }
+    Some(total)
+}
+
+fn exhaustive(regions: &[Region]) -> u64 {
+    let assignments: usize = regions.iter().map(|r| r.variants.len()).product();
+    let mut choices = vec![0; regions.len()];
+    (0..assignments)
+        .filter_map(|mut index| {
+            for (region, choice) in regions.iter().zip(&mut choices) {
+                *choice = index % region.variants.len();
+                index /= region.variants.len();
+            }
+            replay(regions, &choices)
+        })
+        .min()
+        .expect("the scalar assignment is always feasible")
+}
+
+fn conversions_for(output: u32, draw: &mut impl FnMut(u32) -> u32) -> Vec<(u32, u64)> {
+    let mut conversions = Vec::new();
+    for layout in [SCALAR, DENSE, SPARSE] {
+        if layout != output && draw(3) != 0 {
+            conversions.push((layout, u64::from(draw(9))));
+        }
+    }
+    conversions
+}
+
+fn fixture(mut seed: u32) -> Vec<Region> {
+    let mut draw = |limit: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % limit
+    };
+    let mut regions = Vec::new();
+    for index in 0..6 {
+        let inputs: Vec<_> = (0..index).filter(|_| draw(2) == 0).collect();
+        let mut variants = Vec::new();
+        for option in 0..2 + index % 2 {
+            let output = if option == 0 { SCALAR } else { draw(3) };
+            let conversions = conversions_for(output, &mut draw);
+            let required: Vec<_> = inputs
+                .iter()
+                .map(|_| if option == 0 { SCALAR } else { draw(3) })
+                .collect();
+            variants.push(variant(
+                &required,
+                output,
+                1 + u64::from(draw(20)),
+                &conversions,
+            ));
+        }
+        regions.push(Region { inputs, variants });
+    }
+    regions
+}
+
+#[test]
+fn selected_layouts_match_exhaustive_assignments() {
+    for seed in 0..384 {
+        let regions = fixture(seed);
+        let plan = select(&regions, 1024).unwrap();
+        let cost = replay(&regions, &plan.choices);
+        assert_eq!(cost, Some(plan.duration_ns), "replay seed {seed}");
+        assert_eq!(
+            plan.duration_ns,
+            exhaustive(&regions),
+            "minimum seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn a_conversion_pays_off_only_when_shared_by_both_consumers() {
+    let consumer = || Region {
+        inputs: vec![0],
+        variants: vec![
+            variant(&[SCALAR], SCALAR, 4, &[]),
+            variant(&[DENSE], SCALAR, 1, &[]),
+        ],
+    };
+    let producer = Region {
+        inputs: vec![],
+        variants: vec![
+            variant(&[], SCALAR, 3, &[(DENSE, 4)]),
+            variant(&[], DENSE, 8, &[]),
+        ],
+    };
+    let regions = [producer, consumer(), consumer()];
+    assert_eq!(select(&regions[..2], 32).unwrap().choices, [0, 0]);
+    let plan = select(&regions, 32).unwrap();
+    assert_eq!(plan.choices, [0, 1, 1]);
+    assert_eq!(plan.duration_ns, 9);
+}
+
+#[test]
+fn independent_producers_choose_different_layouts_at_a_join() {
+    let producer = |scalar, dense| Region {
+        inputs: vec![],
+        variants: vec![
+            variant(&[], SCALAR, scalar, &[]),
+            variant(&[], DENSE, dense, &[]),
+        ],
+    };
+    let join = Region {
+        inputs: vec![0, 1],
+        variants: vec![
+            variant(&[DENSE, DENSE], DENSE, 1, &[]),
+            variant(&[SCALAR, DENSE], DENSE, 2, &[]),
+            variant(&[SCALAR, SCALAR], SCALAR, 1, &[]),
+        ],
+    };
+    let plan = select(&[producer(1, 7), producer(7, 1), join], 32).unwrap();
+    assert_eq!(plan.choices, [0, 1, 1]);
+    assert_eq!(plan.duration_ns, 4);
+}
+
+#[test]
+fn chain_forgets_dead_layouts_and_keeps_only_two_live_choices() {
+    const N: usize = 1024;
+    let mut regions = Vec::new();
+    for i in 0..N {
+        let inputs: Vec<_> = i.checked_sub(1).into_iter().collect();
+        let step = |layout, other, fast| {
+            variant(
+                &vec![layout; inputs.len()],
+                layout,
+                if fast { 1 } else { 5 },
+                &[(other, 3)],
+            )
+        };
+        let variants = vec![
+            step(SCALAR, DENSE, i < N / 2),
+            step(DENSE, SCALAR, i >= N / 2),
+        ];
+        regions.push(Region { inputs, variants });
+    }
+    let budget = 2 + 4 * (N - 1);
+    let plan = select(&regions, budget).unwrap();
+    assert_eq!(plan.evaluations, budget);
+    assert_eq!(plan.duration_ns, N as u64 + 3);
+    assert_eq!(replay(&regions, &plan.choices), Some(plan.duration_ns));
+}

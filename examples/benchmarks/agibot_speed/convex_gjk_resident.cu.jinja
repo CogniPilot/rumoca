@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+// Queue dispatch follows MuJoCo Warp 4.1.0, collision_convex.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#define RMC_RESIDENT_EXTERNAL_FRAMES
+#define RMC_TYPED_WORKSPACE_OFFSET 0
+#include "convex_gjk_owners.cuh"
+
+{%- from "fmi-typed-functions.jinja" import functions %}
+{{ functions(typed_pure_calls, device=true, workspace=true) }}
+
+// The launcher sizes its own frame pool from this same linked module.
+constexpr size_t frame_bytes = {{ solve_blocks.lanes.workspace.call_frame_bytes }};
+static_assert(frame_bytes > 0 && frame_bytes % alignof(int64_t) == 0);
+constexpr unsigned families = 5;
+constexpr unsigned support_slots = 18;
+constexpr unsigned clear_queue = 0x80000000u, pack_queue = clear_queue + 1, run_queue = clear_queue + 2;
+extern "C" {
+__device__ __constant__ unsigned long long SonicConvexFrameBytes = frame_bytes;
+// High bits distinguish packed support rows from archived indexed graphs.
+__device__ __constant__ unsigned SonicConvexFamilyQueueV1 = families | (support_slots << 16);
+// Preserve the original 4.1 deployment unless the driver selects 4.2.
+__device__ __constant__ unsigned SonicConvexWarp42 = 0;
+}
+
+// The host supplies one six-bit type pair per family in the requested order.
+// Rows remain in the original broadphase arrays. Only their indices move.
+__device__ __forceinline__ void pack_family(int* queue, unsigned capacity,
+    unsigned types, unsigned first, unsigned second, unsigned row)
+{
+    if (first >= 8 || second >= 8) return;
+    const unsigned code = (first << 3) | second;
+    #pragma unroll
+    for (unsigned family = 0; family < families; ++family) {
+        if (code != ((types >> (6 * family)) & 63u)) continue;
+        const unsigned offset = atomicAdd(queue + family, 1);
+        if (offset >= capacity) __trap();
+        queue[families + capacity * family + offset] = row;
+        return;
+    }
+}
+
+// A warp never spans two geometry families. The last lanes in a short run
+// return the capacity sentinel, so they never dereference an unused queue cell.
+__device__ __forceinline__ unsigned family_row(const int* queue, unsigned capacity, unsigned item)
+{
+    #pragma unroll
+    for (unsigned family = 0; family < families; ++family) {
+        const unsigned length = queue[family];
+        if (length > capacity) __trap();
+        if (item < length) {
+            const unsigned row = queue[families + capacity * family + item];
+            if (row >= capacity) __trap();
+            return row;
+        }
+        const unsigned padded = (length + 31u) & ~31u;
+        if (item < padded) return capacity;
+        item -= padded;
+    }
+    return capacity;
+}
+
+template<unsigned N, auto owner>
+__device__ __forceinline__ bool evaluate(const void** inputs, float* result, unsigned char* frame)
+{
+    bool passed[1 + N] = {};
+    void* outputs[1 + N] = {result};
+    for (unsigned i = 0; i < N; ++i) outputs[1+i] = passed + i;
+    if (owner(inputs, outputs, nullptr, frame)) return false;
+    for (unsigned i = 0; i < N; ++i) {
+        if (!passed[i]) return false;
+    }
+    return true;
+}
+
+// Match the broadphase ABI and issue the complete checked Modelica phase
+// once per candidate of this geometry family. The seed remains on device.
+extern "C" __global__ __launch_bounds__(64, 8)
+void SonicConvexPairContactsFramed(const int* count, const int2* pairs, const int2* pair_ids,
+    const int* world_ids, const int* geometry_type, const float* size, const float* margin,
+    const float* gap, const float* position, const float* orientation, const int* mesh_id,
+    const float* vertices, const float* graphs, const float* tolerance,
+    const float* normals, const int64_t* incidence, const int64_t* polygons,
+    float* phase, float* penetration, float* records, int* status, unsigned capacity,
+    unsigned worlds, unsigned first_type, unsigned second_type, unsigned char* frames)
+{
+    constexpr unsigned geometries = 66;
+    constexpr unsigned graph_words = 143 * support_slots * 4;
+    constexpr unsigned vertex_words = 143 * 3;
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned stride = gridDim.x * blockDim.x;
+    // In the two setup launches the status argument addresses queue storage.
+    // The dependent evaluation launch reads that storage via the count argument.
+    if (first_type == clear_queue) {
+        if (worker < families) status[worker] = 0;
+        return;
+    }
+    if (first_type == pack_queue) {
+        const unsigned rows = *count;
+        if (rows > capacity) __trap();
+        for (unsigned row = worker; row < rows; row += stride) {
+            const int2 pair = pairs[row];
+            if (unsigned(pair.x) >= geometries || unsigned(pair.y) >= geometries) __trap();
+            pack_family(status, capacity, second_type, geometry_type[pair.x], geometry_type[pair.y], row);
+        }
+        return;
+    }
+    const bool dense = first_type == run_queue;
+    unsigned end = min(capacity, unsigned(*count));
+    if (dense) {
+        end = 0;
+        #pragma unroll
+        for (unsigned family = 0; family < families; ++family) {
+            const unsigned length = count[family];
+            if (length > capacity) __trap();
+            end += (length + 31u) & ~31u;
+        }
+    }
+    unsigned char* frame = frames + worker * frame_bytes;
+    for (unsigned item = worker; item < end; item += stride) {
+        const unsigned row = dense ? family_row(count, capacity, item) : item;
+        if (row == capacity) continue;
+        const int2 pair = pairs[row];
+        const unsigned first_kind = geometry_type[pair.x], second_kind = geometry_type[pair.y];
+        if (!dense && (first_kind != first_type || second_kind != second_type)) continue;
+        const unsigned world = world_ids[row];
+        status[row] = -1;
+        if (world >= worlds || pair_ids[row].x != -1 || pair_ids[row].y != -1) continue;
+        const unsigned left = world * geometries + pair.x;
+        const unsigned right = world * geometries + pair.y;
+        const unsigned first_mesh = first_kind == 7 ? mesh_id[pair.x] : 0;
+        const unsigned second_mesh = second_kind == 7 ? mesh_id[pair.y] : 0;
+        const float left_margin_gap[2] = {margin[pair.x], gap[pair.x]};
+        const float right_margin_gap[2] = {margin[pair.y], gap[pair.y]};
+        const int64_t kinds[2] = {first_kind, second_kind};
+        const void* inputs[] = {
+            kinds, tolerance, left_margin_gap, right_margin_gap,
+            position + 3 * left, position + 3 * right, orientation + 4 * left, orientation + 4 * right,
+            size + 3 * pair.x, size + 3 * pair.y, vertices + vertex_words * first_mesh,
+            vertices + vertex_words * second_mesh, graphs + graph_words * first_mesh,
+            graphs + graph_words * second_mesh, phase + 65 * row,
+        };
+        status[row] = -2;
+        if (!evaluate<RMC_CONVEX_PHASE_PREDICATES, RMC_CONVEX_PHASE>(inputs, phase + 65 * row, frame)) continue;
+        status[row] = -3;
+        if (!evaluate<RMC_CONVEX_EPA_PREDICATES, RMC_CONVEX_EPA>(inputs, penetration + 33 * row, frame)) continue;
+        const bool warp42 = SonicConvexWarp42 != 0;
+        const void* manifold[] = {
+            kinds, left_margin_gap, right_margin_gap, position + 3 * left, position + 3 * right,
+            orientation + 4 * left, orientation + 4 * right, size + 3 * pair.x, size + 3 * pair.y,
+            vertices + vertex_words * first_mesh, vertices + vertex_words * second_mesh,
+            normals + 278 * 3 * first_mesh, normals + 278 * 3 * second_mesh,
+            incidence + 143 * 13 * first_mesh, incidence + 143 * 13 * second_mesh,
+            polygons + 278 * 20 * first_mesh, polygons + 278 * 20 * second_mesh,
+            penetration + 33 * row, &warp42,
+        };
+        status[row] = -4;
+        if (!evaluate<RMC_CONVEX_CONTACTS_PREDICATES, RMC_CONVEX_CONTACTS>(manifold, records + 26 * row, frame)) continue;
+        status[row] = 1;
+    }
+}

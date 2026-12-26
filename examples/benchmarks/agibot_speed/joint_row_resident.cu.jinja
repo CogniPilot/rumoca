@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+// Sparse friction and limit publication adapted from MuJoCo Warp 4.1.0 constraint.py.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "joint_row_owners.cuh"
+
+namespace {
+constexpr unsigned ROWS = 448;
+constexpr unsigned PACKED = 10640;
+constexpr unsigned DOFS = 61;
+constexpr unsigned POSITIONS = 68;
+constexpr unsigned LIMITED = 35;
+constexpr int FRICTION_DOF = 1, LIMIT_JOINT = 3;
+
+__device__ __forceinline__ bool enabled(const float* loss, int* status) {
+    const void* in[] = {loss};
+    bool active = false;
+    void* out[] = {&active};
+    if (RMC_JOINT_FRICTION(in, out, nullptr)) atomicExch(status, -1);
+    return active;
+}
+
+__device__ __forceinline__ int count_limits(int joint, const int* qpos_address,
+    const float* pose, const float* bounds, const float* margin, float* distances, int* status)
+{
+    const void* in[] = {pose + qpos_address[joint], bounds + joint * 2,
+        bounds + joint * 2 + 1, margin + joint};
+    void* out[] = {distances};
+    if (RMC_JOINT_DISTANCES(in, out, nullptr)) {
+        atomicExch(status, -1);
+        return 0;
+    }
+    return int(distances[3]);
+}
+}
+
+{% macro outputs() -%}
+int* start, int64_t* start_wide, int* width, int64_t* width_wide,
+    int* column, int64_t* column_wide, float* jacobian, int* type, int* id, float* position,
+    float* margin, float* diagonal, float* velocity, float* reference, float* friction,
+    int* status, unsigned worlds
+{%- endmacro %}
+
+{% macro store() -%}
+const unsigned index = world * ROWS + row;
+    const unsigned entry = world * PACKED + offset;
+    start[index] = offset;
+    start_wide[index] = offset;
+    width[index] = 1;
+    width_wide[index] = 1;
+    column[entry] = dof;
+    column_wide[entry] = dof;
+    diagonal[index] = values[0];
+    reference[index] = values[1];
+    position[index] = values[2];
+{%- endmacro %}
+
+// A world can straddle two or three hardware warps. Rank eligible coordinates in
+// source order so the compact sparse layout is independent of CTA issue order.
+extern "C" __global__ __launch_bounds__(256)
+void SonicFrictionRows(const float* loss, const float* weight, const float* solref,
+    const float* solimp, const float* speed, const float* step, bool safe,
+    const int* ne, int* nf, int* address, int64_t* address_wide, {{ outputs() }})
+{
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned world = worker / DOFS, dof = worker % DOFS;
+    if (world >= worlds) return;
+    const bool active = enabled(loss + dof, status + world);
+    address[worker] = -1;
+    address_wide[worker] = -1;
+    if (!active && dof + 1 < DOFS) return;
+    int rank = 0;
+    for (unsigned i = 0; i < dof; ++i) rank += enabled(loss + i, status + world);
+    if (dof + 1 == DOFS) nf[world] = rank + int(active);
+    if (!active) return;
+    const int row = ne[world] + rank;
+    const int last = world * ROWS + ne[world] - 1;
+    const int offset = (ne[world] ? start[last] + width[last] : 0) + rank;
+    const float zero = 0.0f;
+    const bool dry = true;
+    const void* in[] = {&zero, &zero, speed + worker, weight + dof, step,
+        solref + 2 * dof, solimp + 5 * dof, &dry, &safe};
+    float values[3];
+    void* out[] = {values};
+    if (RMC_JOINT_ROW(in, out, nullptr)) {
+        atomicExch(status + world, -1);
+        return;
+    }
+    {{ store() }}
+    address[worker] = row;
+    address_wide[worker] = row;
+    jacobian[entry] = 1.0f;
+    type[index] = FRICTION_DOF;
+    id[index] = dof;
+    margin[index] = zero;
+    velocity[index] = speed[worker];
+    friction[index] = loss[dof];
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicLimitRows(const int* limited, const int* qpos_address, const int* dof_address,
+    const float* bounds, const float* joint_margin, const float* weight,
+    const float* solref, const float* solimp, const float* qpos, const float* speed,
+    const float* step, bool safe, const int* ne, const int* nf, int* nl,
+    int* prefix_rows, int* prefix_groups, int* heads, int64_t* heads_wide,
+    int* members, int64_t* members_wide, {{ outputs() }})
+{
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned world = worker / LIMITED, slot = worker % LIMITED;
+    if (world >= worlds) return;
+    const int joint = limited[slot], dof = dof_address[joint];
+    const float* pose = qpos + world * POSITIONS;
+    float distances[4];
+    const int count = count_limits(joint, qpos_address, pose, bounds, joint_margin, distances, status + world);
+    if (count == 0 && slot + 1 < LIMITED) return;
+    int rank = 0, group = ne[world] / 3;
+    for (unsigned i = 0; i < slot; ++i) {
+        float previous[4];
+        const int rows = count_limits(limited[i], qpos_address, pose, bounds, joint_margin, previous, status + world);
+        group += int(rows != 0);
+        rank += rows;
+    }
+    const int first = ne[world] + nf[world];
+    if (slot + 1 == LIMITED) {
+        nl[world] = rank + count;
+        prefix_rows[world] = first + rank + count;
+        prefix_groups[world] = group + int(count != 0);
+    }
+    if (!count) return;
+    const int last = world * ROWS + first - 1;
+    const int packed = first ? start[last] + width[last] : 0;
+    const unsigned block = world * ROWS + group;
+    heads[block] = first + rank;
+    heads_wide[block] = first + rank;
+    members[block] = count;
+    members_wide[block] = count;
+    for (int i = 0; i < count; ++i) {
+        const int row = first + rank + i, offset = packed + rank + i;
+        const bool second = i != 0;
+        const void* in[] = {distances, joint_margin + joint, speed + world * DOFS + dof,
+            weight + dof, step, solref + 2 * joint, solimp + 5 * joint, &second, &safe};
+        float values[5];
+        void* out[] = {values};
+        if (RMC_JOINT_LIMIT(in, out, nullptr)) {
+            atomicExch(status + world, -1);
+            return;
+        }
+        {{ store()|indent(4) }}
+        type[index] = LIMIT_JOINT;
+        id[index] = joint;
+        jacobian[entry] = values[3];
+        velocity[index] = values[4];
+        margin[index] = joint_margin[joint];
+        friction[index] = 0.0f;
+    }
+}

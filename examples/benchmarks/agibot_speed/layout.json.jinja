@@ -1,2 +1,0 @@
-{%- set runs = assignment_refresh_runs(solve_blocks, me_refresh|default(none)) %}
-{"layout":{{ solve.layout|tojson }},"workspace_bytes":{{ solve_blocks.lanes.workspace.lane_bytes }},"exact_refresh_runs":{{ runs|length }}}

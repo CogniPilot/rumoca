@@ -1,8 +1,12 @@
 //! Bind the checked CUDA stages to the typed entries the renderer prints.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use rumoca_ir_solve as solve;
+use rumoca_pass_schedule::{Group, schedule};
 use rumoca_phase_solve::map_workers::{
     SolveMapCompletion, SolveMapInput, SolveMapStage, prepare_map_stages,
 };
@@ -28,6 +32,8 @@ pub(super) struct MapComposition {
     family: u32,
     stages: Vec<Invocation>,
     results: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_ns: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,6 +59,7 @@ impl PureCallFamilies {
             return Ok(());
         }
         let mut exported = BTreeSet::new();
+        let mut durations = BTreeMap::new();
         for stage in stages {
             if stage.points() < launch.min_points {
                 continue;
@@ -70,7 +77,8 @@ impl PureCallFamilies {
             {
                 continue;
             }
-            if let Some(plan) = warp_map(table, frames, &stage, profile, launch) {
+            if let Some(plan) = warp_map(table, frames, &stage, profile, launch, self.local_budget)
+            {
                 owner["warp_map_cells"] = Json::from(plan.cells);
                 owner["body"]["operations"][stage.operation()]["operation"]["warp_map"] =
                     serde_json::to_value(plan)
@@ -94,11 +102,15 @@ impl PureCallFamilies {
                 self.cuda_map_bodies
                     .insert(family.to_string(), body.clone());
             }
+            let timing = launch.select(family, stage.points())?;
+            if let Some(cost) = timing {
+                durations.insert(family, cost.duration_ns);
+            }
             let entry = Entry {
                 family,
                 workspace_bytes,
                 threads: stage.points().div_ceil(launch.points_per_thread),
-                block_threads: launch.block_threads,
+                block_threads: timing.map_or(launch.block_threads, |t| t.block_threads),
                 occupancy_waves: launch.occupancy_waves,
                 stage,
             };
@@ -120,6 +132,11 @@ impl PureCallFamilies {
             if stages.iter().all(|stage| exported.contains(&stage.family)) {
                 self.cuda_map_compositions.push(MapComposition {
                     family,
+                    estimated_ns: stages
+                        .iter()
+                        .all(|s| durations.contains_key(&s.family))
+                        .then(|| composition_time(&stages, &durations))
+                        .transpose()?,
                     stages,
                     results: composition.results().to_vec(),
                 });
@@ -127,6 +144,32 @@ impl PureCallFamilies {
         }
         Ok(())
     }
+}
+
+// Keep invocation identity even when a family appears more than once.
+// The checked stage references are already in topological order.
+fn composition_time(
+    stages: &[Invocation],
+    costs: &BTreeMap<u32, u64>,
+) -> Result<u64, CodegenError> {
+    let groups: Vec<_> = stages
+        .iter()
+        .map(|s| Group {
+            resources: vec![()],
+            duration_ns: costs.get(&s.family).copied(),
+            predecessors: s
+                .inputs
+                .iter()
+                .filter_map(|input| match input {
+                    SolveMapInput::Argument(_) => None,
+                    SolveMapInput::Stage(i) => Some(*i),
+                })
+                .collect(),
+        })
+        .collect();
+    schedule(&groups)
+        .map(|plan| plan.makespan_ns)
+        .map_err(|error| CodegenError::template(error.to_string()))
 }
 
 #[derive(Serialize)]
@@ -147,13 +190,14 @@ fn warp_map(
     stage: &SolveMapStage<'_>,
     profile: &solve::SolveTargetProfile,
     launch: &CudaMapLaunch,
+    local_array_budget: u64,
 ) -> Option<WarpMap> {
     let scratch_bytes = launch.warp_scratch_bytes;
     let local_budget = launch
         .warp_local_bytes
         .unwrap_or_else(|| profile.select().local_budget_bytes());
     let worker_workspace_bytes = table.host_workspace_bytes_for_calls(stage.point(), frames)?;
-    let local_bytes = local_point_cells(stage.point())?
+    let local_bytes = local_point_cells(stage.point(), local_array_budget)?
         .checked_mul(solve::TypedProgram::HOST_CELL_BYTES as u64)?
         .checked_add(worker_workspace_bytes)?;
     // Stage admission already proved the point body under portable arithmetic.
@@ -213,15 +257,22 @@ fn warp_scratch_cells(scalar: solve::SolveScalarType, count: u32) -> u32 {
     count.div_ceil(per_cell)
 }
 
-fn local_point_cells(program: &solve::TypedProgram) -> Option<u64> {
+fn local_point_cells(program: &solve::TypedProgram, local_array_budget: u64) -> Option<u64> {
     if program.runtime_tensor_count() != 0 || !program.assigned_state_types().is_empty() {
         return None;
     }
     let entered = program.integer_intervals();
     let mut nested = 0;
-    for index in 0..program.operations().len() {
+    for (index, operation) in program.operations().iter().enumerate() {
+        // The linked workspace excludes private arrays inside callees.
+        // Keep the ordered entry when their per-worker bound is unknown.
+        if local_array_budget > 0
+            && matches!(operation.operation(), solve::SolveOperation::Call { .. })
+        {
+            return None;
+        }
         for region in entered.regions(index)? {
-            nested = nested.max(local_point_cells(region.program())?);
+            nested = nested.max(local_point_cells(region.program(), local_array_budget)?);
         }
     }
     Some(local_frame_cells(program).saturating_add(nested))

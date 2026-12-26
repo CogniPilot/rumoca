@@ -3,6 +3,24 @@ use rumoca_ir_solve as solve;
 use std::collections::BTreeSet;
 
 #[test]
+fn lane_starts_keep_slice_access_and_compact_runs() {
+    let values = solve::SolveInitialValues::repeat(-0.0, 100).unwrap();
+    let runs = super::start_values(&values, true);
+    assert!(!values.has_dense_view());
+    let environment = minijinja::Environment::new();
+    let rendered = environment
+        .render_str(
+            "{{ starts[1:3] | join(',') }};{{ runs.runs[0].count }};{{ runs.runs[0].bits }}",
+            minijinja::context! {
+                starts => super::start_values(&values, false),
+                runs => runs,
+            },
+        )
+        .unwrap();
+    assert_eq!(rendered, "-0.0,-0.0;100;9223372036854775808");
+}
+
+#[test]
 fn lane_events_admit_a_model_without_events() {
     assert!(require_lane_events(&solve::SolveProblem::default(), false).is_ok());
 }

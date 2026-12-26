@@ -1404,10 +1404,7 @@ impl LanguageServer for ModelicaLanguageServer {
             } else {
                 self.session_snapshot().await
             };
-            class_name_count_after_ensure = Self::cached_completion_class_name_count(
-                &snapshot,
-                preparation.completion_prefix.as_deref(),
-            );
+            class_name_count_after_ensure = snapshot.current_namespace_class_count().unwrap_or(0);
             session_snapshot = Some(snapshot);
         }
         maybe_log_completion_debug(

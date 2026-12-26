@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+namespace walking {
+template<auto operation, int assertions = 0, int failure = 10, typename T, typename... Ptr>
+__device__ inline void apply(int* status, T* result, Ptr... inputs)
+{
+    const void* in[] = {inputs...};
+    bool predicates[1 + assertions];
+    void* out[1 + assertions] = {result};
+    for (int k = 0; k < assertions; ++k) out[k+1] = predicates+k;
+    int error = operation(in, out, nullptr);
+    for (int k = 0; k < assertions; ++k) error = error || !predicates[k];
+    if (error) atomicExch(status, failure);
+}
+
+} // namespace walking

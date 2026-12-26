@@ -410,6 +410,11 @@ fn validate_directory(
     Ok(())
 }
 
+/// Layout errors from child directories that contribute no parsed document.
+pub(crate) fn invalid_modelica_child_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
+    Ok(collect_directory_children(dir)?.invalid_modelica_child_dirs)
+}
+
 fn collect_directory_children(dir: &Path) -> Result<DirectoryChildren> {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())

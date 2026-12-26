@@ -15,6 +15,9 @@ and integration (including event location and stopping at time events).
   assignment (`exact_algebraic_assignments`), the kernels assign them in
   checked order (`<model>_refresh`, `<model>_refresh_batch`).
   `<model>_rhs_batch` settles the algebraics in place, then writes derivatives.
+  Large exact-assignment matrix products with proven contiguous operands read
+  the operands in place and accumulate in the issued order. The first product
+  seeds each dot, preserving its sign when it is zero.
   A refresh that retains projection stages (coupled or implicit algebraic
   blocks) runs the shared Model-Exchange projection kernel
   (`fmi3/me_projection.jinja`, SPEC_0044 ME-PROJ-001), compiled into the
@@ -81,7 +84,10 @@ and integration (including event location and stopping at time events).
   loops, such as table interpolation or sorting) are emitted as typed
   `__device__` functions. A failed error-level assertion inside one fails
   the call, which makes that lane's results NaN as a domain error does; the
-  lane does not locate it as an event.
+  lane does not locate it as an event. Allocate `<model>_TYPED_WORKSPACE_BYTES`
+  bytes per lane and attach the buffer with `<model>_typed_workspace_attach`
+  before running the generated entries. The stride covers the linked call
+  frame. The calling scope provides argument and result storage.
 - Floating-point contraction: nvcc fuses a multiply and an add into one FMA
   by default, which rounds once where the C printers round twice. Build with
   `--fmad=false` for results bit-identical to `c-ode`.
@@ -152,6 +158,13 @@ private storage, including the largest linked call frame. Omit it to use
 the specialization's local budget. Maps that exceed either limit use the
 ordered entry. A Map proved with portable arithmetic can use its issued
 Binary64 or Binary32 point type in the cooperative path.
+
+Set `cuda_local_arrays = true` at the root of a CUDA Solve target
+with typed C owners to place eligible arrays in private storage up to
+the `[specialization]` table's `local_budget_bytes`. By default these
+arrays stay in the workspace. With private arrays enabled, a Map point
+that calls another owner uses the ordered entry. The linked workspace
+alone cannot bound the callee's private arrays.
 
 A directory target can extend `cuda-model-ode.cu.jinja` and override
 `cuda_periodic_execution` to substitute a checked clock implementation.
@@ -233,6 +246,35 @@ logical workers. Allocate workspace for the smaller of the logical worker
 count and the launched thread count, and skip the launch for zero worlds.
 These initial settings follow the launch choices in [MuJoCo Warp 4.1.0's
 pair broad phase](https://github.com/google-deepmind/mujoco_warp/blob/f102bd8578f182d8352fe251d4102dfaacfeaf5c/mujoco_warp/_src/collision_driver.py#L1075-L1115).
+
+### Choosing the width of a checked Map
+
+A directory target can supply per-launch costs for a specific model, build,
+device and batch. For example, these illustrative timings choose 64 threads
+for family 3 on a 256-point domain.
+
+```toml
+[cuda_maps]
+block_threads = 128
+timings = [
+  { family = 3, points = 256, block_threads = 128, duration_ns = 8500 },
+  { family = 3, points = 256, block_threads = 64, duration_ns = 7100 },
+]
+```
+
+Read family and point counts from the target's dispatch table. Measure
+each candidate with its matching launch bound. Include the baseline in
+each group of timings. Costs must be positive and each width unique.
+Keep the target local to that deployment. Refresh the measurements if
+family numbering, code, hardware, compiler flags or batch size change.
+The lookup uses family and point count only.
+
+The scheduling pass preserves the default on ties or missing measurements.
+It chooses one width per family for both the kernel launch bound and the
+host dispatch entry. When every stage has a cost, the composition's
+`estimated_ns` includes each invocation on the ordered stream. This
+estimate excludes transfers and host launch delays. A cost cannot enable
+a Map that failed Solve's independence or fault checks.
 
 A caller can place the stage in a CUDA graph before the first consumer of its
 result. Rust hosts can bind the emitted symbol with

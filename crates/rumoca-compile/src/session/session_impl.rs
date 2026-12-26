@@ -8,6 +8,27 @@ pub(crate) use navigation::*;
 use super::*;
 use crate::strict_source_cache::StrictSourceSelection;
 
+impl SourceRootNamespaceCache {
+    fn merge_indexes(&self, ids: &[SourceSetId]) -> Arc<NamespaceCompletionCache> {
+        let mut indexes = ids
+            .iter()
+            .filter_map(|id| self.source_set_caches.get(id).map(|entry| &entry.cache))
+            .chain(self.orphan_cache.as_ref().map(|entry| &entry.cache))
+            .peekable();
+        let mut merged = NamespaceCompletionCache::default();
+        if let Some(first) = indexes.next() {
+            if indexes.peek().is_none() {
+                return Arc::clone(first);
+            }
+            merged.extend_from_namespace_cache(first);
+            for cache in indexes {
+                merged.extend_from_namespace_cache(cache);
+            }
+        }
+        Arc::new(merged.finalize())
+    }
+}
+
 /// Maximum number of related-model failures rendered into a strict summary.
 const STRICT_MAX_RELATED: usize = 8;
 
@@ -286,8 +307,7 @@ impl Session {
         {
             return existing.parse_error().map(ToString::to_string);
         }
-        let revision = self.bump_revision();
-        self.apply_text_document_change_at_revision(uri, content, revision)
+        self.apply_single_text_change(uri, content)
     }
 
     /// Add multiple pre-parsed definitions to the session.
@@ -966,7 +986,7 @@ impl Session {
                 *source_set_id,
                 SourceSetNamespaceQueryCache {
                     signature: signature.clone(),
-                    cache: cache.finalize(),
+                    cache: Arc::new(cache.finalize()),
                 },
             );
         }
@@ -1003,12 +1023,26 @@ impl Session {
         cache.extend_from_package_def_map(&orphan_def_map);
         cache_state.orphan_cache = Some(OrphanNamespaceQueryCache {
             signature: orphan_signature.clone(),
-            cache: cache.finalize(),
+            cache: Arc::new(cache.finalize()),
         });
         true
     }
 
+    // Each revision validates its file signatures once. Subsequent prefixes
+    // can read the same immutable index without traversing the library.
+    pub(super) fn current_namespace_index(&self) -> Option<&NamespaceCompletionCache> {
+        let state = self.query_state.ast.source_root_namespace_cache.as_ref()?;
+        if state.validated_revision != Some(self.current_revision) {
+            return None;
+        }
+        state.merged_cache.as_deref()
+    }
+
     pub(crate) fn refresh_source_root_namespace_cache(&mut self) -> bool {
+        if self.current_namespace_index().is_some() {
+            record_namespace_completion_cache_hit();
+            return false;
+        }
         let collect_started = maybe_start_timer();
         let (source_set_ids, source_set_signatures, orphan_signature, orphan_uris) =
             self.collect_namespace_refresh_inputs();
@@ -1016,17 +1050,12 @@ impl Session {
             record_namespace_refresh_collect(elapsed);
         }
 
-        if self
-            .query_state
-            .ast
-            .source_root_namespace_cache
-            .as_ref()
-            .is_some_and(|cache| {
-                cache.merged_cache.is_some()
-                    && cache.merged_source_set_signatures == source_set_signatures
-                    && cache.orphan_signature == orphan_signature
-            })
+        if let Some(cache) = self.query_state.ast.source_root_namespace_cache.as_mut()
+            && cache.merged_cache.is_some()
+            && cache.merged_source_set_signatures == source_set_signatures
+            && cache.orphan_signature == orphan_signature
         {
+            cache.validated_revision = Some(self.current_revision);
             record_namespace_completion_cache_hit();
             return false;
         }
@@ -1044,6 +1073,7 @@ impl Session {
         let build_started = maybe_start_timer();
         self.refresh_source_set_namespace_entries(&mut cache_state, &source_set_signatures);
         if !self.refresh_orphan_namespace_entry(&mut cache_state, &orphan_signature, &orphan_uris) {
+            cache_state.merged_cache = None;
             self.query_state.ast.source_root_namespace_cache = Some(cache_state);
             record_namespace_completion_cache_miss();
             return true;
@@ -1053,21 +1083,17 @@ impl Session {
         }
 
         let finalize_started = maybe_start_timer();
-        let mut merged_cache = NamespaceCompletionCache::default();
-        for source_set_id in &source_set_ids {
-            if let Some(entry) = cache_state.source_set_caches.get(source_set_id) {
-                merged_cache.extend_from_namespace_cache(&entry.cache);
-            }
-        }
-        if let Some(orphan_cache) = &cache_state.orphan_cache {
-            merged_cache.extend_from_namespace_cache(&orphan_cache.cache);
-        }
-        let merged_cache = merged_cache.finalize();
+        let merged_cache = cache_state.merge_indexes(&source_set_ids);
         if let Some(elapsed) = maybe_elapsed_duration(finalize_started) {
             record_namespace_refresh_finalize(elapsed);
         }
 
-        cache_state.store_merged_cache(merged_cache, source_set_signatures, orphan_signature);
+        cache_state.store_merged_cache(
+            merged_cache,
+            self.current_revision,
+            source_set_signatures,
+            orphan_signature,
+        );
         record_namespace_completion_cache_miss();
         self.query_state.ast.source_root_namespace_cache = Some(cache_state);
         true
@@ -1756,77 +1782,7 @@ impl Session {
             return vec![(name, result)];
         }
 
-        let models_with_fingerprints: Vec<(String, Fingerprint)> = model_names
-            .iter()
-            .map(|name| {
-                (
-                    name.clone(),
-                    self.model_dependency_fingerprint(tree, mode, name),
-                )
-            })
-            .collect();
-
-        let misses: Vec<(String, Fingerprint)> = models_with_fingerprints
-            .iter()
-            .filter_map(|(name, fingerprint)| {
-                let hit = self
-                    .query_state
-                    .dae
-                    .compile_results
-                    .get(name)
-                    .is_some_and(|entry| entry.fingerprint == *fingerprint);
-                if hit {
-                    None
-                } else {
-                    Some((name.clone(), *fingerprint))
-                }
-            })
-            .collect();
-
-        if !self.compile_policies.records_warnings() {
-            let instantiation_options = self.instantiation_options.clone();
-            let dae_options = self.dae_options;
-            let compiled_misses: Vec<(String, Fingerprint, PhaseResult)> = misses
-                .par_iter()
-                .map(in_current_capture(
-                    |(name, fingerprint): &(String, Fingerprint)| {
-                        let result = compile_model_internal_with_options(
-                            tree,
-                            name,
-                            instantiation_options.clone(),
-                            dae_options,
-                        );
-                        (name.clone(), *fingerprint, result)
-                    },
-                ))
-                .collect();
-
-            for (name, fingerprint, result) in compiled_misses {
-                self.insert_full_compile_result(name, fingerprint, result);
-            }
-        } else {
-            // The phase queries record the policy warnings and keep the
-            // artifacts that restore them on later cache hits.
-            for (name, fingerprint) in misses {
-                let result = self.compile_phase_result_query(tree, mode, &name);
-                self.insert_compile_result(name, fingerprint, &result);
-            }
-        }
-
-        let mut results = Vec::with_capacity(models_with_fingerprints.len());
-        for (name, fingerprint) in models_with_fingerprints {
-            if let Some(cached) = self.cached_compile_result(&name, fingerprint) {
-                let result = self.compile_result_from_cache_hit(tree, mode, &name, cached);
-                results.push((name, result));
-                continue;
-            }
-
-            // Defensive fallback: compile directly if cache entry is absent.
-            let result = self.compile_phase_result_query(tree, mode, &name);
-            self.insert_compile_result(name.clone(), fingerprint, &result);
-            results.push((name, result));
-        }
-        results
+        self.compile_batch(tree, mode, model_names)
     }
 }
 

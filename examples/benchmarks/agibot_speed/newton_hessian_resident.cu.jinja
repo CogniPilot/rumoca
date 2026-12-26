@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0
+// Sector and group ownership follow MuJoCo Warp 4.1.0's sparse Newton solver.
+// Copyright 2025 The Newton Developers.
+// Deterministic record publication follows Warp 1.20.1.
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// Copyright 2026 CogniPilot Foundation.
+{%- set quadratic_state = solve_blocks.lanes.starts.p[solve.layout.bindings["quadraticState"].P.index] %}
+#include "newton_hessian_owners.cuh"
+#include "warp_launch_abi.cuh"
+#include <stdio.h>
+#ifdef RMC_FUSED_SCATTER
+#include "newton_scatter_index.cuh"
+#endif
+
+namespace {
+using sonic_warp::Launch3;
+#ifdef RMC_FUSED_SCATTER
+using ScatterFloat = RumocaIndexedScatter;
+#else
+using sonic_warp::ScatterFloat;
+#endif
+using sonic_warp::Tensor;
+constexpr int sector = 8, warp = 32;
+
+struct Coord {
+    int world, slot, lane;
+};
+
+__device__ Coord coord(size_t index, Launch3 dim) {
+    size_t lane = index;
+    if (dim.lanes_per_coordinate > 1) lane /= dim.lanes_per_coordinate;
+    const int k = lane % dim.shape[2];
+    lane /= dim.shape[2];
+    const int j = lane % dim.shape[1];
+    return {int(lane / dim.shape[1]), j, k};
+}
+
+__device__ size_t thread_index() {
+    return static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+}
+
+__device__ size_t grid_stride() {
+    return static_cast<size_t>(blockDim.x) * gridDim.x;
+}
+
+template<typename T>
+__device__ T& at(const Tensor<T>& a, int i, int j = 0, int k = 0) {
+    const int offset = i * a.strides[0] + j * a.strides[1] + k * a.strides[2];
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(a.data) + offset);
+}
+
+__device__ bool pair_positions(int entry, int64_t& first, int64_t& second) {
+    const int64_t input = entry;
+    const void* in[] = {&input};
+    void* out[2 + RMC_NEWTON_HESSIAN_PAIR_PREDICATES] = {&first, &second};
+#if RMC_NEWTON_HESSIAN_PAIR_PREDICATES > 0
+    bool predicates[RMC_NEWTON_HESSIAN_PAIR_PREDICATES];
+    for (unsigned p = 0; p < RMC_NEWTON_HESSIAN_PAIR_PREDICATES; ++p) out[p + 2] = predicates + p;
+#endif
+    return RMC_NEWTON_HESSIAN_PAIR(in, out, nullptr) == 0;
+}
+
+__device__ void record_value(ScatterFloat records, int phase, int debug, int* overflow,
+                             size_t thread, int destination, float value, float* fallback) {
+    if (phase == 0) return;
+#ifdef RMC_FUSED_SCATTER
+    records.append(destination, value, overflow);
+#else
+    if (records.count == nullptr) {
+        atomicAdd(fallback, value);
+        return;
+    }
+    const int slot = atomicAdd(records.count, 1);
+    if (slot < records.capacity) {
+        records.keys[slot] = (static_cast<int64_t>(destination) << 32) | static_cast<uint32_t>(thread);
+        records.values[slot] = value;
+    } else if (overflow != nullptr) {
+        const int previous = atomicCAS(overflow, 0, 1);
+        if (debug && previous == 0) {
+            printf("Warp deterministic mode: too many atomic updates for the temporary capacity; "
+                   "capacity=%d array_offset=%d. Increase deterministic_max_records.\n",
+                   records.capacity, destination);
+        }
+    }
+#endif
+}
+}
+
+namespace {
+// Warp's tensor addressing normalizes signed coordinates before computing
+// byte offsets. The sparse Hessian uses floor division at sector boundaries.
+__device__ size_t seed_offset(int index, int extent, int stride) {
+    if (index < 0) index += extent;
+    return index * size_t(stride);
+}
+
+template<typename T, typename... Index>
+__device__ T& seed_at(const Tensor<T>& tensor, Index... index) {
+    int axis = 0;
+    size_t offset = 0;
+    ((offset += seed_offset(index, tensor.shape[axis], tensor.strides[axis]), ++axis), ...);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ int seed_sector(int entry) {
+    int q = entry / sector;
+    if (entry % sector < 0) --q;
+    return q;
+}
+
+__device__ float seed_value(float inertia, float friction, bool upper, bool padded,
+                            bool diag, bool quadratic) {
+    const void* in[] = {&inertia, &friction, &upper, &padded, &diag, &quadratic};
+    float value;
+    void* out[] = {&value};
+    return RMC_NEWTON_HESSIAN_SEED(in, out, nullptr) ? NAN : value;
+}
+}
+
+extern "C" __global__ void sonic_newton_hessian_seed(
+    Launch3 dim, int dofs, Tensor<int> mass_index, Tensor<int> friction_count,
+    Tensor<float> mass, Tensor<float> diagonal, Tensor<int> state, Tensor<int> friction_row,
+    Tensor<int> /* noncompact dof map */, Tensor<bool> done, Tensor<float> output)
+{
+    for (size_t thread = thread_index(); thread < dim.size; thread += grid_stride()) {
+        const auto [world, row, lane] = coord(thread, dim);
+        if (seed_at(done, world)) continue;
+        const int n = output.shape[1];
+        const int following = row + 1;
+        const int row_end = following * n;
+        const int first = max(seed_sector(row * n + sector - 1), seed_sector(row * n + row));
+        const int stop = seed_sector(row_end - 1) + 1;
+        int next = first;
+        // Keep Warp's two-sector loop and its guarded loads followed by
+        // selects. Carrying the column predicate across the sparse loads
+        // changes register allocation on sm_86.
+#pragma unroll 2
+        while (next < stop) {
+            const int s = next++;
+            const int entry = s * sector + lane;
+            const bool next_row = entry >= row_end;
+            const int r = next_row ? following : row;
+            const int col = entry - r * n;
+            const bool upper = col >= r;
+            float value;
+            if (upper) {
+                const bool tail = r >= dofs;
+                float fill, interior;
+                if (tail) {
+                    fill = seed_value(0.0f, 0.0f, true, true, r == col, false);
+                } else {
+                    float result;
+                    if (col < dofs) {
+                        const int index = seed_at(mass_index, col, r);
+                        const bool has_mass = index >= 0;
+                        float mass_entry;
+                        if (has_mass) mass_entry = seed_at(mass, world, index);
+                        const float base = has_mass ? mass_entry : 0.0f;
+                        const bool friction = r == col && seed_at(friction_count, world) > 0;
+                        float applied;
+                        if (friction) {
+                            const int address = seed_at(friction_row, world, r);
+                            const bool present = address >= 0;
+                            float adjusted;
+                            if (present) {
+                                const bool active = seed_at(state, world, address) == int({{ quadratic_state }});
+                                float combined;
+                                if (active) {
+                                    const float weight = seed_at(diagonal, world, address);
+                                    combined = seed_value(base, weight, true, false, true, true);
+                                }
+                                adjusted = active ? combined : base;
+                            }
+                            applied = present ? adjusted : base;
+                        }
+                        result = friction ? applied : base;
+                    }
+                    interior = col < dofs ? result : 0.0f;
+                }
+                value = tail ? fill : interior;
+            }
+            seed_at(output, world, r, col) = upper ? value : 0.0f;
+        }
+    }
+}
+
+extern "C" __global__ void sonic_newton_hessian_groups(
+    Launch3 dim, Tensor<float> /* cone scale */, Tensor<float> /* cone friction */,
+    Tensor<int> /* contact dimension */, Tensor<int> /* constraint contact id */,
+    Tensor<int> group_head, Tensor<int> group_rows, Tensor<int> group_count,
+    Tensor<int> width, Tensor<int> offset, Tensor<int> columns, Tensor<float> jacobian,
+    Tensor<float> diagonal, Tensor<int> state, Tensor<int> /* compact row map */,
+    Tensor<float> /* cone residual */, Tensor<bool> done, int slots, Tensor<float> output,
+    int phase, int debug, int* overflow, ScatterFloat /* Jacobian adjoint */,
+    ScatterFloat /* diagonal adjoint */, ScatterFloat records)
+{
+    for (size_t thread = thread_index(); thread < dim.size; thread += grid_stride()) {
+        const auto [world, slot, lane] = coord(thread, dim);
+        if (at(done, world)) continue;
+        const int groups = at(group_count, world);
+        for (int group = slot; group < groups; group += slots) {
+            const int head = at(group_head, world, group), members = at(group_rows, world, group);
+            const int support = at(width, world, head), first = at(offset, world, head);
+            const int entries = support * (support + 1) / 2;
+            for (int entry = lane; entry < entries; entry += warp) {
+                int64_t left, right;
+                if (!pair_positions(entry, left, right)) {
+                    if (overflow != nullptr) atomicCAS(overflow, 0, 2);
+                    continue;
+                }
+                const int a = at(columns, world, 0, first + left);
+                const int b = at(columns, world, 0, first + right);
+                float value = 0.0f;
+                for (int k = 0; k < members; ++k) {
+                    const int row = head + k;
+                    if (at(state, world, row) != {{ quadratic_state }}) continue;
+                    const int start = at(offset, world, row);
+                    const void* in[] = {&at(jacobian, world, 0, start + left),
+                        &at(jacobian, world, 0, start + right), &at(diagonal, world, row), &value};
+                    void* out[] = {&value};
+                    if (RMC_NEWTON_HESSIAN_MEMBER(in, out, nullptr)) value = NAN;
+                }
+                if (value != 0.0f) {
+                    const int lo = min(a, b), hi = max(a, b);
+                    const int bytes = world * output.strides[0] + lo * output.strides[1] + hi * output.strides[2];
+                    record_value(records, phase, debug, overflow, thread, bytes / int(sizeof(float)),
+                                 value, &at(output, world, lo, hi));
+                }
+            }
+        }
+    }
+}
+
+extern "C" __global__ void sonic_newton_hessian_delta(
+    Launch3 dim, Tensor<int> width, Tensor<int> offset, Tensor<int> columns, Tensor<float> jacobian,
+    Tensor<float> diagonal, Tensor<int> state, Tensor<int> /* compact row map */,
+    Tensor<int> changed_ids, Tensor<int> changed_count, int slots, Tensor<float> output,
+    int phase, int debug, int* overflow, ScatterFloat /* diagonal adjoint */,
+    ScatterFloat /* Jacobian adjoint */, ScatterFloat records)
+{
+    const size_t thread = size_t(blockIdx.z * gridDim.y + blockIdx.y)
+        * size_t(gridDim.x * blockDim.x) + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+    if (thread >= dim.size) return;
+    const auto [world, slot, lane] = coord(thread, dim);
+    const int changes = at(changed_count, world);
+    for (int change = slot; change < changes; change += slots) {
+        const int row = at(changed_ids, world, change);
+        const float weight = at(diagonal, world, row);
+        const bool quadratic = at(state, world, row) == {{ quadratic_state }};
+        const int support = at(width, world, row), start = at(offset, world, row);
+        const int entries = support * (support + 1) / 2;
+        for (int entry = lane; entry < entries; entry += warp) {
+            int64_t left, right;
+            if (!pair_positions(entry, left, right)) {
+                if (overflow != nullptr) atomicCAS(overflow, 0, 2);
+                continue;
+            }
+            float value;
+            const void* in[] = {&at(jacobian, world, 0, start + right),
+                                &at(jacobian, world, 0, start + left), &weight, &quadratic};
+            void* out[] = {&value};
+            if (RMC_NEWTON_HESSIAN_DELTA(in, out, nullptr)) {
+                if (overflow != nullptr) atomicCAS(overflow, 0, 3);
+                continue;
+            }
+            if (value != 0.0f) {
+                const int a = at(columns, world, 0, start + right);
+                const int b = at(columns, world, 0, start + left);
+                const int lo = min(a, b), hi = max(a, b);
+                const int bytes = world * output.strides[0] + lo * output.strides[1] + hi * output.strides[2];
+                record_value(records, phase, debug, overflow, thread, bytes / int(sizeof(float)),
+                             value, &at(output, world, lo, hi));
+            }
+        }
+    }
+}

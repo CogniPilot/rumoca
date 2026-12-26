@@ -1,7 +1,7 @@
 use super::*;
 use solve::{SolveBinaryOperator as Binary, SolveCompareOperator as Compare};
 
-fn cursor_fold(table: &mut Builder, key: u64, stride: i64) -> Owner {
+fn cursor_fold(table: &mut Builder, key: u64, stride: i64, upper: i64) -> Owner {
     let real = solve::SolveScalarType::real(profile());
     let vector = solve::SolveValueType::tensor(real, vec![4]).unwrap();
     let int = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
@@ -11,7 +11,7 @@ fn cursor_fold(table: &mut Builder, key: u64, stride: i64) -> Owner {
             id: 0,
             display_name: "pass".into(),
             lower: 1,
-            upper: 3,
+            upper,
             step: 1,
         }],
     };
@@ -59,10 +59,43 @@ fn cursor_fold(table: &mut Builder, key: u64, stride: i64) -> Owner {
 }
 
 #[test]
+fn cuda_can_keep_long_early_exit_folds_compact() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        cursor_fold(table, 1700, 2, 31)?;
+        cursor_fold(table, 1701, 2, 32)?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let env = crate::codegen::create_environment();
+    for device in ["false", "'host_unit'", "true"] {
+        let source = env
+            .render_str(
+                &EMIT.replace(
+                    "functions(table)",
+                    &format!("functions(table, device={device})"),
+                ),
+                minijinja::context! { table => families.owners_value() },
+            )
+            .unwrap();
+        let marker = "#ifdef RMC_CUDA_KEEP_LONG_FOLDS\n#pragma unroll 1\n#endif\n";
+        let mut guarded = source.split(marker).skip(1).peekable();
+        assert_eq!(guarded.peek().is_some(), device == "true");
+        for body in guarded {
+            assert!(
+                body.starts_with("for (; b0[0] < INT64_C(33) && !fold_done;"),
+                "{:.120}",
+                body
+            );
+        }
+    }
+}
+
+#[test]
 fn checked_span_preserves_overlap_capacity_empty_and_faults() {
     let table = solve::SolvePureCallTable::construct(profile(), |table| {
-        cursor_fold(table, 1700, 1)?;
-        cursor_fold(table, 1701, 2)?;
+        cursor_fold(table, 1700, 1, 3)?;
+        cursor_fold(table, 1701, 2, 3)?;
         Ok(())
     })
     .unwrap();

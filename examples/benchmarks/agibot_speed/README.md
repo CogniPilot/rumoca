@@ -1,5 +1,8 @@
 # AgiBot step speed
 
+For a complete rollout and PPO update, start with the
+[AgiBot walkthrough](../robot-rl.md#train-an-agibot-velocity-controller).
+
 The gate measures 24 consecutive 5 ms steps of the pinned A3 Ultra fixtures.
 It compares CPU time on one logical CPU and CUDA event time for one world.
 The gate measures the production launch by default. Use
@@ -28,6 +31,1182 @@ six explicit loop constraints. The Modelica plant uses the P1.0 MJCF with
 64 moving bodies and 57 independent velocities, with 089 collision geometry.
 Use this comparison to track throughput for the two fixtures. An exact
 physics comparison requires a shared articulation and constraint model.
+
+## Direct CUDA force, inertia, and Euler replay
+
+On the RTX 3090, the 320-world Rust graph matched 45,854,400 values over
+24 steps. Modelica supplies kinematics, mass assembly, rigid-body forces,
+motor forces, damping, both inertia solves, and Euler updates. Position,
+velocity, and time stay resident after the initial upload. The solver
+fixture supplies final constraint acceleration and the Newton solver's
+carried mass-acceleration vector. The damped solve consumes that vector
+and produces the acceleration that drives integration.
+
+Capture the reference separately with MuJoCo Warp 4.1.0 and Warp 1.20.1.
+Run the candidate with CUDA 13.4.92, CCCL 3.4.3, and the built Rumoca compiler.
+The flake's CUDA shell loads the host NVIDIA driver on NixOS. The pinned
+toolkit paths below select the exact CUDA and CCCL versions for this comparison.
+
+```sh
+python examples/benchmarks/agibot_speed/free_prefix_reference.py \
+  "$MJCF" "$REFERENCE_DIR" --worlds 320 --forces --euler --inertia
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-free-prefix \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD" \
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDART_DIR" \
+  --check --reference "$REFERENCE_DIR"
+```
+
+Adding `--geometry --broadphase` to the reference capture enables ground
+contact and captures the NXN broadphase candidate queue. Add
+`--self-contact` to capture the upper-body self-contact pose. The Rust graph
+reads the generated geometry poses directly. It matches candidate counts and
+records, including both pair ID fields and the lane, before the downstream
+deterministic contact sort. The four-world self-contact capture matched 2,292
+records. The 320-world ground-contact capture matched 276,423 records. The
+512-world ground-contact capture matched 442,242 records over 24 steps. Its
+grid cap of 5,904 blocks forces the grid-stride loop to advance beyond the
+first launch-width of candidates. The reference still supplies the constraint
+solver buffers for integration.
+
+The CUDA entry uses the pinned Warp parameter layout with 22 descriptors,
+a 128-thread block, and an empty thread stack. It computes effective margins
+with Modelica, uses the descriptor's box strides, and emits alignment-checked
+128-bit quaternion loads. The native entry uses 55 registers and 14,464 bytes
+of SM86 instructions. Warp uses 56 registers and 14,208 bytes. The first
+difference is at `0x92`, where the generated entry hoists a quaternion stride
+load. The schedule computes the pair remainder before the world quotient as
+Warp does. Explicit fused operations preserve the quaternion filter's rounding
+order and round the second product first when transforming an off-center box.
+Automatic contraction of the quaternion and rounding the first box-center
+product both changed cutoff decisions. Compiling the captured Warp source with
+NVRTC 13.4.92 and `--fmad=true` reproduces the reference text bytes. A diagnostic
+build with the native traversal and stock filter matched the entry through the
+first call to the CUDA 64-bit division helper, whose target moved in that
+build. This isolates the early scheduling difference to the inlined filter.
+Replacing only the effective-margin calculation or only the sphere filter in
+the captured CUDA source with its generated Modelica counterpart reproduced
+the complete stock executable section. Replacing the plane, rotation, or
+oriented-box calculation still changed the section. Those substitutions were
+diagnostic builds with the captured traversal.
+Instruction parity and the downstream contact and solver stages remain open.
+
+Pass the captured Warp broadphase cubin to replay both kernels against the
+same resident poses. Each timing covers sixteen queue resets and launches in
+one CUDA graph. The replay alternates timing order across snapshots and
+validates both candidate queues. It also checks 170 plane and box cutoff
+decisions with aligned and unaligned quaternion data, including independently
+oriented boxes with nonzero local centers. On the RTX 3090 the 320-world
+qualification measured 19.71 µs for Warp and 19.55 µs for Rumoca per reset and
+launch. At 512 worlds it measured 29.92 µs for Warp and 30.08 µs for Rumoca.
+The paired replay checks the cubins' launch parameter-bank offset, size, and
+per-argument descriptors before submitting either kernel. The
+`--require-broadphase-machine-code` option also checks the complete executable
+section.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-free-prefix-replay \
+  "$BUILD" "$REFERENCE_DIR" --warp-broadphase "$WARP_BROADPHASE_CUBIN"
+```
+
+The direct replay uses 33 kernel nodes and one device copy. Each of the two
+inertia solve launches uses one 32-thread block per world and 30,304 bytes
+of dynamic shared memory. Both launches matched the pinned stock shapes and
+all 936,960 acceleration values. The inertia kernel's entry instructions
+differ from the stock entry.
+
+Build the standalone comparison with the CUDA 13.4.92 library directory
+containing `libnvrtc.so.13`, `libnvrtc-builtins.so.13.4`, and
+`libnvJitLink.so.13`. Use a fresh output directory.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-inertia \
+  "$RUMOCA" "$MSL_ROOT" "$INERTIA_BUILD" \
+  --toolkit-lib "$CUDA_TOOLKIT_LIB" --reference "$REFERENCE_DIR"
+```
+
+This command renders the launch, factorization, and substitution CUDA
+sources from the worktree, links `inertia_abi.cubin` for `sm_86`, and
+optionally replays the archived inertia inputs with the pinned launch ABI.
+Pass `--warp-cubin "$WARP_CUBIN"` with the reference archive to time the
+captured Warp entry alongside the generated entry. The Rust replay uses
+CUDA events on one stream, warms both graphs before collecting samples,
+alternates their order at each snapshot, and validates both sets of outputs.
+The reported unit is microseconds for the two inertia launches together.
+The build uses Rumoca, Rust, and the CUDA toolkit. Add
+`--require-machine-code` with a reference cubin to compare the linked
+executable sections, including the entry and helpers in each
+single-kernel cubin. The command fails when those bytes differ.
+On the pinned toolkit, the worktree build reproduced the prior standalone
+Rumoca entry and reachable helpers byte for byte. The inertia launches
+matched all 936,960 archived outputs. Paired graph medians on the RTX
+3090 were 488.4–489.5 µs
+against 496.6–498.2 µs for Warp. The generated entry still differs
+from stock at the stack allocation.
+The paired worktree command measured 489.5 µs for Rumoca and 498.7 µs
+for Warp in a separate run, with 936,960 bitwise checks per engine.
+A fresh worktree build reproduced the entry and reachable helpers
+byte for byte. Its 24-snapshot replay measured median graph times of
+496.5 µs for Rumoca and 506.4 µs for Warp with the same bitwise checks.
+
+Combining the generated factorization and substitution in one CUDA
+translation unit reproduced the same executable bytes when the launch
+stayed separate. Reversing the order of the solver link objects also
+reproduced those bytes. Compiling all three together changed the
+entry size from 210,048 to 213,376 bytes, retained the 952-byte stack
+frame, and matched every archived acceleration word. The benchmark
+keeps the launch and solver objects separate to preserve the measured
+entry and reachable helpers.
+
+NVCC and NVRTC 13.4.92 produce the same 210,048 executable bytes when
+building the three generated sources separately and linking them with
+the pinned CUDA linker. The launcher uses a function-local dimension
+array so NVCC can compile the device coordinate lookup with standard
+CUDA annotations. Each frontend passed all 936,960 acceleration checks.
+The offline NVCC device-link build reproduced the same executable
+bytes and passed the same replay.
+The NVCC launcher also reproduced the 207,360 reference bytes when
+linked to both reference solver bodies for the isolation control.
+
+The Rust example can time the two solves in isolation. It uploads the
+captured packed matrices and right-hand sides, runs both solves in one CUDA
+graph, and checks all 936,960 output words against the archive. Use the
+directory containing the generated inertia cubin.
+
+```sh
+cargo build --profile msl-fast -p rumoca-exec-cuda --example sonic_free_prefix
+nsys profile --trace=cuda --sample=none --cpuctxsw=none \
+  --cuda-graph-trace=node --export=sqlite -o "$TRACE_DIR/inertia" \
+  target/msl-fast/examples/sonic_free_prefix --inertia-only "$BUILD" "$REFERENCE_DIR"
+```
+
+On the RTX 3090, paired two-kernel graph captures using the same archived
+systems produced per-launch medians of 337.7 µs for the direct tile and
+246.6–247.5 µs for the stock tile. Each run measures 44 launches after
+excluding setup and the first two snapshots. Nsight Compute recorded
+19.86 million warp instructions in one direct launch and 5.37 million in stock, including
+3.03 million shared-load instructions for the direct tile and 122,880 for
+stock. The direct schedule repeatedly loads and stores trailing matrix
+entries in shared memory. The stock factorization uses a 4-by-8 lane
+mapping, register-held fragments, and warp shuffles.
+
+An experimental replay using that lane mapping and register-held
+triangular substitution also matched all 936,960 acceleration words, with
+a 92.9 µs median per launch. Its entry bytes and timing differ from stock.
+
+The pinned stock kernel uses CUDA 13.4.92 NVRTC with floating-point
+contraction enabled and device LTO. Warp's generated CUDA declares the
+61-DOF `potrf` and `potrs` device routines. NVIDIA cuSolverDx supplies
+their implementations through the MathDx link inputs.
+An isolated reference rebuild with
+`WARP_DUMP_LTOIR=1` captured the NVRTC object and the three MathDx inputs.
+Relinking those inputs for `sm_86` reproduced the original cubin's SHA-256
+`08eac3272eb8aadb4614c3eb37a0b5442f7df262d919051cc3f9ddaf0632fc5a`.
+Assembling the linked PTX separately reproduced the stock entry and
+resolved call bodies. The stock entry contains 207,360 bytes and has
+SHA-256 `c3fcf83a2fb6d1528121a3f86ec49b85a121718ea244e293c2cac335743c5422`.
+These reference artifacts establish the machine-code comparison target.
+
+A same-process Rust comparison bound the same 24-byte launch descriptor
+and nine 56-byte array descriptors to both graphs. The Modelica experiment
+used separate multiply and subtract expressions with contraction enabled
+and matched all 936,960 acceleration words. Median **two-launch graph**
+times were 499.7 µs for stock and 242.2 µs for that experiment. A closer
+shared-memory layout with 128 static bytes and 30,304 dynamic bytes
+measured 329.7 µs per graph and matched the same outputs. The entry bytes
+still differ. Stock uses a 1,056-byte stack frame. The closer layout uses
+512 bytes, with the first decoded instruction difference at the stack
+setup. The direct deployment uses the checked original schedule while
+machine-code and timing parity remain open.
+
+Linker substitution controls retained the stock wrapper and replaced one
+solver operation at a time with Modelica-generated arithmetic. Both passed
+the 936,960-word comparison. Replacing triangular substitution changed
+median two-launch graph times by 0.05–3.58 µs across four paired runs.
+Replacing factorization added 81.92–89.01 µs. This localizes the remaining
+timing difference within the stock wrapper primarily to factorization.
+These controls include stock code and serve the reference audit.
+
+An audit invalidated the historical factor-word counts in this section.
+The earlier diagnostic kernels left the factor buffers untouched. Distinct
+prefill patterns reproduced the failure at the first factor word. The
+acceleration comparisons and direct graph replays are separate checks.
+The corrected diagnostic explicitly writes each full 61-by-61 factor after
+clearing the lower triangle and before substitution. The timing build
+disables publication.
+
+Rendering each live fragment value as a named CUDA scalar eliminated
+2,820 local-memory operations in the generated factorization PTX. Retiring
+completed fragments after each pivot also reproduced the stock counts
+for all 60 update pivots, with 951 shuffles, 1,701 multiply-subtract
+updates, and 284 shared stores. The reference-wrapper comparison still
+matches every acceleration word. In five paired
+runs its median two-launch graph time was 489.5 µs, compared with 501.8 µs
+for stock. Its entry still differs from stock by instruction encoding and
+register assignment.
+
+With the pinned compiler and flush-to-zero disabled, the CUDA intrinsic
+`rsqrtf` emits the same reciprocal-root sequence. The scalar-fragment
+experiment using the CUDA intrinsic and `__trap()` reproduced its
+previous 208,896-byte entry exactly.
+
+Regenerating the direct resident kernel with those CUDA intrinsics
+also preserved its 15,744-byte entry. The isolated and 34-stage replays
+still match 936,960 and 45,854,400 words respectively. The standalone
+scalar-fragment experiment, linked from Rumoca-generated CUDA alone,
+matched all 936,960 acceleration words and measured 260.1 µs per
+two-launch graph versus 499.7 µs for stock over five paired runs.
+The native entry was 174,720 bytes and its machine-code comparison
+against stock failed. This result is scoped to the inertia replay.
+
+With the scalar fragments in place, wrapper substitution isolated the
+remaining timing difference. The stock wrapper took 482–484 µs per
+two-launch graph with the Modelica solver bodies and 487–489 µs with
+the stock bodies. The native wrapper took 267–273 µs with the Modelica
+bodies and 275–280 µs with the stock bodies. Every combination matched
+all 936,960 acceleration words.
+
+Replacing only the stock wrapper's indexed gather with a direct CUDA
+load and shared-memory write reduced the paired median from 498–500 µs
+to 200–218 µs per two-launch graph. Both variants linked the same stock
+factorization and triangular substitution and matched all output words.
+The stock entry had 382 static local loads and 202 static local stores
+in its CUDA machine code. The direct gather control had zero of each.
+Separate clock probes with stock solver bodies measured the lookup
+copy at 56,614 median SM cycles in the stock wrapper and 11,201 in the
+native wrapper. The subsequent indexed gather measured 125,598 and
+50,887 cycles. Those measurements include instrumentation and cover
+15,360 per-world samples for each wrapper.
+
+A second CUDA gather control preserved the stock zero-initialized
+register fragment, strided per-lane traversal, coordinate mapping, and
+shared-tile assignment. With that control the graph took 497–499 µs
+against 499–500 µs for stock over three paired runs. Its 207,360-byte
+entry differed from stock in 234 instructions. The differences were
+the two bounds-check predicate instructions for each of the 117
+lane-local slots. Preserving the rank-one coordinate across the
+indexed bounds and byte-stride calculation reproduced the stock
+207,360-byte entry and both reachable CUDA helper bodies. The
+replacement gather used plain CUDA. The surrounding wrapper and solver
+bodies came from the reference build. Across three paired runs it
+matched all acceleration words and the two-launch graph medians were
+within 1.6 µs of stock, at 497–500 µs on both sides.
+
+The cumulative control also replaced the lookup and right-hand-side
+copies and the final result store with CUDA loops that preserve the
+reference strides, bounds, and unrolling. It still reproduced the full
+207,360-byte entry and the 1,088- and 1,120-byte CUDA helpers. It matched
+all 936,960 acceleration words and the paired graph medians differed by
+at most 2.1 µs across three runs.
+
+The standalone Jinja-generated CUDA variant with the same fragment
+shape and the Modelica packed-entry operation also matched all 936,960
+acceleration words. It took 230–248 µs per two-launch graph against
+499–501 µs for stock across three paired runs. The comparison found a
+251,648-byte entry with zero static local-memory instructions, so this
+variant has a different instruction schedule. Adding the rank-one
+coordinate calculation to that variant measured 242.7 µs per graph in
+three paired runs with the same output bits. It produced a 249,088-byte
+entry. The standalone deployment gate remains open.
+
+The next launcher variant builds from CUDA rendered by the Jinja
+target with no Warp headers. The same launcher linked against the
+pinned reference solver outputs passed all 936,960 comparisons.
+The resulting entry has 209,152 bytes and reproduces the reference
+counts of 382 static local loads and 202 static local stores.
+With only the Modelica-generated solver objects linked, the candidate
+also matched all output words. Its RTX 3090 two-launch graph medians
+were 495.1–497.2 µs versus 498.7–502.2 µs for stock over three
+paired runs. The 215,424-byte entry differs at the stack allocation,
+where the candidate allocates 920 bytes and the reference allocates
+1,056 bytes. These measurements cover the two inertia solves and
+leave the exact instruction and timing gate open.
+
+The attributed CUDA launcher with its own descriptors, rank-aware
+projections, and shared-tile lifetimes also builds without Warp headers.
+Linked to the pinned reference solver, it reproduced the full
+207,360-byte entry and both reachable CUDA helpers. It matched all
+936,960 acceleration words, and three paired graph medians differed
+from stock by less than 0.6 µs. Preserving the row projection structure
+kept the signed byte-stride conversions at the same points in the
+compiler output.
+
+Linking the same launcher only to the Modelica-generated solver
+objects matched all acceleration words. Across three paired runs,
+the two-launch graph medians were 464.9–494.6 µs versus 474.5–505.9 µs
+for stock. The 212,992-byte entry and the 912-byte stack frame still
+differ from stock. The byte-matched launcher is a reference control
+for isolating the remaining solver-code differences.
+
+With that launcher and one Modelica solver body linked at a time,
+both controls matched every acceleration word. Replacing factorization
+changed the graph median by 11–12 µs across three pairs. Replacing
+substitution changed it by at most 1.7 µs, and its entry remained
+207,360 bytes with different instruction encodings. A substitution
+schedule that publishes each row before broadcasting it and keeps
+the terminal fragment's scaled values in registers reproduced the
+reference counts of 185 shared loads, 122 shared stores, 122 shuffles,
+four reciprocals, 301 multiplies, and 179 subtracts in compiler-emitted
+PTX for the solve. Its local spill instructions and bounds predicates
+still differ. Expressing the tail bounds in fragment-local coordinates
+preserved every output word and brought the entry size within 128 bytes
+of stock. It uses a 1,048-byte stack frame and emits 380 local loads and
+201 local stores, compared with 1,056 bytes, 382 loads, and 202 stores
+in stock.
+
+Representing the first pivot panel's shuffle inputs as bit patterns
+reproduced the reference's eight unsigned payload loads and 64 float
+loads before the first reciprocal root. The combined standalone build
+with this factor schedule and the split triangular solve matched all
+936,960 acceleration words. Its paired two-launch graph medians were
+491.4–492.0 µs versus 503.7–505.3 µs for stock. Its 211,328-byte entry
+still differs from stock.
+
+Moving the inverse-root guard into a checked Modelica conditional
+reduced the factor-only control from 208,896 to 208,000 entry bytes
+while preserving all 936,960 acceleration words. With reference
+substitution held fixed, the generated entry had 12,864 instructions
+versus 12,822 in stock. With Modelica substitution linked, the updated
+standalone build also matched all archived acceleration words. Its three
+paired two-launch graph
+medians were 484.4–486.4 µs versus 500.2–501.2 µs for stock. The
+210,304-byte standalone entry still differs from the 207,360-byte
+stock entry, and the first differing instruction allocates the stack
+frame.
+
+Using unsigned factorization lane coordinates preserved all acceleration
+bits. With reference substitution held fixed, the entry shrank from
+208,000 to 206,848 bytes and used a 976-byte stack frame. Changing the
+pivot failure predicate, shared-store address expression, or rank-one
+product operand order individually emitted the same executable entry as
+the signed-coordinate control.
+
+The standalone unsigned-coordinate build matched all 936,960 acceleration
+words.
+Its three two-launch graph medians on the RTX 3090 were 475.6, 476.7,
+and 469.5 µs against paired stock medians of 504.8, 503.8, and 497.7 µs.
+It emitted a 209,664-byte entry with a 952-byte stack frame. The stock
+entry is 207,360 bytes and uses a 1,056-byte stack frame. The first
+differing instruction sets that allocation.
+
+The terminal Cholesky pivot uses the unguarded approximate inverse root
+on the diagonal owner lane. Publishing the result on diagonal test
+matrices exposed a difference for a negative pivot, NaN, and negative
+infinity. An explicit failure value wrote `0x7fc00000`. The reference's
+inverse root and multiply wrote `0x7fffffff`. Using the Modelica pivot
+operation through the unguarded terminal path matched the acceleration
+and factor bits for all eight test values at both the initial and terminal
+pivots. The eight values were positive one, positive and negative zero,
+negative one, NaN, positive and negative infinity, and the smallest
+positive subnormal.
+
+The terminal CUDA schedule uses the stored diagonal already returned by
+`preparePivot`. Linking against Warp substitution reproduced the prior
+Rumoca instruction bytes when the terminal scale was expressed this way.
+
+The generated Modelica pivot predicate lets the CUDA schedule initialize
+the scale to zero, run the inverse root on valid lanes, and reuse the
+predicate for the failure shuffle. In the factorization region, the
+emitted PTX then matched the stock counts of 61 inverse roots, 1,986
+multiplies, 1,701 subtracts, 952 shuffles, 64 shared float loads, and 285
+shared float stores. Register moves and lane predicates still differed.
+
+With the terminal pivot, generated predicate, and the post-factorization
+block barrier, the standalone entry had 16 static block barriers, as
+stock does. It matched all 936,960 archived accelerations. Its three
+paired two-launch
+graph medians were 478.7–479.7 µs versus 495.6–496.6 µs for stock.
+The 210,432-byte entry still differs at the first stack allocation.
+
+The resident replay now uses the checked `positivePivot` operation
+from `Agibot089ResidentInertia.mo`. On the pinned CUDA 13.4.92 compiler,
+the generated resident kernel retains the same 15,744-byte entry and
+reachable executable code after this change. It passed the isolated
+936,960-word inertia replay and the 45,854,400-word, 34-stage
+free-motion replay across 320 worlds and 24 snapshots.
+
+The standalone comparison also builds from that same Modelica model,
+including its explicit fused multiply-add. Binding the factorization
+operands in the order used by the earlier contracted-expression build
+reproduced all 1,701 factor fused instructions in the NVIDIA
+disassembly. The first instruction difference between those two
+Rumoca builds moved past the factorization barriers. Against stock
+Warp, the shared-Modelica build matched the archived accelerations.
+Both inertia launches took 488.4 µs versus 497.2–498.7 µs for stock
+in three paired runs. Its stack frame is still 952 bytes against the
+reference's 1,056 bytes.
+
+The split substitution can also be rebuilt through the Modelica CUDA
+Jinja target. This emits CUDA C++ for the two 32-lane fragments, calls
+checked Modelica scale, residual, and reciprocal operations, and uses
+the CUDA trap intrinsic in the status check. The rebuilt standalone
+entry and its reachable code match the preceding Rumoca build byte for
+byte. With reference factorization held fixed, the generated substitution
+control also reproduces its preceding Rumoca build and matches all
+936,960 acceleration words. That control has a 1,048-byte stack frame
+and a 207,232-byte entry. Stock uses 1,056 bytes of stack and a
+207,360-byte entry.
+
+Expressing the high fragment's padded-lane bound separately from its
+relative directional bounds and specializing the two endpoint updates
+reproduced the reference's 55 combined predicates at the same shuffle
+positions. The compiler-emitted substitution region also had the same
+29 unsigned less-than and 29 unsigned greater-than comparisons. For
+two equivalent CUDA address projections, the remaining opcode count
+difference in that region was two float moves that initialize values
+on padded lanes. This count comparison leaves instruction order,
+operands, register allocation, and runnable bytes to the machine-code
+audit.
+
+An ordered comparison of the emitted substitution showed that the
+reference updates the high fragment first during backward substitution.
+Generating the high update first and handling the final one-lane
+update separately reproduced that order and the shared-memory offset
+for the final update. Both source changes preserved all 936,960
+archived accelerations. After normalizing symbols and replacing
+virtual-register numbers with their register classes, the remaining
+substitution stream differences were two moves that initialize padded
+lanes and 27 directional predicates emitted
+after their shuffles. In the NVIDIA disassembly of the substitution-only
+control, the region contains 120 shuffle instructions and four reciprocal
+instructions in both builds. The generated region also contains three
+extra register moves, a uniform constant load, and a uniform shift.
+
+The reordered standalone build matched all 936,960 archived acceleration
+words. It also matched 39,040 acceleration words on
+640 deterministic diagonally dominant packed matrices. Its three paired
+two-launch graph medians were 487.9–489.4 µs against 498.2–500.2 µs
+for stock. The 210,048-byte entry still allocates 952 bytes of stack,
+compared with 1,056 bytes in the 207,360-byte reference entry.
+
+The standalone bit-coordinate build matched all 936,960 archived
+accelerations.
+It took 493.1–495.6 µs for both inertia launches versus 502.8–505.9 µs
+for stock across three paired runs. Its 210,304-byte entry allocates
+960 bytes for its stack frame, and its machine code differs from stock.
+Both other address projections also passed the standalone acceleration
+replay. Each uses a 210,048-byte entry and a 952-byte stack frame, with
+different instruction bytes.
+
+Using unsigned shuffle payloads or indexed register fragments produced
+the same executable entry in the factor-only controls. Both schedules
+passed the archived acceleration replay, and neither changed the
+1,056-byte versus 976-byte stack-frame difference in that comparison.
+Static disassembly places most local-memory operations before the
+first inverse-root instruction, including 375 of 382 local loads and
+187 of 202 local stores in stock. This includes the gather code even
+when changes are confined to the factorization and substitution bodies.
+
+The shared-storage alignment, pointer aliasing, and read-only matrix
+controls reproduced the standalone entry and reachable helpers. Four
+changes to inactive factor lanes preserved every archived acceleration
+word and the 952-byte stack allocation. The lower-triangle clear loop
+also passed the replay with either a guaranteed first iteration or a
+bounded lane index. Both forms still differed at the stack allocation.
+
+Linking the current generated launcher to each combination of solver
+bodies isolated the stack difference. Each combination matched all
+936,960 acceleration words in three paired runs. Stack allocation and
+static local-memory instruction counts come from the NVIDIA disassembly.
+Each timing covers both inertia launches together.
+
+| Factorization body | Substitution body | Stack bytes | Local loads | Local stores | Range of trial medians |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Reference | Reference | 1,056 | 382 | 202 | 500.7–502.2 µs |
+| Reference | Modelica | 1,048 | 380 | 201 | 498.7–499.7 µs |
+| Modelica | Reference | 976 | 359 | 181 | 492.0–495.6 µs |
+| Modelica | Modelica | 952 | 350 | 175 | 490.0–491.5 µs |
+
+The reference bodies reproduced all 207,360 entry bytes and both
+reachable device helpers from the current generated launcher. With
+reference factorization, the Modelica substitution retained the
+reference's 15 local stores inside factorization and six reloads before
+clearing the lower triangle. Replacing factorization removed those
+stores. All four substitution arithmetic controls matched the output
+bits and retained the 1,048-byte frame when linked to the reference
+factorization. The two multiply-then-subtract forms with contraction
+enabled reproduced the generated substitution control's entry bytes.
+
+With reference factorization held fixed, both substitution regions emit
+187 fused updates, 120 shuffles, four reciprocals, 187 shared loads, and
+122 shared stores. The generated region adds three register moves and
+two instructions that prepare the output stride for the final store.
+Three equivalent stride expressions and three branch hints reproduced
+the same entry bytes. Linking the generated factorization and substitution
+against Warp's original launcher also reproduced the standalone entry
+bytes and matched all archived accelerations. These controls leave the
+instruction and stack differences in the generated solver bodies.
+
+Separating pivot value selection from lane ownership reproduced the
+reference's floating-point select after the first inverse root in the
+compiler output. Using row and column coordinates also reproduced the
+reference owner test at that pivot. All three forms passed the archived
+acceleration replay with reference substitution linked. Their stack
+frames were 968 or 976 bytes, and each emitted more instructions than
+the 12,843-instruction baseline with generated factorization.
+Selecting the diagonal this way only at the first pivot emitted one
+additional instruction and kept the same 976-byte frame. Extending the
+unsigned register representation to more fragment rows also preserved
+that frame and the spill counts. Both controls matched the acceleration
+words with reference substitution linked.
+
+Modelica now supplies the interior pivot's guarded inverse square root
+and diagonal replacement. The CUDA schedule supplies lane ownership and
+the target's quiet NaN value. The generated solver matched the 936,960
+archived acceleration words.
+Three Modelica branch forms produced the same executable section.
+The build still uses a 952-byte stack frame with 350 local loads and
+175 local stores. In the disassembled factorization region, both builds
+emit 1,701 fused updates, 407 float multiplies, and 862 shuffles.
+The linear-lane comparison emitted 120 integer compare-and-set
+instructions and 12 bitwise lookup instructions. Building an ownership
+mask in the first eight pivots emitted 86 and 67. Computing the mask
+directly from the lane coordinates emitted 68 and 68 in the
+210,048-byte executable section. Warp emits 73 and 93. The
+coordinate-based mask reuses the same ownership pattern every eight
+pivots and passed the acceleration replay.
+
+The CUDA 13.4.92 disassembler reports 77 and 77 live general-purpose
+registers at the two barriers entering Warp's factorization. The
+standalone build reports 62 and 70. Warp has 15 local stores during
+factorization, in the block that loads the last column fragment. It
+also emits six reloads for the lower-triangle clear loop when its
+four-way unrolled prefix has two or three entries. In the pinned
+32-lane launch, each lane processes 116 or 117 matrix cells, so the
+prefix has zero or one entry.
+
+Grouping the padded fragment loads changed the live register counts at
+those barriers to 63 and 69. An explicit four-way clear loop with
+precomputed prefix coordinates produced counts of 62 and 71 and one
+local load during factorization. An unsigned clear index produced 62
+and 74. Each control matched all archived acceleration words and kept
+the 952-byte stack frame.
+Giving the compiler the pinned lane bound reduced the entry counts to
+45 and 56 with the same frame. Sharing the prefix coordinates with the
+dense gather produced 49 and 60 live registers and a 960-byte frame.
+Both controls matched the archived accelerations. The pinned
+deployment retains the original clear loop.
+
+The reference dispatches the last-column loads without assigning a
+padding value in the linked CUDA compiler output. The disassembled
+kernel reloads 14 of those slots before the factorization barriers and
+overwrites them in the active lanes after the barriers. A compile-only
+control that removed the generated padding initializer reproduced all
+15 local stores and the local reload in the factorization region. With
+reference substitution held fixed, its stack grew to 1,064 bytes and
+its executable section shrank to 207,744 bytes. Warp uses 1,056 stack
+bytes and a 207,360-byte section. The compile-only control has
+indeterminate C++ values in its inactive lanes.
+
+Enumerating the 61 pivots and 32 lanes checked the inputs to all 47,232
+in-bounds trailing-matrix updates and all 1,891 upper-triangle stores.
+Both shuffle sources for an in-bounds update map to in-bounds matrix
+coordinates. The 207 padded fragment slots have no path to a valid
+pivot or published factor entry in this schedule. Changes to the tail
+address, branch ordering, defined padding values, and the factor's
+contracted multiply-subtract matched the archived acceleration bits.
+Each of those controls retained the 952-byte stack with reference
+substitution linked. Filling the padding with neighboring fragment values
+or in-bounds values from the first column panel also matched the archived
+accelerations.
+Restricting arithmetic and shuffles to active tail lanes also matched
+the archived acceleration bits. The extra control flow increased the
+entry size. Remapping unused shuffle inputs to valid source lanes
+reduced the factor-only entry to 208,384 bytes. With both generated
+solver bodies linked, the entry grew to 210,560 bytes.
+
+The factorization CUDA template loads the valid tail fragments first and uses
+guarded values for the first pivot's scale and shuffles. It initializes
+the padding before the unconditional update. With reference substitution
+held fixed, this schedule emits all 15 reference local stores and the
+reference's 1,056-byte stack allocation. With the prior substitution
+template linked, the generated entry also emitted the 15 stores and
+used 1,040 stack bytes. The first byte difference was in the stack
+instruction.
+
+Moving the high-fragment loads ahead of the low reciprocal in the
+generated substitution also matched all archived acceleration bits. That
+control matched Warp's 1,056-byte stack allocation, with the first byte
+difference at `0x72`. CUDA compiler output for the reference places the
+low reciprocal before those loads in both sweeps. The template retains
+that ordering.
+
+The current substitution template reads and scales the high RHS fragment
+only in lanes that own it. All lanes still execute the warp shuffles and
+each high-fragment broadcast selects an active lane. Checking every owner
+and lane verifies all 1,740 high-fragment updates, 58 broadcast sources,
+and 58 stores across the two sweeps. The standalone candidate now matches
+Warp's 1,056-byte stack allocation and the first 11 instructions. Its
+first byte difference at `0xb2` is the destination register of the first
+packed-gather index addition. It emits 376 local loads and 198 local
+stores, compared with 382 and 202 in Warp. The generated build matched
+936,960 acceleration values.
+Four controls varied the high-fragment guard, coefficient address, or
+the padding write before the last rescale. Each passed the archived
+acceleration comparison and retained the first differing byte at `0xb2`.
+
+Relinking both generated solver bodies with Warp's captured launcher
+reproduced the standalone executable bytes. With reference factorization
+and generated substitution, the first gather index addition also matched
+Warp's bytes. The first difference then moved to `0xc0`, where the
+compiler loaded both packed-mass strides together. Both controls matched
+the archived accelerations.
+
+Comparing spills up to the first pivot identified two pairs of local
+slots that the standalone kernel accesses with 64-bit instructions.
+Warp accesses those slots separately and also spills the column of the
+second candidate for the lower-triangle clear. That column is read on
+the two- or three-entry clear prefix. The pinned launch never enters
+that prefix. Changing the gather's first-slot initialization or using
+an explicit rank-one mass view reproduced the standalone executable
+bytes or left the first difference at `0xb2`. Changing the clear's
+prefix representation also preserved the archived outputs and moved
+the stack and register allocations without matching the reference.
+
+The first pivot now validates the diagonal in Modelica and selects its
+unsigned payload on the pivot owner. The generated CUDA compiler output
+uses the reference's row-and-column ownership test and bitwise result
+selection. The per-barrier comparison of opcode sequences and predicate
+polarity dropped from 2,335 to 2,300 edits. The strict comparison still
+starts at `0xb2`. The updated build matched the full acceleration archive.
+In three paired
+trials, two-launch graph medians were 499.7–501.2 µs for Rumoca and
+499.2–500.7 µs for Warp.
+
+The Modelica factor update now gives the fused multiply-add the
+reference's operand order. The CUDA schedule uses the other Modelica
+update for the final matrix entry, matching the reference's single
+exception. Across factorization, Warp and Rumoca both negate the second
+machine operand 1,700 times and the first machine operand once. The
+executable delta from the previous Rumoca build consists of the two
+operand-sign bits in each of 1,700 instructions. The reference
+comparison still first differs at `0xb2`.
+
+The updated build passed the archived acceleration comparison. The direct
+free-motion graph also
+matched 45,854,400 values across 34 stages. Three paired standalone
+trials gave two-launch graph medians of 496.1–496.5 µs for Rumoca and
+498.7–499.7 µs for Warp.
+
+Evaluating the ordered pivot comparison before lane ownership in Modelica
+gives both factorization bodies 59 `FSETP.LTU.AND` and one `FSETP.GE.AND`.
+The reference still differs in predicate polarity and the surrounding
+register moves. The per-barrier opcode and predicate sequence distance
+fell from 2,300 to 2,268 edits. The strict comparison still first differs
+at `0xb2`.
+
+The normal build reproduced the tested kernel instructions. The updated
+graph matched 45,854,400 values. Three paired
+24-snapshot trials measured two-launch medians of 494.6–495.6 µs for
+Rumoca and 492.0–492.5 µs for Warp, a paired gap of 0.5–0.7%.
+
+Comparing the interior pivot's row and column directly replaces the shared
+ownership bit mask. All 1,888 interior pivot/lane pairs select the same
+owners. The CUDA output now matches the reference's 52 regular and seven
+inverted predicate inputs to `FSETP.LTU.AND`. The factorization's integer
+compare-and-set count fell from 92 to 80, with 73 in Warp. The per-barrier
+opcode and predicate sequence distance fell from 2,268 to 2,250 edits.
+The first executable difference remains at `0xb2`.
+
+The direct graph replay and standalone acceleration check matched bitwise
+with the new ownership expression. The paired graph medians were 494.592,
+496.080, and 495.616 µs
+for Rumoca and 493.568, 493.568, and 496.112 µs for Warp.
+
+The two barriers entering factorization carry 84 live general-purpose
+registers in this build and 77 in Warp. Around the guarded inverse root,
+Warp typically clears the scale register unconditionally before assigning
+the valid result. Rumoca typically predicates both assignments. Initializing
+the Modelica scale before an explicit conditional produces the same
+executable instructions as the conditional expression.
+
+Seeding the scale through its inactive Modelica call and conditionally
+calling the active case makes the linked PTX reuse the failure predicate
+for the scale guard and shuffle. It places the first zero assignment next
+to its guard as in Warp, and hoists later zero assignments. In the NVIDIA
+disassembly the variant carries 83 live general-purpose registers at the
+two barriers. The per-barrier opcode and predicate sequence distance fell
+from 2,250 to 2,204 edits, with the first byte difference still at `0xb2`.
+The direct replay and both inertia outputs matched bitwise. Across nine
+paired 24-snapshot trials, the
+median difference was 2.624 µs (0.53%) on the two-launch graph, with
+Rumoca slower. The preceding ownership-only build's median difference
+was 2.560 µs in the same interleaved trial sequence.
+
+In triangular substitution, comparing lane positions as unsigned replaces
+the signed direction predicates in the linked PTX. The generated region
+now has 31 unsigned less-than and 30 unsigned greater-than predicates,
+versus 29 of each in Warp. The per-barrier opcode and predicate sequence
+distance fell from 2,204 to 2,170 edits. The executable still differs at
+`0xb2`. Both signed and unsigned forms give the same executable when
+linked with the reference factorization and first differ from stock at
+`0xc0`. The signedness change affects the standalone link.
+
+The updated standalone solves and direct graph matched bitwise. Over nine
+paired trials the two-launch graph
+was a median 2.560 µs (0.53%) slower than Warp. The paired gaps ranged
+from 5.120 µs faster to 5.120 µs slower.
+
+The full 32-lane fragment uses equality for the last active lane in the
+forward sweep, skips the empty final update, and uses inequality for the
+first backward update. Enumeration checked all 3,904 lane and owner
+combinations across the two sweeps. Both linked PTX substitution regions
+now use 29 unsigned less-than and 29 unsigned greater-than predicates.
+The per-barrier opcode and predicate sequence distance dropped further
+to 2,155 edits. The normal build reproduced the experimental entry bytes,
+and the strict stock comparison still first differs at `0xb2`.
+
+The final replay matched bitwise.
+Across nine paired trials the endpoint build was a median 2.048 µs
+(0.42%) slower than Warp. The preceding unsigned build had the same
+median gap in the interleaved trials.
+
+Deferring contraction to the CUDA toolchain matches Warp's linked PTX
+operation form for the factor updates. In both multiply operand orders,
+the assembler then negates the first machine operand in all 1,701 fused
+updates. The explicit Modelica fused update is needed to reproduce
+Warp's operand placement with the current generated schedule.
+
+The linked PTX has 952 factorization shuffles in both builds. Rumoca places
+851 bit-to-float moves immediately after them, and Warp places 477. Keeping
+the column shuffle results as bits until arithmetic reduces Rumoca's count
+to 559. Keeping every result as bits reduces it to 109. Both controls produce
+the same executable bytes as the current Rumoca build, so this PTX difference
+does not explain the machine-code gap. Initializing the first padded tail
+entry before the fragment loads makes the first executable mismatch earlier,
+at `0x12`.
+
+The reference computes unsigned coordinates for the lower-triangle clear
+loop's short prefix and signed coordinates for its four-entry body. Three
+controls kept that distinction explicit and varied how the prefix advances
+to the body. On the current solver they changed the stack allocation and
+moved the first executable mismatch earlier, to `0x12` or `0x34`. The
+standalone launcher retains the compiler-unrolled clear loop.
+
+The factor shuffle sources now add the lane offset to its group base. The
+base and offset occupy disjoint bits, and enumeration verified all 26,592
+source choices. For the row offsets, the generated kernel now uses `IADD3`
+where Warp does. The per-barrier opcode and predicate sequence distance
+fell from 2,155 to 2,148 edits, all before factorization. The first executable
+difference remains at `0xb2`.
+
+The normal build reproduced the tested executable and matched the direct
+replay bitwise. Across nine paired
+24-snapshot trials the two-launch graph was a median 2.048 µs (0.41%)
+faster than Warp. The preceding bitwise-offset schedule was 1.952 µs
+faster in the same interleaved trials, so the timings do not resolve a
+performance gain from the offset change.
+
+An experimental launcher emitted two fragments for the 61-value RHS
+load, scratch copy, and result store. The reference and experiment have
+the same static load and store counts in those linked PTX regions. The
+per-barrier opcode and predicate sequence distance dropped from 2,148
+to 1,884 edits. The 206,976-byte executable differs from the 207,360-byte
+reference at byte `0x12` in the destination register for the thread index.
+Across nine paired 24-snapshot trials the two-launch graph was a median
+6.144 µs (1.22%) faster than Warp. The reference-shaped launcher was
+1.024 µs faster in the same interleaved trials.
+
+Relinking the launchers against the same captured solver bodies isolates
+the transfer change. The reference-shaped launcher reproduces all 207,360
+reference instruction bytes, including the reciprocal helper. The
+two-fragment launcher differs at byte `0x34`, with a 1,048-byte stack frame
+instead of the reference's 1,056 bytes. The standalone parity build uses
+the reference-shaped transfer loops. Replacing only substitution with
+Rumoca's generated body first changes byte `0xc0`. Replacing only
+factorization first changes byte `0x12`. With both generated bodies, the
+first change is at byte `0xb2`. The solver replacements affect register
+allocation before execution reaches either solver body.
+
+In a repeat of the nine interleaved trials, the reference-shaped
+standalone build was a median 1.536 µs faster than Warp for the two
+inertia launches. The paired differences ranged from 3.072 µs faster
+to 2.560 µs slower. The two-fragment experiment was a median 6.048 µs
+faster in the same series.
+
+For 15 pivots in the three interior upper panels, the reference guards
+scaling with an absolute column comparison. The generated factorization
+now uses those same comparisons. Enumeration checked all 480 lane and
+pivot choices against the earlier relative column tests. With reference
+substitution held fixed, the linked factorization now emits all 16
+matching bitwise OR instructions. In the all-generated executable, the
+factorization's opcode and predicate sequence distance dropped from
+1,063 to 1,002 edits. The first byte difference remains at `0xb2`.
+The factor-only linked PTX still has 16 extra float selects around the
+first pivot's padded entries. These include the tail scale guard and
+the padding assignments before the first trailing update.
+Across nine paired trials, the updated two-launch graph ran a median
+1.936 µs faster than Warp, with paired differences ranging from
+3.072 µs faster to 1.536 µs slower.
+
+The last column panel also uses absolute column indices at pivots 58
+and 59. The guard comparisons agree with the relative tests across all
+32 lanes. The change affects exactly two 16-byte instructions in both
+the standalone Rumoca executable and the control with Warp substitution.
+Each compare now reads the existing absolute column register with an
+immediate of 58 or 59. Direct owner comparisons at the terminal pivot
+changed more than 1,900 encoded instructions in the control.
+
+The initial paired series measured a 2.560 µs median gap with Rumoca
+slower. A second series interleaved 12 trials each of the updated build,
+the preceding build, and a byte-identical Warp control. Rumoca's median
+gap was 1.080 µs faster than Warp. The control against itself ranged from
+4.720 µs faster to 2.480 µs slower. Both median gaps are smaller than
+the largest deviation in the control.
+
+The padding check propagated dependencies from all 207 padded slots
+through the warp shuffles and all 61 pivots. None reached the 1,891
+published upper-triangle entries or the 47,232 in-bounds updates.
+Separating the first tail scale and update into guarded arithmetic
+brings the factor-only executable to Warp's 121 float selects. It raises
+local loads from one to 15 in factorization, while Warp uses one. The
+parity build retains the unconditional update with explicit padding.
+
+With the Warp factorization held fixed, the substitution's 179
+multiply-subtract operations can be contracted by the CUDA assembler or
+emitted as explicit fused calls. Both forms produced identical machine
+code in this control. The guarded high-fragment scales and the placement
+of the reverse-sweep predicates account for the remaining structural
+differences in linked PTX.
+
+The last reverse high-fragment update uses the same cached-scale
+assignment as the preceding updates. Only lane zero consumes that
+scale on the final high-fragment broadcast. Enumeration checked all 58
+high-fragment stores and broadcasts across the two sweeps. With Warp
+factorization held fixed, the change reduced the post-factorization
+opcode and predicate sequence distance from 37 to 31 edits. The first
+byte still differs from Warp at `0xc0`. In the full Rumoca build, the
+change first affects byte `0x3170d` relative to the previous Rumoca
+cubin. The strict comparison against Warp still differs at `0xb2`.
+In nine paired RTX 3090 trials, the new build's median gap was 0.432 µs
+slower than Warp, with differences ranging from 1.792 µs faster to
+3.072 µs slower. The previous build's median gap was 1.040 µs slower
+in the same interleaved series.
+
+With Warp factorization held fixed, marking the substitution buffers as
+non-aliasing or swapping multiply operands by fragment or sweep
+reproduced every byte of the 206,592-byte substitution control.
+Unconditionally scaling the padded RHS lanes moved the first difference
+from byte `0xc0` to `0x34` for each defined padding value tested.
+With Warp substitution held fixed, reversing the factor scale operands
+or emitting the first pivot's unpadded updates in row order reproduced
+every byte of the 209,664-byte factorization control.
+
+The factorization control and Warp issue the same sequence of 72
+shared-memory loads before the first pivot in linked PTX. This comparison
+uses each load's width and tile offset. In the disassembly, the 26
+instructions before the first reciprocal square root also match in
+opcode and predicate form. The first two reciprocal-root windows contain
+16 additional floating-point selects in the control. The linked PTX
+places one in the first tail scale and 15 in the first update to the
+padded tail entries.
+
+One control loaded the top tail fragment through its linear tile offsets.
+The padded columns read the next row's first three entries, which stay
+within the tile and cannot affect an in-bounds output. With Warp
+substitution held fixed, the first differing byte moved from `0x12`
+to `0xb2`. With both Rumoca solver bodies linked, it moved in the other
+direction, from `0xb2` to `0x12`. The full control still matched
+all archived acceleration and factor words and both failed-pivot suites.
+The parity build keeps the guarded tail load because the executable
+comparison covers both solver bodies together.
+
+The register census at the two block barriers before factorization
+shows the effect of linking the two solvers together. The table counts
+live general-purpose registers. Each executable declares 255 registers
+per thread, and the argument layout and launch metadata fields match.
+
+| Factorization | Substitution | Live registers at both barriers | Local stack bytes |
+| --- | --- | ---: | ---: |
+| Warp | Warp | 77 | 1,056 |
+| Warp | Rumoca | 77 | 1,056 |
+| Rumoca | Warp | 79 | 1,056 |
+| Rumoca | Rumoca | 83 | 1,056 |
+| Rumoca with linear top tail load | Warp | 63 | 1,056 |
+| Rumoca with linear top tail load | Rumoca | 79 | 1,040 |
+
+Following register reads through the CUDA control-flow graph accounts
+for the six-register difference between the standalones. Both kernels
+have 36 live values with a possible first read in factorization. Warp
+has nine whose first read is after factorization in the same iteration,
+and Rumoca has 14. The other 32 Warp and 33 Rumoca registers are only
+read on another grid-stride iteration. The pinned 320-block launch with
+32 lanes per block processes its 10,240 indices in one iteration.
+Three of the values Rumoca carries past factorization are shared-memory
+addresses for clearing the lower triangle.
+
+Making the clear prefix explicit and using linear store offsets preserved
+all 1,830 lower-triangle writes, with one writer per entry across the 32
+lanes. Each of three prefix implementations matched all archived
+accelerations. Two variants reduced both
+pre-factorization barriers from 83 live registers to 65, compared with
+77 in Warp. Their first executable differences moved earlier than
+`0xb2`, so the parity build retains the existing loop. The
+[post-parity backlog](../../../docs/dev-guide/src/architecture/robot-cuda-deployment-roadmap.md#agibot-optimization-backlog-after-parity)
+records this work for the optimized target.
+
+Accessing the contiguous RHS and result tiles through linear indices
+also matched the archived accelerations. Applying that change to all
+three transfers reduced the live register count at the barriers to 79.
+The first executable difference moved to `0x12`.
+
+For the RHS load, scratch copy, and result store, the pinned Warp
+link emits two static load/store pairs per transfer in PTX. The original
+Rumoca link emits seven per transfer, with a three-entry prefix and a
+four-entry unrolled loop for the signed induction variable. With the
+pinned 32 lanes and 61 values, each lane visits one or two entries.
+
+The transfer expansion also depends on which solver is linked. Holding
+the original signed launcher fixed gives these static PTX counts between
+the block barriers. Each count denotes a load paired with a store.
+
+| Factorization | Substitution | RHS load | Scratch copy | Result store |
+| --- | --- | ---: | ---: | ---: |
+| Warp | Warp | 2 | 2 | 2 |
+| Warp | Rumoca | 2 | 2 | 2 |
+| Rumoca | Warp | 7 | 7 | 2 |
+| Rumoca | Rumoca | 7 | 7 | 7 |
+
+In the Warp link the branch guarding the second RHS load also guards
+the second scratch copy. Replacing factorization alone changes both
+transfers that precede substitution. The result store expands only
+when both solver bodies are replaced in this control.
+
+Using an unsigned lane index for the RHS load reduced its linked PTX
+to three static load/store pairs and kept the signed global array
+bounds check. The executable shrank from 211,712 to 210,304 bytes.
+The opcode and predicate comparison after factorization dropped from
+511 to 401 edits against Warp. The first differing byte remains
+`0xb2`. Extending the change to the result store or to all three
+transfers moved the first difference earlier.
+
+Changing the output store alone reproduced one more full instruction at
+the start of the kernel. Its first difference was the destination
+register of the zero assignment at `0xc2`. Across the kernel it needed
+2,143 opcode and predicate edits to match Warp, compared with 1,977 for
+the RHS-load change. Both variants matched the archived accelerations.
+
+Non-alias annotations on both generated solvers reproduced all 211,712
+executable bytes. Matching Warp's NVRTC precompiled-header option also
+reproduced those bytes. A Modelica multiply and subtract that CUDA
+contracts reproduced every archived acceleration and the same live
+register counts. It put the minus sign on the first multiply operand
+in all 1,701 factor updates. The explicit fused operation retains Warp's
+placement on the second operand in 1,700 updates.
+
+The defined high-RHS padding controls matched every archived
+acceleration. Combining the linear top tail load with a zero seed for
+the padded RHS lanes and a separate final rescale reduced the
+pre-factorization opcode and predicate edit count from 583 to 478. The
+combined executable first differed from Warp at byte `0x12`, while the
+unsigned RHS load matches through byte `0xb1`. The byte comparison stays
+the parity gate.
+
+Giving CUDA the pinned 32-lane bound at the signed RHS load restores
+Warp's two static load/store pairs in all three transfers. The same
+bound at the factorization entry also restores all three counts.
+Adding it at the scratch copy restores the copy and result store, and
+adding it at the result store restores that transfer alone. These
+controls show where the bound affects unrolling across the linked
+functions.
+
+The RHS-load control matched
+all 936,960 archived acceleration words. Its executable is 207,744
+bytes, compared with Warp's 207,360 bytes. The opcode and predicate
+comparison after factorization fell from 401 to 87 edits, and the
+whole entry fell from 1,977 to 1,681 edits. The strict comparison now
+first differs at byte `0x12`, in the thread-index destination register.
+Across its three transfer regions the linked PTX differences
+are in the shared-memory addresses for the second fragment. Warp emits
+the lane shift in each region and keeps the tile base in the memory
+operand. Rumoca reuses a shifted index and adds the RHS tile base before
+the memory instruction.
+
+The generated factorization now supplies the bound at its entry. The
+Rust graph launches one 32-thread block per tile. In the matching
+control, seven of the eleven non-empty PTX regions between block
+barriers match Warp after consistent renaming of registers, labels, and
+symbols within each region. This includes the lower-triangle clear and
+all three RHS transfers. The remaining regions cover launch setup, the
+indexed gather, factorization, and substitution.
+
+The generated factor-entry build matched all 936,960 archived acceleration
+words, 57,154,560 published factor words, and both 640-case failed-pivot
+suites. Compared with the generated RHS-load build, it reduced the
+post-factorization opcode and predicate distance from 87 to 26 edits,
+and the whole-entry distance from 1,673 to 1,645. Its 205,952 executable
+bytes still differ from Warp's 207,360 bytes.
+The first difference is byte `0x34`, in the stack setup instruction.
+The candidate reserves 1,064 stack bytes per thread and Warp reserves
+1,056. The extra eight bytes hold one register-pair spill and reload
+around the final indexed gather. The spilled pair holds the
+grid-stride launch index. The other stack accesses stay within the
+reference frame size. Reusing the fragment's initial zero for invalid
+lookups, either at every slot or at the last slot only, preserved that
+same spill and reload.
+
+Comparing the final gather fragment's lane directly against its nine
+valid entries removes that spill. The original and rewritten guards
+agree for all 119,808 lane and slot combinations with up to 1,024 CUDA
+threads. The replay matched all 936,960 acceleration words. The new
+frame is 1,048 bytes, eight below the reference. The allocator also
+changed the offsets of other spills. The executable comparison still
+fails at `0x34`.
+
+Moving the lane bound inside the factor body or declaring its column
+coordinate before its row coordinate reproduces the generated
+factor-entry executable byte for byte. Moving the bound after the
+factor call or after its synchronization barrier changes the executable
+and retains the same stack frame and gather spill.
+
+The direct penultimate-fragment lane-bound build matched 936,960
+acceleration words, 57,154,560
+factor words, and both 640-case failed-pivot suites. It has the reference's
+1,056-byte stack frame. The grid-stride register pair still spills into
+the highest eight bytes of that frame. The first differing byte moves
+from stack setup at `0x34` to the gather index's destination register at
+`0xb2`. The opcode and predicate distance is 1,657 edits. The next
+instruction zeroes a register in Warp and loads the uniform lookup
+stride in Rumoca. Warp schedules that stride load later in the prologue.
+Widening the lookup stride at declaration, reversing the integer
+operands of the indexed byte-stride multiply, and combining the signed
+transfer offsets each reproduce the control's executable byte for byte.
+
+At the barrier immediately before factorization, `nvdisasm` reports
+77 live general-purpose registers for Warp and 62 for Rumoca. Tracing
+first reads through the control-flow graph finds 36 registers used by
+factorization and nine used later in the same iteration in each build.
+The remaining 32 Warp registers and 17 Rumoca registers are classified
+as next-iteration values. The fifteen differing entries in this census
+are lane-plus-slot indices used by gather bounds comparisons. The
+pinned launch executes one grid-stride iteration per thread.
+
+The launcher rebuild control compiles identical CUDA sources from two
+directories and repeats one compilation. The NVRTC link inputs have
+different bytes across the invocations, including those that use the
+same relative source name. All five builds reproduce the same 205,952
+executable bytes when linked with the same factor and substitution
+inputs. The executable comparison is stable across those rebuilds.
+
+Initializing the top tail slot to zero before its conditional load
+lets the first pivot use that slot directly for scaling and shuffles.
+With the original signed gather guards, this restores the 1,056-byte
+reference frame. The generated build matches 936,960 acceleration words,
+57,154,560 published factor words, and all 1,280 failed-pivot cases.
+A paired `cargo xtask` replay in the flake's benchmark shell measured
+medians of 502.176 µs for Rumoca and 508.848 µs for Warp for the two
+inertia launches. The first SASS mismatch is at `0xc0`, where Warp zeroes a
+register and Rumoca loads the uniform lookup stride. Warp loads that
+stride at `0x11e0`. The opcode and predicate distance in the whole
+entry drops to 1,449 edits. The number
+of live general-purpose registers before factorization rises from 62
+to 75, compared with 77 in Warp. Both builds carry 32 registers only
+into the next grid-stride iteration. The remaining difference is two
+registers whose first read is in factorization. Keeping either
+final-fragment lane-bound guard with this factor body results in a
+stack-frame mismatch at `0x34`.
+
+After normalizing symbol names and virtual registers, the linked PTX
+matches in seven nonempty regions between block barriers. The first
+region differs at instruction 40. Warp computes the factor lane's
+column mask before its row shift, and Rumoca emits the row shift first.
+Declaring the column first in the CUDA source reproduced all 206,080
+executable bytes of the Rumoca build.
+The gather region's opcode counts differ by one `mov.f32` that
+initializes the first packed entry before its guarded load. Returning
+the value directly or using a conditional expression reproduced all
+206,080 Rumoca executable bytes. Loading the first entry before
+initializing the fragment moved the first differing byte back to `0xb2`.
+The factor region still differs in the types of seven initial shared loads.
+The linked substitution places 27 backward-sweep comparisons on opposite
+sides of their shuffles. Both final substitution regions contain 187
+fused updates with the same operand-sign counts.
+
+Copying the object representation of each top-panel shared entry into
+its unsigned shuffle register gives both linked PTX factor regions eight
+unsigned and 64 floating-point shared loads. The generated executable
+contains 206,208 bytes and reduces the overall opcode and predicate
+distance to 1,439 edits. The first mismatch is still at `0xc0`.
+The flake `cargo xtask` replay matched the full acceleration and
+published-factor archives and all 1,280 failed-pivot cases. Its median
+for the two inertia launches was 501.248 µs for Rumoca and 506.368 µs
+for Warp.
+
+Repeat the timing and acceleration checks using the same verified cubin.
+Each trial starts a fresh process and alternates engine order across the
+24 snapshots.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-inertia-replay \
+  "$BUILD" "$REFERENCE_DIR" "$WARP_CUBIN" --trials 20
+```
+
+On the RTX 3090, Rumoca was faster in all 20 paired trials. The median
+trial latencies were 499.144 µs for Rumoca and 503.248 µs for Warp, with a
+median paired reduction of 4.096 µs (0.81%). Each trial matched all
+936,960 archived acceleration words per engine. The same candidate cubin
+passed published-factor and failed-pivot verification.
+
+The corrected publication run uses diagnostic launchers with the same
+factor output ABI. Build the reference publisher by linking the diagnostic
+launcher against the captured Warp factorization and substitution LTO
+objects. Its entry is `SonicResidentInertiaAbi` and its final argument is
+the factor tensor. The combined check takes separate reference cubins
+for instruction bytes and published factors.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-inertia \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD" \
+  --toolkit-lib "$CUDA_LIB" --reference "$REFERENCE_DIR" \
+  --warp-cubin "$WARP_CUBIN" --warp-publishing-cubin "$WARP_FACTORS_CUBIN" \
+  --check-pivots --emit-linked-ptx --require-machine-code
+```
+
+`--emit-linked-ptx` saves `inertia_abi.ptx` from CUDA's linker beside
+the cubin. The PTX shows the instruction and predicate sequence before
+final assembly, while the machine-code gate compares the linked
+executable bytes. Use the compiler built from the same worktree as the
+templates. The generated `free_prefix_owners.cuh` calls `rsqrtf` for
+the pivot scale in this deployment. Assembling the saved PTX separately
+with CUDA 13.4.92 reproduced all 211,712 instruction bytes of the
+Rumoca cubin.
+
+The diagnostic writes all 57,154,560 factor words with distinct buffer
+prefills on Warp and Rumoca, including both solves across 320 worlds and
+24 snapshots. All written words matched. Both 640-case edge suites passed
+with the prefilled buffers. The verification also reproduced a failure
+when both diagnostic inputs used the non-publishing cubin. Publication
+is separate from the timed launch and from the executable byte check.
+
+An extended publication row with 3,722 words puts the factorization
+status after the 3,721 factor words. In direct probes, Warp returns zero
+when every pivot succeeds, or the one-based index of the first failed
+pivot. Rumoca originally returned one for every failure. The Modelica
+`firstFailedPivot` function records the first failure across the
+generated CUDA schedule. Each of two 640-case suites matched Warp's
+status, factor, and acceleration words. They tested all 61 pivot
+positions with ten values, both with a single candidate failure and
+with a second deliberately invalid diagonal. Add `--check-pivots` to
+the command above and supply a Warp diagnostic publisher that writes
+the extended row to replay both suites. The checker computes the
+expected status from the input diagonal and compares each engine
+against it. The regular executable reproduced the preceding Rumoca
+build's 211,712 instruction bytes.
+The checker rejected a diagnostic cubin that returned a Boolean for the
+same matrix at which the reference reported failed pivot 2.
+
+The Newton solver updates its mass-acceleration vector with each accepted
+step. A diagnostic recomputing that vector with stock Warp's mass product
+from final acceleration agreed on 62,667 of 468,480 values. The direct replay
+uses the carried reference vector while the native Newton loop is in progress.
+
+A separately captured 320-world deterministic stock graph executed 387 kernel launches at
+the initial free-motion pose. For the 20 paired force and Euler entries
+checked, the candidate matched the stock grid and block dimensions and
+dynamic shared memory. The executable sections differed for all 20 pairs.
+The reference assembles each motor's sparse row using its deterministic
+counter and scatter stages. The direct replay uses the pinned single-writer
+hinge mapping for those rows, so those stock launches are still part of the
+deployment parity work.
 
 ## SONIC 089 GPU deployment reference
 
@@ -695,6 +1874,345 @@ python "$B/live_hessian_warp.py" "$RUMOCA" "$MSL_ROOT" "$BUILD/live-hessian" "$R
 
 Pass `--live-hessian "$BUILD/live-hessian/generated/live_hessian.cuh"` to
 the combined rollout to use all three Hessian kernels.
+
+The standalone Newton replay builds the initial upper Hessian from packed
+inertia, a sparse Jacobian, and the resident row-state output. The generated
+Newton clock consumes this matrix and the resident gradient. The capture
+provides the upstream solver inputs and the expected outputs. Its Hessian
+is read only by the host-side comparator. The seed assigns eight threads to
+each padded matrix row. The grouped kernel assigns a warp to each sparse
+group and emits only supported triangular contributions. The existing native
+radix, binned reduction, and publication stages apply the records on the same
+CUDA stream before the generated search runs. The replay uses the reference
+group geometry and deterministic record capacity. It checks the upper
+Hessian and the lower-triangle cells cleared by the seed.
+
+This isolated clock diagnostic can need a large per-thread stack. The
+CUDA loader reports the entry frame, minimum stack and configured limit
+if a cubin exceeds the budget. For that diagnostic alone, extend the
+command below with `--cuda-stack-bytes 164704` if the linked
+`sonic_newton_search_next_tick` reports 164,704 bytes. Check the size
+for your build and available device memory before increasing the limit.
+Standalone training uses the cooperative search and needs no such override.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/resident-newton" \
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDA_LIB" \
+  --check --gradient --search --resident-hessian --replay-cubin "$NEWTON_INIT_CUBIN" \
+  --radix "$BUILD/radix" --binned "$BUILD/binned" \
+  --trace "$COLLISION_TRACE" --trace "$FREE_TRACE"
+```
+
+Pass `--reference-hessian-seed "$WARP_SEED_CUBIN"` and
+`--reference-hessian-groups "$WARP_GROUPS_CUBIN"` to check the CUDA kernel
+argument layouts against the pinned Warp cubins. Select the deterministic
+groups entry with 25 parameters, including the three scatter buffers.
+The default kernel can have the same symbol with only 19 parameters.
+The named-entry audit checks the target and ELF ABI before reporting
+the first difference, total differing bytes and, on SM86, the number of
+changed 16-byte instruction slots. Counts include an unmatched tail.
+
+Pass `--reference-setup "$WARP_INIT_DOF_CUBIN" "$WARP_SOLVER_CUBIN" "$WARP_INIT_GRADIENT_CUBIN"`
+to audit the four generated sparse setup kernels. The solver cubin supplies
+both status initialization and empty-world retirement. The comparison
+executes a separate mixed batch with zero, one and two rows, repeats the
+retirement pass and checks the remaining count, masks, acceleration,
+constraint and gradient buffers against Warp. Standalone rollouts compile
+the Modelica setup even when reusing a stage archive. They do not load
+the three reference cubins.
+
+Add `--reference-initial-products "$WARP_INERTIA_SCALE_CUBIN" "$WARP_INITIAL_JACOBIAN_CUBIN" "$WARP_INITIAL_ROWS_CUBIN"`
+with `--reference-setup` and `--reference-row-update` to check inertia
+scaling, the initial Jacobian residual and the first constraint evaluation.
+Use the Jacobian variant that subtracts the reference acceleration and
+the untracked 33-argument deterministic constraint kernel. Tracked updates
+can have the same symbol with a different parameter layout. The replay
+launches independent graphs with the same acceleration and checks both
+the active values and the untouched padding. Supplying the setup and
+row-update references also checks Warp's row counter reset.
+
+Pass `--reference-ray "$WARP_MASS_RAY_CUBIN" "$WARP_JACOBIAN_RAY_CUBIN"`
+with `--resident-hessian` to extend the device graph through `M * search`
+and `J * search`. Both generated kernels read the device search vector.
+The two pinned reference kernels run in a separate comparison graph with
+the same vector, topology, and launch sizes. The replay also checks the
+search vector against the archive and verifies that inactive Jacobian rows
+retain their sentinel values.
+
+Add `--reference-line-search "$WARP_LINE_CUBIN"` to replay the first Newton
+line search. The generated line search uses the device search vector,
+decrement, mass and Jacobian ray products, and initial acceleration and
+residual buffers. A device kernel computes the inertia scale by summing the
+packed diagonal in DOF order. The pinned reference line search runs afterward
+in a separate graph with independent output buffers. The replay checks all
+seven output fields and the launch parameter layout. The comparison uses 32
+threads and 80 bytes of dynamic shared memory per world.
+
+Add `--reference-row-update "$WARP_ROW_UPDATE_CUBIN"` with the pinned ordinary
+tracked constraint kernel to verify the next device stage. It takes the
+line-search residual and exhaustion flag along with the previous constraint
+state. The replay checks the updated force and state, both transition counts,
+and changed row IDs. Reservation order can vary across CUDA lanes, so the
+comparison sorts the active changed row IDs for each world. Each graph
+resets its own counters and retains sentinels beyond the active rows.
+
+To check the actual publication order, build `librumoca_counter.so` with
+`cargo xtask verify cuda-counter` as described below. Pass
+`--row-counter "$BUILD/counter"` with the 34-argument deterministic
+`--reference-row-update` cubin. The ordinary and deterministic Warp
+kernels share a symbol. The ordinary kernel only takes 25 arguments.
+The verifier checks the parameter layout before launching either version.
+Both deterministic kernels record per-thread reservations, sort and scan
+them on the GPU, then replay to publish the row IDs. The verifier checks
+the resulting order directly, including uniqueness and untouched padding.
+
+The same flag works with `--standalone-rollout` and forces a fresh row
+kernel build even when other stages come from `--replay-stages`. Each
+Newton iteration completes both passes before the Hessian and gradient
+branches start. Both branches finish before the search direction solve.
+Check counter faults after synchronization. Run the atomic comparison
+separately so its timing keeps the original single-pass row kernel.
+
+Add `--post-line-gradient` when capturing the deterministic traces and
+`--reference-gradient-update "$WARP_GRADIENT_RESET_CUBIN"` when running the
+standalone replay. The capture records the first post-line update before
+the next Cholesky solve. The generated graph reuses the direction when the
+constraint regions stay unchanged. It otherwise rebuilds the force,
+gradient, and squared norm from the live device buffers. The verifier
+checks both paths, the search reuse flag, and the reset kernel launch ABI.
+
+Add `--reference-hessian-update "$WARP_HESSIAN_UPDATE_CUBIN"` to check the
+first incremental Hessian against the same deterministic trace. The
+reference cubin must be the deterministic sparse update. The replay
+applies signed sparse row contributions to a copy of the live initial
+Hessian and checks the published matrix and quadratic change counters
+before the next factorization.
+
+Add `--second-search` to run the generated blocked Newton clock after
+incremental publication. The checkpoint compares the factor, direction,
+squared direction, and decrement. It verifies that worlds with unchanged
+constraint regions keep their previous direction and bypass the clock.
+When a collision capture also includes later cached-factor cases, the
+verifier replays those cases through the same generated entry.
+
+Add `--reference-convergence "$WARP_DONE_CUBIN" "$WARP_RECOVERY_CUBIN"`
+to verify the first convergence boundary and recovered generalized force.
+Use traces captured with `--post-line-gradient`. The verifier compares
+the done mask, iteration counters, overflow, and remaining-world count.
+It also checks final acceleration and force for the worlds that finish
+at this boundary. A separate 24-world probe runs both force kernels on
+private buffers. Even worlds have no rows and must return positive zero
+despite NaN scratch inputs. Odd worlds exercise cancellation where a
+separately rounded product would erase the signed residual. The probe
+checks every bit against both the reference kernel and the analytic result.
+
+The optional `--replay-search-build "$BUILD/search"`
+reuses the clock cubin and generated layout from a previous verification.
+Both `--reference-cooperative-search` and `--standalone-rollout` ignore
+this option. They require `cooperative_search.cubin` and skip the clock
+build, layout and scratch buffers. If a stage archive lacks this kernel,
+rerun in a fresh directory without `--replay-stages`.
+
+Add `--full-solve` with `--reference-convergence` to replay through
+retirement of every world. Continuing iterations use the generated
+kernels and carry the search, Hessian, constraint state, and done mask
+in device buffers. A CUDA graph while node reads the remaining-world
+count on the device and runs recovery after the loop exits. The
+verifier times one continuation and recovery with CUDA events. It
+compares final acceleration, generalized constraint force, iteration
+counts, mass–acceleration product, and active row force and state to the
+saved Warp results.
+
+#### Resident dynamics through Euler
+
+Capture with `warp_newton.py --deterministic --post-line-gradient --euler`
+and add `--euler-build "$FREE_PREFIX_BUILD" --euler-inertia "$INERTIA_BUILD/inertia_abi.cubin"`
+to the complete native Newton verification. These builds come from
+`cargo xtask verify cuda-sonic-free-prefix` and `cargo xtask verify cuda-sonic-inertia`.
+The conditional Newton graph
+continues from its final device buffers into the damping-adjusted inertia
+solve and Euler update. It checks the damped inertia, integration
+acceleration, positions, velocities, simulation time, overflow flags, and
+Newton warm start. Each scene starts from its 24 captured Newton systems.
+With the generated pinned-ABI inertia cubin, both scenes matched all
+21,768 Euler output values per scene bit for bit.
+
+Add `--live-actuation` to derive the transmission, motor efforts, smooth
+force, and smooth acceleration on the GPU before Newton initialization.
+Add `--live-dynamics` to also derive the body frames, packed mass matrix,
+and bias and passive forces from the device pose. The mass buffer feeds
+the initial inertia solve, Newton iterations, and Euler damping. The
+Euler tail updates the same pose and warm-start buffers that the graph
+reads during setup. For the collision fixture, capture with
+`--motor-seed 157` to exercise nonzero motor commands.
+
+Each replay compares the generated dynamics, forces, solver state, and
+accepted Euler state with the captured values. The fixture supplies applied
+forces, motor commands, and sparse constraint rows. The 24 snapshots per
+scene are independent initial states for this check.
+
+#### Resident rigid contact rows
+
+Add `--contact-rows` to the Euler reference capture and `--live-contact-rows`
+to the native Newton verification. The native graph recomputes the contact
+row velocities from the sparse coefficients and live generalized velocity.
+Eight lanes per contact accumulate Binary32 partials with the generated
+fused operation. The native radix and binned reduction publish their sums
+before the generated row update in the same CUDA graph. The resulting
+diagonal, reference acceleration, friction loss, and row type feed Newton
+initialization, Hessian assembly, line search, and subsequent row updates.
+
+The seeded collision replay matches eight values for each of 2,196 contact
+rows across 24 snapshots, including the reduction result and stored row
+properties. The fixture supplies the contact records, sparse Jacobian and
+packing, and the equality, friction, and joint-limit row parameters.
+
+#### Resident rigid contact Jacobian
+
+Add `--live-contact-jacobian` to generate the rigid contact coefficients and
+column indices from the GPU motion axes and subtree centers. Each group of
+eight lanes walks the merged ancestor chains and evaluates the checked
+Modelica contact-column operator. The producer fills the sparse buffers used
+by both Newton's native row kernels and its pinned 32-bit launch interfaces,
+and emits the lane partials for the existing deterministic reduction.
+
+The collision trace checks 26,352 generated coefficients and their column
+indices bit for bit. The verifier starts those Jacobian entries with sentinel
+values. The reference fixture still provides contact points, frames, shape
+pairs, and sparse row allocation.
+
+#### Resident rigid contact allocation
+
+Add `--live-contact-allocation` to use all of the recorded contacts in each
+snapshot, including records with no constraint rows. The checked layout
+operator derives eligibility and sparse width from the contact and the two
+body chains. A device pass then packs the contacts in their recorded order
+after the non-contact rows. It writes the row addresses, widths, active
+counts, and JTDAJ groups in the layouts consumed by the native Newton stages.
+The generated Jacobian and solver use those same buffers.
+
+The seeded collision replay regenerates 2,196 rigid contact rows and their
+groups. The free-motion replay keeps the non-contact prefixes and handles
+the empty contact set. The fixture supplies sorted contact records and the
+equality, friction, and joint-limit rows. The direct pack derives the final
+ordered layout without the intermediate reservations and permutation
+launches of the Warp graph.
+
+#### Resident collision geometry
+
+Add `--collision` to the reference capture and `--live-collision-geometry`
+to the native verifier. Use a free-prefix build with both the geometry-frame
+and resident NXN broadphase entries. The candidate graph transforms the
+geometry from the live body pose, generates its queue, and evaluates the
+plane-capsule endpoints from the queue. The checked Modelica operator uses
+explicit fused operations for the capsule endpoints. Generated contact
+counts, distances, positions and frames feed the row allocator and Jacobian
+on the same device buffers.
+
+The seeded capture checks 866 candidate records and 7,137 geometry values
+from 549 plane-capsule contacts. The fixture supplies the ordered contact IDs,
+endpoint slots and material properties in this mode.
+
+#### Resident contact publication
+
+Add `--live-contact-publication` to generate the contact order, geometry IDs,
+endpoint IDs, flags, dimension, margin, friction, reference and impedance on
+the device. The reference capture includes static per-geometry parameters for
+the generated material operator. Contact allocation, Jacobian and row
+parameter kernels read the published device buffers directly.
+
+The replay specializes for a single floor plane and implicit unsensored
+rigid pairs. It visits capsules by geometry ID and applies Warp's position,
+distance and endpoint tie-breaks to the two contacts of a pair. Both
+endpoints share their frame and material. The contact material equations
+are shared with the convex publication replay.
+
+The native verifier matches all 9,882 ordered topology and material words
+for the 549 stock contacts. A second capture varies geometry priority,
+friction, margin, gap, reference and impedance. Its 538 contacts match all
+9,684 topology and material words. Both captures and the contact-disabled
+replay match the Newton and Euler outputs across 24 snapshots each.
+
+This graph packs contacts in one pass per world after parallel primitive
+evaluation. Warp publishes into an atomic queue and sorts that queue with
+a separate schedule. In one RTX 3090 Nsight trace at 24 snapshots, the
+per-world publication took 73.7 µs and the preceding candidate evaluation
+took 5.9 µs. There were no host-device copies between candidate evaluation
+and row sizing. Use `--live-constraint-prefix` for the connect equalities,
+friction and joint limits, and `--live-convex-contacts` for mesh narrowphase
+and publication. A repeat can reuse the latter build with `--convex-cubin`.
+The `--native-rollout` mode adds a carried-state check after the snapshot
+audit. The [standalone rollout](#standalone-gpu-training) builds the graph
+with no reference kernels.
+
+The `warp_newton.py` capture also accepts the `self-contact` scene with
+`--contact-rows --euler --collision`. The seeded trace from that pose
+contains 71 plane-capsule, 5 capsule-mesh, and 13 mesh-mesh contacts across
+24 snapshots. It exercises the convex producer needed by the native graph.
+
+Add `--reference-gradient-scatter "$WARP_INITIAL_GRADIENT_CUBIN" "$WARP_STABLE_GRADIENT_CUBIN"`
+with `--reference-gradient-update` to use Warp's deterministic gradient
+deployment. Modelica supplies the gradient and Binary32 square at
+each DOF. The continuation sorts and reduces the squared contributions
+on the GPU using the standalone radix and binned libraries. The verifier
+audits both launch layouts and compares the recorded keys and squared
+values against the pinned entries before checking the full solve.
+
+Add `--reference-force-transpose "$WARP_FORCE_SEED_CUBIN" "$WARP_FORCE_BLOCKS_CUBIN"`
+with `--reference-gradient-scatter` to use the sparse block transpose.
+The pinned 24-world capture uses one 448-thread block and 7,168 bytes
+of dynamic shared memory per world. Modelica supplies friction
+seeding and the fused row contribution. The replay compares the radix
+keys and Binary32 payloads against the pinned transpose before checking
+the generalized force and the final solve.
+
+Add `--reference-cooperative-search "$WARP_INITIAL_SEARCH_CUBIN" "$WARP_STABLE_SEARCH_CUBIN"`
+with `--full-solve` and `--reference-force-transpose` to run the blocked
+Cholesky search inside the resident Newton loop. Rumoca generates the
+Binary32 operators from Modelica. The CUDA schedule uses one 32-thread
+block and 7,504 bytes of dynamic shared memory per world, with the same
+kernel parameter layouts as the pinned Warp entries. The verifier
+launches the Warp cubins in separate comparison graphs. It compares
+the upper factor, search vector, squared norm, and decrement bitwise
+and reports the median of 31 launches after five warmup launches.
+The initial factorization, refactorization after a row-state change,
+and cached-factor substitution are covered by the collision trace.
+
+Add `--cooperative-search-throughput` to repeat the captured systems
+across 8,192 worlds. This times initial factorization, the first
+stable search, and cached substitution where the capture supplies
+that witness. Setup and output verification are outside the CUDA
+event interval. End-to-end training throughput is measured by the
+rollout and PPO benchmark.
+
+The collision and free captures matched all 17,555,456 values per
+large launch. The initial and stable entries have matching argument
+layouts and different instruction sections. Aligned tile loads,
+uniform pivot arithmetic, and a transposed tile for backward
+substitution preserve the checked Binary32 arithmetic. At 8,192 worlds,
+Nsight Compute measured 71.1 million executed warp instructions in
+Rumoca's updated initial entry, down from 105.2 million in the earlier
+cooperative deployment. Warp executed 67.6 million.
+
+The collision trace on the RTX 3090 gives the following median launch
+times in microseconds.
+
+| Search path | Rumoca, 24 worlds | Warp, 24 worlds | Rumoca, 8,192 worlds | Warp, 8,192 worlds |
+| --- | ---: | ---: | ---: | ---: |
+| Initial | 30.720 | 33.792 | 448.512 | 460.800 |
+| First stable search | 31.744 | 33.792 | 344.064 | 350.208 |
+| Cached factor | 17.408 | 18.432 | 98.304 | 100.352 |
+
+The cooperative search reduced collision continuation and force recovery
+from 260.26 ms with the scalar Modelica clock to 24.49 ms with the same
+captured inputs. Reserve these measurements for the solver replay.
+Nsight Systems shows that the deterministic Hessian and force scatter's
+radix sorting and binned reduction now dominate the replay. The first
+collision update emits 15,391 Hessian records into 3,096,576 slots.
+Both captured deployments pass the full sentinel-initialized capacity
+to radix and reduction. Warp's uncaptured launch can read back the count
+and process only the emitted records.
 
 ### Newton gradient and convergence replay
 
@@ -1564,11 +3082,23 @@ This command emits `binned_reduce.cubin`, `binned_apply.cubin`, and their
 CUDA shared libraries. The Rust probe checks one, three and six components,
 for 16 and 65,539 input records, and saves `binned_graph.dot`.
 
+Add `--aligned-bins` to generate the fixed-offset Modelica reduction.
+It computes three consecutive carry units from the first exponent.
+Each normalized primary lies between six and seven units, excluding
+seven. A merge can therefore add at most one carry. Comparisons with
+the exact anchors replace conversions between integer and real bit
+patterns during normalization. The rounding and publication owners
+remain shared with the original `WarpBinnedReduce` path. Rebuild any
+gradient or walking cubin that embeds the headers after changing this
+option. Replaying the old cubin keeps the old operators.
+
 Pass `--reference-warp "$WARP_LIBRARY"` with the Warp 1.20.1 native shared
 library to compare the same inputs through its CUDA ABI. The reference
 comparison adds a mixed-magnitude fixture with signed zero, subnormals,
-infinities and NaNs. It saves `binned_reference_graph.dot` and checks
-15,000 Binary32 destination fields bitwise. Both the build and the
+infinities and NaNs. Cancellation tests span every finite exponent, both
+signs and offsets of zero through three bins. The comparison saves
+`binned_reference_graph.dot` and checks 31,320 Binary32 destinations
+bitwise, including 16,320 cancellation cases. Both the build and the
 comparison run without Python. The candidate libraries link against CUDA
 and can be used independently of the reference shared library. For the
 65,539-record six-component case, the captured graphs matched 29 kernel
@@ -1796,6 +3326,491 @@ collision graph. The comparison normalizes kernel names and memory
 addresses. Individual device resource use and the source of the kernel
 bodies vary across the substitutions.
 
+### Resident policy and actuator replay
+
+`cargo xtask verify cuda-policy-actor` builds the hosted policy action and
+the SONIC 089 observation and actuator equations from Modelica with the
+CUDA 13.4.92 toolchain. The generated TOML gives the Rust graph runner the
+checked observation, action, and motor-effort coordinates. With `--check`,
+the runner checks the actor against an ordered host calculation and joins
+the model refresh, actor, and actuator refresh on one CUDA stream.
+
+The actor reads the batched observations and writes the action slots in
+the model's device allocations. The graph carries one shared set of policy
+weights across the batch. The replay reads results back after timing and
+checks motor effort against a separate host-action control. The graph
+measures the velocity-task controller and actuator interface. Rigid-body
+integration, SONIC checkpoint inference, and PPO updates are outside this
+measurement.
+
+The same build emits `policy_signals_bridge.cubin`. Add
+`--policy-bridge "$policy_build"` to `cargo xtask verify
+cuda-sonic-free-prefix-replay "$physics_build" "$reference_trace"` to put
+the state gather and motor scatter at the front of the native rigid-body
+graph. The Rust replay checks gathered state against the pre-step physics
+buffers and replaces every mapped control slot with a sentinel before
+scattering the archived efforts. It checks all control slots and the
+existing Warp stage outputs bitwise after each substep. The replay uses
+archived motor efforts and solver inputs, so it verifies the interface
+and physics stages on the pinned trajectory.
+
+### Standalone GPU training
+
+This small paired benchmark measures one synchronized collection and
+update. By default it runs 24 worlds for six decisions at 50 Hz, four 5 ms physics
+ticks per decision and five full-batch PPO epochs. Each arm uses the
+same Modelica observation, bounded motor drive, reward, linear actor,
+critic and Adam kernels. The command is 0.25 m/s forward. Rust prepares
+the initial parameters and Gaussian exploration samples once. Each repeat
+starts with the same state, weights, noise and zero optimizer moments.
+The last transition ends the horizon. A fall during collection fails the
+comparison. The test excludes setup, reset, validation and visualization.
+
+Use fresh output directories and the builds from [direct CUDA](#direct-cuda-force-inertia-and-euler-replay)
+and [standalone scatter](#standalone-binned-force-scatter). Set
+`WARP_PYTHON` to the interpreter with MuJoCo Warp 4.1.0 and Warp 1.20.1.
+Only the stock reference process uses it.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-policy-actor \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/policy" \
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDART_DIR" --check
+paired_args=(
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDART_DIR"
+  --check --gradient --search --resident-hessian
+  --radix "$BUILD/radix" --binned "$BUILD/binned"
+  --euler-build "$FREE_PREFIX_BUILD" --euler-inertia "$INERTIA_BUILD/inertia_abi.cubin"
+  --live-actuation --live-dynamics --live-contact-rows --live-contact-jacobian
+  --live-contact-allocation --live-collision-geometry --live-contact-publication
+  --live-constraint-prefix --live-convex-contacts --standalone-rollout
+  --policy-build "$BUILD/policy" --ppo-epochs 5
+  --compare-warp "$WARP_PYTHON" "$MJCF" --compare-implicitfast
+)
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/paired" "${paired_args[@]}" --rollout-samples 5
+```
+
+The reference runs first. The native Rust process loads the generated
+modules, model constants, starting state and comparison data. The controller
+feeds every subsequent motor command from the live GPU state. Warmup
+compares the trajectory, controller outputs and final weights and moments
+bitwise. A separate Rust calculation checks the update numerically.
+Timed trials check final state and optimizer values after synchronization.
+The default is six transitions per world per update (144 at 24 worlds).
+Each transition advances four physics ticks. Count policy transitions
+when comparing training rates.
+
+Use `--rollout-decisions 24` for a single continuous 96-tick episode.
+For example, a four-world update collects 96 transitions before the
+five full-batch PPO epochs.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/long" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --rollout-worlds 4 --rollout-decisions 24 \
+  --rollout-samples 5
+```
+
+The policy build compiles `HostedPolicyUpdate` into `update/policy_update.cubin`
+and its 24-decision specialization into `update24/policy_update.cubin`.
+Both arms use the same learner module. The controller holds each command
+for four ticks and the advantage calculation treats only the final transition
+as terminal. The physics state, actions and reward history continue through
+decisions 6, 12 and 18. Early terminal states fail verification.
+Replay must use the captured horizon. Older archives without a horizon
+and older learner modules without a length marker support six decisions.
+
+Use `--training-updates N` to train over multiple fixed-length episodes
+per timed sample. For example, this runs five updates per sample.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/sequence" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 \
+  --rollout-samples 5 --training-updates 5
+```
+
+The first episode uses the single-update inputs. Each subsequent episode
+restores the starting physics state on device, takes fresh Gaussian draws
+and uses the weights learned by the preceding update. The critic, Adam
+moments and bias-correction step carry across episodes. The timed interval
+includes these boundaries, all five collections and all 25 PPO epochs.
+The clock stops after one final synchronization. Each sample starts from
+the same seed and optimizer state. An untimed pass compares each episode
+bitwise and independently checks PPO in Rust using the previous GPU state.
+The archive records the update count. Supply the same count on replay.
+Multiple updates require the deterministic comparison with PPO enabled.
+
+* Add `--compare-warp-default` to time Warp's unordered reductions separately.
+  Only the deterministic ALL reference supplies the bitwise comparison.
+* Add `--compare-warp-ordered` alongside `--compare-warp-default` to time a
+  third Warp graph with `CONTACTS | CONSTRAINT`. This retains canonical
+  contact and row sorting while disabling Warp's ATOMICS option. Both
+  throughput controls check finite states, clocks, policy noise and learner
+  updates. The untimed warmup reports changes in solver iterations, contact
+  counts and constraint counts by world and step. The paired captures
+  include `warp_ordered_ns` for the intermediate setting. Keep `--training-updates`
+  at one for these controls. Neither control changes the Rumoca graph.
+* For native-only replay, replace both `--compare-warp` and
+  `--compare-implicitfast` with `--trace "$BUILD/paired/reference.npz"`.
+  Use a fresh output path. With unchanged sources and toolchain,
+  `--replay-stages "$BUILD/paired"` reuses the resident kernels.
+
+To compare a smaller deterministic scatter schedule with the full-capacity
+baseline above, pass the three initial record budgets per world in order
+for the initial Hessian, incremental Hessian and force transpose.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/compact" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 --rollout-samples 5
+```
+
+The budgets are pooled across the entire batch. They size temporary records
+for keyed sorting and binned summation. The same contact, Jacobian and
+solver limits apply. An overflow flag persists across the whole rollout.
+The runner discards that attempt and starts again with full buffers and a
+fresh CUDA context. Check for `replaying at full scatter capacity` in the
+log before interpreting results. Passing `--scatter-capacity 1 1 1` on this
+fixture exercises the retry. Omit the option to always use full buffers.
+
+To reduce each world's 61 gradient squares with one CUDA warp, add
+`--warp-gradient`. Here “warp” means a group of 32 NVIDIA threads. The
+native solver uses the same generated Modelica binned sum operators as
+MicroDuck. Each lane handles its own axis and, when present, the axis
+32 places later. No per-axis sort or cross-world reduction is needed.
+Use a `--binned` directory built with `cargo xtask verify cuda-binned`
+so its generated headers are available.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/local-gradient" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 \
+  --warp-gradient --training-updates 5 --rollout-samples 5
+```
+
+This regenerates the gradient kernel even during stage replay. The ordinary
+keyed kernel remains available by omitting `--warp-gradient`. To measure
+the difference, replay `"$BUILD/local-gradient/reference.npz"` using the
+same counts and scatter budgets. A fresh batch capture includes the initial
+and final Newton gradients and squared norms from every world and substep.
+Both paths compare those fields bitwise. The local reduction rejects old
+archives missing these fields.
+
+#### Changing the AgiBot training batch
+
+Rebuild `cuda-policy-actor` as shown above for the world-count-aware PPO
+entry points. Use the same batch size on both sides by passing
+`--rollout-worlds` to the paired command.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/scale320" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024 \
+  --warp-gradient --training-updates 2 --rollout-worlds 320 --rollout-samples 3
+```
+
+The Rust runner takes the world count at launch. Changing it requires
+matching reference data and leaves the replay executable and policy module
+unchanged. Here Modelica folds six decisions per world
+into the accumulated gradient in world order, then normalizes over the
+whole batch. Each sample here contains 3,840 policy transitions, including
+the intermediate reset and ten Adam steps. Initialization and checks run
+outside the timing interval. The CLI accepts 1 to 8,192 worlds. Available
+device memory limits both the capture and the full-size scatter fallback.
+Use a smaller batch if either engine cannot fit the run.
+
+Add `--estimate-time` for a calibrated prediction before the timed samples.
+The [timing checks](../gpu_execution_time/README.md) also cover measuring
+alternative PPO block widths with `--calibrate-gradient`.
+
+For the stock default throughput control, use a single training update
+and add `--compare-warp-default`. This keeps the same linear policy,
+controls, number of physics ticks and PPO epochs. It checks for invalid
+states and episode termination but permits differences in trajectories.
+The paired command still requires a deterministic reference. In Warp
+1.20.1 a sort workspace is a one-dimensional byte array with a signed
+32-bit shape. The reference checks both sparse Hessian launches using
+Warp's workspace query across the allowed batch sizes. Occupancy changes
+can make a larger batch need fewer slots. The reported shape limit is
+specific to the deterministic comparison and does not predict how many
+worlds fit in default mode.
+
+To learn smaller scatter budgets, add `--fit-scatter` to the 320-world
+command above. This requires `--warp-gradient`, `--scatter-capacity` and
+`--rollout-samples`. The runner checks one extra untimed training sequence
+at the supplied capacities. It records the highest number of entries
+across all worlds at each initial Hessian, incremental Hessian and
+force transpose. The two transpose paths share one peak. The runner
+divides each peak by the world count and rounds up, keeping at least
+one entry per world.
+
+The measured run starts in a fresh context with the smaller allocations.
+It verifies every update again before timing. The producer limits, sort
+lengths and reduction lengths all change together. If calibration exceeds
+the supplied budgets, increase them and rerun. If the smaller buffers
+overflow, the runner discards that attempt and retries at the original
+verified budgets. These sizes describe this trajectory only. They do
+not guarantee space for future episodes. The extra graph build, checks
+and calibration pass contribute to startup time.
+
+This is a short hosted-policy benchmark. It does not exercise the Sim
+GUI, run the published SONIC network or train MJLab's default RSL-RL MLP.
+
+#### Measuring the optimized deterministic deployment
+
+Build `paired` above with the current compiler and templates. Reuse its
+other stages and measure both Warp controls on the same device.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/direct" "${paired_args[@]}" \
+  --replay-stages "$BUILD/paired" --rollout-worlds 369 --rollout-samples 5 \
+  --training-updates 1 --scatter-capacity 4096 8192 1024 --fit-scatter \
+  --warp-gradient --direct-scatter --warp-contact-pack --packed-mass-gather \
+  --compare-warp-default --estimate-time
+```
+
+* `--direct-scatter` indexes the live prefix of each scalar scatter by
+  destination. The atomics link integer record indices. The first
+  arrival queues that destination once. Both kernels stride over the
+  live work with at most one grid of resident blocks, sized from CUDA
+  occupancy for each kernel. The second kernel clears each visited
+  head, deposits each finite value separately, combines the three
+  aligned bins and applies the rounded contribution once. The normalized
+  residues and bounded integer carries preserve the accumulated words
+  across link orders on this fixture. The existing sort remains available
+  by omitting the option. Both paths use the same checked record budgets.
+  Out-of-range destinations and nonfinite contributions set a sticky
+  device error. The host checks capacity overflow first so a failed
+  trial can retry at full capacity. Calibration rejects overflow.
+* `--warp-contact-pack` computes the row, group and packed offsets in
+  contact order with one 32-thread block per world. It also dispatches
+  connect constraints and plane–capsule publication cooperatively. It
+  rebuilds all three stages even when the others come from an archive.
+* `--packed-mass-gather` passes each validated mass entry and acceleration
+  to the Modelica product accumulator in the original row order. It also
+  rebuilds the ray products with contiguous inputs. It requires a fresh
+  initial kernel. Omit `--replay-cubin` for this run.
+* `--fused-scatter` requires `--direct-scatter`. The Hessian and transpose
+  producers directly link each contribution into its destination list,
+  eliminating a separate indexing pass. Each live record holds a previous
+  index and a binary32 value. The publisher keeps the same binned sum.
+  The ABI marker must match the selected producer layout. Other direct
+  scatters retain the separate indexing pass.
+* `--compare-atomic-scatter` requires `--fused-scatter`, `--rollout-samples`,
+  `--ppo-epochs` and a single training update. It first runs the checked
+  deterministic deployment. A second process uses the same generated
+  contributions and replaces the initial and incremental Hessian and
+  force transpose lists with in-place FP32 atomic additions. The initial
+  Hessian producer now waits for its seed. Contacts, constraint ordering,
+  gradient norm, controller and PPO kernels retain their original schedules.
+  MicroDuck uses dense, single-writer Hessian and transpose kernels, so this
+  option applies only to the AgiBot benchmark.
+* `--cache-search-panels` rebuilds the cooperative Cholesky stage with
+  six upper panels in shared memory. Both layouts retain the ordered
+  Modelica operations. This trades 7,504 for 9,408 shared bytes per block
+  on the measured RTX 3090 build.
+
+For a separate comparison of reduction order, run the same command
+with a fresh build directory, omit `--estimate-time` and add
+`--fused-scatter --cache-search-panels --compare-atomic-scatter --compare-warp-ordered`.
+Keep `--compare-warp-default`. The output lists timings for deterministic
+and atomic Rumoca, deterministic Warp, Warp with contact and constraint
+sorting, and default Warp. Timings go to separate files. `atomic_ns.bin`
+contains elapsed nanoseconds per update, like `native_ns.bin`.
+
+To reproduce the [369-world, 24-decision comparison](../../../docs/dev-guide/src/architecture/robot-cuda-deployment-roadmap.md#one-24-decision-episode-on-the-rtx-3090),
+use the same options with `--rollout-decisions 24` in place of
+`--compare-warp-ordered`. Keep the five PPO epochs in `paired_args`.
+Divide 8,856 transitions by the median update duration in seconds to
+obtain aggregate policy throughput. Each transition spans four physics
+ticks. The timer includes rollout, advantage calculation, all five
+full-batch optimizer steps and the final device synchronization.
+
+Unordered additions can change the trajectory, iteration counts and
+learned parameters. The atomic warmup reads every tick, reports drift
+from the deterministic capture and independently recomputes PPO in Rust
+using the observed transitions. After each timed sample, the host checks
+the clock, fault flags, final state, controller history, finite learner
+state and changes to the actor and critic. The atomic run never supplies
+reference values or replaces a failed deterministic run.
+
+New convex cubins advertise a family queue. A clear launch and an index
+launch precede evaluation. Warps process compact groups of like pairs and
+write results back to the original broadphase rows. Replaying an earlier
+cubin without the marker keeps its five family launches. To measure a
+different convex cubin, replace `--live-convex-contacts` in `paired_args`
+with `--convex-cubin PATH`. Keep the PPO gradient block width fixed
+between runs. Check the reported width before comparing throughputs.
+
+The current convex build stages the mesh point and up to 17 ordered
+neighbors as four-word records with position and ID. The Rust uploader
+checks indices and the row limit. The Modelica support walk still visits
+neighbors in order and accepts only strict improvements. Earlier cubins
+continue to receive their original graph when the layout marker is absent.
+
+With the input builds fixed, six launch flags and three possible PPO
+widths give at most 96 configurations. The gradient, direct and fused
+flags form a chain with four legal prefixes. The other three switches
+are independent. With `--fit-scatter` the gradient flag is required,
+leaving 72 before memory and numerical checks. The three capacities
+come from a separate measured rollout. The training comparison above
+keeps the gradient width fixed at 128 on both paths. These counts
+describe the CLI settings and exclude compiler decisions inside kernels.
+
+The earlier RTX 3090 result used `--convex-local-bytes 256`. For the
+current dual-version kernel use `--convex-local-bytes 128` as shown under
+[directed checks](#directed-convex-collision-checks). Supply that build
+with `--convex-cubin "$BUILD/boxes/convex_gjk.cubin"` in place of
+`--live-convex-contacts`.
+
+For the smaller inertia deployment, build a separate cubin and check
+its accelerations against the archived inputs.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-inertia \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/compact" \
+  --toolkit-lib "$CUDA_TOOLKIT_LIB" --reference "$REFERENCE_DIR" --compact-inertia
+```
+
+Replace the value of `--euler-inertia` in `paired_args` with
+`"$BUILD/compact/inertia_abi.cubin"`. Each lane reads the index for
+its cell and calls the Modelica gather directly into the shared mass
+matrix. The compiled module declares the required 15,408 bytes per
+block in `SonicInertiaCompactBytes`. Both inertia launches validate
+the layout at load time. The pinned module keeps its 30,304-byte
+layout and remains available for `--require-machine-code` checks.
+
+To reproduce the combined measurement, also build a separate
+`cuda-binned` directory with `--aligned-bins`, point `--binned` at
+that directory and rebuild the gradient using the new headers.
+Use a fresh output directory and omit `--replay-cubin`.
+
+#### Checking the deployment
+
+Live paired captures record `force_transpose_threads` from Warp's
+occupancy probe. The standalone runner uses this width for the initial
+and iterative force transpose, with 16 bytes of dynamic shared memory
+per thread. On the RTX 3090 the 24-world capture used 448 threads per
+world and the 320-world capture used 192. Older archives without the
+field use 448. Recapture at the intended batch size on the comparison
+device before checking launch parity.
+
+Profile a separate deterministic pair using the same builds and one
+rollout sample. Use the unprofiled trials for timing.
+
+```bash
+nix develop .#ci-template-cuda --command nsys profile --trace=cuda --sample=none --cpuctxsw=none \
+  --cuda-graph-trace=node --export=sqlite -o "$BUILD/hosted" \
+  cargo xtask verify cuda-sonic-newton-init "$RUMOCA" "$MSL_ROOT" "$BUILD/profiled" \
+  "${paired_args[@]}" --replay-stages "$BUILD/paired" --rollout-samples 1
+sqlite3 -readonly -header -column "$BUILD/hosted.sqlite" \
+  < crates/rumoca-exec-cuda/examples/common/hosted_launch_audit.sql
+```
+
+The query isolates each process's last
+graph-bearing interval between synchronizations. Conditional launches can
+have a zero host correlation ID. Count them by time when comparing total
+work. Use host correlation for the ordered prefix and learner slots.
+
+Check 55 submissions per arm, zero phase errors and five Adam calls.
+`calibration_probes` must be zero in the measured process. With
+`--fit-scatter` a separate calibration process records extra snapshots
+for verification. Its last interval has probes and a different sequence.
+For a two-process trace, rerun with the fitted budgets and omit
+`--fit-scatter`.
+Each decision submits one actor graph, four physics graphs, three held
+action graphs interleaved between ticks and one transition graph. The
+last submission runs the complete PPO update. A physics slot needs 48
+observations across the two processes and a learner slot needs two.
+A single shape means equal grid, block and dynamic shared memory sizes.
+Check entry order, register counts and instruction bytes separately.
+For multiple updates, expect 55 submissions per update plus one device
+reset graph between updates. With `--training-updates 3` both arms should
+report 167 submissions, two resets, 15 Adam calls, zero phase errors
+and no off-device copies.
+
+For a profile recorded with `--rollout-decisions 24`, pass the expected
+horizon to the audit independently of the observed launch count.
+
+```bash
+sqlite3 -readonly -header -column -cmd '.parameter set :agibot_decisions 24' \
+  "$BUILD/hosted.sqlite" < crates/rumoca-exec-cuda/examples/common/hosted_launch_audit.sql
+```
+
+Each 24-decision episode has 217 submissions including its update.
+Two consecutive episodes have 435 submissions including one reset.
+Expect 192 physics, 48 decision, 144 held-action, 48 transition and
+two PPO graphs per arm, with ten Adam launches at five epochs each.
+
+#### Directed convex collision checks
+
+The Newton and convex runners check every launchable entry in each
+linked cubin before loading it, including on replay. The larger of the
+entry frame and minimum stack must fit `--cuda-stack-bytes`
+(default 4,096 bytes per thread). The `CUDA stack` log reports the peak
+and its kernel. Missing or malformed stack metadata fails verification.
+
+The convex kernel separately publishes its Modelica call frame stride
+in `SonicConvexFrameBytes`. Both Rust launchers allocate one frame per
+worker. `--cuda-frame-mib` sets the pool budget in MiB.
+The default is 2,048 MiB.
+The grid uses the smaller of the queue's block count and the number of
+complete 64-thread blocks that fit. A smaller grid strides over the full
+queue. A budget below one block fails before launch. A worker reuses
+its frame across pairs. Independent graphs own separate allocations.
+
+xtask checks the convex parameter layout. Only explicit replay of the
+historical single-entry `SonicConvexPairContacts` cubin can exceed the
+stack limit. It retains its original launch without a frame pool and
+prints `Replaying unbounded baseline` when over budget. A missing stride
+on a framed kernel always fails. To rebuild, use fresh output directories
+and omit `--replay-cubin` for the directed check or `--replay-stages` for
+the paired run.
+
+Walking can launch a convex family without any candidates. Exercise
+the box–box and box–mesh kernels separately with a Warp reference.
+The Rust verifier can reuse the narrowphase built by the paired run.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/boxes" \
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDART_DIR" \
+  --check --live-convex-gjk --compare-convex-boxes "$WARP_PYTHON" "$MJCF" \
+  --replay-cubin "$BUILD/paired/convex-narrowphase/convex_gjk.cubin"
+```
+
+To generate a new cubin instead, replace `--replay-cubin` and its path
+with `--convex-local-bytes 128` and use a fresh output directory. This
+sets `cuda_local_arrays = true` in the generated CUDA Solve target
+and `local_budget_bytes = 128` in its `[specialization]` table. Admission
+and code generation use that same budget for typed C call owners.
+Omitting the option preserves existing array placement. Always check
+the linked stack separately, since the compiler can also spill registers.
+
+The comparison process exercises all six box faces at two orientations
+and includes a separated box–mesh control. The verifier compares GJK
+simplexes, EPA witnesses and published manifold records by collision ID.
+The first two use instrumented Warp functions. The last uses contacts
+published by the stock narrowphase. Preserve all three checks. On a
+rotated face, changing which product rounds before a fused multiply-add
+can flip a near-zero support direction and select a different corner.
+
+#### Methods and source adaptations
+
+The shared AgiBot and MicroDuck learner uses Rumoca's Modelica equations
+for the [PPO objective](https://arxiv.org/abs/1707.06347),
+[generalized advantage estimation](https://arxiv.org/abs/1506.02438)
+and [Adam update](https://arxiv.org/abs/1412.6980).
+
+The physics ports include source adaptations of the
+[MuJoCo Warp 4.1.0 solver](https://github.com/google-deepmind/mujoco_warp/blob/v4.1.0/mujoco_warp/_src/solver.py)
+and [NVIDIA Warp 1.20.1 deterministic reductions](https://github.com/NVIDIA/warp/blob/v1.20.1/warp/native/deterministic.cu)
+under Apache 2.0. See [NOTICE](../../../NOTICE) for the adapted files.
+The fold-three summation in `BinnedSum.mo` also carries the
+[MIT notice for reproducible_floating_sums](../../../modelica/Rumoca/Benchmarks/MuJoCo/Resources/reproducible_floating_sums-LICENSE.txt).
+
 ### Paired GPU training
 
 Use the pinned MuJoCo Warp environment with PyTorch and RSL-RL 5.0.1
@@ -1821,6 +3836,284 @@ both graphs and alternates which graph runs first. The report includes
 rollout and update timing, reward and fall counts, aggregate policy transitions per wall second,
 and a bitwise comparison of the trained actor and critic. The candidate
 uses the selected Rumoca-generated stages within the Warp physics graph.
+
+### Stock MJLab CUDA training reference
+
+Use the locked MJLab checkout at `ee7df0329cac999e9dec69415ee2346151fc9be9`
+with its CUDA 13.0 extra. The benchmark uses its captured step and reset
+graphs, flat velocity task physics settings and RSL-RL PPO preset. It loads
+the SONIC 089 collision geometry and the same compiled Modelica task signals
+used in the paired training replay. The stock physics configuration has four
+5 ms substeps per policy decision and an implicit-fast integrator. The training
+window includes synchronized rollout collection and PPO. Warmup and package
+initialization are outside the window.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin \
+  --python path/to/mjlab-venv/bin/python --worlds 4 --rollout-steps 8 --repeats 2
+```
+
+This command measures the reference. Standalone Rumoca must complete the same
+SONIC 089 task and learner workload before a throughput ratio can be reported.
+Use `--rollout-steps 8 --repeats 1` for a short probe with actor inference,
+physics, rewards and resets. This probe performs zero PPO updates. Its reported
+rate counts 20 ms policy transitions across all environments.
+
+On the RTX 3090 with MuJoCo Warp 4.2.0, one warmed eight-decision probe per
+batch produced 28,058 transitions/s at 320 environments, 55,108 at 1,024, and
+84,794 at 4,096. On the last physics substep of each probe, 5, 23, and 91
+environments respectively reached the preset's ten-iteration Newton budget.
+These probes exclude PPO updates and first-use CUDA graph preparation.
+At four environments, two warmed probes measured 606 and 599 transitions/s.
+Each probe collected 32 transitions. Their median rate was 603 transitions/s,
+about 6.6 ms per policy step across four worlds. The last substep in each
+probe had zero environments at the Newton iteration limit.
+
+### Check the MJLab actor and critic
+
+Record one update with the same checkout and SONIC 089 assets. Use fresh
+output directories and a single batch of 4–32 worlds. The diagnostic
+disables timing and saves little-endian binary32 tensors. Python hooks
+run only in the external reference. Set `BLAS` to the directory containing
+both `libcublasLt.so.13` and `libcublas.so.13` from the reference environment.
+The measured configuration used PyTorch 2.14.0+cu130 and nvidia-cublas
+13.1.1.3. No NVIDIA libraries are bundled.
+
+```sh
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin \
+  --python path/to/mjlab-venv/bin/python --worlds 4 --updates 1 --repeats 1 \
+  --capture-policy "$BUILD/mlp-reference"
+
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-mjlab-policy \
+  "$RUMOCA" "$BUILD/mlp-replay" --check --capture "$BUILD/mlp-reference" \
+  --cublas-lt "$BLAS/libcublasLt.so.13"
+```
+
+The second command compiles [MjlabPolicy.mo](MjlabPolicy.mo) with the
+shell's NVCC 12.9.86 for SM86. The target checks the Solve operations
+and operands before mapping `row * x + bias` to TF32-enabled cuBLAS
+and `exp(x) - 1` to `expm1f`. Physics retains its own NVCC pin.
+Rust loads the initial weights once per network. Both normalizers start
+with count zero, zero means and unit variances and deviations.
+Both networks read one chronological observation buffer on the GPU. The
+external inputs are the observations (including one critic bootstrap),
+timeout-adjusted rewards, termination flags, standard normal draws and a
+single permutation. The reference replays the draws from the saved
+generator states and checks that they reconstruct the original actions.
+
+The GPU computes [Gaussian actions and log probabilities](MjlabGradient.mo),
+then [returns and normalized advantages](MjlabReturns.mo). One CUDA graph
+gathers all nine minibatch inputs, evaluates the actor and critic,
+backpropagates the PPO gradients and applies Adam with the [adaptive
+learning rate](MjlabSchedule.mo). The parameters, optimizer state and
+step counter stay on the device throughout five epochs. Captured
+minibatch tensors serve only as comparison data.
+
+This checks 24 rollout calls per network, a bootstrap call for the
+critic and 20 minibatch calls per network. A missing call, incorrect
+shape, nonfinite value or single different bit fails verification.
+The replay checks the sampled actions, log probabilities, returns,
+normalized advantages and gathered inputs. It also checks every gradient,
+clipping result, Adam moment, updated parameter and learning rate after
+each minibatch. After the last Adam step, both networks update their
+running observation statistics from the chronological observations.
+The check compares each mean, population variance, deviation and count
+against RSL-RL. It synchronizes and reads back intermediate tensors for
+verification. It excludes environment simulation and throughput measurement.
+
+### Check MJLab motor commands and native physics
+
+Add `--deterministic` to the `mjlab-agibot` capture command above. This
+sets Warp 4.2.0 to `DeterminismType.ALL` before MJLab captures its CUDA
+graphs. Repeat the `cuda-mjlab-policy` command with that new capture. The
+following check also uses the four-world, 24-decision `implicitfast`
+archive from [standalone GPU training](#standalone-gpu-training). The
+archive supplies the SONIC 089 model and checks its batch shape. The
+4.2.0 capture supplies the reset state, network parameters, Gaussian
+draws, permutation and comparison tensors. Build the convex kernel with
+the [directed check](#directed-convex-collision-checks) and the 128-byte
+local array budget. The SM86 build with NVCC 13.4.92 reported 3,776 bytes
+of stack per thread for the linked entry.
+
+```bash
+check_mjlab=(
+  --nvcc "$NVCC" --cccl-include "$CCCL_INCLUDE" --cudart-dir "$CUDART_DIR"
+  --check --gradient --search --resident-hessian
+  --radix "$BUILD/radix" --binned "$BUILD/binned"
+  --euler-build "$FREE_PREFIX_BUILD" --euler-inertia "$INERTIA_BUILD/inertia_abi.cubin"
+  --live-actuation --live-dynamics --live-contact-rows --live-contact-jacobian
+  --live-contact-allocation --live-collision-geometry --live-contact-publication
+  --live-constraint-prefix --convex-cubin "$BUILD/boxes/convex_gjk.cubin" --standalone-rollout
+  --replay-stages "$BUILD/paired" --scatter-capacity 4096 8192 1024
+  --warp-gradient --direct-scatter --packed-mass-gather --warp-contact-pack
+  --fused-scatter --cache-search-panels --trace "$BUILD/long/reference.npz"
+  --mjlab-update "$BUILD/mlp-replay" "$BUILD/mlp-reference" "$BLAS/libcublasLt.so.13"
+)
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/motor-check" "${check_mjlab[@]}" --mjlab-recorded-physics
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/physics-check" "${check_mjlab[@]}"
+```
+
+The first command replaces each physics step with its recorded result to
+isolate the policy and motor controller. Both commands run the generated
+velocity task, including its binary32 quaternion calls. The actor's raw
+Gaussian sample is retained for PPO. Only the command sent to the task
+is clipped. Every decision holds for four ticks, with fresh motor efforts
+computed from the state at each tick.
+
+The second command runs native Newton from the initial state. It checks
+the body poses, packed inertia, smooth force and acceleration, constraint
+force, integrated state, warm start, solver iterations, active rows and
+status flags on each tick. A mismatch aborts the run. Both checks require
+one uninterrupted episode with no resets or overflow. They synchronize
+and compare intermediate results and cannot be used for timing.
+
+### Time a native first MJLab update
+
+Use the same arguments and a fresh output directory. The ordered check
+must succeed before the timed samples and the optional atomic process.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/mlp-timing" "${check_mjlab[@]}" \
+  --mjlab-samples 7 --compare-atomic-scatter
+```
+
+Each process discards one warmup. Each sample starts from the same
+checkpoint, zero Adam moments and reset state. The timed interval covers
+the actor and critic at each decision, Gaussian sampling from device
+noise, motor control, live physics, reward and observation collection,
+critic bootstrap, returns, advantage normalization, 20 PPO minibatches,
+both observation statistics updates and final CUDA synchronization.
+Training and inference share device parameters. The clock excludes
+initialization, reset, generating the random draws and permutation,
+and reading back results. Each sample repeats the first update.
+
+Ordered samples must match the final state, actions, returns, parameters,
+moments and statistics bitwise. Unordered samples use ordinary FP32 atomics
+for Hessian and generalized force accumulation. They check for finite
+values, faults, completion and unexpected episode termination, and report
+the largest absolute difference in a parameter or moment against the
+ordered reference.
+
+### Measure consecutive MJLab updates
+
+Build the policy with `--curand-include "$CURAND_INCLUDE"` on the
+`cuda-mjlab-policy` command above. Point it at the CUDA Toolkit directory
+containing `curand_kernel.h`. Rebuild the convex cubin if caching it.
+The MJLab run selects the Warp 4.2 face alignment and incident-edge rules in
+[Agibot089ConvexManifold.mo](Agibot089ConvexManifold.mo). Standalone
+4.1 checks keep the original polygon rule. An older convex cubin has
+no version selector and fails the MJLab check.
+
+Use the deterministic policy capture and `check_mjlab` arguments above.
+Capture an independent sequence for verification, then time both native
+reductions and the default MJLab trainer in separate processes.
+
+```bash
+reference=(
+  path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin
+  --python path/to/mjlab-venv/bin/python --worlds 4 --updates 3
+)
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  "${reference[@]}" --repeats 1 --deterministic --capture-sampling "$BUILD/sequence"
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/continuous" "${check_mjlab[@]}" \
+  --mjlab-samples 7 --mjlab-updates 3 --mjlab-check-sampling "$BUILD/sequence" \
+  --compare-atomic-scatter
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  "${reference[@]}" --repeats 7
+```
+
+Each sample starts from the original seed and checkpoint. Physics, previous
+actions, normalizers, parameters, Adam state and the adaptive learning
+rate carry across updates. The timed interval includes generating all
+rollout draws and one new permutation per update, reward and fall totals,
+the rollout boundary synchronization, PPO losses and final synchronization.
+The sampler uses CUDA Toolkit Philox and CUB, following the pinned
+[ATen permutation algorithm](https://github.com/pytorch/pytorch/blob/08187d9e0fba026dc8217405802ab5381dc88d90/aten/src/ATen/native/cuda/Randperm.cu).
+It advances past RSL-RL's unused minibatch action draws without evaluating
+them. The motor task and objective arithmetic stay in Modelica.
+
+With `--mjlab-check-sampling`, both warmups check the draws and permutations.
+For a deterministic capture the ordered warmup also checks each physics
+tick and each rollout's rewards, dones, sampled actions, log probabilities,
+returns, advantages, losses, updated weights, moments, learning rate and
+normalizers. After the timer stops, the ordered run repeats the final
+learner comparison and checks the position, velocity, warm start, time
+and controls of each world, accounting for resets on the last decision.
+The atomic run checks finite state, completed updates and changes to both
+networks. Measure policy decisions across worlds per wall second, counting
+each group of four physics ticks once.
+
+The initial policy capture supports 4–32 worlds. The live path can check a
+separate, wider deterministic sequence using the same initial checkpoint.
+Each sample supports 1–41 updates.
+The longest rollout stays below the 1,000-decision episode timeout.
+The task resets fallen worlds on the
+device. A run with zero falls provides no evidence for that branch.
+
+### Measure a larger training batch
+
+First run the ordered check above at the capture width. Reuse those
+`check_mjlab` arguments and the corresponding trace, checkpoint and
+initial physics frame. Build fresh learner modules including the sampling
+kernel. The live run reads only the common initial state from the
+physics capture. It rejects different starting states across lanes.
+Each new world then samples its own actions and runs its own physics.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/live-8192" "${check_mjlab[@]}" \
+  --mjlab-live-worlds 8192 --mjlab-samples 5 --mjlab-updates 2 \
+  --compare-atomic-scatter
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin \
+  --python path/to/mjlab-venv/bin/python --worlds 8192 --updates 2 --repeats 5
+```
+
+`--mjlab-live-worlds` takes 4–8,192 worlds. Optionally pass
+`--mjlab-check-sampling` with a separate capture at the live width and
+update count. With a deterministic sequence the ordered warmup checks
+all physics ticks, rollout inputs, and updated learner state at the live
+width. It also checks that the initial physics state agrees with the
+sequence before the first action of every update. The seed capture
+still supplies just a common pose and initial weights. At widths above
+32, solver and line search iteration limits must agree bit for bit on
+each tick in each world. Other error flags always fail the comparison.
+The check will also fail if a reset clears a reference flag that remains
+set in the native graph.
+
+Omit `--deterministic` to capture the random stream and both sides of
+the learner without allocating a deterministic physics workspace. Before
+warmup the runner checks the initial parameters and replays all learner
+updates on the recorded observations, rewards and termination flags. It
+compares the policy outputs, returns, normalized advantages, losses,
+weights, Adam moments, learning rate and normalization statistics after
+each update. It then resets the networks and physics. The live comparison
+checks the Gaussian draws and permutations. Older captures without the
+initial weights and observation history support only this latter check.
+On an RTX 3090 the pinned Warp 4.1 deterministic graph supports the
+256-world example in [the training tutorial](../robot-rl.md), while the
+8,192-world graph requested a 2,441,946,623-byte workspace and failed
+Warp's signed 32-bit array dimension check before training.
+The 8,192-world case collects 196,608 transitions per update and
+trains on 49,152 transitions per minibatch. Beyond 32 worlds the
+sampler sorts random keys in tiles and merges the tiles across the
+entire rollout. The CUDA generator reserves counters for the unused
+minibatch samples and breaks ties in the random keys. Floating-point
+reduction order can still differ. Both native modes check that the
+permutation visits every row once, the networks update, and the
+rollout and Adam state stay finite. The live run reports worlds
+that hit the solver or line search iteration budget. Other status
+errors still fail. The smaller replay rejects all overflow flags.
+
+The live launches divide strided work among instances using the
+occupancy of each compiled kernel. The original trace still bounds
+launch widths. A measured batch size is not a GPU capacity estimate.
 
 ## Run locally
 

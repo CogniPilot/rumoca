@@ -24,8 +24,7 @@ fn typed_call_context(
     model: &solve::SolveModel,
     emit_directional: bool,
     host_forks: Option<&solve::SolveHostForks>,
-    packed_target: Option<&solve::SolveTargetProfile>,
-    map_target: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
+    calls: crate::CudaLaneCalls<'_>,
 ) -> Result<Value, CodegenError> {
     let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
         &model.pure_calls,
@@ -33,8 +32,7 @@ fn typed_call_context(
         &model.artifacts,
         emit_directional,
         host_forks,
-        packed_target,
-        map_target,
+        calls,
     )?;
     let assertions = super::fmi_c_assertions::observations(&model.problem, &model.pure_calls)?;
     Ok(minijinja::context! {
@@ -71,12 +69,21 @@ impl SolveTemplateRenderer {
         model: std::sync::Arc<solve::SolveModel>,
         dae_model: Option<&dae::Dae>,
     ) -> Result<Self, CodegenError> {
+        Self::owned_model(model, dae_model, 0)
+    }
+
+    fn owned_model(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+        local_budget: u64,
+    ) -> Result<Self, CodegenError> {
         let model_entry = super::solve_lazy::model_value(model.clone())?;
         let handle = super::solve_lazy::SolveRenderHandle::Model(model.clone());
         let renderer = solve_render_context_value_with_handles(
             handle,
             None,
             dae_model.map(checked_dae_template_value).transpose()?,
+            local_budget,
         )?;
         Ok(Self {
             context: minijinja::context! { solve_model => model_entry, ..renderer.context },
@@ -123,18 +130,31 @@ impl SolveTemplateRenderer {
         target: Option<&solve::SolveTargetProfile>,
         cuda_maps: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
     ) -> Result<Self, CodegenError> {
+        Self::new_owned_model_with_projection_calls(
+            model,
+            dae_model,
+            host_forks,
+            crate::CudaLaneCalls {
+                packed: target,
+                maps: cuda_maps,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Admit the ME projection and bind its typed calls with the selected lane placement.
+    pub fn new_owned_model_with_projection_calls(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+        host_forks: Option<&solve::SolveHostForks>,
+        deployment: crate::CudaLaneCalls<'_>,
+    ) -> Result<Self, CodegenError> {
         let admitted = super::me_projection::AdmittedSolveModel::new(model.as_ref())?;
         let refresh = super::me_projection::me_refresh_view(&admitted)?;
         let me_refresh = refresh.value;
         let me_bindings = Value::from_serialize(admitted.bindings());
-        let calls = typed_call_context(
-            &model,
-            refresh.emits_directional,
-            host_forks,
-            target,
-            cuda_maps,
-        )?;
-        let renderer = Self::new_owned_model(model.clone(), dae_model)?;
+        let calls = typed_call_context(&model, refresh.emits_directional, host_forks, deployment)?;
+        let renderer = Self::owned_model(model.clone(), dae_model, deployment.local_budget())?;
         let host = super::explicit_host::HostSources {
             model,
             refresh: Some(std::sync::Arc::new(refresh.admission)),
@@ -161,8 +181,25 @@ impl SolveTemplateRenderer {
         target: Option<&solve::SolveTargetProfile>,
         cuda_maps: Option<(&solve::SolveTargetProfile, &crate::CudaMapLaunch)>,
     ) -> Result<Self, CodegenError> {
-        let calls = typed_call_context(&model, false, None, target, cuda_maps)?;
-        let renderer = Self::new_owned_model(model, dae_model)?;
+        Self::new_owned_model_with_lane_calls(
+            model,
+            dae_model,
+            crate::CudaLaneCalls {
+                packed: target,
+                maps: cuda_maps,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Bind the selected typed calls for a lane with an exact assignment refresh.
+    pub fn new_owned_model_with_lane_calls(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+        deployment: crate::CudaLaneCalls<'_>,
+    ) -> Result<Self, CodegenError> {
+        let calls = typed_call_context(&model, false, None, deployment)?;
+        let renderer = Self::owned_model(model, dae_model, deployment.local_budget())?;
         Ok(Self {
             context: minijinja::value::merge_maps([calls, renderer.context]),
             ..renderer
@@ -221,7 +258,7 @@ impl SolveTemplateRenderer {
             std::sync::Arc::new(artifacts),
             std::sync::Arc::new(pure_calls),
         );
-        solve_render_context_value_with_handles(handle, None, Some(dae_entry))
+        solve_render_context_value_with_handles(handle, None, Some(dae_entry), 0)
     }
 
     /// [`Self::new`] with the model's pure-call owners (see
@@ -237,7 +274,7 @@ impl SolveTemplateRenderer {
             std::sync::Arc::new(artifacts),
             std::sync::Arc::new(pure_calls),
         );
-        solve_render_context_value_with_handles(handle, Some(model_name), None)
+        solve_render_context_value_with_handles(handle, Some(model_name), None, 0)
     }
 
     /// Renderer for one checked FMI component. The FMI entry is the opaque
@@ -323,7 +360,7 @@ impl SolveTemplateRenderer {
         let text_starts = super::fmi_c_assertions::text_starts(&fmi)?;
         let portable_state = requests_serialized_state
             && (!refresh.retains_affine_factors || text_starts.is_empty());
-        let mut renderer = solve_render_context_value_with_handles(handle, None, None)?;
+        let mut renderer = solve_render_context_value_with_handles(handle, None, None, 0)?;
         renderer.context = minijinja::context! {
             fmi_call_real_bits => call_real_bits,
             typed_pure_calls => pure_calls.owners_value(),
@@ -557,6 +594,7 @@ fn solve_render_context_value_with_dae(
         ),
         model_name,
         dae_entry,
+        0,
     )
 }
 
@@ -675,6 +713,7 @@ fn solve_render_context_value_with_handles(
     handle: super::solve_lazy::SolveRenderHandle,
     model_name: Option<&str>,
     dae_entry: Option<Value>,
+    local_budget: u64,
 ) -> Result<SolveTemplateRenderer, CodegenError> {
     // Lazy `solve` / `solve_derivative_nodes` (see `solve_lazy`): structural
     // fields serialize on demand and op lists materialize one op at a time, so a
@@ -696,7 +735,7 @@ fn solve_render_context_value_with_handles(
     let artifacts = handle.artifacts();
     let solve_value = super::solve_lazy::solve_value(handle.clone())?;
     let artifacts_value = super::solve_lazy::artifacts_value(handle.clone())?;
-    let prepared_blocks = solve_template_blocks_value(&handle)?;
+    let prepared_blocks = solve_template_blocks_value(&handle, local_budget)?;
     let solve_events = solve_events_value(&handle);
     let unlowered_derivative = prepared_blocks.unlowered_derivative;
     let solve_blocks = prepared_blocks.value;

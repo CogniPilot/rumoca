@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Indexed launch and storage convention adapted from MuJoCo Warp 4.1.0, smooth.py.
+// Copyright 2025 The Newton Developers.
+
+namespace {
+
+constexpr int width = 61;
+constexpr int tile_cells = width * width;
+constexpr int packed_cells = 654;
+constexpr int threads = 32;
+constexpr unsigned warp = 0xffffffffu;
+
+struct alignas(16) InertiaTile {
+    alignas(16) int gather[tile_cells];
+    alignas(16) float upper[tile_cells];
+    alignas(16) float acceleration[width];
+    float inverse[width];
+    float row_scale;
+    int status;
+};
+
+static_assert(sizeof(InertiaTile) <= 30304, "The inertia tile must fit the pinned shared-memory allocation");
+
+template <int (*Operation)(const void* const*, void* const*, const RmcAssertionObserver*), class Output, class... Inputs>
+__device__ __forceinline__ void evaluate(Output* result, Inputs... values) {
+    const void* inputs[] = {values...};
+    void* outputs[] = {result};
+    if (Operation(inputs, outputs, nullptr) != 0)
+        __trap();
+}
+
+__device__ bool factor(InertiaTile& tile, int lane) {
+    for (int row = 0; row < width; ++row) {
+        if (lane == 0) {
+            float* diagonal = tile.upper + row * width + row;
+            bool positive;
+            evaluate<RMC_INERTIA_POSITIVE_PIVOT>(&positive, diagonal);
+            if (!positive) {
+                tile.status = row + 1;
+            } else {
+                float pivot[2];
+                evaluate<RMC_INERTIA_PIVOT>(pivot, diagonal);
+                tile.row_scale = pivot[0];
+                *diagonal = pivot[1];
+                evaluate<RMC_INERTIA_RECIPROCAL>(tile.inverse + row, diagonal);
+            }
+        }
+        __syncwarp(warp);
+        if (tile.status != 0)
+            return false;
+
+        for (int column = row + 1 + lane; column < width; column += threads) {
+            float* entry = tile.upper + row * width + column;
+            evaluate<RMC_INERTIA_SCALE>(entry, entry, &tile.row_scale);
+        }
+        __syncwarp(warp);
+
+        // Every future entry accumulates the Modelica row products in ascending pivot order.
+        const float* pivot_row = tile.upper + row * width;
+        for (int cell = (row + 1) * width + lane; cell < tile_cells; cell += threads) {
+            const int target_row = cell / width;
+            const int column = cell % width;
+            if (column >= target_row) {
+                float* residual = tile.upper + cell;
+                evaluate<RMC_INERTIA_ELIMINATE>(residual, residual, pivot_row + target_row, pivot_row + column);
+            }
+        }
+        __syncwarp(warp);
+    }
+    return true;
+}
+
+__device__ void substitute(InertiaTile& tile, int lane, bool reverse) {
+    for (int pivot = 0; pivot < width; ++pivot) {
+        const int row = reverse ? width - 1 - pivot : pivot;
+        float* solved = tile.acceleration + row;
+        if (lane == 0)
+            evaluate<RMC_INERTIA_SCALE>(solved, solved, tile.inverse + row);
+        __syncwarp(warp);
+
+        // Forward substitution visits known rows in ascending order, backward in descending order.
+        for (int offset = lane + 1; offset < width - pivot; offset += threads) {
+            const int column = reverse ? row - offset : row + offset;
+            const float* entry = tile.upper + (reverse ? column * width + row : row * width + column);
+            float* residual = tile.acceleration + column;
+            evaluate<RMC_INERTIA_ELIMINATE>(residual, residual, entry, solved);
+        }
+        __syncwarp(warp);
+    }
+}
+
+}  // namespace
+
+extern "C" __global__ __launch_bounds__(32)
+void SonicResidentInertia(
+    const int* gather, const float* mass, const float* rhs, float* result, int* status, unsigned worlds)
+{
+    const unsigned world = blockIdx.x;
+    const unsigned lane = threadIdx.x;
+    if (world >= worlds || blockDim.x != threads)
+        return;
+
+    extern __shared__ __align__(16) unsigned char storage[];
+    InertiaTile& tile = *reinterpret_cast<InertiaTile*>(storage);
+    mass += world * packed_cells;
+    rhs += world * width;
+    result += world * width;
+    for (int i = lane; i < tile_cells; i += threads)
+        tile.gather[i] = gather[i];
+    __syncwarp(warp);
+    for (int i = lane; i < tile_cells; i += threads) {
+        const int64_t index = tile.gather[i];
+        evaluate<RMC_INERTIA_LOAD>(tile.upper + i, mass, &index);
+    }
+    for (int row = lane; row < width; row += threads)
+        tile.acceleration[row] = rhs[row];
+    if (lane == 0)
+        tile.status = 0;
+    __syncwarp(warp);
+
+    const bool factored = factor(tile, lane);
+    if (factored) {
+        substitute(tile, lane, false);
+        substitute(tile, lane, true);
+    }
+    for (int row = lane; row < width; row += threads)
+        result[row] = factored ? tile.acceleration[row] : NAN;
+    if (lane == 0)
+        status[world] = tile.status;
+}

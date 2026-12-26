@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+// Rigid contact eligibility and sparse packing follow MuJoCo Warp 4.1.0.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include "contact_allocation_owners.cuh"
+
+namespace {
+constexpr unsigned ROWS = 448;
+constexpr unsigned PACKED = 10640;
+constexpr unsigned MAX_SUPPORT = 23;
+constexpr unsigned COMPONENTS = 4;
+constexpr int CONSTRAINT = 1;
+}
+
+extern "C" {
+__device__ __constant__ unsigned SonicStridedContactsV1 = 1;
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicContactSizes(const int* counts, const int* flags, const int* dimension,
+    const float* distance, const float* margin, const int* geom, const int* geom_body,
+    const int* weld, const int* body_dof_count, const int* body_dof_start,
+    const int64_t* parents, int2* sizes, int* status, unsigned worlds, unsigned stride)
+{
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    // The batch shares a contact budget. Occupancy can exceed the average
+    // in one world, provided the total still fits the reference allocation.
+    if (worker < 32 && stride < ROWS) {
+        unsigned total = 0;
+        for (unsigned i = worker; i < worlds; i += 32) total += min(unsigned(counts[i]), ROWS);
+        for (int step = 16; step; step >>= 1) total += __shfl_down_sync(0xffffffffu, total, step);
+        if (worker == 0 && total > worlds * stride) atomicExch(status, -1);
+    }
+    const unsigned world = worker / stride;
+    if (world >= worlds) return;
+    const unsigned end = min(unsigned(counts[world]), ROWS);
+    for (unsigned slot = worker % stride; slot < end; slot += stride) {
+        const unsigned contact = world * ROWS + slot;
+
+        const bool eligible = (flags[contact] & CONSTRAINT) != 0;
+        if (!eligible) {
+            sizes[contact] = make_int2(0, 0);
+            continue;
+        }
+        const int body1 = weld[geom_body[geom[2 * contact]]];
+        const int body2 = weld[geom_body[geom[2 * contact + 1]]];
+        const int64_t first1 = body_dof_start[body1] + body_dof_count[body1] - 1;
+        const int64_t first2 = body_dof_start[body2] + body_dof_count[body2] - 1;
+        const int64_t dim = dimension[contact];
+        const void* in[] = {parents, &first1, &first2, &dim, distance + contact, margin + contact, &eligible};
+        int64_t values[2];
+        void* out[] = {values};
+        if (RMC_CONTACT_LAYOUT_EVALUATE(in, out, nullptr) || values[0] < 0 || values[0] > COMPONENTS
+            || values[1] < 0 || values[1] > MAX_SUPPORT) {
+            sizes[contact] = make_int2(0, 0);
+            atomicExch(status + world, -1);
+            continue;
+        }
+        sizes[contact] = make_int2(int(values[0]), int(values[1]));
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256)
+void SonicPackContactRows(const int* counts, const int2* sizes, const int* prefix_rows,
+    const int* prefix_groups, int* slots, int* addresses, int* start, int64_t* start_wide,
+    int* width, int64_t* width_wide, int* active, int64_t* active_wide, int* head,
+    int64_t* head_wide, int* size, int64_t* size_wide, int* groups, int64_t* groups_wide,
+    int* status, unsigned worlds, unsigned limit)
+{
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    if (world >= worlds) return;
+    const unsigned base = world * ROWS;
+    int row = prefix_rows[world], group = prefix_groups[world], offset = 0;
+    if (unsigned(counts[world]) > ROWS || unsigned(row) > limit || unsigned(group) > ROWS) {
+        atomicExch(status + world, -1);
+        return;
+    }
+    for (int index = 0; index < row; ++index) offset += width[base + index];
+    for (int slot = 0; slot < counts[world]; ++slot) {
+        const unsigned contact = base + slot;
+        const int2 current = sizes[contact];
+        if (current.x == 0) continue;
+        if (row + current.x > int(limit) || group >= int(ROWS)
+            || offset + current.x * current.y > int(PACKED)) {
+            atomicExch(status + world, -1);
+            break;
+        }
+        head[base + group] = row;
+        head_wide[base + group] = row;
+        size[base + group] = current.x;
+        size_wide[base + group] = current.x;
+        ++group;
+        for (int dim = 0; dim < current.x; ++dim) {
+            const unsigned index = base + row;
+            slots[index] = slot;
+            addresses[contact * COMPONENTS + dim] = row;
+            start[index] = offset;
+            start_wide[index] = offset;
+            width[index] = current.y;
+            width_wide[index] = current.y;
+            offset += current.y;
+            ++row;
+        }
+    }
+    active[world] = row;
+    active_wide[world] = row;
+    groups[world] = group;
+    groups_wide[world] = group;
+}
+
+namespace {
+constexpr unsigned FULL_WARP = 0xffffffffu;
+
+__device__ int inclusive_sum(int value) {
+    #pragma unroll
+    for (int distance = 1; distance < warpSize; distance *= 2) {
+        const int lower = __shfl_up_sync(FULL_WARP, value, distance);
+        if (threadIdx.x >= distance) value += lower;
+    }
+    return value;
+}
+}
+
+// One warp owns a world. Each lane receives one contact in increasing slot order.
+extern "C" __global__ __launch_bounds__(32)
+void SonicPackContactRowsWarp(const int* counts, const int2* sizes, const int* prefix_rows,
+    const int* prefix_groups, int* slots, int* addresses, int* start, int64_t* start_wide,
+    int* width, int64_t* width_wide, int* active, int64_t* active_wide, int* head,
+    int64_t* head_wide, int* size, int64_t* size_wide, int* groups, int64_t* groups_wide,
+    int* status, unsigned worlds, unsigned limit)
+{
+    const unsigned world = blockIdx.x;
+    if (world >= worlds) return;
+    const int lane = threadIdx.x;
+    const unsigned base = world * ROWS;
+    const int count = counts[world];
+    int row = prefix_rows[world], group = prefix_groups[world];
+    if (unsigned(count) > ROWS || unsigned(row) > limit || unsigned(group) > ROWS) {
+        if (lane == 0) atomicExch(status + world, -1);
+        return;
+    }
+
+    int local_width = 0;
+    for (int i = lane; i < row; i += warpSize) local_width += width[base + i];
+    int offset = __shfl_sync(FULL_WARP, inclusive_sum(local_width), warpSize - 1);
+    for (int first = 0; first < count; first += warpSize) {
+        const int slot = first + lane;
+        const unsigned contact = base + slot;
+        const int2 current = slot < count ? sizes[contact] : make_int2(0, 0);
+        const int entries = current.x * current.y;
+        const int row_end = row + inclusive_sum(current.x);
+        const int packed_end = offset + inclusive_sum(entries);
+        const unsigned included = __ballot_sync(FULL_WARP, current.x != 0);
+        const int group_end = group + __popc(included & (FULL_WARP >> (warpSize - 1 - lane)));
+
+        // Keep the same partial prefix as the scalar allocator at the first overflow.
+        const unsigned overflow = __ballot_sync(FULL_WARP, row_end > int(limit)
+            || group_end > int(ROWS) || packed_end > int(PACKED));
+        const int accepted = overflow ? __ffs(overflow) - 1 : warpSize;
+        if (overflow && lane == 0) atomicExch(status + world, -1);
+        if (accepted == 0) break;
+        if (lane < accepted && current.x) {
+            const unsigned block = base + group_end - 1;
+            const int first_row = row_end - current.x;
+            head[block] = first_row;
+            head_wide[block] = first_row;
+            size[block] = current.x;
+            size_wide[block] = current.x;
+            for (int dim = 0; dim < current.x; ++dim) {
+                const unsigned index = base + first_row + dim;
+                const int entry = packed_end - entries + dim * current.y;
+                slots[index] = slot;
+                addresses[contact * COMPONENTS + dim] = first_row + dim;
+                start[index] = entry;
+                start_wide[index] = entry;
+                width[index] = current.y;
+                width_wide[index] = current.y;
+            }
+        }
+        row = __shfl_sync(FULL_WARP, row_end, accepted - 1);
+        group = __shfl_sync(FULL_WARP, group_end, accepted - 1);
+        offset = __shfl_sync(FULL_WARP, packed_end, accepted - 1);
+        if (overflow) break;
+    }
+    if (lane == 0) {
+        active[world] = row;
+        active_wide[world] = row;
+        groups[world] = group;
+        groups_wide[world] = group;
+    }
+}

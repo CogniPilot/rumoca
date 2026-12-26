@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pyramidal search schedule follows MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Warp shuffle order follows NVIDIA Warp 1.20.1, tile_reduce.h.
+// Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES.
+// Copyright 2026 CogniPilot Foundation.
+{% set device = newton_line_device_only | default(false) -%}
+{% if device %}
+namespace rumoca_line {
+constexpr int lanes = 32;
+
+// Pointer views already start at one world's first element. Row strides
+// count floats in the packed constraint table.
+struct Strided {
+    const float* data;
+    int stride;
+};
+
+template<typename T>
+__device__ T& cell(T* field, int, int column) {
+    return field[column];
+}
+
+__device__ float cell(Strided field, int, int column) {
+    return field.data[column * field.stride];
+}
+{% else -%}
+#include "newton_line_owners.cuh"
+#include "warp_launch_abi.cuh"
+#include <stdio.h>
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::Tensor;
+constexpr int lanes = 32;
+#ifdef RMC_NEWTON_MJLAB_LINE
+constexpr int iterations = 20;
+#else
+constexpr int iterations = 50;
+#endif
+constexpr int search_iteration_overflow = 1 << 10;
+
+template<typename T>
+__device__ T& cell(Tensor<T> const& field, int world, int column = 0) {
+    const auto offset = size_t(world) * field.strides[0] + size_t(column) * field.strides[1];
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(field.data) + offset);
+}
+{% endif %}
+
+template<int N>
+struct Values {
+    float v[N];
+};
+
+template<int N, auto operation, typename... T>
+__device__ Values<N> eval(T const&... args) {
+    Values<N> result;
+    const void* in[] = {&args...};
+    void* out[] = {result.v};
+    if (operation(in, out, nullptr RMC_TYPED_SAME)) {
+        #pragma unroll
+        for (auto &value : result.v) value = NAN;
+    }
+    return result;
+}
+
+__device__ float add(float a, float b) {
+    return eval<1, RMC_NEWTON_LINE_ADD>(a, b).v[0];
+}
+
+template<int N>
+__device__ void accumulate(Values<N>& total, Values<N> const& terms) {
+    #pragma unroll
+    for (int i = 0; i < N; ++i) total.v[i] = add(total.v[i], terms.v[i]);
+}
+
+template<int N>
+__device__ Values<N> reduce(Values<N> total) {
+    #pragma unroll
+    for (int stride = lanes / 2; stride > 0; stride /= 2) {
+        #pragma unroll
+        for (int i = 0; i < N; ++i)
+            total.v[i] = add(total.v[i], __shfl_down_sync(0xffffffff, total.v[i], stride));
+    }
+    #pragma unroll
+    for (int i = 0; i < N; ++i) total.v[i] = __shfl_sync(0xffffffff, total.v[i], 0);
+    return total;
+}
+
+{% if device %}
+template<typename Read, typename Weight>
+struct Rows {
+    Weight diagonal, loss;
+    Read residual, jv;
+    int world, end, equalities, friction_end;
+};
+
+template<typename Read, typename Write>
+struct Axes {
+    Read smooth, search, mv;
+    Write ma;
+    int end;
+};
+
+using AxisView = Axes<const float*, float*>;
+using RowView = Rows<const float*, Strided>;
+{% else %}
+struct Rows {
+    Tensor<float> diagonal, loss, residual, jv;
+    int world, end, equalities, friction_end;
+};
+
+struct Axes {
+    Tensor<float> smooth, search, mv, ma;
+    int end;
+};
+
+using AxisView = Axes;
+using RowView = Rows;
+{% endif %}
+
+__device__ Values<6> initial_sums(AxisView const& axes, RowView const& rows, int lane, float alpha) {
+    const int world = rows.world;
+    Values<2> gauss{};
+    for (int axis = lane; axis < axes.end; axis += lanes)
+        gauss = eval<2, RMC_NEWTON_LINE_SMOOTH>(cell(axes.ma, world, axis),
+            cell(axes.smooth, world, axis), cell(axes.search, world, axis), cell(axes.mv, world, axis), gauss);
+    for (int i = lane; i < rows.equalities; i += lanes)
+        gauss = eval<2, RMC_NEWTON_LINE_EQUALITY>(cell(rows.residual, world, i),
+            cell(rows.jv, world, i), cell(rows.diagonal, world, i), gauss);
+    Values<4> contact{};
+    for (int i = rows.equalities + lane; i < rows.end; i += lanes) {
+        const bool friction = i < rows.friction_end;
+        const float loss = friction ? cell(rows.loss, world, i) : 0.0f;
+        accumulate(contact, eval<4, RMC_NEWTON_LINE_ROW>(
+            cell(rows.residual, world, i), cell(rows.jv, world, i), cell(rows.diagonal, world, i),
+            loss, alpha, friction, false));
+    }
+    return reduce(Values<6>{ {gauss.v[0], gauss.v[1], contact.v[0], contact.v[1], contact.v[2], contact.v[3]} });
+}
+
+__device__ Values<9> trial_points(RowView const& rows, int lane, Values<3> trial, Values<2> gauss) {
+    const int world = rows.world;
+    Values<9> total{};
+    for (int i = rows.equalities + lane; i < rows.end; i += lanes) {
+        const bool friction = i < rows.friction_end;
+        const float loss = friction ? cell(rows.loss, world, i) : 0.0f;
+        accumulate(total, eval<9, RMC_NEWTON_LINE_ROW_TRIALS>(
+            cell(rows.residual, world, i), cell(rows.jv, world, i), cell(rows.diagonal, world, i),
+            loss, trial, friction));
+    }
+    Values<9> points = reduce(total);
+    #pragma unroll
+    for (int i = 0; i < 3; ++i) {
+        const auto smooth = eval<3, RMC_NEWTON_LINE_QUADRATIC>(gauss, trial.v[i]);
+        #pragma unroll
+        for (int j = 0; j < 3; ++j) points.v[3*i+j] = add(smooth.v[j], points.v[3*i+j]);
+    }
+    return points;
+}
+
+struct Step {
+    float alpha, improvement;
+    bool converged;{% if device %}
+    bool exhausted;{% endif %}
+};
+
+{% if device %}template<int iterations>
+{% endif %}__device__ Step bracket(RowView const& rows, int lane, Values<2> gauss, Values<3> initial,
+                        Values<7> decision, float initial_alpha) {
+    Values<4> zero{ {0, decision.v[0], decision.v[1], 0} };
+    Values<4> first{ {initial.v[0], initial.v[1], initial.v[2], initial_alpha} };
+    const bool left_first = initial.v[1] < decision.v[0];
+    auto left = left_first ? first : zero;
+    auto right = left_first ? zero : first;
+    Step step{decision.v[4], decision.v[5], false};
+    for (int i = 0; i < iterations; ++i) {
+        const auto trials = eval<3, RMC_NEWTON_LINE_TRIALS>(left, right);
+        const auto points = trial_points(rows, lane, trials, gauss);
+        const auto next = eval<11, RMC_NEWTON_LINE_BRACKET>(
+            left, right, trials, points, decision.v[2], step.alpha, step.improvement);
+        step = {next.v[8], next.v[9], next.v[10] == 1.0f};
+        if (step.converged) break;
+        left = { {next.v[0], next.v[1], next.v[2], next.v[3]} };
+        right = { {next.v[4], next.v[5], next.v[6], next.v[7]} };
+    }
+    return step;
+}
+
+{% if device %}
+__device__ void advance(float* value, const float* ray, float alpha, int world, int lane, int end) {
+{% else %}
+__device__ void advance(Tensor<float> value, Tensor<float> ray, float alpha, int world, int lane, int end) {
+{% endif %}
+    for (int i = lane; i < end; i += lanes) {
+        auto &entry = cell(value, world, i);
+        entry = eval<1, RMC_NEWTON_LINE_ADVANCE>(alpha, cell(ray, world, i), entry).v[0];
+    }
+}
+
+{% if device %}
+template<int iterations>
+__device__ Step solve(AxisView const& axes, RowView const& rows, float* qacc, float* next_residual,
+                      int lane, float initial_alpha, float decrement, float search_dot,
+                      float inertia, float tolerance, float line_tolerance) {
+        const int world = rows.world, end = rows.end, nv = axes.end;
+        float* ma = axes.ma;
+        const float* search = axes.search;
+        const float* mv = axes.mv;
+        const float* jv = rows.jv;
+{% else %}
+}
+
+#ifdef RMC_NEWTON_MJLAB_LINE
+extern "C" __global__ void sonic_newton_line_search_20(
+#else
+extern "C" __global__ void sonic_newton_line_search(
+#endif
+    Launch dim, int nv, Tensor<float> tolerance, Tensor<float> line_tolerance,
+    Tensor<float> /* cone scale */, Tensor<int> ne, Tensor<int> nf, Tensor<int> nefc,
+    Tensor<float> smooth, Tensor<float> /* contact friction */, Tensor<int> /* contact dimension */,
+    Tensor<int> /* contact address */, Tensor<int> /* row type */, Tensor<int> /* row contact id */,
+    Tensor<int> /* row width */, Tensor<int> /* row address */, Tensor<int> /* columns */,
+    Tensor<float> /* Jacobian */, Tensor<float> diagonal, Tensor<float> loss, int capacity,
+    Tensor<int> /* contact count */, Tensor<float> inertia, Tensor<float> scale, Tensor<float> decrement,
+    Tensor<bool> /* reused search */, Tensor<float> residual, Tensor<float> search, Tensor<float> search_dot,
+    Tensor<float> mv, Tensor<float> jv, Tensor<float> /* cone quadratic */, Tensor<bool> done,
+    Tensor<float> qacc, Tensor<float> /* force */, Tensor<int> /* row state */, Tensor<float> ma,
+    Tensor<int> overflow, Tensor<float> next_residual, Tensor<float> /* fused jv */,
+    Tensor<float> /* next cone quadratic */, Tensor<float> improvement_out,
+    Tensor<float> alpha_out, Tensor<bool> exhausted)
+{
+    const size_t stride = size_t(blockDim.x) * gridDim.x;
+    for (size_t thread = size_t(blockIdx.x) * blockDim.x + threadIdx.x; thread < dim.size; thread += stride) {
+        const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+        const int world = logical / dim.shape[1], lane = logical % dim.shape[1];
+        if (cell(done, world)) continue;
+        const int end = min(cell(nefc, world), capacity), equalities = min(end, cell(ne, world));
+        const Rows rows{diagonal, loss, residual, jv, world, end, equalities, equalities + cell(nf, world)};
+        const Axes axes{smooth, search, mv, ma, nv};
+        const float initial_alpha = cell(scale, world);
+{% endif %}
+        const auto sums = initial_sums(axes, rows, lane, initial_alpha);
+        const Values<2> gauss{ {sums.v[0], sums.v[1]} };
+        auto initial = eval<3, RMC_NEWTON_LINE_QUADRATIC>(gauss, initial_alpha);
+        accumulate(initial, Values<3>{ {sums.v[2], sums.v[3], sums.v[4]} });
+        const auto decision = eval<7, RMC_NEWTON_LINE_FIRST>(
+{% if device %}
+            gauss, initial, sums.v[5], initial_alpha, decrement, search_dot, inertia, tolerance, line_tolerance);
+{% else %}
+            gauss, initial, sums.v[5], initial_alpha, cell(decrement, world), cell(search_dot, world),
+            cell(inertia, world), cell(tolerance, world % tolerance.shape[0]),
+            cell(line_tolerance, world % line_tolerance.shape[0]));
+{% endif %}
+        const auto step = decision.v[6] == 1.0f
+            ? Step{decision.v[4], decision.v[5], true}
+            : bracket{% if device %}<iterations>{% endif %}(rows, lane, gauss, initial, decision, initial_alpha);
+        advance(qacc, search, step.alpha, world, lane, nv);
+        advance(ma, mv, step.alpha, world, lane, nv);
+        advance(next_residual, jv, step.alpha, world, lane, end);
+{% if device %}
+        return {step.alpha, step.improvement, step.converged, fabsf(step.alpha) < decision.v[3]};
+}
+} // namespace rumoca_line
+{% else %}
+        if (lane == 0) {
+            cell(improvement_out, world) = step.improvement;
+            cell(alpha_out, world) = step.alpha;
+            cell(exhausted, world) = fabsf(step.alpha) < decision.v[3];
+            if (!step.converged) {
+                printf("linesearch iterations limit reached - please increase ls_iterations beyond %u\n"
+                       "To disable the print warning: m.opt.warn_overflow &= ~mjw.OverflowType.LS_ITERATIONS "
+                       "(or = 0 for all)\n", unsigned(iterations));
+                atomicOr(&cell(overflow, world), search_iteration_overflow);
+            }
+        }
+    }
+}
+{% endif %}

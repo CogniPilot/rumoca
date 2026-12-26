@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! One queue for the independent stage directories. Workers only compile.
+//! The caller assembles results and checks cross-stage ABIs after all workers join.
+
+mod cache;
+mod modelica;
+
+use anyhow::{Context, Result, ensure};
+use std::{
+    cell::OnceCell,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Mutex, mpsc},
+    thread,
+};
+
+// Each queue creates private, short-lived workers. Keep caches scoped
+// to this queue, including when two benchmarks run in the same process.
+thread_local! {
+    static CACHE: OnceCell<PathBuf> = const { OnceCell::new() };
+}
+
+fn cache_dir() -> Option<PathBuf> {
+    CACHE.with(|path| path.get().cloned())
+}
+
+/// A training build already runs several Rumoca processes concurrently.
+pub(super) fn stage_compiler(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+        command.env("RAYON_NUM_THREADS", "2");
+    }
+    command
+}
+
+pub(super) fn checked(command: &mut Command) -> Result<()> {
+    if modelica::compile(command)? {
+        return Ok(());
+    }
+    let entry = cache::Entry::for_command(command)?;
+    if let Some(entry) = &entry
+        && entry.restore()?
+    {
+        return Ok(());
+    }
+    let status = command
+        .status()
+        .with_context(|| format!("start {command:?}"))?;
+    ensure!(status.success(), "{command:?} exited with {status}");
+    if let Some(entry) = entry {
+        entry.publish()?;
+    }
+    Ok(())
+}
+
+/// Let the CUDA compiler parallelize optimization of large, multi-entry
+/// translation units without changing the target or optimization level.
+pub(super) fn split_compile(nvcc: &mut Command) {
+    let cores = thread::available_parallelism().map_or(1, |n| n.get());
+    nvcc.arg(format!("--split-compile={}", cores.div_ceil(2).min(8)));
+}
+
+#[derive(clap::Args, Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct BuildOptions {
+    /// Limit simultaneous CUDA stage builds. Defaults to half the logical CPUs
+    /// up to 16, or one when compiling with full source roots.
+    #[arg(long)]
+    build_jobs: Option<NonZeroUsize>,
+    /// Reuse unchanged stages in this trusted local directory. Omit for fresh builds.
+    #[arg(long, value_name = "DIR")]
+    build_cache: Option<PathBuf>,
+}
+
+#[derive(Default)]
+pub(super) struct Builds<'a> {
+    tasks: Vec<Box<dyn FnOnce() + Send + 'a>>,
+}
+
+pub(super) struct Job<T>(mpsc::Receiver<Result<T>>);
+
+impl<T> Job<T> {
+    pub(super) fn finish(self) -> Result<T> {
+        self.0.try_recv().context("missing CUDA stage result")?
+    }
+}
+
+impl<'a> Builds<'a> {
+    /// Fingerprint the toolkit while independent stages generate their sources.
+    /// This is speculative. Each eligible compile still checks the result.
+    pub(super) fn prefetch_toolkit(&mut self, options: &BuildOptions, nvcc: &'a Path) {
+        if options.build_cache.is_some() && nvcc.is_absolute() {
+            self.tasks.push(Box::new(move || {
+                let _ = cache::toolkit(nvcc);
+            }));
+        }
+    }
+
+    pub(super) fn submit<T: Send + 'a>(
+        &mut self,
+        build: impl FnOnce() -> Result<T> + Send + 'a,
+    ) -> Job<T> {
+        let (sender, receiver) = mpsc::channel();
+        self.tasks.push(Box::new(move || {
+            let _ = sender.send(build());
+        }));
+        Job(receiver)
+    }
+
+    pub(super) fn run(self, options: &BuildOptions, full_source_roots: bool) {
+        // Each resident compiler can use multiple CPUs. Loading the entire
+        // MSL per stage also multiplies peak memory, so default to serial there.
+        let workers = match options.build_jobs {
+            Some(limit) => limit.get(),
+            None if full_source_roots => 1,
+            None => thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2).min(16)),
+        };
+        let count = workers.min(self.tasks.len());
+        let tasks = Mutex::new(self.tasks.into_iter());
+        let next = || tasks.lock().expect("CUDA build queue").next();
+        let drain = || {
+            if let Some(path) = &options.build_cache {
+                CACHE.with(|slot| slot.set(path.clone()).expect("new build worker"));
+            }
+            while let Some(build) = next() {
+                build();
+            }
+        };
+        thread::scope(|scope| {
+            for _ in 0..count {
+                scope.spawn(drain);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        options: BuildOptions,
+    }
+
+    #[test]
+    fn one_build_job_preserves_submission_order() -> Result<()> {
+        let parse = |jobs| Cli::try_parse_from(["cuda-test", jobs]);
+        assert!(parse("--build-jobs=0").is_err());
+        let options = parse("--build-jobs=1")?.options;
+        let next = AtomicUsize::new(0);
+        let mut builds = Builds::default();
+        let [first, second, third] =
+            [(); 3].map(|_| builds.submit(|| Ok(next.fetch_add(1, Ordering::SeqCst))));
+        builds.run(&options, false);
+        assert_eq!(third.finish()?, 2);
+        assert_eq!(second.finish()?, 1);
+        assert_eq!(first.finish()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn independent_stages_can_overlap_and_keep_their_own_results() -> Result<()> {
+        let (send, receive) = mpsc::channel();
+        let mut builds = Builds::default();
+        // A bounded wait catches serial execution without hanging the suite.
+        let first = builds.submit(move || {
+            receive.recv_timeout(Duration::from_secs(10))?;
+            Ok(thread::current().id())
+        });
+        let second = builds.submit(move || {
+            send.send(())?;
+            Ok(thread::current().id())
+        });
+        builds.run(
+            &BuildOptions {
+                build_jobs: NonZeroUsize::new(2),
+                ..Default::default()
+            },
+            true,
+        );
+        assert_ne!(first.finish()?, second.finish()?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_stage_keeps_its_error_and_other_results() -> Result<()> {
+        let mut builds = Builds::default();
+        let failed = builds.submit(|| -> Result<()> { anyhow::bail!("invalid kernel ABI") });
+        let other = builds.submit(|| Ok(42));
+        builds.run(&BuildOptions::default(), true);
+        assert_eq!(
+            failed.finish().unwrap_err().to_string(),
+            "invalid kernel ABI"
+        );
+        assert_eq!(other.finish()?, 42);
+        Ok(())
+    }
+}

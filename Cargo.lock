@@ -4621,7 +4621,10 @@ dependencies = [
 name = "rumoca-exec-cuda"
 version = "0.11.1"
 dependencies = [
+ "clap",
  "libloading",
+ "object",
+ "rumoca-pass-schedule",
  "serde_json",
  "thiserror 2.0.18",
 ]
@@ -4793,6 +4796,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumoca-pass-schedule"
+version = "0.11.1"
+
+[[package]]
 name = "rumoca-pass-workspace"
 version = "0.11.1"
 dependencies = [
@@ -4825,6 +4832,7 @@ dependencies = [
  "rumoca-ir-flat",
  "rumoca-ir-galec",
  "rumoca-ir-solve",
+ "rumoca-pass-schedule",
  "rumoca-pass-workspace",
  "rumoca-phase-solve",
  "self_cell",
@@ -7822,6 +7830,7 @@ dependencies = [
  "clap_complete",
  "lsp-types",
  "num_cpus",
+ "object",
  "quick-xml",
  "rumoca-msl-quality",
  "rustc-demangle",

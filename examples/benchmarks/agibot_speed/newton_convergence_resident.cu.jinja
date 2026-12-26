@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// Launch and publication follow MuJoCo Warp 4.1.0, solver.py.
+// Copyright 2025 The Newton Developers.
+// Tensor indexing follows NVIDIA Warp 1.20.1, array.h.
+// SPDX-FileCopyrightText: Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES.
+// Copyright 2026 CogniPilot Foundation.
+#include "newton_convergence_owners.cuh"
+#include "warp_launch_abi.cuh"
+#include <cuda_runtime.h>
+#include <stdio.h>
+
+namespace {
+using sonic_warp::Launch;
+using sonic_warp::Launch1;
+using sonic_warp::Tensor;
+
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int i) {
+    if (i < 0) i += tensor.shape[0];
+    const size_t offset = i * size_t(tensor.strides[0]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+template<typename T>
+__device__ T& at(Tensor<T> const& tensor, int i, int j) {
+    if (i < 0) i += tensor.shape[0];
+    if (j < 0) j += tensor.shape[1];
+    const size_t offset = i * size_t(tensor.strides[0]) + j * size_t(tensor.strides[1]);
+    return *reinterpret_cast<T*>(reinterpret_cast<char*>(tensor.data) + offset);
+}
+
+__device__ float recover(float mass, float smooth, float gradient, float scale, bool active) {
+    float value;
+    const void* in[] = {&mass, &smooth, &gradient, &scale, &active};
+    void* out[] = {&value};
+    return RMC_NEWTON_CONVERGENCE_RECOVER(in, out, nullptr) ? NAN : value;
+}
+
+__device__ size_t physical_thread() {
+    return size_t(blockIdx.z * gridDim.y + blockIdx.y) * size_t(gridDim.x * blockDim.x)
+        + size_t(blockIdx.x * blockDim.x + threadIdx.x);
+}
+}
+
+extern "C" __global__ void sonic_newton_continue(
+    cudaGraphConditionalHandle handle, const unsigned* remaining,
+    unsigned* iterations, unsigned limit, bool advance)
+{
+    // The Modelica convergence kernel controls retirement. The replay budget
+    // also bounds execution if the retirement counter is invalid.
+    const unsigned current = advance ? *iterations + 1 : 1;
+    *iterations = current;
+    cudaGraphSetConditional(handle, *remaining > 0 && current < limit);
+}
+
+extern "C" __global__ void sonic_newton_check_convergence(
+    Launch1 dim, Tensor<float> tolerance, int iterations, Tensor<float> inertia, Tensor<float> grad_dot,
+    Tensor<float> decrement, Tensor<float> improvement, Tensor<float> alpha, Tensor<bool> done,
+    Tensor<int> niter, Tensor<int> overflow, Tensor<int> remaining, Tensor<bool> finished)
+{
+    for (size_t thread = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+         thread < dim.size; thread += size_t(blockDim.x) * size_t(gridDim.x)) {
+        const int world = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+        if (at(done, world)) continue;
+        // Warp increments once before testing convergence. Only unresolved
+        // worlds reload the count, including the overflow check at the limit.
+        atomicAdd(&at(niter, world), 1);
+        const float &tol = at(tolerance, world % tolerance.shape[0]);
+        const float &scale = at(inertia, world);
+        const float &step_size = at(alpha, world);
+        const float &gain = at(improvement, world);
+        const float &norm = at(grad_dot, world);
+        const void* metrics_in[] = {&scale, &gain, &norm};
+        float metrics[3];
+        void* metrics_out[] = {metrics};
+        if (RMC_NEWTON_CONVERGENCE_METRICS(metrics_in, metrics_out, nullptr)) {
+            at(niter, world) = -1;
+            continue;
+        }
+        const float &progress = at(decrement, world);
+        const void* in[] = {metrics, &step_size, &tol, &progress};
+        bool converged;
+        void* out[] = {&converged};
+        if (RMC_NEWTON_CONVERGENCE_CONVERGED(in, out, nullptr)) {
+            at(niter, world) = -1;
+            continue;
+        }
+        if (converged || at(niter, world) == iterations) {
+            if (!converged && at(niter, world) == iterations) {
+                printf("solver iterations limit reached - please increase iterations beyond %u\n"
+                       "To disable the print warning: m.opt.warn_overflow &= ~mjw.OverflowType.ITERATIONS "
+                       "(or = 0 for all)\n", unsigned(iterations));
+                at(overflow, world) |= 1 << 9;
+            }
+            at(finished, world) = true;
+            atomicAdd(&at(remaining, 0), -1);
+        }
+    }
+}
+
+extern "C" __global__ void sonic_newton_recover_force(
+    Launch dim, Tensor<int> active, Tensor<float> smooth_force, Tensor<float> mass_acceleration,
+    Tensor<float> gradient, Tensor<float> scale, Tensor<float> force)
+{
+    const size_t thread = physical_thread();
+    if (thread >= dim.size) return;
+    const size_t logical = dim.lanes_per_coordinate > 1 ? thread / dim.lanes_per_coordinate : thread;
+    const int axis = logical % dim.shape[1], world = logical / dim.shape[1];
+    // Retired worlds need no reads from Newton scratch.
+    if (at(active, world) == 0) {
+        at(force, world, axis) = recover(0, 0, 0, 0, false);
+        return;
+    }
+    const float factor = at(scale, world);
+    const float grad = at(gradient, world, axis);
+    const float mass = at(mass_acceleration, world, axis);
+    const float smooth = at(smooth_force, world, axis);
+    at(force, world, axis) = recover(mass, smooth, grad, factor, true);
+}

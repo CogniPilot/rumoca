@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_CONTACT_LAYOUT" %}
+{%- set signatures = [
+    ("EVALUATE", ["integer", "integer", "integer", "integer", "real", "real", "boolean"],
+     [[61], [], [], [], [], [], []], "integer", [2], false),
+] %}

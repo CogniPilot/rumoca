@@ -11,6 +11,102 @@ fn cuda_manifest() -> (TargetBundle, &'static str) {
     (bundle, text)
 }
 
+const CUDA_LOCAL_PROFILE: &str = r#"
+[specialization]
+schema_version = 2
+name = "cuda-local-test"
+layout = "dense-host-v1"
+integer_deployment = "wide"
+max_unrolled_passes = 32
+max_unrolled_operations = 4096
+max_call_partition_operations = 256
+local_budget_bytes = 4096
+admits_nested_map_frames = false
+"#;
+
+#[test]
+fn cuda_local_arrays_require_a_cuda_profile() {
+    let (_, text) = cuda_manifest();
+    let selected = format!("cuda_local_arrays = true\n{text}");
+    let other = selected.replace("name = \"cuda-ode\"", "name = \"other\"");
+    for invalid in [selected, format!("{other}\n{CUDA_LOCAL_PROFILE}")] {
+        let error = parse_target_manifest(&invalid).unwrap_err();
+        assert!(error.to_string().contains("cuda_local_arrays"), "{error:#}");
+    }
+}
+
+#[test]
+fn cuda_local_arrays_use_the_selected_budget_for_owners_and_lane_bounds() {
+    let model = "LocalArrays";
+    let result = Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model LocalArrays
+  function advance
+    input Real previous[8];
+    output Real next[8];
+  algorithm
+    next := previous;
+    for i in 1:8 loop
+      if previous[i] < 0 then
+        break;
+      end if;
+      next[i] := previous[i]+1;
+    end for;
+  end advance;
+  input Real x[8] = zeros(8);
+  output Real y[8] = advance(x);
+end LocalArrays;
+"#,
+            "LocalArrays.mo",
+        )
+        .unwrap();
+    let (bundle, text) = cuda_manifest();
+    let source = TargetSource::Compiled(&result);
+    let frames = |text: &str| {
+        let manifest = parse_target_manifest(text).unwrap();
+        let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
+        let renderer = resolve_manifest_renderer(
+            source,
+            &manifest,
+            &TargetModelIdentity::new(model),
+            EmissionPolicy::reviewable(),
+            validated,
+        )
+        .unwrap();
+        renderer
+            .render(
+                source,
+                r#"{{ solve_blocks.lanes.workspace.call_frame_bytes }}
+{% for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+{{ owner.body.storage.host_workspace.child_offset }}
+{% endfor %}"#,
+                model,
+            )
+            .unwrap()
+            .split_whitespace()
+            .map(|bytes| bytes.parse::<usize>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    // Admission prepares the same frame as the renderer when a cap is declared.
+    let capped = text.replace(
+        "[capabilities]",
+        "[capabilities]\nmax_lane_workspace_cells = 1024",
+    );
+    let profiled = format!("{capped}\n{CUDA_LOCAL_PROFILE}");
+    let selected = format!("cuda_local_arrays = true\n{profiled}");
+    let baseline = frames(&capped);
+    assert_eq!(frames(&profiled), baseline);
+    assert_eq!(
+        frames(&selected.replace("bytes = 4096", "bytes = 8")),
+        baseline
+    );
+    let local = frames(&selected);
+    assert!(local[0] < baseline[0]);
+    assert!(local[1..].iter().sum::<usize>() < baseline[1..].iter().sum::<usize>());
+}
+
 #[test]
 fn solve_evaluates_the_selected_vector_call_once() {
     use rumoca_ir_solve::{ComputeNode, LinearOp};
@@ -214,12 +310,14 @@ local_budget_bytes = 4096
 admits_nested_map_frames = false
 "#
     );
+    let private_calls = format!("cuda_local_arrays = true\n{binary32}");
     for (target, bytes, local, result_type) in [
         (text, 0, "", None),
         (text, 256, "", None),
         (text, 4096, "", Some("double")),
         (text, 4096, "\nwarp_local_bytes = 0", None),
         (&binary32, 4096, "", Some("float")),
+        (&private_calls, 4096, "", None),
     ] {
         let manifest = parse_target_manifest(&format!(
             "{target}\n[cuda_maps]\nmin_points = 32\nwarp_scratch_bytes = {bytes}{local}"
@@ -305,4 +403,97 @@ fn cuda_dispatch_links_the_producer_and_consumer_from_modelica() {
     assert_eq!(find(consumer)["stage"]["inputs"][0][1]["scalar_count"], 64);
     assert_eq!(find(producer)["block_threads"], 64);
     assert_eq!(find(consumer)["block_threads"], 64);
+    assert!(composition.get("estimated_ns").is_none());
+    check_timed_pipeline(&result, model, composition, false);
+    check_timed_pipeline(&result, model, composition, true);
+}
+
+fn check_timed_pipeline(
+    result: &CompilationResult,
+    model: &str,
+    composition: &serde_json::Value,
+    price_consumer: bool,
+) {
+    let (bundle, text) = cuda_manifest();
+    let source = TargetSource::Compiled(result);
+    // Synthetic device timings. Only the first family benefits from 32 threads.
+    let first = composition["stages"][0]["family"].as_u64().unwrap();
+    let second = composition["stages"][1]["family"].as_u64().unwrap();
+    let consumer = if price_consumer {
+        format!(
+            r#"
+  {{ family = {second}, points = 64, block_threads = 32, duration_ns = 200 }},
+  {{ family = {second}, points = 64, block_threads = 64, duration_ns = 200 }},"#
+        )
+    } else {
+        String::new()
+    };
+    let configured = format!(
+        r#"{text}
+[cuda_maps]
+block_threads = 64
+timings = [
+  {{ family = {first}, points = 64, block_threads = 64, duration_ns = 300 }},
+  {{ family = {first}, points = 64, block_threads = 32, duration_ns = 120 }},{consumer}
+]
+"#
+    );
+    let tuned = parse_target_manifest(&configured).unwrap();
+    let validated = validate_target_bundle_requirements(source, &tuned, &bundle).unwrap();
+    let renderer = resolve_manifest_renderer(
+        source,
+        &tuned,
+        &TargetModelIdentity::new(model),
+        EmissionPolicy::reviewable(),
+        validated,
+    )
+    .unwrap();
+    let dispatch = renderer
+        .render(
+            source,
+            "{% include 'cuda-map-dispatch.json.jinja' %}",
+            model,
+        )
+        .unwrap();
+    let timed: serde_json::Value = serde_json::from_str(&dispatch).unwrap();
+    assert_eq!(timed["compositions"][0]["stages"], composition["stages"]);
+    let estimate = timed["compositions"][0].get("estimated_ns");
+    if price_consumer {
+        assert_eq!(estimate, Some(&serde_json::json!(320)));
+    } else {
+        assert!(estimate.is_none(), "missing costs must not count as zero");
+    }
+    let files = render_manifest_files(result, &renderer, &bundle, &tuned, model).unwrap();
+    let code = &files
+        .iter()
+        .find(|file| file.path.ends_with("_ode.cu"))
+        .unwrap()
+        .content;
+    for (family, width) in [(first, 32), (second, 64)] {
+        let map = timed["maps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["family"] == family)
+            .unwrap();
+        assert_eq!(map["block_threads"], width);
+        assert!(code.contains(&format!(
+            "__launch_bounds__({width})\nvoid {model}_map_{family}_batch("
+        )));
+    }
+}
+
+#[test]
+fn cuda_map_timings_require_safe_widths_and_a_comparable_baseline() {
+    let (_, text) = cuda_manifest();
+    let row = |threads, ns| {
+        format!("{{family = 2, points = 64, block_threads = {threads}, duration_ns = {ns}}}")
+    };
+    let base = row(128, 1);
+    for invalid in [row(128, 2), row(1, 5), row(64, 0)] {
+        let configured = format!("{text}\n[cuda_maps]\ntimings = [{base}, {invalid}]");
+        assert!(parse_target_manifest(&configured).is_err());
+    }
+    let missing = format!("{text}\n[cuda_maps]\ntimings = [{}]", row(32, 1));
+    assert!(parse_target_manifest(&missing).is_err());
 }

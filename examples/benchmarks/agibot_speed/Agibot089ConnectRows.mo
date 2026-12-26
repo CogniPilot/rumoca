@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Connect constraint equations adapted from MuJoCo Warp 4.1.0, constraint.py and support.py.
 // Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 model Agibot089ConnectRows "Sparse body connect rows for the SONIC 089 closed loops"
   import Frames = Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics;
   import Spatial = Rumoca.Benchmarks.MuJoCo.Warp.SpatialGeometry;
@@ -19,6 +20,30 @@ model Agibot089ConnectRows "Sparse body connect rows for the SONIC 089 closed lo
         fusedMultiplyAdd(matrix[i, 1], localAnchor[1], matrix[i, 2]*localAnchor[2]));
     end for;
   end anchorPoint;
+
+  function pairInputs
+    input Real point1[3], point2[3], weight1, weight2;
+    output Real pair[4] "Gap in world axes and inverse translational weight";
+  algorithm
+    pair[1:3] := point1 - point2;
+    pair[4] := weight1 + weight2;
+  end pairInputs;
+
+  function advanceSupport "Merge both chains, keeping common ancestors once"
+    input Integer first, second, parent1, parent2;
+    output Integer next[3] "Current column and the two remaining chain heads";
+  algorithm
+    next[1] := max(first, second);
+    next[2] := if first == next[1] then parent1 else first;
+    next[3] := if second == next[1] then parent2 else second;
+  end advanceSupport;
+
+  function quaternionDof
+    input Integer jointType, jointStart, dof;
+    output Boolean rotation;
+  algorithm
+    rotation := jointType == 1 or (jointType == 0 and dof >= jointStart + 3);
+  end quaternionDof;
 
   function pointAxis
     input Real point[3], center[3], bodyVelocity[6], axis[6], derivative[6];
@@ -89,7 +114,13 @@ model Agibot089ConnectRows "Sparse body connect rows for the SONIC 089 closed lo
   input Real inverseWeight = 1, stepSize = 0.005, solref[2] = {0.02, 1};
   input Real solimp[5] = {0.9999, 0.9999, 0.001, 0.5, 2};
   input Boolean referenceSafe = true;
+  input Real weight1 = 1, weight2 = 0;
+  input Integer first = -1, second = -1, parent1 = -1, parent2 = -1;
+  input Integer jointType = 3, jointStart = 0, dof = 0;
   output Real anchor[3] = anchorPoint(position, orientation, localAnchor);
+  output Real pair[4] = pairInputs(point1, point2, weight1, weight2);
+  output Integer support[3] = advanceSupport(first, second, parent1, parent2);
+  output Boolean rotation = quaternionDof(jointType, jointStart, dof);
   output Real result[9] = column(axis, axisDerivative, axisBodyVelocity, point1, point2, center1, center2,
     bodyVelocity1, bodyVelocity2, accumulated, velocity, affects1, affects2, quaternionAxis);
   output Real row[7] = evaluate(gap, rowVelocity, accelerationShift, inverseWeight, stepSize, solref, solimp,

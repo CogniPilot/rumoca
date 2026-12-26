@@ -676,7 +676,7 @@ pub fn explicit_algebraic_assignment_complete_with_calls(
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> bool {
     algebraic_assignment_ownership_complete(problem)
-        && materialized_assignment_programs(problem, pure_calls).is_ok()
+        && materialized_assignment_programs(problem, pure_calls, false).is_ok()
 }
 
 fn algebraic_assignment_ownership_complete(problem: &solve::SolveProblem) -> bool {
@@ -759,6 +759,7 @@ type MaterializedAssignment = (Vec<solve::LinearOp>, rumoca_core::Span, Vec<usiz
 fn materialized_assignment_programs(
     problem: &solve::SolveProblem,
     pure_calls: Option<&solve::SolvePureCallTable>,
+    device: bool,
 ) -> Result<Vec<MaterializedAssignment>, Option<UnloweredRow>> {
     let assignments =
         ordered_exact_algebraic_assignments(&problem.continuous.refresh_owners).ok_or(None)?;
@@ -778,12 +779,16 @@ fn materialized_assignment_programs(
             return Err(None);
         };
         let span = block.program_span(0).ok_or(None)?;
-        let lowered = rumoca_eval_solve::lower_scalar_ops(
-            ops,
-            pure_calls,
-            rumoca_eval_solve::AssertionLowering::TypedCall,
-        )
-        .map_err(|refusal| Some(UnloweredRow { refusal, span }))?;
+        let lowered = if device && super::lane_execution::retains_device_matrix(ops) {
+            ops.clone()
+        } else {
+            rumoca_eval_solve::lower_scalar_ops(
+                ops,
+                pure_calls,
+                rumoca_eval_solve::AssertionLowering::TypedCall,
+            )
+            .map_err(|refusal| Some(UnloweredRow { refusal, span }))?
+        };
         programs.push((lowered, span, program.target_indices().to_vec()));
     }
     Ok(programs)
@@ -800,7 +805,7 @@ pub(super) fn unlowered_algebraic_assignment(
     if non_state_scalar_count(problem) == 0 || !algebraic_assignment_ownership_complete(problem) {
         return None;
     }
-    materialized_assignment_programs(problem, pure_calls)
+    materialized_assignment_programs(problem, pure_calls, false)
         .err()
         .flatten()
 }
@@ -1005,10 +1010,18 @@ pub(super) fn explicit_algebraic_assignment_block(
     problem: &solve::SolveProblem,
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> Result<Option<solve::ComputeBlock>, CodegenError> {
+    algebraic_assignment_block(problem, pure_calls, false)
+}
+
+fn algebraic_assignment_block(
+    problem: &solve::SolveProblem,
+    pure_calls: Option<&solve::SolvePureCallTable>,
+    device: bool,
+) -> Result<Option<solve::ComputeBlock>, CodegenError> {
     if non_state_scalar_count(problem) == 0 || !algebraic_assignment_ownership_complete(problem) {
         return Ok(unavailable_algebraic_assignment_block());
     }
-    materialized_assignment_programs(problem, pure_calls)
+    materialized_assignment_programs(problem, pure_calls, device)
         .ok()
         .map(materialize_output_assignments)
         .transpose()

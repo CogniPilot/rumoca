@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in MuJoCo Warp order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
   import Rumoca.Benchmarks.MuJoCo.ConstraintState;
+  import Rumoca.Benchmarks.MuJoCo.Warp.BinnedSum;
 
   constant Integer massIndexRadix = 4294967296
     "Places the packed inertia address above the 32-bit vector coordinate";
+
+  function usePreviousAcceleration "Select the source before accessing the per-DOF buffers"
+    input Integer activeRows;
+    input Boolean warmStart, smoothComputed;
+    output Boolean previous;
+  algorithm
+    previous := not smoothComputed or (warmStart and activeRows > 0);
+  end usePreviousAcceleration;
 
   function initialAccelerationElement "Choose the warm or smooth acceleration for a single DOF"
     input Real smooth, previous;
@@ -14,7 +24,7 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Boolean warmStart, smoothComputed;
     output Real acceleration;
   algorithm
-    acceleration := if not smoothComputed or (warmStart and activeRows > 0) then previous else smooth;
+    acceleration := if usePreviousAcceleration(activeRows, warmStart, smoothComputed) then previous else smooth;
   end initialAccelerationElement;
 
   function initialAcceleration "Choose the initial acceleration for non-discrete dynamics"
@@ -63,6 +73,24 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
       product[row] := massProductRow(mass, rowOffset, gather, x, row);
     end for;
   end massProduct;
+
+  function sparseJacobianResidual "Form one sparse Newton row in stored column order"
+    input Real coefficient[:];
+    input Integer column[size(coefficient, 1)] "Zero-based velocity coordinates";
+    input Real x[:];
+    input Integer entries;
+    input Real reference;
+    output Real residual;
+  algorithm
+    residual := 0;
+    for j in 1:size(coefficient, 1) loop
+      if j > entries then
+        break;
+      end if;
+      residual := fusedMultiplyAdd(coefficient[j], x[column[j] + 1], residual);
+    end for;
+    residual := residual - reference;
+  end sparseJacobianResidual;
 
   function jacobianProduct "Form dense row products using one ordered accumulation per row"
     input Real jacobian[:, :];
@@ -136,6 +164,20 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end if;
   end scalarConstraint;
 
+  function trackedConstraint "Evaluate a scalar row and report the two Newton state transitions"
+    input Real residual, inverseRegularization, frictionLoss;
+    input Boolean equalityRow, frictionRow;
+    input Integer previousState;
+    output Real force;
+    output Integer state;
+    output Boolean quadraticChanged, stateChanged;
+  algorithm
+    (force, state) := scalarConstraint(residual, inverseRegularization, frictionLoss,
+      equalityRow, frictionRow);
+    quadraticChanged := (previousState == ConstraintState.Quadratic) <> (state == ConstraintState.Quadratic);
+    stateChanged := previousState <> state;
+  end trackedConstraint;
+
   function scalarConstraints "Evaluate equality, dry friction, and unilateral row forces"
     input Real residual[:];
     input Real inverseRegularization[size(residual, 1)];
@@ -179,6 +221,66 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
       coneWeight := zeros(size(residual, 1));
     end if;
   end constraints;
+
+  function sparseConstraintForce "Gather the deterministic sparse JTDAJ block contributions for one DOF"
+    input Real jacobian[:], force[:];
+    input Integer column[size(jacobian, 1)];
+    input Integer rowOffset[size(force, 1)], rowWidth[size(force, 1)];
+    input Integer groupHead[size(force, 1)], groupRows[size(force, 1)];
+    input Integer groups, frictionRow, axis;
+    output Real generalizedForce;
+  protected
+    Real contribution[size(force, 1)], blockForce;
+    Integer head, members, first, width, count;
+    Boolean live;
+  algorithm
+    generalizedForce := if frictionRow >= 0 then force[frictionRow + 1] else 0;
+    contribution := zeros(size(force, 1));
+    count := 0;
+    for group in 1:size(groupHead, 1) loop
+      if group > groups then
+        break;
+      end if;
+      head := groupHead[group] + 1;
+      members := groupRows[group];
+      first := rowOffset[head];
+      width := rowWidth[head];
+      for j in 1:size(jacobian, 1) loop
+        if j > width then
+          break;
+        end if;
+        if column[first + j] == axis then
+          blockForce := 0;
+          live := false;
+          for k in 1:size(force, 1) loop
+            if k > members then
+              break;
+            end if;
+            live := live or force[head + k - 1] <> 0;
+            blockForce := fusedMultiplyAdd(jacobian[first + j + (k - 1)*width], force[head + k - 1], blockForce);
+          end for;
+          if live then
+            count := count + 1;
+            contribution[count] := blockForce;
+          end if;
+          break;
+        end if;
+      end for;
+    end for;
+    if count > 0 then
+      generalizedForce := generalizedForce + BinnedSum.sum(contribution, count);
+    end if;
+  end sparseConstraintForce;
+
+  function deterministicGradientNorm "Round the sum of squared gradient entries as Warp's deterministic atomics"
+    input Real gradient[:];
+    output Real norm;
+  protected
+    Real squares[size(gradient, 1)];
+  algorithm
+    squares := gradient .* gradient;
+    norm := BinnedSum.sum(squares);
+  end deterministicGradientNorm;
 
   function gradientElement "Subtract the smooth and constraint forces in Warp order"
     input Real massAcceleration, smoothForce, generalizedForce;
@@ -397,7 +499,7 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Real massAcceleration, smoothForce, gradientValue, gradientScale;
     output Real force;
   algorithm
-    force := fusedMultiplyAdd(-gradientScale, gradientValue, massAcceleration - smoothForce);
+    force := fusedMultiplyAdd(gradientScale, -gradientValue, massAcceleration - smoothForce);
   end recoverForceElement;
 
   function recoverForce "Recover generalized constraint force from the scaled gradient"
@@ -414,6 +516,25 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end for;
   end recoverForce;
 
+  function convergenceMetrics "Scaled criteria available before loading the Newton decrement"
+    input Real inertia, improvement, gradientSquared;
+    output Real values[3];
+  algorithm
+    values := {inertia*improvement, inertia*sqrt(gradientSquared), inertia*0.5};
+  end convergenceMetrics;
+
+  function convergedFromMetrics "Test the scaled criteria in the sparse solver's evaluation order"
+    input Real values[3];
+    input Real alpha, tolerance, decrement;
+    output Boolean done;
+  protected
+    Real modelImprovement;
+  algorithm
+    modelImprovement := values[3]*decrement;
+    done := (values[1] < tolerance and values[1] > 0)
+      or values[2] < tolerance or alpha == 0 or modelImprovement < tolerance;
+  end convergedFromMetrics;
+
   function converged "Check Warp's Newton stopping criteria after a line-search step"
     input Real inertia;
     input Real gradientSquared;
@@ -422,16 +543,9 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Real alpha;
     input Real tolerance;
     output Boolean done;
-  protected
-    Real scaledImprovement;
-    Real gradientNorm;
-    Real modelImprovement;
   algorithm
-    scaledImprovement := inertia*improvement;
-    gradientNorm := inertia*sqrt(gradientSquared);
-    modelImprovement := (inertia*0.5)*decrement;
-    done := alpha == 0 or (scaledImprovement > 0 and scaledImprovement < tolerance)
-      or gradientNorm < tolerance or modelImprovement < tolerance;
+    done := convergedFromMetrics(convergenceMetrics(inertia, improvement, gradientSquared),
+      alpha, tolerance, decrement);
   end converged;
 
 protected

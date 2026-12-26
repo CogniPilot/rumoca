@@ -21,6 +21,7 @@ rumoca-ir-flat = { workspace = true }
 rumoca-ir-galec = { workspace = true }
 rumoca-ir-solve = { workspace = true }
 rumoca-pass-workspace = { workspace = true }
+rumoca-pass-schedule = { workspace = true }
 rumoca-phase-solve = { workspace = true }
 rumoca-eval-dae = { workspace = true }
 self_cell = { workspace = true }

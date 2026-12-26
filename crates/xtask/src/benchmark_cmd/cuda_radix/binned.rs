@@ -24,6 +24,9 @@ pub(crate) struct BinnedArgs {
     /// Optional Warp 1.20.1 native library used only to compare replay outputs.
     #[arg(long, requires = "check")]
     reference_warp: Option<PathBuf>,
+    /// Use the fixed-width Modelica carry and alignment equations.
+    #[arg(long)]
+    aligned_bins: bool,
     /// Read kernel symbols from the standalone CUDA modules.
     #[arg(long, default_value = "readelf")]
     readelf: PathBuf,
@@ -31,21 +34,26 @@ pub(crate) struct BinnedArgs {
 
 fn emit_owners(
     root: &Path,
-    args: &Args,
+    args: &BinnedArgs,
     fixture: &Path,
     build: &Path,
     generated: &Path,
 ) -> Result<()> {
+    let reducer = if args.aligned_bins {
+        "WarpBinnedAligned"
+    } else {
+        "WarpBinnedReduce"
+    };
     for (name, model, precision) in [
         ("encoding", "WarpBinnedEncoding", CallPrecision::Binary32),
-        ("reduce", "WarpBinnedReduce", CallPrecision::Binary32),
+        ("reduce", reducer, CallPrecision::Binary32),
         ("round", "WarpBinnedRound", CallPrecision::Binary64),
         ("apply", "WarpBinnedApply", CallPrecision::Binary32),
     ] {
         let output = build.join(name);
         let header = compile_resident_owners(
             root,
-            args,
+            &args.device,
             fixture,
             &output,
             model,
@@ -77,8 +85,29 @@ fn emit_schedule(root: &Path, args: &Args, fixture: &Path, output: &Path) -> Res
     fs::write(integers, format!("{expressions}\n{template}"))?;
     compile_model(root, args, output, fixture, "WarpScatterIntegers")?;
     let generated = output.join("generated");
+    stage_bridges(root, &generated)
+}
+
+/// Both resident gradient kernels use the same generated arithmetic and device bridges.
+pub(crate) fn stage_gradient_headers(root: &Path, binned: &Path, generated: &Path) -> Result<()> {
+    fs::create_dir_all(generated)?;
+    for owner in ["encoding", "reduce", "round", "apply"] {
+        let name = format!("binned_{owner}.cuh");
+        let source = binned.join("generated").join(&name);
+        fs::copy(&source, generated.join(name)).with_context(|| {
+            format!(
+                "build {} with cargo xtask verify cuda-binned",
+                source.display()
+            )
+        })?;
+    }
+    stage_bridges(root, generated)
+}
+
+fn stage_bridges(root: &Path, generated: &Path) -> Result<()> {
+    let shared = super::scatter_fixtures(root);
     for path in ["binned_reduce_operators.cuh", "binned_apply_warp.cu"] {
-        fs::copy(fixture.join(path), generated.join(path))?;
+        fs::copy(shared.join(path), generated.join(path))?;
     }
     Ok(())
 }
@@ -109,7 +138,7 @@ pub(crate) fn run(root: &Path, args: &BinnedArgs) -> Result<()> {
     let fixture = root.join("examples/benchmarks/agibot_speed");
     let output = create_build(device)?;
     emit_schedule(root, device, &fixture, &output)?;
-    emit_owners(root, device, &fixture, &output, &output.join("generated"))?;
+    emit_owners(root, args, &fixture, &output, &output.join("generated"))?;
     build_stage(device, &output, "reduce", &[])?;
     build_stage(device, &output, "apply", &["--fmad=false"])?;
     checked(

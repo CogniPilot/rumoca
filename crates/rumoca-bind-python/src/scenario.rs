@@ -11,7 +11,6 @@ use std::time::Instant;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use rumoca_compile::compile::Session as CompileSession;
 use rumoca_compile::scenario::{
     ScenarioConfigFile, ScenarioTask, parse_scenario_config_file, resolve_scenario_codegen_target,
 };
@@ -28,7 +27,8 @@ use crate::error::{ApiError, ApiResult};
 use crate::path_string;
 use crate::result::Result as SimPyResult;
 use crate::{
-    compile_source_in_session, json_value_to_py, render_target_files, resolve_source_root_paths,
+    CompileSession, Source, compile_source_in_session, json_value_to_py, render_target_files,
+    resolve_source_root_paths,
 };
 
 #[derive(Default)]
@@ -146,9 +146,14 @@ pub(crate) fn codegen_file_in_session(
     let source = fs::read_to_string(path)
         .map_err(|e| ApiError::Compile(format!("Failed to read {path}: {e}")))?;
     let roots = merged_code_generation_roots(session_roots, roots);
-    let (result, compiled_model) =
-        compile_source_in_session(session, &source, Some(model_name), path, &roots)
-            .map_err(|e| ApiError::Compile(e.0))?;
+    let (result, compiled_model) = compile_source_in_session(
+        session,
+        &source,
+        Some(model_name),
+        Source::File(path),
+        &roots,
+    )
+    .map_err(|e| ApiError::Compile(e.0))?;
     let files = render_target_files(&result, &compiled_model, target)?;
     CodegenResult::new(target.to_string(), files)
         .save_all_to(output)
@@ -180,7 +185,7 @@ fn run_codegen_scenario(
         session,
         &source,
         Some(&model_name),
-        &model_path.to_string_lossy(),
+        Source::File(&model_path.to_string_lossy()),
         &roots,
     )
     .map_err(|e| ApiError::Compile(e.0))?;
@@ -222,7 +227,7 @@ fn run_simulation_scenario(
         .map_err(|e| ApiError::Compile(format!("Load simulation config: {e}")))?;
     apply_simulation_overrides(&mut config, &overrides)?;
     if config.requires_scheduled_loop() {
-        return run_scheduled_simulation(config, base, session.user_numerics());
+        return run_scheduled_simulation(config, base, session.compiler.user_numerics());
     }
     run_batch_simulation(session, session_roots, base, config, overrides)
 }
@@ -247,7 +252,7 @@ fn run_batch_simulation(
         session,
         &source,
         Some(&model_config.name),
-        &model_path.to_string_lossy(),
+        Source::File(&model_path.to_string_lossy()),
         &roots,
     )
     .map_err(|e| ApiError::Compile(e.0))?;

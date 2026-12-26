@@ -1276,13 +1276,13 @@ impl SourceRootActivityRecord {
 #[derive(Debug, Clone)]
 struct SourceSetNamespaceQueryCache {
     signature: SourceSetClassGraphSignature,
-    cache: NamespaceCompletionCache,
+    cache: Arc<NamespaceCompletionCache>,
 }
 
 #[derive(Debug, Clone)]
 struct OrphanNamespaceQueryCache {
     signature: SummarySignature,
-    cache: NamespaceCompletionCache,
+    cache: Arc<NamespaceCompletionCache>,
 }
 
 #[derive(Debug, Clone)]
@@ -1293,7 +1293,8 @@ struct DetachedSourceRootDocument {
 
 #[derive(Debug, Clone, Default)]
 struct SourceRootNamespaceCache {
-    merged_cache: Option<NamespaceCompletionCache>,
+    merged_cache: Option<Arc<NamespaceCompletionCache>>,
+    validated_revision: Option<RevisionId>,
     source_set_caches: IndexMap<SourceSetId, SourceSetNamespaceQueryCache>,
     merged_source_set_signatures: IndexMap<SourceSetId, SourceSetClassGraphSignature>,
     orphan_signature: SummarySignature,
@@ -1323,11 +1324,13 @@ impl SourceRootNamespaceCache {
 
     fn store_merged_cache(
         &mut self,
-        cache: NamespaceCompletionCache,
+        cache: Arc<NamespaceCompletionCache>,
+        revision: RevisionId,
         source_set_signatures: IndexMap<SourceSetId, SourceSetClassGraphSignature>,
         orphan_signature: SummarySignature,
     ) {
         self.merged_cache = Some(cache);
+        self.validated_revision = Some(revision);
         self.merged_source_set_signatures = source_set_signatures;
         self.orphan_signature = orphan_signature;
     }
@@ -1444,6 +1447,10 @@ impl AstQueryState {
             &other.class_component_members_query_cache,
         );
         merge_index_map_missing(&mut self.file_outline_cache, &other.file_outline_cache);
+        self.merge_workspace_symbols(other);
+    }
+
+    fn merge_workspace_symbols(&mut self, other: &Self) {
         match (
             self.workspace_symbol_query_cache.as_mut(),
             other.workspace_symbol_query_cache.as_ref(),

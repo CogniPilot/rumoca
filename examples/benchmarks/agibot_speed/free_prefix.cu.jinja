@@ -1,3 +1,33 @@
 #include "free_prefix_owners.cuh"
 
+{% if model_name == "Agibot089EulerKinematics" %}
+#define RMC_BADQACC_LIMIT 1e10f
+#define RMC_BADQACC_FLAG (1u << 12)
+{% elif model_name == "Agibot089Broadphase" %}
+#include "warp_launch_abi.cuh"
+#define SONIC_PINNED_BROADPHASE_ABI
+{% endif %}
 #include "free_prefix_schedule.cuh"
+{% if model_name == "Agibot089EulerKinematics" %}
+// Packed launch adapted from MuJoCo Warp 4.1.0 derivative.py, _qderiv_actuator_passive.
+// Copyright 2025 The Newton Developers. Copyright 2026 CogniPilot Foundation.
+// SPDX-License-Identifier: Apache-2.0
+extern "C" __global__ __launch_bounds__(256)
+void Agibot089ImplicitfastMass(
+    const float* step, const int* diagonal_dof, const float* linear, const float* polynomial,
+    const float* velocity, const float* mass, float* output, int* status, unsigned worlds)
+{
+    const unsigned lane = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned world = lane / mass_width;
+    if (world >= worlds)
+        return;
+    const int index = diagonal_dof[lane % mass_width];
+    const bool diagonal = index >= 0;
+    const unsigned dof = diagonal ? index : 0;
+    const void* inputs[] = {mass + lane, step, linear + dof, polynomial + 2 * dof,
+                            velocity + world * coordinates + dof, &diagonal};
+    void* outputs[] = {output + lane};
+    if (RMC_EULER_IMPLICITFAST_MASS(inputs, outputs, nullptr))
+        atomicExch(status + world, -1);
+}
+{% endif %}

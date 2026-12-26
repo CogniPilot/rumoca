@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+// Follow the PyTorch foreach norm chunk and lane order, then reduce the
+// stacked tensor norms independently for each network.
+static constexpr unsigned clip_chunk = 65536;
+
+__device__ inline float clip_block(float x)
+{
+    __shared__ float warps[16];
+    const unsigned t = threadIdx.x;
+    x = row_sum(x, 32);
+    if (t % 32 == 0) warps[t / 32] = x;
+    __syncthreads();
+    return row_sum(t < 16 ? warps[t] : 0.0f, 32);
+}
+
+extern "C" __global__ void mlp_norm_tensors(
+    const float *partials, float *norms, unsigned stride)
+{
+    const unsigned t = threadIdx.x;
+    const float sum = clip_block(t < stride ? partials[blockIdx.x * stride + t] : 0.0f);
+    if (!t) norms[blockIdx.x] = norm_root(sum);
+}
+
+extern "C" __global__ void mlp_norm_total(
+    const float *norms, float *total, unsigned count)
+{
+    const unsigned t = threadIdx.x;
+    float sum = t < 8 ? norm_sq(0.0f, norms[t]) : 0.0f;
+    // The ninth actor tensor has a separate accumulator in the stacked norm.
+    if (!t && count == 9) sum = add(sum, norm_sq(0.0f, norms[8]));
+    sum = row_sum(sum, 8);
+    if (!t) *total = norm_root(sum);
+}
+
+{% for n in [8, 9] %}
+extern "C" __global__ void mlp_norm_chunks_{{ n }}(
+    {% for i in range(n) %}const float *g{{ i }}, {% endfor %}
+    float *partials{% for i in range(n) %}, unsigned n{{ i }}{% endfor %})
+{
+    const unsigned stride = gridDim.x / {{ n }};
+    const unsigned tensor = blockIdx.x / stride;
+    const unsigned begin = (blockIdx.x % stride) * clip_chunk;
+    const float *g = nullptr;
+    unsigned length = 0;
+    {% for i in range(n) %}
+    if (tensor == {{ i }}) { g = g{{ i }}; length = n{{ i }}; }
+    {% endfor %}
+    const bool packed = length % 4 == 0;
+    float acc[4] = {};
+    for (unsigned base = begin; base < begin + clip_chunk && base < length; base += 4 * blockDim.x) {
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j) {
+            const unsigned i = base + (packed ? 4 * threadIdx.x + j : threadIdx.x + blockDim.x * j);
+            if (i < length) acc[j] = norm_sq(acc[j], g[i]);
+        }
+    }
+    float sum = 0;
+    #pragma unroll
+    for (unsigned j = 0; j < 4; ++j) sum = add(sum, acc[j]);
+    sum = clip_block(sum);
+    if (!threadIdx.x) partials[blockIdx.x] = sum;
+}
+
+extern "C" __global__ void mlp_clip_scale_{{ n }}(
+    {% for i in range(n) %}const float *g{{ i }}, {% endfor %}
+    {% for i in range(n) %}float *y{{ i }}, {% endfor %}
+    const float *total{% for i in range(n) %}, unsigned n{{ i }}{% endfor %})
+{
+    const unsigned stride = gridDim.x / {{ n }};
+    const unsigned tensor = blockIdx.x / stride;
+    const unsigned begin = (blockIdx.x % stride) * clip_chunk;
+    const float *g = nullptr;
+    float *y = nullptr;
+    unsigned length = 0;
+    {% for i in range(n) %}
+    if (tensor == {{ i }}) { g = g{{ i }}; y = y{{ i }}; length = n{{ i }}; }
+    {% endfor %}
+    for (unsigned i = begin + threadIdx.x; i < begin + clip_chunk && i < length; i += blockDim.x)
+        y[i] = clip(g[i], *total);
+}
+{% endfor %}

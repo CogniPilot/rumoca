@@ -81,7 +81,8 @@ def emit_resident_operators(args, fixture, target_name, prefix, signatures, resu
     scalar_binary_operators = scalar_binary_operators or {}
     args.output = args.output.resolve()
     args.output.mkdir()
-    operators = Path(__file__).with_name("resident_operators.cuh.jinja").read_text()
+    shared = Path(__file__).resolve().parents[3] / "crates/rumoca-exec-cuda/templates/newton"
+    operators = (shared / "resident_operators.cuh.jinja").read_text()
     generated = emit_cuda(
         args, fixture, target_name,
         {"operators.json": '{{ typed_pure_calls.owners|tojson }}', "resident_operators.cuh": operators}

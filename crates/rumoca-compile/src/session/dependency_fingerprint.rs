@@ -1,5 +1,5 @@
 use indexmap::{IndexMap, IndexSet};
-use rumoca_core::DefId;
+use rumoca_core::{DefId, dependency_first_sccs};
 use rumoca_ir_ast as ast;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -268,8 +268,44 @@ impl DependencyFingerprintCache {
     }
 
     pub(crate) fn model_fingerprint(&mut self, model_name: &str) -> Fingerprint {
-        let mut visiting = IndexSet::new();
-        self.model_fingerprint_recursive(model_name, &mut visiting)
+        if let Some(&fingerprint) = self.model_fingerprints.get(model_name) {
+            return fingerprint;
+        }
+        if self.class_deps.get(model_name).is_none_or(|deps| {
+            deps.iter()
+                .all(|dep| self.model_fingerprints.contains_key(dep))
+        }) {
+            let hash = self.class_fingerprint(model_name);
+            self.model_fingerprints.insert(model_name.to_owned(), hash);
+            return hash;
+        }
+        let (names, edges) =
+            uncached_dependencies(model_name, &self.class_deps, &self.model_fingerprints);
+        let components = dependency_first_sccs(&edges)
+            .expect("all dependency indices come from the same reachable class set");
+        for component in components {
+            if component.recursive {
+                // Hash every member and every outgoing dependency before publishing any
+                // member. A back edge alone cannot stand for the source it points to.
+                let mut members: Vec<_> = component.members.iter().map(|&i| names[i]).collect();
+                members.sort_unstable();
+                let mut cycle = blake3::Hasher::new();
+                cycle.update(b"rumoca-dependency-cycle-v2");
+                for name in &members {
+                    cycle.update(&self.class_fingerprint(name));
+                }
+                for name in members {
+                    let fingerprint = cycle.clone().update(name.as_bytes()).finalize();
+                    self.model_fingerprints
+                        .insert(name.to_owned(), *fingerprint.as_bytes());
+                }
+            } else {
+                let name = names[component.members[0]];
+                let hash = self.class_fingerprint(name);
+                self.model_fingerprints.insert(name.to_owned(), hash);
+            }
+        }
+        self.model_fingerprints[model_name]
     }
 
     pub(crate) fn class_dependencies(&self) -> &IndexMap<String, IndexSet<String>> {
@@ -372,21 +408,7 @@ impl DependencyFingerprintCache {
         reverse_deps
     }
 
-    fn model_fingerprint_recursive(
-        &mut self,
-        model_name: &str,
-        visiting: &mut IndexSet<String>,
-    ) -> Fingerprint {
-        if let Some(fingerprint) = self.model_fingerprints.get(model_name) {
-            return *fingerprint;
-        }
-        if !visiting.insert(model_name.to_string()) {
-            let mut hasher = blake3::Hasher::new();
-            hasher.update(b"rumoca-model-fingerprint-cycle-v1");
-            hasher.update(model_name.as_bytes());
-            return *hasher.finalize().as_bytes();
-        }
-
+    fn class_fingerprint(&self, model_name: &str) -> Fingerprint {
         let own_hash = self
             .class_hashes
             .get(model_name)
@@ -400,7 +422,7 @@ impl DependencyFingerprintCache {
         let mut deps = self
             .class_deps
             .get(model_name)
-            .map(|set| set.iter().cloned().collect::<Vec<_>>())
+            .map(|set| set.iter().collect::<Vec<_>>())
             .unwrap_or_default();
         deps.sort_unstable();
 
@@ -409,16 +431,35 @@ impl DependencyFingerprintCache {
         hasher.update(model_name.as_bytes());
         hasher.update(&own_hash);
         for dep in deps {
-            let dep_hash = self.model_fingerprint_recursive(&dep, visiting);
             hasher.update(dep.as_bytes());
-            hasher.update(&dep_hash);
+            // Only edges inside the current cycle are still unpublished.
+            // Their targets are part of the same group digest.
+            hasher.update(self.model_fingerprints.get(dep).unwrap_or(&[0; 32]));
         }
-        let fingerprint = *hasher.finalize().as_bytes();
-        visiting.shift_remove(model_name);
-        self.model_fingerprints
-            .insert(model_name.to_string(), fingerprint);
-        fingerprint
+        *hasher.finalize().as_bytes()
     }
+}
+
+/// Stop at warm dependencies. Edges point to indices minted by this traversal.
+fn uncached_dependencies<'a>(
+    root: &'a str,
+    deps: &'a IndexMap<String, IndexSet<String>>,
+    known: &IndexMap<String, Fingerprint>,
+) -> (IndexSet<&'a str>, Vec<Vec<usize>>) {
+    let mut names = IndexSet::from([root]);
+    let mut edges = Vec::new();
+    while edges.len() < names.len() {
+        let name = names[edges.len()];
+        let next = deps
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|dep| !known.contains_key(dep.as_str()))
+            .map(|dep| names.insert_full(dep.as_str()).0)
+            .collect();
+        edges.push(next);
+    }
+    (names, edges)
 }
 
 fn class_source_fingerprint(
@@ -778,6 +819,34 @@ mod tests {
             Some(&IndexSet::from(["Icons.ExamplesPackage".to_string()])),
             "a nested target must inherit dependencies declared by its exact DefId ancestors"
         );
+    }
+
+    #[test]
+    fn cyclic_dependencies_do_not_depend_on_the_first_query() {
+        let graph = [("A", 1, &["B"][..]), ("B", 2, &["A"][..])];
+        let mut first = cache_with_classes(&graph);
+        let mut second = cache_with_classes(&graph);
+        first.model_fingerprint("A");
+        assert_eq!(first.model_fingerprint("B"), second.model_fingerprint("B"));
+        assert_eq!(first.model_fingerprint("A"), second.model_fingerprint("A"));
+        assert_ne!(first.model_fingerprint("A"), first.model_fingerprint("B"));
+    }
+
+    #[test]
+    fn changes_reach_every_cycle_member_and_their_consumers() {
+        let mut cache = cache_with_classes(&[
+            ("A", 1, &["B", "Input"]),
+            ("B", 2, &["C"]),
+            ("C", 3, &["A"]),
+            ("Input", 4, &[]),
+            ("Root", 5, &["B"]),
+        ]);
+        let models = ["A", "B", "C", "Root"];
+        let initial = models.map(|name| cache.model_fingerprint(name));
+        cache.merge_from(&cache_with_classes(&[("Input", 6, &[])]));
+        for (name, old) in models.into_iter().zip(initial) {
+            assert_ne!(old, cache.model_fingerprint(name), "{name}");
+        }
     }
 
     #[test]

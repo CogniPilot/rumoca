@@ -52,6 +52,73 @@ fn in_memory_source_root_text_reaches_checked_dae_provenance() {
 }
 
 #[test]
+fn replacing_source_root_tracks_open_members_even_when_attached_files_match() {
+    let uri = "external/Overlay.mo";
+    let reload = |session: &mut Session, include_open| {
+        let mut files = vec![parse_source_document(
+            "package Other end Other;",
+            "external/Other.mo",
+        )];
+        if include_open {
+            files.push(parse_source_document(
+                "package Overlay model Disk end Disk; end Overlay;",
+                uri,
+            ));
+        }
+        let inserted =
+            session.replace_in_memory_source_set("external", SourceRootKind::External, files, None);
+        assert_eq!(inserted, 1);
+    };
+    let mut session = Session::default();
+    reload(&mut session, false);
+    assert!(
+        session
+            .update_document(uri, "package Overlay model Live end Live; end Overlay;")
+            .is_none()
+    );
+    assert!(
+        session
+            .namespace_index_query("Overlay.")
+            .unwrap()
+            .is_empty()
+    );
+    let before = session.snapshot();
+    let revision = session.revision();
+    reload(&mut session, true);
+    assert_ne!(session.revision(), revision);
+    let live = session.namespace_index_query("Overlay.").unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].0, "Live");
+    let during = session.snapshot();
+    assert_eq!(during.namespace_index_query("Overlay.").unwrap(), live);
+    assert!(before.namespace_index_query("Overlay.").unwrap().is_empty());
+
+    // Hydration from attached files must preserve the live overlay.
+    assert!(session.sync_source_root_semantic_summary_cache(
+        "external",
+        Path::new("external"),
+        None
+    ));
+    assert_eq!(session.namespace_index_query("Overlay.").unwrap(), live);
+    let revision = session.revision();
+    reload(&mut session, true);
+    assert_eq!(session.revision(), revision);
+    reload(&mut session, false);
+    assert_ne!(session.revision(), revision);
+    assert!(!session.is_source_root_backed_document(uri));
+    assert!(
+        session
+            .namespace_index_query("Overlay.")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(during.namespace_index_query("Overlay.").unwrap(), live);
+    assert!(session.get_document(uri).is_some());
+    session.remove_document(uri);
+    assert!(session.get_document(uri).is_none());
+}
+
+#[test]
 fn removing_live_source_root_document_restores_latest_detached_source_root_document() {
     let mut session = Session::default();
     let uri = "external/Lib.mo";
@@ -213,10 +280,8 @@ fn detached_workspace_source_root_edits_mark_workspace_source_root_for_refresh()
         "body-only edits should not accumulate dirty class prefixes"
     );
 
-    session.update_document(
-        uri,
-        "within NewFolder;\nmodel Test\n  Real x;\n  Real y;\nend Test;\n",
-    );
+    let updated = "within NewFolder;\nmodel Test\n  Real x;\n  Real y;\nend Test;\n";
+    session.update_document(uri, updated);
     assert!(
         source_set_record(&session, "workspace").needs_refresh,
         "editing an already-detached workspace source-root document should mark the source root dirty"
@@ -243,16 +308,15 @@ fn detached_workspace_source_root_edits_mark_workspace_source_root_for_refresh()
         "no subtree reindex should be completed before the refresh runs"
     );
 
-    let refreshed = parse_definition(
-        "within NewFolder;\nmodel Test\n  Real x;\n  Real y;\nend Test;\n",
-        uri,
-    );
-    session.replace_parsed_source_set(
-        "workspace",
-        SourceRootKind::Workspace,
-        vec![(uri.to_string(), refreshed)],
-        Some(uri),
-    );
+    let refresh = |session: &mut Session| {
+        session.replace_parsed_source_set(
+            "workspace",
+            SourceRootKind::Workspace,
+            vec![(uri.to_string(), parse_definition(updated, uri))],
+            Some(uri),
+        );
+    };
+    refresh(&mut session);
 
     let completed_status = session
         .source_root_status("workspace")
@@ -269,6 +333,13 @@ fn detached_workspace_source_root_edits_mark_workspace_source_root_for_refresh()
             dirty_class_prefixes: vec!["NewFolder.Test".to_string(), "NewFolder".to_string()],
         }),
         "refresh completion should retain the last completed subtree reindex summary"
+    );
+    let revision = session.revision();
+    refresh(&mut session);
+    assert_eq!(session.revision(), revision);
+    assert_eq!(
+        session.source_root_status("workspace"),
+        Some(completed_status)
     );
 }
 
