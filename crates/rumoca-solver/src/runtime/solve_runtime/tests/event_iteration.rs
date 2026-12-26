@@ -1,3 +1,4 @@
+use super::super::test_kernels::event_batches::EventBatchBackend;
 use super::*;
 
 #[test]
@@ -62,29 +63,35 @@ fn structured_discrete_map_updates_every_target_through_the_runtime_adapter() {
         .problem
         .validate_shape_contract()
         .expect("compact structured update satisfies the Solve contract");
-    let runtime = SolveRuntime::new_fixture(&model).expect("structured runtime should prepare");
-    let mut y = Vec::new();
-    let mut p = vec![0.0; 2];
-    let event_pre_p = p.clone();
+    let backend = Rc::new(EventBatchBackend::default());
+    for runtime in [
+        SolveRuntime::new_fixture(&model).unwrap(),
+        SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap(),
+    ] {
+        let mut y = Vec::new();
+        let mut p = vec![0.0; 2];
+        let event_pre_p = p.clone();
 
-    runtime
-        .apply_projected_event_update(
-            ProjectedEventUpdateInput {
-                y: &mut y,
-                p: &mut p,
-                t: 1.0,
-                tol: 1.0e-12,
-                event_pre_y: &[],
-                event_pre_p: &event_pre_p,
-                max_iters: 4,
-                row_filter: EventUpdateRowFilter::All,
-                root_relation_overrides: &mut Vec::new(),
-            },
-            |_, _| Ok(false),
-        )
-        .expect("structured discrete fixed point should settle");
+        runtime
+            .apply_projected_event_update(
+                ProjectedEventUpdateInput {
+                    y: &mut y,
+                    p: &mut p,
+                    t: 1.0,
+                    tol: 1.0e-12,
+                    event_pre_y: &[],
+                    event_pre_p: &event_pre_p,
+                    max_iters: 4,
+                    row_filter: EventUpdateRowFilter::All,
+                    root_relation_overrides: &mut Vec::new(),
+                },
+                |_, _| Ok(false),
+            )
+            .expect("structured discrete fixed point should settle");
 
-    assert_eq!(p, vec![7.0, 7.0]);
+        assert_eq!(p, vec![7.0, 7.0]);
+    }
+    assert!(backend.calls.get() >= 2);
     assert!(model.problem.discrete.rhs.is_empty());
 }
 
@@ -1226,38 +1233,46 @@ fn refresh_plan_does_not_let_residual_target_shadow_assignment_row() {
 #[test]
 fn discrete_gather_retries_after_relation_refresh_and_preserves_settled_faults() {
     for index in [0.0, 3.0] {
-        let (runtime, initial_y, parameters) = discrete_gather_retry_fixture(index);
-        let mut p = parameters;
-        let pre = p.clone();
-        let outcome = runtime.apply_projected_event_update(
-            ProjectedEventUpdateInput {
-                y: &mut initial_y.clone(),
-                p: &mut p,
-                t: 0.0,
-                tol: 1e-12,
-                event_pre_y: &initial_y,
-                event_pre_p: &pre,
-                max_iters: 8,
-                row_filter: EventUpdateRowFilter::All,
-                root_relation_overrides: &mut Vec::new(),
-            },
-            |_, _| Ok(false),
-        );
-        if index == 0.0 {
-            outcome.expect("refresh the stale relation before rejecting the inactive gather");
-            assert_eq!(p[3], 7.0);
-        } else {
-            assert!(matches!(
-                outcome,
-                Err(RuntimeSolveError::SourceFault { .. })
-            ));
+        let model = discrete_gather_retry_fixture(index);
+        let backend = Rc::new(EventBatchBackend::default());
+        for runtime in [
+            SolveRuntime::new_fixture(&model).unwrap(),
+            SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap(),
+        ] {
+            let initial_y = model.initial_y.to_vec();
+            let mut p = model.parameters.to_vec();
+            let pre = p.clone();
+            let outcome = runtime.apply_projected_event_update(
+                ProjectedEventUpdateInput {
+                    y: &mut initial_y.clone(),
+                    p: &mut p,
+                    t: 0.0,
+                    tol: 1e-12,
+                    event_pre_y: &initial_y,
+                    event_pre_p: &pre,
+                    max_iters: 8,
+                    row_filter: EventUpdateRowFilter::All,
+                    root_relation_overrides: &mut Vec::new(),
+                },
+                |_, _| Ok(false),
+            );
+            if index == 0.0 {
+                outcome.expect("refresh the stale relation before rejecting the inactive gather");
+                assert_eq!(p[3], 7.0);
+            } else {
+                assert!(matches!(
+                    outcome,
+                    Err(RuntimeSolveError::SourceFault { .. })
+                ));
+            }
         }
+        assert!(backend.calls.get() > 0);
     }
 }
 
 /// The discrete-gather fixture for an inactive gather whose stale relation
 /// memory is refreshed once before the source fault is retried.
-fn discrete_gather_retry_fixture(index: f64) -> (SolveRuntime, Vec<f64>, Vec<f64>) {
+fn discrete_gather_retry_fixture(index: f64) -> solve::SolveModel {
     let mut model = event_relation_cascade_model();
     model.parameters = vec![0.0, 0.0, 1.0, -9.0].into();
     model.problem.solve_layout.compiled_parameter_len = 4;
@@ -1335,6 +1350,5 @@ fn discrete_gather_retry_fixture(index: f64) -> (SolveRuntime, Vec<f64>, Vec<f64
     model.problem.discrete.integrator_history_effects =
         vec![solve::IntegratorHistoryEffect::Preserve; 2];
     model.problem.discrete.clock_owners = vec![None; 2];
-    let runtime = SolveRuntime::new_fixture(&model).unwrap();
-    (runtime, model.initial_y.to_vec(), model.parameters.to_vec())
+    model
 }

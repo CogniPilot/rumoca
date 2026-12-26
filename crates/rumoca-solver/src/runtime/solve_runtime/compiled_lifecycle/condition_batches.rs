@@ -1,9 +1,40 @@
-//! Issue one private call for scalar rows sharing the same event snapshot.
+//! Issue one private call for ordered writes sharing the same event snapshot.
 use super::root_batches::NumericBatch;
 use super::*;
 
 #[derive(Clone)]
-pub(in crate::runtime::solve_runtime) struct DiscreteBatch(NumericBatch);
+pub(in crate::runtime::solve_runtime) struct DiscreteBatch {
+    batch: NumericBatch,
+    targets: Box<[solve::ScalarSlot]>,
+}
+
+#[derive(Clone, Copy)]
+struct Write {
+    program: usize,
+    offset: usize,
+    target: solve::ScalarSlot,
+    pre: solve::DiscreteEventPreMode,
+}
+
+impl Write {
+    fn scalar(
+        discrete: &solve::DiscreteSolveSystem,
+        rhs: &PreparedScalarProgramBlock,
+        row: usize,
+    ) -> Option<Self> {
+        let (program, offset) = rhs.row_output_position(row)?;
+        Some(Self {
+            program,
+            offset,
+            target: discrete.update_targets[row],
+            pre: discrete.pre_modes[row],
+        })
+    }
+
+    fn follows(&self) -> bool {
+        self.pre == solve::DiscreteEventPreMode::FollowCurrent
+    }
+}
 
 impl DiscreteBatch {
     pub(super) fn prepare(
@@ -21,33 +52,34 @@ impl DiscreteBatch {
                     discrete.clock_owners[row],
                 )
         });
+        let Some(writes) = rows
+            .map(|row| Write::scalar(discrete, rhs, row))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
         // Only this mode is admitted by every filter that advances buffers.
-        if rows
-            .clone()
-            .any(|row| discrete.pre_modes[row] != solve::DiscreteEventPreMode::FollowCurrent)
-        {
+        if !writes.iter().all(Write::follows) {
             return Ok(None);
         }
-        Self::from_rows(discrete, rhs, rows, code, backend)
+        Self::from_rows(rhs, writes, code, backend)
     }
 
     fn from_rows(
-        discrete: &solve::DiscreteSolveSystem,
         rhs: &PreparedScalarProgramBlock,
-        rows: impl Iterator<Item = usize>,
+        writes: impl IntoIterator<Item = Write>,
         code: &CompiledPrograms,
         backend: &dyn SolveExecutionBackend,
     ) -> Result<Option<Self>, EvalSolveError> {
         let mut groups: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
-        for row in rows {
-            let Some((program, offset)) = rhs.row_output_position(row) else {
-                return Ok(None);
-            };
-            // Match row traversal, including repeated owners that are not
-            // consecutive, so the first checked fault stays in source order.
+        let mut targets = Vec::new();
+        for write in writes {
+            let selected = (targets.len(), write.offset);
+            targets.push(write.target);
+            // Preserve visitation order even when the same owner recurs.
             match groups.last_mut() {
-                Some((last, selected)) if *last == program => selected.push((row, offset)),
-                _ => groups.push((program, vec![(row, offset)])),
+                Some((last, group)) if *last == write.program => group.push(selected),
+                _ => groups.push((write.program, vec![selected])),
             }
         }
         if groups.len() < 2 {
@@ -57,8 +89,11 @@ impl DiscreteBatch {
             .into_iter()
             .map(|(program, selected)| (program, selected.into_boxed_slice()))
             .collect::<Vec<_>>();
-        NumericBatch::prepare(&groups, &discrete.rhs, code.whole.as_deref(), backend)
-            .map(|batch| batch.map(Self))
+        let batch = NumericBatch::prepare(&groups, rhs.block(), code.whole.as_deref(), backend)?;
+        Ok(batch.map(|batch| Self {
+            batch,
+            targets: targets.into(),
+        }))
     }
 
     pub(in crate::runtime::solve_runtime) fn evaluate(
@@ -81,10 +116,10 @@ impl DiscreteBatch {
             snapshot.root_relation_overrides,
             point.p,
         )?;
-        self.0.for_each_value(
+        self.batch.for_each_value(
             RowEvalPoint { p: params, ..point },
             view.model.external_tables.as_slice(),
-            |row, value| writes.push((view.model.problem.discrete.update_targets[row], value)),
+            |row, value| writes.push((self.targets[row], value)),
         )
     }
 }
@@ -118,14 +153,64 @@ impl SettleBatches {
                 && discrete.clock_owners[row].is_none()
                 && !discrete_rows::advances_between_passes(discrete.row_roles[row], None)
         });
-        let follows =
-            |&row: &usize| discrete.pre_modes[row] == solve::DiscreteEventPreMode::FollowCurrent;
-        let all_follow = rows.clone().all(|row| follows(&row));
-        let all = DiscreteBatch::from_rows(discrete, rhs, rows.clone(), code, backend)?;
+        let Some(writes) = rows
+            .map(|row| Write::scalar(discrete, rhs, row))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(Self::default());
+        };
+        Self::from_writes(rhs, writes, code, backend)
+    }
+
+    pub(super) fn structured(
+        discrete: &solve::DiscreteSolveSystem,
+        structured: &PreparedStructuredDiscreteRows,
+        coverage: &PreparedEventTransactionCoverage,
+        code: &CompiledPrograms,
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Self, EvalSolveError> {
+        let mut writes = Vec::new();
+        for row in structured.rows() {
+            if coverage.structured_updates[row.update_index]
+                || discrete_rows::advances_between_passes(row.role, row.clock_owner)
+            {
+                continue;
+            }
+            if row.clock_owner.is_some() && discrete.clock_partition_order.is_empty() {
+                return Ok(Self::default());
+            }
+            if row.clock_owner.is_some() {
+                continue;
+            }
+            // The adapter already resolved each source lane to exactly one
+            // single-output program, in assignment order.
+            writes.push(Write {
+                program: row.source_row,
+                offset: 0,
+                target: row.target,
+                pre: row.pre_mode,
+            });
+        }
+        Self::from_writes(&structured.rhs, writes, code, backend)
+    }
+
+    fn from_writes(
+        rhs: &PreparedScalarProgramBlock,
+        writes: Vec<Write>,
+        code: &CompiledPrograms,
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Self, EvalSolveError> {
+        let all_follow = writes.iter().all(Write::follows);
+        let all = DiscreteBatch::from_rows(rhs, writes.iter().copied(), code, backend)?;
         let following = if all_follow {
             None
         } else {
-            DiscreteBatch::from_rows(discrete, rhs, rows.filter(follows), code, backend)?
+            DiscreteBatch::from_rows(
+                rhs,
+                writes.into_iter().filter(Write::follows),
+                code,
+                backend,
+            )?
         };
         Ok(Self {
             all,
@@ -149,70 +234,8 @@ impl SettleBatches {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::test_kernels::event_batches::EventBatchBackend as Backend;
     use super::*;
-    use std::cell::Cell;
-
-    #[derive(Default)]
-    struct Backend {
-        batch_order: RefCell<Vec<rumoca_core::Span>>,
-        calls: Rc<Cell<usize>>,
-        fault: Option<rumoca_core::Span>,
-    }
-
-    struct Batch {
-        calls: Rc<Cell<usize>>,
-        fault: Option<rumoca_core::Span>,
-        code: Rc<dyn CompiledSolveExpression>,
-    }
-
-    impl SolveExecutionBackend for Backend {
-        fn compile_expression(
-            &self,
-            block: &solve::ScalarProgramBlock,
-        ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
-            super::super::super::test_kernels::expression(block).map_err(Into::into)
-        }
-
-        fn compile_jacobian_expression(
-            &self,
-            block: &solve::ScalarProgramBlock,
-        ) -> Result<Rc<dyn CompiledSolveJacobianExpression>, crate::CompileRefusal> {
-            super::super::super::test_kernels::jacobian(block).map_err(Into::into)
-        }
-
-        fn compile_expression_batch(
-            &self,
-            block: solve::ScalarProgramBlock,
-        ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, crate::CompileRefusal> {
-            self.batch_order.replace(block.program_spans().to_vec());
-            Ok(Some(Rc::new(Batch {
-                calls: self.calls.clone(),
-                fault: self.fault,
-                code: self.compile_expression(&block)?,
-            })))
-        }
-    }
-
-    impl CompiledSolveExpression for Batch {
-        fn call(
-            &self,
-            y: &[f64],
-            p: &[f64],
-            t: f64,
-            tables: &[rumoca_core::ExternalTableData],
-            out: &mut [f64],
-        ) -> Result<(), RuntimeSolveError> {
-            self.calls.set(self.calls.get() + 1);
-            if let Some(span) = self.fault {
-                out[0] = 91.0;
-                return Err(RuntimeSolveError::SourceFault {
-                    message: "second condition faulted".into(),
-                    span: Some(span),
-                });
-            }
-            self.code.call(y, p, t, tables, out)
-        }
-    }
 
     fn swapping_rows() -> (solve::SolveModel, [rumoca_core::Span; 2]) {
         let spans = ["second.mo", "first.mo"].map(|name| {

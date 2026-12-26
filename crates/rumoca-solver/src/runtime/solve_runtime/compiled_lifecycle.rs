@@ -325,6 +325,7 @@ pub(super) struct CompiledLifecycle {
     post_commit_assignments: CompiledPrograms,
     pub(super) guarded: guarded::GuardedPrograms,
     pub(super) settle: condition_batches::SettleBatches,
+    pub(super) structured_settle: condition_batches::SettleBatches,
     pub(super) condition_memory: Option<condition_batches::DiscreteBatch>,
 }
 
@@ -336,7 +337,7 @@ impl CompiledLifecycle {
         source: &solve::SolveExecutionSource,
         (visible, visible_plan): (&solve::ScalarProgramBlock, Option<&VisibleValuePlan>),
         root_plan: Option<&RootConditionPlan>,
-        structured: &solve::ScalarProgramBlock,
+        structured: &PreparedStructuredDiscreteRows,
         guarded: &[PreparedGuardedAssignmentProgram],
         backend: &dyn SolveExecutionBackend,
         (discrete_rhs, coverage): (
@@ -372,6 +373,7 @@ impl CompiledLifecycle {
             staged: RefCell::default(),
         });
         let discrete_code = compile("discrete_rhs", &discrete.rhs)?;
+        let structured_code = compile("structured_discrete_rhs", structured.rhs.block())?;
         Ok(Self {
             clock_intermediates: compile(
                 "clock_intermediates",
@@ -386,7 +388,14 @@ impl CompiledLifecycle {
             roots,
             root_selections,
             root_expression,
-            structured: compile("structured_discrete_rhs", structured)?,
+            structured_settle: condition_batches::SettleBatches::structured(
+                discrete,
+                structured,
+                coverage,
+                &structured_code,
+                backend,
+            )?,
+            structured: structured_code,
             initialization_updates: compile(
                 "initialization_updates",
                 model.problem.initialization.update_rhs(),

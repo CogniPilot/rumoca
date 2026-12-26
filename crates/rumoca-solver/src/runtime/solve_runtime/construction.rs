@@ -328,6 +328,8 @@ impl SolveRuntime {
             |primary| &primary.discrete_rhs,
             model.problem.discrete.rhs.clone(),
         )?;
+        let structured_discrete_rows =
+            PreparedStructuredDiscreteRows::new(model, structured_discrete_scalar_rhs)?;
         let compiled_lifecycle = execution_backend
             .as_ref()
             .map(|backend| {
@@ -335,7 +337,7 @@ impl SolveRuntime {
                     &model_owner.execution_source(),
                     (&visible_rows, visible_value_plan.as_ref()),
                     root_condition_plan.as_ref(),
-                    &structured_discrete_scalar_rhs,
+                    &structured_discrete_rows,
                     &guarded_assignment_programs,
                     backend.as_ref(),
                     (&discrete_rhs, &event_transaction_coverage),
@@ -380,8 +382,6 @@ impl SolveRuntime {
         )?;
         let root_condition_count =
             total_root_condition_count(model, delay_runtime.event_root_count())?;
-        let structured_discrete_rows =
-            PreparedStructuredDiscreteRows::new(model, structured_discrete_scalar_rhs)?;
         let clock_partition_structured_rows = discrete_rows::clock_partition_structured_rows(
             model.problem.discrete.structured_updates.len(),
             structured_discrete_rows.rows(),

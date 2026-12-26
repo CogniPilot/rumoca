@@ -64,6 +64,11 @@ struct DiscreteSnapshotEvalInput<'snapshot, 'pre, 'values> {
     scope: DiscreteRowEvalScope,
 }
 
+enum SettleRows {
+    Scalar,
+    Structured,
+}
+
 type DiscreteRowValue = (solve::ScalarSlot, f64);
 type GuardedRowValues = (usize, Vec<f64>);
 
@@ -1282,7 +1287,12 @@ impl ScalarExecutionView<'_> {
         let mut row_values = Vec::new();
         reserve_runtime_vec_capacity(
             &mut row_values,
-            self.model.problem.discrete.rhs.len(),
+            self.model
+                .problem
+                .discrete
+                .rhs
+                .len()
+                .saturating_add(self.scalar.structured_discrete_rows.rows().len()),
             "discrete row values",
         )?;
         // SOLVE-C57: clock-owned producers execute once, in issued causal
@@ -1338,7 +1348,7 @@ impl ScalarExecutionView<'_> {
         eval_p_cache: &mut EventEvalParamCache,
         row_values: &mut Vec<DiscreteRowValue>,
     ) -> Result<Option<RuntimeSolveError>, RuntimeSolveError> {
-        if self.try_settle_batch(input, eval_p_cache, row_values)? {
+        if self.try_settle_batch(input, eval_p_cache, row_values, SettleRows::Scalar)? {
             return Ok(None);
         }
         let mut pending_fault = None;
@@ -1396,6 +1406,7 @@ impl ScalarExecutionView<'_> {
         input: DiscreteSnapshotEvalInput<'_, '_, '_>,
         cache: &mut EventEvalParamCache,
         writes: &mut Vec<DiscreteRowValue>,
+        rows: SettleRows,
     ) -> Result<bool, RuntimeSolveError> {
         if input.scope.observation_only
             || input.scope.initialization_equations_only
@@ -1405,11 +1416,13 @@ impl ScalarExecutionView<'_> {
         {
             return Ok(false);
         }
-        let Some(batch) = self
-            .scalar
-            .lifecycle()
-            .and_then(|code| code.settle.select(input.snapshot.row_filter))
-        else {
+        let Some(batch) = self.scalar.lifecycle().and_then(|code| {
+            match rows {
+                SettleRows::Scalar => &code.settle,
+                SettleRows::Structured => &code.structured_settle,
+            }
+            .select(input.snapshot.row_filter)
+        }) else {
             return Ok(false);
         };
         let point = RowEvalPoint {
@@ -1422,7 +1435,9 @@ impl ScalarExecutionView<'_> {
             // The private call publishes nothing on a fault. The ordinary
             // pass must still evaluate succeeding rows and defer the first
             // fault until the iterate has settled.
-            Err(RuntimeSolveError::SourceFault { .. }) => Ok(false),
+            Err(RuntimeSolveError::SourceFault { .. }) if matches!(rows, SettleRows::Scalar) => {
+                Ok(false)
+            }
             Err(error) => Err(error),
         }
     }
@@ -1448,6 +1463,9 @@ impl ScalarExecutionView<'_> {
         eval_p_cache: &mut EventEvalParamCache,
         row_values: &mut Vec<DiscreteRowValue>,
     ) -> Result<(), RuntimeSolveError> {
+        if self.try_settle_batch(input, eval_p_cache, row_values, SettleRows::Structured)? {
+            return Ok(());
+        }
         let ordered_clocked = self.clock_partition_owns_clocked_rows();
         for row in self.scalar.structured_discrete_rows.rows().iter().copied() {
             if self.scalar.event_transaction_coverage.structured_updates[row.update_index] {
