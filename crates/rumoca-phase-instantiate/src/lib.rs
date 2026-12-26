@@ -1405,6 +1405,7 @@ struct ComponentInstantiationScope<'a> {
     effective_components: &'a IndexMap<String, ast::Component>,
     type_overrides: &'a TypeOverrideMap,
     imports: ComponentImports<'a>,
+    outer_values: OuterValues<'a>,
 }
 
 // SPEC_0021: Exception - component instantiation is the phase entry point that
@@ -1684,7 +1685,8 @@ fn prepare_component_binding_info(
         tree,
         mod_env: ctx.mod_env(),
         effective_components,
-        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
+        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths)
+            .with_outer_values(scope.outer_values),
     };
     let ComponentAttrsAndBinding {
         mut attrs,

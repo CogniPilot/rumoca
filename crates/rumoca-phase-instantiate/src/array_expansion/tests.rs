@@ -128,6 +128,7 @@ fn test_array_element_binding_preserves_modifier_source_scope() {
         effective_components: &effective_components,
         type_overrides: &type_overrides,
         owner_class_id: rumoca_core::InstanceId::new(1),
+        outer_values: Default::default(),
         imports: crate::ComponentImports {
             qualification: &imports,
             attributes: &[],

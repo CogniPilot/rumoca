@@ -49,6 +49,9 @@ fn eval_values(
     if depth > MAX_EXPR_EVAL_DEPTH {
         return None;
     }
+    if let Some(value) = env.outer_boolean(expression) {
+        return Some(vec![value]);
+    }
     match expression {
         ast::Expression::Parenthesized { inner, .. } => eval_values(inner, env, scope, depth + 1),
         ast::Expression::ComponentReference(reference) => {
@@ -81,6 +84,9 @@ fn eval_uniform(
 ) -> Option<bool> {
     if depth > MAX_EXPR_EVAL_DEPTH {
         return None;
+    }
+    if let Some(value) = env.outer_boolean(expression) {
+        return Some(value);
     }
     let recurse = |expression| eval_uniform(expression, env, scope, depth + 1);
     match expression {

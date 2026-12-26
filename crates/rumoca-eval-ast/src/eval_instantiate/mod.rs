@@ -65,6 +65,7 @@ pub type ClassComponentsFn = fn(&ast::ClassTree, &ast::ClassDef) -> ClassCompone
 pub struct Resolvers<'a> {
     class_components: ClassComponentsFn,
     scope_paths: &'a dyn ast::ScopePaths,
+    outer_values: OuterValues<'a>,
 }
 
 impl<'a> Resolvers<'a> {
@@ -72,7 +73,15 @@ impl<'a> Resolvers<'a> {
         Self {
             class_components,
             scope_paths,
+            outer_values: OuterValues::default(),
         }
+    }
+
+    /// The class's resolved inner instance values (MLS §5.4).
+    #[must_use]
+    pub fn with_outer_values(mut self, values: OuterValues<'a>) -> Self {
+        self.outer_values = values;
+        self
     }
 
     /// The effective components of `class`. Implementations return the
@@ -139,6 +148,17 @@ struct ConditionEvalEnv<'a> {
     resolvers: Resolvers<'a>,
 }
 
+impl ConditionEvalEnv<'_> {
+    /// Read the outer occurrence before consulting the class default.
+    fn outer_boolean(self, expression: &ast::Expression) -> Option<bool> {
+        let values = self.resolvers.outer_values.bools?;
+        let ast::Expression::ComponentReference(reference) = expression else {
+            return None;
+        };
+        lookup_local_scalar(reference, values)
+    }
+}
+
 /// Look up a class by name in the class tree.
 ///
 /// Uses O(1) lookup via the name_map (populated during resolve phase).
@@ -202,7 +222,7 @@ pub fn evaluate_component_condition(
     ctx: &InstantiateEvalCtx,
     condition: &ast::Expression,
 ) -> Option<bool> {
-    evaluate_component_condition_with_outer_values(ctx, condition, OuterValues::default())
+    evaluate_component_condition_with_outer_values(ctx, condition, ctx.resolvers.outer_values)
 }
 
 /// Values reached through a class's `outer` references (MLS §5.4).
@@ -238,24 +258,14 @@ pub fn evaluate_component_condition_with_outer_values(
     condition: &ast::Expression,
     outer_values: OuterValues<'_>,
 ) -> Option<bool> {
-    let InstantiateEvalCtx {
-        tree,
-        mod_env,
-        effective_components,
-        resolvers,
-    } = ctx;
-    let adapter = InstantiateScalarAdapter {
-        env: IntegerEvalEnv {
-            mod_env,
-            effective_components,
-            tree,
-            resolvers: *resolvers,
-        },
-        local_ints: None,
-        local_bools: outer_values.bools,
-        local_reals: outer_values.reals,
-    };
-    ast_scalar::eval_boolean(condition, &adapter, "", 0)
+    evaluate_component_condition_with_depth(
+        condition,
+        ctx.mod_env,
+        ctx.effective_components,
+        ctx.tree,
+        ctx.resolvers.with_outer_values(outer_values),
+        0,
+    )
 }
 
 fn evaluate_component_condition_with_depth(
@@ -277,8 +287,8 @@ fn evaluate_component_condition_with_depth(
             resolvers,
         },
         local_ints: None,
-        local_bools: None,
-        local_reals: None,
+        local_bools: resolvers.outer_values.bools,
+        local_reals: resolvers.outer_values.reals,
     };
     ast_scalar::eval_boolean(condition, &adapter, "", depth)
 }

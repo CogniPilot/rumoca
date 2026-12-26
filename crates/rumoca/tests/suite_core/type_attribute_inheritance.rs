@@ -97,6 +97,32 @@ package TypeAttributes
       level = Level.high;
     end when;
   end Discrete;
+  model OuterInstances
+    model Settings
+      parameter Boolean calculate = false;
+    end Settings;
+    partial model Base
+      outer Settings system;
+      parameter Real dp;
+      Real pressure;
+    initial equation
+      if system.calculate then
+        dp = 45;
+      end if;
+    equation
+      pressure = dp;
+    end Base;
+    model Flow
+      extends Base(dp(start = 1, fixed = not system.calculate));
+    end Flow;
+    model Local
+      Flow preset;
+      inner Settings system;
+    end Local;
+    Flow losses[2];
+    Local local;
+    inner Settings system(calculate = true);
+  end OuterInstances;
 end TypeAttributes;
 "#;
 
@@ -356,4 +382,21 @@ end Readings;
         message.contains("y.start") && message.contains("final"),
         "{message}"
     );
+}
+
+/// MLS §§5.4 and 8.6. The inherited modifier and the initial equation
+/// must both refer to the innermost instance, even when declared later.
+#[test]
+fn inherited_fixed_attribute_follows_the_nearest_inner() {
+    let compiled = compile("TypeAttributes.OuterInstances");
+    for (path, expected, fixed) in [
+        ("losses[1]", 45.0, false),
+        ("losses[2]", 45.0, false),
+        ("local.preset", 1.0, true),
+    ] {
+        let dp = flat_var(&compiled, &format!("{path}.dp"));
+        assert_eq!(dp.fixed.as_deref(), Some(&[fixed][..]), "{path}");
+        let (initial, _) = trace_at(&compiled, &format!("{path}.pressure"), 0.5);
+        assert!((initial - expected).abs() < 1e-9, "{path}: {initial}");
+    }
 }

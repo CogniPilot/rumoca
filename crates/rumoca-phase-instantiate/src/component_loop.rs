@@ -20,15 +20,6 @@ impl ComponentImports<'_> {
     };
 }
 
-/// True when this class both declares an `outer` component and has at least one
-/// conditional component, i.e. when MLS §5.4 lookup can affect MLS §4.8 evaluation.
-fn needs_outer_condition_values(effective_components: &IndexMap<String, ast::Component>) -> bool {
-    effective_components
-        .values()
-        .any(|comp| comp.condition.is_some())
-        && effective_components.values().any(|comp| comp.outer)
-}
-
 pub(super) fn instantiate_effective_components(
     tree: &ast::ClassTree,
     effective_components: &IndexMap<String, ast::Component>,
@@ -38,32 +29,23 @@ pub(super) fn instantiate_effective_components(
     overlay: &mut ast::InstanceOverlay,
     imports: ComponentImports<'_>,
 ) -> InstantiateResult<()> {
+    // MLS §5.4: an attribute such as fixed and a component condition
+    // must read the same inner instance, regardless of declaration order.
+    let outer_bools = ctx.outer_reference_bool_values(effective_components);
+    let outer_reals = ctx.outer_reference_real_values(effective_components);
+    let outer_values = OuterValues::new(&outer_bools, &outer_reals);
     let array_expansion_scope = ArrayExpansionScope {
         tree,
         effective_components,
         type_overrides,
         owner_class_id,
         imports,
-    };
-
-    // MLS §5.4: resolve `outer` references once per class so conditions such as
-    // `not world.driveTrainMechanics3D` can read the matching `inner` instance.
-    let resolve_outer = needs_outer_condition_values(effective_components);
-    let outer_bools = if resolve_outer {
-        ctx.outer_reference_bool_values(effective_components)
-    } else {
-        rustc_hash::FxHashMap::default()
-    };
-    let outer_reals = if resolve_outer {
-        ctx.outer_reference_real_values(effective_components)
-    } else {
-        rustc_hash::FxHashMap::default()
+        outer_values,
     };
     let condition_scope = ConditionScope {
         tree,
         effective_components,
-        outer_bools: &outer_bools,
-        outer_reals: &outer_reals,
+        outer_values,
         imports: imports.attributes,
     };
 
@@ -135,6 +117,7 @@ pub(super) fn instantiate_effective_components(
                 effective_components,
                 type_overrides,
                 imports,
+                outer_values,
             },
         )?;
         ctx.pop_path();

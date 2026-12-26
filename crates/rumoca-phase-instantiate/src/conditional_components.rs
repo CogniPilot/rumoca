@@ -130,10 +130,7 @@ fn collect_under<T: Copy>(
 pub(crate) struct ConditionScope<'a> {
     pub(crate) tree: &'a ast::ClassTree,
     pub(crate) effective_components: &'a IndexMap<String, ast::Component>,
-    /// Boolean values reachable through this class's `outer` components (MLS §5.4).
-    pub(crate) outer_bools: &'a rustc_hash::FxHashMap<String, bool>,
-    /// Real values reachable through this class's `outer` components (MLS §5.4).
-    pub(crate) outer_reals: &'a rustc_hash::FxHashMap<String, f64>,
+    pub(crate) outer_values: OuterValues<'a>,
     /// Import aliases visible in this class (MLS §13.2), so a condition may name
     /// an imported package constant by its short spelling.
     pub(crate) imports: &'a [(String, String)],
@@ -216,7 +213,7 @@ fn decide_condition(
     cond: &ast::Expression,
     scope: ConditionScope<'_>,
 ) -> Option<bool> {
-    let outer_values = OuterValues::new(scope.outer_bools, scope.outer_reals);
+    let outer_values = scope.outer_values;
     if let Some(value) =
         evaluate_component_condition_with_outer_values(eval_ctx, cond, outer_values)
     {
