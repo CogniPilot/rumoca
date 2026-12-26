@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Factor schedule adapted from chol_solve_bcast and chol_back32 in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/source.py
+// The leading square is one row per lane. The narrow remainder is
+// transposed so lane j owns every extra row's column j. Contributions
+// are always folded in the order in ColumnCholesky.mo.
+namespace rumoca_pyramid {
+constexpr int extra = tail ? tail : 1;
+
+struct Corner {
+    float a[extra*(extra+1)/2], column[extra], y[extra];
+
+    __device__ __forceinline__ void load(const float* matrix, const float* rhs, int lane) {
+        #pragma unroll
+        for (int i=0; i<tail; ++i) {
+            column[i] = matrix[lower(first+i,lane)];
+            y[i] = rhs[first+i];
+            #pragma unroll
+            for (int j=0; j<=i; ++j) a[lower(i,j)] = matrix[lower(first+i,first+j)];
+        }
+    }
+
+    // Apply one newly published column before advancing to the next pivot.
+    template<bool reuse>
+    __device__ __forceinline__ void update(const Column& b) {
+        #pragma unroll
+        for (int i=0; i<tail; ++i) {
+            y[i] = dec(b.extra[i],b.rhs,y[i]);
+            if constexpr (!reuse) {
+                #pragma unroll
+                for (int j=0; j<=i; ++j)
+                    a[lower(i,j)] = dec(b.extra[i],b.extra[j],a[lower(i,j)]);
+            }
+        }
+    }
+
+    template<bool reuse>
+    __device__ __forceinline__ float finish(float v,float* factor,float* rhs,int lane) {
+        float scale[extra];
+        #pragma unroll
+        for (int i=0; i<tail; ++i) {
+            if constexpr (reuse) {
+                scale[i] = inv(a[lower(i,i)]);
+            } else {
+                const auto d = point<RMC_PYRAMID_PIVOT,2>(a[lower(i,i)]);
+                a[lower(i,i)] = d[0];
+                scale[i] = d[1];
+                #pragma unroll
+                for (int j=i+1;j<tail;++j) {
+                    a[lower(j,i)] = mul(a[lower(j,i)],scale[i]);
+                    #pragma unroll
+                    for(int k=i+1;k<=j;++k)
+                        a[lower(j,k)] = dec(a[lower(j,i)],a[lower(k,i)],a[lower(j,k)]);
+                }
+                if (lane==0) {
+                    #pragma unroll
+                    for(int j=0;j<=i;++j) factor[lower(first+i,first+j)] = a[lower(i,j)];
+                }
+            }
+            y[i] = mul(y[i],scale[i]);
+            #pragma unroll
+            for (int j=i+1;j<tail;++j) y[j] = dec(a[lower(j,i)],y[i],y[j]);
+        }
+        #pragma unroll
+        for (int i=tail-1;i>=0;--i) {
+            #pragma unroll
+            for (int j=i+1;j<tail;++j) y[i] = dec(a[lower(j,i)],y[j],y[i]);
+            y[i] = mul(y[i],scale[i]);
+        }
+        #pragma unroll
+        for (int i=0;i<tail;++i) {
+            if(lane == 0) rhs[first+i] = y[i];
+            v = dec(column[i],y[i],v);
+        }
+        return v;
+    }
+};
+
+template<bool reuse>
+__device__ __forceinline__ float backward(const float* factor,float y,float scale,int lane) {
+    // For a reused factor, rows from later blocks enter in ascending
+    // order within the block. Dependencies inside a block stay triangular.
+    #pragma unroll
+    for (int tile=(first-1)/8; tile>=0; --tile) {
+        const int begin = tile*8;
+        const int end = min(first,begin+8);
+        float queue[8];
+        if constexpr (reuse) {
+            float reciprocal[8];
+            #pragma unroll
+            for(int i=begin;i<end;++i) {
+                queue[i-begin] = broadcast(y,i);
+                reciprocal[i-begin] = broadcast(scale,i);
+            }
+            #pragma unroll
+            for(int i=end-1;i>=begin;--i) {
+                float value = queue[i-begin];
+                #pragma unroll
+                for(int j=i+1;j<end;++j)
+                    value=dec(factor[lower(j,i)],queue[j-begin],value);
+                queue[i-begin] = mul(value,reciprocal[i-begin]);
+            }
+            #pragma unroll
+            for(int i=begin;i<end;++i) {
+                const float current=queue[i-begin];
+                y=lane<begin ? dec(factor[lower(i,min(i,lane))],current,y) : (lane==i ? current : y);
+            }
+        } else {
+            #pragma unroll
+            for(int i=end-1;i>=begin;--i) {
+                const float solution = broadcast(mul(y,scale),i);
+                if (lane == i) y = solution;
+                if (lane < i) y = dec(factor[lower(i,lane)],solution,y);
+            }
+        }
+    }
+    return y;
+}
+
+// A second column buffer decouples the next pivot from publication of
+// the current factors. Values outside the trailing triangle are dead.
+template<bool reuse, int band={{ pair_launch.pivot_band }}, int unroll={{ pair_launch.pivot_unroll }}>
+static __device__ __noinline__ void solve(float* factor,float* rhs,Column* columns,int lane) {
+    float values[first+1]={};
+    float y=lane<first ? rhs[lane] : 0.0f;
+    Corner border;
+    border.load(factor,rhs,lane);
+    if constexpr (reuse) {
+        const float reciprocal=lane<first ? inv(factor[lower(lane,lane)]) : 0;
+        auto* inverse=columns[0].coefficient;
+        inverse[lane]=reciprocal;
+        __syncwarp();
+        // Fold the preceding blocks in increasing column order. Solving
+        // one small diagonal tile redundantly avoids one shuffle per term.
+        #pragma unroll
+        for(int begin=0;begin<first;begin+=8) {
+            const int end=min(first,begin+8);
+            float tile[8];
+            #pragma unroll
+            for(int j=begin;j<end;++j) tile[j-begin]=broadcast(y,j);
+            #pragma unroll
+            for(int j=begin;j<end;++j) {
+                float x=tile[j-begin];
+                #pragma unroll
+                for(int i=begin;i<j;++i) x=dec(factor[lower(j,i)],tile[i-begin],x);
+                tile[j-begin]=mul(x,inverse[j]);
+            }
+            #pragma unroll
+            for(int j=begin;j<end;++j) {
+                const float value=tile[j-begin];
+                if(lane>=end && lane<first) y=dec(factor[lower(lane,j)],value,y);
+                else if(lane==j) y=value;
+                #pragma unroll
+                for(int t=0;t<tail;++t) border.y[t]=dec(factor[lower(first+t,j)],value,border.y[t]);
+            }
+        }
+        y=border.finish<true>(y,factor,rhs,lane);
+        y=backward<true>(factor,y,reciprocal,lane);
+        if(lane<first) rhs[lane]=y;
+        __syncwarp();
+        return;
+    }
+    if constexpr (!reuse) {
+        #pragma unroll
+        for(int j=0;j<first;++j)
+            if(lane<first && j<=lane) values[j]=factor[lower(lane,j)];
+    }
+    columns[0].coefficient[lane]=0;
+    columns[1].coefficient[lane]=0;
+    __syncwarp();
+    float scale=0;
+    float diagonal=values[0];
+    static_assert(band>0 && unroll>0 && unroll<=band);
+    #pragma unroll
+    for(int base=0;base<first;base+=band) {
+    #pragma unroll unroll
+    for(int k=base;k<min(first,base+band);++k) {
+        auto& b=columns[k&1];
+        float element=0;
+        {
+            const auto d=point<RMC_PYRAMID_PIVOT,2>(broadcast(diagonal,k));
+            if(lane>k && lane<first) {
+                element=mul(values[0],d[1]);
+                b.coefficient[lane-k-1]=element;
+            }
+            if(lane>=k && lane<first) factor[lower(lane,k)]=lane==k ? d[0] : element;
+            if(lane==k) scale=d[1];
+            diagonal=dec(element,element,values[1]);
+        }
+        if(lane==k) {
+            y=mul(y,scale);
+            if constexpr (tail > 3) b.rhs=y;
+            #pragma unroll
+            for(int t=0;t<tail;++t) {
+                if constexpr (!reuse) {
+                    border.column[t]=mul(border.column[t],scale);
+                    factor[lower(first+t,k)]=border.column[t];
+                }
+                if constexpr (tail>3) b.extra[t]=border.column[t];
+            }
+            if constexpr (tail<=3) {
+                float head[4] = {y,0,0,0};
+                #pragma unroll
+                for(int t=0;t<tail;++t) head[t+1]=border.column[t];
+                *reinterpret_cast<float4*>(&b)=make_float4(head[0],head[1],head[2],head[3]);
+            }
+            element=0;
+        }
+        __syncwarp();
+        y=dec(element,b.rhs,y);
+        if constexpr (!reuse) {
+            #pragma unroll
+            for(int t=0;t<tail;++t) border.column[t]=dec(element,b.extra[t],border.column[t]);
+            #pragma unroll
+            for(int j=0;j<first-1-base;j+=4) {
+                const float4 c=*reinterpret_cast<const float4*>(b.coefficient+j);
+                values[j]=dec(element,c.x,values[j+1]);
+                if(j+1<first-1-base) values[j+1]=dec(element,c.y,values[j+2]);
+                if(j+2<first-1-base) values[j+2]=dec(element,c.z,values[j+3]);
+                if(j+3<first-1-base) values[j+3]=dec(element,c.w,values[j+4]);
+            }
+        }
+        border.update<false>(b);
+    }
+    }
+    y=border.finish<false>(y,factor,rhs,lane);
+    __syncwarp();
+    y=backward<false>(factor,y,scale,lane);
+    if(lane<first) rhs[lane]=y;
+    __syncwarp();
+}
+}

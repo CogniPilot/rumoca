@@ -63,17 +63,43 @@ pub struct CudaMap<'device> {
 }
 
 impl CudaDriver {
+    /// Compute capability of the CUDA device this context actually uses.
+    pub fn compute_capability(&self) -> Result<(u32, u32), CudaError> {
+        self.in_context(|| {
+            // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_{MAJOR,MINOR} in cuda.h.
+            Ok((self.device_limit(75)?, self.device_limit(76)?))
+        })
+    }
+
+    /// Size of the L2 cache available on this device, in bytes.
+    pub fn l2_cache_bytes(&self) -> Result<u32, CudaError> {
+        self.in_context(|| self.device_limit(38))
+    }
+
+    /// PCI domain, bus and device of this context, even with CUDA_VISIBLE_DEVICES.
+    pub fn pci_address(&self) -> Result<(u32, u32, u32), CudaError> {
+        self.in_context(|| {
+            Ok((
+                self.device_limit(50)?,
+                self.device_limit(33)?,
+                self.device_limit(34)?,
+            ))
+        })
+    }
+
+    fn device_limit(&self, key: i32) -> Result<u32, CudaError> {
+        let mut value = 0;
+        cuda_check(
+            unsafe { (self.device_attribute)(&mut value, key, self.device) },
+            "cuDeviceGetAttribute",
+        )?;
+        Ok(value.max(0) as u32)
+    }
+
     /// Hardware ceilings for one SM. Use `resident_blocks` for actual occupancy.
     pub fn sm_limits(&self) -> Result<CudaSmLimits, CudaError> {
         self.in_context(|| {
-            let attribute = |key| -> Result<u32, CudaError> {
-                let mut value = 0;
-                cuda_check(
-                    unsafe { (self.device_attribute)(&mut value, key, self.device) },
-                    "cuDeviceGetAttribute",
-                )?;
-                Ok(value.max(0) as u32)
-            };
+            let attribute = |key| self.device_limit(key);
             // CUdevice_attribute values from cuda.h.
             Ok(CudaSmLimits {
                 warp_size: attribute(10)?,

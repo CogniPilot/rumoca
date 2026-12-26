@@ -4,7 +4,7 @@
 //! CUDA distribution geometry and per-subsequence Philox consumption for
 //! ATen DistributionTemplates.h and Randperm.cu at PyTorch 08187d9e0fba.
 
-use super::{ACTIONS, DRAWS, MINIBATCH_DRAWS, MINIBATCHES, Result, SEED};
+use super::{ACTIONS, DRAWS, MINIBATCH_DRAWS, MINIBATCHES, Result};
 
 pub(super) const THREADS: u32 = 256;
 
@@ -83,7 +83,7 @@ impl Plan {
         }
     }
 
-    pub(super) fn verify(&self, states: &[u8], updates: u32) -> Result<()> {
+    pub(super) fn verify(&self, states: &[u8], updates: u32, seed: u32) -> Result<()> {
         let calls = DRAWS + MINIBATCH_DRAWS;
         let (pairs, rest) = states.as_chunks::<16>();
         if !rest.is_empty() || pairs.len() != (calls * updates) as usize {
@@ -91,9 +91,9 @@ impl Plan {
         }
         for (i, pair) in pairs.iter().enumerate() {
             let offset = self.offset(i as u32 / calls, i as u32 % calls);
-            let expected = [u64::from(SEED), u64::from(offset)].map(u64::to_le_bytes);
+            let expected = [u64::from(seed), u64::from(offset)].map(u64::to_le_bytes);
             if pair != expected.as_flattened() {
-                return Err(format!("unexpected MJLab seed or Philox offset at draw {i}, expected {SEED} and {offset}").into());
+                return Err(format!("unexpected MJLab seed or Philox offset at draw {i}, expected {seed} and {offset}").into());
             }
         }
         Ok(())
@@ -127,11 +127,12 @@ mod tests {
             }
         }
         let four = Plan::new(4, AMPERE_BLOCKS);
-        assert!(four.verify(&states, 2).is_ok());
-        assert!(Plan::new(32, AMPERE_BLOCKS).verify(&states, 2).is_err());
-        assert!(four.verify(&states[1..], 2).is_err());
+        assert!(four.verify(&states, 2, 42).is_ok());
+        assert!(four.verify(&states, 2, 101).is_err());
+        assert!(Plan::new(32, AMPERE_BLOCKS).verify(&states, 2, 42).is_err());
+        assert!(four.verify(&states[1..], 2, 42).is_err());
         states[16 * 43 + 8] ^= 4;
-        assert!(four.verify(&states, 2).is_err());
+        assert!(four.verify(&states, 2, 42).is_err());
     }
 
     #[test]

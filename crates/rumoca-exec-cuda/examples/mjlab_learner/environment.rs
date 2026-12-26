@@ -30,7 +30,8 @@ pub(crate) trait Environment {
     fn check_rollout(&mut self, capture: &Path) -> Result<()>;
     fn check_final(&self, capture: &Path, dones: &[f32]) -> Result<()>;
     fn step(&mut self, step: usize) -> Result<()>;
-    fn audit(&mut self, atomic: bool) -> Result<()>;
+    /// Check the final state and return the number of worlds with iteration flags set.
+    fn audit(&mut self, atomic: bool) -> Result<usize>;
 }
 
 pub(super) struct Bridge<'e> {
@@ -89,7 +90,7 @@ impl<'e> Bridge<'e> {
         self.observe(rollout, 0)
     }
 
-    pub(super) fn audit(&mut self, atomic: bool) -> Result<()> {
+    pub(super) fn audit(&mut self, atomic: bool) -> Result<usize> {
         self.environment.audit(atomic)
     }
 

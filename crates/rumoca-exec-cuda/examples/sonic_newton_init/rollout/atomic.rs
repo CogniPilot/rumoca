@@ -24,7 +24,7 @@ pub(super) fn audit(
         .learner
         .as_ref()
         .ok_or("missing PPO")?
-        .check_atomic_update(warmup)?;
+        .check_atomic_update(warmup, None)?;
     let limit = u32::try_from(i64::from_le_bytes(source.words("iteration_limit", 1)?[0]))?;
     let mut minimum_rows = vec![0_u32; world_count() * if warmup { ticks() } else { 1 }];
     for field in history {

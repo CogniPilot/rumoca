@@ -433,9 +433,9 @@ impl<'d> Learner<'d> {
     /// reference measures drift because the atomic rollout can change the inputs.
     #[allow(
         dead_code,
-        reason = "Only AgiBot runs the atomic comparison with this shared learner"
+        reason = "Only live rollout comparisons use the nondeterministic learner check"
     )]
-    pub(crate) fn check_atomic_update(&self, report: bool) -> Result<()> {
+    pub(crate) fn check_atomic_update(&self, report: bool, record: Option<&Path>) -> Result<()> {
         let [episode] = self.schedule.as_slice() else {
             return Err("atomic comparison requires one PPO update".into());
         };
@@ -478,6 +478,16 @@ impl<'d> Learner<'d> {
         }
         if second.iter().any(|&v| v < 0.) {
             return Err("negative atomic PPO second moment".into());
+        }
+        if let Some(dir) = record {
+            for (name, values) in [
+                ("ppo_weights", &weights),
+                ("ppo_first", &first),
+                ("ppo_second", &second),
+            ] {
+                let bytes: Vec<_> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+                fs::write(dir.join(format!("{name}.bin")), bytes)?;
+            }
         }
         if !report {
             return Ok(());

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Hardware;
-model Rtx3090 "GA102 reference ceilings, overridable with measured sustained rates"
-  // NVIDIA Ampere GA102 whitepaper, Appendix A, and Ampere tuning guide.
+model Rtx3090 "Legacy grid estimator with the GeForce RTX 3090 profile"
   extends Gpu(
-    multiprocessors=82, warpSize=32, warpsPerSm=48, blocksPerSm=16,
-    fp32PerNs=35580, fp64PerNs=556, dramBytesPerNs=936, cacheBytes=6291456);
+    multiprocessors=device.multiprocessors, warpSize=device.warpSize,
+    warpsPerSm=device.warpsPerSm, blocksPerSm=device.blocksPerSm,
+    fp32PerNs=device.fp32PerNs, fp64PerNs=device.fp64PerNs,
+    dramBytesPerNs=device.dramBytesPerNs, cacheBytes=device.cacheBytes);
+protected
+  Rumoca.Compute.Hardware.Rtx3090 device;
 end Rtx3090;

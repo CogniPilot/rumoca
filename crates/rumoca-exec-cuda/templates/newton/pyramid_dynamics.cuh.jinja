@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Adapted from the split forward schedule in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+namespace rumoca_pyramid {
+template<class E>
+__device__ __forceinline__ void forces(Tree<E>& t,E& e,const float* com,const Vector<6>& motor,
+                                      int lane,int depth,int height) {
+    Vector<16> part={};
+    if(lane<bodies) {
+        const int64_t body=lane+1;
+        auto data=apply<11,RMC_PYRAMID_BODYDATA>(&body,com);
+        part=apply<16,RMC_PYRAMID_SPATIAL>(t.pose[lane],t.pose[0],t.sweep.motion[lane],data.v);
+    }
+    for(int level=height;level>=0;--level) {
+        if(depth==level && lane<bodies) {
+            // The permutation of siblings matters for binary32 accumulation.
+            for(unsigned children=t.sweep.children[lane];children;children&=children-1) {
+                const int child=__ffs(children)-1;
+                part=apply<16,RMC_PYRAMID_ASCEND>(part.v,t.sweep.composite[child],t.pose[lane],t.pose[child]);
+            }
+            #pragma unroll
+            for(int k=0;k<16;++k) t.sweep.composite[lane][k]=part[k];
+        }
+        __syncwarp();
+    }
+    if(lane>0 && lane<bodies) {
+        e.slot1[5+lane]=apply<1,RMC_PYRAMID_EFFORT>(motor.v,t.column[5+lane],part.v+3)[0];
+    }
+    if(!lane) {
+        const auto rhs=apply<6,RMC_PYRAMID_BASERHS>(t.pose[0]+3,part.v);
+        #pragma unroll
+        for(int k=0;k<6;++k) e.slot1[k]=rhs[k];
+    }
+}
+
+template<class E>
+__device__ __forceinline__ void smooth(Tree<E>& t,E& e,const Vector<6>& motor,int lane) {
+    // Keep each subtree's momentum in its lane while reusing the same
+    // shared storage for the matrix and its in-place solve.
+    Vector<6> p[(n+31)/32];
+    #pragma unroll
+    for(int start=0;start<n;start+=32) {
+        const int i=start+lane;
+        if(i<n) p[start/32]=apply<6,RMC_PYRAMID_MOMENTUM>(t.sweep.composite[max(0,i-5)]+6,t.column[i]);
+    }
+    __syncwarp();
+    #pragma unroll
+    for(int k=lane;k<packed;k+=32) t.system.factor[k]=0;
+    __syncwarp();
+    #pragma unroll
+    for(int start=0;start<n;start+=32) {
+        const int i=start+lane;
+        const int body=max(0,i-5);
+        const float rotor=broadcast(motor[1],body&31);
+        if(i<n) {
+            auto momentum=p[start/32];
+            #pragma unroll
+            for(int j=0;j<6;++j) {
+                if(j<=i) t.system.factor[lower(i,j)]=apply<1,RMC_PYRAMID_MASS>(t.column[j],momentum.v)[0];
+            }
+            unsigned path=t.ancestry[body+1]>>1;
+            while(path) {
+                const int j=__ffs(path)+5;
+                path&=path-1;
+                const float value=apply<1,RMC_PYRAMID_MASS>(t.column[j],momentum.v)[0];
+                t.system.factor[lower(i,j)]=j==i ? add(value,rotor) : value;
+            }
+        }
+    }
+    __syncwarp();
+    #pragma unroll
+    for(int k=lane;k<packed;k+=32) e.slot0[k]=t.system.factor[k];
+    for(int i=lane;i<n;i+=32) t.system.rhs[i]=e.slot1[i];
+    __syncwarp();
+    solve<false{% if pair_launch.producer_pivots %},{{ pair_launch.producer_pivots[0] }},{{ pair_launch.producer_pivots[1] }}{% endif %}>(t.system.factor,t.system.rhs,t.system.columns,lane);
+    for(int i=lane;i<n;i+=32) e.slot2[i]=t.system.rhs[i];
+    __syncwarp();
+}
+}

@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Adapted from the split solver in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+// A column mask represents a sorted, one-based support from PyramidBlocks.
+// The lowest set bit maps to the first compact Jacobian column.
+namespace rumoca_pyramid {
+template<class E>
+__device__ __forceinline__ bool prepare(Layout<E>& s,const E& e,int lane) {
+    constexpr int width = Layout<E>::width;
+    const int limits = e.slot11[0], groups = e.slot9[0]+limits, rows = e.slot10[0];
+    if (limits<0 || groups<limits || groups>Layout<E>::blocks ||
+        rows<0 || rows>Layout<E>::capacity) return false;
+    if(lane==0) { s.groups=groups; s.limits=limits; s.rows=rows; }
+    unsigned total=0;
+    unsigned long long touched=0;
+    for(int batch=0;batch<groups;batch+=32) {
+        const int g = batch+lane;
+        const int count = g<groups ? e.slot5[g] : 0;
+        const unsigned four = __ballot_sync(mask,count==4);
+        bool valid = count==1 || count==4 || g>=groups;
+        if(g<groups) {
+            s.start[g] = total + lane + 3*__popc(four & ((1u<<lane)-1));
+            s.edges[g] = count;
+            if constexpr(Layout<E>::compact) {
+                const auto bits=e.support[g];
+                if(g<32) s.support[g]=bits;
+                touched|=bits;
+            } else {
+                unsigned long long bits=0;
+                int last=0;
+                #pragma unroll
+                for(int k=0;k<width;++k){
+                    const int j=e.slot4[g*width+k];
+                    if(!j) break;
+                    if (j<=last || j>n) {valid=false;break;}
+                    bits |= 1ull<<(j-1);
+                    last=j;
+                }
+                s.support[g]=bits;
+                touched|=bits;
+            }
+        }
+        if(!__all_sync(mask,valid)) return false;
+        total += min(groups-batch,32)+3*__popc(four);
+    }
+    const auto low=__reduce_or_sync(mask,static_cast<unsigned>(touched));
+    const auto high=__reduce_or_sync(mask,static_cast<unsigned>(touched>>32));
+    if(!lane) s.activeColumns=low|(static_cast<unsigned long long>(high)<<32);
+    __syncwarp();
+    return total == rows;
+}
+
+// One lane per axis. Consecutive groups of four coefficients can be
+// fetched independently. The reduction still uses even and odd terms.
+template<class E>
+__device__ __forceinline__ float dot(const Layout<E>& s,const E& e,const float* v,int g,int axis) {
+    constexpr int width=Layout<E>::width;
+    const int count=__popcll(s.maskAt(e,g));
+    const float* j=e.slot3+(3*g+axis)*width;
+    float partial[2]={};
+    if constexpr(Layout<E>::compact && width%4==0) {
+        #pragma unroll
+        for(int k=0;k<width;k+=4) {
+            if(k<count) {
+                const auto id=*reinterpret_cast<const uchar4*>(e.slot4+g*width+k);
+                const float4 r=*reinterpret_cast<const float4*>(j+k);
+                partial[0]=inc(r.x,v[id.x-1],partial[0]);
+                if(k+1<count) partial[1]=inc(r.y,v[id.y-1],partial[1]);
+                if(k+2<count) partial[0]=inc(r.z,v[id.z-1],partial[0]);
+                if(k+3<count) partial[1]=inc(r.w,v[id.w-1],partial[1]);
+            }
+        }
+    } else {
+        #pragma unroll
+        for(int k=0;k<width;++k)
+            if(k<count) partial[k&1]=inc(j[k],v[e.slot4[g*width+k]-1],partial[k&1]);
+    }
+    return add(partial[0],partial[1]);
+}
+
+template<bool relative,class E>
+__device__ __forceinline__ void project(Layout<E>& s,const E& e,const float* vector,
+                                       float* result,int lane) {
+    // Ten complete three-axis projections fit in one warp. All readers
+    // participate in the shuffles, including lanes with no output row.
+    for(int base=0;base<s.groups;base+=10) {
+        const int count=min(10,s.groups-base);
+        const float value=lane<3*count ? dot(s,e,vector,base+lane/3,lane%3) : 0;
+        const int first=lane<count ? 3*lane : 0;
+        const float normal=broadcast(value,first);
+        const float side=broadcast(value,first+1);
+        const float up=broadcast(value,first+2);
+        if(lane<count) {
+            const int g=base+lane, r=s.start[g];
+            if(s.edges[g]==1) result[r]=relative ? sub(normal,e.slot8[r]) : normal;
+            else {
+                const auto rows=point<RMC_PYRAMID_PROJECT,4>(normal,side,up,e.slot6[g]);
+                #pragma unroll
+                for(int i=0;i<4;++i)
+                    result[r+i]=relative ? sub(rows[i],e.slot8[r+i]) : rows[i];
+            }
+        }
+    }
+    __syncwarp();
+}
+
+// The row forces and the active weights have the same row partition.
+// Keep the grouping specific to each operation at the temporary boundary.
+template<bool curvature,class E>
+__device__ __forceinline__ void partials(Layout<E>& s,const E& e,int lane,int base) {
+    const int g=base+lane;
+    if(g<s.groups){
+        float w[4]={};
+        const int row=s.start[g];
+        #pragma unroll
+        for(int k=0;k<4;++k) {
+            if(k<s.edges[g])
+                w[k]=point<RMC_PYRAMID_PENALTY,3>(e.slot7[row+k],s.residual[row+k],0.0f)[curvature?2:1];
+        }
+        if constexpr (curvature) {
+            const auto c=point<RMC_PYRAMID_CURVATURE,5>(w[0],w[1],w[2],w[3],e.slot6[g]);
+            #pragma unroll
+            for(int i=0;i<5;++i) s.sums[lane][i]=c[i];
+        } else {
+            const auto c=point<RMC_PYRAMID_PULLBACK,3>(w[0],w[1],w[2],w[3],e.slot6[g]);
+            #pragma unroll
+            for(int i=0;i<3;++i) s.sums[lane][i]=c[i];
+        }
+    }
+    __syncwarp();
+}
+
+template<class E>
+__device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
+    constexpr int width = Layout<E>::width;
+    float values[(n+31)/32]={};
+    for(int base=0;base<s.groups;base+=32) {
+        partials<false>(s,e,lane,base);
+        #pragma unroll
+        for(int start=0;start<n;start+=32) {
+            const int i=start+lane;
+            const auto bit=1ull<<i;
+            float value=values[start/32];
+            if(i<n && (s.activeColumns&bit)) {
+                for(int g=base;g<min(base+32,s.groups);++g) {
+                    const auto bits=s.maskAt(e,g);
+                    if(bits&bit) {
+                        const int k=__popcll(bits&(bit-1));
+                        const auto* j=e.slot3+3*width*g+k;
+                        const auto* f=s.sums[g-base];
+                        value=add(value,point<RMC_PYRAMID_TRANSPOSETERM,1>(
+                            f[0],f[1],f[2],j[0],j[width],j[2*width])[0]);
+                    }
+                }
+            }
+            values[start/32]=value;
+        }
+        __syncwarp();
+    }
+    float norm=0;
+    #pragma unroll
+    for(int start=0;start<n;start+=32) {
+        const int i=start+lane;
+        if(i<n) {
+            const float v=sub(sub(s.momentum[i],e.slot1[i]),values[start/32]);
+            norm=inc(v,v,norm);
+            s.direction[i]=mul(-1.0f,v);
+        }
+    }
+    __syncwarp();
+    return sum(norm);
+}
+// One warp processes a group of world contacts with identical support.
+// Each (k,l) cell has a single writer across the group. The addition to
+// the old Hessian is outside its ordered reduction, including singleton groups.
+{% if pair_launch.triangle_rows %}
+{% set side = fields[4].value_type.dimensions[-1] %}
+{% set tiles = cuda_triangle_tiles(side,pair_launch.triangle_rows) %}
+static __device__ __constant__ unsigned tileMap[{{ tiles|length }}][32] = {
+    {% for tile in tiles %}{ {{ tile.lanes|join(", ") }} },
+    {% endfor %}
+};
+{% endif %}
+
+template<int steps,int end,class E>
+__device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
+                                     int g,unsigned group,int count,int l,int firstRow,int stride) {
+    constexpr int width=Layout<E>::width;
+    const int bound=min(end,count);
+    if(firstRow<bound) {
+        float sums[steps] = {};
+        while(group) {
+            const int h = base+__ffs(group)-1;
+            group &= group-1;
+            const auto* j=e.slot3+3*width*h;
+            const auto* w=s.sums[h-base];
+            const auto c=point<RMC_PYRAMID_APPLYCURVATURE,3>(w[0],w[1],w[2],w[3],w[4],
+                    j[l],j[width+l],j[2*width+l]);
+            #pragma unroll
+            for(int t=0;t<steps;++t) {
+                const int k=firstRow+t*stride;
+                if(k<bound) sums[t]=point<RMC_PYRAMID_RANKUPDATE,1>(
+                    j[k],j[width+k],j[2*width+k],c[0],c[1],c[2],sums[t])[0];
+            }
+        }
+        const int col=e.slot4[g*width+l]-1;
+        #pragma unroll
+        for(int t=0;t<steps;++t){
+            const int k=firstRow+t*stride;
+            if(k<bound) {
+                const int row=e.slot4[g*width+k]-1;
+                const int dst=lower(row,col);
+                s.factor[dst]=add(s.factor[dst],sums[t]);
+            }
+        }
+    }
+}
+
+template<class E>
+__device__ __forceinline__ void block(Layout<E>& s,const E& e,int base,
+                                     unsigned group,int lane) {
+    const int g=base+__ffs(group)-1;
+    const int count=__popcll(s.maskAt(e,g));
+    constexpr int width=Layout<E>::width;
+    {% if pair_launch.triangle_rows %}
+    static_assert(width=={{ side }});
+    {% for tile in tiles %}
+    if(count>{{ tile.begin }}) {
+        const unsigned job=tileMap[{{ loop.index0 }}][lane];
+        accumulateBand<{{ tile.rows }},{{ tile.end }}>(s,e,base,g,group,count,
+            job&255,(job>>8)&255,job>>16);
+    }
+    {% endfor %}
+    {% else %}
+    constexpr int rows=32/width;
+    constexpr int steps=(width+rows-1)/rows;
+    const int partition=lane/width;
+    const int column=lane%width;
+    if(partition<rows)
+        accumulateBand<steps,width>(s,e,base,g,group,count,column,column+partition,rows);
+    {% endif %}
+    __syncwarp();
+}
+template<class E>
+__device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
+    for (int i=lane;i<packed;i+=32) s.factor[i]=s.mass[i];
+    __syncwarp();
+    // Leading hinge limits arrive in DOF order with one distinct diagonal per entry.
+    for(int g=lane;g<s.limits;g+=32) {
+        const int i=e.slot4[g*Layout<E>::width]-1;
+        const auto d=point<RMC_PYRAMID_PENALTY,3>(e.slot7[g],s.residual[g],0.0f)[2];
+        if(d>0) s.factor[lower(i,i)]=add(s.factor[lower(i,i)],d);
+    }
+    __syncwarp();
+    #pragma unroll
+    for(int pass=0;pass<2;++pass) {
+        for(int base=s.limits;base<s.groups;base+=32) {
+            if(!pass || s.groups-s.limits>32) partials<true>(s,e,lane,base);
+            const int g=base+lane;
+            const auto bits = g<s.groups ? s.maskAt(e,g) : 0ull;
+            const bool live = g<s.groups && s.sums[lane][0]>0 && (bits&1ull)==1-pass;
+            const unsigned matches = pass ? (1u<<lane) : __match_any_sync(mask,bits);
+            unsigned pending=__ballot_sync(mask,live);
+            while(pending) {
+                const unsigned next=__shfl_sync(mask,matches,__ffs(pending)-1);
+                block(s,e,base,next&pending,lane);
+                pending &= ~next;
+            }
+        }
+    }
+}
+}

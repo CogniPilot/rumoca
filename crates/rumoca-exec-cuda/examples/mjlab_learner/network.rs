@@ -394,6 +394,9 @@ mod tests {
     #[test]
     fn scalar_sums_follow_the_vectorized_width() {
         for (worlds, threads) in [
+            (1, 32),
+            (2, 32),
+            (3, 32),
             (4, 32),
             (32, 32),
             (64, 64),

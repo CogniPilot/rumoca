@@ -13,7 +13,9 @@ mod frames;
 mod graph;
 mod graph_timer;
 mod packed_gather;
+mod pinned;
 mod pointwise_map;
+mod stage_pair;
 mod symbols;
 
 pub use error::CudaError;
@@ -24,9 +26,11 @@ pub use graph::{
 };
 pub use graph_timer::{CudaGraphTimer, CudaSubmissionCost};
 pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
+pub use pinned::PinnedBytes;
 pub use pointwise_map::{
     CudaKernelResources, CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage, CudaSmLimits,
 };
+pub use stage_pair::{CudaStagePair, StagePairBuffers};
 
 use std::cell::RefCell;
 use std::ffi::{CString, c_void};

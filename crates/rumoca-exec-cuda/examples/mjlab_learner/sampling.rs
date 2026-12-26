@@ -18,13 +18,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const SEED: u32 = 42;
+const DEFAULT_SEED: u32 = 42;
 const DRAWS: u32 = STEPS as u32;
 const MINIBATCH_DRAWS: u32 = (EPOCHS * MINIBATCHES) as u32;
 const TILE: u32 = 1024;
 const _: () = assert!(MAX_LIVE_WORLDS * DRAWS < (1 << 18));
 
 pub(super) struct Sampler {
+    seed: u32,
     pub(super) updates: u32,
     pub(super) seed_only: bool,
     plan: Plan,
@@ -48,13 +49,17 @@ impl Sampler {
         } else {
             32
         };
-        if !(1..=41).contains(&updates) || !(4..=limit).contains(&worlds) {
+        if !(1..=41).contains(&updates) || !(1..=limit).contains(&worlds) {
             return Err("unsupported MJLab sampling dimensions".into());
         }
         let plan = Plan::new(worlds as u32, driver.thread_capacity_blocks(THREADS)?);
         let witness = witness
             .map(|dir| Witness::load(dir, &plan, updates))
             .transpose()?;
+        let seed = witness.as_ref().and_then(|w| w.initial_seed);
+        if seed.is_some() && !seed_only {
+            return Err("explicitly seeded learner captures require live worlds".into());
+        }
         let module = driver.load_cubin(&build.join("mlp_sampling.cubin"))?;
         let (noise, shuffle, merge) = if worlds > 32 {
             (
@@ -69,6 +74,7 @@ impl Sampler {
             ("mlp_noise", "mlp_permutation", None)
         };
         Ok(Self {
+            seed: seed.unwrap_or(DEFAULT_SEED),
             updates,
             seed_only,
             plan,
@@ -96,7 +102,7 @@ impl Sampler {
             DRAWS,
             THREADS,
             &[&rollout.noise],
-            &[SEED, offset, rollout.worlds * ACTIONS],
+            &[self.seed, offset, rollout.worlds * ACTIONS],
         )?;
         launch(
             driver,
@@ -105,7 +111,7 @@ impl Sampler {
             1,
             THREADS,
             &[&rollout.permutation],
-            &[SEED, self.plan.keys_at(offset), count, self.plan.bits],
+            &[self.seed, self.plan.keys_at(offset), count, self.plan.bits],
         )
     }
 
@@ -131,7 +137,7 @@ impl Sampler {
             self.plan.noise_blocks(),
             THREADS,
             &[&rollout.noise],
-            &[SEED, offset, width, DRAWS, self.plan.noise_words()],
+            &[self.seed, offset, width, DRAWS, self.plan.noise_words()],
         )?;
         launch(
             driver,
@@ -141,7 +147,7 @@ impl Sampler {
             THREADS,
             &[a],
             &[
-                SEED,
+                self.seed,
                 self.plan.keys_at(offset),
                 count,
                 self.plan.key_stride(),
@@ -171,7 +177,7 @@ impl Sampler {
             grid,
             THREADS,
             &[source, &rollout.permutation],
-            &[count, SEED, self.plan.ties_at(offset)],
+            &[count, self.seed, self.plan.ties_at(offset)],
         )
     }
 
@@ -187,6 +193,11 @@ impl Sampler {
             .as_ref()
             .filter(|w| w.mode == Comparison::Learner)
             .map(|w| w.root.as_path())
+    }
+
+    pub(super) fn initial_weights(&self) -> Option<PathBuf> {
+        let witness = self.witness.as_ref()?;
+        witness.initial_seed.map(|_| witness.root.join("initial"))
     }
 
     pub(super) fn restore_inputs(&self, rollout: &Rollout<'_>, update: u32) -> Result<PathBuf> {
@@ -273,6 +284,7 @@ impl Comparison {
 }
 
 struct Witness {
+    initial_seed: Option<u32>,
     root: PathBuf,
     noise: Vec<f32>,
     permutation: Vec<u8>,
@@ -285,7 +297,16 @@ impl Witness {
     fn load(dir: &Path, plan: &Plan, updates: u32) -> Result<Self> {
         let rows = plan.rows as usize * updates as usize;
         let worlds = plan.rows / DRAWS;
-        plan.verify(&fs::read(dir.join("states.bin"))?, updates)?;
+        let initial_seed = match fs::read(dir.join("seed.bin")) {
+            Ok(bytes) => Some(u32::from_le_bytes(bytes.as_slice().try_into()?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        plan.verify(
+            &fs::read(dir.join("states.bin"))?,
+            updates,
+            initial_seed.unwrap_or(DEFAULT_SEED),
+        )?;
         let permutation = fs::read(dir.join("permutation.bin"))?;
         let mode = fs::read(dir.join("deterministic.bin"))?;
         if fs::read(dir.join("worlds.bin"))? != worlds.to_le_bytes()
@@ -301,6 +322,11 @@ impl Witness {
             dir.join("initial").try_exists()?,
             dir.join("update-001/observations.bin").try_exists()?,
         )?;
+        if initial_seed.is_some() && mode != Comparison::Learner {
+            return Err(
+                "a seeded MJLab rollout needs its full initial policy and learner inputs".into(),
+            );
+        }
         let signals = |name| {
             if mode != Comparison::Sampling {
                 super::verify::load(dir, name, rows)
@@ -309,6 +335,7 @@ impl Witness {
             }
         };
         Ok(Self {
+            initial_seed,
             root: dir.to_path_buf(),
             noise: super::verify::load(dir, "noise", rows * ACTIONS as usize)?,
             permutation,

@@ -28,6 +28,22 @@ It stores joint travel limits as data without enforcing stop constraints.
 The short test checks contact activation. A standing or walking controller
 would need to supply time-varying targets.
 
+## Constrained training step
+
+The [GPU comparison with NablaEngine](../../../../../examples/benchmarks/robot-comparisons.md#g1-forward-replay)
+uses [Constrained.advance](Constrained.mo). Each world supplies its own
+torso centre-of-mass displacement in local metres and sliding friction
+for the fourteen foot-floor pairs. The centre moves at fixed mass and
+central inertia. The solver assembles the active joint limits and
+pyramidal contact rows. It carries the previous Newton acceleration as
+a warm start across all four steps of the 20 ms control interval.
+Implicit joint damping determines the acceleration used to advance
+the velocity. Keep both accelerations when diagnosing differences.
+
+The Modelica tests include a sliding two-foot contact case. The GPU
+diagnostic also checks each individual step from a captured reference
+state. The compliant `Plant` example above uses a separate contact law.
+
 ## Coordinates and inertia
 
 Body 1 is the free pelvis. The world is represented by parent 0. Hinge
@@ -83,8 +99,10 @@ randomization of foot friction or torso centre of mass (body 16).
 The fixture uses 5 ms time steps and holds each command for four steps.
 Its implicit-fast integrator and pyramidal Newton constraints define the
 external reference. The paper benchmark increases the Newton iteration
-limit from 5 to 10. This package uses a compliant contact response, so
-matching the geometry does not establish constrained-solver parity.
+limit from 5 to 10. The interactive `Plant` uses compliant contact.
+The comparison runs `Constrained.advance` with a ten-iteration budget
+and a Newton tolerance of 1e-8. The separate, untimed first-iteration
+test uses a budget of one to locate the onset of numerical differences.
 
 ## Sources and notices
 
@@ -98,8 +116,9 @@ matching the geometry does not establish constrained-solver parity.
 - The [NablaEngine fixture][fixture] incorporates those changes and omits
   visual meshes. [Resources/NOTICE](Resources/NOTICE) retains the relevant
   upstream attribution. This conversion expresses the fixture as numeric
-  Modelica constants, replacing the quaternion mounts, principal inertias
-  and capsule poses with the equivalent matrices and endpoints.
+  Modelica constants. The compliant example uses rotation matrices and
+  endpoints. The constrained step also retains the original quaternion
+  mounts and capsule poses to preserve the forward kinematics rounding order.
 
 [fixture]: https://github.com/sailab-ai/NablaEngine/tree/ac6f419878f4da47dfe6859a8316b5a409fbd656/fixtures/mjlab
 [menagerie]: https://github.com/google-deepmind/mujoco_menagerie/tree/f3b6013629c7b94f8ee93fd977b161fa8350f9bc/unitree_g1

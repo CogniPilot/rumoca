@@ -34,6 +34,7 @@ fn invalid(message: impl ToString) -> CudaError {
 struct Function<'a> {
     // Local helpers can have frame records but are not launchable entries.
     entry: Option<&'a str>,
+    detached_helper: Option<&'a str>,
     frame: Option<u32>,
     minimum: Option<u32>,
     registers: Option<u32>,
@@ -50,6 +51,9 @@ fn entry_name<'a>(
 ) -> Result<Option<&'a str>, CudaError> {
     // nvcc also emits weak device helpers inside a kernel section. ELF
     // considers them global, but only kernels carry the CUDA entry flag.
+    if !global && other & STO_CUDA_ENTRY != 0 {
+        return Err(invalid(format!("local CUDA entry symbol {symbol}")));
+    }
     if !global || (weak && other & STO_CUDA_ENTRY == 0) {
         return Ok(None);
     }
@@ -101,19 +105,24 @@ fn functions<'a>(file: &ElfFile64<'a, LittleEndian>) -> Result<Functions<'a>, Cu
             symbol.is_weak(),
             st_other,
         )?;
-        if entry.is_some() && !names.remove(name) {
-            return Err(invalid(format!("duplicate CUDA entry symbol {name}")));
+        // Fast compilation can put linked device helpers in their own text
+        // sections. They have a frame record but only a launchable kernel
+        // has a linked minimum that includes nested calls.
+        let detached_helper = (entry.is_none() && section == name).then_some(name);
+        if section == name && !names.remove(name) {
+            return Err(invalid(format!("duplicate CUDA function symbol {name}")));
         }
         functions.insert(
             symbol.index().0,
             Function {
                 entry,
+                detached_helper,
                 ..Function::default()
             },
         );
     }
     if let Some(name) = names.first() {
-        return Err(invalid(format!("missing CUDA entry symbol {name}")));
+        return Err(invalid(format!("missing CUDA function symbol {name}")));
     }
     Ok(functions)
 }
@@ -164,6 +173,24 @@ fn read_attributes(info: &[u8], functions: &mut Functions<'_>) -> Result<(), Cud
     Ok(())
 }
 
+fn check_helper(function: &Function<'_>, limit: u32) -> Result<(), CudaError> {
+    let Some(name) = function.detached_helper else {
+        return Ok(());
+    };
+    let frame = function
+        .frame
+        .ok_or_else(|| invalid(format!("missing EIATTR_FRAME_SIZE for helper {name}")))?;
+    if function.minimum.is_some() || function.registers.is_none() {
+        return Err(invalid(format!("invalid CUDA helper metadata for {name}")));
+    }
+    if frame > limit {
+        return Err(invalid(format!(
+            "{name} helper frame {frame} B exceeds {limit} B/thread"
+        )));
+    }
+    Ok(())
+}
+
 fn usage(functions: &Functions<'_>, limit: u32) -> Result<StackUsage, CudaError> {
     let mut usage = StackUsage {
         entries: 0,
@@ -171,7 +198,10 @@ fn usage(functions: &Functions<'_>, limit: u32) -> Result<StackUsage, CudaError>
         largest: String::new(),
     };
     for function in functions.values() {
-        let Some(name) = function.entry else { continue };
+        let Some(name) = function.entry else {
+            check_helper(function, limit)?;
+            continue;
+        };
         let frame = function
             .frame
             .ok_or_else(|| invalid(format!("missing EIATTR_FRAME_SIZE for {name}")))?;
@@ -282,6 +312,28 @@ mod tests {
         assert!(entry_name("seed", "solve", true, true, STO_CUDA_ENTRY).is_err());
         assert!(entry_name("seed", "solve", true, false, 0).is_err());
         assert!(usage(&Functions::new(), 4096).is_err());
+    }
+
+    #[test]
+    fn linked_helpers_cannot_impersonate_entries_or_escape_the_stack_limit() {
+        assert!(entry_name("solve", "solve", false, false, STO_CUDA_ENTRY).is_err());
+        assert_eq!(entry_name("div", "div", true, true, 0).unwrap(), None);
+        let mut f = Function {
+            detached_helper: Some("div"),
+            frame: Some(256),
+            registers: Some(32),
+            ..Function::default()
+        };
+        check_helper(&f, 256).unwrap();
+        assert!(check_helper(&f, 255).is_err());
+        f.minimum = Some(512);
+        assert!(check_helper(&f, 1024).is_err());
+        f.minimum = None;
+        f.registers = None;
+        assert!(check_helper(&f, 1024).is_err());
+        f.registers = Some(32);
+        f.frame = None;
+        assert!(check_helper(&f, 1024).is_err());
     }
 
     #[test]

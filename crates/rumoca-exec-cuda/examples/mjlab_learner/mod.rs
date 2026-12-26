@@ -26,6 +26,8 @@ use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, 
 use std::{
     error::Error,
     ffi::c_void,
+    fs::{self, OpenOptions},
+    io::Write,
     path::{Path, PathBuf},
     ptr,
     rc::Rc,
@@ -61,6 +63,22 @@ impl<'a> Buffer<'a> {
     fn load(&self, dir: &Path, name: &str) -> Result<()> {
         let data = verify::load(dir, name, self.count)?;
         self.driver.copy_h2d(self.data, &data)?;
+        Ok(())
+    }
+
+    fn record(&self, dir: &Path, name: &str, append: bool) -> Result<()> {
+        let mut bytes = vec![0; self.count * 4];
+        self.driver.copy_bytes_d2h(&mut bytes, self.data)?;
+        let path = dir.join(format!("{name}.bin"));
+        if append {
+            OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(path)?
+                .write_all(&bytes)?;
+        } else {
+            fs::write(path, bytes)?;
+        }
         Ok(())
     }
 
@@ -331,13 +349,31 @@ fn world_count(
     let Some(n) = live_worlds else {
         return Ok(captured);
     };
-    if !(4..=MAX_LIVE_WORLDS).contains(&n)
+    if !(1..=MAX_LIVE_WORLDS).contains(&n)
         || samples.unwrap_or_default() == 0
         || updates.unwrap_or_default() == 0
     {
-        return Err("live worlds require 4..8192 worlds and timed updates".into());
+        return Err("live worlds require 1..8192 worlds and timed updates".into());
     }
     Ok(n as usize)
+}
+
+fn check_scalar_rows(worlds: usize, minimum: Option<u32>) -> Result<()> {
+    let rows = worlds * STEPS / MINIBATCHES;
+    // Older scalar bias and metric kernels read at least 16 entries.
+    let required = minimum.unwrap_or(16);
+    if required == 0 || rows < required as usize {
+        return Err(format!(
+            "rebuild mlp_gradient.cubin for {rows} PPO rows per minibatch (module requires {required})"
+        ).into());
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(crate) struct Comparison<'a> {
+    pub(crate) witness: Option<&'a Path>,
+    pub(crate) record_live: Option<&'a Path>,
 }
 
 pub(crate) fn run(
@@ -346,7 +382,10 @@ pub(crate) fn run(
     environment: Option<&mut dyn Environment>,
     samples: Option<u32>,
     (updates, live_worlds): (Option<u32>, Option<u32>),
-    witness: Option<&Path>,
+    Comparison {
+        witness,
+        record_live,
+    }: Comparison<'_>,
     atomic: bool,
 ) -> Result<()> {
     let [build, capture, library] = paths else {
@@ -354,6 +393,9 @@ pub(crate) fn run(
     };
     let worlds = world_count(verify::worlds(capture)?, samples, updates, live_worlds)?;
     let seed_only = live_worlds.is_some();
+    if record_live.is_some() && !(seed_only && witness.is_some() && samples == Some(1)) {
+        return Err("live recording needs a sampling witness, live worlds and one sample".into());
+    }
     let libraries = Libraries::open(library)?;
     let scratch = Buffer::matrix(
         driver,
@@ -378,6 +420,10 @@ pub(crate) fn run(
         driver.load_cubin(&build.join("schedule/mlp_schedule.cubin"))?,
         driver.load_cubin(&build.join("returns/mlp_returns.cubin"))?,
     ];
+    check_scalar_rows(
+        worlds,
+        driver.optional_global_u32(modules[0], "MlpScalarMinimumRows")?,
+    )?;
     let Some(samples) = samples else {
         if atomic {
             return Err("atomic runs require a timed replay".into());
@@ -395,6 +441,13 @@ pub(crate) fn run(
         samples,
         atomic,
         worlds,
+        record_live: record_live.map(|base| {
+            base.join(if atomic {
+                "nondeterministic"
+            } else {
+                "deterministic"
+            })
+        }),
         sampling: updates
             .map(|n| sampling::Sampler::new(driver, build, n, worlds, witness, seed_only))
             .transpose()?,
@@ -407,8 +460,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scalar_sums_must_fit_one_minibatch_including_the_last_metric() {
+        for worlds in [1, 2, 3, 4, 32, 256, 8192] {
+            assert!(check_scalar_rows(worlds, Some(1)).is_ok());
+            assert_eq!(check_scalar_rows(worlds, None).is_ok(), worlds >= 3);
+        }
+        assert!(check_scalar_rows(1, Some(6)).is_ok());
+        assert!(check_scalar_rows(1, Some(7)).is_err());
+        assert!(check_scalar_rows(1, Some(0)).is_err());
+    }
+
+    #[test]
     fn live_dimensions_are_explicit_and_timing_only() {
         assert_eq!(world_count(32, None, None, None).unwrap(), 32);
+        assert_eq!(world_count(32, Some(1), Some(2), Some(1)).unwrap(), 1);
+        assert!(world_count(32, Some(1), Some(2), Some(0)).is_err());
         let live = Some(8192);
         let count = world_count(32, Some(1), Some(1), live).unwrap();
         assert_eq!(count * STEPS, 196_608);

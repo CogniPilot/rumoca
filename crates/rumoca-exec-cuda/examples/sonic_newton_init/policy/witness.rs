@@ -288,7 +288,7 @@ impl Witness {
             return Err("physics witness requires MJLab with Warp DeterminismType.ALL".into());
         }
         let worlds = world_count();
-        if !(4..=MAX_LIVE_WORLDS as usize).contains(&worlds)
+        if !(1..=MAX_LIVE_WORLDS as usize).contains(&worlds)
             || read(&capture.join("worlds.bin"), WORD)? != (worlds as u32).to_le_bytes()
         {
             return Err(format!("expected an MJLab capture of {worlds} worlds").into());

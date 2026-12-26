@@ -2,13 +2,18 @@
 -- Copyright 2026 CogniPilot Foundation.
 -- SONIC 089, MuJoCo Warp 4.1, Nsight Systems --cuda-graph-trace=node.
 -- sqlite3 -bail -readonly -header -column -cmd '.parameter set :worlds 256' \
---   -cmd '.parameter set :updates 2' -cmd "ATTACH 'native.sqlite' AS native" \
+--   -cmd '.parameter set :updates 2' -cmd "ATTACH 'native.sqlite' AS native;" \
 --   ordered.sqlite < mjlab_launch_audit.sql
 -- Each arm contributes its final sample length, excluding preceding warmups
 -- and any earlier comparison process. All results describe observations,
 -- including differences in default (unordered) mode, without enforcing parity.
+-- To replay Warp's sparse solver widths, pipe the same command through
+--   awk '/^sonic089-mjw410-v1 /' > reference.profile
+-- and append --mjlab-launch-profile reference.profile to the ordered native
+-- command with --mjlab-check-sampling and --row-counter. The first profile
+-- can also be made with the ordered database attached as both arms.
 CREATE TEMP TABLE config (
-  worlds INTEGER NOT NULL CHECK(worlds BETWEEN 4 AND 8192),
+  worlds INTEGER NOT NULL CHECK(worlds BETWEEN 1 AND 8192),
   ticks INTEGER NOT NULL CHECK(ticks > 0)
 );
 INSERT INTO config VALUES (:worlds, 24 * 4 * :updates);
@@ -23,6 +28,9 @@ INSERT INTO stages VALUES
  ('setup', '_solve_init_efc_332d2fcc_cuda_kernel_forward', 'sonic_newton_initialize_solver'),
  ('initial_jac', '_mul_jac_vec_kernel__locals__kernel_620be4de_cuda_kernel_forward', 'sonic_newton_initial_jacobian'),
  ('initial_rows', '_update_constraint_efc__locals__kernel_514567f2_cuda_kernel_forward', 'sonic_newton_initial_rows'),
+ ('hessian', '_JTDACJ_sparse__locals__kernel_7b18888a_cuda_kernel_forward', 'sonic_newton_hessian_groups'),
+ ('hessian_delta', '_update_gradient_h_incremental_sparse__locals__kernel_42091f09_cuda_kernel_forward', 'sonic_newton_hessian_delta'),
+ ('transpose', '_update_constraint_init_qfrc_constraint_blocks__locals__kernel_fbd83333_cuda_kernel_forward', 'sonic_newton_force_transpose'),
  ('ray', '_mul_jac_vec_kernel__locals__kernel_62a9a368_cuda_kernel_forward', 'sonic_newton_jacobian_ray'),
  ('rows', '_update_constraint_efc__locals__kernel_a9fb3715_cuda_kernel_forward', 'sonic_newton_update_rows'),
  ('done', '_solve_done__locals__kernel_e63b060a_cuda_kernel_forward', 'sonic_newton_check_convergence'),
@@ -103,7 +111,8 @@ WITH RECURSIVE cycles(n, single_pass, two_pass) AS (
          count(*) FILTER (WHERE stage='clock') AS clocks,
          max(gridX) FILTER (WHERE stage='kin') AS branches,
          max(gridX) FILTER (WHERE stage='velocity') AS velocity,
-         group_concat(stage,' ' ORDER BY start) FILTER (WHERE stage <> 'clock') AS sequence
+         group_concat(stage,' ' ORDER BY start)
+           FILTER (WHERE stage NOT IN ('clock','hessian','hessian_delta','transpose')) AS sequence
   FROM observed GROUP BY arm,tick
 )
 SELECT s.*, globalPid, hi > next_lo AS overlap,
@@ -133,18 +142,19 @@ FROM audit w JOIN audit r USING (tick) WHERE w.arm='Warp' AND r.arm='Rumoca';
 SELECT arm, tick, iterations, sequence FROM audit
 WHERE NOT order_ok OR NOT width_ok OR overlap OR suspect ORDER BY tick,arm LIMIT 6;
 
--- Compare actual dimensions and multiplicities within each paired tick.
+-- Compare launch dimensions, dynamic shared memory and multiplicities per tick.
+-- Static storage and register counts describe the compiled kernels reported below.
 -- Report the first differing stage even when totals happen to cancel.
 WITH shapes AS (
-  SELECT tick, stage, gridX, gridY, gridZ, blockX, blockY, blockZ,
+  SELECT tick, stage, gridX, gridY, gridZ, blockX, blockY, blockZ, dynamicSharedMemory,
          sum(arm='Warp') AS stock, sum(arm='Rumoca') AS native
   FROM observed WHERE stage IS NOT NULL
-  GROUP BY tick, stage, gridX, gridY, gridZ, blockX, blockY, blockZ
+  GROUP BY tick, stage, gridX, gridY, gridZ, blockX, blockY, blockZ, dynamicSharedMemory
 ), mismatches AS (
   SELECT tick, stage, max(stock=0 OR native=0) AS dimension_diff
   FROM shapes WHERE stock<>native GROUP BY tick,stage
 )
-SELECT stage, count(*) AS differing_ticks, min(tick) AS first_tick, sum(dimension_diff) AS grid_or_block_diffs
+SELECT stage, count(*) AS differing_ticks, min(tick) AS first_tick, sum(dimension_diff) AS shape_or_dynamic_diffs
 FROM mismatches GROUP BY stage ORDER BY first_tick,stage;
 
 SELECT stage, arm, count(*) AS launches, count(DISTINCT tick) AS ticks,
@@ -153,3 +163,40 @@ SELECT stage, arm, count(*) AS launches, count(DISTINCT tick) AS ticks,
 FROM observed JOIN stages USING (stage)
 GROUP BY stages.rowid,arm,gridX,gridY,gridZ,blockX,blockY,blockZ,regs,static_B,dynamic_B
 ORDER BY stages.rowid,arm;
+
+-- Emit one replayable line only for a complete two-pass reference with
+-- invariant shapes and one transpose per initial or incremental Hessian.
+-- Preserve rounded grid sizes so small batches keep the last partial CTA.
+WITH reference AS (
+  SELECT t.tick, t.iterations, o.stage, o.gridX, o.blockX, c.worlds, c.ticks,
+         o.gridY=1 AND o.gridZ=1 AND o.blockY=1 AND o.blockZ=1
+         AND o.dynamicSharedMemory=CASE o.stage WHEN 'transpose' THEN 16*o.blockX ELSE 0 END
+         AND CASE o.stage WHEN 'transpose' THEN o.gridX=c.worlds AND o.blockX%32=0
+                          WHEN 'hessian' THEN o.blockX=128 ELSE o.blockX=256 END AS shape_ok
+  FROM observed o JOIN audit t USING (arm,tick) CROSS JOIN config c
+  WHERE o.arm='Warp' AND t.order_ok AND t.width_ok AND NOT coalesce(t.overlap,0)
+    AND NOT t.suspect AND t.row_updates=2*t.iterations
+    AND o.stage IN ('initial_rows','contact_init','hessian','hessian_delta','transpose')
+), checked AS (
+  SELECT tick, worlds, ticks,
+         max(gridX) FILTER (WHERE stage='initial_rows') AS row_grid,
+         max(gridX) FILTER (WHERE stage='contact_init') AS contact_grid,
+         max(gridX) FILTER (WHERE stage='hessian') AS initial_grid,
+         max(gridX) FILTER (WHERE stage='hessian_delta') AS delta_grid,
+         max(blockX) FILTER (WHERE stage='transpose') AS transpose_threads
+  FROM reference GROUP BY tick,worlds,ticks,iterations
+  HAVING min(shape_ok)=1 AND count(*) FILTER (WHERE stage='initial_rows')=1
+     AND count(*) FILTER (WHERE stage='contact_init')=1
+     AND count(*) FILTER (WHERE stage='hessian')=1
+     AND count(*) FILTER (WHERE stage='hessian_delta')=iterations
+     AND count(*) FILTER (WHERE stage='transpose')=1+iterations
+     AND count(DISTINCT gridX) FILTER (WHERE stage='hessian_delta')<=1
+     AND count(DISTINCT blockX) FILTER (WHERE stage='transpose')=1
+)
+SELECT printf('sonic089-mjw410-v1 %d %d %d %d %d %d %d',worlds,:updates,min(row_grid),
+              min(contact_grid),min(initial_grid),min(delta_grid),min(transpose_threads)) AS launch_profile
+FROM checked GROUP BY worlds,ticks
+HAVING count(*)=ticks AND (SELECT count(DISTINCT globalPid) FROM audit WHERE arm='Warp')=1
+   AND min(row_grid)=max(row_grid) AND min(contact_grid)=max(contact_grid)
+   AND min(initial_grid)=max(initial_grid) AND min(delta_grid)=max(delta_grid)
+   AND min(transpose_threads)=max(transpose_threads);

@@ -4,6 +4,7 @@
 //! Six live decisions and one hosted PPO update over the walking integration graphs.
 
 mod atomic;
+mod record;
 
 use crate::{
     Arg, Buffers, CUdeviceptr, CudaDriver, PhysicsStages, Result, Trace,
@@ -190,21 +191,48 @@ fn schedule(tick: usize) -> Vec<Phase> {
     phases
 }
 
+fn shared_physics(trace: &Trace) -> Result<bool> {
+    if !trace.0.join("warp_submissions.bin").try_exists()? {
+        // Legacy recordings lack graph boundaries. Keep their original 24 + 1 schedule.
+        return Ok(false);
+    }
+    let bytes = trace.words("warp_submissions")?;
+    let submissions = u32::from_le_bytes(
+        bytes
+            .try_into()
+            .map_err(|_| "expected one submission count")?,
+    );
+    match submissions as usize {
+        n if n == DECISIONS * TICKS + 1 => Ok(false),
+        n if n == 2 * DECISIONS * (TICKS + 1) => Ok(true),
+        _ => Err(format!("unsupported Warp submission count {submissions}").into()),
+    }
+}
+
+fn graph_sections(phases: &[Phase], shared: bool) -> impl Iterator<Item = &[Phase]> {
+    // MJLab's reusable graph sequence has a separate refresh, drive, step
+    // and reward. Splitting at the same boundaries leaves every kernel in place.
+    phases.split_inclusive(move |p| {
+        shared && matches!(p, Phase::Forward | Phase::Servo | Phase::Integrate)
+    })
+}
+
 struct Decision<'d> {
-    ticks: Vec<CudaGraph<'d>>,
+    graphs: Vec<CudaGraph<'d>>,
 }
 
 impl<'d> Decision<'d> {
     fn build(
         driver: &'d CudaDriver,
-        task: CUmodule,
-        actor: CUmodule,
+        modules: (CUmodule, CUmodule),
         batch: &Buffers,
         physics: &PhysicsStages<'_>,
         ports: &Ports,
         index: usize,
+        shared: bool,
     ) -> Result<Self> {
         use Arg::{Address as Ptr, Unsigned as Size};
+        let (task, actor) = modules;
         let worlds = batch.worlds;
         let sample = index * worlds;
         let start = sample * TICKS;
@@ -260,26 +288,29 @@ impl<'d> Decision<'d> {
             kernel(delay, worlds, 128, &target, &[1]),
         ];
         let score = [kernel(outcome, worlds, 128, &reward, &[])];
-        let mut ticks = Vec::with_capacity(TICKS);
+        let mut graphs = Vec::new();
         for substep in 0..TICKS {
-            let sections: Vec<_> = schedule(index * TICKS + substep)
-                .into_iter()
-                .map(|phase| match phase {
-                    Phase::Hold => physics.held,
-                    Phase::Kinematics => physics.prefix,
-                    Phase::Forces => physics.forces,
-                    Phase::Forward => physics.forward,
-                    Phase::Decide => &decide,
-                    Phase::Servo => physics.motor,
-                    Phase::Integrate => physics.integration,
-                    Phase::Reward => &score,
-                })
-                .collect();
-            // Sections order all producers before their readers. Graph creation
-            // captures the argument values, all pointed-to buffers stay resident.
-            ticks.push(unsafe { driver.build_graph_sections(&sections)? });
+            let phases = schedule(index * TICKS + substep);
+            for group in graph_sections(&phases, shared) {
+                let sections: Vec<_> = group
+                    .iter()
+                    .map(|phase| match phase {
+                        Phase::Hold => physics.held,
+                        Phase::Kinematics => physics.prefix,
+                        Phase::Forces => physics.forces,
+                        Phase::Forward => physics.forward,
+                        Phase::Decide => &decide,
+                        Phase::Servo => physics.motor,
+                        Phase::Integrate => physics.integration,
+                        Phase::Reward => &score,
+                    })
+                    .collect();
+                // Sections order all producers before their readers. Graph creation
+                // captures the argument values, all pointed-to buffers stay resident.
+                graphs.push(unsafe { driver.build_graph_sections(&sections)? });
+            }
         }
-        Ok(Self { ticks })
+        Ok(Self { graphs })
     }
 }
 
@@ -302,8 +333,9 @@ impl<'d> Training<'d> {
         let task = driver.load_cubin(&build.join("microduck_policy.cubin"))?;
         let actor = driver.load_cubin(&build.join("policy_actor.cubin"))?;
         let ports = Ports::new(driver, trace, batch)?;
+        let shared = shared_physics(trace)?;
         let decisions = (0..DECISIONS)
-            .map(|i| Decision::build(driver, task, actor, batch, physics, &ports, i))
+            .map(|i| Decision::build(driver, (task, actor), batch, physics, &ports, i, shared))
             .collect::<Result<_>>()?;
         let learner = Learner::new_schedule(
             driver,
@@ -336,8 +368,8 @@ impl<'d> Training<'d> {
 
     fn update(&self) -> Result<()> {
         for decision in &self.decisions {
-            for tick in &decision.ticks {
-                enqueue([tick])?;
+            for graph in &decision.graphs {
+                enqueue([graph])?;
             }
         }
         self.learner.train_at(0)
@@ -360,10 +392,14 @@ impl<'d> Training<'d> {
         trace: &Trace,
         batch: &Buffers,
         warmup: bool,
+        record: Option<&Path>,
     ) -> Result<()> {
         if let Some(audit) = &self.atomic {
             audit.check(driver, trace, batch, &self.ports, warmup)?;
-            return self.learner.check_atomic_update(warmup);
+            if let Some(dir) = record {
+                record::write(driver, batch, &self.ports, dir)?;
+            }
+            return self.learner.check_atomic_update(warmup, record);
         }
         if warmup {
             self.ports.check(driver, trace)?;
@@ -415,7 +451,7 @@ pub(crate) fn run(
 ) -> Result<()> {
     let training = Training::new(driver, trace, batch, physics, build)?;
     training.sample(driver, batch)?;
-    training.check(driver, trace, batch, true)?;
+    training.check(driver, trace, batch, true, None)?;
     if samples == 0 {
         return Ok(());
     }
@@ -431,14 +467,51 @@ pub(crate) fn run(
     let mut times = Vec::new();
     for sample in 1..=samples {
         let ns = training.sample(driver, batch)?;
-        training.check(driver, trace, batch, false)?;
+        let capture = crate::resident_limits::config()
+            .walking_record_live
+            .as_deref()
+            .filter(|_| sample == samples);
+        training.check(driver, trace, batch, false, capture)?;
         times.extend_from_slice(&ns.to_le_bytes());
         println!(
             "MicroDuck training sample {sample}: {:.6} ms, {message}",
             ns as f64 / 1e6
         );
     }
-    fs::write(trace.0.join(output), times)?;
+    fs::write(trace.0.join(output), &times)?;
+    // Keep the existing binary samples and the log in the same order. Read
+    // the exact epoch count used by the learner, including archived replays.
+    let epochs = i64::from_le_bytes(
+        trace
+            .words("ppo_epochs")?
+            .try_into()
+            .map_err(|_| "expected one PPO epoch count")?,
+    );
+    let (mode, check) = if training.atomic.is_some() {
+        ("atomic_gradient_norm", "trajectory_and_ppo_sanity")
+    } else {
+        ("ordered", "bitwise_final_state_and_ppo")
+    };
+    let submissions = training
+        .decisions
+        .iter()
+        .map(|d| d.graphs.len())
+        .sum::<usize>()
+        + 1;
+    for (index, &word) in times.as_chunks::<8>().0.iter().enumerate() {
+        let ns = u64::from_le_bytes(word);
+        if ns == 0 {
+            return Err("zero duration for MicroDuck training".into());
+        }
+        println!(
+            "microduck_sample_v1\tengine=rumoca\tmode={mode}\tworlds={}\tdecisions={DECISIONS}\
+             \tticks_per_decision={TICKS}\tppo_epochs={epochs}\tsample={}\telapsed_ns={ns}\
+             \tscope=submit_to_sync\tsubmissions={submissions}\tcheck={check}\tgradient_threads={}",
+            batch.worlds,
+            index + 1,
+            crate::resident_limits::config().gradient_threads
+        );
+    }
     Ok(())
 }
 
@@ -459,6 +532,14 @@ fn policy_ticks_match_forward_drive_step_reward_order() {
         assert_eq!(decision[3], [Servo, Kinematics, Forces, Integrate, Reward]);
     }
     assert_eq!(ticks.len(), 24);
+    for (shared, expected) in [(false, 25), (true, 60)] {
+        let groups: Vec<_> = ticks
+            .iter()
+            .flat_map(|t| graph_sections(t, shared))
+            .collect();
+        assert_eq!(groups.len() + 1, expected);
+        assert!(groups.into_iter().flatten().eq(ticks.iter().flatten()));
+    }
     for tick in &ticks {
         assert_eq!(tick.iter().filter(|&&phase| phase == Kinematics).count(), 1);
     }

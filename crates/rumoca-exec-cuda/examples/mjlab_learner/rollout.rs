@@ -298,6 +298,28 @@ impl<'a> Rollout<'a> {
         self.advantages.verify(dir, "advantages")
     }
 
+    /// Use the same time-major layout as the sampling witness.
+    pub(super) fn record_live(&self, root: &Path, update: &Path) -> Result<()> {
+        for (name, buffer) in [
+            ("rewards", &self.rewards),
+            ("dones", &self.dones),
+            ("noise", &self.noise),
+            ("permutation", &self.permutation),
+        ] {
+            buffer.record(root, name, true)?;
+        }
+        for (name, buffer) in [
+            ("observations", &self.observations),
+            ("actions", &self.actions),
+            ("old_log_prob", &self.old_log),
+            ("returns", &self.returns),
+            ("advantages", &self.advantages),
+        ] {
+            buffer.record(update, name, false)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn audit_permutation(&self) -> Result<()> {
         let mut data = vec![0; self.permutation.count * 4];
         self.permutation

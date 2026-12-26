@@ -8,6 +8,26 @@ use super::{Buffer, Network, Result, parameters};
 use std::path::Path;
 
 impl Network<'_> {
+    pub(in super::super) fn record_initial(&self, dir: &Path) -> Result<()> {
+        for (param, state) in self.checked_parameters()?.into_iter().zip(&self.params) {
+            param.record(dir, &state.name, false)?;
+        }
+        Ok(())
+    }
+
+    pub(in super::super) fn record_live(&self, dir: &Path) -> Result<()> {
+        for (param, state) in self.checked_parameters()?.into_iter().zip(&self.params) {
+            for (stage, tensor) in [
+                ("updated", param),
+                ("first", &state.first),
+                ("second", &state.second),
+            ] {
+                tensor.record(dir, &format!("{stage}_{}", state.name), false)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn check_initial(&self, dir: &Path) -> Result<()> {
         for (param, state) in self.checked_parameters()?.into_iter().zip(&self.params) {
             param.verify(dir, &state.name)?;

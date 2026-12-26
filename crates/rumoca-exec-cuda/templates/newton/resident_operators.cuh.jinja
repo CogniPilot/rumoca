@@ -30,17 +30,22 @@ typedef unsigned int uint32_t;
 #endif
 #endif
 
+{% macro resident_definitions(table) %}
 {% set printed_operators %}
 typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 #define RMC_UNUSED __attribute__((unused))
-#define RMC_NOINLINE __forceinline__
+#define RMC_NOINLINE {{ "__noinline__" if typed_pure_calls.cuda_pair is defined and not typed_pure_calls.cuda_pair.inline_calls|default(true) else "__forceinline__" }}
 #define RMC_FMI_CALL_REAL_BITS {{ solve_blocks.lanes.functions.real_bits }}
 
-{{ function_prototypes(typed_pure_calls, device=true, root_zero_inputs=false) }}
+{{ function_prototypes(table, device=true, root_zero_inputs=false) }}
 {{ device_assertions(device=true) }}
 #ifndef RMC_RESIDENT_EXTERNAL_FRAMES
-{{ functions(typed_pure_calls, device=true, workspace=false) }}
+{{ functions(table, device=true, workspace=false) }}
 #endif
 {%- endset %}
 {{ real_extremum_prelude("cuda") }}
 {{ printed_operators }}
+{% endmacro %}
+{% if not project_primal_calls|default(false) %}
+{{ resident_definitions(typed_pure_calls) }}
+{% endif %}

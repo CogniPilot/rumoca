@@ -80,8 +80,9 @@ fn read_word(root: &Path, name: &str) -> Result<Option<u32>> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Ownership {
-    /// A warp owns each sparse Hessian group. Extra waves cover converged worlds.
-    Group,
+    /// A warp owns each sparse Hessian group. The two producers can have different occupancy.
+    InitialGroup,
+    DeltaGroup,
     /// A thread owns each row. Keep one wave and whole warps for prefix scans.
     Row,
     /// Contact parameter generation uses one wave of row workers.
@@ -94,7 +95,7 @@ impl Ownership {
     pub(super) fn width(self, worlds: u32, limit: u32, threads: u32, blocks: u64) -> Option<u32> {
         let warps = blocks.checked_mul(u64::from(threads / 32))?;
         match self {
-            Self::Group => strided_width(worlds, limit, 1, warps, 6),
+            Self::InitialGroup | Self::DeltaGroup => strided_width(worlds, limit, 1, warps, 6),
             Self::Sparse | Self::Contact if (1..=32).contains(&limit) && worlds > 0 => Some(limit),
             Self::Row | Self::Contact => strided_width(worlds, limit, 32, warps, 1),
             Self::Sparse => strided_width(worlds, limit, 32, warps, 6),
@@ -104,7 +105,7 @@ impl Ownership {
 
 #[cfg(test)]
 mod tests {
-    use super::Ownership::{Contact, Group, Row, Sparse};
+    use super::Ownership::{Contact, DeltaGroup, InitialGroup, Row, Sparse};
     use super::per_world;
 
     #[test]
@@ -138,10 +139,12 @@ mod tests {
     fn one_wave_of_rows_and_six_waves_of_groups_respect_the_capture() {
         // 512 blocks of 128 threads fill 2,048 warps on this example device.
         for (worlds, slots, rows) in [(4, 448, 448), (512, 24, 128), (8192, 1, 32)] {
-            assert_eq!(Group.width(worlds, 448, 128, 512), Some(slots));
+            for group in [InitialGroup, DeltaGroup] {
+                assert_eq!(group.width(worlds, 448, 128, 512), Some(slots));
+            }
             assert_eq!(Row.width(worlds, 448, 128, 512), Some(rows));
         }
-        assert_eq!(Group.width(512, 7, 128, 512), Some(7));
+        assert_eq!(InitialGroup.width(512, 7, 128, 512), Some(7));
         assert_eq!(Row.width(512, 96, 128, 512), Some(96));
     }
 

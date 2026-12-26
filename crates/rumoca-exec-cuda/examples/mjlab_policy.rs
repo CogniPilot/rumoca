@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         None,
         None,
         (None, None),
-        None,
+        mjlab_learner::Comparison::default(),
         false,
     )
 }

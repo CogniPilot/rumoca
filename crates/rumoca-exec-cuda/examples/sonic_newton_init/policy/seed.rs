@@ -109,9 +109,11 @@ impl Start {
         driver: &CudaDriver,
         addresses: &Addresses,
         atomic: bool,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         if let Self::Verified(witness) = self {
-            return witness.audit(driver, addresses, atomic);
+            // A verified replay fails on any nonzero final status.
+            witness.audit(driver, addresses, atomic)?;
+            return Ok(0);
         }
         let fields = FIELDS.into_iter().chain([("ctrl", MOTORS)]);
         let pointers = addresses.state().into_iter().chain([addresses.controls]);
@@ -122,6 +124,7 @@ impl Start {
                 return Err(format!("nonfinite {name} in world {}", index / width).into());
             }
         }
+        let mut limited_worlds = 0;
         for (stage, ptr) in addresses
             .statuses
             .into_iter()
@@ -138,10 +141,11 @@ impl Start {
                 .collect::<Vec<_>>();
             let limited = check_flags(stage, &flags)?;
             if limited > 0 {
+                limited_worlds = limited;
                 println!("Live {stage} iteration limit in {limited} worlds");
             }
         }
-        Ok(())
+        Ok(limited_worlds)
     }
 }
 
@@ -179,6 +183,8 @@ mod tests {
     #[test]
     fn live_solver_iteration_limits_still_reject_other_errors() -> Result<()> {
         assert_eq!(check_flags("solver", &[1 << 9, 0, 1 << 10])?, 2);
+        assert_eq!(check_flags("solver", &[ITERATION_FLAGS, 0])?, 1);
+        assert!(check_flags("solver", &[ITERATION_FLAGS | 1]).is_err());
         assert!(check_flags("collision", &[1 << 9]).is_err());
         assert!(check_flags("overflow", &[ITERATION_FLAGS]).is_err());
         Ok(())

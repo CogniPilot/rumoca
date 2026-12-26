@@ -7,6 +7,21 @@ See LICENSE for the Apache License, Version 2.0.
 The sections below concern the Rumoca Library in modelica/Rumoca/, released as
 rumoca-library-<version>.zip; their paths are relative to modelica/Rumoca/.
 
+NablaEngine
+-----------
+Copyright 2026 The NablaEngine Authors
+
+MultiBodyLie/ColumnCholesky.mo, FusedKinematics.mo, RootFrame.mo,
+PyramidBlocks.mo, PyramidSteps.mo, HingeSteps.mo and UnilateralNewton.mo adapt numerical
+routines from NablaEngine. The cooperative pyramid templates in
+crates/rumoca-exec-cuda/templates/newton/ adapt the split forward solver
+and register-resident factor schedule to the Modelica point functions.
+The parallel work queue lookup in the CUDA resident pair template adapts
+the warp-level prefix scan in NablaEngine's host.py.
+Source: https://github.com/sailab-ai/NablaEngine/tree/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine
+Licensed under the Apache License, Version 2.0. The separate G1 fixture
+attribution is in modelica/packs/RumPakStd/Entities/UnitreeG1/Resources/NOTICE.
+
 MuJoCo collision and dynamics routines
 --------------------------------------
 Copyright 2021 DeepMind Technologies Limited

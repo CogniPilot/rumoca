@@ -17,9 +17,9 @@ use std::{ffi::OsString, path::Path};
 pub(crate) const PADDED: usize = 64;
 pub(crate) const MATRIX: usize = PADDED * PADDED;
 const SECTOR: u32 = 8;
-const WARP: u32 = 32;
+pub(crate) const WARP: u32 = 32;
 const GROUPS: &str = "sonic_newton_hessian_groups";
-const GROUP_BLOCK: u32 = 128;
+pub(crate) const GROUP_BLOCK: u32 = 128;
 // The pinned model has at most 23 nonzeros in a row.
 const MAX_SUPPORT: u32 = 23;
 const RECORDS_PER_THREAD: u32 = (MAX_SUPPORT * (MAX_SUPPORT + 1) / 2).div_ceil(WARP);
@@ -87,7 +87,7 @@ impl Replay {
         let matrix = source.output(worlds * MATRIX)?;
         let fault = source.upload(&[0_u32.to_le_bytes()], 0)?;
         let module = source.device.load_cubin(Path::new(&artifacts.cubin))?;
-        let slots = Ownership::Group.live_width(
+        let slots = Ownership::InitialGroup.live_width(
             source,
             module,
             GROUPS,

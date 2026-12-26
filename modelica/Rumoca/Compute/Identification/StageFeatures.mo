@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+within Rumoca.Compute.Identification;
+model StageFeatures "Features for prediction of a compiled stage on a known device"
+  input Real plan[6] = ones(6);
+  input Real device[6] = {32,1,1,1,1,1};
+  input Real allocation[4] = ones(4);
+  input Real projection[31,13] = zeros(31,13);
+  input Real covariance[32,32] = identity(32);
+  output Real design[32];
+  output Real duration[32];
+  output Real leverage;
+equation
+  (design,duration,leverage) = stageFeatures(plan,device,allocation,projection,covariance);
+end StageFeatures;

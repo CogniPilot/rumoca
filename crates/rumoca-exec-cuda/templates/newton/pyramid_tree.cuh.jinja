@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Adapted from the split forward schedule in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+namespace rumoca_pyramid {
+constexpr int bodies=n-5;
+constexpr int geometries={{ tree_geometries }};
+constexpr int pairs={{ tree_pairs }};
+constexpr int drain={{ pair_launch.queue_batches }}*32;
+static_assert(bodies<=32 && pairs<=32767 && geometries<=255);
+
+template<int count, auto owner, class... Args>
+__device__ __forceinline__ Vector<count> apply(Args... args) {
+    const void* inputs[] = {args...};
+    Vector<count> result;
+    void* outputs[] = {result.v};
+    if (owner(inputs,outputs,nullptr)) {
+        #pragma unroll
+        for (auto &value: result.v) value=NAN;
+    }
+    return result;
+}
+
+template<int count, auto owner, int predicates, class... Args>
+__device__ __forceinline__ Vector<count> checked(bool& valid,Args... args) {
+    const void* inputs[] = {args...};
+    Vector<count> result;
+    bool checks[predicates+1] = {};
+    void* outputs[1+predicates] = {result.v};
+    #pragma unroll
+    for (int i=0;i<predicates;++i) outputs[1+i]=&checks[i];
+    valid &= !owner(inputs,outputs,nullptr);
+    #pragma unroll
+    for (int i=0;i<predicates;++i) valid &= checks[i];
+    return result;
+}
+
+struct Shape {
+    float pose[9];
+    float inverseWeight;
+    unsigned body;
+};
+struct Hit {
+    float geometry[13];
+    unsigned pair;
+};
+struct Joints {
+    unsigned children[bodies];
+    float motion[bodies][9];
+    float composite[bodies][16];
+};
+struct Smooth {
+    float factor[packed],rhs[n];
+    Column columns[2];
+};
+template<int contacts>
+struct Manifold {
+    Shape shapes[geometries+1];
+    // A new warp can append 32 tickets while drain-1 are still pending.
+    // If no complete drain fits, reserve the proven upper bound instead.
+    unsigned active[drain && drain+32<pairs ? drain+32 : pairs];
+    Hit points[contacts];
+};
+
+template<class E>
+struct Tree {
+    static constexpr int contacts=Layout<E>::blocks-(bodies-1);
+    static_assert(contacts>0);
+    float pose[bodies][7],column[n][6];
+    unsigned ancestry[bodies+1];
+    union {
+        Joints sweep;
+        Smooth system;
+        Manifold<contacts> manifold;
+    };
+};
+
+__device__ __forceinline__ int prefix(unsigned set,int lane) {
+    return __popc(set&((1u<<lane)-1u));
+}
+
+// All array coordinates in the issued Modelica table are one-based.
+template<class E>
+__device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const float* v,const float* u,
+                                               int& parent,int& depth,int& height,int lane) {
+    const int64_t index = lane;
+    Vector<15> joint={};
+    Vector<6> motor={};
+    if (lane>0 && lane<bodies) {
+        const float drive[]={q[6+lane],v[5+lane],u[lane-1]};
+        motor=apply<6,RMC_PYRAMID_JOINTDATA>(&index,drive);
+        joint=apply<15,RMC_PYRAMID_HINGEDATA>(&index,q+6+lane);
+    }
+    parent=lane>0 && lane<bodies ? static_cast<int>(joint[14])-1 : 0;
+    if(!__all_sync(mask,lane==0 || (parent>=0 && parent<lane))) {
+        height=-1;
+        return motor;
+    }
+    // Doubling the covered ancestor range takes ceil(log2(bodies)) shuffles.
+    unsigned ancestry=1u<<lane;
+    int p=parent;
+    #pragma unroll
+    for(int stride=1;stride<bodies;stride*=2) {
+        ancestry|=__shfl_sync(mask,ancestry,p);
+        p=__shfl_sync(mask,p,p);
+    }
+    depth=__popc(ancestry)-1;
+    height=__reduce_max_sync(mask,depth);
+    if(lane < bodies) {
+        t.ancestry[1+lane]=ancestry;
+        t.sweep.children[lane]=0;
+    }
+    bool ok=true;
+    if(!lane) {
+        t.ancestry[0]=0;
+        auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(ok,q,v);
+        #pragma unroll
+        for(int j=0;j<7;++j) t.pose[0][j]=start[j];
+        #pragma unroll
+        for(int j=0;j<9;++j) t.sweep.motion[0][j]=start[j+7];
+        auto basis=apply<9,RMC_PYRAMID_BASEAXES>(start.v+3);
+        #pragma unroll
+        for(int i=0;i<3;++i) {
+            #pragma unroll
+            for(int j=0;j<3;++j) {
+                t.column[i][j]=0;
+                t.column[i][j+3]=i==j ? 1.0f : 0.0f;
+                t.column[3+i][j]=basis[3*i+j];
+                t.column[3+i][j+3]=0;
+            }
+        }
+    }
+    __syncwarp();
+    if(!__all_sync(mask,ok)) { height=-1; return motor; }
+    unsigned members=__ballot_sync(mask,lane>0 && lane<bodies);
+    unsigned peers=__match_any_sync(mask,parent)&members;
+    if(lane==__ffs(peers)-1) t.sweep.children[parent]=peers;
+    for(int level=1;level<=height;++level) {
+        if(depth==level && lane<bodies) {
+            const auto placed=apply<10,RMC_PYRAMID_PLACE>(t.pose[parent],joint.v);
+            const auto child=apply<9,RMC_PYRAMID_DESCEND>(t.sweep.motion[parent],t.pose[parent],
+                    placed.v,placed.v+7,v+lane+5);
+            const auto column=apply<6,RMC_PYRAMID_HINGE>(placed.v+7,t.pose[0],placed.v);
+            #pragma unroll
+            for(int i=0;i<7;++i) t.pose[lane][i]=placed[i];
+            #pragma unroll
+            for(int i=0;i<9;++i) t.sweep.motion[lane][i]=child[i];
+            #pragma unroll
+            for(int i=0;i<6;++i) t.column[5+lane][i]=column[i];
+        }
+        __syncwarp();
+    }
+    return motor;
+}
+}
