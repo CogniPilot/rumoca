@@ -17,6 +17,13 @@ test('Modelica menu hierarchy and renderer options have shared sources', () => {
   }
 });
 
+test('training opens at the launcher and stays out of vehicle sessions', () => {
+  assert.equal(launcher.training.role, 'link');
+  assert.equal(new URL(launcher.training.href, 'https://localhost/').searchParams.get('training'), 'choose');
+  assert.equal(widgets.training, undefined);
+  assert.deepEqual(section('menu').map(([id]) => id), ['pause','respawn','spawn','mainMenu']);
+});
+
 test('the timing panel and worker wire keys follow the generated Modelica description', () => {
   const {phases, ranges, initialMs} = timeline;
   assert.deepEqual(Object.keys(timingCategories), phases.map(p => p.phase));

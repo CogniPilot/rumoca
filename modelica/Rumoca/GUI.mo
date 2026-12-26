@@ -184,8 +184,7 @@ package GUI "Shared host actions for simulation viewers"
     parameter Widget pause(id="pause", label="Pause", activeLabel="Resume", role="toggle", section="menu", row=1, key="KeyP", shortcut="Pause", pinned=true, requiresService="session");
     parameter Widget respawn(id="respawn", label="Respawn", role="button", section="menu", row=2, key="Home", shortcut="Respawn", requiresService="session");
     parameter Widget spawn(id="spawn", label="Change spawn point", role="group", section="menu", row=3, requiresService="map");
-    parameter Widget training(id="training", label="Training", role="link", section="menu", row=4, href="ocean.html?menu=1&training=choose");
-    parameter Widget mainMenu(id="mainMenu", label="Main menu", role="button", section="menu", row=5, key="Escape", shortcut="Menu");
+    parameter Widget mainMenu(id="mainMenu", label="Main menu", role="button", section="menu", row=4, key="Escape", shortcut="Menu");
 
     parameter Choice low(owner="quality", value="low", label="Low");
     parameter Choice balanced(owner="quality", value="balanced", label="Balanced");

@@ -118,7 +118,6 @@ impl Picker {
             Id::CycleCamera => d.view = (d.view + 1) % 3,
             Id::ResetCamera => d.reset_view(),
             Id::Defaults => d.restore(),
-            Id::Training => menu::browse(&catalog.host.web_url, &id.widget().href),
             Id::Renderer => self.renderer = menu::next_renderer(self.renderer),
             Id::MainMenu => self.apply(Action::Back, catalog),
             Id::Root | Id::Header => {}
@@ -287,7 +286,10 @@ mod tests {
         assert_eq!(Id::key_binding("KeyP"), Some(Id::Pause));
         assert_eq!(Id::key_binding("KeyH"), Some(Id::Controls));
         assert_eq!(Id::key_binding("Home"), Some(Id::Respawn));
-        assert!(Id::Menu.children().contains(&Id::Training));
+        assert_eq!(
+            Id::Menu.children(),
+            [Id::Pause, Id::Respawn, Id::Spawn, Id::MainMenu]
+        );
         assert!(Id::Instruments.children().contains(&Id::Timeline));
     }
 }

@@ -305,15 +305,8 @@ export default Object.freeze({
     "section": "menu",
     "requiresService": "map"
   },
-  "training": {
-    "row": 4,
-    "label": "Training",
-    "role": "link",
-    "section": "menu",
-    "href": "ocean.html?menu=1\u0026training=choose"
-  },
   "mainMenu": {
-    "row": 5,
+    "row": 4,
     "label": "Main menu",
     "role": "button",
     "section": "menu",
