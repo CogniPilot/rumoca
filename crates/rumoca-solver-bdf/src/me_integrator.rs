@@ -76,8 +76,8 @@ struct BdfIntegrator {
     active: Option<Active>,
 }
 
-/// A derivative handle and the method initialized from its certified pattern
-/// live and are replaced together.
+/// A derivative handle and the method initialized from its certified pattern.
+/// Only an identical pattern admits reusing the allocation at a new point.
 struct Active {
     source: MeDerivativeHandle,
     method: Method,
@@ -122,6 +122,7 @@ impl BdfIntegrator {
         point: &MeContinuousPoint,
         source: MeDerivativeHandle,
     ) -> Result<Active, MeIntegrationError> {
+        let previous = self.active.take();
         let failure = MeNumericalFailure::Construction;
         let width = self.setup.state_nominals().len();
         if point.width() != width || source.state_count() != width {
@@ -137,7 +138,15 @@ impl BdfIntegrator {
             numerical(failure, "the component carries no certified state-Jacobian relation to color the BDF Jacobian with")
         })?;
         settings.observe(writer, SettingsStage::ConstructionStarted);
-        let mut method = Method::new(settings, pattern)?;
+        // This plugin's setup is immutable. Reuse the coloring, symbolic LU
+        // and storage only when the component certifies the same ordered rows.
+        // Restart always rebuilds the history and evaluates the new Jacobian.
+        let mut method = match previous {
+            Some(active) if active.source.state_jacobian_columns() == Some(pattern) => {
+                active.method
+            }
+            _ => Method::new(settings, pattern)?,
+        };
         method.settings.observe(writer, SettingsStage::Constructed);
         let mut calls = Equations::new(&source, &mut self.counts);
         method.restart(&mut calls, point.time(), point.states(), failure)?;
@@ -189,7 +198,6 @@ impl MeIntegratorBackend for BdfIntegrator {
         point: &MeContinuousPoint,
         source: MeDerivativeHandle,
     ) -> Result<(), MeIntegrationError> {
-        self.active = None;
         let active = self.construct(point, source);
         self.publish_work();
         self.active = Some(active?);
