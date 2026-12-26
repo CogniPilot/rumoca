@@ -752,8 +752,8 @@ jobs:
           bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
 
       # The direct `fmi-ls-wasm` export is built only with `rumoca/native-fmi-ls-build`,
-      # which embeds the workspace source in the binary, so the workspace run
-      # above leaves it out (its 256 MiB address-space test would not fit).
+      # which embeds the workspace source (tens of MiB) in every `rumoca` binary,
+      # so the workspace run above leaves it out.
       # This run builds the three crates with it and runs the tests it gates.
       - name: Run direct Wasm export tests (Linux)
         if: runner.os == 'Linux' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
