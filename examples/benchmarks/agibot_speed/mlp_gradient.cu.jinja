@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+#include "mlp_gradient_owners.cuh"
+
+namespace {
+{% for function, owner, args in [
+  ("add","ADD",["x", "y"]),
+  ("norm_root","ROOT",["square"]),
+  ("elu_derivative","ELU",["value","slope","alpha"]),
+  ("clip_gradient","CLIP",["value","norm","limit","epsilon"])
+] %}
+__device__ inline float {{ function }}(float {{ args|join(", float ") }}) {
+    const void* inputs[] = {&{{ args|join(", &") }} };
+    float value_out;
+    void* outputs[] = {&value_out};
+    return RMC_GRAD_{{ owner }}(inputs, outputs, nullptr) ? NAN : value_out;
+}
+{% endfor %}
+__device__ inline float norm_sq(float acc, float x) {
+    const float pair[2] = {acc, x};
+    const void* inputs[] = {pair};
+    float value;
+    void* outputs[] = {&value};
+    return RMC_GRAD_SQUARE(inputs, outputs, nullptr) ? NAN : value;
+}
+
+__device__ inline float clip(float value, float norm) {
+    return clip_gradient(value, norm, 1.0f, 1e-6f);
+}
+
+// Match the reference tree for contiguous reductions up to 192 rows.
+// All 32 lanes participate. Lane zero carries the final sum.
+__device__ inline float row_sum(float local, unsigned width) {
+    for (int offset = width / 2; offset > 0; offset /= 2) {
+        local = add(local, __shfl_down_sync(0xffffffff, local, offset));
+    }
+    return local;
+}
+
+__device__ inline float vector_sum(const float *x, unsigned count) {
+    const unsigned lane = threadIdx.x;
+    if (count >= 128) {
+        float sums[4] = {};
+        const unsigned end = count - count % 4;
+        for (unsigned i = lane * 4; i < end; i += 128) {
+            #pragma unroll
+            for (unsigned j = 0; j < 4; ++j) sums[j] = add(sums[j], x[i+j]);
+        }
+        if (lane + end < count) sums[0] = add(sums[0], x[lane + end]);
+        return row_sum(add(add(add(sums[0], sums[1]), sums[2]), sums[3]), 32);
+    }
+    const unsigned width = count < 32 ? 16 : (count < 64 ? 32 : 64);
+    float value = 0;
+    for (unsigned t = lane; t < width; t += 32) {
+        float partial = x[t];
+        if (t + width < count) partial = add(partial, x[t+width]);
+        value = add(value, partial);
+    }
+    return row_sum(value, width < 32 ? width : 32);
+}
+}
+#include "mlp_clip.cuh"
+
+extern "C" __global__ void mlp_elu_grad(const float *x, const float *gradient, float *out, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) out[i] = elu_derivative(x[i], gradient[i], 1.0f);
+}
+
+extern "C" __global__ void mlp_bias_grad(
+    const float *x, float *out, unsigned rows, unsigned cols) {
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (cols == 1) {
+        const float value = vector_sum(x, rows);
+        if (t == 0) out[0] = value;
+        return;
+    }
+    // Aligned hidden layers split long reductions across four workers.
+    const unsigned split = (cols % 4 == 0 && rows >= 64) ? 4 : 1;
+    const unsigned col = t / split;
+    if (col >= cols) return;
+    float parts[4] = {};
+    for (unsigned row = t % split; row < rows; row += split) {
+        const unsigned part = (row / split) % 4;
+        parts[part] = add(parts[part], x[row * cols + col]);
+    }
+    float total = add(add(add(parts[0], parts[1]), parts[2]), parts[3]);
+    if (split == 4) total = row_sum(total, 4);
+    if (t % split == 0) out[col] = total;
+}
+
+// One warp per decision, two independent 16-lane reductions over 29 channels.
+extern "C" __global__ void mlp_actor_grad(
+    const float *action, const float *mean, const float *scale, const float *old_mean,
+    const float *old_scale, const float *prior, const float *advantage, float *grad_mean,
+    float *grad_scale, float *kl, unsigned rows) {
+    const unsigned row = blockIdx.x, lane = threadIdx.x;
+    const int64_t count = rows;
+    const unsigned channels = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["actionCount"].P.index] }};
+    float log_prob = 0, divergence = 0;
+    for (unsigned col = lane; col < channels && lane < 16; col += 16) {
+        const unsigned i = row * channels + col;
+        const void *in[] = {action+i, mean+i, scale+col, old_mean+i, old_scale+i};
+        float pair[2];
+        void *out[] = {pair};
+        if (RMC_GRAD_DENSITY(in, out, nullptr)) pair[0] = pair[1] = NAN;
+        log_prob = add(log_prob, pair[0]);
+        divergence = add(divergence, pair[1]);
+    }
+    log_prob = row_sum(log_prob, 16);
+    divergence = row_sum(divergence, 16);
+    float partial[2];
+    if (lane == 0) {
+        kl[row] = divergence;
+        const void *in[] = {&log_prob, prior+row, advantage+row, &count};
+        void *out[] = {partial};
+        if (RMC_GRAD_SURROGATE(in, out, nullptr)) partial[0] = NAN;
+    }
+    const float slope = __shfl_sync(0xffffffff, lane == 0 ? partial[0] : 0.0f, 0);
+    if (lane < channels) {
+        const unsigned i = row * channels + lane;
+        const void *in[] = {action+i, mean+i, scale+lane, &slope, &count};
+        float pair[2];
+        void *out[] = {pair};
+        if (RMC_GRAD_GAUSSIAN(in, out, nullptr)) pair[0] = pair[1] = NAN;
+        grad_mean[i] = pair[0];
+        grad_scale[i] = pair[1];
+    }
+}
+
+extern "C" __global__ void mlp_mean_kl(const float *kl, float *mean, unsigned rows) {
+    const float total = vector_sum(kl, rows);
+    const int64_t count = rows;
+    if (threadIdx.x == 0) {
+        const void *in[] = {&total, &count};
+        void *out[] = {mean};
+        if (RMC_GRAD_MEAN(in, out, nullptr)) *mean = NAN;
+    }
+}
+
+extern "C" __global__ void mlp_value_grad(
+    const float *value, const float *old_value, const float *target, float *grad, unsigned rows) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= rows) return;
+    const int64_t count = rows;
+    const void *in[] = {value+i, old_value+i, target+i, &count};
+    void *out[] = {grad+i};
+    if (RMC_GRAD_VALUE(in, out, nullptr)) grad[i] = NAN;
+}
+
+extern "C" __global__ void mlp_adam(
+    float *weight, const float *grad, float *first, float *second,
+    const float *corrections, unsigned elements) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= elements) return;
+    const void *in[] = {weight+i, grad+i, first+i, second+i, corrections, corrections+1};
+    float next[3];
+    void *out[] = {next};
+    if (RMC_GRAD_ADAM(in, out, nullptr)) next[0] = next[1] = next[2] = NAN;
+    first[i] = next[0];
+    second[i] = next[1];
+    weight[i] = next[2];
+}

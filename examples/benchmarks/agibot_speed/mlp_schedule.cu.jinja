@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+#include "mlp_schedule_owners.cuh"
+
+extern "C" __global__ void mlp_schedule(
+    const float *kl_mean, double *lr_state, float *corrections, unsigned *steps)
+{
+    if (blockIdx.x || threadIdx.x) return;
+    const double divergence = *kl_mean;
+    const unsigned step = ++*steps;
+    const int64_t iteration = step;
+    const void *in[] = {&divergence, lr_state, &iteration};
+    double result[3];
+    void *out[] = {result};
+    if (!step || !isfinite(divergence) || !isfinite(*lr_state) ||
+        RMC_MLP_SCHEDULE(in, out, nullptr)) {
+        *lr_state = NAN;
+        corrections[0] = corrections[1] = NAN;
+        return;
+    }
+    *lr_state = result[0];
+    corrections[0] = static_cast<float>(result[1]);
+    corrections[1] = static_cast<float>(result[2]);
+}

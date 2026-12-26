@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_GRAD" %}
+{# The fma intrinsic also has three real operands. #}
+{%- set operation_sequences = {
+   "ELU": ["load","load","load","binary","unary","binary","constant","convert","compare","select","store"]
+} %}
+{%- set signatures = [
+  ("ADD", ["real","real"], [[],[]], "real", [], false),
+  ("SQUARE", ["real"], [[2]], "real", [], false),
+  ("MEAN", ["real","integer"], [[],[]], "real", [], false),
+  ("ROOT", ["real"], [[]], "real", [], false),
+  ("CLIP", ["real","real","real","real"], [[],[],[],[]], "real", [], false),
+  ("ELU", ["real","real","real"], [[],[],[]], "real", [], false),
+  ("DENSITY", ["real","real","real","real","real"], [[],[],[],[],[]], "real", [2], false),
+  ("SURROGATE", ["real","real","real","integer"], [[],[],[],[]], "real", [2], false),
+  ("GAUSSIAN", ["real","real","real","real","integer"], [[],[],[],[],[]], "real", [2], false),
+  ("VALUE", ["real","real","real","integer"], [[],[],[],[]], "real", [], false),
+  ("ADAM", ["real","real","real","real","real","real"], [[],[],[],[],[],[]], "real", [3], false),
+] %}

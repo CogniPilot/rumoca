@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Compare generated GPU inference with every forward pass of an MJLab update.
-//! Capture four graphs (actor/critic, rollout/minibatch) once and replay the
-//! changing model parameters. References are only read after the forward pass.
+//! Verify the 24-decision forward rollout and one complete PPO update.
+//! Replay starts from the two initial networks. The minibatch graph carries
+//! its weights, rate and Adam moments through all five epochs.
 
 #![allow(unsafe_code)]
 
+mod clip;
 mod linear;
+mod network;
+mod train;
+mod update_checks;
 mod verify;
 
 use linear::{Blas, Libraries, Linear};
@@ -64,6 +68,35 @@ impl Drop for Buffer<'_> {
     }
 }
 
+fn launch(
+    driver: &CudaDriver,
+    kernel: CUfunction,
+    stream: CUstream,
+    grid: u32,
+    block: u32,
+    buffers: &[&Buffer<'_>],
+    sizes: &[u32],
+) -> Result<()> {
+    let mut args: Vec<*mut c_void> = buffers
+        .iter()
+        .map(|b| ptr::from_ref(&b.data).cast_mut().cast())
+        .chain(sizes.iter().map(|n| ptr::from_ref(n).cast_mut().cast()))
+        .collect();
+    // CUDA snapshots the argument words on submission. The enclosing graph
+    // borrows the backing tensors through the final synchronized read.
+    unsafe {
+        driver.enqueue_kernel(
+            kernel,
+            [grid, 1, 1],
+            [block, 1, 1],
+            stream,
+            &mut args,
+            "Modelica policy operator",
+        )?;
+    }
+    Ok(())
+}
+
 struct Operators<'a> {
     driver: &'a CudaDriver,
     normalize: CUfunction,
@@ -98,25 +131,17 @@ impl<'a> Operators<'a> {
         out: &Buffer<'_>,
     ) -> Result<()> {
         let count = u32::try_from(out.count)?;
-        let mut args: Vec<*mut c_void> = inputs
-            .iter()
-            .map(|b| ptr::from_ref(&b.data).cast_mut().cast())
-            .collect();
-        args.push(ptr::from_ref(&out.data).cast_mut().cast());
-        args.push(ptr::from_ref(&count).cast_mut().cast());
-        // The generated pointwise ABI ends with a destination and u32 length.
-        // All argument words live through capture and their buffers through replay.
-        unsafe {
-            self.driver.enqueue_kernel(
-                kernel,
-                [count.div_ceil(128), 1, 1],
-                [128, 1, 1],
-                stream,
-                &mut args,
-                "Modelica policy operator",
-            )?;
-        }
-        Ok(())
+        let mut buffers = inputs.to_vec();
+        buffers.push(out);
+        launch(
+            self.driver,
+            kernel,
+            stream,
+            count.div_ceil(128),
+            128,
+            &buffers,
+            &[count],
+        )
     }
 }
 
@@ -160,8 +185,7 @@ impl<'a> Pass<'a> {
         })
     }
 
-    fn load(&self, dir: &Path) -> Result<()> {
-        self.observations.load(dir, "input")?;
+    fn load_weights(&self, dir: &Path) -> Result<()> {
         self.mean.load(dir, "mean")?;
         self.deviation.load(dir, "std")?;
         for (index, layer) in self.layers.iter().enumerate() {
@@ -171,6 +195,44 @@ impl<'a> Pass<'a> {
         Ok(())
     }
 
+    // The batch changes shape after bootstrap. Keep the initial parameters and
+    // first-update normalization state in their original device allocations.
+    fn resize_batch(&mut self, rows: u32) -> Result<()> {
+        let driver = self.observations.driver;
+        self.observations = Buffer::matrix(driver, rows, INPUTS[0])?;
+        self.normalized = Buffer::matrix(driver, rows, INPUTS[0])?;
+        for layer in &mut self.layers {
+            let width = layer.bias.count.try_into()?;
+            layer.affine = Buffer::matrix(driver, rows, width)?;
+            if layer.activation.is_some() {
+                layer.activation = Some(Buffer::matrix(driver, rows, width)?);
+            }
+        }
+        self.rows = rows;
+        Ok(())
+    }
+
+    fn linear(&self, index: usize) -> Result<Linear> {
+        let layer = &self.layers[index];
+        let x = if index == 0 {
+            &self.normalized
+        } else {
+            self.layers[index - 1]
+                .activation
+                .as_ref()
+                .ok_or("missing hidden activation")?
+        };
+        Ok(Linear {
+            rows: self.rows,
+            inputs: INPUTS[index],
+            outputs: layer.bias.count.try_into()?,
+            weight: layer.weight.data,
+            bias: layer.bias.data,
+            input: x.data,
+            output: layer.affine.data,
+        })
+    }
+
     fn forward(&self, ops: &Operators<'_>, blas: &Blas<'_>, stream: CUstream) -> Result<()> {
         ops.pointwise(
             ops.normalize,
@@ -178,17 +240,8 @@ impl<'a> Pass<'a> {
             &[&self.observations, &self.mean, &self.deviation],
             &self.normalized,
         )?;
-        let mut x = &self.normalized;
         for (index, layer) in self.layers.iter().enumerate() {
-            let op = Linear {
-                rows: self.rows,
-                inputs: INPUTS[index],
-                outputs: layer.bias.count.try_into()?,
-                weight: layer.weight.data,
-                bias: layer.bias.data,
-                input: x.data,
-                output: layer.affine.data,
-            };
+            let op = self.linear(index)?;
             if op.outputs == 1 {
                 ops.pointwise(ops.bias, stream, &[&layer.bias], &layer.affine)?;
             }
@@ -199,7 +252,6 @@ impl<'a> Pass<'a> {
             }
             if let Some(y) = &layer.activation {
                 ops.pointwise(ops.elu, stream, &[&layer.affine], y)?;
-                x = y;
             }
         }
         Ok(())
@@ -217,49 +269,13 @@ impl<'a> Pass<'a> {
     }
 }
 
-fn replay(
-    ops: &Operators<'_>,
-    blas: &Blas<'_>,
-    dir: &Path,
-    worlds: usize,
-    outputs: u32,
-    checks: &mut Checks,
-) -> Result<()> {
-    let driver = ops.driver;
-    let rollout = STEPS + usize::from(outputs == 1);
-    let minibatch = worlds * STEPS / MINIBATCHES;
-    for (rows, calls) in [
-        (worlds, 0..rollout),
-        (minibatch, rollout..rollout + EPOCHS * MINIBATCHES),
-    ] {
-        let pass = Pass::new(driver, rows.try_into()?, outputs)?;
-        // The graph holds only these device pointers and the loaded module.
-        // Synchronize each call before reading any intermediate or reusing it.
-        let graph = unsafe {
-            driver.build_graph_with_capture(&[CudaGraphSection::Capture], |_, stream| {
-                pass.forward(ops, blas, stream)
-            })?
-        };
-        for call in calls {
-            let input = dir.join(format!("{call:03}"));
-            pass.load(&input)?;
-            unsafe {
-                graph.enqueue(CUstream::null())?;
-            }
-            driver.synchronize()?;
-            pass.check(&input, checks)?;
-        }
-    }
-    Ok(())
-}
-
 fn main() -> Result<()> {
-    let [module, capture, library]: [PathBuf; 3] = std::env::args_os()
+    let [module, gradient, schedule, capture, library]: [PathBuf; 5] = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .collect::<Vec<_>>()
         .try_into()
-        .map_err(|_| "expected generated module, MJLab capture and cuBLASLt library")?;
+        .map_err(|_| "expected three generated modules, MJLab capture and cuBLASLt library")?;
     let worlds = verify::worlds(&capture)?;
     let driver = CudaDriver::new()?;
     let ops = Operators::new(&driver, driver.load_cubin(&module)?)?;
@@ -270,28 +286,12 @@ fn main() -> Result<()> {
         (linear::WORKSPACE / size_of::<f32>()).try_into()?,
     )?;
     let blas = Blas::new(&libraries, scratch.data)?;
-    let mut exact = true;
-    for (name, outputs) in [("actor", 29), ("critic", 1)] {
-        let mut checks = Checks::default();
-        replay(
-            &ops,
-            &blas,
-            &capture.join(name),
-            worlds,
-            outputs,
-            &mut checks,
-        )?;
-        println!(
-            "{name}, {worlds} rollout rows and {} minibatch rows",
-            worlds * STEPS / MINIBATCHES
-        );
-        if let Err(error) = checks.finish(worlds, outputs) {
-            eprintln!("{name}: {error}");
-            exact = false;
-        }
-    }
-    if !exact {
-        return Err("MLP forward parity failed".into());
-    }
-    Ok(())
+    train::verify_update(
+        &ops,
+        &blas,
+        driver.load_cubin(&gradient)?,
+        driver.load_cubin(&schedule)?,
+        &capture,
+        worlds,
+    )
 }

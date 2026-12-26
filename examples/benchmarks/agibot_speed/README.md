@@ -3884,17 +3884,21 @@ The second command compiles [MjlabPolicy.mo](MjlabPolicy.mo) with the
 shell's NVCC 12.9.86 for SM86. The target checks the Solve operations
 and operands before mapping `row * x + bias` to TF32-enabled cuBLAS
 and `exp(x) - 1` to `expm1f`. Physics retains its own NVCC pin.
-Rust captures separate CUDA graphs for the actor and critic at the
-rollout and minibatch sizes. Each invocation reloads the observations,
-normalizer state, weights and biases from the corresponding reference
-call. After execution the verifier compares the eight output tensors,
-including all three hidden activations.
+Rust loads the initial weights and normalization state once per network.
+Rollout graphs run on the captured observations. A single minibatch
+graph applies [the PPO gradients](MjlabGradient.mo) and [adaptive
+learning rate](MjlabSchedule.mo) to both networks. Model parameters,
+optimizer state and step count stay on the device throughout five
+epochs. The graph consumes the observations, sampled actions, advantages,
+returns and behavior distribution from the captured minibatches.
 
 This checks 24 rollout calls per network, a bootstrap call for the
 critic and 20 minibatch calls per network. A missing call, incorrect
-shape, nonfinite value or single different bit fails verification. The
-replay excludes policy sampling, backpropagation and optimizer updates.
-It does not measure training throughput.
+shape, nonfinite value or single different bit fails verification.
+The replay also checks every gradient, clipping result, Adam moment,
+updated parameter and learning rate after each minibatch. It synchronizes
+and reads back intermediate tensors for verification. It does not measure
+training throughput.
 
 ## Run locally
 

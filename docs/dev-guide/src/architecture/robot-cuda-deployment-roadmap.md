@@ -1225,6 +1225,36 @@ uses zero means and unit deviations throughout. These checks leave
 independent normalizer updates, sampling, gradients and Adam state open.
 The linear throughput results above use a separate learner.
 
+#### MJLab PPO update from one checkpoint
+
+The next replay loads parameters and normalizer statistics from call
+zero only. It drives both networks from the captured minibatches and
+reuses one GPU graph for the full 5 × 4 update. The graph computes the
+clipped Gaussian surrogate and value gradients, backpropagates through
+the dense layers, clips each network's gradient norm separately and
+applies Adam. The learning rate follows the minibatch mean KL divergence.
+
+| Worlds | Minibatch rows | FP32 values matched | FP64 rate checks |
+| ---: | ---: | ---: | ---: |
+| 4 | 24 | 38,348,620 | 40 |
+| 8 | 48 | 40,083,340 | 40 |
+| 32 | 192 | 50,491,660 | 40 |
+
+All checked values matched bitwise on the RTX 3090, including the last
+minibatch's updated parameters. These counts exclude the forward checks
+above. The binary64 learning rate is shared and checked against both
+networks. The captures exercise the first update with zero initial
+moments. This replay takes rollout data, advantages, returns and the
+minibatch order from the external reference. It synchronizes for evidence
+after every minibatch and supplies no end-to-end timing.
+
+The order of the entropy gradient's reciprocal multiplication and the
+rounding of both Adam moment updates changed later minibatches. The
+192-row batch also required splitting long column reductions across
+four workers before merging the partials. Matching the reference's
+reduction tree removed differences in 409 of 512 first-layer actor
+bias gradients in the first minibatch.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at

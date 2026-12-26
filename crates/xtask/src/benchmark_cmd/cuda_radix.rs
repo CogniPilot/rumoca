@@ -54,7 +54,7 @@ pub(crate) enum CudaCommand {
     /// Verify and time the resident Modelica policy action used by hosted PPO.
     #[command(name = "cuda-policy-actor")]
     PolicyActor(Args),
-    /// Check Modelica actor and critic forwards captured during a pinned MJLab update.
+    /// Check a Modelica PPO update against the pinned MJLab actor, critic and optimizer.
     #[command(name = "cuda-mjlab-policy")]
     MjlabPolicy(mjlab_policy::PolicyArgs),
     /// Build and compare ordered CUDA mass product layouts on an AgiBot fixture.

@@ -210,7 +210,16 @@ impl<'a> Blas<'a> {
     /// until all graph executions using them have finished.
     pub(super) unsafe fn affine(&self, op: Linear, stream: CUstream) -> Result<()> {
         if op.outputs == 1 {
-            return unsafe { self.value_head(op, stream) };
+            // The value head accumulates into the prefilled bias vector.
+            return unsafe {
+                self.sgemm(
+                    [op.weight, op.input, op.output],
+                    [1, op.rows, op.inputs],
+                    false,
+                    1.0,
+                    stream,
+                )
+            };
         }
         let lib = &self.libs.lt;
         // Y^T = W X^T + b. The stored weights are interpreted as W^T.
@@ -276,9 +285,56 @@ impl<'a> Blas<'a> {
         }
     }
 
-    // The single-output value head uses SGEMM with the output prefilled
-    // with the bias, as recorded by the cuBLAS call log.
-    unsafe fn value_head(&self, op: Linear, stream: CUstream) -> Result<()> {
+    /// Form the optional input gradient followed by the weight gradient.
+    ///
+    /// # Safety
+    /// The lifetime and context requirements of `affine` apply. Each gradient
+    /// must match its corresponding contiguous FP32 matrix. Destinations must
+    /// be writable and disjoint from each other, the inputs and the workspace.
+    pub(super) unsafe fn backward(
+        &self,
+        op: Linear,
+        grad_affine: CUdeviceptr,
+        grad_weight: CUdeviceptr,
+        grad_input: Option<CUdeviceptr>,
+        stream: CUstream,
+    ) -> Result<()> {
+        // Interpret the row-major buffers as transposed column-major matrices.
+        // dX^T = W^T dY^T. The first layer has no trainable predecessor.
+        if let Some(dx) = grad_input {
+            unsafe {
+                self.sgemm(
+                    [op.weight, grad_affine, dx],
+                    [op.inputs, op.rows, op.outputs],
+                    false,
+                    0.0,
+                    stream,
+                )?;
+            }
+        }
+        // dW^T = X^T dY. For the value head PyTorch passes dY directly as
+        // one column with leading dimension rows, matching the recorded NN call.
+        unsafe {
+            self.sgemm(
+                [op.input, grad_affine, grad_weight],
+                [op.inputs, op.outputs, op.rows],
+                op.outputs != 1,
+                0.0,
+                stream,
+            )
+        }
+    }
+
+    // Column-major C = A op(B) + beta C with packed leading dimensions.
+    unsafe fn sgemm(
+        &self,
+        [a, b, c]: [CUdeviceptr; 3],
+        [m, n, k]: [u32; 3],
+        transpose_b: bool,
+        beta: f32,
+        stream: CUstream,
+    ) -> Result<()> {
+        let (m, n, k) = (i32::try_from(m)?, i32::try_from(n)?, i32::try_from(k)?);
         let lib = &self.libs.classic;
         unsafe {
             let bind = lib.get::<SetStream>(b"cublasSetStream_v2")?;
@@ -293,18 +349,18 @@ impl<'a> Blas<'a> {
                 sgemm(
                     self.classic,
                     0,
-                    0,
-                    1,
-                    op.rows.try_into()?,
-                    op.inputs.try_into()?,
+                    i32::from(transpose_b),
+                    m,
+                    n,
+                    k,
                     &1.0,
-                    op.weight as Handle,
-                    1,
-                    op.input as Handle,
-                    op.inputs.try_into()?,
-                    &1.0,
-                    op.output as Handle,
-                    1,
+                    a as Handle,
+                    m,
+                    b as Handle,
+                    if transpose_b { n } else { k },
+                    &beta,
+                    c as Handle,
+                    m,
                 ),
                 "cublasSgemm_v2",
             )
