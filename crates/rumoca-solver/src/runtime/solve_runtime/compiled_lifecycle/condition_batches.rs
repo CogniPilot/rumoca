@@ -10,6 +10,7 @@ impl DiscreteBatch {
         model: &solve::SolveModel,
         rhs: &PreparedScalarProgramBlock,
         coverage: &PreparedEventTransactionCoverage,
+        code: &CompiledPrograms,
         backend: &dyn SolveExecutionBackend,
     ) -> Result<Option<Self>, EvalSolveError> {
         let discrete = &model.problem.discrete;
@@ -27,13 +28,14 @@ impl DiscreteBatch {
         {
             return Ok(None);
         }
-        Self::from_rows(discrete, rhs, rows, backend)
+        Self::from_rows(discrete, rhs, rows, code, backend)
     }
 
     fn from_rows(
         discrete: &solve::DiscreteSolveSystem,
         rhs: &PreparedScalarProgramBlock,
         rows: impl Iterator<Item = usize>,
+        code: &CompiledPrograms,
         backend: &dyn SolveExecutionBackend,
     ) -> Result<Option<Self>, EvalSolveError> {
         let mut groups: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
@@ -55,7 +57,8 @@ impl DiscreteBatch {
             .into_iter()
             .map(|(program, selected)| (program, selected.into_boxed_slice()))
             .collect::<Vec<_>>();
-        NumericBatch::prepare(&groups, &discrete.rhs, backend).map(|batch| batch.map(Self))
+        NumericBatch::prepare(&groups, &discrete.rhs, code.whole.as_deref(), backend)
+            .map(|batch| batch.map(Self))
     }
 
     pub(in crate::runtime::solve_runtime) fn evaluate(
@@ -100,6 +103,7 @@ impl SettleBatches {
         model: &solve::SolveModel,
         rhs: &PreparedScalarProgramBlock,
         coverage: &PreparedEventTransactionCoverage,
+        code: &CompiledPrograms,
         backend: &dyn SolveExecutionBackend,
     ) -> Result<Self, EvalSolveError> {
         let discrete = &model.problem.discrete;
@@ -117,11 +121,11 @@ impl SettleBatches {
         let follows =
             |&row: &usize| discrete.pre_modes[row] == solve::DiscreteEventPreMode::FollowCurrent;
         let all_follow = rows.clone().all(|row| follows(&row));
-        let all = DiscreteBatch::from_rows(discrete, rhs, rows.clone(), backend)?;
+        let all = DiscreteBatch::from_rows(discrete, rhs, rows.clone(), code, backend)?;
         let following = if all_follow {
             None
         } else {
-            DiscreteBatch::from_rows(discrete, rhs, rows.filter(follows), backend)?
+            DiscreteBatch::from_rows(discrete, rhs, rows.filter(follows), code, backend)?
         };
         Ok(Self {
             all,

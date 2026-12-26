@@ -10,9 +10,57 @@
 use super::{
     AbiParam, CompileError, CraneliftEmitter, FuncId, FunctionBuilder, FunctionBuilderContext,
     InstBuilder, LinearOp, Linkage, Module, NEXT_RESIDUAL_KERNEL_ID, Ordering, PendingResidual,
-    RESIDUAL_BATCH_OPS, ResidualFuncIds, RowKind, ScalarProgramBlock, declare_far_call_in_func,
-    residual_program_cost, scratch, status, to_backend_err, types,
+    RESIDUAL_BATCH_OPS, ResidualFuncIds, RowKind, ScalarProgramBlock, called_pure_call_owner,
+    declare_far_call_in_func, scratch, status, to_backend_err, types,
 };
+
+pub(crate) fn fits_residual_batch<'a>(mut rows: impl Iterator<Item = &'a [LinearOp]>) -> bool {
+    // A call transfers its full arguments and results through the callee
+    // ABI. Fusing its caller duplicates those transfers in the JIT without
+    // giving the optimizer a straight-line region across the call.
+    let mut remaining = RESIDUAL_BATCH_OPS;
+    let mut pending = Vec::new();
+    rows.all(|row| {
+        let Some(next) = remaining.checked_sub(residual_program_cost(row)) else {
+            return false;
+        };
+        remaining = next;
+        pending.push(row);
+        while let Some(region) = pending.pop() {
+            if region
+                .iter()
+                .any(|op| called_pure_call_owner(op, &mut pending).is_some())
+            {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+pub(super) fn residual_program_cost(program: &[LinearOp]) -> usize {
+    program.iter().fold(0usize, |cost, operation| {
+        cost.saturating_add(match operation {
+            LinearOp::FunctionFold { program, .. }
+            | LinearOp::GuardedFunctionFold { program, .. }
+            | LinearOp::StoreOutputFunctionFold { program, .. } => {
+                program.regions().fold(1usize, |cost, region| {
+                    cost.saturating_add(residual_program_cost(region))
+                })
+            }
+            LinearOp::FunctionConditional { program, .. } => {
+                let arm_cost = program.arms.iter().fold(0usize, |cost, arm| {
+                    cost.saturating_add(residual_program_cost(&arm.condition))
+                        .saturating_add(residual_program_cost(&arm.result))
+                });
+                1usize
+                    .saturating_add(arm_cost)
+                    .saturating_add(residual_program_cost(&program.fallback))
+            }
+            _ => 1,
+        })
+    })
+}
 
 /// Whole-call entries for selectable rows, which have one entry per program:
 /// consecutive programs that each have one function are grouped as residual

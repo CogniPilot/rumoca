@@ -104,6 +104,18 @@ impl rumoca_solver::CompiledSolveExpression for CraneliftExpression {
             .map(|entry| entry.map(|entry| Rc::new(CraneliftProgramExpression(entry)) as Rc<_>))
             .map_err(|error| error.to_string())
     }
+
+    fn bind_programs(
+        &self,
+        source: &rumoca_ir_solve::ScalarProgramBlock,
+        programs: &[usize],
+    ) -> Result<Option<Rc<dyn rumoca_solver::CompiledSolveExpression>>, String> {
+        self.0
+            .bind_program_batch(source, programs)
+            .map(|entry| entry.map(|entry| Rc::new(CraneliftProgramExpression(entry)) as Rc<_>))
+            .map_err(|error| error.to_string())
+    }
+
     fn call_program_outputs(
         &self,
         program: usize,

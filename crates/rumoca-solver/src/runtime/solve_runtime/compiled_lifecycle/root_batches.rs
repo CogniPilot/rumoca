@@ -49,7 +49,8 @@ impl RootSelection {
             .chunk_by(|(a, _), (b, _)| is_numeric(*a) && is_numeric(*b))
         {
             if run.len() > 1
-                && let Some(batch) = NumericBatch::prepare(run, source, backend)?
+                && let Some(batch) =
+                    NumericBatch::prepare(run, source, roots.whole.as_deref(), backend)?
             {
                 runs.push(RootRun::Batch(batch));
                 has_batch = true;
@@ -95,6 +96,7 @@ impl NumericBatch {
     pub(super) fn prepare(
         groups: &[ProgramGroup],
         source: &solve::ScalarProgramBlock,
+        whole: Option<&dyn CompiledSolveExpression>,
         backend: &dyn SolveExecutionBackend,
     ) -> Result<Option<Self>, EvalSolveError> {
         let mut programs = Vec::new();
@@ -114,25 +116,49 @@ impl NumericBatch {
                     .map(|&(target, local)| (target, output_count + local)),
             );
             output_count += solve::ScalarProgramBlock::program_output_count(ops);
-            programs.push(ops.clone());
+            programs.push(*program);
         }
-        let block = solve::ScalarProgramBlock::with_program_spans(programs, spans.clone())
-            .map_err(|error| EvalSolveError::InvalidRow {
-                message: error.to_string(),
+        let bound = whole
+            .map(|code| code.bind_programs(source, &programs))
+            .transpose()
+            .map_err(|message| EvalSolveError::CompiledExecution {
+                message: format!("compiled lifecycle batch could not bind its source: {message}"),
                 span: spans.first().copied(),
-            })?;
-        let expression = backend.compile_expression_batch(block).map_err(|error| {
-            EvalSolveError::CompiledExecution {
-                message: format!("compiled lifecycle batch could not be lowered: {error}"),
-                span: error.span(),
-            }
-        })?;
+            })?
+            .flatten();
+        let expression = match bound {
+            Some(code) => Some(code),
+            None => Self::compile(source, &programs, &spans, backend)?,
+        };
         Ok(expression.map(|expression| Self {
             expression,
             placements: placements.into_boxed_slice(),
             spans: spans.into_boxed_slice(),
             scratch: RefCell::new(vec![0.0; output_count]),
         }))
+    }
+
+    fn compile(
+        source: &solve::ScalarProgramBlock,
+        indices: &[usize],
+        spans: &[rumoca_core::Span],
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, EvalSolveError> {
+        let programs = indices
+            .iter()
+            .map(|&index| source.programs()[index].clone())
+            .collect();
+        let block = solve::ScalarProgramBlock::with_program_spans(programs, spans.to_vec())
+            .map_err(|error| EvalSolveError::InvalidRow {
+                message: error.to_string(),
+                span: spans.first().copied(),
+            })?;
+        backend
+            .compile_expression_batch(block)
+            .map_err(|error| EvalSolveError::CompiledExecution {
+                message: format!("compiled lifecycle batch could not be lowered: {error}"),
+                span: error.span(),
+            })
     }
 
     pub(super) fn for_each_value(
@@ -199,7 +225,7 @@ mod tests {
         )
         .unwrap();
         let selection = ProgramSelection::from_groups(vec![(0, vec![(1, 1)]), (1, vec![(2, 0)])]);
-        let batch = NumericBatch::prepare(&selection.groups, &source, &BatchBackend)
+        let batch = NumericBatch::prepare(&selection.groups, &source, None, &BatchBackend)
             .unwrap()
             .unwrap();
         let mut out = [1.0; 3];

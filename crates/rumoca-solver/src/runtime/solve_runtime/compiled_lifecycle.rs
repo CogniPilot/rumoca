@@ -371,8 +371,8 @@ impl CompiledLifecycle {
             values: RefCell::default(),
             staged: RefCell::default(),
         });
+        let discrete_code = compile("discrete_rhs", &discrete.rhs)?;
         Ok(Self {
-            discrete: compile("discrete_rhs", &discrete.rhs)?,
             clock_intermediates: compile(
                 "clock_intermediates",
                 &discrete.clock_partition_intermediates,
@@ -405,14 +405,17 @@ impl CompiledLifecycle {
                 model,
                 discrete_rhs,
                 coverage,
+                &discrete_code,
                 backend,
             )?,
             condition_memory: condition_batches::DiscreteBatch::prepare(
                 model,
                 discrete_rhs,
                 coverage,
+                &discrete_code,
                 backend,
             )?,
+            discrete: discrete_code,
         })
     }
 }
