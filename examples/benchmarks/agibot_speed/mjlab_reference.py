@@ -202,9 +202,12 @@ def measure(args, worlds):
             signals.kernel.close()
         if args.capture_policy is not None:
             capture.write(args.capture_policy)
-            return
-        if args.capture_sampling is not None:
+        elif args.capture_sampling is not None:
             capture.finish()
+        directory = args.capture_policy or args.capture_sampling
+        if directory is not None:
+            (directory / "njmax.bin").write_bytes(int(sim.wp_data.njmax).to_bytes(4, "little"))
+            (directory / "naconmax.bin").write_bytes(int(sim.wp_data.naconmax).to_bytes(4, "little"))
             return
     return dict(worlds=worlds, steps_per_env=args.rollout_steps or agent.num_steps_per_env,
                 measurement="rollout" if args.rollout_steps else "rollout and PPO", decision_seconds=seconds,

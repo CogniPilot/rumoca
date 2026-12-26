@@ -71,6 +71,14 @@ type FnCuInit = unsafe extern "C" fn(u32) -> CUresult;
 type FnCuDeviceGet = unsafe extern "C" fn(*mut CUdevice, i32) -> CUresult;
 type FnCuDeviceGetAttribute = unsafe extern "C" fn(*mut i32, i32, CUdevice) -> CUresult;
 type FnCuOccupancy = unsafe extern "C" fn(*mut i32, CUfunctionRaw, i32, usize) -> CUresult;
+type FnCuPotentialBlockSize = unsafe extern "C" fn(
+    *mut i32,
+    *mut i32,
+    CUfunctionRaw,
+    Option<unsafe extern "C" fn(i32) -> usize>,
+    usize,
+    i32,
+) -> CUresult;
 type FnCuCtxCreate = unsafe extern "C" fn(*mut CUcontext, u32, CUdevice) -> CUresult;
 type FnCuCtxPush = unsafe extern "C" fn(CUcontext) -> CUresult;
 type FnCuCtxPop = unsafe extern "C" fn(*mut CUcontext) -> CUresult;
@@ -120,6 +128,7 @@ pub struct CudaDriver {
     device: CUdevice,
     device_attribute: FnCuDeviceGetAttribute,
     occupancy: FnCuOccupancy,
+    potential_block_size: FnCuPotentialBlockSize,
     push_context: FnCuCtxPush,
     pop_context: FnCuCtxPop,
     owned_context: CUcontext,
@@ -154,6 +163,10 @@ impl CudaDriver {
         let occupancy = sym!(
             b"cuOccupancyMaxActiveBlocksPerMultiprocessor\0",
             FnCuOccupancy
+        );
+        let potential_block_size = sym!(
+            b"cuOccupancyMaxPotentialBlockSize\0",
+            FnCuPotentialBlockSize
         );
         let cu_ctx_create: FnCuCtxCreate = sym!(b"cuCtxCreate_v2\0", FnCuCtxCreate);
 
@@ -199,6 +212,7 @@ impl CudaDriver {
             device,
             device_attribute,
             occupancy,
+            potential_block_size,
             push_context,
             pop_context,
             owned_context: ctx,

@@ -27,6 +27,14 @@ pub(super) const NEWTON_TEMPLATES: &str = "crates/rumoca-exec-cuda/templates/new
 
 #[derive(clap::Subcommand, Clone, Debug, Eq, PartialEq)]
 pub(crate) enum CudaCommand {
+    /// Require identical CUDA target, parameter layout and linked instructions for two named kernels.
+    #[command(name = "cuda-compare-entry")]
+    CompareEntry {
+        reference: PathBuf,
+        reference_entry: String,
+        candidate: PathBuf,
+        candidate_entry: String,
+    },
     /// Verify the order and results of generated, device-resident Map stages.
     #[command(name = "cuda-map-stages")]
     MapStages(super::cuda_map_stages::Args),
@@ -71,6 +79,17 @@ pub(crate) enum CudaCommand {
 impl CudaCommand {
     pub(crate) fn run(&self, root: &Path) -> Result<()> {
         match self {
+            Self::CompareEntry {
+                reference,
+                reference_entry,
+                candidate,
+                candidate_entry,
+            } => machine_code::require_equal_entry(
+                reference,
+                reference_entry,
+                candidate,
+                candidate_entry,
+            ),
             Self::MapStages(args) => super::cuda_map_stages::run(root, args),
             Self::Radix(args) => run(root, args),
             Self::Counter(args) => counter::run(root, args),

@@ -96,6 +96,8 @@ struct Source<'a> {
     device: &'a CudaDriver,
     standalone: bool,
     warp_release: WarpRelease,
+    row_budget: u32,
+    contact_budget: u32,
     atomic_scatter: bool,
     capacities: scatter_capacity::Capacities,
     peaks: Option<CUdeviceptr>,
@@ -103,6 +105,16 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
+    fn strided_layout(&self, module: CUmodule, name: &str) -> Result<bool> {
+        let live = resident_limits::config().mjlab_live_worlds.is_some();
+        let marker = self.device.optional_global_u32(module, name)?;
+        match marker {
+            Some(1) => Ok(true),
+            None if !live => Ok(false),
+            _ => Err(format!("expected {name}=1, got {marker:?}").into()),
+        }
+    }
+
     fn new(
         root: &'a Path,
         device: &'a CudaDriver,
@@ -136,7 +148,7 @@ impl<'a> Source<'a> {
                 return Err("direct scatter requires a standalone warp gradient deployment".into());
             }
             if atomic_scatter {
-                println!("Timing FP32 atomics for the Hessian and generalized force only");
+                println!("Timing FP32 Hessian and force atomics with sparse row scheduling");
             } else {
                 println!("Using direct binned scatter for scalar contributions");
             }
@@ -149,6 +161,8 @@ impl<'a> Source<'a> {
             device,
             standalone,
             warp_release,
+            row_budget: iteration::Budget::Rows.live(config, ROWS as u32)?,
+            contact_budget: iteration::Budget::Contacts.live(config, ROWS as u32)?,
             atomic_scatter,
             capacities,
             peaks: None,

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Contact launch budget follows MuJoCo Warp 4.1.0, constraint.py.
+// Copyright 2025 The Newton Developers.
 // Copyright 2026 CogniPilot Foundation.
 
 //! Bind live contact coefficients to the resident Newton sparse matrix.
@@ -11,6 +13,40 @@ use crate::{
 
 pub(crate) fn enabled(source: &Source<'_>) -> bool {
     source.root.join("contact_jacobian.cubin").is_file()
+}
+
+fn contact_teams(worlds: u32, budget: u32, sms: u32) -> Option<u32> {
+    let allocated = worlds.checked_mul(budget)?;
+    // Pitched data needs at least one team per world on small devices.
+    let teams = allocated.min(sms.checked_mul(1024)?.max(worlds));
+    (worlds > 0 && sms > 0 && teams >= worlds && teams <= u32::MAX / LANES as u32).then_some(teams)
+}
+
+#[test]
+fn contact_grid_covers_uneven_worlds_and_partial_waves() {
+    assert_eq!(contact_teams(256, 48, 82), Some(12_288));
+    assert_eq!(contact_teams(8192, 48, 82), Some(83_968));
+    assert_eq!(contact_teams(8192, 48, 4), Some(8192));
+    assert_eq!(contact_teams(8192, 48, 0), None);
+    assert_eq!(contact_teams(0, 48, 82), None);
+    assert_eq!(contact_teams(u32::MAX, 48, 82), None);
+    for worlds in [4, 257, 8192] {
+        let teams = contact_teams(worlds, 48, 82).unwrap();
+        let mut visits = vec![0_u8; worlds as usize * ROWS];
+        for team in 0..teams {
+            let world = team % worlds;
+            let stride = 1 + (teams - world - 1) / worlds;
+            let count = (world * 73) % (ROWS as u32 + 1);
+            for contact in (team / worlds..count).step_by(stride as usize) {
+                visits[world as usize * ROWS + contact as usize] += 1;
+            }
+        }
+        for (world, hits) in visits.chunks_exact(ROWS).enumerate() {
+            let count = world * 73 % (ROWS + 1);
+            assert!(hits[..count].iter().all(|&n| n == 1));
+            assert!(hits[count..].iter().all(|&n| n == 0));
+        }
+    }
 }
 
 pub(super) struct Inputs<'a> {
@@ -59,7 +95,7 @@ pub(super) fn bind(
         .device
         .load_cubin(&source.root.join("contact_jacobian.cubin"))?;
     let field = |name, cells| source.field::<4>(name, cells);
-    let args = vec![
+    let mut args = vec![
         Address(input.addresses),
         Address(sparse.start),
         Address(sparse.width),
@@ -84,12 +120,25 @@ pub(super) fn bind(
         input.records.clone(),
         Arg::Unsigned(worlds()),
     ];
-    Kernel::linear(
+    let mut teams = worlds() * ROWS as u32;
+    if source.strided_layout(module, "SonicContactTeamsV1")? {
+        let count = input.contacts.geometry.count;
+        if count.is_some() && crate::resident_limits::config().mjlab_live_worlds.is_some() {
+            teams = contact_teams(
+                worlds(),
+                source.contact_budget,
+                source.device.multiprocessor_count()?,
+            )
+            .ok_or("invalid sparse contact launch budget")?;
+            println!("Live MJLab contact Jacobian {teams} teams of {LANES}");
+        }
+        args.extend([Address(count.unwrap_or(0)), Arg::Unsigned(teams)]);
+    }
+    Kernel::bind(
         source,
         module,
         "SonicContactJacobian",
-        (ROWS * LANES) as u32,
-        128,
+        ([(teams * LANES as u32).div_ceil(128), 1, 1], [128, 1, 1], 0),
         args,
         &[0],
     )

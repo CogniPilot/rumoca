@@ -175,6 +175,13 @@ parameter changes.
 Reuse the initial 32-world policy and pose. Record the independent
 sequence at exactly the number of worlds in the live check.
 
+New MJLab captures include the task's constraint rows per world
+(`njmax.bin`) and pooled contact capacity (`naconmax.bin`). Both
+are little-endian unsigned 32-bit values. The live check divides the
+contact capacity by the capture width before comparing budgets across
+captures. A missing budget in both inputs selects the older resident
+pitch. Re-record the sampling capture before comparing launch shapes.
+
 ```bash
 cargo xtask "${agi[@]}" --worlds 256 --updates 2 --repeats 1 \
   --deterministic --capture-sampling "$BUILD/sequence-256"
@@ -208,9 +215,100 @@ Both native modes completed 12,288 transitions per sample.
 | Rumoca, ordered | 26,356 | 2.68× |
 | Rumoca, atomic | 31,503 | 3.20× |
 
-The first MJLab run overlapped CPU compilation. An independent repeat
+These rates predate the live row and contact launch changes. The first
+MJLab run overlapped CPU compilation. An independent repeat
 without that build measured 9,001 transitions/s. The native runs used
 the GPU separately. The atomic result has no bitwise physics guarantee.
+
+### Check the generated CUDA deployment
+
+Use separate profiles for the reference capture and native check. The
+commands below require Nsight Systems with graph node tracing, SQLite
+3.44 or newer, and the same `check_mjlab` array as above. Build the
+[counter library](agibot_speed/README.md#standalone-counter-prefixes-and-writeback) in
+`$BUILD/counter` to enable Warp's two-pass publication order for changed
+rows. This diagnostic runs separately from the timing comparison.
+
+```bash
+profile=(nsys profile --trace=cuda --sample=none --cpuctxsw=none
+         --cuda-graph-trace=node --export=sqlite)
+"${profile[@]}" -o "$BUILD/ordered" cargo xtask "${agi[@]}" \
+  --worlds 256 --updates 2 --repeats 1 --deterministic \
+  --capture-sampling "$BUILD/ordered-inputs"
+"${profile[@]}" -o "$BUILD/native" cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/ordered-native" "${check_mjlab[@]}" \
+  --mjlab-live-worlds 256 --mjlab-samples 1 --mjlab-updates 2 \
+  --mjlab-check-sampling "$BUILD/ordered-inputs" --row-counter "$BUILD/counter"
+sqlite3 -readonly -bail -header -column \
+  -cmd '.parameter set :worlds 256' -cmd '.parameter set :updates 2' \
+  -cmd "ATTACH '$BUILD/native.sqlite' AS native" "$BUILD/ordered.sqlite" \
+  < crates/rumoca-exec-cuda/examples/common/mjlab_launch_audit.sql
+```
+
+Read the audit from the top. Expect 192 ticks from one process on each
+side, no missing ticks, overlaps, suspect events, sequence errors or
+width errors. The first comparison counts ticks with different iteration,
+row publication or total kernel counts. The next table lists differences
+in the selected stages' launch counts or dimensions. The final table
+includes register and shared memory use. A match on the selected stages
+leaves the other kernels and graph dependencies unchecked. The audit
+uses the last sample, so an export with `--compare-atomic-scatter`
+selects the atomic process. Exclude profiler runs from throughput results.
+
+On the RTX 3090, the 256-world audit paired all 192 ticks. Each tick
+matched the selected 13 stages' grid and block dimensions, launch counts
+and checked ordering. Both sides ran 1,667 Newton iterations with 3,334
+tracked row launches. The initial and iterative Jacobian products each
+used 288 blocks of 256 threads, 40 registers per thread and no shared
+memory. Contact initialization used 48 blocks of 256 and the contact
+Jacobian used 768 blocks of 128. Rumoca assigns those eight-lane teams
+to per-world buffers. Warp traverses a pooled contact list.
+
+Entire physics graphs still differed. Across those ticks Rumoca executed
+103,650 kernels and Warp executed 274,310. Register counts also differed
+on several stages. For example, the contact Jacobian used 40 registers
+per thread in Rumoca and 80 in Warp.
+
+At 8,192 worlds, profile a default reference by omitting `--deterministic`.
+Set both world counts and the SQL parameter to 8192 and replace
+`--row-counter "$BUILD/counter"` with `--compare-atomic-scatter`.
+Use new output paths. One such comparison matched the grid and block
+dimensions for all 13 stages, including 5,248 contact Jacobian blocks
+and 2,048 sparse product blocks. Newton iteration counts differed on
+8 of 192 ticks, first on tick 38. Rumoca ran 1,910 iterations and
+default Warp ran 1,906. Two independent default Warp captures ran
+1,909 and 1,910 iterations. The variation within Warp does not establish
+equivalent trajectories between the implementations.
+
+To compare two compiled entries, find the module identifiers in the
+reference log and the corresponding linked cubins in the Warp cache.
+These names are for the pinned 4.1.0 reference on SM86.
+
+```bash
+cache="$HOME/.cache/warp/1.20.1/wp__mul_jac_vec_kernel__locals__kernel"
+ray="$BUILD/ordered-native/ray/newton_ray.cubin"
+cargo xtask verify cuda-compare-entry "${cache}_ce8fe82f_ce8fe82"/*.sm86.cubin \
+  _mul_jac_vec_kernel__locals__kernel_620be4de_cuda_kernel_forward \
+  "$ray" sonic_newton_initial_jacobian
+cargo xtask verify cuda-compare-entry "${cache}_d3db81c9_d3db81c"/*.sm86.cubin \
+  _mul_jac_vec_kernel__locals__kernel_62a9a368_cuda_kernel_forward \
+  "$ray" sonic_newton_jacobian_ray
+cargo xtask verify cuda-compare-entry \
+  "$HOME/.cache/warp/1.20.1/wp_mujoco_warp._src.solver_8da1eba"/*.sm86.cubin \
+  _solve_init_efc_332d2fcc_cuda_kernel_forward \
+  "$BUILD/ordered-native/setup/newton_setup.cubin" sonic_newton_initialize_solver
+```
+
+The command fails if the target, parameter layout or a single byte in
+the named instruction section differs. The initial residual matched
+19 arguments and 13,184 instruction bytes. The search ray matched 18
+arguments and 12,800 bytes. Both kernels use the [Modelica sparse
+products](agibot_speed/Agibot089NewtonRay.mo) with FP32 fused multiply-add.
+Solver initialization matched four arguments and 3,072 bytes. The
+convergence check passed the argument comparison but failed the strict
+instruction check at byte `0xb64`. Its six differing bytes were offsets
+into constant bank 4 for two diagnostic calls. Both cubins resolved
+the same `vprintf` function and 171-byte format string.
 
 ## Measure the same work
 
@@ -259,16 +357,18 @@ All three runs finished without falls.
 
 | 8,192 worlds, rollout + PPO | Median transitions/s | Range | Median / reference |
 |---|---:|---:|---:|
-| MJLab, default MuJoCo Warp 4.1 | 71,767 | 69,995–72,490 | 1.00× |
-| Rumoca, ordered | 64,993 | 64,742–65,285 | 0.91× |
-| Rumoca, atomic | 88,462 | 88,329–88,602 | 1.23× |
+| MJLab, default MuJoCo Warp 4.1 | 72,164 | 68,775–75,372 | 1.00× |
+| Rumoca, deterministic reductions | 61,498 | 61,419–64,234 | 0.85× |
+| Rumoca, nondeterministic reductions | 84,926 | 84,851–85,536 | 1.18× |
 
 The reference and both native modes reported solver iteration limits.
-In the timed native runs, 302 worlds reached the limit with ordered
-reductions and 298–315 with atomic reductions. Peak memory was not
-measured. The two native modes differ in the order of the Hessian and
-generalized force reductions. The faster atomic mode can produce
-different trajectories on repeated runs.
+In the timed native runs, 302 worlds reached the limit with deterministic
+reductions and 292–305 with nondeterministic reductions. Other jobs were
+active on the CPU. Peak memory was not measured. The two native modes
+differ in the order of the Hessian and generalized force reductions and
+in the constraint row schedule (300 threads versus 64 strided threads).
+Neither timed run uses the two-pass row counter. The faster mode can
+produce different trajectories on repeated runs.
 
 At this width the deterministic Warp workspace exceeded its signed
 32-bit array limit. On the recorded default-mode inputs, both native

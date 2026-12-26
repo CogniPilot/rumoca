@@ -203,13 +203,22 @@ impl<'a> Replay<'a> {
             None => source.upload(&count, 0)?,
         };
         let sizes = source.output(2 * row_cells())?;
+        let strided = source.strided_layout(module, "SonicStridedContactsV1")?;
+        let mut sizing_args = sizing_arguments(source, frames, count, sizes, status, contacts)?;
+        let mut packing_args = packing_arguments(sparse, addresses, count, sizes, status)?;
+        let mut workers = ROWS as u32;
+        if strided {
+            workers = source.contact_budget;
+            sizing_args.push(Arg::Unsigned(workers));
+            packing_args.push(Arg::Unsigned(source.row_budget));
+        }
         let sizing = Kernel::linear(
             source,
             module,
             "SonicContactSizes",
-            ROWS as u32,
+            workers,
             BLOCK,
-            sizing_arguments(source, frames, count, sizes, status, contacts)?,
+            sizing_args,
             &[],
         )?;
         let (entry, cells, block) = if source.root.join("warp_contact_pack").try_exists()? {
@@ -217,15 +226,7 @@ impl<'a> Replay<'a> {
         } else {
             ("SonicPackContactRows", 1, BLOCK)
         };
-        let packing = Kernel::linear(
-            source,
-            module,
-            entry,
-            cells,
-            block,
-            packing_arguments(sparse, addresses, count, sizes, status)?,
-            &[0],
-        )?;
+        let packing = Kernel::linear(source, module, entry, cells, block, packing_args, &[0])?;
         Ok(Self {
             kernels: [sizing, packing],
             sparse,

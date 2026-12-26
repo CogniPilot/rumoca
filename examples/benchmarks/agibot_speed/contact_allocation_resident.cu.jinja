@@ -12,36 +12,52 @@ constexpr unsigned COMPONENTS = 4;
 constexpr int CONSTRAINT = 1;
 }
 
+extern "C" {
+__device__ __constant__ unsigned SonicStridedContactsV1 = 1;
+}
+
 extern "C" __global__ __launch_bounds__(256)
 void SonicContactSizes(const int* counts, const int* flags, const int* dimension,
     const float* distance, const float* margin, const int* geom, const int* geom_body,
     const int* weld, const int* body_dof_count, const int* body_dof_start,
-    const int64_t* parents, int2* sizes, int* status, unsigned worlds)
+    const int64_t* parents, int2* sizes, int* status, unsigned worlds, unsigned stride)
 {
-    const unsigned contact = blockIdx.x * blockDim.x + threadIdx.x;
-    const unsigned world = contact / ROWS;
-    if (world >= worlds || contact % ROWS >= unsigned(counts[world])) return;
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    // The batch shares a contact budget. Occupancy can exceed the average
+    // in one world, provided the total still fits the reference allocation.
+    if (worker < 32 && stride < ROWS) {
+        unsigned total = 0;
+        for (unsigned i = worker; i < worlds; i += 32) total += min(unsigned(counts[i]), ROWS);
+        for (int step = 16; step; step >>= 1) total += __shfl_down_sync(0xffffffffu, total, step);
+        if (worker == 0 && total > worlds * stride) atomicExch(status, -1);
+    }
+    const unsigned world = worker / stride;
+    if (world >= worlds) return;
+    const unsigned end = min(unsigned(counts[world]), ROWS);
+    for (unsigned slot = worker % stride; slot < end; slot += stride) {
+        const unsigned contact = world * ROWS + slot;
 
-    const bool eligible = (flags[contact] & CONSTRAINT) != 0;
-    if (!eligible) {
-        sizes[contact] = make_int2(0, 0);
-        return;
+        const bool eligible = (flags[contact] & CONSTRAINT) != 0;
+        if (!eligible) {
+            sizes[contact] = make_int2(0, 0);
+            continue;
+        }
+        const int body1 = weld[geom_body[geom[2 * contact]]];
+        const int body2 = weld[geom_body[geom[2 * contact + 1]]];
+        const int64_t first1 = body_dof_start[body1] + body_dof_count[body1] - 1;
+        const int64_t first2 = body_dof_start[body2] + body_dof_count[body2] - 1;
+        const int64_t dim = dimension[contact];
+        const void* in[] = {parents, &first1, &first2, &dim, distance + contact, margin + contact, &eligible};
+        int64_t values[2];
+        void* out[] = {values};
+        if (RMC_CONTACT_LAYOUT_EVALUATE(in, out, nullptr) || values[0] < 0 || values[0] > COMPONENTS
+            || values[1] < 0 || values[1] > MAX_SUPPORT) {
+            sizes[contact] = make_int2(0, 0);
+            atomicExch(status + world, -1);
+            continue;
+        }
+        sizes[contact] = make_int2(int(values[0]), int(values[1]));
     }
-    const int body1 = weld[geom_body[geom[2 * contact]]];
-    const int body2 = weld[geom_body[geom[2 * contact + 1]]];
-    const int64_t first1 = body_dof_start[body1] + body_dof_count[body1] - 1;
-    const int64_t first2 = body_dof_start[body2] + body_dof_count[body2] - 1;
-    const int64_t dim = dimension[contact];
-    const void* in[] = {parents, &first1, &first2, &dim, distance + contact, margin + contact, &eligible};
-    int64_t values[2];
-    void* out[] = {values};
-    if (RMC_CONTACT_LAYOUT_EVALUATE(in, out, nullptr) || values[0] < 0 || values[0] > COMPONENTS
-        || values[1] < 0 || values[1] > MAX_SUPPORT) {
-        sizes[contact] = make_int2(0, 0);
-        atomicExch(status + world, -1);
-        return;
-    }
-    sizes[contact] = make_int2(int(values[0]), int(values[1]));
 }
 
 extern "C" __global__ __launch_bounds__(256)
@@ -49,18 +65,22 @@ void SonicPackContactRows(const int* counts, const int2* sizes, const int* prefi
     const int* prefix_groups, int* slots, int* addresses, int* start, int64_t* start_wide,
     int* width, int64_t* width_wide, int* active, int64_t* active_wide, int* head,
     int64_t* head_wide, int* size, int64_t* size_wide, int* groups, int64_t* groups_wide,
-    int* status, unsigned worlds)
+    int* status, unsigned worlds, unsigned limit)
 {
     const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
     if (world >= worlds) return;
     const unsigned base = world * ROWS;
     int row = prefix_rows[world], group = prefix_groups[world], offset = 0;
+    if (unsigned(counts[world]) > ROWS || unsigned(row) > limit || unsigned(group) > ROWS) {
+        atomicExch(status + world, -1);
+        return;
+    }
     for (int index = 0; index < row; ++index) offset += width[base + index];
     for (int slot = 0; slot < counts[world]; ++slot) {
         const unsigned contact = base + slot;
         const int2 current = sizes[contact];
         if (current.x == 0) continue;
-        if (row + current.x > int(ROWS) || group >= int(ROWS)
+        if (row + current.x > int(limit) || group >= int(ROWS)
             || offset + current.x * current.y > int(PACKED)) {
             atomicExch(status + world, -1);
             break;
@@ -107,7 +127,7 @@ void SonicPackContactRowsWarp(const int* counts, const int2* sizes, const int* p
     const int* prefix_groups, int* slots, int* addresses, int* start, int64_t* start_wide,
     int* width, int64_t* width_wide, int* active, int64_t* active_wide, int* head,
     int64_t* head_wide, int* size, int64_t* size_wide, int* groups, int64_t* groups_wide,
-    int* status, unsigned worlds)
+    int* status, unsigned worlds, unsigned limit)
 {
     const unsigned world = blockIdx.x;
     if (world >= worlds) return;
@@ -115,7 +135,7 @@ void SonicPackContactRowsWarp(const int* counts, const int2* sizes, const int* p
     const unsigned base = world * ROWS;
     const int count = counts[world];
     int row = prefix_rows[world], group = prefix_groups[world];
-    if (unsigned(count) > ROWS || unsigned(row) > ROWS || unsigned(group) > ROWS) {
+    if (unsigned(count) > ROWS || unsigned(row) > limit || unsigned(group) > ROWS) {
         if (lane == 0) atomicExch(status + world, -1);
         return;
     }
@@ -134,7 +154,7 @@ void SonicPackContactRowsWarp(const int* counts, const int2* sizes, const int* p
         const int group_end = group + __popc(included & (FULL_WARP >> (warpSize - 1 - lane)));
 
         // Keep the same partial prefix as the scalar allocator at the first overflow.
-        const unsigned overflow = __ballot_sync(FULL_WARP, row_end > int(ROWS)
+        const unsigned overflow = __ballot_sync(FULL_WARP, row_end > int(limit)
             || group_end > int(ROWS) || packed_end > int(PACKED));
         const int accepted = overflow ? __ffs(overflow) - 1 : warpSize;
         if (overflow && lane == 0) atomicExch(status + world, -1);

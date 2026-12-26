@@ -270,12 +270,35 @@ fn entry_differences(reference: &Code<'_>, candidate: &Code<'_>) -> Result<Entry
     })
 }
 
+pub(super) fn require_equal_entry(
+    reference: &Path,
+    reference_entry: &str,
+    candidate: &Path,
+    candidate_entry: &str,
+) -> Result<()> {
+    let differences = compare_entries(reference, reference_entry, candidate, candidate_entry)?;
+    ensure!(
+        differences.bytes == 0,
+        "{candidate_entry} machine code differs from {reference_entry}"
+    );
+    Ok(())
+}
+
 pub(super) fn compare_entry_layout(
     reference: &Path,
     reference_entry: &str,
     candidate: &Path,
     candidate_entry: &str,
 ) -> Result<()> {
+    compare_entries(reference, reference_entry, candidate, candidate_entry).map(|_| ())
+}
+
+fn compare_entries(
+    reference: &Path,
+    reference_entry: &str,
+    candidate: &Path,
+    candidate_entry: &str,
+) -> Result<EntryDifferences> {
     let reference_artifact =
         fs::read(reference).with_context(|| reference.display().to_string())?;
     let candidate_artifact =
@@ -313,7 +336,7 @@ pub(super) fn compare_entry_layout(
     } else {
         println!("{candidate_entry} has {bytes} differing bytes");
     }
-    Ok(())
+    Ok(differences)
 }
 
 #[cfg(test)]

@@ -7,8 +7,8 @@ mod prefix;
 
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, ROWS, Result,
-    Routing, Source, State, UNWRITTEN, contact_rows, line, row_cells, warp_abi::contiguous,
-    warp_abi::domain, world_count, worlds,
+    Routing, Source, State, UNWRITTEN, contact_rows, iteration::Ownership, line, row_cells,
+    warp_abi::contiguous, warp_abi::domain, world_count, worlds,
 };
 use prefix::Prefix;
 use std::{ffi::OsString, path::Path};
@@ -28,6 +28,7 @@ struct Update {
     prefix: Option<Prefix>,
     module: CUmodule,
     entry: String,
+    lanes: u32,
     state: CUdeviceptr,
     force: CUdeviceptr,
     ids: CUdeviceptr,
@@ -41,6 +42,19 @@ struct Update {
 struct Inputs {
     parameters: Vec<Arg>,
     done: Arg,
+}
+
+fn bind_rows(source: &Source<'_>, module: CUmodule, entry: &str, args: &mut [Arg]) -> Result<u32> {
+    // A deterministic counter reservation is indexed by physical thread.
+    // The atomic launch can visit several rows from the same lane.
+    let lanes = if source.atomic_scatter {
+        Ownership::Sparse.live_width(source, module, entry, BLOCK, source.row_budget, 0)?
+    } else {
+        source.row_budget
+    };
+    args[0] = domain(&[world_count(), lanes as usize], 1);
+    args[13] = Arg::Unsigned(lanes);
+    Ok(lanes)
 }
 
 impl Replay {
@@ -58,11 +72,13 @@ impl Replay {
         // descriptors follow the deterministic launch's phase and fault fields.
         args.extend([Arg::Unsigned(1), Arg::Unsigned(0), Arg::Address(0)]);
         args.extend((0..5).map(|_| Arg::Aggregate(Box::new([0; 4]))));
+        let entry = "sonic_newton_initial_rows";
+        let lanes = bind_rows(source, self.candidate.module, entry, &mut args)?;
         crate::iteration::Kernel::linear(
             source,
             self.candidate.module,
-            "sonic_newton_initial_rows",
-            ROWS as u32,
+            entry,
+            lanes,
             BLOCK,
             args,
             &[],
@@ -322,13 +338,17 @@ impl Update {
                     radix,
                     counter,
                     world_count(),
-                    ROWS,
+                    source.row_budget as usize,
                     quadratic,
                 )
             })
             .transpose()?;
         let changes = source.output(world_count())?;
         let mut arguments = inputs.parameters.clone();
+        if ordered.is_some() && source.atomic_scatter {
+            return Err("ordered row counter needs one physical lane per row".into());
+        }
+        let lanes = bind_rows(source, module, &entry, &mut arguments)?;
         arguments.extend([
             field(residual, ROWS),
             contiguous(exhausted, 1, &[world_count()]),
@@ -346,6 +366,7 @@ impl Update {
             prefix,
             module,
             entry,
+            lanes,
             state,
             force,
             ids,
@@ -385,7 +406,7 @@ impl Update {
             }),
             CudaGraphStage::Kernel(CudaKernelStage {
                 function: source.device.get_function(self.module, &self.entry)?,
-                grid: [(row_cells() as u32).div_ceil(BLOCK), 1, 1],
+                grid: [(worlds() * self.lanes).div_ceil(BLOCK), 1, 1],
                 block: [BLOCK, 1, 1],
                 shared_bytes: 0,
                 arguments: &self.arguments,

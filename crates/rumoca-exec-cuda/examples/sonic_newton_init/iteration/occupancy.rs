@@ -1,11 +1,82 @@
 // SPDX-License-Identifier: Apache-2.0
-// Launch sizing follows MuJoCo Warp 4.2.0, solver.py and warp_util.py.
+// Launch sizing follows MuJoCo Warp 4.1.0 and 4.2.0, solver.py and warp_util.py.
 // Copyright 2025 The Newton Developers.
 // Copyright 2026 CogniPilot Foundation.
 
 //! Size strided work per world from device-wide kernel residency.
 
+use crate::{Result, resident_limits::Config};
 use rumoca_pass_schedule::worksharing::strided_width;
+use std::{fs, io::ErrorKind, path::Path};
+
+// The resident pitch may exceed either launch budget. Contacts are pooled
+// across the batch, so a world with more than its share still gets processed.
+#[derive(Clone, Copy)]
+pub(crate) enum Budget {
+    Rows,
+    Contacts,
+}
+
+impl Budget {
+    pub(crate) fn live(self, config: &Config, storage: u32) -> Result<u32> {
+        if config.mjlab_live_worlds.is_none() {
+            return Ok(storage);
+        }
+        let policy = config
+            .mjlab_update
+            .get(1)
+            .ok_or("missing MJLab policy capture")?;
+        let name = match self {
+            Self::Rows => "njmax",
+            Self::Contacts => "naconmax",
+        };
+        let mut budget = None;
+        for path in [Some(policy), config.mjlab_check_sampling.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let Some(total) = read_word(path, name)? else {
+                continue;
+            };
+            let divisor = match self {
+                Self::Rows => 1,
+                Self::Contacts => read_word(path, "worlds")?.ok_or("missing capture width")?,
+            };
+            let width = per_world(total, divisor, storage)
+                .ok_or_else(|| format!("invalid MJLab {name} {total} for {divisor} worlds"))?;
+            if budget
+                .replace(width)
+                .is_some_and(|previous| previous != width)
+            {
+                return Err(format!("MJLab captures disagree on per-world {name}").into());
+            }
+        }
+        if let Some(limit) = budget {
+            println!("Live MJLab {name} budget {limit} per world, resident pitch {storage}");
+            Ok(limit)
+        } else {
+            println!("Legacy MJLab capture without {name}, using resident pitch {storage}");
+            Ok(storage)
+        }
+    }
+}
+
+fn per_world(total: u32, worlds: u32, storage: u32) -> Option<u32> {
+    let width = total.checked_div(worlds)?;
+    ((1..=storage).contains(&width) && width * worlds == total).then_some(width)
+}
+
+fn read_word(root: &Path, name: &str) -> Result<Option<u32>> {
+    match fs::read(root.join(format!("{name}.bin"))) {
+        Ok(bytes) => Ok(Some(u32::from_le_bytes(
+            bytes
+                .try_into()
+                .map_err(|_| format!("invalid {name}.bin"))?,
+        ))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Ownership {
@@ -13,6 +84,10 @@ pub(crate) enum Ownership {
     Group,
     /// A thread owns each row. Keep one wave and whole warps for prefix scans.
     Row,
+    /// Contact parameter generation uses one wave of row workers.
+    Contact,
+    /// Sparse products and unordered constraint updates use six waves.
+    Sparse,
 }
 
 impl Ownership {
@@ -20,14 +95,44 @@ impl Ownership {
         let warps = blocks.checked_mul(u64::from(threads / 32))?;
         match self {
             Self::Group => strided_width(worlds, limit, 1, warps, 6),
-            Self::Row => strided_width(worlds, limit, 32, warps, 1),
+            Self::Sparse | Self::Contact if (1..=32).contains(&limit) && worlds > 0 => Some(limit),
+            Self::Row | Self::Contact => strided_width(worlds, limit, 32, warps, 1),
+            Self::Sparse => strided_width(worlds, limit, 32, warps, 6),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Ownership::{Group, Row};
+    use super::Ownership::{Contact, Group, Row, Sparse};
+    use super::per_world;
+
+    #[test]
+    fn scale_reference_capacity_only_when_it_is_uniform() {
+        assert_eq!(per_world(300, 1, 448), Some(300));
+        assert_eq!(per_world(12288, 256, 448), Some(48));
+        for (capacity, worlds) in [(0, 1), (449, 1), (300, 0), (12289, 256)] {
+            assert_eq!(per_world(capacity, worlds, 448), None);
+        }
+    }
+
+    #[test]
+    fn launch_stride_is_independent_of_storage_pitch() {
+        for (worlds, rows, expected) in [
+            (256, 300, 288),
+            (256, 448, 448),
+            (1686, 448, 448),
+            (1687, 448, 416),
+            (4096, 300, 160),
+            (8192, 300, 64),
+            (8192, 17, 17),
+        ] {
+            assert_eq!(Sparse.width(worlds, rows, 256, 492), Some(expected));
+        }
+        assert_eq!(Contact.width(8192, 300, 256, 492), Some(32));
+        assert_eq!(Sparse.width(0, 300, 256, 492), None);
+        assert_eq!(Sparse.width(256, 0, 256, 492), None);
+    }
 
     #[test]
     fn one_wave_of_rows_and_six_waves_of_groups_respect_the_capture() {

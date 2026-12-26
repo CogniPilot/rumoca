@@ -38,9 +38,14 @@ pub(super) fn build(
         .live_contact_jacobian
         .then(|| {
             device.output = output.join("contact-jacobian");
+            // Archived kernels assume a physical lane for each resident slot.
+            let replay = args
+                .replay_stages
+                .as_deref()
+                .filter(|_| args.mjlab_live_worlds.is_none());
             build_resident(
                 root,
-                (&device, args.replay_stages.as_deref()),
+                (&device, replay),
                 "Agibot089ContactJacobian",
                 "contact_jacobian_owners.cuh",
                 &["contact_jacobian_resident.cu", "warp_launch_abi.cuh"],
@@ -57,7 +62,7 @@ pub(super) fn build(
             let replay = args
                 .replay_stages
                 .as_deref()
-                .filter(|_| !args.warp_contact_pack);
+                .filter(|_| !args.warp_contact_pack && args.mjlab_live_worlds.is_none());
             build_resident(
                 root,
                 (&device, replay),

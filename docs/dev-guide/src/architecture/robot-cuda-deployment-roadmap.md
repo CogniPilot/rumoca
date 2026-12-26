@@ -1412,12 +1412,23 @@ reset behavior after a fall and time to learn a gait remain open.
 
 The [PPO walkthrough](../../../../examples/benchmarks/robot-rl.md) pins
 the same physics release for both robots. It preserves each trainer's
-network shapes and observation timing. The 32-world SONIC 089 ordered
-check reproduced two consecutive MJLab updates on SM86, including the
-sampled actions, physics, rewards, returns, optimizer and normalization
-state. The large-width sampler separately reproduced two updates of draws
-and shuffles at 8,192 worlds on the earlier 4.2 configuration. This does
-not establish large-width trajectory parity.
+network shapes and observation timing. At 32 and 256 worlds the SONIC
+089 ordered check reproduced two consecutive MJLab updates on SM86,
+including the sampled actions, physics, rewards, returns, optimizer and
+normalization state. At 8,192 worlds the native learner reproduced both
+updates using recorded default-mode observations and rewards. Live
+trajectory parity at that width remains open because the deterministic
+Warp scratch allocation exceeded its signed 32-bit array limit.
+
+The [paired deployment check](../../../../examples/benchmarks/robot-rl.md#check-the-generated-cuda-deployment)
+compares actual graph execution with Nsight Systems and uses
+`cargo xtask verify cuda-compare-entry` to require exact parameter layouts
+and linked instruction bytes. In the 256-world two-pass run, all 13
+selected stages matched launch counts and dimensions across 192 ticks.
+Both sparse Jacobian products and solver initialization matched their
+Warp instruction sections. The contact layout, register usage and
+total number of kernel launches still differ. Check graph dependencies
+separately before claiming equivalent deployment.
 
 Pollen's released MicroDuck velocity2 task has 14 actions, distinct
 actor and critic observations, and resumes saved Adam moments. The
@@ -1429,6 +1440,9 @@ two trainers against one another. Keep the linear walking measurements
 below separate from this case.
 
 #### Training throughput at 8,192 worlds
+
+For the current Warp 4.1 comparison, see the [full-width PPO measurements](../../../../examples/benchmarks/robot-rl.md#rtx-3090-result-at-8192-worlds).
+The earlier trials below use a different reference configuration.
 
 The [live batch benchmark](../../../../examples/benchmarks/agibot_speed/README.md#measure-a-larger-training-batch)
 uses a common initial state and checkpoint from the 32-world check.

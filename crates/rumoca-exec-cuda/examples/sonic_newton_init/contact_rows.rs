@@ -46,7 +46,7 @@ impl Layout {
             live_prefix: prefix::enabled(source),
             slots: source.witness("contact_slots", row_cells())?,
             limits: source.witness("nl", world_count())?,
-            stride,
+            stride: stride.min(source.row_budget),
             records: 0,
         };
         if source.standalone {
@@ -398,7 +398,7 @@ impl<'a> Replay<'a> {
             contacts,
         )?;
         let stride =
-            Ownership::Row.live_width(source, module, CONTACT_ROWS, BLOCK, layout.stride, 0)?;
+            Ownership::Contact.live_width(source, module, CONTACT_ROWS, BLOCK, layout.stride, 0)?;
         row_parameters.extend([Arg::Unsigned(stride), Arg::Unsigned(worlds())]);
         let parameters = Kernel::linear(
             source,

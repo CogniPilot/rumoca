@@ -96,6 +96,40 @@ impl CudaDriver {
         self.in_context(|| self.resident_map_blocks(function, threads, shared_bytes))
     }
 
+    /// Return the driver's suggested (threads per block, minimum grid size)
+    /// for maximum occupancy with fixed dynamic shared memory per block.
+    pub fn suggested_launch(
+        &self,
+        function: CUfunction,
+        shared_bytes: u32,
+    ) -> Result<(u32, u64), CudaError> {
+        self.in_context(|| {
+            let (mut grid, mut block) = (0, 0);
+            cuda_check(
+                unsafe {
+                    (self.potential_block_size)(
+                        &mut grid,
+                        &mut block,
+                        function.0,
+                        None,
+                        shared_bytes as usize,
+                        0,
+                    )
+                },
+                "cuOccupancyMaxPotentialBlockSize",
+            )?;
+            if grid <= 0 || block <= 0 {
+                return Err(CudaError::InvalidInput {
+                    operation: "suggested_launch",
+                    message: format!(
+                        "invalid CUDA occupancy suggestion {grid} blocks of {block} threads"
+                    ),
+                });
+            }
+            Ok((block as u32, grid as u64))
+        })
+    }
+
     /// Size a logical grid from the device thread limit alone. Use this
     /// when the assignment of items to threads is part of the algorithm.
     /// Use `resident_blocks` for compiled kernel occupancy.
@@ -116,6 +150,11 @@ impl CudaDriver {
                 }
             })
         })
+    }
+
+    /// Number of streaming multiprocessors on this device.
+    pub fn multiprocessor_count(&self) -> Result<u32, CudaError> {
+        self.in_context(|| self.multiprocessors())
     }
 
     fn multiprocessors(&self) -> Result<u32, CudaError> {

@@ -6,7 +6,7 @@
 //! Replay the remaining Newton iterations on the resident solver buffers.
 
 mod occupancy;
-pub(crate) use occupancy::Ownership;
+pub(crate) use occupancy::{Budget, Ownership};
 
 use crate::hessian::scatter::Scatter;
 use crate::{
@@ -44,11 +44,17 @@ impl Ownership {
             return Ok(captured);
         };
         let kernel = source.device.get_function(module, entry)?;
-        let blocks = source
-            .device
-            .resident_blocks_with_shared(kernel, block, shared_bytes)?;
+        let (threads, blocks) = match self {
+            Self::Sparse | Self::Contact => source.device.suggested_launch(kernel, shared_bytes)?,
+            _ => (
+                block,
+                source
+                    .device
+                    .resident_blocks_with_shared(kernel, block, shared_bytes)?,
+            ),
+        };
         let width = self
-            .width(worlds, captured, block, blocks)
+            .width(worlds, captured, threads, blocks)
             .ok_or_else(|| format!("{entry} has no valid strided launch at {block} threads"))?;
         println!("Live MJLab {entry} width {width} per world (capture {captured})");
         Ok(width)

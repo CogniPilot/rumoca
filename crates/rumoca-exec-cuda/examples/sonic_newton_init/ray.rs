@@ -5,21 +5,32 @@
 
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaKernelStage, DOFS, GATHER, MASS, ROWS, Result,
-    Routing, SPARSE, Source, SparseBuffers, UNWRITTEN, compare, warp_abi::contiguous,
-    warp_abi::domain, world_count,
+    Routing, SPARSE, Source, SparseBuffers, UNWRITTEN, compare, iteration::Ownership,
+    warp_abi::contiguous, warp_abi::domain, world_count,
 };
 use std::{ffi::OsString, path::Path};
 
 const MASS_RAY: &str = "sonic_newton_mass_ray";
 const JACOBIAN_RAY: &str = "sonic_newton_jacobian_ray";
+const INITIAL_JACOBIAN: &str = "sonic_newton_initial_jacobian";
 const INERTIA_SCALE: &str = "sonic_newton_inertia_scale";
 const WIDTHS: [usize; 2] = [DOFS, ROWS];
 
 struct Kernel {
     module: CUmodule,
     entry: String,
+    lanes: u32,
     arguments: Vec<Arg>,
     output: CUdeviceptr,
+}
+
+fn bind_rows(source: &Source<'_>, module: CUmodule, entry: &str, args: &mut [Arg]) -> Result<u32> {
+    let lanes = Ownership::Sparse.live_width(source, module, entry, BLOCK, source.row_budget, 0)?;
+    // Only the worker domain and step shrink. The capacity and tensor
+    // descriptors retain the allocation pitch even for partial warps.
+    args[0] = domain(&[world_count(), lanes as usize, 1], 1);
+    args[11] = Arg::Unsigned(lanes);
+    Ok(lanes)
 }
 
 pub(crate) struct Replay {
@@ -45,11 +56,12 @@ impl Replay {
         args[12] = rows(products.residual);
         // Subtracting aref adds one adjoint descriptor to the launch.
         args.push(Arg::Aggregate(Box::new([0; 4])));
+        let lanes = bind_rows(source, jacobian.module, INITIAL_JACOBIAN, &mut args)?;
         crate::iteration::Kernel::linear(
             source,
             jacobian.module,
-            "sonic_newton_initial_jacobian",
-            ROWS as u32,
+            INITIAL_JACOBIAN,
+            lanes,
             BLOCK,
             args,
             &[],
@@ -71,7 +83,7 @@ impl Replay {
         arguments[5] = contiguous(done, 1, &[world_count()]);
         arguments[6] = vector(state.mass_acceleration);
         Ok(crate::iteration::Kernel::rebind(
-            stage(source, mass, DOFS, &[])?,
+            stage(source, mass, &[])?,
             arguments,
         ))
     }
@@ -86,14 +98,13 @@ impl Replay {
         let mask = contiguous(skip, 1, &[world_count()]);
         self.candidate
             .iter()
-            .zip(WIDTHS)
             .zip([(4, 5), (9, 10)])
-            .map(|((kernel, width), (dir, skipped))| {
+            .map(|(kernel, (dir, skipped))| {
                 let mut arguments = kernel.arguments.clone();
                 arguments[dir] = vector.clone();
                 arguments[skipped] = mask.clone();
                 Ok(crate::iteration::Kernel::rebind(
-                    stage(source, kernel, width, &[])?,
+                    stage(source, kernel, &[])?,
                     arguments,
                 ))
             })
@@ -124,7 +135,7 @@ impl Replay {
         let mass = mass_arguments(source, routing, &mass_tensor, &vector, &skip)?;
         let jacobian = jacobian_arguments(sparse, &vector, &skip);
         let (mass, mass_ref) = prepare_pair(source, module, MASS_RAY, DOFS, mass, vec![], args)?;
-        let (jacobian, jacobian_ref) = prepare_pair(
+        let (mut jacobian, jacobian_ref) = prepare_pair(
             source,
             module,
             JACOBIAN_RAY,
@@ -133,6 +144,10 @@ impl Replay {
             jacobian_options(),
             args,
         )?;
+        // Archived packed kernels index their output by physical thread.
+        if source.strided_layout(module, "SonicStridedJacobianV1")? {
+            jacobian.lanes = bind_rows(source, module, JACOBIAN_RAY, &mut jacobian.arguments)?;
+        }
         Ok(Self {
             candidate: [mass, jacobian],
             reference: mass_ref.zip(jacobian_ref).map(|(m, j)| [m, j]),
@@ -161,6 +176,7 @@ impl Replay {
         self.scale = Some(Kernel {
             module: self.candidate[0].module,
             entry: INERTIA_SCALE.into(),
+            lanes: 1,
             arguments: vec![
                 domain(&[worlds], 1),
                 Arg::Unsigned(DOFS as u32),
@@ -180,7 +196,6 @@ impl Replay {
         stage(
             source,
             self.scale.as_ref().ok_or("missing live inertia scale")?,
-            1,
             &[],
         )
     }
@@ -188,7 +203,7 @@ impl Replay {
     pub(crate) fn stages(&self, source: &Source<'_>) -> Result<Vec<CudaKernelStage<'_>>> {
         let mut stages = stages(source, &self.candidate, &[3])?;
         if let Some(scale) = &self.scale {
-            stages.push(stage(source, scale, 1, &[])?);
+            stages.push(stage(source, scale, &[])?);
         }
         Ok(stages)
     }
@@ -230,20 +245,18 @@ fn stages<'a>(
 ) -> Result<Vec<CudaKernelStage<'a>>> {
     kernels
         .iter()
-        .zip(WIDTHS)
-        .map(|(kernel, width)| stage(source, kernel, width, predecessors))
+        .map(|kernel| stage(source, kernel, predecessors))
         .collect()
 }
 
 fn stage<'a>(
     source: &Source<'_>,
     kernel: &'a Kernel,
-    width: usize,
     predecessors: &'a [usize],
 ) -> Result<CudaKernelStage<'a>> {
     Ok(CudaKernelStage {
         function: source.device.get_function(kernel.module, &kernel.entry)?,
-        grid: [(crate::worlds() * width as u32).div_ceil(BLOCK), 1, 1],
+        grid: [(crate::worlds() * kernel.lanes).div_ceil(BLOCK), 1, 1],
         block: [BLOCK, 1, 1],
         shared_bytes: 0,
         arguments: &kernel.arguments,
@@ -314,6 +327,7 @@ fn prepare_pair(
         Ok(Kernel {
             module,
             entry,
+            lanes: width as u32,
             arguments,
             output,
         })
