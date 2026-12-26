@@ -136,6 +136,9 @@ struct SimTraceArtifact<'a> {
     certification_profile: Option<TraceCertificationProfile>,
     /// The time range the run was asked to cover (#1002).
     experiment: rumoca_sim::sim_trace_compare::TraceExperiment,
+    /// The model's own `terminate`, when it ended the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    termination: Option<rumoca_sim::sim_trace_compare::TraceTermination>,
     /// The channels the model requires the trace to record (#1002).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     required_channels: Vec<String>,
@@ -462,6 +465,10 @@ fn write_trace_json(
             start_time: opts.t_start,
             stop_time: opts.t_end,
         },
+        termination: result
+            .termination
+            .as_ref()
+            .map(rumoca_sim::sim_trace_compare::TraceTermination::of),
         required_channels,
     };
 

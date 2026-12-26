@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use rumoca_sim::sim_trace_compare::TraceTermination;
+
 use super::super::common::has_fatal_omc_error;
 use super::{OmcSimOutcome, SimModelResult, empty_omc_result, omc_assertion_failure_lines};
 use super::{round3, summarize_omc_error_with_assertions};
@@ -186,6 +188,29 @@ fn simulation_assertion_failures(error: &str, messages: &str) -> Vec<String> {
         }
     }
     failures
+}
+
+/// The model's own end of an OMC run: the log entry
+/// `Simulation call terminate() at time <t>` with its `Message :` line. OMC
+/// prints it for a `terminate` the model called, and goes on to report the
+/// simulation as finished successfully.
+pub(super) fn model_termination(messages: &str) -> Option<TraceTermination> {
+    const CALL: &str = "Simulation call terminate() at time";
+    log_entries(messages).into_iter().find_map(|entry| {
+        let time = log_text(entry[0]).strip_prefix(CALL)?.trim().parse().ok()?;
+        let message = entry[1..]
+            .iter()
+            .find_map(|line| log_text(line).strip_prefix("Message :"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        Some(TraceTermination { time, message })
+    })
+}
+
+/// The text of one OMC log line: what follows its last `|`.
+fn log_text(line: &str) -> &str {
+    line.rsplit('|').next().unwrap_or(line).trim()
 }
 
 /// The OMC log split into entries: a `LOG_` line with the `|` continuation

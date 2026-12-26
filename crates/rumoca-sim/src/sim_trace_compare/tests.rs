@@ -67,6 +67,7 @@ fn trace(model_name: &str, times: Vec<f64>, names: Vec<&str>, data: Vec<Vec<f64>
             .collect(),
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     }
 }
 
@@ -766,6 +767,7 @@ fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
             phasor: None,
         }]),
         certification_profile: None,
+        termination: None,
     };
     let omc = SimTrace {
         required_channels: Vec::new(),
@@ -776,6 +778,7 @@ fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
         data: vec![vec![Some(0.0), Some(0.0), Some(1.0)]],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
 
     let metric = compare_model_traces("M", &rumoca, &omc, None)
@@ -805,6 +808,7 @@ fn discrete_only_model_traces_contribute_to_metrics() {
             phasor: None,
         }]),
         certification_profile: None,
+        termination: None,
     };
     let omc = SimTrace {
         required_channels: Vec::new(),
@@ -823,6 +827,7 @@ fn discrete_only_model_traces_contribute_to_metrics() {
             phasor: None,
         }]),
         certification_profile: None,
+        termination: None,
     };
 
     let metric = compare_model_traces("M", &rumoca, &omc, None)
@@ -1593,6 +1598,7 @@ fn discrete_array_elements_ignore_the_group_floor() {
         ],
         variable_meta: Some(vec![meta("q[1]"), meta("q[2]")]),
         certification_profile: None,
+        termination: None,
     };
     let rumoca = SimTrace {
         required_channels: Vec::new(),
@@ -1606,6 +1612,7 @@ fn discrete_array_elements_ignore_the_group_floor() {
         ],
         variable_meta: Some(vec![meta("q[1]"), meta("q[2]")]),
         certification_profile: None,
+        termination: None,
     };
 
     let metric = compare_model_traces("M", &rumoca, &omc, None).expect("model compare");

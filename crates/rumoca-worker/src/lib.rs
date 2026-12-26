@@ -898,6 +898,10 @@ pub struct WorkerModelResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tensor_preservation_error: Option<String>,
     pub sim_backend_build_seconds: Option<f64>,
+    /// The model's own `terminate`, when it ended the run before the stop
+    /// time. Such a run is a success (`sim_ok`); this says how it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sim_termination: Option<rumoca_sim::sim_trace_compare::TraceTermination>,
     pub sim_run_seconds: Option<f64>,
     pub sim_wall_seconds: Option<f64>,
     pub sim_trace_file: Option<String>,
@@ -1091,6 +1095,7 @@ impl WorkerModelResult {
             tensor_preservation_percent: None,
             tensor_preservation_error: None,
             sim_backend_build_seconds: None,
+            sim_termination: None,
             sim_run_seconds: None,
             sim_wall_seconds: None,
             sim_trace_file: None,

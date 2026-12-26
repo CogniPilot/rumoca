@@ -59,6 +59,30 @@ fn recovery_does_not_cover_unrelated_or_unrecovered_errors() {
 }
 
 #[test]
+fn a_models_own_terminate_is_read_from_the_log_with_its_message() {
+    let log = "LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.\n\
+               LOG_STDOUT        | info    | Simulation call terminate() at time 1.498132\n\
+               |                 | |       | Message : ... End condition reached\n\
+               LOG_SUCCESS       | info    | The simulation finished successfully.";
+    assert_eq!(
+        model_termination(log),
+        Some(TraceTermination {
+            time: 1.498132,
+            message: "... End condition reached".to_string(),
+        })
+    );
+    // A run that ends for any other reason records none.
+    for other in [
+        "LOG_SUCCESS       | info    | The simulation finished successfully.",
+        "LOG_ASSERT | debug | simulation terminated by an assertion at initialization",
+        "LOG_ASSERT | debug | Simulation terminated due to too many, i.e. 20, event iterations.",
+        "LOG_STDOUT | info | Simulation call terminate() at time soon",
+    ] {
+        assert_eq!(model_termination(other), None, "{other}");
+    }
+}
+
+#[test]
 fn recovery_does_not_cover_runtime_failure_or_assertion() {
     for message in [
         "Simulation execution failed",

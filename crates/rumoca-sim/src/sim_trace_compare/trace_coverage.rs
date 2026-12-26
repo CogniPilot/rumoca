@@ -19,6 +19,12 @@
 //! that runs past the stop time never marks Rumoca truncated; otherwise each
 //! trace is held to the other's range.
 //!
+//! A model may end its own run with `terminate`. When both runs record that
+//! ([`TraceTermination`]) at the same time, the expected end is that time:
+//! both traces are complete, though neither reaches the stop time. A run that
+//! ends early for any other reason, or whose `terminate` the other run does
+//! not share, is still truncated.
+//!
 //! A gap on Rumoca's side is Rumoca's failure: it fails the model, and is
 //! never excused. A gap on the reference side is a named
 //! [`ReferenceDefect`](super::ReferenceDefect). A channel missing from one
@@ -44,6 +50,43 @@ pub enum TraceSide {
 pub struct TraceExperiment {
     pub start_time: f64,
     pub stop_time: f64,
+}
+
+/// The model's own end of a run: its `terminate` call at `time`, with the
+/// message the model gave. A trace without one was not ended by the model.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct TraceTermination {
+    pub time: f64,
+    pub message: String,
+}
+
+impl TraceTermination {
+    /// The trace record of a simulation result's termination.
+    pub fn of(termination: &rumoca_solver::SimTermination) -> Self {
+        Self {
+            time: termination.time,
+            message: termination.message.clone(),
+        }
+    }
+}
+
+/// How far apart two runs may place the same `terminate`: this fraction of
+/// its time, and this many seconds for a time below one second. The fraction
+/// is the relative tolerance both tools integrate at by default; each solver
+/// locates the event that fires the call to it. The floor is there because
+/// OpenModelica's log states the time to six decimals, so a reference time
+/// is only known to half a microsecond.
+const TERMINATE_TIME_TOLERANCE: f64 = 1e-6;
+
+/// The time both runs were ended at by the model's `terminate`, when each
+/// records one and the two agree: the earlier of the two.
+fn shared_termination(rumoca: &SimTrace, reference: &SimTrace) -> Option<f64> {
+    let (rumoca, reference) = (
+        rumoca.termination.as_ref()?.time,
+        reference.termination.as_ref()?.time,
+    );
+    let tolerance = TERMINATE_TIME_TOLERANCE * rumoca.abs().max(reference.abs()).max(1.0);
+    ((rumoca - reference).abs() <= tolerance).then_some(rumoca.min(reference))
 }
 
 /// Part of the compared range that one trace does not cover.
@@ -167,6 +210,8 @@ pub(super) fn range_gaps(rumoca: &SimTrace, reference: &SimTrace) -> Vec<(TraceS
         }
         None => return Vec::new(),
     };
+    let expected_end = shared_termination(rumoca, reference)
+        .map_or(expected_end, |terminated| expected_end.min(terminated));
     let mut gaps = Vec::new();
     for (side, first_time, last_time) in [
         (TraceSide::Rumoca, rumoca_start, rumoca_end),
@@ -248,6 +293,7 @@ mod tests {
         SimTrace {
             required_channels: Vec::new(),
             experiment: None,
+            termination: None,
             model_name: None,
             times: times.to_vec(),
             names: Vec::new(),
@@ -285,6 +331,105 @@ mod tests {
             }),
             ..trace(times)
         }
+    }
+
+    /// `trace`, ended by the model's `terminate` at `time`.
+    fn terminated(trace: SimTrace, time: f64) -> SimTrace {
+        SimTrace {
+            termination: Some(TraceTermination {
+                time,
+                message: "End condition reached".to_string(),
+            }),
+            ..trace
+        }
+    }
+
+    fn truncated(side: TraceSide, last_time: f64) -> (TraceSide, CoverageGap) {
+        (
+            side,
+            CoverageGap::Truncated {
+                last_time,
+                expected_end: 1.6,
+            },
+        )
+    }
+
+    #[test]
+    fn two_runs_the_model_ended_at_the_same_time_are_complete() {
+        // Both stop at t = 1.498 of a run asked to reach 1.6, each by the
+        // model's own terminate, a few digits apart as two solvers place it.
+        let rumoca = || terminated(run(&[0.0, 1.0, 1.498_131_700], 0.0, 1.6), 1.498_131_700);
+        let reference = || terminated(trace(&[0.0, 1.0, 1.498_131_701]), 1.498_131_701);
+        assert!(range_gaps(&rumoca(), &reference()).is_empty());
+        // The same two traces without the record are both cut off.
+        assert_eq!(
+            range_gaps(
+                &run(&[0.0, 1.0, 1.498_131_700], 0.0, 1.6),
+                &trace(&[0.0, 1.0, 1.498_131_701])
+            ),
+            vec![
+                truncated(TraceSide::Rumoca, 1.498_131_700),
+                truncated(TraceSide::Reference, 1.498_131_701),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_terminate_only_one_run_made_excuses_neither() {
+        let stopped = || run(&[0.0, 1.0, 1.498], 0.0, 1.6);
+        let ended = |time| terminated(trace(&[0.0, 1.0, time]), time);
+        // Rumoca merely stopped where the reference's model ended the run.
+        assert_eq!(
+            range_gaps(&stopped(), &ended(1.498)),
+            vec![
+                truncated(TraceSide::Rumoca, 1.498),
+                truncated(TraceSide::Reference, 1.498),
+            ]
+        );
+        // Rumoca's model ended the run; the reference ran on to the stop time.
+        assert_eq!(
+            range_gaps(&terminated(stopped(), 1.498), &trace(&[0.0, 1.0, 1.6])),
+            vec![truncated(TraceSide::Rumoca, 1.498)]
+        );
+        // Both models ended their runs, at different times.
+        assert_eq!(
+            range_gaps(&terminated(stopped(), 1.498), &ended(1.2)),
+            vec![
+                truncated(TraceSide::Rumoca, 1.498),
+                truncated(TraceSide::Reference, 1.2),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_terminates_further_apart_than_the_solver_tolerance_excuse_neither() {
+        // 1.5e-5 apart at t = 1.498: ten times the tolerance.
+        let rumoca = terminated(run(&[0.0, 1.0, 1.498_000], 0.0, 1.6), 1.498_000);
+        let reference = terminated(trace(&[0.0, 1.0, 1.498_015]), 1.498_015);
+        assert_eq!(
+            range_gaps(&rumoca, &reference),
+            vec![
+                truncated(TraceSide::Rumoca, 1.498_000),
+                truncated(TraceSide::Reference, 1.498_015),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_trace_that_stops_before_its_own_terminate_is_cut_off() {
+        // The record says 1.498, but the samples end at 1.0.
+        let short = terminated(run(&[0.0, 1.0], 0.0, 1.6), 1.498);
+        let reference = terminated(trace(&[0.0, 1.0, 1.498]), 1.498);
+        assert_eq!(
+            range_gaps(&short, &reference),
+            vec![(
+                TraceSide::Rumoca,
+                CoverageGap::Truncated {
+                    last_time: 1.0,
+                    expected_end: 1.498,
+                },
+            )]
+        );
     }
 
     #[test]

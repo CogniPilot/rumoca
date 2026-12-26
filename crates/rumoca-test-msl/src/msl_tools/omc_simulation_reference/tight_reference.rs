@@ -410,6 +410,7 @@ mod tests {
             data: vec![u],
             variable_meta: None,
             certification_profile: None,
+            termination: None,
         }
     }
 

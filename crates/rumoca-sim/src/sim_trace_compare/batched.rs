@@ -398,6 +398,7 @@ fn project(trace: &SimTrace, names: &[String]) -> SimTrace {
                 .collect()
         }),
         certification_profile: trace.certification_profile.clone(),
+        termination: trace.termination.clone(),
     }
 }
 

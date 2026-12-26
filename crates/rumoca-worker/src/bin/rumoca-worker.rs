@@ -313,6 +313,9 @@ struct SimTraceArtifact<'a> {
     variable_meta: Option<Vec<rumoca_sim::sim_trace_compare::SimTraceVariableMeta>>,
     /// The time range the run was asked to cover (#1002).
     experiment: rumoca_sim::sim_trace_compare::TraceExperiment,
+    /// The model's own `terminate`, when it ended the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    termination: Option<rumoca_sim::sim_trace_compare::TraceTermination>,
     /// The channels the model requires the trace to record (#1002).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     required_channels: Vec<String>,
@@ -541,6 +544,10 @@ fn write_sim_trace_artifact(
             start_time: opts.t_start,
             stop_time: opts.t_end,
         },
+        termination: result
+            .termination
+            .as_ref()
+            .map(rumoca_sim::sim_trace_compare::TraceTermination::of),
         required_channels,
     };
     let file = File::create(&trace_path).map_err(|error| {
@@ -887,6 +894,10 @@ fn classify_success(
     } else {
         row.sim_status = Some("sim_ok".to_string());
     }
+    row.sim_termination = result
+        .termination
+        .as_ref()
+        .map(rumoca_sim::sim_trace_compare::TraceTermination::of);
     row.ic_status = Some("ic_ok".to_string());
     row.ic_seconds = Some(ic_seconds);
     row.sim_seconds = Some(elapsed);

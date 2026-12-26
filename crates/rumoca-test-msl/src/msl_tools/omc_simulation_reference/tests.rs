@@ -46,6 +46,7 @@ fn hydrated_omc_trace_is_normalized_at_the_producer_boundary() {
         data: vec![vec![Some(1.0), Some(1.0), Some(0.0), Some(0.0), Some(0.0)]],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
     write_pretty_json(&path, &trace).expect("write cached trace");
 
@@ -494,6 +495,7 @@ fn cached_success_without_materialized_trace_source_is_not_reusable() {
             data: vec![vec![Some(1.0)]],
             variable_meta: None,
             certification_profile: None,
+            termination: None,
         },
     )
     .expect("write trace");
@@ -635,6 +637,7 @@ fn quantify_trace_differences_rejects_error_status_model_with_stale_traces() {
         data: vec![vec![Some(0.0), Some(1.0), Some(0.0)]],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
     write_pretty_json(&omc_trace_dir.join(format!("{model_name}.json")), &trace)
         .expect("write omc trace");
@@ -715,6 +718,7 @@ fn quantify_trace_differences_rejects_undeclared_omc_trace_file() {
         data: vec![vec![Some(0.0), Some(1.0)]],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
     write_pretty_json(&omc_trace_dir.join(format!("{model_name}.json")), &trace)
         .expect("write undeclared omc trace");
@@ -780,6 +784,7 @@ fn trace_output_summary_rolls_up_initial_condition_stats() {
         ],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
     let omc = SimTrace {
         required_channels: Vec::new(),
@@ -793,6 +798,7 @@ fn trace_output_summary_rolls_up_initial_condition_stats() {
         ],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
     let metric = compare_model_traces("M", &rumoca, &omc, None).expect("compare traces");
     let mut report = TraceQuantification::default();
@@ -830,6 +836,7 @@ fn trace_output_summary_does_not_call_missing_initial_evidence_accurate() {
         data: vec![vec![Some(1.0), Some(1.0)]],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
     let metric = compare_model_traces("M", &trace(f64::from_bits(1)), &trace(0.0), None)
         .expect("compare traces");

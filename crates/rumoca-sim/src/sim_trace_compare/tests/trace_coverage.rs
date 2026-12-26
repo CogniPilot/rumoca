@@ -171,3 +171,69 @@ fn samples_past_the_stop_time_are_never_scored() {
     assert!(metric.candidate_coverage_gaps.is_empty());
     assert_eq!(band(&metric), AgreementBand::HighAgreement);
 }
+
+/// `trace`, ended at its last sample by the model's own `terminate`.
+fn ended_by_the_model(mut trace: SimTrace) -> SimTrace {
+    trace.termination = Some(TraceTermination {
+        time: *trace.times.last().expect("a sample"),
+        message: "End condition reached".to_string(),
+    });
+    trace
+}
+
+/// A run asked to reach t = 3 that stops at t = 2, agreeing with the
+/// reference wherever it ran.
+fn stops_at_two() -> SimTrace {
+    let mut candidate = trace(
+        "M",
+        vec![0.0, 1.0, 2.0],
+        vec!["x", "y"],
+        vec![vec![1.0; 3], vec![0.0, 0.0, 1.0]],
+    );
+    candidate.experiment = Some(TraceExperiment {
+        start_time: 0.0,
+        stop_time: 3.0,
+    });
+    candidate
+}
+
+#[test]
+fn two_runs_the_model_ended_together_are_compared_as_complete() {
+    let mut reference = stops_at_two();
+    reference.experiment = None;
+    let metric = compare_model_traces(
+        "M",
+        &ended_by_the_model(stops_at_two()),
+        &ended_by_the_model(reference),
+        None,
+    )
+    .expect("compare");
+    assert!(metric.candidate_coverage_gaps.is_empty());
+    assert!(metric.reference_defects.is_empty());
+    assert_eq!(band(&metric), AgreementBand::HighAgreement);
+}
+
+#[test]
+fn a_run_that_merely_stops_where_the_reference_was_ended_still_fails() {
+    let mut reference = stops_at_two();
+    reference.experiment = None;
+    let cut_off = vec![CoverageGap::Truncated {
+        last_time: 2.0,
+        expected_end: 3.0,
+    }];
+    // Rumoca stopped without the model ending the run.
+    let metric = compare_model_traces(
+        "M",
+        &stops_at_two(),
+        &ended_by_the_model(reference.clone()),
+        None,
+    )
+    .expect("compare");
+    assert_eq!(metric.candidate_coverage_gaps, cut_off);
+    assert_eq!(band(&metric), AgreementBand::Deviation);
+    // Rumoca's model ended the run, and the reference's did not.
+    let metric = compare_model_traces("M", &ended_by_the_model(stops_at_two()), &reference, None)
+        .expect("compare");
+    assert_eq!(metric.candidate_coverage_gaps, cut_off);
+    assert_eq!(band(&metric), AgreementBand::Deviation);
+}
