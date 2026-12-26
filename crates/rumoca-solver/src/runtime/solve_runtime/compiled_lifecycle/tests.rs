@@ -437,11 +437,12 @@ fn guarded_family_binds_exactly_the_independent_prefix_and_retains_single_entrie
         p: &[2.0, -3.0, 17.0, 0.0, 0.0],
         t: 0.0,
     };
-    let (end, values) = code.together(0, point, &[]).unwrap().unwrap();
-    assert_eq!(end, 2);
+    let mut values = Vec::new();
+    assert_eq!(code.append(0, point, &[], &mut values).unwrap(), Some(2));
     assert_eq!(values, [2.0, -3.0]);
-    assert!(code.together(1, point, &[]).unwrap().is_none());
-    assert!(code.together(2, point, &[]).unwrap().is_none());
+    assert!(code.append(1, point, &[], &mut values).unwrap().is_none());
+    assert_eq!(code.append(2, point, &[], &mut values).unwrap(), Some(3));
+    assert_eq!(values, [2.0, -3.0, 17.0]);
     let mut single = Vec::new();
     code.one(1, point, &[], &mut single).unwrap();
     assert_eq!(single, [-3.0]);
@@ -455,7 +456,8 @@ fn guarded_reuse_compares_only_executed_inputs_by_their_bits() {
     let code = guarded_entries(&backend);
     let run = |p: &[f64], t| {
         let point = RowEvalPoint { y: &[], p, t };
-        let (_, values) = code.together(0, point, &[]).unwrap().unwrap();
+        let mut values = Vec::new();
+        code.append(0, point, &[], &mut values).unwrap().unwrap();
         values
             .iter()
             .map(|value| value.to_bits())
@@ -486,17 +488,20 @@ fn a_failed_guarded_update_does_not_certify_its_new_inputs() {
         p: &[2.0, 3.0],
         t: 0.0,
     };
-    code.together(0, point, &[]).unwrap().unwrap();
+    let mut values = Vec::new();
+    code.append(0, point, &[], &mut values).unwrap().unwrap();
     let changed = RowEvalPoint {
         p: &[2.0, 5.0],
         ..point
     };
     assert!(matches!(
-        code.together(0, changed, &[]),
+        code.append(0, changed, &[], &mut values),
         Err(RuntimeSolveError::SourceFault { span, .. }) if span == backend.fault
     ));
     // A new complete execution must establish a new receipt.
-    let (_, values) = code.together(0, changed, &[]).unwrap().unwrap();
+    assert_eq!(values, [2.0, 3.0]);
+    values.clear();
+    code.append(0, changed, &[], &mut values).unwrap().unwrap();
     assert_eq!(values, [2.0, 5.0]);
     assert_eq!(backend.executed.borrow().len(), 3);
 }

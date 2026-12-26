@@ -1327,9 +1327,7 @@ impl ScalarExecutionView<'_> {
                 p,
             )?;
         }
-        for run in guarded_runs {
-            changed |= run.publish(self, snapshot.root_relation_overrides, y, p)?;
-        }
+        changed |= guarded_runs.publish(self, snapshot.root_relation_overrides, y, p)?;
         changed |= self.commit_successful_event_transactions(evaluated_transactions, y, p)?;
         // A fault read from an iterate that this pass changed is not a value
         // of the settled solution; the next pass evaluates the row again.

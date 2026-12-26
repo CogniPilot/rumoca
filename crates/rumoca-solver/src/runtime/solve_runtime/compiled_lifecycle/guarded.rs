@@ -26,6 +26,9 @@ impl Run {
         tables: &[rumoca_core::ExternalTableData],
         outputs: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        if self.end == self.start + 1 {
+            return self.code.programs[0].call(point, tables, outputs);
+        }
         self.code
             .call_whole(point, tables, outputs)
             .expect("prepared whole entry")
@@ -59,10 +62,16 @@ impl GuardedPrograms {
             })?;
             run_for.resize(end, runs.len());
             let code = CompiledPrograms::new("guarded_assignment", &block, backend)?;
-            let unchanged = code
-                .whole
-                .as_ref()
-                .and_then(|_| unchanged::Unchanged::prepare(&block, &code, 0..group.len()));
+            let independent = code.whole.is_some() || group.len() == 1;
+            let unchanged = if independent
+                && backend.selects_programs()
+                && !discrete.guarded_assignments[start].is_clock_owned()
+                && !coverage.guarded_assignments[start]
+            {
+                unchanged::Unchanged::prepare(&block, &code, 0..group.len())
+            } else {
+                None
+            };
             runs.push(Run {
                 start,
                 end,
@@ -88,23 +97,32 @@ impl GuardedPrograms {
         run.code.call(index - run.start, point, tables, out)
     }
 
-    pub(in crate::runtime::solve_runtime) fn together(
+    pub(in crate::runtime::solve_runtime) fn append(
         &self,
         start: usize,
         point: RowEvalPoint<'_>,
         tables: &[rumoca_core::ExternalTableData],
-    ) -> Result<Option<(usize, Vec<f64>)>, RuntimeSolveError> {
+        outputs: &mut Vec<f64>,
+    ) -> Result<Option<usize>, RuntimeSolveError> {
         let run = &self.runs[self.run_for[start]];
-        if run.start != start || run.code.whole.is_none() {
+        if run.start != start || (run.code.whole.is_none() && run.end != start + 1) {
             return Ok(None);
         }
-        let mut values = zero_runtime_values(run.width, "guarded assignment run")?;
+        let offset = outputs.len();
+        let width = offset
+            .checked_add(run.width)
+            .ok_or_else(|| RuntimeSolveError::solve_ir("guarded result count overflows"))?;
+        resize_runtime_values(outputs, width, 0.0, "guarded assignment run")?;
+        let values = &mut outputs[offset..];
         let all = |out: &mut [f64]| run.evaluate_all(point, tables, out);
-        match &run.unchanged {
-            Some(reuse) => reuse.evaluate(point, tables, &mut values, all)?,
-            None => all(&mut values)?,
+        let result = match &run.unchanged {
+            Some(reuse) => reuse.evaluate(point, tables, values, all),
+            None => all(values),
+        };
+        if result.is_err() {
+            outputs.truncate(offset);
         }
-        Ok(Some((run.end, values)))
+        result.map(|()| Some(run.end))
     }
 }
 

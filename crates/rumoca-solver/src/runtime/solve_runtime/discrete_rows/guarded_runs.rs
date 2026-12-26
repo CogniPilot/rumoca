@@ -3,21 +3,31 @@
 
 use super::*;
 
-pub(super) struct GuardedRun {
-    programs: std::ops::Range<usize>,
-    values: Vec<f64>,
+use crate::runtime::solve_events::apply_relation_overrides_to_params;
+use std::ops::Range;
+
+#[derive(Default)]
+pub(super) struct GuardedRuns {
+    runs: Vec<GuardedRun>,
+    outputs: Vec<f64>,
+}
+
+struct GuardedRun {
+    programs: Range<usize>,
+    outputs: Range<usize>,
 }
 
 impl GuardedRun {
-    pub(super) fn publish(
+    fn publish(
         &self,
+        data: &[f64],
         view: &ScalarExecutionView<'_>,
         overrides: &[(usize, f64)],
         y: &mut [f64],
         p: &mut [f64],
     ) -> Result<bool, RuntimeSolveError> {
         let mut changed = false;
-        let mut rest = self.values.as_slice();
+        let mut rest = &data[self.outputs.clone()];
         for index in self.programs.clone() {
             let width = view.scalar.guarded_assignment_programs[index].output_count();
             let (values, remaining) = rest.split_at(width);
@@ -29,38 +39,74 @@ impl GuardedRun {
     }
 }
 
-impl ScalarExecutionView<'_> {
-    fn evaluate_guarded_run(
+impl GuardedRuns {
+    pub(super) fn publish(
         &self,
+        view: &ScalarExecutionView<'_>,
+        overrides: &[(usize, f64)],
+        y: &mut [f64],
+        p: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        let mut changed = false;
+        for run in &self.runs {
+            changed |= run.publish(&self.outputs, view, overrides, y, p)?;
+        }
+        Ok(changed)
+    }
+
+    fn reserve(&mut self, view: &ScalarExecutionView<'_>) -> Result<(), RuntimeSolveError> {
+        let programs = &view.scalar.guarded_assignment_programs;
+        let width = programs
+            .iter()
+            .try_fold(0usize, |sum, program| {
+                sum.checked_add(program.output_count())
+            })
+            .ok_or_else(|| RuntimeSolveError::solve_ir("guarded result count overflows"))?;
+        reserve_runtime_vec_capacity(&mut self.outputs, width, "guarded outputs")?;
+        reserve_runtime_vec_capacity(&mut self.runs, programs.len(), "guarded runs")
+    }
+
+    fn evaluate(
+        &mut self,
+        view: &ScalarExecutionView<'_>,
         index: usize,
         point: RowEvalPoint<'_>,
         can_group: bool,
+        single: &mut Vec<f64>,
     ) -> Result<GuardedRun, RuntimeSolveError> {
-        if can_group
-            && let Some(code) = self.scalar.lifecycle()
-            && let Some((end, values)) =
-                code.guarded
-                    .together(index, point, self.model.external_tables.as_slice())?
-        {
-            return Ok(GuardedRun {
-                programs: index..end,
-                values,
-            });
+        if self.runs.is_empty() {
+            self.reserve(view)?;
         }
-        let mut values = Vec::new();
-        self.eval_guarded_assignment_outputs(index, point.y, point.p, point.t, &mut values)?;
+        let offset = self.outputs.len();
+        let end = if can_group
+            && let Some(code) = view.scalar.lifecycle()
+            && let Some(end) = code.guarded.append(
+                index,
+                point,
+                view.model.external_tables.as_slice(),
+                &mut self.outputs,
+            )? {
+            end
+        } else {
+            view.eval_guarded_assignment_outputs(index, point.y, point.p, point.t, single)?;
+            self.outputs.extend_from_slice(single);
+            index + 1
+        };
         Ok(GuardedRun {
-            programs: index..index + 1,
-            values,
+            programs: index..end,
+            outputs: offset..self.outputs.len(),
         })
     }
+}
 
+impl ScalarExecutionView<'_> {
     pub(super) fn collect_guarded_discrete_row_values(
         &self,
         input: DiscreteSnapshotEvalInput<'_, '_, '_>,
         eval_p_cache: &mut EventEvalParamCache,
-    ) -> Result<Vec<GuardedRun>, RuntimeSolveError> {
-        let mut guarded_values = Vec::new();
+    ) -> Result<GuardedRuns, RuntimeSolveError> {
+        let mut staged = GuardedRuns::default();
+        let mut single = Vec::new();
         let ordered_clocked = self.clock_partition_owns_clocked_rows();
         // SOLVE-C58 / MLS §8.5: the equations active at one event instant are solved
         // simultaneously. Solve lowering issues each guarded producer before
@@ -108,36 +154,35 @@ impl ScalarExecutionView<'_> {
                     copy_runtime_values(input.eval_p, "guarded row work p")?,
                 ));
             }
-            let (work_y, work_p) = work
-                .as_ref()
-                .map_or((input.eval_y, input.eval_p), |(y, p)| {
-                    (y.as_slice(), p.as_slice())
-                });
-            let row_p = eval_p_cache.params(work_p);
             let overrides = input.snapshot.root_relation_overrides;
-            let row_p_with_overrides;
             let targets = &self.model.problem.events.root_relation_memory_targets;
-            let row_p = if frozen_entry {
-                overridden_event_params(&mut eval_p_cache.overridden, targets, overrides, row_p)?
-            } else if overrides.is_empty() {
-                row_p
+            let (work_y, row_p) = if let Some((y, p)) = work.as_mut() {
+                // Each producer sees the previous writes plus all relation
+                // overrides, in their original order even for shared targets.
+                apply_relation_overrides_to_params(targets, overrides, p);
+                (y.as_slice(), p.as_slice())
             } else {
-                row_p_with_overrides =
-                    event_eval_params_with_relation_overrides(targets, overrides, row_p)?;
-                &row_p_with_overrides
+                let base = eval_p_cache.params(input.eval_p);
+                let p = overridden_event_params(
+                    &mut eval_p_cache.overridden,
+                    targets,
+                    overrides,
+                    base,
+                )?;
+                (input.eval_y, p)
             };
             let point = RowEvalPoint {
                 y: work_y,
                 p: row_p,
                 t: input.t,
             };
-            let run = self.evaluate_guarded_run(program_index, point, can_group)?;
+            let run = staged.evaluate(self, program_index, point, can_group, &mut single)?;
             if let Some((work_y, work_p)) = work.as_mut() {
-                run.publish(self, overrides, work_y, work_p)?;
+                run.publish(&staged.outputs, self, overrides, work_y, work_p)?;
             }
             next = run.programs.end;
-            guarded_values.push(run);
+            staged.runs.push(run);
         }
-        Ok(guarded_values)
+        Ok(staged)
     }
 }
