@@ -129,11 +129,8 @@ fn total_array(
         span: *span,
     };
 
-    Ok(Some(Statement::Assignment {
-        comp: reference
-            .component_ref()
-            .expect("a base component reference retains its source")
-            .clone(),
+    Ok(reference.component_ref().map(|base| Statement::Assignment {
+        comp: base.clone(),
         value: expression,
         span: *span,
     }))

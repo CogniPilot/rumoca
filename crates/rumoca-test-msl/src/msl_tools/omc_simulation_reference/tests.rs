@@ -1544,9 +1544,7 @@ fn termination_cannot_override_a_conflicting_omc_request() {
         },
     ];
     for change in cases {
-        let exit = termination_comparison(change)
-            .err()
-            .expect("conflicting request");
+        let exit = termination_comparison(change).expect_err("conflicting request");
         assert_eq!(exit.kind, TraceExitKind::OmcTraceMissing);
     }
 }

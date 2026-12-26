@@ -186,6 +186,15 @@ impl From<rumoca_ir_solve::SolveProblemShapeContractError> for LowerError {
     }
 }
 
+impl From<rumoca_eval_solve::EvalSolveError> for LowerError {
+    fn from(error: rumoca_eval_solve::EvalSolveError) -> Self {
+        match error.source_span() {
+            Some(span) => Self::contract(error.to_string(), span),
+            None => Self::unspanned_non_computable(error.to_string()),
+        }
+    }
+}
+
 impl From<rumoca_eval_solve::ScalarizeError> for LowerError {
     fn from(error: rumoca_eval_solve::ScalarizeError) -> Self {
         let reason = error.to_string();

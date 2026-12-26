@@ -4,6 +4,38 @@ use rumoca_eval_ast::eval_instantiate::{
     expr_to_string, parse_state_select,
 };
 
+pub(super) fn resolve_component_causality(
+    comp: &ast::Component,
+    class_def: Option<&ast::ClassDef>,
+    inherited_causality: Option<&rumoca_core::Causality>,
+) -> rumoca_core::Causality {
+    // MLS §4.4.2.2: record fields inherit input/output from the enclosing component.
+    // Connector aliases like `RealInput = input Real` also propagate causality.
+    if !matches!(comp.causality, rumoca_core::Causality::Empty) {
+        return comp.causality.clone();
+    }
+
+    inherited_causality.cloned().unwrap_or_else(|| {
+        class_def
+            .map(|c| c.causality.clone())
+            .unwrap_or_else(|| comp.causality.clone())
+    })
+}
+
+pub(super) fn resolve_effective_variability(
+    comp: &ast::Component,
+    inherited_variability: Option<&rumoca_core::Variability>,
+) -> rumoca_core::Variability {
+    // MLS §4.4.2.1: fields of parameter/constant records inherit variability.
+    if matches!(comp.variability, rumoca_core::Variability::Empty) {
+        inherited_variability
+            .cloned()
+            .unwrap_or_else(|| comp.variability.clone())
+    } else {
+        comp.variability.clone()
+    }
+}
+
 pub(super) struct ComponentAttrsAndBinding {
     pub(super) attrs: ExtractedAttributes,
     pub(super) binding: Option<ast::Expression>,

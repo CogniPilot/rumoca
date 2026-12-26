@@ -1334,38 +1334,6 @@ fn require_component_ref_provenance(
     })
 }
 
-fn resolve_component_causality(
-    comp: &ast::Component,
-    class_def: Option<&ast::ClassDef>,
-    inherited_causality: Option<&rumoca_core::Causality>,
-) -> rumoca_core::Causality {
-    // MLS §4.4.2.2: record fields inherit input/output from the enclosing component.
-    // Connector aliases like `RealInput = input Real` also propagate causality.
-    if !matches!(comp.causality, rumoca_core::Causality::Empty) {
-        return comp.causality.clone();
-    }
-
-    inherited_causality.cloned().unwrap_or_else(|| {
-        class_def
-            .map(|c| c.causality.clone())
-            .unwrap_or_else(|| comp.causality.clone())
-    })
-}
-
-fn resolve_effective_variability(
-    comp: &ast::Component,
-    inherited_variability: Option<&rumoca_core::Variability>,
-) -> rumoca_core::Variability {
-    // MLS §4.4.2.1: fields of parameter/constant records inherit variability.
-    if matches!(comp.variability, rumoca_core::Variability::Empty) {
-        inherited_variability
-            .cloned()
-            .unwrap_or_else(|| comp.variability.clone())
-    } else {
-        comp.variability.clone()
-    }
-}
-
 fn validate_partial_component_instantiation(
     tree: &ast::ClassTree,
     comp: &ast::Component,

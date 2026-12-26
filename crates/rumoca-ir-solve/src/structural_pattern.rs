@@ -2183,7 +2183,7 @@ impl DependencyWalk<'_> {
     }
 
     fn set(&mut self, dst: Reg, dependencies: DependencyState) {
-        set_register(&mut self.registers, dst, dependencies);
+        self.registers.set(dst, dependencies);
     }
 
     fn set_empty(&mut self, dst: Reg) {
@@ -2791,7 +2791,7 @@ impl DependencyWalk<'_> {
         let registers = &mut self.registers;
         visit_tensor_concatenate(sources, dimensions, axis, lanes, |source, destination| {
             let dependencies = register(registers, source, span)?;
-            set_register(registers, dst_start + destination as Reg, dependencies);
+            registers.set(dst_start + destination as Reg, dependencies);
             Ok::<(), StructuralPatternError>(())
         })
     }
@@ -3700,11 +3700,11 @@ fn apply_runtime_dependency(
 }
 
 fn set_empty_dependency(registers: &mut DependencyRegisters, dst: Reg) {
-    set_register(registers, dst, DependencyState::empty());
+    registers.set(dst, DependencyState::empty());
 }
 
 fn set_seed_dependency(registers: &mut DependencyRegisters, dst: Reg, index: usize) {
-    set_register(registers, dst, DependencyState::singleton(index));
+    registers.set(dst, DependencyState::singleton(index));
 }
 
 fn copy_dependency(
@@ -3714,7 +3714,7 @@ fn copy_dependency(
     span: Option<Span>,
 ) -> Result<(), StructuralPatternError> {
     let dependencies = register(registers, src, span)?;
-    set_register(registers, dst, dependencies);
+    registers.set(dst, dependencies);
     Ok(())
 }
 
@@ -3725,7 +3725,7 @@ fn set_union_dependency<const N: usize>(
     span: Option<Span>,
 ) -> Result<(), StructuralPatternError> {
     let dependencies = union_registers(registers, sources, span)?;
-    set_register(registers, dst, dependencies);
+    registers.set(dst, dependencies);
     Ok(())
 }
 
@@ -3737,7 +3737,7 @@ fn set_range_dependency(
     span: Option<Span>,
 ) -> Result<(), StructuralPatternError> {
     let dependencies = register_range(registers, start, len, span)?;
-    set_register(registers, dst, dependencies);
+    registers.set(dst, dependencies);
     Ok(())
 }
 
@@ -3758,12 +3758,8 @@ fn set_linear_solve_dependency(
     let dependencies = register_range(registers, dependency.matrix_start, matrix_len, span)?.union(
         register_range(registers, dependency.rhs_start, dependency.n, span)?,
     );
-    set_register(registers, dependency.dst, dependencies);
+    registers.set(dependency.dst, dependencies);
     Ok(())
-}
-
-fn set_register(registers: &mut DependencyRegisters, register: Reg, dependencies: DependencyState) {
-    registers.set(register, dependencies);
 }
 
 fn register(
