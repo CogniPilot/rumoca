@@ -8,14 +8,16 @@
 //! that reaches a stateful entry point is specialized to take the cell as its
 //! last input and return the updated cell as its last output, each call passes
 //! the cell along in statement order, and the model holds the cell as one
-//! discrete variable that the single algorithm section drawing from it
-//! updates. A parameter binding, or an initial equation defining a parameter,
+//! discrete variable updated by one algorithm section or when-equation.
+//! A parameter binding, or an initial equation defining a parameter,
 //! that initializes the library state becomes the cell's start value. The specialized functions are pure:
 //! their effect is a data dependence, so re-evaluating an event iteration reads the cell's
 //! `pre` value again instead of advancing the state twice.
 //!
 //! Any position that would make the order of state accesses unspecified (two
-//! algorithm sections, an equation, an expression operand) is refused.
+//! algorithm sections, simultaneous draws, an expression operand) is refused.
+
+mod when_equations;
 
 use super::*;
 use rumoca_core::native_body::{ForeignStateCell, NativeBody};
@@ -521,8 +523,7 @@ impl FallibleStatementRewriter for Threader<'_> {
     }
 }
 
-/// Thread the cells through the model: the one algorithm section reaching
-/// each cell, the parameter binding initializing it, and its variable.
+/// Give each reached cell a single writer, an initializer and storage.
 fn thread_model(
     flat: &mut flat::Model,
     threaded: &IndexMap<VarName, Threaded>,
@@ -555,6 +556,7 @@ fn thread_model(
             algorithm.outputs.push(Reference::new(cell.name()));
         }
     }
+    when_equations::thread(&mut flat.when_chains, threaded, &mut drawn)?;
     let mut initializers = thread_parameter_bindings(flat, threaded, owners)?;
     thread_initial_equations(flat, threaded, owners, &mut initializers)?;
     reject_other_positions(flat, threaded)?;
@@ -824,10 +826,8 @@ fn add_cell_variable(
     Ok(())
 }
 
-/// Every model position other than an algorithm statement or a parameter
-/// binding leaves the order of state accesses unspecified. The reaching
-/// functions are replaced by their specializations first, so any call of one
-/// that remains is in such a position.
+/// All ordered calls now refer to the specialization. Any original
+/// call that remains is in an unsupported context.
 fn reject_other_positions(
     flat: &mut flat::Model,
     threaded: &IndexMap<VarName, Threaded>,
