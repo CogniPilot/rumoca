@@ -61,7 +61,7 @@ impl CudaDriver {
             let resident = if worlds == 0 || entry.occupancy_waves == 0 {
                 None
             } else {
-                Some(self.resident_map_blocks(function, entry.block_threads)?)
+                Some(self.resident_map_blocks(function, entry.block_threads, 0)?)
             };
             let (blocks, workspace_bytes) =
                 map_grid(&entry, worlds, resident).ok_or_else(|| CudaError::InvalidInput {
@@ -82,10 +82,26 @@ impl CudaDriver {
     /// Number of blocks in one resident wave for a compiled kernel with
     /// no dynamic shared memory. Grid-stride kernels can use this at capture.
     pub fn resident_blocks(&self, function: CUfunction, threads: u32) -> Result<u64, CudaError> {
-        self.in_context(|| self.resident_map_blocks(function, threads))
+        self.resident_blocks_with_shared(function, threads, 0)
     }
 
-    fn resident_map_blocks(&self, function: CUfunction, threads: u32) -> Result<u64, CudaError> {
+    /// Number of blocks that can run concurrently across the device. Pass the
+    /// same dynamic shared memory per block as the kernel launch.
+    pub fn resident_blocks_with_shared(
+        &self,
+        function: CUfunction,
+        threads: u32,
+        shared_bytes: u32,
+    ) -> Result<u64, CudaError> {
+        self.in_context(|| self.resident_map_blocks(function, threads, shared_bytes))
+    }
+
+    fn resident_map_blocks(
+        &self,
+        function: CUfunction,
+        threads: u32,
+        shared_bytes: u32,
+    ) -> Result<u64, CudaError> {
         const MULTIPROCESSOR_COUNT: i32 = 16;
         let mut processors = 0;
         let mut blocks = 0;
@@ -94,7 +110,14 @@ impl CudaDriver {
             "cuDeviceGetAttribute(MULTIPROCESSOR_COUNT)",
         )?;
         cuda_check(
-            unsafe { (self.occupancy)(&mut blocks, function.0, threads as i32, 0) },
+            unsafe {
+                (self.occupancy)(
+                    &mut blocks,
+                    function.0,
+                    threads as i32,
+                    shared_bytes as usize,
+                )
+            },
             "cuOccupancyMaxActiveBlocksPerMultiprocessor",
         )?;
         Ok(processors.max(0) as u64 * blocks.max(0) as u64)

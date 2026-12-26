@@ -7,7 +7,7 @@ use crate::{
     Arg, BLOCK, CUdeviceptr, CUstream, CudaGraphStage, CudaKernelStage, DOFS, ROWS, Result,
     Routing, SPARSE, Source, SparseBuffers,
     hessian::scatter::Scatter,
-    iteration::Kernel,
+    iteration::{Kernel, Ownership},
     warp_abi::{contiguous, domain},
     world_count,
 };
@@ -15,6 +15,7 @@ use rumoca_exec_cuda::CUfunction;
 use std::path::{Path, PathBuf};
 
 const MAX_COLUMNS: usize = 23;
+const TRANSPOSE: &str = "sonic_newton_force_transpose";
 
 #[derive(Clone, Copy)]
 struct Tile(u32);
@@ -125,6 +126,14 @@ impl Replay {
         let generated = source
             .device
             .load_cubin(&source.root.join("force_transpose.cubin"))?;
+        let tile = Tile(Ownership::Row.live_width(
+            source,
+            generated,
+            TRANSPOSE,
+            tile.0,
+            tile.0,
+            tile.shared_bytes(),
+        )?);
         let reference = source.reference(|| {
         let pinned = source
             .device
@@ -153,9 +162,7 @@ impl Replay {
                 source
                     .device
                     .get_function(generated, "sonic_newton_force_seed")?,
-                source
-                    .device
-                    .get_function(generated, "sonic_newton_force_transpose")?,
+                source.device.get_function(generated, TRANSPOSE)?,
             ],
             arguments: Arguments::bind(tile, topology, fields, fault, &scatter),
             topology,

@@ -6,11 +6,15 @@
 use super::{MATRIX, PADDED, SECTOR, WARP, empty_scatter, empty_tensor, scatter::Scatter};
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, ROWS, Result,
-    Routing, Source, compare, compare_cells, row_update,
+    Routing, Source, compare, compare_cells,
+    iteration::Ownership,
+    row_update,
     warp_abi::{contiguous, domain},
     world_count, worlds,
 };
 use std::path::Path;
+
+const DELTA: &str = "sonic_newton_hessian_delta";
 
 struct Layout {
     slots: u32,
@@ -18,7 +22,7 @@ struct Layout {
 }
 
 impl Layout {
-    fn read(source: &Source<'_>, routing: &Routing) -> Result<Self> {
+    fn read(source: &Source<'_>, routing: &Routing, module: CUmodule) -> Result<Self> {
         let slots = u32::try_from(i64::from_le_bytes(
             source.words("post_line_hessian_slots", 1)?[0],
         ))?;
@@ -36,6 +40,7 @@ impl Layout {
                 return Err("incremental Hessian row support exceeds reference capacity".into());
             }
         }
+        let slots = Ownership::Group.live_width(source, module, DELTA, BLOCK, slots, 0)?;
         let entries = (support * (support + 1) / 2).div_ceil(WARP);
         let per_thread = (ROWS as u32).div_ceil(slots) * entries;
         Ok(Self {
@@ -61,7 +66,7 @@ impl Replay {
         crate::iteration::Kernel::linear(
             source,
             self.module,
-            "sonic_newton_hessian_delta",
+            DELTA,
             self.slots * WARP,
             BLOCK,
             self.arguments.clone(),
@@ -99,7 +104,7 @@ impl Replay {
         initial: &super::Replay,
         rows: &row_update::Replay,
     ) -> Result<Self> {
-        let layout = Layout::read(source, routing)?;
+        let layout = Layout::read(source, routing, initial.module)?;
         let matrix = source.output(world_count() * MATRIX)?;
         let fault = source.upload(&[0_u32.to_le_bytes()], 0)?;
         let [radix, binned] = &initial.scatter_artifacts;
@@ -166,9 +171,7 @@ impl Replay {
         });
         // Like the reference side stream, Hessian contributions only wait for the row update.
         stages.push(CudaGraphStage::Kernel(CudaKernelStage {
-            function: source
-                .device
-                .get_function(self.module, "sonic_newton_hessian_delta")?,
+            function: source.device.get_function(self.module, DELTA)?,
             grid: [(worlds() * self.slots * WARP).div_ceil(BLOCK), 1, 1],
             block: [BLOCK, 1, 1],
             shared_bytes: 0,

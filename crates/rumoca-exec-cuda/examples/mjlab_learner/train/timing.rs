@@ -258,6 +258,9 @@ impl Timing {
             if warmup {
                 sampler.check(&update.rollout, i, capture, self.atomic)?;
             }
+            if warmup && sampler.seed_only && i + 1 < sampler.updates {
+                update.rollout.audit_finite(true)?;
+            }
             if let Some(dir) = expected {
                 update.check_witness(&dir, i + 1, metrics.losses)?;
             }
@@ -289,10 +292,10 @@ impl Timing {
             returns,
             capture,
             self.worlds.try_into()?,
-            if self.sampling.is_some() {
-                Inputs::Live
-            } else {
-                Inputs::LiveWithFixedDraws
+            match &self.sampling {
+                Some(sampler) if sampler.seed_only => Inputs::Timing,
+                Some(_) => Inputs::Live,
+                None => Inputs::LiveWithFixedDraws,
             },
         )?;
         let bridge = Bridge::start(task, driver, grad, &rollout)?;

@@ -4046,10 +4046,45 @@ The atomic run checks finite state, completed updates and changes to both
 networks. Measure policy decisions across worlds per wall second, counting
 each group of four physics ticks once.
 
-The live sampler supports 4–32 worlds and 1–41 updates per sample. This
+The exact sampling check supports 4–32 worlds and 1–41 updates per sample. This
 keeps each permutation within a single block and the longest rollout below
 the 1,000-decision episode timeout. The task resets fallen worlds on the
 device. A run with zero falls provides no evidence for that branch.
+
+### Measure a larger training batch
+
+First run the ordered check above at the capture width. Reuse those
+`check_mjlab` arguments and the corresponding trace, checkpoint and
+initial physics frame. Build fresh learner modules including the sampling
+kernel. The live run reads only the common initial state from the
+physics capture. It rejects different starting states across lanes.
+Each new world then samples its own actions and runs its own physics.
+
+```bash
+nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
+  "$RUMOCA" "$MSL_ROOT" "$BUILD/live-8192" "${check_mjlab[@]}" \
+  --mjlab-live-worlds 8192 --mjlab-samples 5 --mjlab-updates 2 \
+  --compare-atomic-scatter
+nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
+  path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin \
+  --python path/to/mjlab-venv/bin/python --worlds 8192 --updates 2 --repeats 5
+```
+
+`--mjlab-live-worlds` takes 4–8,192 worlds and excludes
+`--mjlab-check-sampling`. This option measures throughput only.
+The 8,192-world case collects 196,608 transitions per update and
+trains on 49,152 transitions per minibatch. Beyond 32 worlds the
+sampler sorts random keys in tiles and merges the tiles across the
+entire rollout. Random number assignment and floating-point reduction
+order can differ from PyTorch. Both native modes check that the
+permutation visits every row once, the networks update, and the
+rollout and Adam state stay finite. The live run reports worlds
+that hit the solver or line search iteration budget. Other status
+errors still fail. The smaller replay rejects all overflow flags.
+
+The live launches divide strided work among instances using the
+occupancy of each compiled kernel. The original trace still bounds
+launch widths. A measured batch size is not a GPU capacity estimate.
 
 ## Run locally
 

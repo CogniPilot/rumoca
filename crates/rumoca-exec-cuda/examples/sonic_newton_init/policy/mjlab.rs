@@ -5,7 +5,7 @@
 //! diagnostic mode supplies each pose. The integrated run supplies only
 //! the reset state. Timed samples defer checks until the update completes.
 
-use super::{Addresses, BLOCK, Drive, Graph, Signals, offset, witness::Witness};
+use super::{Addresses, BLOCK, Drive, Graph, Signals, offset, seed::Start, witness::Witness};
 use crate::{
     Arg::{Address, Unsigned},
     CUdeviceptr, CudaGraph, CudaGraphStage, DOFS, Result, Source, WORD,
@@ -26,7 +26,7 @@ use std::path::Path;
 struct Task<'a> {
     driver: &'a CudaDriver,
     addresses: Addresses,
-    reference: Witness,
+    reference: Start,
     comparison: Option<Witness>,
     physics: Option<&'a CudaGraph<'a>>,
     signals: Signals,
@@ -209,11 +209,19 @@ impl Environment for Task<'_> {
     }
 
     fn check_final(&self, capture: &Path, dones: &[f32]) -> Result<()> {
-        Witness::load(capture)?.check_boundary(self.driver, &self.addresses, &self.reference, dones)
+        Witness::load(capture)?.check_boundary(
+            self.driver,
+            &self.addresses,
+            self.reference.witness()?,
+            dones,
+        )
     }
 
     fn advance(&mut self, step: usize) -> Result<()> {
-        let reference = self.comparison.as_ref().unwrap_or(&self.reference);
+        let reference = self
+            .comparison
+            .as_ref()
+            .unwrap_or(self.reference.witness()?);
         if step != self.next || step + 1 >= self.observations.len() {
             return Err("unexpected MJLab controller decision".into());
         }
@@ -242,7 +250,7 @@ pub(crate) fn verify_update(
     let [_, capture, _] = paths.as_slice() else {
         return Err("missing MJLab update paths".into());
     };
-    let reference = Witness::load(capture)?;
+    let reference = Start::load(capture, options.mjlab_live_worlds)?;
     let recorded = options.mjlab_recorded_physics;
     if recorded && options.mjlab_samples.is_some() {
         return Err("cannot time MJLab with recorded physics".into());
@@ -310,7 +318,7 @@ pub(crate) fn verify_update(
         paths,
         Some(&mut task),
         options.mjlab_samples,
-        options.mjlab_updates,
+        (options.mjlab_updates, options.mjlab_live_worlds),
         options.mjlab_check_sampling.as_deref(),
         source.atomic_scatter,
     )?;

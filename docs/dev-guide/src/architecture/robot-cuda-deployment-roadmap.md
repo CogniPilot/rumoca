@@ -1408,6 +1408,73 @@ was heavily loaded. Default MJLab rates spanned 146–241, 107–167 and
 include framework overhead. Peak throughput, instruction parity,
 reset behavior after a fall and time to learn a gait remain open.
 
+#### Training throughput at 8,192 worlds
+
+The [live batch benchmark](../../../../examples/benchmarks/agibot_speed/README.md#measure-a-larger-training-batch)
+uses a common initial state and checkpoint from the 32-world check.
+Both trainers ran separately on the same RTX 3090, with 24 decisions
+per world, four physics ticks per decision and 20 PPO minibatches per
+update. Each measurement is the median of five warmed samples of two
+consecutive updates, in aggregate policy transitions per second.
+
+| Trial | Rumoca ordered | Rumoca atomic | Default MJLab | Atomic / MJLab |
+| --- | ---: | ---: | ---: | ---: |
+| First | 64,509 | 88,945 | 71,302 | 1.25× |
+| Repeat | 65,674 | 88,144 | 73,780 | 1.19× |
+
+The MJLab adapter in these trials recomputed observations after
+checking for resets even when no world fell. Skipping this extra
+evaluation gave 67,283 transitions/s in a fresh reference run
+(61,466–74,889 across five samples). Dividing the previous native
+atomic median by that result gives 1.31×. This reuses the repeat's
+native measurement. Host contention and the variation between
+reference samples make the difference between trials inconclusive.
+
+Each sample updated both networks. No worlds fell. Both trainers hit
+the ten-iteration solver limit in some worlds. In the repeat, 297
+ordered worlds and 300–316 atomic worlds reached it per timed sample.
+The ordered replay at 32 worlds still matched two full updates. At
+8,192 worlds the random draws, permutation and reduction order differ
+from the smaller exact check. The mean rewards were about 0.662 for
+both trainers. Agreement on a mean reward cannot verify trajectories.
+
+The comparison includes framework work. MJLab's RSL-RL learner
+initializes some optimizer buffers during the first update. Rumoca
+preallocates its buffers. Both trainers start each sample from reset.
+The reference is the SONIC 089 adapter with MJLab's G1 flat preset.
+Neither run measures a tuned maximum or time to learn a gait.
+
+MicroDuck uses the separate Warp 4.1 walking benchmark with a linear
+actor and critic, six decisions, four physics ticks per decision and
+five full-batch PPO epochs. With the same regenerated walking cubin
+and five warmed trials at each size, default Warp beat Rumoca at the
+larger batch. The deterministic reference verified the state and PPO
+checks at both sizes.
+
+| MicroDuck worlds | Rumoca | Warp ALL | Warp default | Rumoca / default |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 9,731 | 2,163 | 8,551 | 1.14× |
+| 8,192 | 163,486 | 13,476 | 185,553 | 0.88× |
+
+#### Comparing across robots
+
+For each solver change, alternate between both robots. Keep the same
+precision, task, collision settings, policy, update schedule, device
+and world count within each paired trial. Keep the default and
+deterministic reference results separate. Report small and large batches
+separately so that launch overhead cannot conceal a scaling regression.
+
+For a multi-robot summary, first take the median of repeated paired
+throughput ratios for each workload. Use a geometric mean of the
+preselected workload ratios per robot and then a geometric mean over
+robots, giving each robot equal weight. Publish the slowest ratio and
+any missing or failed runs with the summary. Keep robots out of
+calibration when measuring how well an optimization transfers.
+The two tables above use different learners and reference versions.
+They are separate regression checks. A common training score needs
+comparable policies, matched action dimensions on both engines for
+each robot and additional robots outside the tuning set.
+
 #### Earlier SONIC and browser baselines
 
 Two earlier records cover different AgiBot tasks on the RTX 3090 at
@@ -1528,6 +1595,18 @@ sequence resident and combines finiteness checks with the lanes producing
 the values. Its generated-program changes identify scheduling choices to
 carry into Solve IR with proofs for the sequence bounds and reduction
 coverage. [Preserved MicroDuck benchmark](https://github.com/CogniPilot/rumoca/tree/1fa1cd5f9/benchmarks/microduck-warp-4.1)
+
+The archived Warp driver leaves its reduction mode at NONE, disables
+collision detection, and reports zero active constraints. The prototype
+keeps one 32-thread block per world and uses two 16-lane groups for the
+ordinary and damped solves. The isolated change that moved finite checks
+to producers cut batch time from 20.25 to 18.82 µs. All six archived
+action sequences had identical prototype traces at launch lengths
+1, 2, 4, 8 and 24. This tests fusion on those inputs. For a live policy,
+stop fusion at each action dependency. For contacts, preserve every
+collision test and solver dependency unless the compiler proves an
+operation unnecessary. Compare register pressure, spills, memory
+traffic and end-to-end throughput before selecting a longer sequence.
 
 - Keep both models on the pinned parity target for the regression suite.
   Use a separate target for improvements. Rank legal scheduling changes with

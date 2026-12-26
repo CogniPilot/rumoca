@@ -1199,14 +1199,27 @@ fn main() -> Result<()> {
         .ok_or("missing Newton initialization trace")?;
     let trace = Path::new(&trace);
     let horizon = trace.join("rollout_decisions.bin");
-    let mjlab = !resident_limits::config().mjlab_update.is_empty();
+    let options = resident_limits::config();
+    let mjlab = !options.mjlab_update.is_empty();
+    if options
+        .mjlab_live_worlds
+        .is_some_and(|count| count != worlds())
+    {
+        return Err("live MJLab training must use the physics world count".into());
+    }
+    if let Some(count) = options.mjlab_live_worlds {
+        println!("Live training with {count} worlds from a shared initial pose, throughput only");
+    }
     if mjlab
         && (!horizon.try_exists()?
             || !trace.join("standalone_rollout").is_file()
             || !trace.join("policy_signals.cubin").is_file()
-            || !(4..=32).contains(&world_count()))
+            || (options.mjlab_live_worlds.is_none() && !(4..=32).contains(&world_count())))
     {
-        return Err("MJLab requires a 24-decision standalone SONIC task with 4–32 worlds".into());
+        return Err(
+            "MJLab requires a standalone SONIC task with 4–32 captured worlds or live timing"
+                .into(),
+        );
     }
     if horizon.try_exists()? && !mjlab {
         if !trace.join("standalone_rollout").is_file()

@@ -75,8 +75,11 @@ impl<'a> Normalizer<'a> {
         for field in [&self.mean, &self.deviation, &self.variance] {
             let mut values = [0.0f32; INPUTS[0] as usize];
             field.driver.copy_d2h(&mut values, field.data)?;
-            if values.iter().any(|v| !v.is_finite()) {
-                return Err("nonfinite observation statistics".into());
+            if values
+                .iter()
+                .any(|&v| !v.is_finite() || (field.data != self.mean.data && v < 0.0))
+            {
+                return Err("invalid observation statistics".into());
             }
         }
         Ok(())

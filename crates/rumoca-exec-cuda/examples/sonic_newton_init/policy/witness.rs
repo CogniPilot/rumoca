@@ -26,8 +26,18 @@ pub(crate) struct Addresses {
 }
 
 impl Addresses {
-    fn state(&self) -> [CUdeviceptr; 4] {
+    pub(super) fn state(&self) -> [CUdeviceptr; 4] {
         [self.position, self.velocity, self.warmstart, self.time]
+    }
+
+    pub(super) fn clear(&self, driver: &CudaDriver) -> Result<()> {
+        driver.copy_bytes_h2d(self.controls, &vec![0; world_count() * MOTORS * WORD])?;
+        let clear = vec![0; world_count() * WORD];
+        driver.copy_bytes_h2d(self.overflow, &clear)?;
+        for (_, ptr) in self.statuses {
+            driver.copy_bytes_h2d(ptr, &clear)?;
+        }
+        Ok(())
     }
 
     fn check_statuses(&self, driver: &CudaDriver, errors: &mut Vec<String>) -> Result<()> {
@@ -60,7 +70,7 @@ fn first_fault(bytes: &[u8]) -> Option<(usize, u32)> {
         .find(|&(_, status)| status != 0)
 }
 
-fn first_nonfinite(bytes: &[u8]) -> Option<usize> {
+pub(super) fn first_nonfinite(bytes: &[u8]) -> Option<usize> {
     bytes
         .as_chunks::<WORD>()
         .0
@@ -283,13 +293,7 @@ impl Witness {
 
     pub(super) fn initialize(&self, driver: &CudaDriver, addresses: &Addresses) -> Result<()> {
         self.set_state(driver, addresses, 0)?;
-        driver.copy_bytes_h2d(addresses.controls, &vec![0; world_count() * MOTORS * WORD])?;
-        let clear = vec![0; world_count() * WORD];
-        driver.copy_bytes_h2d(addresses.overflow, &clear)?;
-        for (_, ptr) in addresses.statuses {
-            driver.copy_bytes_h2d(ptr, &clear)?;
-        }
-        Ok(())
+        addresses.clear(driver)
     }
 
     pub(super) fn audit(

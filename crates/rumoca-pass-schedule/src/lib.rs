@@ -11,6 +11,7 @@
 pub mod layout;
 pub mod search;
 pub mod sensitivity;
+pub mod worksharing;
 
 use std::{collections::BTreeMap, fmt};
 

@@ -77,6 +77,24 @@ extern "C" __global__ void mlp_bias_grad(
         if (t == 0) out[0] = value;
         return;
     }
+    // Each CTA reduces eight adjacent columns of a large minibatch. This
+    // keeps accesses contiguous within each 32-byte transaction.
+    if (rows >= 2048) {
+        __shared__ float partial[256];
+        const unsigned lane = threadIdx.x, col = blockIdx.x * 8 + lane % 8;
+        float total = 0;
+        if (col < cols) {
+            for (unsigned row = lane / 8; row < rows; row += 32)
+                total = add(total, x[row * cols + col]);
+        }
+        partial[lane] = total;
+        for (unsigned offset = 128; offset >= 8; offset /= 2) {
+            __syncthreads();
+            if (lane < offset) partial[lane] = add(partial[lane], partial[lane + offset]);
+        }
+        if (lane < 8 && col < cols) out[col] = partial[lane];
+        return;
+    }
     // Aligned hidden layers split long reductions across four workers.
     const unsigned split = (cols % 4 == 0 && rows >= 64) ? 4 : 1;
     const unsigned col = t / split;

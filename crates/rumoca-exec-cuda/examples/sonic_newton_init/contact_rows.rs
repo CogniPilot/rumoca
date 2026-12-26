@@ -6,8 +6,11 @@
 use crate::collision::{ContactGeometry, Material};
 use crate::{
     Arg, BLOCK, CUdeviceptr, CUstream, CudaGraphStage, ROWS, Result, Routing, SPARSE, Source,
-    SparseBuffers, State, UNWRITTEN, compare, compare_cells, dynamics::ContactFrames,
-    hessian::scatter::Scatter, iteration::Kernel, row_cells, world_count, worlds,
+    SparseBuffers, State, UNWRITTEN, compare, compare_cells,
+    dynamics::ContactFrames,
+    hessian::scatter::Scatter,
+    iteration::{Kernel, Ownership},
+    row_cells, world_count, worlds,
 };
 use std::{ops::Range, path::Path};
 
@@ -20,6 +23,7 @@ const BODIES: usize = 47;
 const GEOMS: usize = 66;
 const LANES: usize = 8;
 const COMPONENTS: usize = 4;
+const CONTACT_ROWS: &str = "SonicContactRows";
 
 pub(crate) struct Layout {
     live_prefix: bool,
@@ -393,12 +397,14 @@ impl<'a> Replay<'a> {
             &outputs,
             contacts,
         )?;
-        row_parameters.extend([Arg::Unsigned(layout.stride), Arg::Unsigned(worlds())]);
+        let stride =
+            Ownership::Row.live_width(source, module, CONTACT_ROWS, BLOCK, layout.stride, 0)?;
+        row_parameters.extend([Arg::Unsigned(stride), Arg::Unsigned(worlds())]);
         let parameters = Kernel::linear(
             source,
             module,
-            "SonicContactRows",
-            layout.stride,
+            CONTACT_ROWS,
+            stride,
             BLOCK,
             row_parameters,
             &[],

@@ -241,9 +241,20 @@ fn fit_history(history: &[Profile]) -> Result<[Calibration; 3]> {
 struct Score {
     times: Errors,
     widths: Errors,
+    log_speedups: [f64; WIDTHS.len()],
+    choices: [usize; WIDTHS.len()],
 }
 
 impl Score {
+    fn record_width(&mut self, times: [f64; WIDTHS.len()], chosen: usize, fastest: usize) {
+        self.widths.add(times[chosen], times[fastest]);
+        self.choices[chosen] += 1;
+        // Give each held-out batch the same weight regardless of its duration.
+        for (sum, baseline) in self.log_speedups.iter_mut().zip(times) {
+            *sum += (baseline / times[chosen]).ln();
+        }
+    }
+
     fn report(&self, label: &str) {
         println!(
             "{label}, {} timings, mean error {:.2}%, worst {:.2}%, width penalty mean {:.2}%, worst {:.2}%",
@@ -253,6 +264,13 @@ impl Score {
             self.widths.mean() * 100.,
             self.widths.worst * 100.
         );
+        for (i, width) in WIDTHS.into_iter().enumerate() {
+            let ratio = (self.log_speedups[i] / self.widths.count as f64).exp();
+            println!(
+                "{label}, selected vs fixed {width} threads, geometric mean {ratio:.4}x over {} choices, selected {width} {} times",
+                self.widths.count, self.choices[i]
+            );
+        }
     }
 }
 
@@ -297,9 +315,7 @@ fn compare(fit: &[Calibration; 3], test: &Profile, score: &mut Score, verbose: b
         let chosen = best(predictions);
         let fastest = best(measurements);
         regret.add(measurements[chosen], measurements[fastest]);
-        score
-            .widths
-            .add(measurements[chosen], measurements[fastest]);
+        score.record_width(measurements, chosen, fastest);
         if !verbose {
             continue;
         }

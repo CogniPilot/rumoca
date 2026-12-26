@@ -5,6 +5,9 @@
 
 //! Replay the remaining Newton iterations on the resident solver buffers.
 
+mod occupancy;
+pub(crate) use occupancy::Ownership;
+
 use crate::hessian::scatter::Scatter;
 use crate::{
     Arg, CUdeviceptr, CUmodule, CUstream, CudaGraphStage, CudaKernelStage, DOFS, ROWS, Result,
@@ -25,6 +28,31 @@ pub(crate) struct Buffers {
     pub(crate) decrement: CUdeviceptr,
     pub(crate) scale: CUdeviceptr,
     pub(crate) unchanged: CUdeviceptr,
+}
+
+impl Ownership {
+    pub(crate) fn live_width(
+        self,
+        source: &Source<'_>,
+        module: CUmodule,
+        entry: &str,
+        block: u32,
+        captured: u32,
+        shared_bytes: u32,
+    ) -> Result<u32> {
+        let Some(worlds) = crate::resident_limits::config().mjlab_live_worlds else {
+            return Ok(captured);
+        };
+        let kernel = source.device.get_function(module, entry)?;
+        let blocks = source
+            .device
+            .resident_blocks_with_shared(kernel, block, shared_bytes)?;
+        let width = self
+            .width(worlds, captured, block, blocks)
+            .ok_or_else(|| format!("{entry} has no valid strided launch at {block} threads"))?;
+        println!("Live MJLab {entry} width {width} per world (capture {captured})");
+        Ok(width)
+    }
 }
 
 pub(crate) struct Kernel {

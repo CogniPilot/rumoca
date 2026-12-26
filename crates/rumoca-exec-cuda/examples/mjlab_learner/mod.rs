@@ -37,6 +37,7 @@ const INPUTS: [u32; 4] = [32, 512, 256, 128];
 const STEPS: usize = 24;
 const MINIBATCHES: usize = 4;
 const EPOCHS: usize = 5;
+const MAX_LIVE_WORLDS: u32 = 8192;
 
 struct Buffer<'a> {
     driver: &'a CudaDriver,
@@ -308,19 +309,48 @@ impl<'a> Pass<'a> {
     }
 }
 
+fn world_count(
+    captured: usize,
+    samples: Option<u32>,
+    updates: Option<u32>,
+    live_worlds: Option<u32>,
+    witness: Option<&Path>,
+) -> Result<usize> {
+    let Some(n) = live_worlds else {
+        return Ok(captured);
+    };
+    if !(4..=MAX_LIVE_WORLDS).contains(&n)
+        || samples.unwrap_or_default() == 0
+        || updates.unwrap_or_default() == 0
+        || witness.is_some()
+    {
+        return Err(
+            "live worlds require 4..8192 worlds, timed updates and no replay witness".into(),
+        );
+    }
+    Ok(n as usize)
+}
+
 pub(crate) fn run(
     driver: &CudaDriver,
     paths: &[PathBuf],
     environment: Option<&mut dyn Environment>,
     samples: Option<u32>,
-    updates: Option<u32>,
+    (updates, live_worlds): (Option<u32>, Option<u32>),
     witness: Option<&Path>,
     atomic: bool,
 ) -> Result<()> {
     let [build, capture, library] = paths else {
         return Err("expected generated modules, MJLab capture and cuBLASLt library".into());
     };
-    let worlds = verify::worlds(capture)?;
+    let worlds = world_count(
+        verify::worlds(capture)?,
+        samples,
+        updates,
+        live_worlds,
+        witness,
+    )?;
+    let seed_only = live_worlds.is_some();
     let ops = Operators::new(driver, driver.load_cubin(&build.join("mlp.cubin"))?)?;
     let libraries = Libraries::open(library)?;
     let scratch = Buffer::matrix(
@@ -341,7 +371,11 @@ pub(crate) fn run(
         return train::verify_update(&ops, &blas, modules, capture, worlds, environment);
     };
     let task = environment.ok_or("timing requires live GPU physics")?;
-    if !atomic {
+    if seed_only {
+        println!(
+            "Live PPO timing only: {worlds} worlds from initial network weights, no replay parity claim"
+        );
+    } else if !atomic {
         train::verify_update(&ops, &blas, modules, capture, worlds, Some(task))?;
         task.audit(false)?;
     }
@@ -350,8 +384,26 @@ pub(crate) fn run(
         atomic,
         worlds,
         sampling: updates
-            .map(|n| sampling::Sampler::new(driver, build, n, worlds, witness))
+            .map(|n| sampling::Sampler::new(driver, build, n, worlds, witness, seed_only))
             .transpose()?,
     };
     timing.run(&ops, &blas, modules, capture, task)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_dimensions_are_explicit_and_timing_only() {
+        assert_eq!(world_count(32, None, None, None, None).unwrap(), 32);
+        let live = Some(8192);
+        let count = world_count(32, Some(1), Some(1), live, None).unwrap();
+        assert_eq!(count * STEPS, 196_608);
+        assert_eq!(count * STEPS / MINIBATCHES, 49_152);
+        assert!(world_count(32, None, Some(1), live, None).is_err());
+        assert!(world_count(32, Some(1), None, live, None).is_err());
+        assert!(world_count(32, Some(1), Some(1), Some(8193), None).is_err());
+        assert!(world_count(32, Some(1), Some(1), live, Some(Path::new("witness"))).is_err());
+    }
 }

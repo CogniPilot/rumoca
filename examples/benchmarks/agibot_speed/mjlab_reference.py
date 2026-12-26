@@ -61,6 +61,7 @@ class MjlabSonic089(Sonic089Rollout):
             self.velocity[indices] = self.signals.velocity
             self.episode_length_buf[indices] = 0
             self.actions[indices] = 0
+        return indices.numel() > 0
 
     def advance_physics(self):
         self.simulation.step()

@@ -65,6 +65,12 @@ extern "C" __global__ void mlp_record_value(const float *values, float *history,
     history[step * blockDim.x + threadIdx.x] = values[threadIdx.x];
 }
 
+extern "C" __global__ void mlp_record_value_grid(
+    const float *values, float *history, unsigned step, unsigned worlds) {
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    if (world < worlds) history[step * worlds + world] = values[world];
+}
+
 // The same permutation is used for every epoch. The schedule advances the
 // step counter only after the minibatch has consumed its inputs.
 extern "C" __global__ void mlp_gather(

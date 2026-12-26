@@ -37,6 +37,17 @@ impl Reverse {
     ) -> Result<()> {
         let cols = u32::try_from(out.count)?;
         let rows = u32::try_from(x.count / out.count)?;
+        if rows >= 2048 && cols > 1 {
+            return launch(
+                x.driver,
+                self.bias,
+                stream,
+                cols.div_ceil(8),
+                256,
+                &[x, out],
+                &[rows, cols],
+            );
+        }
         let block = if cols == 1 { 32 } else { 128 };
         let workers = if cols.is_multiple_of(4) && rows >= 64 {
             4

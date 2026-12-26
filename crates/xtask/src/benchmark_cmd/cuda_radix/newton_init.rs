@@ -200,6 +200,10 @@ pub(crate) struct NewtonInitArgs {
     /// Consecutive live updates per sample with device RNG. Stay below 1,000 decisions.
     #[arg(long, requires = "mjlab_samples", value_parser = clap::value_parser!(u32).range(1..=41))]
     mjlab_updates: Option<u32>,
+    /// Time independent worlds initialized from the captured pose, with live sampling.
+    #[arg(long, requires = "mjlab_updates", conflicts_with = "mjlab_check_sampling",
+        value_parser = clap::value_parser!(u32).range(4..=8192))]
+    mjlab_live_worlds: Option<u32>,
     /// Check random streams and ordered task signals against a separate MJLab run.
     #[arg(long, requires = "mjlab_updates")]
     mjlab_check_sampling: Option<PathBuf>,
@@ -338,23 +342,7 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
                 "sonic_newton_init",
                 "--",
             ]);
-            args.replay.append(&mut run, args.rollout_worlds);
-            run.args(extra);
-            if !args.mjlab_update.is_empty() {
-                run.arg("--mjlab-update").args(&args.mjlab_update);
-            }
-            if let Some(samples) = args.mjlab_samples {
-                run.arg("--mjlab-samples").arg(samples.to_string());
-            }
-            if let Some(updates) = args.mjlab_updates {
-                run.arg("--mjlab-updates").arg(updates.to_string());
-            }
-            if let Some(path) = &args.mjlab_check_sampling {
-                run.arg("--mjlab-check-sampling").arg(path.canonicalize()?);
-            }
-            if args.mjlab_recorded_physics {
-                run.arg("--mjlab-recorded-physics");
-            }
+            append_replay_options(&mut run, args, extra)?;
             run.arg(&cubin).arg(&path);
             search.append(&mut run);
             if let Some(hessian) = &hessian {
@@ -384,6 +372,37 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
         if let Some(samples) = args.rollout_samples {
             rollout_batch::report(&path, samples, args)?;
         }
+    }
+    Ok(())
+}
+
+fn append_replay_options(
+    run: &mut Command,
+    args: &NewtonInitArgs,
+    extra: Option<&str>,
+) -> Result<()> {
+    // The static model trace must still agree with the capture width. Only the
+    // live runner expands the starting pose and sizes its per-world buffers.
+    let worlds = args.mjlab_live_worlds.unwrap_or(args.rollout_worlds);
+    args.replay.append(run, worlds);
+    run.args(extra);
+    if !args.mjlab_update.is_empty() {
+        run.arg("--mjlab-update").args(&args.mjlab_update);
+    }
+    for (flag, value) in [
+        ("--mjlab-samples", args.mjlab_samples),
+        ("--mjlab-updates", args.mjlab_updates),
+        ("--mjlab-live-worlds", args.mjlab_live_worlds),
+    ] {
+        if let Some(value) = value {
+            run.arg(flag).arg(value.to_string());
+        }
+    }
+    if let Some(path) = &args.mjlab_check_sampling {
+        run.arg("--mjlab-check-sampling").arg(path.canonicalize()?);
+    }
+    if args.mjlab_recorded_physics {
+        run.arg("--mjlab-recorded-physics");
     }
     Ok(())
 }

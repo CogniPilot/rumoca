@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! ATen Philox stream layout for the pinned small flat-policy batches.
+//! ATen Philox stream layout for small batches and a scalable timing sampler.
 //! The only random inputs consumed by the graph are generated on device.
 
 use super::{
-    Buffer, EPOCHS, MINIBATCHES, Result, STEPS, launch,
+    Buffer, EPOCHS, MAX_LIVE_WORLDS, MINIBATCHES, Result, STEPS, launch,
     rollout::{ACTIONS, Rollout},
     update_checks::check_tensor,
 };
@@ -18,6 +18,8 @@ use std::{
 const SEED: u32 = 42;
 const DRAWS: u32 = STEPS as u32;
 const MINIBATCH_DRAWS: u32 = (EPOCHS * MINIBATCHES) as u32;
+const TILE: u32 = 1024;
+const _: () = assert!(MAX_LIVE_WORLDS * DRAWS < (1 << 18));
 
 // Every CUDA distribution call in this shape range reserves four words
 // per subsequence. RSL-RL also samples (and discards) a Gaussian at each
@@ -54,8 +56,10 @@ fn key_bits(rows: u32) -> u32 {
 
 pub(super) struct Sampler {
     pub(super) updates: u32,
+    pub(super) seed_only: bool,
     noise: CUfunction,
     shuffle: CUfunction,
+    merge: Option<(CUfunction, CUfunction)>,
     witness: Option<Witness>,
 }
 
@@ -66,15 +70,35 @@ impl Sampler {
         updates: u32,
         worlds: usize,
         witness: Option<&Path>,
+        seed_only: bool,
     ) -> Result<Self> {
-        if !(1..=41).contains(&updates) || !(4..=32).contains(&worlds) {
+        let limit = if seed_only {
+            MAX_LIVE_WORLDS as usize
+        } else {
+            32
+        };
+        if !(1..=41).contains(&updates) || !(4..=limit).contains(&worlds) {
             return Err("unsupported MJLab sampling dimensions".into());
         }
         let module = driver.load_cubin(&build.join("mlp_sampling.cubin"))?;
+        let (noise, shuffle, merge) = if worlds > 32 {
+            (
+                "mlp_noise_grid",
+                "mlp_shuffle_tiles",
+                Some((
+                    driver.get_function(module, "mlp_shuffle_merge")?,
+                    driver.get_function(module, "mlp_shuffle_ids")?,
+                )),
+            )
+        } else {
+            ("mlp_noise", "mlp_permutation", None)
+        };
         Ok(Self {
             updates,
-            noise: driver.get_function(module, "mlp_noise")?,
-            shuffle: driver.get_function(module, "mlp_permutation")?,
+            seed_only,
+            noise: driver.get_function(module, noise)?,
+            shuffle: driver.get_function(module, shuffle)?,
+            merge,
             witness: witness
                 .map(|dir| Witness::load(dir, worlds, updates))
                 .transpose()?,
@@ -85,6 +109,9 @@ impl Sampler {
         let driver = rollout.noise.driver;
         let count = DRAWS * rollout.worlds;
         let offset = base_offset(count, update);
+        if let Some((merge, ids)) = self.merge {
+            return self.fill_live(rollout, offset, count, merge, ids);
+        }
         launch(
             driver,
             self.noise,
@@ -102,6 +129,66 @@ impl Sampler {
             256,
             &[&rollout.permutation],
             &[SEED, offset + 4 * DRAWS, count, key_bits(count)],
+        )
+    }
+
+    fn fill_live(
+        &self,
+        rollout: &Rollout<'_>,
+        offset: u32,
+        count: u32,
+        merge: CUfunction,
+        ids: CUfunction,
+    ) -> Result<()> {
+        let driver = rollout.noise.driver;
+        let [a, b] = rollout
+            .shuffle_scratch
+            .as_ref()
+            .ok_or("missing live shuffle workspace")?;
+        let width = rollout.worlds * ACTIONS;
+        let stream = CUstream::null();
+        launch(
+            driver,
+            self.noise,
+            stream,
+            DRAWS * width.div_ceil(256),
+            256,
+            &[&rollout.noise],
+            &[SEED, offset, width, DRAWS],
+        )?;
+        launch(
+            driver,
+            self.shuffle,
+            stream,
+            count.div_ceil(TILE),
+            256,
+            &[a],
+            &[SEED, offset + 4 * DRAWS, count],
+        )?;
+        let grid = count.div_ceil(256);
+        let (mut source, mut target) = (a, b);
+        let mut span = TILE;
+        while span < count {
+            launch(
+                driver,
+                merge,
+                stream,
+                grid,
+                256,
+                &[source, target],
+                &[count, span],
+            )?;
+            (source, target) = (target, source);
+            span *= 2;
+        }
+        launch(
+            driver,
+            ids,
+            stream,
+            grid,
+            256,
+            &[source, &rollout.permutation],
+            &[count],
         )
     }
 
@@ -125,6 +212,9 @@ impl Sampler {
         capture: &Path,
         atomic: bool,
     ) -> Result<()> {
+        if self.seed_only {
+            return rollout.audit_permutation();
+        }
         if update == 0 {
             let dir = capture.join("rollout");
             rollout.noise.verify(&dir, "noise")?;

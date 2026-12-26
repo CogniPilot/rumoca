@@ -105,6 +105,42 @@ probe in the repeat took 786.43 µs. Keep evaluating the ranking separately
 from absolute time. These results do not justify selecting a deployment
 automatically.
 
+### Calibrate on one robot and test on another
+
+The verifier reports a geometric mean speed ratio against **each**
+fixed block width. For each held-out batch, divide the measured time
+at the fixed width by the measured time at the selected width. Each
+batch in each test profile has equal weight. Use the first fit for
+cross-robot comparisons because the rolling fit includes earlier
+profiles from the test robot.
+
+```sh
+cargo xtask verify gpu-execution-time target/debug/rumoca "$out/fit-agi" \
+    --profile "$profiles/agibot-369.txt" \
+    --profile "$profiles/microduck-24-1.txt" \
+    --profile "$profiles/microduck-24-2.txt" \
+    --profile "$profiles/microduck-24-3.txt" \
+    --profile "$profiles/microduck-8192.txt"
+cargo xtask verify gpu-execution-time target/debug/rumoca "$out/fit-duck" \
+    --profile "$profiles/microduck-8192.txt" \
+    --profile "$profiles/agibot-369.txt" \
+    --profile "$profiles/agibot-369-packed.txt" \
+    --profile "$profiles/agibot-369-repeat.txt"
+```
+
+| Calibration | Test | Decisions | Mean time error | Worst time error | Worst width penalty | vs 128 | vs 64 | vs 32 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AgiBot | MicroDuck | 24 | 5.46% | 21.63% | 4.10% | 1.3248× | 1.0233× | 0.9924× |
+| MicroDuck | AgiBot | 18 | 7.30% | 41.36% | 5.22% | 1.3099× | 1.0264× | 1.0000× |
+
+The second command fails the 30% worst-error check. It predicts
+667.67 µs for 2,048 worlds and 64 threads in the packed profile,
+where the device measured 1,138.56 µs. Across the two tests, fixing
+the width at 32 was as fast or slightly faster than the model's
+choices. Keep that control when extending the search. Both robots
+use the same linear policy gradient kernel here. These measurements
+say nothing about the time to solve a new robot's contact system.
+
 ## Whole replay
 
 Pass `--estimate-time` to measure a separate warmed replay with one

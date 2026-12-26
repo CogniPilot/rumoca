@@ -104,11 +104,14 @@ class Sonic089Rollout:
         wp.capture_launch(self.graph)
 
     def reset(self, mask):
+        """Reset selected lanes and return whether observations need a refresh."""
         self.reset_physics(mask)
         self.position.copy_(torch.where(mask[:, None], self.signals.pose, self.position))
         self.velocity.copy_(torch.where(mask[:, None], self.signals.velocity, self.velocity))
         self.episode_length_buf.masked_fill_(mask, 0)
         self.actions.masked_fill_(mask[:, None], 0)
+        # This adapter submits a device mask without checking it on the host.
+        return True
 
     def evaluate(self):
         self.signals.evaluate(self.position, self.velocity, self.time, self.actions)
@@ -128,8 +131,8 @@ class Sonic089Rollout:
         self.episode_length_buf.add_(1)
         timeout = (self.episode_length_buf >= self.max_episode_length) & ~terminal
         done = terminal | timeout
-        self.reset(done)
-        self.evaluate()
+        if self.reset(done):
+            self.evaluate()
         return self.observation(), reward, done, {"time_outs": timeout}, terminal
 
 

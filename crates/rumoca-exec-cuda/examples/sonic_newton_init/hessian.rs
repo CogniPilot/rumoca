@@ -8,6 +8,7 @@ use crate::{
     Arg, BLOCK, CUdeviceptr, CUmodule, CudaKernelStage, DOFS, MASS, ROWS, Result, Routing, Source,
     SparseBuffers, State, compare_cells,
     gradient::Groups,
+    iteration::Ownership,
     warp_abi::{contiguous, domain},
     world_count,
 };
@@ -17,6 +18,8 @@ pub(crate) const PADDED: usize = 64;
 pub(crate) const MATRIX: usize = PADDED * PADDED;
 const SECTOR: u32 = 8;
 const WARP: u32 = 32;
+const GROUPS: &str = "sonic_newton_hessian_groups";
+const GROUP_BLOCK: u32 = 128;
 // The pinned model has at most 23 nonzeros in a row.
 const MAX_SUPPORT: u32 = 23;
 const RECORDS_PER_THREAD: u32 = (MAX_SUPPORT * (MAX_SUPPORT + 1) / 2).div_ceil(WARP);
@@ -83,10 +86,17 @@ impl Replay {
         let worlds = world_count();
         let matrix = source.output(worlds * MATRIX)?;
         let fault = source.upload(&[0_u32.to_le_bytes()], 0)?;
-        let slots = initial_slots(source)?;
+        let module = source.device.load_cubin(Path::new(&artifacts.cubin))?;
+        let slots = Ownership::Group.live_width(
+            source,
+            module,
+            GROUPS,
+            GROUP_BLOCK,
+            initial_slots(source)?,
+            0,
+        )?;
         let groups_per_lane = ROWS.div_ceil(slots as usize);
         let records = worlds * (slots * WARP * RECORDS_PER_THREAD) as usize * groups_per_lane;
-        let module = source.device.load_cubin(Path::new(&artifacts.cubin))?;
         let scatter = Scatter::prepare_producer(
             source,
             module,
@@ -130,7 +140,7 @@ impl Replay {
     pub(crate) fn stages(&self, source: &Source<'_>) -> Result<Vec<CudaKernelStage<'_>>> {
         let nodes = [
             ("sonic_newton_hessian_seed", PADDED as u32 * SECTOR, BLOCK),
-            ("sonic_newton_hessian_groups", self.slots * WARP, 128),
+            (GROUPS, self.slots * WARP, GROUP_BLOCK),
         ];
         self.arguments
             .iter()

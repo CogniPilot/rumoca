@@ -14,12 +14,14 @@ pub(super) enum Inputs {
     Recorded,
     LiveWithFixedDraws,
     Live,
+    Timing,
 }
 
 pub(super) struct Rollout<'a> {
     pub(super) worlds: u32,
     pub(super) rows: u32,
     pub(super) permutation: Buffer<'a>,
+    pub(super) shuffle_scratch: Option<[Buffer<'a>; 2]>,
     pub(super) noise: Buffer<'a>,
     pub(super) observations: Buffer<'a>,
     pub(super) rewards: Buffer<'a>,
@@ -56,6 +58,28 @@ fn check_permutation(data: &[u8], count: usize) -> Result<()> {
     Ok(())
 }
 
+fn check_rollout_tensor(name: &str, data: &[f32], resets: bool) -> Result<()> {
+    if let Some(i) = data.iter().position(|v| !v.is_finite()) {
+        return Err(format!("nonfinite PPO rollout {name}[{i}]").into());
+    }
+    match name {
+        "deviations" if data.iter().any(|&v| v <= 0.0) => {
+            Err("invalid PPO action deviation".into())
+        }
+        "dones" if data.iter().any(|&v| v != 0.0 && (!resets || v != 1.0)) => {
+            Err("unexpected termination in PPO rollout".into())
+        }
+        "noise"
+            if data
+                .chunks_exact(ACTIONS as usize)
+                .any(|row| row.iter().all(|&v| v == 0.0)) =>
+        {
+            Err("missing PPO action draws".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn observations<'a>(driver: &'a CudaDriver, capture: &Path, worlds: u32) -> Result<Buffer<'a>> {
     // The flat preset shares its policy observations with the critic. The
     // extra row at the end is for bootstrapping only, outside the permutation.
@@ -86,7 +110,7 @@ impl<'a> Rollout<'a> {
         let tensor = |width| Buffer::matrix(driver, count, width);
         let permutation = tensor(1)?;
         let noise = tensor(ACTIONS)?;
-        if !matches!(inputs, Inputs::Live) {
+        if !matches!(inputs, Inputs::Live | Inputs::Timing) {
             let bytes = fs::read(dir.join("permutation.bin"))?;
             check_permutation(&bytes, permutation.count)?;
             driver.copy_bytes_h2d(permutation.data, &bytes)?;
@@ -94,7 +118,11 @@ impl<'a> Rollout<'a> {
         }
         let rewards = tensor(1)?;
         let dones = tensor(1)?;
-        let flags = verify::load(dir, "dones", dones.count)?;
+        let flags = if matches!(inputs, Inputs::Timing) {
+            Vec::new()
+        } else {
+            verify::load(dir, "dones", dones.count)?
+        };
         if !flags.iter().all(|&v| v == 0.0 || v == 1.0) {
             return Err("expected binary termination flags".into());
         }
@@ -108,10 +136,23 @@ impl<'a> Rollout<'a> {
             driver.copy_h2d(dones.data, &flags)?;
             observations(driver, capture, worlds)?
         };
+        let (record_value, shuffle_scratch) = if worlds > 32 {
+            if driver
+                .optional_global_u32(gae, "MlpReturnsWorldLimitV1")?
+                .unwrap_or_default()
+                < worlds
+            {
+                return Err("rebuild the scalable MJLab returns module".into());
+            }
+            ("mlp_record_value_grid", Some([tensor(2)?, tensor(2)?]))
+        } else {
+            ("mlp_record_value", None)
+        };
         Ok(Self {
             worlds,
             rows: count / MINIBATCHES as u32,
             permutation,
+            shuffle_scratch,
             noise,
             rewards,
             dones,
@@ -126,7 +167,7 @@ impl<'a> Rollout<'a> {
             advantages: tensor(1)?,
             feed: driver.get_function(grad, "mlp_read_observation")?,
             record_action: driver.get_function(grad, "mlp_record_action")?,
-            record_value: driver.get_function(grad, "mlp_record_value")?,
+            record_value: driver.get_function(grad, record_value)?,
             gather: driver.get_function(grad, "mlp_gather")?,
             estimate: driver.get_function(gae, "mlp_returns")?,
             standardize: driver.get_function(gae, "mlp_standardize")?,
@@ -183,6 +224,17 @@ impl<'a> Rollout<'a> {
             if step > STEPS || pass.rows != self.worlds {
                 return Err("invalid critic step".into());
             }
+            if self.worlds > 32 {
+                return launch(
+                    driver,
+                    self.record_value,
+                    CUstream::null(),
+                    self.worlds.div_ceil(256),
+                    256,
+                    &[head, &self.values],
+                    &[index, self.worlds],
+                );
+            }
             launch(
                 driver,
                 self.record_value,
@@ -201,7 +253,7 @@ impl<'a> Rollout<'a> {
             driver,
             self.estimate,
             CUstream::null(),
-            1,
+            self.worlds.div_ceil(32),
             32,
             &[
                 &self.rewards,
@@ -248,25 +300,31 @@ impl<'a> Rollout<'a> {
         self.advantages.verify(dir, "advantages")
     }
 
+    pub(super) fn audit_permutation(&self) -> Result<()> {
+        let mut data = vec![0; self.permutation.count * 4];
+        self.permutation
+            .driver
+            .copy_bytes_d2h(&mut data, self.permutation.data)?;
+        check_permutation(&data, self.permutation.count)
+    }
+
     pub(super) fn audit_finite(&self, resets: bool) -> Result<()> {
-        for tensor in [
-            &self.dones,
-            &self.rewards,
-            &self.actions,
-            &self.old_log,
-            &self.returns,
-            &self.advantages,
+        for (name, tensor) in [
+            ("observations", &self.observations),
+            ("values", &self.values),
+            ("noise", &self.noise),
+            ("means", &self.means),
+            ("deviations", &self.deviations),
+            ("dones", &self.dones),
+            ("rewards", &self.rewards),
+            ("actions", &self.actions),
+            ("old_log", &self.old_log),
+            ("returns", &self.returns),
+            ("advantages", &self.advantages),
         ] {
             let mut data = vec![0.0f32; tensor.count];
             tensor.driver.copy_d2h(&mut data, tensor.data)?;
-            if data.iter().any(|v| !v.is_finite()) {
-                return Err("nonfinite PPO rollout".into());
-            }
-            if tensor.data == self.dones.data
-                && data.iter().any(|&v| v != 0.0 && (!resets || v != 1.0))
-            {
-                return Err("unexpected termination in PPO rollout".into());
-            }
+            check_rollout_tensor(name, &data, resets)?;
         }
         Ok(())
     }
@@ -333,5 +391,19 @@ mod tests {
         assert!(check_permutation(&[0; 12], 3).is_err());
         let outside = [0u32, 1, 3].map(u32::to_le_bytes).concat();
         assert!(check_permutation(&outside, 3).is_err());
+    }
+
+    #[test]
+    fn live_audit_catches_inactive_lanes_and_invalid_values() {
+        let mut noise = [0f32; 2 * ACTIONS as usize];
+        noise[0] = 1.0;
+        assert!(check_rollout_tensor("noise", &noise, true).is_err());
+        *noise.last_mut().unwrap() = 0.2;
+        assert!(check_rollout_tensor("noise", &noise, true).is_ok());
+        assert!(check_rollout_tensor("returns", &[1.0, f32::NAN], true).is_err());
+        assert!(check_rollout_tensor("deviations", &[0.0], true).is_err());
+        assert!(check_rollout_tensor("dones", &[1.0], false).is_err());
+        assert!(check_rollout_tensor("dones", &[1.0], true).is_ok());
+        assert!(check_rollout_tensor("dones", &[0.5], true).is_err());
     }
 }

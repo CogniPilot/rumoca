@@ -2,11 +2,15 @@
 // Copyright 2026 CogniPilot Foundation.
 #include "mlp_returns_owners.cuh"
 
+extern "C" {
+__device__ __constant__ unsigned MlpReturnsWorldLimitV1 = 8192;
+}
+
 extern "C" __global__ void mlp_returns(
     const float *rewards, const float *dones, const float *values,
     float *returns, float *raw_advantage, unsigned worlds)
 {
-    const unsigned world = threadIdx.x;
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
     if (world >= worlds) return;
     constexpr unsigned horizon = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["horizon"].P.index] }};
     static_assert(horizon == 24, "The PPO rollout storage has 24 decisions per world");
@@ -55,7 +59,7 @@ __device__ inline Moments combine(const Moments &left, const Moments &right) {
 // 128 or more contiguous inputs each thread loads adjacent lanes together.
 __device__ inline unsigned reduction_width(unsigned count, unsigned lanes) {
     const unsigned groups = count < 128 ? count : count / lanes;
-    return 1u << (31 - __clz(groups));
+    return min(blockDim.x, 1u << (31 - __clz(groups)));
 }
 
 __device__ inline float thread_sum(const float *x, unsigned count, unsigned width) {

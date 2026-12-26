@@ -1,6 +1,6 @@
-use super::{NewtonInitArgs, rollout_batch};
+use super::{NewtonInitArgs, append_replay_options, rollout_batch};
 use clap::{Parser, error::ErrorKind};
-use std::fs;
+use std::{fs, process::Command};
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -85,7 +85,6 @@ const ROLLOUT: &[&str] = &[
 #[test]
 fn cooperative_rollouts_skip_the_clock_build_and_legacy_layout() -> anyhow::Result<()> {
     use super::SearchBuild;
-    use std::process::Command;
 
     let scratch = tempfile::tempdir()?;
     let path = scratch.path();
@@ -327,6 +326,53 @@ fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::R
     }
     rollout_batch::validate(&args)?;
     assert!(parse(&[&with_replay[..], &["--row-counter", "counter"]].concat()).is_err());
+    Ok(())
+}
+
+#[test]
+fn mjlab_live_worlds_require_unchecked_live_timing() {
+    let base = &["--mjlab-update", "build", "capture", "library"][..];
+    let timed = &["--mjlab-samples", "1"][..];
+    let live = &["--mjlab-updates", "2"][..];
+    let parse = |flags: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(flags));
+    let width = &["--mjlab-live-worlds", "8192"][..];
+    assert!(parse(&[base, timed, width].concat()).is_err());
+    assert!(parse(&[base, live, width].concat()).is_err());
+    assert!(parse(&[timed, live, width].concat()).is_err());
+    let check = &["--mjlab-check-sampling", "witness"][..];
+    assert!(parse(&[base, timed, live, width, check].concat()).is_err());
+    for count in ["3", "4", "8192", "8193"] {
+        let flags = [base, timed, live, &["--mjlab-live-worlds", count]].concat();
+        assert_eq!(parse(&flags).is_ok(), matches!(count, "4" | "8192"));
+    }
+}
+
+#[test]
+fn mjlab_replays_a_small_seed_at_the_live_width() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let library = root.join("libcublasLt.so");
+    fs::write(&library, [])?;
+    fs::write(root.join("worlds.bin"), 32_u32.to_le_bytes())?;
+    let mut args = Cli::try_parse_from(ROLLOUT)?.options;
+    args.mjlab_update = vec![root.into(), root.into(), library];
+    args.mjlab_samples = Some(1);
+    args.mjlab_updates = Some(2);
+    args.mjlab_live_worlds = Some(8192);
+    let args = rollout_batch::mjlab_args(&args)?;
+    assert_eq!(args.rollout_worlds, 32);
+    for option in [None, Some("--atomic-scatter")] {
+        let mut command = Command::new("runner");
+        append_replay_options(&mut command, &args, option)?;
+        let flags: Vec<_> = command.get_args().collect();
+        for flag in ["--worlds", "--mjlab-live-worlds"] {
+            assert!(
+                flags
+                    .windows(2)
+                    .any(|pair| pair[0] == flag && pair[1] == "8192")
+            );
+        }
+    }
     Ok(())
 }
 

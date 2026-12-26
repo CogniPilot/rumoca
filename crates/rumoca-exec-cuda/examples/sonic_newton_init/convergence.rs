@@ -14,7 +14,7 @@ use crate::{
 use std::{ffi::OsString, path::Path};
 
 const ITERATIONS_OVERFLOW: i32 = 1 << 9;
-const ITERATION_FLAGS: i32 = ITERATIONS_OVERFLOW | (1 << 10);
+pub(crate) const ITERATION_FLAGS: i32 = ITERATIONS_OVERFLOW | (1 << 10);
 
 pub(crate) struct Inputs<'a> {
     pub(crate) routing: &'a Routing,

@@ -50,8 +50,11 @@ impl Network<'_> {
 fn check_moment(stage: &str, name: &str, tensor: &Buffer<'_>) -> Result<()> {
     let mut values = vec![0.0_f32; tensor.count];
     tensor.driver.copy_d2h(&mut values, tensor.data)?;
-    if let Some(i) = values.iter().position(|x| !x.is_finite()) {
-        return Err(format!("nonfinite Adam {stage}_{name}[{i}]").into());
+    if let Some(i) = values
+        .iter()
+        .position(|&x| !x.is_finite() || (stage == "second" && x < 0.0))
+    {
+        return Err(format!("invalid Adam {stage}_{name}[{i}]").into());
     }
     Ok(())
 }
