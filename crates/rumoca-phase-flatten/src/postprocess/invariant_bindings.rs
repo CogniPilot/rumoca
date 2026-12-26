@@ -165,6 +165,7 @@ impl<'a> BindingEvaluator<'a> {
             evaluator: self,
             values_only: false,
             found: false,
+            calls: rumoca_core::CallResultWalk::new(self.flat),
         };
         reads.visit_expression(expression);
         reads.found
@@ -177,6 +178,7 @@ impl<'a> BindingEvaluator<'a> {
             evaluator: self,
             values_only: true,
             found: false,
+            calls: rumoca_core::CallResultWalk::new(self.flat),
         };
         reads.visit_expression(expression);
         reads.found
@@ -223,9 +225,17 @@ struct StringReads<'e, 'a> {
     /// Skip the operands of `size` and `ndims`, which read a shape only.
     values_only: bool,
     found: bool,
+    /// A field read of a shared call reads what the call's arguments read.
+    calls: rumoca_core::CallResultWalk<'a>,
 }
 
 impl ExpressionVisitor for StringReads<'_, '_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_expression(&mut self, expr: &Expression) {
         match expr {
             Expression::Literal {
@@ -250,6 +260,16 @@ impl ExpressionVisitor for StringReads<'_, '_> {
 }
 
 impl FallibleExpressionRewriter for BindingEvaluator<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> Result<rumoca_core::Expression, Self::Error> {
+        Ok(rumoca_core::Expression::CallResult { id, span })
+    }
     type Error = ();
 
     fn rewrite_var_ref_expression(
@@ -287,6 +307,10 @@ struct FunctionInventory<'a> {
 }
 
 impl EvalEnvironment for FunctionInventory<'_> {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&Expression> {
+        rumoca_core::CallResultTable::call_result(self.flat, id)
+    }
+
     fn get_value(&self, _name: &str) -> Option<Cow<'_, Value>> {
         None
     }

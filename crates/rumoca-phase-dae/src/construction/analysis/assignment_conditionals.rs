@@ -16,7 +16,18 @@ pub(super) fn normalize(statements: &[Statement], function_values: &[VarName]) -
 }
 
 struct ConditionalAssignments;
-impl ExpressionRewriter for ConditionalAssignments {}
+impl ExpressionRewriter for ConditionalAssignments {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
+}
 impl StatementRewriter for ConditionalAssignments {
     fn rewrite_statement(&mut self, statement: &Statement) -> Statement {
         let Statement::Assignment {
@@ -61,7 +72,7 @@ fn is_independent_element_write(
     }
     let target = VarName::new(&part.ident);
     let mut references = Vec::new();
-    value.collect_var_refs(&mut references);
+    value.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
     !references.contains(&target)
 }
 

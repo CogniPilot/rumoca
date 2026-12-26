@@ -5,6 +5,7 @@ import {loadRecording} from './onrt-recording.mjs';
 import {nativeMesh} from './onrt-mesh.mjs';
 import {volumeGeometry} from './onrt-volume.mjs';
 import {installOrbit} from './onrt-orbit.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 const el=id=>document.getElementById(id);
 const metadataCache=new Map();
 const selection=new URLSearchParams(location.search).get('recording');
@@ -227,10 +228,10 @@ async function load(){
   ticks('pressureTicks',[-pressureLimit,0,pressureLimit]);ticks('speedTicks',[0,.5*speedScale,speedScale]);
   function ticks(id,values){for(const v of values){const t=document.createElement('span');t.textContent=Number(v.toPrecision(3));el(id).append(t);}}
   el('recenter').onclick=()=>{orbit.pan.set(0,0,0);Object.assign(orbit,{theta:-1.98,phi:.34,radius:5.7});drawAll();};
-  function tick(now){if(lastFrame!==undefined)elapsed+=(now-lastFrame)*.001*Number(el('rate').value);
+  const tick=guardedFrame(now=>{if(lastFrame!==undefined)elapsed+=(now-lastFrame)*.001*Number(el('rate').value);
     lastFrame=now;
     if(startup && sequence) elapsed=startOffset+(elapsed-startOffset)%playDuration;
-    paintTime();scheduled=requestAnimationFrame(tick);}
+    paintTime();scheduled=requestAnimationFrame(tick);});
   function playback(){
     cancelAnimationFrame(scheduled);lastFrame=undefined;
     if(animate.checked&&!document.hidden){
@@ -479,4 +480,4 @@ async function load(){
     };
   }
 }
-load().catch(e=>{el('metrics').textContent='Could not load the flow field · '+e.message;});
+load().catch(error=>showPageError(error,{title:'Could not load the flow field'}));

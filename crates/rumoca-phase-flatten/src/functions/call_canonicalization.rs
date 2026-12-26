@@ -31,6 +31,9 @@ pub(crate) fn canonicalize_collected_function_calls(
         error: None,
     };
 
+    for entry in flat.call_results.iter_mut() {
+        entry.call = rewriter.rewrite_expression(&entry.call);
+    }
     for var in flat.variables.values_mut() {
         if let Some(binding) = &mut var.binding {
             *binding = rewriter.rewrite_expression(binding);
@@ -48,10 +51,11 @@ pub(crate) fn canonicalize_collected_function_calls(
             *nominal = rewriter.rewrite_expression(nominal);
         }
     }
-    for eq in &mut flat.equations {
-        eq.residual = rewriter.rewrite_expression(&eq.residual);
-    }
-    for eq in &mut flat.initial_equations {
+    for eq in flat
+        .equations
+        .iter_mut()
+        .chain(flat.initial_equations.iter_mut())
+    {
         eq.residual = rewriter.rewrite_expression(&eq.residual);
     }
     // A structured family's comprehension template is a peer copy of its scalar
@@ -73,26 +77,22 @@ pub(crate) fn canonicalize_collected_function_calls(
             canonicalize_when_equations(&mut branch.equations, &mut rewriter);
         }
     }
-    for assertion in &mut flat.assert_equations {
+    for assertion in flat
+        .assert_equations
+        .iter_mut()
+        .chain(flat.initial_assert_equations.iter_mut())
+    {
         assertion.condition = rewriter.rewrite_expression(&assertion.condition);
         assertion.message = rewriter.rewrite_expression(&assertion.message);
         if let Some(level) = &mut assertion.level {
             *level = rewriter.rewrite_expression(level);
         }
     }
-    for assertion in &mut flat.initial_assert_equations {
-        assertion.condition = rewriter.rewrite_expression(&assertion.condition);
-        assertion.message = rewriter.rewrite_expression(&assertion.message);
-        if let Some(level) = &mut assertion.level {
-            *level = rewriter.rewrite_expression(level);
-        }
-    }
-    for algorithm in &mut flat.algorithms {
-        for statement in &mut algorithm.statements {
-            *statement = rewriter.rewrite_statement(statement);
-        }
-    }
-    for algorithm in &mut flat.initial_algorithms {
+    for algorithm in flat
+        .algorithms
+        .iter_mut()
+        .chain(flat.initial_algorithms.iter_mut())
+    {
         for statement in &mut algorithm.statements {
             *statement = rewriter.rewrite_statement(statement);
         }
@@ -437,6 +437,16 @@ impl CollectedFunctionCallCanonicalizer<'_> {
 }
 
 impl ExpressionRewriter for CollectedFunctionCallCanonicalizer<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         let rumoca_core::Expression::FunctionCall {
             name,
@@ -597,6 +607,16 @@ struct ScopedFunctionCallCanonicalizer<'a> {
 }
 
 impl ExpressionRewriter for ScopedFunctionCallCanonicalizer<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         let rumoca_core::Expression::FunctionCall {
             name,
@@ -754,6 +774,16 @@ impl InheritedFunctionCallExposer<'_> {
 }
 
 impl ExpressionRewriter for InheritedFunctionCallExposer<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &rumoca_core::Expression) -> rumoca_core::Expression {
         let rumoca_core::Expression::FunctionCall {
             name,

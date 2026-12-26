@@ -4,6 +4,7 @@ import {openModelicaViewport} from '../../modelica-viewport.mjs';
 import {modelAssetUrl, modelMetadata} from '../../worlds.mjs';
 import {mountHud} from './hud.mjs';
 import {openRuntime} from './runtime.mjs';
+import {guardedFrame, showPageError} from '../../frame-errors.mjs';
 
 const $ = id => document.getElementById(id);
 const step = .02;
@@ -133,19 +134,14 @@ async function run() {
     }
     document.body.dataset.renderer = 'modelica-webgpu';
     $('startupScreen').hidden = true;
-    requestAnimationFrame(time => { try { draw(time); } catch (error) { fail(error); } });
+    requestAnimationFrame(next);
   }
+  const next = guardedFrame(draw);
   draw(previous);
 }
 
 function fail(error) {
-  $('startupTitle').textContent = 'Unable to start Modelica';
-  $('startupStatus').textContent = error.message;
-  $('startupProgress').hidden = true;
-  $('startupScreen').hidden = false;
-  $('startupRetry').hidden = false;
-  $('startupRetry').onclick = () => location.reload();
-  console.error(error);
+  showPageError(error, {title: 'Unable to start Modelica'});
 }
 
 run().catch(fail);

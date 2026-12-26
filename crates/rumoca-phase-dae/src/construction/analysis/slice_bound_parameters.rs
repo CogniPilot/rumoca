@@ -21,7 +21,11 @@ use rumoca_core::{ExpressionVisitor, Reference, Subscript};
 /// bindings read. A chain that reaches a parameter without a binding is left
 /// out whole: translation could not have settled that slice from it.
 pub(super) fn slice_bound_parameters(flat: &flat::Model) -> HashSet<VarName> {
-    let mut scan = SliceBounds::default();
+    let mut scan = SliceBounds {
+        calls: flat,
+        depth: 0,
+        reads: HashSet::new(),
+    };
     for expression in all_model_expressions(flat) {
         scan.visit_expression(expression);
     }
@@ -57,7 +61,10 @@ fn binding_closure(flat: &flat::Model, name: &VarName) -> Option<HashSet<VarName
         if !closure.insert(next) {
             continue;
         }
-        let mut reads = BindingReads::default();
+        let mut reads = BindingReads {
+            calls: flat,
+            names: Vec::new(),
+        };
         reads.visit_expression(variable.binding.as_ref()?);
         pending.extend(reads.names);
     }
@@ -65,13 +72,22 @@ fn binding_closure(flat: &flat::Model, name: &VarName) -> Option<HashSet<VarName
 }
 
 /// Variables read inside the range bound of a slice subscript.
-#[derive(Default)]
-struct SliceBounds {
+struct SliceBounds<'flat> {
+    calls: &'flat flat::Model,
     depth: usize,
     reads: HashSet<VarName>,
 }
 
-impl ExpressionVisitor for SliceBounds {
+impl ExpressionVisitor for SliceBounds<'_> {
+    /// Each call is scanned once as an owner; a read inside a slice bound
+    /// also reads everything its call reads.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if self.depth > 0
+            && let Some(call) = rumoca_core::CallResultTable::call_result(self.calls, id)
+        {
+            self.visit_expression(call);
+        }
+    }
     fn visit_subscript(&mut self, subscript: &Subscript) {
         match subscript {
             Subscript::Expr { expr, .. } if matches!(**expr, Expression::Range { .. }) => {
@@ -91,13 +107,19 @@ impl ExpressionVisitor for SliceBounds {
     }
 }
 
-/// Variables a binding reads.
-#[derive(Default)]
-struct BindingReads {
+/// Variables a binding reads, a shared call's reads included.
+struct BindingReads<'flat> {
+    calls: &'flat flat::Model,
     names: Vec<VarName>,
 }
 
-impl ExpressionVisitor for BindingReads {
+impl ExpressionVisitor for BindingReads<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = rumoca_core::CallResultTable::call_result(self.calls, id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
         self.names.push(name.var_name().clone());
         self.walk_var_ref(name, subscripts);

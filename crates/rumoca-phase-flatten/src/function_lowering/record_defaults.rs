@@ -238,6 +238,10 @@ fn reads_any(expression: &rumoca_core::Expression, names: &HashSet<&str>) -> boo
             self.found |= self.names.contains(root);
             self.walk_var_ref(name, subscripts);
         }
+
+        /// Record field defaults are declarations, which never hold a
+        /// model's shared call.
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
     }
     let mut reads = Reads {
         names,

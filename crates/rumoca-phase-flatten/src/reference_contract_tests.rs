@@ -112,6 +112,15 @@ impl ReferenceAudit {
 }
 
 impl ExpressionRewriter for ReferenceAudit {
+    // `audit_model` audits each shared call once, so a read is a leaf here.
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
+
     fn rewrite_var_ref_expression(
         &mut self,
         name: &rumoca_core::Reference,
@@ -233,6 +242,7 @@ fn audit_model(flat: &flat::Model) -> Vec<String> {
                 .chain(variable.nominal.iter()),
         );
     }
+    audit.expressions(flat.call_results.iter().map(|(_, entry)| &entry.call));
     audit.expressions(flat.equations.iter().map(|equation| &equation.residual));
     audit.expressions(
         flat.initial_equations

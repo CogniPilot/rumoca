@@ -14,6 +14,7 @@ import {mountDistrictMap} from './district-map.mjs';
 import {catalogModelId, modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
 import {mountModelExplorer} from '../../model-explorer.mjs';
 import {frameQueue} from '../../frame-queue.mjs';
+import {guardedFrame, showPageError} from '../../frame-errors.mjs';
 import {mountPlanarMirrors} from '../../planar-mirrors.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from '../../scene-camera.mjs';
 import {inspectParameters} from '../../runtime-inspector.mjs';
@@ -58,9 +59,7 @@ function askPassword() {
 }
 
 function fail(error) {
-  $('startupStatus').textContent = error.message;
-  $('startupRetry').hidden = false;
-  $('startupScreen').hidden = false;
+  showPageError(error, {title: 'Unable to start City'});
   throw error;
 }
 
@@ -370,7 +369,7 @@ async function run() {
   // Simulated time follows the clock in whole steps; a long pause is not replayed.
   // The header's frame rate and simulated time per second of the clock, each second.
   let last = performance.now(), owed = 0, frames = 0, simulated = 0, since = last;
-  function tick(now) {
+  const tick = guardedFrame(now => {
     const elapsed = (now - last) / 1000;
     owed = hud.paused ? 0 : Math.min(owed + elapsed, 0.25);
     last = now;
@@ -396,7 +395,7 @@ async function run() {
     room?.send(frameOf(layout, values, frame), now);
     if (draw()) frames++;
     requestAnimationFrame(tick);
-  }
+  });
   draw();
   $('startupScreen').hidden = true;
   requestAnimationFrame(tick);

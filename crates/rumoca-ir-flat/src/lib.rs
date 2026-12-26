@@ -9,6 +9,7 @@ mod assertion_levels;
 mod canonical;
 pub mod clocks;
 pub mod connections;
+mod model_rewrite;
 pub mod name_utils;
 pub mod source_view;
 pub mod visitor;
@@ -84,7 +85,75 @@ pub use visitor::{
 };
 
 pub use assertion_levels::{AssertionLevel, AssertionLevelLiterals};
+pub use model_rewrite::{inline_call_results, rewrite_model_expressions};
 pub use when_equations::{WhenBranch, WhenChain, WhenEquation};
+
+/// One record-returning call that several field bindings read (MLS §7.2.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallResult {
+    /// The call, qualified and lowered once.
+    pub call: Expression,
+    /// The record component whose binding is the call. Its fields' bindings
+    /// were written in its scope, so names in the call resolve there.
+    pub record: rumoca_core::VarName,
+    /// Source span of the record binding the call came from.
+    pub span: Span,
+}
+
+/// The model's shared calls, indexed by [`rumoca_core::CallResultId`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CallResults(Vec<CallResult>);
+
+impl CallResults {
+    /// Store `entry` and return the id its readers use.
+    pub fn push(&mut self, entry: CallResult) -> rumoca_core::CallResultId {
+        let id = rumoca_core::CallResultId(
+            u32::try_from(self.0.len()).expect("fewer than 2^32 shared calls"),
+        );
+        self.0.push(entry);
+        id
+    }
+
+    pub fn get(&self, id: rumoca_core::CallResultId) -> Option<&CallResult> {
+        self.0.get(id.index())
+    }
+
+    pub fn get_mut(&mut self, id: rumoca_core::CallResultId) -> Option<&mut CallResult> {
+        self.0.get_mut(id.index())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (rumoca_core::CallResultId, &CallResult)> {
+        self.0
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (rumoca_core::CallResultId(index as u32), entry))
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut CallResult> {
+        self.0.iter_mut()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl rumoca_core::CallResultTable for CallResults {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&Expression> {
+        self.get(id).map(|entry| &entry.call)
+    }
+}
+
+impl rumoca_core::CallResultTable for Model {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&Expression> {
+        self.call_results.call_result(id)
+    }
+}
 
 /// MLS §5.6: "flat equation system with globally unique variable names"
 ///
@@ -117,6 +186,12 @@ pub struct Model {
     /// preserves the compact type identity discarded when containers expand.
     #[serde(default)]
     pub record_instances: VarNameIndexMap<RecordInstance>,
+    /// Record-returning calls shared by field bindings, indexed by
+    /// [`rumoca_core::CallResultId`]. MLS §7.2.3: `p = f(a)` is one evaluation
+    /// of `f`; each field binding of `p` reads its field of this one entry
+    /// through [`Expression::CallResult`] instead of holding a copy of the call.
+    #[serde(default, skip_serializing_if = "CallResults::is_empty")]
+    pub call_results: CallResults,
     /// Public Simulation component connectors, identified before class
     /// containers are erased and retained for FMI export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -7,6 +7,7 @@ import {getAppliedPolicy} from './live-training-tasks.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
 import {sampleTrial,bowGaugeComparison} from './onrt-trial.mjs';
 import {installOrbit} from './onrt-orbit.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 import {keyboardAxisKey,preferredKeyboardLayout,saveKeyboardLayout} from './keyboard-sticks.mjs';
 import {period,wakeStep,waveCutCsv} from './onrt-basin.mjs';
 
@@ -497,8 +498,9 @@ async function start() {
     }
     camera.lookAt(target);camera.updateMatrixWorld();
     if(frames.ready()){draw(now);frames.submitted();}
-    requestAnimationFrame(frame);
+    requestAnimationFrame(tick);
   }
+  const tick=guardedFrame(frame);
   function draw(now){
     if(camera.position.y>0&&!uniforms.contours.value){
       mirror.copy(camera);mirror.position.y=-camera.position.y;
@@ -512,6 +514,6 @@ async function start() {
     drawSpawnEffects(now);
     renderer.render(scene,camera);
   }
-  reset();requestAnimationFrame(frame);
+  reset();requestAnimationFrame(tick);
 }
-start().catch(error=>{$('readout').textContent='Basin could not start · '+error.message;});
+start().catch(error=>showPageError(error,{title:'The basin could not start'}));

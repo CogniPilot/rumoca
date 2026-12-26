@@ -1,6 +1,7 @@
 import * as T from './vendor/three.module.mjs';
 import {mountModelExplorer} from './model-explorer.mjs';
 import {emptyWorldCameraViews, mountSceneCamera} from './scene-camera.mjs';
+import {guardedFrame} from './frame-errors.mjs';
 
 // A software renderer drops a line that has an end behind the camera, as every
 // line across the whole ground has. In pieces, only those by the camera go.
@@ -81,8 +82,9 @@ export async function openEmptyWorld(canvas, reset) {
     canvas.dataset.ready = 'true';
   }
 
+  const drawFrame = guardedFrame(draw);
   function redraw() {
-    frame ??= requestAnimationFrame(draw);
+    frame ??= requestAnimationFrame(drawFrame);
   }
 
   reset.addEventListener('click', cameraPane.reset, {signal});

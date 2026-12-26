@@ -90,13 +90,18 @@ impl Immutable<'_> {
 }
 
 impl ExpressionVisitor for Immutable<'_> {
+    /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
     fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
         self.accepted &= self.known_input(reference, subscripts);
         self.walk_var_ref(reference, subscripts);
     }
 }
 
-impl ExpressionVisitor for Effects<'_> {}
+impl ExpressionVisitor for Effects<'_> {
+    /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+}
 
 impl StatementVisitor for Effects<'_> {
     fn visit_assignment(&mut self, target: &ComponentReference, _: &Expression) {
@@ -138,6 +143,8 @@ pub(super) fn reads_counter(statements: &[Statement], declaration: DefId) -> boo
         found: bool,
     }
     impl ExpressionVisitor for Reads {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             self.found |= reference.target_def_id() == Some(self.declaration);
             self.walk_var_ref(reference, subscripts);

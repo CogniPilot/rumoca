@@ -79,6 +79,10 @@ struct MissingZeroSizedArrayRefCollector<'a> {
 
 impl MissingZeroSizedArrayRefCollector<'_> {
     fn collect(&mut self) {
+        // Each shared call once; field reads of it are leaves for this union.
+        for (_, entry) in self.flat.call_results.iter() {
+            self.visit_expression(&entry.call);
+        }
         for equation in &self.flat.equations {
             self.visit_expression(&equation.residual);
         }
@@ -114,6 +118,9 @@ impl MissingZeroSizedArrayRefCollector<'_> {
 }
 
 impl rumoca_core::ExpressionVisitor for MissingZeroSizedArrayRefCollector<'_> {
+    /// A union over the model: `collect` walks every shared call once.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+
     fn visit_var_ref(
         &mut self,
         name: &rumoca_core::Reference,

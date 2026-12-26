@@ -175,6 +175,7 @@ fn pure_continuous(expression: &Expression) -> bool {
             base, subscripts, ..
         } => pure_continuous(base) && subscripts.iter().all(pure_subscript),
         Expression::FunctionCall { .. }
+        | Expression::CallResult { .. }
         | Expression::StringConversion { .. }
         | Expression::If { .. }
         | Expression::Tuple { .. }

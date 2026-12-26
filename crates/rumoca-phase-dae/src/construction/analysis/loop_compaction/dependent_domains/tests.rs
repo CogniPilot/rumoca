@@ -704,6 +704,7 @@ fn membership_guard_uses_issued_source_id_with_unused_or_shadowed_body() {
 fn assert_guard_identity(guard: &Expression, binder: rumoca_core::IndexBinderProvenance) {
     struct References(Vec<Reference>);
     impl rumoca_core::ExpressionVisitor for References {
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             if reference.as_str() == "j" {
                 self.0.push(reference.clone());

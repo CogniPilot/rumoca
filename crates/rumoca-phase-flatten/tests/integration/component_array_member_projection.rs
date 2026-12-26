@@ -110,6 +110,9 @@ fn equation_references(model: &rumoca_ir_flat::Model) -> Vec<String> {
             collect_references(binding, &mut names);
         }
     }
+    for (_, entry) in model.call_results.iter() {
+        collect_references(&entry.call, &mut names);
+    }
     names
 }
 
@@ -130,6 +133,14 @@ fn collect_references(expr: &rumoca_core::Expression, names: &mut Vec<String>) {
                 subscripts: self.rewrite_subscripts(subscripts),
                 span,
             }
+        }
+        // The caller walks every shared call once, so a read is a leaf.
+        fn rewrite_call_result(
+            &mut self,
+            id: rumoca_core::CallResultId,
+            span: rumoca_core::Span,
+        ) -> rumoca_core::Expression {
+            rumoca_core::Expression::CallResult { id, span }
         }
     }
     use rumoca_core::ExpressionRewriter as _;

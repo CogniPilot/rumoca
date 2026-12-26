@@ -3,6 +3,7 @@
 mod benchmark_cmd;
 mod ci_cmd;
 mod compile_ceilings;
+mod compile_cost;
 mod completion_cmd;
 mod coverage_analysis;
 mod coverage_gate;

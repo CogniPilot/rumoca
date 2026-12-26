@@ -104,7 +104,18 @@ pub(in crate::construction::analysis) fn nest_breaking_iterators(
 
 struct BreakingIterators;
 
-impl ExpressionRewriter for BreakingIterators {}
+impl ExpressionRewriter for BreakingIterators {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
+}
 
 impl StatementRewriter for BreakingIterators {
     fn rewrite_statement(&mut self, statement: &Statement) -> Statement {

@@ -83,6 +83,69 @@ fn directional_affinity_preserves_primal_and_tangent_interactions() {
     );
 }
 
+/// `vector / scalar`: a broadcast division has no interaction rule, so the
+/// owner has no summary.
+fn quotient_without_a_summary() -> SolvePureCallTable {
+    let scalar = SolveValueType::scalar(SolveScalarType::real(profile()));
+    let vector = SolveValueType::tensor(SolveScalarType::real(profile()), vec![2]).unwrap();
+    SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(1),
+            vec![vector.clone(), scalar.clone()],
+            vec![SolvePureCallOutput::result(vector.clone())],
+            span(0),
+            |builder, inputs, outputs| {
+                let vector = builder.load(inputs[0], span(1))?;
+                let scalar = builder.load(inputs[1], span(2))?;
+                let value = builder.broadcast_binary(
+                    SolveBinaryOperator::Divide,
+                    vector,
+                    scalar,
+                    false,
+                    span(3),
+                )?;
+                builder.store(outputs[0], value, span(4))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_call_without_a_summary_is_a_coefficient_only_when_every_input_is() {
+    let table = quotient_without_a_summary();
+    let site = table.owners()[0].call_site();
+    assert_eq!(site.affinity, None, "the fixture must have no summary");
+    assert_eq!(
+        site.output_degrees(&[Independent, Independent]),
+        Some(vec![Independent])
+    );
+    for inputs in [
+        [Affine, Independent],
+        [Independent, Affine],
+        [Nonlinear, Independent],
+    ] {
+        assert_eq!(site.output_degrees(&inputs), None, "{inputs:?}");
+    }
+    assert_eq!(site.output_degrees(&[Independent]), None);
+
+    let directional = site.directional().unwrap();
+    assert_eq!(directional.affinity, None);
+    assert_eq!(
+        directional.output_degrees(&[Independent; 4]),
+        Some(vec![Independent; 2])
+    );
+    // Two primal inputs and their two seeds: any one that depends on an
+    // unknown leaves the call unproved.
+    for dependent in 0..4 {
+        let mut inputs = [Independent; 4];
+        inputs[dependent] = Affine;
+        assert_eq!(directional.output_degrees(&inputs), None, "{inputs:?}");
+    }
+    assert_eq!(directional.output_degrees(&[Independent; 2]), None);
+}
+
 #[test]
 fn replayed_owner_tables_derive_the_same_affine_claims_as_issued_ones() {
     let table = nested_scale(3);

@@ -281,11 +281,24 @@ fn member_map_declares_different_def_id(
         .is_some_and(|member_def_id| *member_def_id != lexical_def_id)
 }
 
+/// The shared record-call bases of one binding, by the address of the `Arc`
+/// instantiation shares among a record's field bindings, with the entry each
+/// one is read through (MLS §7.2.3). The binding owns the `Arc`s for as long
+/// as the map is used, so an address never names another expression.
+pub type SharedBaseIds = rustc_hash::FxHashMap<usize, rumoca_core::CallResultId>;
+
+/// The key [`SharedBaseIds`] uses for `base`.
+pub fn shared_base_key(base: &Arc<Expression>) -> usize {
+    Arc::as_ptr(base) as usize
+}
+
 /// Options for component reference qualification.
 #[derive(Default, Clone, Copy)]
-pub struct QualifyOptions {
+pub struct QualifyOptions<'a> {
     /// Whether to skip qualification of local references.
     pub skip_local: bool,
+    /// Bases left as they are: each is qualified once in its own entry.
+    pub shared_bases: Option<&'a SharedBaseIds>,
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -682,7 +695,7 @@ fn qualify_if_inner(
 #[derive(Clone, Copy)]
 struct QualifyExprEnv<'a> {
     prefix: &'a QualifiedName,
-    opts: QualifyOptions,
+    opts: QualifyOptions<'a>,
     locals: &'a HashSet<String>,
     imports: &'a ImportMap,
 }
@@ -855,7 +868,14 @@ fn qualify_expr_inner_tail(
             field_def_id,
             span,
         } => Expression::FieldAccess {
-            base: Arc::new(qualify_expr_inner(base, prefix, opts, locals, imports)),
+            base: if opts
+                .shared_bases
+                .is_some_and(|shared| shared.contains_key(&shared_base_key(base)))
+            {
+                Arc::clone(base)
+            } else {
+                Arc::new(qualify_expr_inner(base, prefix, opts, locals, imports))
+            },
             field: field.clone(),
             field_def_id: *field_def_id,
             span: *span,

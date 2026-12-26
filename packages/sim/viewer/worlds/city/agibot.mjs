@@ -4,6 +4,7 @@ import {mountAudioEffects} from '../../model-audio.mjs';
 import {acceptsSceneKey, actionForKey, addCameraOptions, cycleCameraOption} from '../../presentation-system.mjs';
 import {cameraSystem, modelCameraComponents} from '../../camera-system.mjs';
 import {trainingCameraDrag} from '../../training-camera.mjs';
+import {guardedFrame, showPageError} from '../../frame-errors.mjs';
 
 function citySupport(city) {
   const walkable = [];
@@ -56,7 +57,7 @@ export async function walkCity({scene, city, renderer, camera, canvas, menu, sta
   const audio = mountAudioEffects(signal, musicRadio);
   audio.attach(robot.audio);
   let width = 0, height = 0;
-  function draw() {
+  const draw = guardedFrame(() => {
     if (signal.aborted) return;
     const running = !paused();
     robot.setPaused(!running);
@@ -79,6 +80,9 @@ export async function walkCity({scene, city, renderer, camera, canvas, menu, sta
     audio.update(camera, running);
     renderer.render(scene, camera);
     requestAnimationFrame(draw);
-  }
+  }, error => {
+    lifetime.abort();
+    showPageError(error);
+  });
   requestAnimationFrame(draw);
 }

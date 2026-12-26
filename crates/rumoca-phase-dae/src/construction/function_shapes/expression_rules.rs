@@ -249,7 +249,7 @@ pub(super) fn expression_shape(
         Expression::FieldAccess { .. } => {
             field_access_shape(expression, values, function_result, span)
         }
-        Expression::Tuple { .. } | Expression::Empty { .. } => {
+        Expression::Tuple { .. } | Expression::Empty { .. } | Expression::CallResult { .. } => {
             Err(unshaped_expression_form(expression, span))
         }
     }
@@ -345,6 +345,9 @@ fn unshaped_expression_form(expression: &Expression, span: Span) -> ToDaeError {
             "MLS §12.2 record-field projection has no typed occurrence plan"
         }
         Expression::Empty { .. } => "an absent expression has no shape",
+        Expression::CallResult { .. } => {
+            "a shared record call has no shape of its own; only its fields do (MLS §12.2)"
+        }
         _ => unreachable!("only the unshaped expression forms reach this rule"),
     };
     ToDaeError::unsupported_flat("function shape proof", detail, span)

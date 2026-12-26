@@ -25,6 +25,8 @@ mod function_eval;
 mod indexed_integer;
 mod record_integers;
 mod scoped_condition;
+#[cfg(test)]
+mod short_function_name_tests;
 
 pub use array_indices::{ArrayIndexTuples, array_index_tuples, generate_array_indices};
 pub use boolean_attribute::{eval_boolean_attribute_values, try_eval_uniform_boolean_attribute};
@@ -1757,13 +1759,9 @@ fn lookup_unique_short_function_name<'a>(
 
     let mut matches = tree
         .def_map
-        .values()
-        .filter(|qualified| {
-            rumoca_core::ComponentPath::from_flat_path(qualified)
-                .parts()
-                .last()
-                .is_some_and(|leaf| leaf == func_name)
-        })
+        .with_leaf_name(func_name)
+        .iter()
+        .filter_map(|def_id| tree.def_map.get(def_id))
         .filter_map(|qualified| tree.get_class_by_qualified_name(qualified))
         .filter(|class| class.class_type == rumoca_core::ClassType::Function);
     let first = matches.next()?;

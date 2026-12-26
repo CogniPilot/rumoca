@@ -213,6 +213,19 @@ fn linked_block<'a>(
         .unwrap_or_else(|| panic!("a linked block with tears {:?}", generated.tears))
 }
 
+/// The bits of a linked matrix entry by entry, one row after another as the
+/// generated kernel stores it. The linked plan stores one column per tear.
+fn bits_by_row(columns: &[f64], rows: usize, tears: usize) -> Vec<u64> {
+    assert_eq!(
+        columns.len(),
+        rows * tears,
+        "a linked matrix of {rows} rows"
+    );
+    (0..rows)
+        .flat_map(|row| (0..tears).map(move |tear| columns[tear * rows + row].to_bits()))
+        .collect()
+}
+
 /// Check every reported block against the linked plan; the largest step group
 /// one evaluation answers.
 fn assert_linked(model: &solve::SolveModel, report: &Report) -> usize {
@@ -245,21 +258,16 @@ fn assert_linked(model: &solve::SolveModel, report: &Report) -> usize {
             .expect("evaluate the linked tangent plan")
             .expect("a regular point");
         assert_eq!(generated.result, 1, "the generated plan evaluates");
-        let bits = |values: &[f64]| {
-            values
-                .iter()
-                .map(|value| value.to_bits())
-                .collect::<Vec<_>>()
-        };
+        let tears = generated.tears.len();
         assert_eq!(
             generated.jac,
-            bits(&linked.residual),
+            bits_by_row(&linked.residual, tears, tears),
             "reduced Jacobian of {:?}",
             generated.tears
         );
         assert_eq!(
             generated.recovered,
-            bits(&linked.recovered),
+            bits_by_row(&linked.recovered, generated.targets.len(), tears),
             "recovered sensitivities of {:?}",
             generated.tears
         );

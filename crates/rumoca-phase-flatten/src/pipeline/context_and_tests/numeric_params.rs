@@ -240,6 +240,7 @@ impl Context {
             &self.resource_roots,
             &self.declared_enumeration_literals,
         )
+        .with_call_results(&self.call_results)
     }
 
     /// Evaluate String and array parameter bindings in one pass (MLS §10.1).

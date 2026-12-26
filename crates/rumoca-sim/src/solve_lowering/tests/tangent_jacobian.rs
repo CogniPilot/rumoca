@@ -238,7 +238,7 @@ fn dense_solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize, m: usize) -> Vec<f64>
     b
 }
 
-/// The reduced tear Jacobian and the recovered sensitivities, both row-major
+/// The reduced tear Jacobian and the recovered sensitivities, both column-major
 /// over the tears, by the implicit function theorem on the dense block
 /// Jacobian at `y`.
 fn dense_reference(
@@ -271,7 +271,15 @@ fn dense_reference(
             direct[row * k + column] + chained
         })
         .collect();
-    (residual, recovered)
+    (by_column(residual, k), by_column(recovered, k))
+}
+
+/// The row-major `matrix` with `columns` columns, in column-major order.
+fn by_column(matrix: Vec<f64>, columns: usize) -> Vec<f64> {
+    (0..columns)
+        .flat_map(|column| matrix.iter().skip(column).step_by(columns))
+        .copied()
+        .collect()
 }
 
 /// Check one torn block at `points` random points; `false` when the plan

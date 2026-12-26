@@ -124,7 +124,7 @@ pub(super) fn analyze_declarative_function_call(
     for output in outputs.iter().flatten() {
         let target = output.to_var_name();
         for argument in args {
-            super::model_algorithms::reject_read_before_definition(argument, &target, false)?;
+            super::model_algorithms::reject_read_before_definition(flat, argument, &target, false)?;
         }
     }
     let receivers = outputs
@@ -558,6 +558,7 @@ fn validate_multi_output_equation(
     }
     for argument in source.arguments {
         validate_model_expression_with_record_array_fields(
+            flat,
             argument,
             roles,
             states,

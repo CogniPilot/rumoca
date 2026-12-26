@@ -55,6 +55,26 @@ struct RecordCallNormalizer<'a> {
 }
 
 impl ExpressionTransformer for RecordCallNormalizer<'_> {
+    /// A shared child with no record constructor call under it comes back as
+    /// the same `Arc`. Projection shares one `Arc` of a record binding's call
+    /// among its fields, a nested record's binding included, and normalizing
+    /// would otherwise give the nested record its own copy of the call.
+    fn transform_arc(
+        &mut self,
+        mut arc: std::sync::Arc<ast::Expression>,
+    ) -> std::sync::Arc<ast::Expression> {
+        if self.refusal.is_some() || !self.holds_constructor_call(&arc) {
+            return arc;
+        }
+        let Some(slot) = std::sync::Arc::get_mut(&mut arc) else {
+            return std::sync::Arc::new(self.transform_expression((*arc).clone()));
+        };
+        let placeholder = ast::Expression::Empty { span: slot.span() };
+        let taken = std::mem::replace(slot, placeholder);
+        *slot = self.transform_expression(taken);
+        arc
+    }
+
     fn transform_function_call(
         &mut self,
         comp: ast::ComponentReference,
@@ -90,6 +110,19 @@ impl ExpressionTransformer for RecordCallNormalizer<'_> {
 }
 
 impl<'a> RecordCallNormalizer<'a> {
+    /// Whether `expression` holds a call this normalizer would change or
+    /// refuse: a record constructor call with a positional argument, or one
+    /// whose arguments do not bind. A call already in its bound form, every
+    /// argument named, comes back unchanged, so it is not one.
+    fn holds_constructor_call(&self, expression: &ast::Expression) -> bool {
+        let mut finder = ConstructorCallFinder {
+            normalizer: self,
+            found: false,
+        };
+        let _ = rumoca_ir_ast::Visitor::visit_expression(&mut finder, expression);
+        finder.found
+    }
+
     /// The constructor inputs of the record class `comp` calls, or `None` when
     /// the call is no record constructor call. A record with no issued
     /// signature is refused: no binding is derived anew here.
@@ -242,4 +275,35 @@ fn refuse_binding_a_final_field(
         reason,
         span,
     )))
+}
+
+struct ConstructorCallFinder<'n, 'a> {
+    normalizer: &'n RecordCallNormalizer<'a>,
+    found: bool,
+}
+
+impl rumoca_ir_ast::Visitor for ConstructorCallFinder<'_, '_> {
+    fn visit_expr_function_call(
+        &mut self,
+        target: &ast::ComponentReference,
+        args: &[ast::Expression],
+    ) -> std::ops::ControlFlow<()> {
+        let needs_binding = match self.normalizer.constructor_inputs(target, target.span) {
+            Ok(None) => false,
+            Ok(Some(inputs)) => {
+                args.iter()
+                    .any(|arg| !matches!(arg, ast::Expression::NamedArgument { .. }))
+                    || bind_constructor_arguments(target, args.to_vec(), inputs, target.span)
+                        .is_err()
+            }
+            Err(_) => true,
+        };
+        if needs_binding {
+            self.found = true;
+            return std::ops::ControlFlow::Break(());
+        }
+
+        self.visit_component_reference(target)?;
+        self.visit_each(args, Self::visit_expression)
+    }
 }

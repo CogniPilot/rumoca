@@ -82,6 +82,8 @@ fn seeded_eval_context(flat: &flat::Model) -> EvalContext {
     if flat.predefined_types.is_complete() {
         context.set_predefined_types(flat.predefined_types);
     }
+    // A binding that reads a field of a shared call evaluates the call.
+    context.set_call_results(&flat.call_results);
     for function in flat.functions.values() {
         context.add_function(function.clone());
     }
@@ -163,7 +165,7 @@ fn reads_only_evaluable(
     evaluable: &HashSet<VarName>,
     marked: bool,
 ) -> bool {
-    let mut reads = ValueReads::default();
+    let mut reads = ValueReads::new(flat);
     rumoca_core::ExpressionVisitor::visit_expression(&mut reads, binding);
     let mut dependent = marked;
     for read in &reads.names {

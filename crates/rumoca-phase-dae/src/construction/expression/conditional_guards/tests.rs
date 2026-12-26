@@ -45,6 +45,7 @@ fn retained_with(every_guard: bool, then: Expression, otherwise: Expression) -> 
         span: Span::DUMMY,
     };
     retains_parameter_guard(
+        &rumoca_core::WithoutCallResults,
         &[(condition, then)],
         &otherwise,
         &GuardClasses {

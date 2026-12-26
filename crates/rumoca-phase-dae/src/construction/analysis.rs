@@ -96,8 +96,8 @@ use equation_partitions::{
     aggregate_discrete_connections, defined_discrete_targets, discrete_connection_ranks,
 };
 use event_conditions::{
-    evaluate_clock_seconds, evaluate_sample_schedule, validate_algorithm_condition,
-    validate_condition_expression, validate_when_condition_expression,
+    ConditionScope, evaluate_clock_seconds, evaluate_sample_schedule, validate_algorithm_condition,
+    validate_condition_expression, validate_condition_in_scope,
 };
 use expression_events::analyze_expression_events;
 pub(super) use expression_events::{
@@ -186,9 +186,9 @@ use multi_output_equations::{analyze_declarative_function_call, analyze_multi_ou
 use parameter_bindings::ParameterBindings;
 #[cfg(test)]
 use parameter_bindings::fold_parameter_bindings;
-pub(super) use record_array_fields::{RecordArrayFieldPlan, RecordArrayFieldPlans};
-use record_array_fields::{
-    analyze_record_array_fields, validate_record_array_field_runtime_coordinates,
+use record_array_fields::validate_record_array_field_runtime_coordinates;
+pub(super) use record_array_fields::{
+    RecordArrayFieldPlan, RecordArrayFieldPlans, analyze_record_array_field_plans,
 };
 pub(super) use record_equations::{
     RecordFieldSystem, RecordProjectionStep, reference_leaf_coordinates,
@@ -737,6 +737,7 @@ pub(super) fn analyze_prepared_model(
     flat: &flat::Model,
     options: crate::ToDaeOptions,
 ) -> Result<(Cow<'_, flat::Model>, Analysis), ToDaeError> {
+    crate::construction::refuse_function_body_calls(flat)?;
     let (prepared, bindings) = algorithm_coordinates::prepared_flat(flat, options)?;
     // `prepared_flat` folds structural call bindings where it evaluates the
     // bindings itself, before its own shape analysis.
@@ -786,7 +787,7 @@ fn fold_structural_call_bindings<'flat>(
         .filter(|(_, variable)| matches!(variable.variability, Variability::Parameter(_)))
         .filter_map(|(name, variable)| {
             let binding = variable.binding.as_ref()?;
-            if !structured_templates::contains_call(binding) {
+            if !structured_templates::contains_call(flat.as_ref(), binding) {
                 return None;
             }
             let span = binding.span().unwrap_or(variable.source_span);
@@ -1170,6 +1171,7 @@ fn analyze_structured_family_rows(
         PartitionFamilies {
             families: templates.continuous(flat),
             equations: &flat.equations,
+            calls: flat,
             initialization: false,
             excluded: &continuous_scalar_owned,
         },
@@ -1183,6 +1185,7 @@ fn analyze_structured_family_rows(
         PartitionFamilies {
             families: templates.initialization(flat),
             equations: &flat.initial_equations,
+            calls: flat,
             initialization: true,
             excluded: &initialization_scalar_owned,
         },
@@ -1489,6 +1492,7 @@ fn validate_model_expressions(
                 require_span(span, "empty array attribute")?;
             } else {
                 validate_model_expression_with_record_array_fields(
+                    flat,
                     expression,
                     roles,
                     states,
@@ -1505,6 +1509,7 @@ fn validate_model_expressions(
         }
         let expression = &equation.residual;
         validate_model_expression_with_record_array_fields(
+            flat,
             expression,
             roles,
             states,
@@ -1519,6 +1524,7 @@ fn validate_model_expressions(
         }
         let expression = &equation.residual;
         validate_model_expression_with_record_array_fields(
+            flat,
             expression,
             roles,
             states,
@@ -1654,6 +1660,7 @@ fn validate_assertions<'flat>(
     for assertion in assertions {
         require_span(assertion.span, "assert equation")?;
         validate_condition_expression(
+            scope.enumeration_literals,
             &assertion.condition,
             scope.roles,
             states,
@@ -1661,47 +1668,42 @@ fn validate_assertions<'flat>(
             sample_lattices,
             scope.enumeration_literals,
         )?;
-        validate_expression(&assertion.message, scope.roles, states)?;
+        validate_expression(
+            scope.enumeration_literals,
+            &assertion.message,
+            scope.roles,
+            states,
+        )?;
         if let Some(level) = &assertion.level {
-            validate_expression(level, scope.roles, states)?;
+            validate_expression(scope.enumeration_literals, level, scope.roles, states)?;
         }
     }
     Ok(())
 }
 
-pub(super) fn analyze_record_array_field_plans(
-    flat: &flat::Model,
-    continuous: SelectedFamilies<'_>,
-    initialization: SelectedFamilies<'_>,
-) -> Result<RecordArrayFieldPlans, ToDaeError> {
-    analyze_record_array_fields(
-        flat,
-        all_model_expressions(flat)
-            .chain(continuous.expressions())
-            .chain(initialization.expressions())
-            .chain(
-                flat.algorithms
-                    .iter()
-                    .chain(&flat.initial_algorithms)
-                    .flat_map(|algorithm| {
-                        function_shapes::statement_expression_roots(&algorithm.statements)
-                    }),
-            )
-            .chain(
-                flat.functions
-                    .values()
-                    .flat_map(function_shapes::function_expressions),
-            ),
-    )
-}
-
-/// Variables an expression reads by value.
-#[derive(Default)]
-struct ValueReads {
+/// Variables an expression reads by value, a shared call's reads included.
+struct ValueReads<'t> {
     names: Vec<VarName>,
+    calls: &'t dyn rumoca_core::CallResultTable,
 }
 
-impl rumoca_core::ExpressionVisitor for ValueReads {
+impl<'t> ValueReads<'t> {
+    fn new(calls: &'t dyn rumoca_core::CallResultTable) -> Self {
+        Self {
+            names: Vec::new(),
+            calls,
+        }
+    }
+}
+
+impl rumoca_core::ExpressionVisitor for ValueReads<'_> {
+    /// A field read of a shared call reads what the call reads.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.call_result(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_var_ref(
         &mut self,
         name: &rumoca_core::Reference,
@@ -1806,7 +1808,7 @@ fn deferred_parameter_source(
         .initial_equations
         .iter()
         .filter_map(|equation| determining_value(&equation.residual, target))
-        .any(reads_time);
+        .any(|child| reads_time(flat, child));
     if determined_by_time {
         DeferredParameterSource::StartInstant
     } else {
@@ -1851,13 +1853,15 @@ fn names_variable(expression: &Expression, target: &VarName) -> bool {
 
 /// True when the expression reads `time`, whose value MLS §8.6 fixes at the
 /// initialization instant.
-fn reads_time(expression: &Expression) -> bool {
+fn reads_time(calls: &dyn rumoca_core::CallResultTable, expression: &Expression) -> bool {
     if let Expression::VarRef { name, .. } = expression
         && name.as_str() == "time"
     {
         return true;
     }
-    expression_children(expression).into_iter().any(reads_time)
+    expression_children(calls, expression)
+        .into_iter()
+        .any(|child| reads_time(calls, child))
 }
 
 fn validate_known_function_calls(
@@ -1898,7 +1902,7 @@ fn validate_known_function_calls(
             }
         }
     }
-    for child in expression_children(expression) {
+    for child in expression_children(flat, expression) {
         validate_known_function_calls(child, flat)?;
     }
     Ok(())

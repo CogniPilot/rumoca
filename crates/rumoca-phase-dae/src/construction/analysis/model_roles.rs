@@ -23,7 +23,11 @@ pub(super) fn analyze_model_roles(
     {
         targets.collect(expression)?;
     }
+    for (_, entry) in flat.call_results.iter() {
+        targets.collect(&entry.call)?;
+    }
     let DerivativeTargets { states } = targets;
+
     let mut assigned_discrete = event_targets(flat);
     assigned_discrete.extend(
         flat.variables
@@ -137,7 +141,7 @@ fn collect_previous_operand_names(expression: &Expression, discrete: &mut HashSe
     {
         discrete.insert(name.var_name().clone());
     }
-    for child in expression_children(expression) {
+    for child in expression_children(OWNED_CALLS, expression) {
         collect_previous_operand_names(child, discrete);
     }
 }
@@ -164,7 +168,7 @@ impl DerivativeTargets {
         {
             self.derivative(args, *span)?;
         }
-        for child in expression_children(expression) {
+        for child in expression_children(OWNED_CALLS, expression) {
             self.collect(child)?;
         }
         Ok(())

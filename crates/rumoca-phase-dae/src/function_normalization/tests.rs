@@ -26,6 +26,9 @@ struct Reads<'locals> {
 }
 
 impl ExpressionVisitor for Reads<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        unreachable!("a function body holds no shared call, found {id:?}")
+    }
     fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
         self.source
             .push(name.component_ref().unwrap().target_def_id());
@@ -121,6 +124,16 @@ struct ReplaceInput {
     replacement: Expression,
 }
 impl ExpressionRewriter for ReplaceInput {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         if let Expression::VarRef { name, .. } = expression
             && name
@@ -301,7 +314,11 @@ struct Targets {
     indices: Vec<String>,
 }
 
-impl ExpressionVisitor for Targets {}
+impl ExpressionVisitor for Targets {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        unreachable!("a function body holds no shared call, found {id:?}")
+    }
+}
 
 impl<'locals> GuardVisitor<'locals> for Targets {
     fn visit_generated_read(&mut self, _key: GeneratedFunctionLocalKey<'locals>) {}

@@ -80,6 +80,7 @@ pub(crate) fn expand_array_comprehension_bindings(
     component_override_map: &ComponentOverrideMap,
 ) -> Result<bool, FlattenError> {
     let overlay = scope_index.overlay();
+    ctx.call_results.clone_from(&flat.call_results);
     let mut import_cache = ImportCaches::default();
     let mut changed_binding = false;
 

@@ -14,6 +14,10 @@ pub(super) fn template_contains_delay(template: &ComprehensionTemplate) -> bool 
 struct DelayFinder(bool);
 
 impl ExpressionVisitor for DelayFinder {
+    /// Templates are built while equations are flattened, before any pass
+    /// substitutes a binding into an equation, so they hold no shared call.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+
     fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
         if *function == BuiltinFunction::Delay {
             self.0 = true;

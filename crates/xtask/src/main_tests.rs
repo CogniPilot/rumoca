@@ -560,6 +560,22 @@ fn cli_parses_repo_compile_ceilings() {
         ]),
         compile_ceilings::CompileCeilingsCommand::RecordMsl(_)
     ));
+    assert!(matches!(
+        parse(&[
+            "compare",
+            "--base",
+            "../main",
+            "--head",
+            ".",
+            "--msl",
+            "target/msl/ModelicaStandardLibrary-4.1.0",
+            "--work",
+            "/tmp/compile-cost",
+            "--filter",
+            "EngineV6",
+        ]),
+        compile_ceilings::CompileCeilingsCommand::Compare(_)
+    ));
 }
 
 #[test]

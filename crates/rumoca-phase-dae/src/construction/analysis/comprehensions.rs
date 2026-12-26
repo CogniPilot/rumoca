@@ -134,6 +134,10 @@ pub(super) fn analyze_model_comprehensions(
 
 struct DeclarationCollector<'a>(&'a mut HashSet<rumoca_core::DefId>);
 impl FallibleExpressionVisitor for DeclarationCollector<'_> {
+    /// Each shared call is visited once as its own owner.
+    fn visit_call_result(&mut self, _: rumoca_core::CallResultId) -> Result<(), Self::Error> {
+        Ok(())
+    }
     type Error = ToDaeError;
     fn enter_scope(&mut self, scope: rumoca_core::ExpressionScope<'_>) -> Result<(), Self::Error> {
         let rumoca_core::ExpressionScope::ArrayComprehension(indices) = scope;
@@ -154,6 +158,10 @@ struct ModelComprehensions<'scope> {
 }
 
 impl FallibleExpressionVisitor for ModelComprehensions<'_> {
+    /// Each shared call is visited once as its own owner.
+    fn visit_call_result(&mut self, _: rumoca_core::CallResultId) -> Result<(), Self::Error> {
+        Ok(())
+    }
     type Error = ToDaeError;
 
     fn visit_expression(&mut self, expression: &Expression) -> Result<(), Self::Error> {
@@ -228,7 +236,7 @@ fn analyze_expression_scoped(
         plans.insert(key, indices, plan, *span)?;
         return Ok(());
     }
-    for child in expression_children(expression) {
+    for child in expression_children(OWNED_CALLS, expression) {
         analyze_expression_scoped(child, constants, plans, enclosing)?;
     }
     Ok(())
@@ -449,6 +457,8 @@ fn range_reads_binders(expression: &Expression, ids: &HashSet<rumoca_core::DefId
         found: bool,
     }
     impl rumoca_core::ExpressionVisitor for Reads<'_> {
+        /// A shared call is a model-level binding and names no binder.
+        fn visit_call_result(&mut self, _: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &rumoca_core::Reference, subscripts: &[Subscript]) {
             self.found |= reference
                 .target_def_id()

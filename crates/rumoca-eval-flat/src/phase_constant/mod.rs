@@ -72,6 +72,8 @@ pub struct ParamEvalContext<'a> {
     /// The fully qualified name of the variable whose binding we're evaluating.
     /// Used to resolve unqualified modification bindings to parent scope (MLS §7.2).
     pub var_context: Option<&'a str>,
+    /// The model's shared record-returning calls (MLS §7.2.3).
+    pub call_results: &'a dyn rumoca_core::CallResultTable,
 }
 
 impl<'a> ParamEvalContext<'a> {
@@ -95,6 +97,16 @@ impl<'a> ParamEvalContext<'a> {
             declared_enums: None,
             functions,
             var_context,
+            call_results: &rumoca_core::WithoutCallResults,
+        }
+    }
+
+    /// The same context reading the model's shared record calls, for
+    /// bindings that read a field of one (MLS §7.2.3).
+    pub fn with_call_results(self, call_results: &'a dyn rumoca_core::CallResultTable) -> Self {
+        Self {
+            call_results,
+            ..self
         }
     }
 
@@ -269,6 +281,8 @@ pub fn infer_array_dimensions_full_with_conds(
         declared_enums: None,
         functions: &functions,
         var_context: None,
+        // No functions here, so no call (and no shared call result) is evaluated.
+        call_results: &rumoca_core::WithoutCallResults,
     };
     infer_dimensions_scoped(expr, &DimensionScope::new(&ctx)).filter(|shape| !shape.is_empty())
 }
@@ -784,6 +798,8 @@ pub fn try_eval_flat_expr_enum(
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: None,
+        // No functions here, so no call (and no shared call result) is evaluated.
+        call_results: &rumoca_core::WithoutCallResults,
     };
     let mut evaluator = ParamEvaluator::new(&param_ctx);
     evaluator.set_var_context(None);
@@ -847,11 +863,16 @@ fn register_enum_comparison_candidates(
     expr: &rumoca_core::Expression,
     eval_ctx: &mut BorrowedContext<'_>,
 ) {
-    EnumComparisonRegistrar { eval_ctx }.visit_expression(expr);
+    EnumComparisonRegistrar {
+        eval_ctx,
+        seen_calls: std::collections::BTreeSet::new(),
+    }
+    .visit_expression(expr);
 }
 
 struct EnumComparisonRegistrar<'a, 'b> {
     eval_ctx: &'a mut BorrowedContext<'b>,
+    seen_calls: std::collections::BTreeSet<rumoca_core::CallResultId>,
 }
 
 impl ExpressionVisitor for EnumComparisonRegistrar<'_, '_> {
@@ -866,6 +887,17 @@ impl ExpressionVisitor for EnumComparisonRegistrar<'_, '_> {
             register_enum_value_candidates(rhs, self.eval_ctx);
         }
         self.walk_binary(op, lhs, rhs);
+    }
+
+    /// A comparison inside a shared call's arguments registers too.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if !self.seen_calls.insert(id) {
+            return;
+        }
+        let call = crate::constant::EvalEnvironment::call_result(&*self.eval_ctx, id).cloned();
+        if let Some(call) = call {
+            self.visit_expression(&call);
+        }
     }
 }
 

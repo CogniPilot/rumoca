@@ -205,6 +205,7 @@ fn run<'a>(
         environment: &environment,
         string_value: false,
         unfixed: false,
+        calls: rumoca_core::CallResultWalk::new(flat),
     };
     reads.statements(&algorithm.statements);
     if reads.unfixed || !reads.string_value {
@@ -339,6 +340,16 @@ impl RenameTarget<'_> {
 }
 
 impl rumoca_core::ExpressionRewriter for RenameTarget<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_var_ref_expression(
         &mut self,
         name: &rumoca_core::Reference,
@@ -396,6 +407,7 @@ fn initialized_elsewhere(flat: &flat::Model, index: usize, target: &VarName) -> 
     let mut mentions = Mentions {
         target,
         found: false,
+        calls: rumoca_core::CallResultWalk::new(flat),
     };
     for equation in &flat.initial_equations {
         mentions.visit_expression(&equation.residual);
@@ -416,9 +428,17 @@ fn initialized_elsewhere(flat: &flat::Model, index: usize, target: &VarName) -> 
 struct Mentions<'t> {
     target: &'t VarName,
     found: bool,
+    /// A read in a shared call's arguments is a read by its field reads.
+    calls: rumoca_core::CallResultWalk<'t>,
 }
 
 impl ExpressionVisitor for Mentions<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_expression(&mut self, expr: &Expression) {
         match expr {
             Expression::VarRef { name, .. } if name.as_str() == self.target.as_str() => {
@@ -468,6 +488,10 @@ impl FixedReads<'_> {
 }
 
 impl EvalEnvironment for FixedReads<'_> {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&Expression> {
+        rumoca_core::CallResultTable::call_result(self.flat, id)
+    }
+
     fn get_value(&self, name: &str) -> Option<Cow<'_, Value>> {
         if let Some(value) = self.decided
             && name == self.target.as_str()
@@ -509,6 +533,8 @@ struct Reads<'e, 'a> {
     environment: &'e FixedReads<'a>,
     string_value: bool,
     unfixed: bool,
+    /// A read in a shared call's arguments is a read by its field reads.
+    calls: rumoca_core::CallResultWalk<'a>,
 }
 
 impl Reads<'_, '_> {
@@ -555,6 +581,12 @@ impl Reads<'_, '_> {
 }
 
 impl ExpressionVisitor for Reads<'_, '_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_expression(&mut self, expr: &Expression) {
         match expr {
             Expression::Literal {

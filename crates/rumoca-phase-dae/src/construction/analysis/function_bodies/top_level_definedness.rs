@@ -148,12 +148,12 @@ fn flat_group_reads(statements: &[rumoca_core::Statement]) -> Vec<VarName> {
     for statement in statements {
         match statement {
             rumoca_core::Statement::Assignment { comp, value, .. } => {
-                value.collect_var_refs(&mut reads);
+                value.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
                 collect_reference_subscript_reads(comp, &mut reads);
             }
             rumoca_core::Statement::FunctionCall { args, outputs, .. } => {
                 for argument in args {
-                    argument.collect_var_refs(&mut reads);
+                    argument.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
                 }
                 for output in outputs.iter().flatten() {
                     collect_reference_subscript_reads(output, &mut reads);
@@ -165,10 +165,10 @@ fn flat_group_reads(statements: &[rumoca_core::Statement]) -> Vec<VarName> {
                 level,
                 ..
             } => {
-                condition.collect_var_refs(&mut reads);
-                message.collect_var_refs(&mut reads);
+                condition.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
+                message.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
                 if let Some(level) = level {
-                    level.collect_var_refs(&mut reads);
+                    level.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
                 }
             }
             _ => {}
@@ -184,7 +184,7 @@ fn collect_reference_subscript_reads(
     for part in reference.parts() {
         for subscript in &part.subs {
             if let Subscript::Expr { expr, .. } = subscript {
-                expr.collect_var_refs(reads);
+                expr.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, reads);
             }
         }
     }

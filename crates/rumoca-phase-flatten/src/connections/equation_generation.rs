@@ -220,7 +220,7 @@ fn connection_member_base(flat: &flat::Model, var: &rumoca_core::VarName) -> rum
 /// even if it never reaches a non-expandable connector, so it must be retained.
 /// Only members absent from this set are candidates for MLS §9.1.3 removal.
 fn variables_referenced_outside_connections(flat: &flat::Model) -> FxHashSet<rumoca_core::VarName> {
-    let mut collector = ReferenceCollector::default();
+    let mut collector = ReferenceCollector::new(flat);
     for equation in &flat.equations {
         if matches!(equation.origin, flat::EquationOrigin::Connection { .. }) {
             continue;
@@ -266,18 +266,26 @@ fn variables_referenced_outside_connections(flat: &flat::Model) -> FxHashSet<rum
 pub(crate) fn variables_referenced_in_statements(
     flat: &flat::Model,
 ) -> FxHashSet<rumoca_core::VarName> {
-    let mut collector = ReferenceCollector::default();
+    let mut collector = ReferenceCollector::new(flat);
     collector.collect_statements(flat);
     collector.into_names()
 }
 
-/// Collects every base variable name a model construct reads or assigns.
-#[derive(Default)]
-struct ReferenceCollector {
+/// Collects every base variable name a model construct reads or assigns,
+/// including what a shared call's arguments read (MLS §7.2.3).
+struct ReferenceCollector<'t> {
     names: FxHashSet<rumoca_core::VarName>,
+    calls: rumoca_core::CallResultWalk<'t>,
 }
 
-impl ReferenceCollector {
+impl<'t> ReferenceCollector<'t> {
+    fn new(flat: &'t flat::Model) -> Self {
+        Self {
+            names: FxHashSet::default(),
+            calls: rumoca_core::CallResultWalk::new(flat),
+        }
+    }
+
     fn into_names(self) -> FxHashSet<rumoca_core::VarName> {
         self.names
     }
@@ -374,7 +382,13 @@ impl ReferenceCollector {
     }
 }
 
-impl rumoca_core::ExpressionVisitor for ReferenceCollector {
+impl rumoca_core::ExpressionVisitor for ReferenceCollector<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_var_ref(
         &mut self,
         name: &rumoca_core::Reference,
@@ -385,7 +399,7 @@ impl rumoca_core::ExpressionVisitor for ReferenceCollector {
     }
 }
 
-impl flat::StatementVisitor for ReferenceCollector {
+impl flat::StatementVisitor for ReferenceCollector<'_> {
     fn visit_assignment(
         &mut self,
         comp: &rumoca_core::ComponentReference,

@@ -96,12 +96,23 @@ fn equation_references(model: &rumoca_ir_flat::Model) -> Vec<(String, Vec<i64>)>
                 span,
             }
         }
+        // The caller walks every shared call once, so a read is a leaf.
+        fn rewrite_call_result(
+            &mut self,
+            id: rumoca_core::CallResultId,
+            span: rumoca_core::Span,
+        ) -> rumoca_core::Expression {
+            rumoca_core::Expression::CallResult { id, span }
+        }
     }
     use rumoca_core::ExpressionRewriter as _;
 
     let mut refs = Vec::new();
     for equation in model.equations.iter().chain(model.initial_equations.iter()) {
         Collector { refs: &mut refs }.rewrite_expression(&equation.residual);
+    }
+    for (_, entry) in model.call_results.iter() {
+        Collector { refs: &mut refs }.rewrite_expression(&entry.call);
     }
     refs
 }
@@ -231,7 +242,16 @@ fn collect_identities(
                 span,
             }
         }
+        // Connection equations read no shared call; a read stays a leaf.
+        fn rewrite_call_result(
+            &mut self,
+            id: rumoca_core::CallResultId,
+            span: rumoca_core::Span,
+        ) -> rumoca_core::Expression {
+            rumoca_core::Expression::CallResult { id, span }
+        }
     }
+
     use rumoca_core::ExpressionRewriter as _;
     Collector { out }.rewrite_expression(expr);
 }

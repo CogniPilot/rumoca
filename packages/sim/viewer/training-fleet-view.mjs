@@ -6,6 +6,7 @@ import {readSailPanels,sailPanelFields} from './board/sail-battens.mjs';
 import {trainingCameraDrag} from './training-camera.mjs';
 import {trainingLines,trainingRigOverlay} from './training-rig-overlay.mjs';
 import {trainingWaveView} from './training-wave-view.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 import {forEachGridEdge,forEachHullSectionEdge} from './physics-geometry.mjs';
 
 const sailRigs=new Map();
@@ -172,7 +173,8 @@ export async function trainingFleetView(canvas,id){
     });
     return a<1;
   }
-  function schedule(){if(!raf)raf=requestAnimationFrame(draw);}
+  const drawFrame=guardedFrame(draw,error=>showPageError(error,{title:'The training view stopped',part:true}));
+  function schedule(){if(!raf)raf=requestAnimationFrame(drawFrame);}
   function draw(now){
     raf=0;
     const w=canvas.clientWidth,h=canvas.clientHeight;

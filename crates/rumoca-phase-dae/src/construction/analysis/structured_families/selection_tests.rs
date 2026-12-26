@@ -32,7 +32,8 @@ fn selects_alias_row(residual: &Expression) -> bool {
     let domain = domain();
     let fixed = |expression: &Expression| {
         let mut reads = Vec::new();
-        expression.collect_var_refs(&mut reads);
+        // Hand-built residuals hold no shared call.
+        expression.collect_var_refs(&rumoca_core::WithoutCallResults, &mut reads);
         reads.iter().all(|name| name.as_str() == "k")
     };
     PointSelection {

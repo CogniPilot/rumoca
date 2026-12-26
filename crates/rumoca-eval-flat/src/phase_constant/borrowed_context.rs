@@ -77,6 +77,10 @@ impl<'a> BorrowedContext<'a> {
 }
 
 impl EvalEnvironment for BorrowedContext<'_> {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        self.parameters.call_results.call_result(id)
+    }
+
     fn get_value(&self, name: &str) -> Option<Cow<'_, Value>> {
         self.literals
             .lookup(name, |candidate| self.exact_value(candidate))

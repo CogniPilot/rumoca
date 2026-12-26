@@ -118,7 +118,9 @@ fn bound_statement(
     let Some(bound) = iteration_bound(&block, facts, &head, scope) else {
         let calls = block
             .cond
-            .contains_subexpression(|node| matches!(node, Expression::FunctionCall { .. }));
+            .contains_subexpression(crate::construction::FUNCTION_BODY_CALLS, |node| {
+                matches!(node, Expression::FunctionCall { .. })
+            });
         if calls || statements_break(&block.stmts) || contains_return(&block.stmts) {
             return vec![rumoca_core::Statement::While { block, span: *span }];
         }
@@ -276,7 +278,7 @@ fn iteration_bound(
 /// by nothing. A failed array access is excluded by the head facts, which do
 /// not assume a condition access succeeds.
 fn condition_cannot_raise(condition: &Expression) -> bool {
-    !condition.contains_subexpression(|expression| {
+    !condition.contains_subexpression(crate::construction::FUNCTION_BODY_CALLS, |expression| {
         matches!(
             expression,
             Expression::FunctionCall { .. }
@@ -320,7 +322,7 @@ fn fixed_integer(
 ) -> Option<i64> {
     let extent = scope.shapes.proven_extent(expression)?;
     let mut reads = Vec::new();
-    expression.collect_var_refs(&mut reads);
+    expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut reads);
     reads
         .iter()
         .all(|name| !writes_name(written, name))
@@ -465,7 +467,7 @@ fn is_positive_increment(value: &Expression, counter: &VarName) -> bool {
 /// Whether `expression` subscripts an array with exactly `counter` (MLS §10.5:
 /// an index below 1 is an error, so every error-free evaluation has `k >= 1`).
 fn indexes_with(expression: &Expression, counter: &VarName) -> bool {
-    expression.contains_subexpression(|node| {
+    expression.contains_subexpression(crate::construction::FUNCTION_BODY_CALLS, |node| {
         let subscripts = match node {
             Expression::VarRef { subscripts, .. } | Expression::Index { subscripts, .. } => {
                 subscripts.as_slice()

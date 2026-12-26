@@ -1,10 +1,11 @@
-//! A torn block's tangent issued as one assignment-row schedule runs as one
-//! module call and reproduces the per-row tangent bit for bit: its Jacobian,
-//! its stop at a non-finite coefficient, and its fault.
+//! A torn block's tangent issued as a coefficient and a column program runs
+//! through two modules, the column once per tear, and reproduces the per-row
+//! tangent bit for bit: its Jacobian, its stop at a non-finite coefficient,
+//! and its fault.
 use super::*;
 use rumoca_eval_solve::{
     EvalSolveError, RowEvalContext, TangentPoint, TornTangentEvaluator, TornTangentJacobian,
-    torn_tangent_schedule_outcome,
+    TornTangentProgram, eval_torn_tangent_schedule,
 };
 use solve::{BinaryOp, CompareOp, LinearOp as L};
 
@@ -149,7 +150,8 @@ struct Case {
     jvp: solve::ScalarProgramBlock,
     plan: solve::TornTangentPlan,
     schedule: solve::TornTangentSchedule,
-    runner: runner::Runner,
+    coefficients: runner::Runner,
+    column: runner::Runner,
 }
 
 impl Case {
@@ -158,14 +160,18 @@ impl Case {
         let plan = solve::TornTangentPlan::derive_directional(&tearing(), &jvp).unwrap();
         let schedule = plan.issue_schedule(&jvp, Y).unwrap();
         let layout = solve::VarLayout::from_parts(Default::default(), schedule.slots().total, 3);
-        let compiled = rumoca_exec_wasm::compile_issued_assignment_rows_wasm(
-            schedule.rows(),
-            &layout,
-            &solve::SolvePureCallTable::default(),
-        )
-        .unwrap();
+        let runner = |rows| {
+            let compiled = rumoca_exec_wasm::compile_issued_assignment_rows_wasm(
+                rows,
+                &layout,
+                &solve::SolvePureCallTable::default(),
+            )
+            .unwrap();
+            runner::Runner::new(&compiled, &layout)
+        };
         Self {
-            runner: runner::Runner::new(&compiled, &layout),
+            coefficients: runner(schedule.coefficients().expect("three causal steps")),
+            column: runner(schedule.column()),
             jvp,
             plan,
             schedule,
@@ -184,32 +190,48 @@ impl Case {
             })
     }
 
-    /// One module call over the issued slots, answered by the host contract.
+    /// The module calls over the issued slots: how many ran, and the host's
+    /// answer from them.
     fn batched(
         &mut self,
         y: &[f64],
         p: &[f64],
-    ) -> (i32, Result<Option<TornTangentJacobian>, EvalSolveError>) {
-        let mut slots = vec![0.0; self.schedule.slots().total];
+    ) -> (usize, Result<Option<TornTangentJacobian>, EvalSolveError>) {
+        let layout = self.schedule.slots();
+        let mut slots = vec![0.0; layout.total];
         slots[..Y].copy_from_slice(y);
-        let (status, after) = self.runner.run(&slots, p);
+        let mut calls = 0;
+        let (coefficients, column) = (&mut self.coefficients, &mut self.column);
+        let answer =
+            eval_torn_tangent_schedule(&self.schedule, &mut slots, &mut |program, slots| {
+                calls += 1;
+                let runner = match program {
+                    TornTangentProgram::Coefficients => &mut *coefficients,
+                    TornTangentProgram::Column => &mut *column,
+                };
+                let (status, after) = runner.run(slots, p);
+                slots.copy_from_slice(&after);
+                if status == 0 {
+                    Ok(())
+                } else {
+                    Err(EvalSolveError::InvalidRow {
+                        message: format!("schedule status {status}"),
+                        span: None,
+                    })
+                }
+            });
         assert_eq!(
-            runner::bytes(&after[..Y]),
+            runner::bytes(&slots[..Y]),
             runner::bytes(y),
             "the schedule never writes the point"
         );
-        let called = if status == 0 {
-            Ok(())
-        } else {
-            Err(EvalSolveError::InvalidRow {
-                message: format!("schedule status {status}"),
-                span: None,
-            })
-        };
-        (
-            status,
-            torn_tangent_schedule_outcome(&self.schedule, &after, called),
-        )
+        assert!(
+            slots[layout.seed..layout.coefficient]
+                .iter()
+                .all(|seed| seed.to_bits() == 0),
+            "every evaluation leaves the seeds zero"
+        );
+        (calls, answer)
     }
 }
 
@@ -242,22 +264,22 @@ fn the_issued_tangent_schedule_has_the_per_row_jacobian_bits() {
         .filter(|step| step.group > 0)
         .count();
     assert_eq!(groups, 2, "rows 1 and 2 form one step group");
-    // One leading seed row, the coefficient groups, then each tear column's
-    // step groups and its one residual group.
-    assert_eq!(
-        case.schedule.rows().rows().programs().len(),
-        1 + groups + 2 * (groups + 1)
-    );
+    // One leading seed row and the coefficient groups; then one column's step
+    // groups and its one residual group.
+    let programs = |rows: &solve::IssuedAssignmentRows| rows.rows().programs().len();
+    assert_eq!(case.schedule.coefficients().map(programs), Some(1 + groups));
+    assert_eq!(programs(case.schedule.column()), groups + 1);
     for (y, p) in points() {
         let expected = case.per_row(&y, &p).unwrap().unwrap();
-        let (status, actual) = case.batched(&y, &p);
-        assert_eq!(status, 0);
+        let (calls, actual) = case.batched(&y, &p);
+        assert_eq!(calls, 3, "the coefficients and two tears");
         let actual = actual.unwrap().unwrap();
         assert_eq!(bits(&actual), bits(&expected), "y = {y:?}, p = {p:?}");
-        // Step y2 reads no tangent of the second tear: -0 / 2 in every point.
-        assert_eq!(actual.recovered[1].to_bits(), (-0.0f64).to_bits());
-        // Row 4 reads no tangent of the first tear.
-        assert_eq!(actual.residual[2].to_bits(), 0.0f64.to_bits());
+        // Step y2, the first, reads no tangent of the second tear: -0 / 2 in every point.
+        let second_tear = case.plan.steps().len();
+        assert_eq!(actual.recovered[second_tear].to_bits(), (-0.0f64).to_bits());
+        // Row 4, the second, reads no tangent of the first tear.
+        assert_eq!(actual.residual[1].to_bits(), 0.0f64.to_bits());
     }
 }
 
@@ -268,8 +290,8 @@ fn a_non_finite_coefficient_stops_like_the_per_row_tangent() {
         let y = [0.75, -1.25, 1.5, 4.0, -0.5, y5];
         let p = [0.5, 0.25, 2.0];
         assert!(case.per_row(&y, &p).unwrap().is_none());
-        let (status, actual) = case.batched(&y, &p);
-        assert_eq!(status, 0);
+        let (calls, actual) = case.batched(&y, &p);
+        assert_eq!(calls, 1, "no column runs");
         assert!(actual.unwrap().is_none());
     }
 }
@@ -284,20 +306,19 @@ fn a_fault_is_returned_unless_a_committed_coefficient_stopped_first() {
         case.per_row(&y, &p),
         Err(EvalSolveError::LinearSolve { .. })
     ));
-    let (status, actual) = case.batched(&y, &p);
-    assert_ne!(status, 0);
+    let (calls, actual) = case.batched(&y, &p);
+    assert_eq!(calls, 2, "the first column faults");
     assert!(actual.is_err());
     // A non-finite coefficient: the per-row tangent stops before that row.
     let y = [0.75, -1.25, 1.5, 4.0, -0.5, f64::INFINITY];
     assert!(case.per_row(&y, &p).unwrap().is_none());
-    let (status, actual) = case.batched(&y, &p);
-    assert_ne!(status, 0);
+    let (calls, actual) = case.batched(&y, &p);
+    assert_eq!(calls, 1, "no column runs");
     assert!(actual.unwrap().is_none());
     // A regular point of the same rows is still exact.
     let (y, p) = ([0.75, -1.25, 1.5, 4.0, -0.5, 7.0], [0.5, 0.25, 2.0]);
     let expected = case.per_row(&y, &p);
-    let (status, actual) = case.batched(&y, &p);
-    assert_eq!(status, 0);
+    let (_, actual) = case.batched(&y, &p);
     assert_eq!(
         bits(&actual.unwrap().unwrap()),
         bits(&expected.unwrap().unwrap())
@@ -321,34 +342,55 @@ fn the_issuer_refuses_a_multi_lane_plan_and_missing_programs() {
     ));
 }
 
-/// The host reads a Jacobian only from slots a call left in the issued shape:
-/// another slot extent, a progress that is not a committed group count, and a
-/// successful return before every coefficient committed are each the typed
-/// defect; a committed coefficient that is not finite still stops first.
+/// The host reads on only from slots the coefficient program left in the
+/// issued shape: another slot extent, a progress that is not a committed group
+/// count, and a successful return before every coefficient committed are each
+/// the typed defect; a committed coefficient that is not finite still stops
+/// first.
 #[test]
-fn a_call_that_leaves_malformed_slots_is_a_typed_schedule_defect() {
+fn a_coefficient_call_that_leaves_malformed_slots_is_a_typed_schedule_defect() {
     let mut case = Case::new(false);
     let (y, p) = ([0.75, -1.25, 1.5, 4.0, -0.5, 7.0], [0.5, 0.25, 2.0]);
     let layout = case.schedule.slots();
     let mut slots = vec![0.0; layout.total];
     slots[..Y].copy_from_slice(&y);
-    let (status, after) = case.runner.run(&slots, &p);
+    let (status, after) = case.coefficients.run(&slots, &p);
     assert_eq!(status, 0);
-    let outcome = |slots: &[f64]| {
-        torn_tangent_schedule_outcome::<EvalSolveError>(&case.schedule, slots, Ok(()))
+    let column = &mut case.column;
+    // The host's answer when the coefficient program leaves `left`.
+    let mut outcome = |extent: usize, left: &[f64]| {
+        let mut slots = slots[..extent].to_vec();
+        eval_torn_tangent_schedule(&case.schedule, &mut slots, &mut |program, slots| {
+            match program {
+                TornTangentProgram::Coefficients => slots.copy_from_slice(left),
+                TornTangentProgram::Column => slots.copy_from_slice(&column.run(slots, &p).1),
+            }
+            Ok::<(), EvalSolveError>(())
+        })
     };
-    let defect = |slots: &[f64]| match outcome(slots) {
+    let expected = TornTangentEvaluator::new(case.plan.clone(), &case.jvp)
+        .unwrap()
+        .eval(TangentPoint {
+            y: &y,
+            p: &p,
+            t: 0.0,
+            context: RowEvalContext::default(),
+        })
+        .unwrap()
+        .unwrap();
+    let whole = layout.total;
+    let actual = outcome(whole, &after).unwrap().unwrap();
+    assert_eq!(bits(&actual), bits(&expected));
+
+    let mut defect = |extent: usize, left: &[f64]| match outcome(extent, left) {
         Err(EvalSolveError::InvalidRow {
             message,
             span: None,
         }) => message,
         other => panic!("expected a schedule defect, got {other:?}"),
     };
-    let expected = case.per_row(&y, &p).unwrap().unwrap();
-    assert_eq!(bits(&outcome(&after).unwrap().unwrap()), bits(&expected));
-
     assert_eq!(
-        defect(&after[..layout.total - 1]),
+        defect(whole - 1, &after),
         "torn tangent schedule slots differ from the issued layout"
     );
     let committed = after[layout.progress];
@@ -357,7 +399,7 @@ fn a_call_that_leaves_malformed_slots_is_a_typed_schedule_defect() {
         let mut malformed = after.clone();
         malformed[layout.progress] = progress;
         assert_eq!(
-            defect(&malformed),
+            defect(whole, &malformed),
             "torn tangent schedule progress is not a committed group count",
             "progress {progress}"
         );
@@ -365,9 +407,9 @@ fn a_call_that_leaves_malformed_slots_is_a_typed_schedule_defect() {
     let mut early = after.clone();
     early[layout.progress] = 1.0;
     assert_eq!(
-        defect(&early),
+        defect(whole, &early),
         "torn tangent schedule returned before committing every coefficient"
     );
     early[layout.coefficient] = f64::NAN;
-    assert!(outcome(&early).unwrap().is_none());
+    assert!(outcome(whole, &early).unwrap().is_none());
 }

@@ -125,8 +125,11 @@ impl GuardScan<'_> {
             else {
                 continue;
             };
-            let decided =
-                when_conditional_selects_clock_structure(branches, else_branch.as_deref());
+            let decided = when_conditional_selects_clock_structure(
+                self.flat,
+                branches,
+                else_branch.as_deref(),
+            );
             for (condition, _) in branches.iter().filter(|_| decided) {
                 self.record_decided_guard(condition);
             }
@@ -179,8 +182,14 @@ impl GuardScan<'_> {
 }
 
 impl ExpressionVisitor for GuardScan<'_> {
+    /// A guard in a shared call is recorded for each owner that reads it.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = rumoca_core::CallResultTable::call_result(self.flat, id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_if(&mut self, branches: &[(Expression, Expression)], else_branch: &Expression) {
-        let folds = attribute_conditional_folds(branches, else_branch, self.values);
+        let folds = attribute_conditional_folds(self.flat, branches, else_branch, self.values);
         for (condition, _) in branches {
             let read = self.ordinary_parameters(condition);
             if folds
@@ -206,7 +215,7 @@ pub(super) fn ordinary_parameters(
     evaluable: &HashSet<VarName>,
     expression: &Expression,
 ) -> Vec<VarName> {
-    let mut reads = ValueReads::default();
+    let mut reads = ValueReads::new(flat);
     reads.visit_expression(expression);
     ordinary_parameter_names(flat, evaluable, reads.names)
 }

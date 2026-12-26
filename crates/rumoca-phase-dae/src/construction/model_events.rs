@@ -1031,7 +1031,7 @@ impl<'shape, 'dae> WhenLowering<'_, '_, 'shape, 'dae> {
         branches: &'equations [(Expression, Vec<flat::WhenEquation>)],
         else_branch: Option<&'equations [flat::WhenEquation]>,
     ) -> Option<&'equations [flat::WhenEquation]> {
-        if !when_conditional_selects_clock_structure(branches, else_branch) {
+        if !when_conditional_selects_clock_structure(self.request.flat, branches, else_branch) {
             return None;
         }
         for (condition, equations) in branches {

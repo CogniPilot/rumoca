@@ -293,9 +293,10 @@ fn hierarchical_pass_through_model() -> flat::Model {
     model
 }
 
+// The models in this file are built by hand from ports and hold no shared call.
 fn count_var_refs(expression: &rumoca_core::Expression, name: &str) -> usize {
     let mut count = 0;
-    expression.contains_subexpression(|candidate| {
+    expression.contains_subexpression(&rumoca_core::WithoutCallResults, |candidate| {
         if let rumoca_core::Expression::VarRef {
             name: reference, ..
         } = candidate
@@ -311,7 +312,7 @@ fn count_var_refs(expression: &rumoca_core::Expression, name: &str) -> usize {
 /// True when the expression weighs `flow` with `max(-flow, eps)` (MLS §15.2
 /// inside connector) rather than `max(+flow, eps)` (outside connector).
 fn weights_negated_flow(expression: &rumoca_core::Expression, flow: &str) -> bool {
-    expression.contains_subexpression(|candidate| {
+    expression.contains_subexpression(&rumoca_core::WithoutCallResults, |candidate| {
         matches!(
             candidate,
             rumoca_core::Expression::BuiltinCall { function: rumoca_core::BuiltinFunction::Max, args, .. }
@@ -328,7 +329,7 @@ fn weights_negated_flow(expression: &rumoca_core::Expression, flow: &str) -> boo
 }
 
 fn weights_positive_flow(expression: &rumoca_core::Expression, flow: &str) -> bool {
-    expression.contains_subexpression(|candidate| {
+    expression.contains_subexpression(&rumoca_core::WithoutCallResults, |candidate| {
         matches!(
             candidate,
             rumoca_core::Expression::BuiltinCall { function: rumoca_core::BuiltinFunction::Max, args, .. }
@@ -372,7 +373,7 @@ fn three_connector_instream_lowers_to_regularized_weighted_mean() {
         }
     ));
     let mut references = std::collections::HashSet::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(&model, &mut references);
     for expected in ["b.h_outflow", "c.h_outflow", "b.m_flow", "c.m_flow"] {
         assert!(
             references.contains(&rumoca_core::VarName::new(expected)),
@@ -380,7 +381,7 @@ fn three_connector_instream_lowers_to_regularized_weighted_mean() {
         );
     }
     assert!(!references.contains(&rumoca_core::VarName::new("a.m_flow")));
-    assert!(!expression.contains_subexpression(|candidate| {
+    assert!(!expression.contains_subexpression(&model, |candidate| {
         matches!(
             candidate,
             rumoca_core::Expression::FunctionCall { name, .. }
@@ -419,13 +420,15 @@ fn connected_outside_stream_connectors_generate_one_equation_each() {
         "MLS §15.1 requires one equation per outside stream connector"
     );
     assert!(outside_stream_equations.iter().all(|equation| {
-        !equation.residual.contains_subexpression(|expression| {
-            matches!(
-                expression,
-                rumoca_core::Expression::FunctionCall { name, .. }
-                    if name.var_name().last_segment() == "inStream"
-            )
-        })
+        !equation
+            .residual
+            .contains_subexpression(&model, |expression| {
+                matches!(
+                    expression,
+                    rumoca_core::Expression::FunctionCall { name, .. }
+                        if name.var_name().last_segment() == "inStream"
+                )
+            })
     }));
 }
 
@@ -772,7 +775,7 @@ fn outside_peer_uses_positive_flow_sign_and_the_enclosing_set() {
 
     let expression = observed_expression(&model).clone();
     assert!(
-        !expression.contains_subexpression(|candidate| {
+        !expression.contains_subexpression(&model, |candidate| {
             matches!(
                 candidate,
                 rumoca_core::Expression::FunctionCall { name, .. }
@@ -993,19 +996,25 @@ fn concrete_indexed_stream_reference_selects_its_own_connection_set() {
         process(&mut model, &elementwise_array_stream_overlay())
             .expect("an already selected element must use its exact connection set");
         let observed = observed_expression(&model);
-        assert!(observed.contains_subexpression(|expression| matches!(
-            expression, rumoca_core::Expression::VarRef { name, .. }
-                if name.as_str() == "b[1].h_outflow"
-        )));
-        assert!(!observed.contains_subexpression(|expression| matches!(
-            expression, rumoca_core::Expression::VarRef { name, .. }
-                if name.as_str().contains("[2]")
-        )));
-        if operator == "actualStream" {
-            assert!(observed.contains_subexpression(|expression| matches!(
+        assert!(
+            observed.contains_subexpression(&model, |expression| matches!(
                 expression, rumoca_core::Expression::VarRef { name, .. }
-                    if name.as_str() == "a[1].m_flow"
-            )));
+                    if name.as_str() == "b[1].h_outflow"
+            ))
+        );
+        assert!(
+            !observed.contains_subexpression(&model, |expression| matches!(
+                expression, rumoca_core::Expression::VarRef { name, .. }
+                    if name.as_str().contains("[2]")
+            ))
+        );
+        if operator == "actualStream" {
+            assert!(
+                observed.contains_subexpression(&model, |expression| matches!(
+                    expression, rumoca_core::Expression::VarRef { name, .. }
+                        if name.as_str() == "a[1].m_flow"
+                ))
+            );
         }
     }
 }

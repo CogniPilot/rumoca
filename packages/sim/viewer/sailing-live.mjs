@@ -5,6 +5,7 @@ import {worldRenderPose} from './render-system.mjs';
 import {mountBrowserBevyHud} from './browser-bevy-hud.mjs';
 import {createBrowserViewport} from './browser-viewport.mjs';
 import {frameQueue} from './frame-queue.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 import {cameraSystem,modelCameraComponents} from './camera-system.mjs';
 import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
@@ -5169,7 +5170,7 @@ async function run(saved=readReset(),carried){
     splitTimer=setTimeout(()=>{
       splitTimer=undefined;
       try{advanceSplit(performance.now(),playbackRate>1?14:4);scheduleSplit();}
-      catch(error){showStartupError(error);}
+      catch(error){showPageError(error);}
     },0);
   }
   function advanceSplit(now,budget){
@@ -5793,7 +5794,7 @@ async function run(saved=readReset(),carried){
     // between one and three refreshes when timestamps straddle the deadline.
     if(Math.abs(now-drawDeadline)<.5)drawDeadline=now;
     // A frame is due only once the GPU has room for it.
-    if(now<drawDeadline||!frames.ready()){requestAnimationFrame(draw);return;}
+    if(now<drawDeadline||!frames.ready()){requestAnimationFrame(drawFrame);return;}
     const scheduledAt=drawDeadline;
     const missedSlots=Math.max(0,Math.floor((now-scheduledAt)/renderInterval));
     drawDeadline+=renderInterval;
@@ -7258,9 +7259,10 @@ async function run(saved=readReset(),carried){
       performanceTimeline.tick(drawEndedAt);
       // A selected shared viewport draws in its own context.
       if(!sharedViewport?.selected)frames.submitted();
-      requestAnimationFrame(draw);
-    }catch(error){clearInterval(physicsTimer);showStartupError(error);}
+      requestAnimationFrame(drawFrame);
+    }catch(error){clearInterval(physicsTimer);throw error;}
   }
+  const drawFrame=guardedFrame(draw,error=>starting?showStartupError(error):showPageError(error));
   if(world){
     world.setAfterAdvance((t,wallMs,serviceMs,steps,profile,startMs,endMs)=>{
       if(starting||!running||(document.hidden&&!backgroundFlight()))return;
@@ -7295,27 +7297,16 @@ async function run(saved=readReset(),carried){
     },25);
     cleanup(()=>clearInterval(physicsTimer));
   }
-  requestAnimationFrame(draw);
+  requestAnimationFrame(drawFrame);
 }
 function showStartupError(error){
-  $('readout').textContent=error.message;
-  if(!$('startupScreen').hidden){
-    $('startupTitle').textContent='Unable to start simulator';
-    const status=$('startupStatus');
-    status.textContent=error.message;
-    if(document.body.dataset.renderer?.endsWith('-error')){
-      const address=new URL(location.href),link=document.createElement('a');
-      address.searchParams.set('renderer','three');
-      link.href=address.href;
-      link.textContent='Open with Three.js';
-      status.append(' ',link);
-    }
-    $('startupProgress').hidden=true;
-    const retry=$('startupRetry');
-    retry.hidden=false;
-    retry.onclick=()=>location.reload();
-    retry.focus();
+  showPageError(error,{title:'Unable to start simulator'});
+  if(document.body.dataset.renderer?.endsWith('-error')){
+    const address=new URL(location.href),link=document.createElement('a');
+    address.searchParams.set('renderer','three');
+    link.href=address.href;
+    link.textContent='Open with Three.js';
+    $('startupStatus').append(' ',link);
   }
-  console.error(error);
 }
 run().catch(showStartupError);

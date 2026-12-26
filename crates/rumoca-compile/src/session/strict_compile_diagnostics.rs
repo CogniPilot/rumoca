@@ -251,10 +251,17 @@ pub(super) fn collect_parse_failures_for_files(
     if files.is_empty() {
         return Vec::new();
     }
+    // `same_path` against each target file, with the files' keys taken once
+    // rather than once per document.
+    let file_keys: std::collections::HashSet<PathBuf> = files
+        .iter()
+        .map(|file| canonicalized_path_key(file))
+        .collect();
     documents
         .values()
         .flat_map(|doc| {
-            let is_target_file = files.iter().any(|file| same_path(file, &doc.uri));
+            let is_target_file =
+                files.contains(&doc.uri) || file_keys.contains(&canonicalized_path_key(&doc.uri));
             if !is_target_file {
                 return Vec::new();
             }
@@ -674,5 +681,38 @@ mod tests {
         );
         assert_eq!(failure.phase, Some(FailedPhase::Instantiate));
         assert_eq!(failure.phase_name(), "Instantiate");
+    }
+
+    /// A document's parse failures are reported when a target file names it,
+    /// spelled exactly or by another path to the same file, and not otherwise.
+    #[test]
+    fn parse_failures_follow_the_target_files_by_path() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let broken = "model M Real x end M;";
+        let mut documents = IndexMap::new();
+        for name in ["a.mo", "b.mo", "c.mo"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, broken).expect("write source");
+            let uri = path.to_string_lossy().into_owned();
+            let syntax = crate::parse::parse_source_to_syntax(broken, &uri);
+            documents.insert(
+                uri.clone(),
+                Arc::new(Document::new(uri, broken.to_string(), syntax)),
+            );
+        }
+        let uri = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let other_spelling = dir.path().join(".").join("b.mo");
+        let files: IndexSet<String> = [uri("a.mo"), other_spelling.to_string_lossy().into_owned()]
+            .into_iter()
+            .collect();
+
+        let failures = collect_parse_failures_for_files(&documents, &SourceMap::new(), &files);
+
+        let mut reported: Vec<_> = failures
+            .iter()
+            .map(|failure| failure.model_name.clone())
+            .collect();
+        reported.dedup();
+        assert_eq!(reported, [uri("a.mo"), uri("b.mo")]);
     }
 }

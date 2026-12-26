@@ -244,6 +244,10 @@ fn expression_mentions_scope(expr: &rumoca_core::Expression, scope: &str) -> boo
     }
 
     impl rumoca_core::ExpressionVisitor for PrefixChecker<'_> {
+        /// Context constant maps hold expressions lowered from declarations,
+        /// never a model's shared call.
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
+
         fn visit_var_ref(
             &mut self,
             name: &rumoca_core::Reference,

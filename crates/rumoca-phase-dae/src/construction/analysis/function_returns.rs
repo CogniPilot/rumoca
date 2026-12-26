@@ -424,7 +424,7 @@ fn validate_return_definitions(
             };
         let mut references = Vec::new();
         for value in values {
-            value.collect_var_refs(&mut references);
+            value.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
         }
         if references
             .iter()

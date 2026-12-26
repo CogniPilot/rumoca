@@ -740,6 +740,27 @@
       }
     },
     {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage",
+      "kind": "reference_failure",
+      "reason": "The only deviating channels are the five ideal closer phase voltages and their five closing-switch aliases, and only while the switches are open. The switches close at 0.1 s. Until then an open switch passes only its leakage (Goff = 6e-6 S), so nearly all of the source voltage lies across it. The default OpenModelica trace is not converged there: it lets the node behind each open switch drift by tens of volts, and its own run at tolerance 1e-10 does not. Rumoca follows the tighter reference and the source voltage on every affected channel. After the switches close all three traces agree.",
+      "evidence": {
+        "facts": [
+          "3278/0/10 channels (high/minor/deviating)",
+          "Five deviating switch voltages: idealCloserM.v[1], idealCloserM.v[2], idealCloserM.v[3], idealCloserM.v[4], idealCloserM.v[5].",
+          "Five additional deviating aliases of those switch voltages: idealCloserM.idealClosingSwitch[1].v, idealCloserM.idealClosingSwitch[2].v, idealCloserM.idealClosingSwitch[3].v, idealCloserM.idealClosingSwitch[4].v, idealCloserM.idealClosingSwitch[5].v. In both OpenModelica traces each alias equals its switch voltage at every sample.",
+          "The row covers these ten channels during the open interval only. Every figure below for the open interval is taken from 3 ms to 99.5 ms; t = 0 is stated separately.",
+          "OpenModelica a96aa1a-cmake, dassl, 15000 intervals, at its default tolerance 1e-6 and at tolerance 1e-10 (966 samples in the open interval): the mean absolute difference between the two runs is 27.21 to 28.00 V per switch. After 100.5 ms it is 0.45 uV.",
+          "Against the model's own source voltage sineVoltageM.v[k] in the open interval, mean absolute error is 26.98 to 27.66 V for default OpenModelica, 5.2 to 7.5 mV for OpenModelica at tolerance 1e-10 (at most 48 mV at any sample) and 1.66 to 1.69 mV for default Rumoca (at most 11.7 mV at any sample).",
+          "Against OpenModelica at tolerance 1e-10 in the open interval, mean absolute error is 27.21 to 28.00 V for default OpenModelica and 5.85 to 7.98 mV for default Rumoca (966 samples, OpenModelica interpolated to Rumoca's times). After 100.5 ms it is 0.06 to 0.09 uV for default Rumoca.",
+          "At t = 0 both OpenModelica runs give exactly 0 V across all five switches and Rumoca gives at most 3e-15 V, as the model requires: the machine inductances start without current, so the leakage current Goff*v is zero.",
+          "Over the whole run the integral of |default OpenModelica - OpenModelica at tolerance 1e-10| is 2.658 to 2.732 V s per switch; the hosted comparison's integral_abs_error of Rumoca against default OpenModelica is 2.658 to 2.731 V s on the same channels.",
+          "Rumoca figures are from main 66c5c42d586b86f15e85468f229dcf36e9aceed4.",
+          "Hosted MSL run 51794394636, report artifact 17854437027 on pull-request head d0751863e7a3d588d7bd65f5c6a8d4a5daf46d59: 3278/0/10 high/minor/deviating channels, 10 severe."
+        ],
+        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage"
+      }
+    },
+    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_Polyphase",
       "kind": "reference_failure",
       "reason": "OpenModelica generates a constant-zero result for atan2(0, x) on the four orientation-zero machine phasors even where x is negative, where the angle should have magnitude pi. The remaining deviations are the eight ideal closer phase voltages and their eight closing-switch aliases. The switches close at 0.1 s, after which the voltage is only the on-resistance drop. The default OpenModelica trace disagrees with its tighter reference during the open interval. Rumoca follows the tighter reference on every affected voltage.",

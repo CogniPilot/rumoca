@@ -554,7 +554,7 @@ pub(super) fn is_immutable_guard(
     context: FunctionValidationContext<'_>,
 ) -> bool {
     let mut references = Vec::new();
-    condition.collect_var_refs(&mut references);
+    condition.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
     !references.is_empty()
         && references.iter().all(|target| {
             context.static_integers.contains_key(target)

@@ -220,42 +220,51 @@ fn flat_expr_is_numeric_value(expr: &rumoca_core::Expression, expected: i64) -> 
     }
 }
 
-fn flat_expr_mentions_name(expr: &rumoca_core::Expression, needle: &str) -> bool {
+fn flat_expr_mentions_name(
+    flat: &rumoca_ir_flat::Model,
+    expr: &rumoca_core::Expression,
+    needle: &str,
+) -> bool {
     match expr {
+        // A shared call is read through its one entry (MLS §7.2.3).
+        rumoca_core::Expression::CallResult { id, .. } => {
+            rumoca_core::CallResultTable::call_result(flat, *id)
+                .is_some_and(|call| flat_expr_mentions_name(flat, call, needle))
+        }
         rumoca_core::Expression::VarRef {
             name, subscripts, ..
         } => {
             name.as_str().contains(needle)
                 || subscripts.iter().any(|subscript| match subscript {
                     rumoca_core::Subscript::Expr { expr, .. } => {
-                        flat_expr_mentions_name(expr, needle)
+                        flat_expr_mentions_name(flat, expr, needle)
                     }
                     _ => false,
                 })
         }
         rumoca_core::Expression::FieldAccess { base, field, .. } => {
-            field.contains(needle) || flat_expr_mentions_name(base, needle)
+            field.contains(needle) || flat_expr_mentions_name(flat, base, needle)
         }
         rumoca_core::Expression::FunctionCall { name, args, .. } => {
             name.as_str().contains(needle)
                 || args
                     .iter()
-                    .any(|expr| flat_expr_mentions_name(expr, needle))
+                    .any(|expr| flat_expr_mentions_name(flat, expr, needle))
         }
         rumoca_core::Expression::BuiltinCall { args, .. }
         | rumoca_core::Expression::Array { elements: args, .. }
         | rumoca_core::Expression::Tuple { elements: args, .. } => args
             .iter()
-            .any(|expr| flat_expr_mentions_name(expr, needle)),
+            .any(|expr| flat_expr_mentions_name(flat, expr, needle)),
         rumoca_core::Expression::Binary { lhs, rhs, .. } => {
-            flat_expr_mentions_name(lhs, needle) || flat_expr_mentions_name(rhs, needle)
+            flat_expr_mentions_name(flat, lhs, needle) || flat_expr_mentions_name(flat, rhs, needle)
         }
-        rumoca_core::Expression::Unary { rhs, .. } => flat_expr_mentions_name(rhs, needle),
+        rumoca_core::Expression::Unary { rhs, .. } => flat_expr_mentions_name(flat, rhs, needle),
         rumoca_core::Expression::StringConversion { value, format, .. } => {
-            flat_expr_mentions_name(value, needle)
+            flat_expr_mentions_name(flat, value, needle)
                 || format
                     .operands()
-                    .any(|operand| flat_expr_mentions_name(operand, needle))
+                    .any(|operand| flat_expr_mentions_name(flat, operand, needle))
         }
         rumoca_core::Expression::If {
             branches,
@@ -263,25 +272,26 @@ fn flat_expr_mentions_name(expr: &rumoca_core::Expression, needle: &str) -> bool
             ..
         } => {
             branches.iter().any(|(cond, value)| {
-                flat_expr_mentions_name(cond, needle) || flat_expr_mentions_name(value, needle)
-            }) || flat_expr_mentions_name(else_branch, needle)
+                flat_expr_mentions_name(flat, cond, needle)
+                    || flat_expr_mentions_name(flat, value, needle)
+            }) || flat_expr_mentions_name(flat, else_branch, needle)
         }
         rumoca_core::Expression::Range {
             start, step, end, ..
         } => {
-            flat_expr_mentions_name(start, needle)
+            flat_expr_mentions_name(flat, start, needle)
                 || step
                     .as_ref()
-                    .is_some_and(|expr| flat_expr_mentions_name(expr, needle))
-                || flat_expr_mentions_name(end, needle)
+                    .is_some_and(|expr| flat_expr_mentions_name(flat, expr, needle))
+                || flat_expr_mentions_name(flat, end, needle)
         }
         rumoca_core::Expression::Index {
             base, subscripts, ..
         } => {
-            flat_expr_mentions_name(base, needle)
+            flat_expr_mentions_name(flat, base, needle)
                 || subscripts.iter().any(|subscript| match subscript {
                     rumoca_core::Subscript::Expr { expr, .. } => {
-                        flat_expr_mentions_name(expr, needle)
+                        flat_expr_mentions_name(flat, expr, needle)
                     }
                     _ => false,
                 })
@@ -292,13 +302,13 @@ fn flat_expr_mentions_name(expr: &rumoca_core::Expression, needle: &str) -> bool
             filter,
             ..
         } => {
-            flat_expr_mentions_name(expr, needle)
+            flat_expr_mentions_name(flat, expr, needle)
                 || indices
                     .iter()
-                    .any(|index| flat_expr_mentions_name(&index.range, needle))
+                    .any(|index| flat_expr_mentions_name(flat, &index.range, needle))
                 || filter
                     .as_ref()
-                    .is_some_and(|expr| flat_expr_mentions_name(expr, needle))
+                    .is_some_and(|expr| flat_expr_mentions_name(flat, expr, needle))
         }
         rumoca_core::Expression::Literal { .. } | rumoca_core::Expression::Empty { .. } => false,
     }
@@ -1246,12 +1256,14 @@ fn test_nested_record_parameter_alias_preserves_child_field_bindings() {
         .expect("p.c.rp.b should have binding");
 
     assert!(
-        flat_expr_mentions_name(child_a, "p.rp.a") || flat_expr_is_numeric_value(child_a, 3),
+        flat_expr_mentions_name(&compiled.flat, child_a, "p.rp.a")
+            || flat_expr_is_numeric_value(child_a, 3),
         "unexpected binding for p.c.rp.a: {:?}",
         child_a
     );
     assert!(
-        flat_expr_mentions_name(child_b, "p.rp.b") || flat_expr_is_numeric_value(child_b, 4),
+        flat_expr_mentions_name(&compiled.flat, child_b, "p.rp.b")
+            || flat_expr_is_numeric_value(child_b, 4),
         "unexpected binding for p.c.rp.b: {:?}",
         child_b
     );
@@ -1297,7 +1309,7 @@ fn test_nested_modifier_forwarding_keeps_outer_alias_scope() {
         .expect("mach.friction.frictionParameters.wRef should have binding");
 
     assert!(
-        !flat_expr_mentions_name(binding, "mach.data.frictionParameters"),
+        !flat_expr_mentions_name(&compiled.flat, binding, "mach.data.frictionParameters"),
         "nested modifier forwarding should not synthesize non-existent local alias path; binding={binding:?}"
     );
     // The binding may name an enclosing alias of the same field (#709 keeps it
@@ -1320,7 +1332,7 @@ fn test_nested_modifier_forwarding_keeps_outer_alias_scope() {
             .unwrap_or_else(|| panic!("alias hop {} has no bound variable", name.as_str()));
     }
     assert!(
-        flat_expr_mentions_name(source, "data.frictionParameters")
+        flat_expr_mentions_name(&compiled.flat, source, "data.frictionParameters")
             || flat_expr_is_numeric_value(source, 3),
         "nested modifier forwarding should preserve outer alias source; binding={binding:?}"
     );

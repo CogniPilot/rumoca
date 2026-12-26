@@ -308,7 +308,7 @@ impl Snapshots<'_> {
     /// A condition reading only generated Booleans cannot change in any branch.
     fn is_immutable(&self, condition: &Expression) -> bool {
         let mut references = Vec::new();
-        condition.collect_var_refs(&mut references);
+        condition.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
         references
             .iter()
             .all(|reference| self.immutable.contains(reference))
@@ -511,7 +511,7 @@ impl ScopeCertificate<'_> {
         span: Span,
     ) -> Result<(), ToDaeError> {
         let mut references = Vec::new();
-        expression.collect_var_refs(&mut references);
+        expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
         if references
             .iter()
             .any(|reference| self.generated.contains(reference) && !scope.contains(reference))

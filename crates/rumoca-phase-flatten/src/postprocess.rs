@@ -150,6 +150,17 @@ pub(super) fn substitute_known_constants_in_flat(
     }
     substitute_algorithms(&mut flat.algorithms, ctx, &live_vars, &no_locals)?;
     substitute_algorithms(&mut flat.initial_algorithms, ctx, &live_vars, &no_locals)?;
+    for entry in flat.call_results.iter_mut() {
+        // The scope the record's field bindings resolved names in.
+        entry.call = substitute_known_constants_expr_with_options(
+            entry.call.clone(),
+            ctx,
+            &live_vars,
+            &no_locals,
+            entry.record.as_str(),
+            false,
+        )?;
+    }
     substitute_variable_annotations(&mut flat.variables, ctx, &live_vars, &no_locals)?;
     let exposures = function_exposures::function_exposures(flat, ctx);
     substitute_function_bodies(&mut flat.functions, ctx, &live_vars, &exposures)?;

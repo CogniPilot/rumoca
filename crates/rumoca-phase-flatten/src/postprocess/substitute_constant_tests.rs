@@ -1542,6 +1542,10 @@ fn does_not_resolve_function_local_record_root_through_constant_alias() {
 
 fn expr_contains_var_ref(expr: &rumoca_core::Expression, needle: &str) -> bool {
     match expr {
+        // Checked for absence: a shared call would have to be followed through
+        // the model, which these models do not need.
+        rumoca_core::Expression::CallResult { id, .. } => panic!("unexpected shared call {id:?}"),
+
         rumoca_core::Expression::VarRef { name, .. } => name.as_str() == needle,
         rumoca_core::Expression::Binary { lhs, rhs, .. } => {
             expr_contains_var_ref(lhs, needle) || expr_contains_var_ref(rhs, needle)

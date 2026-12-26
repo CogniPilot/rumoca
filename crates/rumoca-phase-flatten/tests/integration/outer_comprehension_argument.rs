@@ -77,7 +77,7 @@ fn a_comprehension_passing_an_outer_array_to_a_function_reads_the_inner() {
         .and_then(|var| var.binding.as_ref())
         .expect("kite.air keeps its binding");
     let mut refs = Vec::new();
-    binding.collect_var_refs(&mut refs);
+    binding.collect_var_refs(&flat, &mut refs);
     let refs: Vec<String> = refs.iter().map(|name| name.as_str().to_string()).collect();
     assert!(
         refs.iter().any(|name| name.starts_with("world.data")),
@@ -96,7 +96,7 @@ fn a_comprehension_equation_passing_an_outer_array_to_a_function_reads_the_inner
     let flat = flatten("P.EquationSky");
     let mut refs = Vec::new();
     for equation in &flat.equations {
-        equation.residual.collect_var_refs(&mut refs);
+        equation.residual.collect_var_refs(&flat, &mut refs);
     }
     let refs: Vec<String> = refs.iter().map(|name| name.as_str().to_string()).collect();
     assert!(

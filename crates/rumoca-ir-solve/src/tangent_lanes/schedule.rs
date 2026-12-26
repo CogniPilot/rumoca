@@ -1,16 +1,20 @@
-//! The one-direction torn tangent issued as ordered assignment rows over an
-//! extended slot vector, so a backend runs every sweep of one tear Jacobian
-//! in one call by printing ordinary rows.
+//! The one-direction torn tangent issued as two programs of ordered assignment
+//! rows over an extended slot vector: the step coefficients, and one tear
+//! column. A backend compiles each once and the host runs the column program
+//! once per tear, so the issued size does not depend on the number of tears.
+//! With a single tear the column runs once as well, and the coefficient rows
+//! lead its program: apart, the two would each evaluate what they share.
 //!
 //! Slots: `[y | seed | coefficient | recovered | residual | progress]`. The
 //! rows read their AD seed from the seed slots in place. Each row is a step or
 //! residual group's JVP program, unchanged but for its stores, which are
 //! replaced by the commits the per-row sweep
 //! performs between programs (`TornTangentEvaluator::eval_directions`): the
-//! coefficient phase stores each group's coefficients, unseeds the group,
-//! seeds the next and counts the committed groups in `progress`; each tear
-//! column then stores every step's `-out / coefficient` to its seed and
-//! recovered slots and the reduced rows' outputs, and resets the seeds.
+//! coefficient program seeds each group, stores its coefficients, unseeds it
+//! and counts the committed groups in `progress`; the column program stores
+//! every step's `-out / coefficient` to its seed and recovered slots and the
+//! reduced rows' outputs, and resets the step seeds. The host seeds the tear,
+//! which coefficient rows that lead the column unseed until they have run.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -38,6 +42,8 @@ pub enum TornTangentScheduleRefusal {
     Output { program: usize, output: usize },
     #[error("JVP program {program} has no free register for its commits")]
     Registers { program: usize },
+    #[error("{rows} reduced rows do not answer {tears} tears")]
+    NotSquare { rows: usize, tears: usize },
     #[error("the issued rows do not construct: {0}")]
     Rows(IssuedAssignmentRowsError),
 }
@@ -50,33 +56,45 @@ pub struct TornTangentSlots {
     pub seed: usize,
     /// One coefficient per causal step, in step order.
     pub coefficient: usize,
-    /// `recovered[step * tears + column]`.
+    /// The seeded column's recovered tangent of each causal step.
     pub recovered: usize,
-    /// `residual[row * tears + column]`.
+    /// The seeded column's value of each reduced row.
     pub residual: usize,
     /// Number of coefficient groups committed so far.
     pub progress: usize,
     pub total: usize,
 }
 
-/// The issued rows of one torn block's tangent, with the slot layout and the
-/// coefficient groups the host reads after the call.
+/// The issued programs of one torn block's tangent, with the slot layout and
+/// the coefficient groups the host reads between them.
 #[derive(Clone, Debug)]
 pub struct TornTangentSchedule {
-    rows: IssuedAssignmentRows,
+    coefficients: Option<IssuedAssignmentRows>,
+    column: IssuedAssignmentRows,
     slots: TornTangentSlots,
     steps: usize,
-    tears: usize,
+    tear_targets: Box<[usize]>,
     /// Exclusive step ends of the coefficient groups, in commit order.
     group_ends: Box<[usize]>,
-    resets_seeds: bool,
     point_reads: Option<Box<[Range<usize>]>>,
 }
 
 impl TornTangentSchedule {
+    /// The program that commits every causal step's coefficient, from zero
+    /// seeds and back to them; `None` when [`Self::column`] commits them
+    /// itself, as it does for a single tear, or there is no causal step.
     #[must_use]
-    pub const fn rows(&self) -> &IssuedAssignmentRows {
-        &self.rows
+    pub const fn coefficients(&self) -> Option<&IssuedAssignmentRows> {
+        self.coefficients.as_ref()
+    }
+
+    /// The program of one tear column: with that tear alone seeded, and the
+    /// coefficients committed by [`Self::coefficients`] where that is a program,
+    /// it stores the column's recovered tangents and reduced rows, and leaves
+    /// every step seed zero again.
+    #[must_use]
+    pub const fn column(&self) -> &IssuedAssignmentRows {
+        &self.column
     }
 
     #[must_use]
@@ -89,29 +107,17 @@ impl TornTangentSchedule {
         self.steps
     }
 
+    /// Solver-Y index of each tear, in column order.
     #[must_use]
-    pub const fn tears(&self) -> usize {
-        self.tears
-    }
-
-    /// Whether a call that runs every row leaves every seed slot zero again.
-    ///
-    /// The rows seed and unseed in place: each coefficient group unseeds
-    /// itself, and the last reduced row of a tear column resets that tear and
-    /// every step. A host may then start the next call from the same slots
-    /// after clearing only `progress`. A call that ends early gives no such
-    /// promise, and neither does a plan with tears but no reduced row, whose
-    /// tear seeds nothing resets.
-    #[must_use]
-    pub const fn resets_seeds(&self) -> bool {
-        self.resets_seeds
+    pub const fn tear_targets(&self) -> &[usize] {
+        &self.tear_targets
     }
 
     /// The point slots the rows read, as ascending disjoint ranges: the
     /// union of every row's execution reads below the seed slots, which
     /// counts a load whether or not a stored value depends on it. A
     /// torn block reads the few coordinates of its own equations, so a host
-    /// need not copy the whole point before a call; a slot outside these
+    /// need not copy the whole point before the calls; a slot outside these
     /// ranges may hold anything. `None` when the dependency walk cannot bound
     /// a row, and the host then supplies every point slot.
     #[must_use]
@@ -147,11 +153,18 @@ impl TornTangentPlan {
         }
         let steps = self.steps().len();
         let tears = self.tear_targets().len();
+        let reduced = self.residuals().len();
+        if reduced != tears {
+            return Err(TornTangentScheduleRefusal::NotSquare {
+                rows: reduced,
+                tears,
+            });
+        }
         let seed = y_len;
         let coefficient = seed + y_len;
         let recovered = coefficient + steps;
-        let residual = recovered + steps * tears;
-        let progress = residual + tears * tears;
+        let residual = recovered + steps;
+        let progress = residual + tears;
         let slots = TornTangentSlots {
             y: y_len,
             seed,
@@ -168,27 +181,32 @@ impl TornTangentPlan {
             step_groups: groups(self.steps().iter().map(|step| step.group)),
             residual_groups: groups(self.residuals().iter().map(|row| row.group)),
             bodies: BTreeMap::new(),
-            rows: Vec::new(),
-            spans: Vec::new(),
-            targets: Vec::new(),
+            rows: IssuedRows::default(),
         };
-        issue.coefficients()?;
-        for column in 0..tears {
-            issue.column(column)?;
-        }
-        let group_ends = issue.step_groups.iter().map(|group| group.end).collect();
-        let resets_seeds = tears == 0 || !issue.residual_groups.is_empty();
-        let point_reads = point_reads(&issue.rows, y_len);
-        let rows = IssuedAssignmentRows::new(issue.rows, issue.spans, issue.targets, slots.total)
-            .and_then(|rows| rows.with_seed(seed..seed + y_len))
-            .map_err(TornTangentScheduleRefusal::Rows)?;
+        let lone_tear = match *self.tear_targets() {
+            [tear] => Some(seed + tear),
+            _ => None,
+        };
+        issue.coefficients(lone_tear)?;
+        let coefficients = if lone_tear.is_some() {
+            IssuedRows::default()
+        } else {
+            std::mem::take(&mut issue.rows)
+        };
+        issue.column()?;
+        let column = std::mem::take(&mut issue.rows);
+        let point_reads = point_reads(coefficients.rows.iter().chain(&column.rows), y_len);
         Ok(TornTangentSchedule {
-            rows,
+            coefficients: if coefficients.rows.is_empty() {
+                None
+            } else {
+                Some(coefficients.issue(slots)?)
+            },
+            column: column.issue(slots)?,
             slots,
             steps,
-            tears,
-            group_ends,
-            resets_seeds,
+            tear_targets: self.tear_targets().into(),
+            group_ends: issue.step_groups.iter().map(|group| group.end).collect(),
             point_reads,
         })
     }
@@ -196,7 +214,10 @@ impl TornTangentPlan {
 
 /// The slots below `y_len` that `rows` read when they run, as ascending
 /// disjoint ranges; `None` when a row's reads cannot be bounded.
-fn point_reads(rows: &[Vec<LinearOp>], y_len: usize) -> Option<Box<[Range<usize>]>> {
+fn point_reads<'a>(
+    rows: impl Iterator<Item = &'a Vec<LinearOp>>,
+    y_len: usize,
+) -> Option<Box<[Range<usize>]>> {
     let mut reads = crate::IndexIntervals::default();
     for row in rows {
         let row_reads =
@@ -235,9 +256,27 @@ struct Issue<'a> {
     step_groups: Vec<Range<usize>>,
     residual_groups: Vec<Range<usize>>,
     bodies: BTreeMap<usize, Body>,
+    /// The rows of the program being issued.
+    rows: IssuedRows,
+}
+
+/// The rows of one program with their spans and store targets.
+#[derive(Default)]
+struct IssuedRows {
     rows: Vec<Vec<LinearOp>>,
     spans: Vec<rumoca_core::Span>,
     targets: Vec<usize>,
+}
+
+impl IssuedRows {
+    fn issue(
+        self,
+        slots: TornTangentSlots,
+    ) -> Result<IssuedAssignmentRows, TornTangentScheduleRefusal> {
+        IssuedAssignmentRows::new(self.rows, self.spans, self.targets, slots.total)
+            .and_then(|rows| rows.with_seed(slots.seed..slots.coefficient))
+            .map_err(TornTangentScheduleRefusal::Rows)
+    }
 }
 
 type Commits = Vec<(u32, usize)>;
@@ -311,46 +350,32 @@ impl Recovered {
 
 impl Issue<'_> {
     /// Seed slots of a group's members.
-    fn group_seeds(&self, group: Option<&Range<usize>>) -> Option<Vec<usize>> {
-        let group = group?;
-        Some(
-            self.plan.steps()[group.clone()]
-                .iter()
-                .map(|step| self.slots.seed + step.target)
-                .collect(),
-        )
-    }
-
-    /// The seed slot of tear column `column`, when there is one.
-    fn tear_seed(&self, column: usize) -> Vec<usize> {
-        self.plan
-            .tear_targets()
-            .get(column)
-            .map(|&tear| self.slots.seed + tear)
-            .into_iter()
+    fn group_seeds(&self, group: &Range<usize>) -> Vec<usize> {
+        self.plan.steps()[group.clone()]
+            .iter()
+            .map(|step| self.slots.seed + step.target)
             .collect()
     }
 
-    /// Seed the first group (or the first tear), then one row per step group:
-    /// its coefficients, the group unseeded, the next seeded, and the count.
-    fn coefficients(&mut self) -> Result<(), TornTangentScheduleRefusal> {
-        let first = self
-            .group_seeds(self.step_groups.first())
-            .unwrap_or_else(|| self.tear_seed(0));
-        let lead = self
-            .step_groups
-            .first()
-            .map(|group| self.plan.steps()[group.start].source.program)
-            .or_else(|| self.plan.residuals().first().map(|row| row.source.program))
-            .ok_or(TornTangentScheduleRefusal::MissingProgram { program: 0 })?;
-        self.constants(lead, &[(1.0, &first)])?;
+    /// Seed the first group, then one row per step group: its coefficients,
+    /// the group unseeded, the next seeded, and the count. No row for a block
+    /// without causal steps. The seed slot `lone_tear` of the column these rows
+    /// lead is zero while they run and one after them.
+    fn coefficients(&mut self, lone_tear: Option<usize>) -> Result<(), TornTangentScheduleRefusal> {
+        let Some(first) = self.step_groups.first().cloned() else {
+            return Ok(());
+        };
+        let lead = self.plan.steps()[first.start].source.program;
+        let seeds = self.group_seeds(&first);
+        self.constants(lead, &[(1.0, &seeds), (0.0, lone_tear.as_slice())])?;
         for index in 0..self.step_groups.len() {
             let group = self.step_groups[index].clone();
             let program = self.plan.steps()[group.start].source.program;
-            let unseed = self.group_seeds(Some(&group)).unwrap_or_default();
-            let next = self
-                .group_seeds(self.step_groups.get(index + 1))
-                .unwrap_or_else(|| self.tear_seed(0));
+            let unseed = self.group_seeds(&group);
+            let next = match self.step_groups.get(index + 1) {
+                Some(next) => self.group_seeds(next),
+                None => lone_tear.into_iter().collect(),
+            };
             let members = coefficient_members(self.plan, &group, self.slots.coefficient);
             let progress = self.slots.progress;
             self.row(program, |builder, outputs, commits| {
@@ -365,10 +390,9 @@ impl Issue<'_> {
         Ok(())
     }
 
-    /// Tear column `column`: every step group's recovered tangents, then the
-    /// reduced rows, the last of which resets the seeds and seeds the next tear.
-    fn column(&mut self, column: usize) -> Result<(), TornTangentScheduleRefusal> {
-        let tears = self.plan.tear_targets().len();
+    /// The seeded tear's column: every step group's recovered tangents, then
+    /// the reduced rows, the last of which resets the step seeds.
+    fn column(&mut self) -> Result<(), TornTangentScheduleRefusal> {
         for group in self.step_groups.clone() {
             let program = self.plan.steps()[group.start].source.program;
             let members: Vec<_> = group
@@ -378,7 +402,7 @@ impl Issue<'_> {
                     output: step.source.output,
                     coefficient: self.slots.coefficient + member,
                     seed: self.slots.seed + step.target,
-                    recovered: self.slots.recovered + member * tears + column,
+                    recovered: self.slots.recovered + member,
                 })
                 .collect();
             self.row(program, |builder, outputs, commits| {
@@ -387,36 +411,24 @@ impl Issue<'_> {
                     .try_for_each(|member| member.commit(builder, outputs, program, commits))
             })?;
         }
-        let mut reset = self.tear_seed(column);
-        reset.extend(
-            self.plan
-                .steps()
-                .iter()
-                .map(|step| self.slots.seed + step.target),
-        );
-        let next = self.tear_seed(column + 1);
+        let step_seeds: Vec<_> = self
+            .plan
+            .steps()
+            .iter()
+            .map(|step| self.slots.seed + step.target)
+            .collect();
         for (position, group) in self.residual_groups.clone().into_iter().enumerate() {
             let program = self.plan.residuals()[group.start].source.program;
             let last = position + 1 == self.residual_groups.len();
             let members: Vec<_> = group
                 .clone()
                 .zip(&self.plan.residuals()[group.clone()])
-                .map(|(row, entry)| {
-                    (
-                        entry.source.output,
-                        self.slots.residual + row * tears + column,
-                    )
-                })
+                .map(|(row, entry)| (entry.source.output, self.slots.residual + row))
                 .collect();
-            let (reset, next) = if last {
-                (&reset[..], &next[..])
-            } else {
-                (&[][..], &[][..])
-            };
+            let reset = if last { &step_seeds[..] } else { &[][..] };
             self.row(program, |builder, outputs, commits| {
                 stores(outputs, program, &members, commits)?;
-                fill(builder, program, (0.0, reset), commits)?;
-                fill(builder, program, (1.0, next), commits)
+                fill(builder, program, (0.0, reset), commits)
             })?;
         }
         Ok(())
@@ -451,7 +463,7 @@ impl Issue<'_> {
         let mut builder = ExactAssignmentProgramBuilder::new(&mut ops)
             .ok_or(TornTangentScheduleRefusal::Registers { program })?;
         let mut commits = Vec::new();
-        for &(value, slots) in stores {
+        for &(value, slots) in stores.iter().filter(|(_, slots)| !slots.is_empty()) {
             let register = constant(&mut builder, program, value)?;
             commits.extend(slots.iter().map(|&slot| (register, slot)));
         }
@@ -488,10 +500,10 @@ impl Issue<'_> {
     fn finish(&mut self, mut ops: Vec<LinearOp>, commits: Commits, span: rumoca_core::Span) {
         for (register, slot) in commits {
             ops.push(LinearOp::StoreOutput { src: register });
-            self.targets.push(slot);
+            self.rows.targets.push(slot);
         }
-        self.rows.push(ops);
-        self.spans.push(span);
+        self.rows.rows.push(ops);
+        self.rows.spans.push(span);
     }
 }
 

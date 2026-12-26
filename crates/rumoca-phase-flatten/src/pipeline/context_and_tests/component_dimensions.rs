@@ -11,6 +11,7 @@ impl Context {
         overlay: &InstanceOverlay,
         tree: &ClassTree,
     ) -> Result<bool, FlattenError> {
+        self.call_results.clone_from(&flat.call_results);
         let mut changed = false;
         for instance_data in overlay.components.values() {
             if !instance_data.is_primitive || instance_data.dims_expr.is_empty() {

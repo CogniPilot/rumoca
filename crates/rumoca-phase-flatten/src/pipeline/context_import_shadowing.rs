@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct EffectiveExpressionContext<'a> {
     pub prefix: &'a QualifiedName,
     pub imports: &'a qualify::ImportMap,
-    pub options: qualify::QualifyOptions,
+    pub options: qualify::QualifyOptions<'a>,
     pub instance_name: Option<&'a str>,
     pub locals: Option<&'a std::collections::HashSet<String>>,
     pub predefined_string_declaration: Option<rumoca_core::DefId>,
@@ -40,6 +40,7 @@ pub(super) fn qualify_expression_with_effective_imports(
         &qualified,
         crate::ast_lower::LoweringContext {
             instance_name: context.instance_name,
+            shared_bases: None,
             predefined_string_declaration: context.predefined_string_declaration,
             predefined_intrinsics: context.predefined_intrinsics,
         },

@@ -326,7 +326,7 @@ fn time_model(
 }
 
 /// Stop a timed compile and everything it started.
-fn stop(child: &mut Child) {
+pub(crate) fn stop(child: &mut Child) {
     #[cfg(unix)]
     {
         let _ = Command::new("kill")
@@ -353,7 +353,7 @@ fn parse_bench(stdout: &str) -> Result<Timing> {
     })
 }
 
-fn last_line(text: &str) -> String {
+pub(crate) fn last_line(text: &str) -> String {
     text.lines()
         .map(str::trim)
         .rfind(|line| !line.is_empty())

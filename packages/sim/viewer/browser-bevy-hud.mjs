@@ -1,5 +1,7 @@
 // The card, its accessible controls and instrument layout are shared by both HUDs.
 // Paint the same title and telemetry with Bevy in the bounds reserved by the host.
+import {guardedFrame, showPageError} from './frame-errors.mjs';
+
 let backend;
 async function loadHud(header) {
   const url = new URL('./assets/bevy-hud/bevy_hud.js', import.meta.url);
@@ -77,7 +79,15 @@ export function mountBrowserBevyHud({select, address, signal}) {
         document.body.dataset.gui = 'bevy';
       }
     }
-    frame = requestAnimationFrame(sync);
+    frame = requestAnimationFrame(next);
+  }
+  let next;
+  // The HTML display goes on without this one.
+  function useHtml() {
+    select.value = 'html';
+    address.searchParams.set('gui', 'html');
+    history.replaceState(history.state, '', address);
+    restore();
   }
   async function update() {
     restore();
@@ -89,14 +99,15 @@ export function mountBrowserBevyHud({select, address, signal}) {
       if (!chosen()) return;
       hud.panel.hidden = false;
       cancelAnimationFrame(frame);
+      next = guardedFrame(sync, error => {
+        useHtml();
+        showPageError(error, {title: 'The Bevy display stopped', part: true});
+      });
       sync(performance.now());
     } catch (error) {
       if (!chosen()) return;
       console.warn('Bevy HUD unavailable:', error);
-      select.value = 'html';
-      address.searchParams.set('gui', 'html');
-      history.replaceState(history.state, '', address);
-      restore();
+      useHtml();
     }
   }
   select.addEventListener('change', () => {

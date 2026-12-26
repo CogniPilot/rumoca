@@ -174,3 +174,43 @@ fn the_v23_boundary_adds_only_the_heating_system_reference_failure() {
         }))
     );
 }
+
+/// The v24 boundary adds one typed row, the open-switch voltages of
+/// ComparisonPolyphase IMC_DOL_CommonLeakage, for a model that was not
+/// strict-high (it did not simulate before), and retires none: strict-high
+/// stays 348 and the exception rows go from 59 to 60.
+#[test]
+fn the_v24_boundary_adds_only_the_common_leakage_reference_failure() {
+    let baseline =
+        load_msl_quality_baseline(&msl_quality_baseline_path()).expect("load checked baseline");
+    let head = boundary_to(
+        baseline
+            .reference_boundary_migration
+            .expect("checked boundary chain"),
+        24,
+    );
+    assert_exclusions_balance(&head);
+    assert_eq!(head.metric.from_quality_gate_version, 23);
+    assert_eq!(
+        (
+            head.metric.strict_high_before,
+            head.metric.strict_high_after
+        ),
+        (348, 348)
+    );
+    assert_eq!(
+        (
+            head.policy_excluded_before,
+            head.metric.policy_excluded_after
+        ),
+        (59, 60)
+    );
+    assert_eq!(
+        head.reviewed_changes,
+        Some(serde_json::json!({
+            "newly_excluded": [
+                "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage"
+            ]
+        }))
+    );
+}

@@ -698,7 +698,18 @@ struct ShapeAwareValues<'a> {
     source_comprehension_binders: &'a HashSet<DefId>,
 }
 
+/// The model's shared calls, as this scope's translation-time values hold
+/// them (none in a specialization, whose body reads none).
+impl rumoca_core::CallResultTable for ShapeEnvironment {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        self.values.call_result(id)
+    }
+}
+
 impl EvalEnvironment for ShapeAwareValues<'_> {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        EvalEnvironment::call_result(self.values, id)
+    }
     fn declaration_is_lexical(&self, id: DefId) -> bool {
         self.source_comprehension_binders.contains(&id)
     }
@@ -1196,7 +1207,7 @@ impl ShapeAnalyzer<'_> {
             }
             return self.discover_calls(expr, &scoped);
         }
-        for child in expression_children(expression) {
+        for child in expression_children(self.flat, expression) {
             self.discover_calls(child, values)?;
         }
         Ok(())
@@ -1342,17 +1353,18 @@ impl ShapeAnalyzer<'_> {
         input_values: Vec<Option<ProvenValue>>,
         span: Span,
     ) -> Result<(usize, ValueShape), ToDaeError> {
-        let function = self
-            .flat
+        // The model outlives this analyzer, so the callee is borrowed through a
+        // copy of that reference rather than cloned for every call site.
+        let flat = self.flat;
+        let function = flat
             .functions
             .get(&function_name)
-            .cloned()
             .ok_or_else(|| ToDaeError::unresolved_reference(reference.as_str(), span))?;
         let FunctionCallShapeCertificate {
             specialization,
             prefix,
             vectorized_inputs,
-        } = project_regular_call(reference, &function, &actual_inputs, &input_values, span)?;
+        } = project_regular_call(reference, function, &actual_inputs, &input_values, span)?;
 
         let occurrence = FunctionSpecializationKey {
             function: function_name,
@@ -1734,6 +1746,8 @@ fn concrete_model_shapes(
 ) -> Result<ShapeEnvironment, ToDaeError> {
     let mut values =
         ShapeEnvironment::with_capacity(flat.variables.len() + flat.record_instances.len());
+    // A field read of a shared call proves what its call proves.
+    values.values.set_call_results(&flat.call_results);
     values.bind_slice_class_scopes(flat);
     values.enumeration_type_declarations = Arc::new(
         flat.type_ids_by_def_id

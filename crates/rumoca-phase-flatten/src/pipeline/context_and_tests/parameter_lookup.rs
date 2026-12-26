@@ -33,6 +33,7 @@ impl Context {
             values: Default::default(),
             resource_roots: rumoca_core::resource_roots::ResourceRoots::new(),
             declared_enumeration_literals: Default::default(),
+            call_results: rumoca_ir_flat::CallResults::default(),
             constant_values: rustc_hash::FxHashMap::default(),
             constant_values_by_def_id: rustc_hash::FxHashMap::default(),
             constant_values_by_scope: rustc_hash::FxHashMap::default(),
@@ -176,6 +177,7 @@ impl Context {
     /// (e.g., `Integer nX = size(X_boundary, 1)`) so their values are available
     /// for for-equation range evaluation (MLS §8.3.3).
     fn collect_parameters<'a>(&mut self, flat: &'a Model) -> Vec<ParamBinding<'a>> {
+        self.call_results.clone_from(&flat.call_results);
         flat.variables
             .iter()
             .filter(|(name, var)| {

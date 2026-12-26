@@ -498,7 +498,7 @@ fn collect_event_owners(
         }
         _ => {}
     }
-    for child in expression_children(expression) {
+    for child in expression_children(scope.flat, expression) {
         collect_event_owners(child, suppressed, scope, plans)?;
     }
     Ok(())
@@ -571,19 +571,19 @@ fn expression_is_event_invariant(expression: &Expression, scope: &EventScope<'_>
             !args.is_empty()
                 && args
                     .iter()
-                    .all(|argument| !contains_time_coordinate(argument))
+                    .all(|argument| !contains_time_coordinate(scope.flat, argument))
         }
-        _ => expression_children(expression)
+        _ => expression_children(scope.flat, expression)
             .into_iter()
             .all(|child| expression_is_event_invariant(child, scope)),
     }
 }
 
-fn contains_time_coordinate(expression: &Expression) -> bool {
+fn contains_time_coordinate(flat: &flat::Model, expression: &Expression) -> bool {
     is_time_coordinate(expression)
-        || expression_children(expression)
+        || expression_children(flat, expression)
             .into_iter()
-            .any(contains_time_coordinate)
+            .any(|child| contains_time_coordinate(flat, child))
 }
 
 /// True for the MLS §16.5.1 clocked-value forms `sample(u)` and `sample(u, c)`.
@@ -619,7 +619,7 @@ fn relation_can_vary(expression: &Expression, scope: &EventScope<'_>) -> bool {
             args,
             ..
         } if !is_clocked_value_sample(scope.flat, args) => true,
-        _ => expression_children(expression)
+        _ => expression_children(scope.flat, expression)
             .into_iter()
             .any(|child| relation_can_vary(child, scope)),
     }

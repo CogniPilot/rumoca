@@ -318,6 +318,26 @@ fn rewrite_function_overrides_in_flat_variables(
         .with_component_overrides(component_override_map);
         rewrite_function_overrides_in_flat_variable(variable, &ctx)?;
     }
+    // A shared call is read by fields of one record component, whose
+    // overrides are the record's own (a field is primitive and adds none).
+    for entry in flat.call_results.iter_mut() {
+        let record_path = ComponentPath::from_flat_path(entry.record.as_str());
+        let cache_key = override_context_cache_key(&record_path, component_override_map);
+        let (override_packages, override_functions) =
+            contexts.entry(cache_key).or_insert_with_key(|scope| {
+                override_context_for_component_path(scope, component_override_map)
+            });
+        let ctx = FunctionOverrideRewriteContext::new(
+            tree,
+            class_index,
+            override_packages,
+            override_functions,
+        )
+        .with_active_scope(record_path)
+        .with_component_member_scope(component_members)
+        .with_component_overrides(component_override_map);
+        rewrite_function_overrides_in_expression_with_ctx(&mut entry.call, &ctx)?;
+    }
     Ok(())
 }
 
@@ -601,6 +621,16 @@ pub(super) struct FunctionSelfPackageRewriter<'a> {
 }
 
 impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
         // A function name used as a value (a function argument, MLS §12.4.2)
         // is selected through the package exactly as a call's name is.

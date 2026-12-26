@@ -25,6 +25,10 @@ struct BinderScope<'scope> {
 }
 
 impl EvalEnvironment for BinderScope<'_> {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        self.outer.call_result(id)
+    }
+
     fn get_reference_value(&self, reference: &rumoca_core::Reference) -> Option<Cow<'_, Value>> {
         let matches = match self.binder {
             rumoca_core::IndexBinderProvenance::Source(id) => reference.target_def_id() == Some(id),
@@ -81,6 +85,10 @@ struct IteratorDeclarations<'a> {
     indices: &'a [ComprehensionIndex],
 }
 impl EvalEnvironment for IteratorDeclarations<'_> {
+    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        self.outer.call_result(id)
+    }
+
     fn get_reference_value(&self, reference: &rumoca_core::Reference) -> Option<Cow<'_, Value>> {
         if reference.target_def_id().is_some_and(|id| {
             self.indices

@@ -7,9 +7,17 @@ fn compile(source: &str, name: &str) -> anyhow::Result<CompilationResult> {
 }
 
 fn reduction_lengths(model: &flat::Model) -> Vec<usize> {
-    use rumoca_core::{BuiltinFunction, Expression, ExpressionVisitor};
-    struct Lengths(Vec<usize>);
-    impl ExpressionVisitor for Lengths {
+    use rumoca_core::{
+        BuiltinFunction, CallResultId, CallResultTable, Expression, ExpressionVisitor,
+    };
+    struct Lengths<'a>(Vec<usize>, &'a flat::Model);
+    impl ExpressionVisitor for Lengths<'_> {
+        // A shared call's reductions live in its one entry (MLS §7.2.3).
+        fn visit_call_result(&mut self, id: CallResultId) {
+            if let Some(call) = self.1.call_result(id) {
+                self.visit_expression(call);
+            }
+        }
         fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
             if *function == BuiltinFunction::Sum
                 && let [Expression::Array { elements, .. }] = args
@@ -19,7 +27,7 @@ fn reduction_lengths(model: &flat::Model) -> Vec<usize> {
             self.walk_builtin_call(function, args);
         }
     }
-    let mut lengths = Lengths(Vec::new());
+    let mut lengths = Lengths(Vec::new(), model);
     for equation in &model.equations {
         lengths.visit_expression(&equation.residual);
     }

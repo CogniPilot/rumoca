@@ -163,7 +163,10 @@ fn qualify_statement_block(
 ///
 /// Algorithms use different options than equations:
 /// - `skip_local: true` - don't qualify local references (like loop variables)
-const ALGORITHM_QUALIFY_OPTS: QualifyOptions = QualifyOptions { skip_local: true };
+const ALGORITHM_QUALIFY_OPTS: QualifyOptions<'static> = QualifyOptions {
+    skip_local: true,
+    shared_bases: None,
+};
 
 /// Qualify a component reference by prepending the prefix.
 ///
@@ -365,6 +368,7 @@ pub(crate) fn flatten_algorithm_section(
                 stmt,
                 ast_lower::LoweringContext {
                     instance_name: context.instance_name,
+                    shared_bases: None,
                     predefined_string_declaration: context.predefined_string_declaration,
                     predefined_intrinsics: context.predefined_intrinsics,
                 },

@@ -57,7 +57,7 @@ pub(super) fn discrete_definition_time(
     let reads = reads.get();
     match targets
         .iter()
-        .find(|target| !reads.is_unread(target, defining_row, value))
+        .find(|target| !reads.is_unread(flat, target, defining_row, value))
     {
         None => Ok(DefinitionTime::Observed),
         Some(target) => Err(ToDaeError::ContinuousDiscreteDefinition {
@@ -114,7 +114,11 @@ impl ContinuousRead<'_> {
         if !visiting.insert(var_name) {
             return true;
         }
-        let mut reads = BindingReads::default();
+        let mut reads = BindingReads {
+            calls: self.flat,
+            names: Vec::new(),
+            time: false,
+        };
         reads.visit_expression(binding);
         reads.time
             || reads
@@ -125,6 +129,11 @@ impl ContinuousRead<'_> {
 }
 
 impl ExpressionVisitor for ContinuousRead<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = rumoca_core::CallResultTable::call_result(self.flat, id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_expression(&mut self, expr: &Expression) {
         if self.found.is_none() {
             self.walk_expression(expr);
@@ -182,14 +191,20 @@ impl ExpressionVisitor for ContinuousRead<'_> {
     }
 }
 
-/// Every variable name and `time` read a binding makes.
-#[derive(Default)]
-struct BindingReads {
+/// Every variable name and `time` read a binding makes, a shared call's
+/// reads included.
+struct BindingReads<'flat> {
+    calls: &'flat flat::Model,
     names: Vec<String>,
     time: bool,
 }
 
-impl ExpressionVisitor for BindingReads {
+impl ExpressionVisitor for BindingReads<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = rumoca_core::CallResultTable::call_result(self.calls, id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
         if name.as_str() == "time" {
             self.time = true;

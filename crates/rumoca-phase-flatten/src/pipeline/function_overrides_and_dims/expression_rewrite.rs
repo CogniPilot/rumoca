@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn expression_contains_function_call(expr: &Expression) -> bool {
     match expr {
-        Expression::FunctionCall { .. } => true,
+        Expression::FunctionCall { .. } | Expression::CallResult { .. } => true,
         Expression::StringConversion { value, format, .. } => {
             expression_contains_function_call(value)
                 || format.operands().any(expression_contains_function_call)
@@ -231,6 +231,16 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
 }
 
 impl ExpressionRewriter for FunctionOverrideExpressionRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
         if let Some(rewritten) = self.rewrite_variable_reference(expr) {
             return rewritten;

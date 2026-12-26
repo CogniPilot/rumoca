@@ -186,6 +186,6 @@ fn assignment_index(
 
 fn expression_reads(expression: &Expression, target: &VarName) -> bool {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
     references.iter().any(|reference| reference == target)
 }

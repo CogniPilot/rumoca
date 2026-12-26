@@ -25,6 +25,9 @@ pub(crate) enum CompileCeilingsCommand {
     /// Print the exception list a downloaded MSL run would record, judged as
     /// the MSL gate judges it, to seed or review the committed list
     RecordMsl(RecordMslArgs),
+    /// Count what a change costs the compiler on the slowest models, in user
+    /// instructions per phase, against another checkout
+    Compare(crate::compile_cost::CompareArgs),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -43,6 +46,7 @@ pub(crate) struct RecordMslArgs {
 pub(crate) fn run(args: CompileCeilingsArgs, root: &Path) -> Result<()> {
     match args.command {
         CompileCeilingsCommand::Library(args) => library_compile_times::run(args, root),
+        CompileCeilingsCommand::Compare(args) => crate::compile_cost::run(args),
         CompileCeilingsCommand::RecordMsl(args) => {
             let (recorded, inconclusive) = record_msl(&args, root)?;
             for line in &inconclusive {

@@ -640,7 +640,7 @@ fn statically_selected_when_branch<'equations>(
     else_branch: &'equations Option<Vec<flat::WhenEquation>>,
     scope: &WhenConversionScope<'_>,
 ) -> Option<Option<&'equations [flat::WhenEquation]>> {
-    if !when_conditional_selects_clock_structure(branches, else_branch.as_deref()) {
+    if !when_conditional_selects_clock_structure(scope.flat, branches, else_branch.as_deref()) {
         return None;
     }
     for (condition, equations) in branches {
@@ -656,6 +656,7 @@ fn statically_selected_when_branch<'equations>(
 /// (MLS §16.7), so such a conditional is decided by its parameter values at
 /// translation and its guard parameters are structural (MLS §4.5).
 pub(in crate::construction) fn when_conditional_selects_clock_structure(
+    calls: &dyn rumoca_core::CallResultTable,
     branches: &[(Expression, Vec<flat::WhenEquation>)],
     else_branch: Option<&[flat::WhenEquation]>,
 ) -> bool {
@@ -666,17 +667,22 @@ pub(in crate::construction) fn when_conditional_selects_clock_structure(
         .flatten()
         .any(|equation| match equation {
             flat::WhenEquation::Assign { value, .. }
-            | flat::WhenEquation::AssignElement { value, .. } => mentions_clock_conversion(value),
+            | flat::WhenEquation::AssignElement { value, .. } => {
+                mentions_clock_conversion(calls, value)
+            }
             flat::WhenEquation::Conditional {
                 branches,
                 else_branch,
                 ..
-            } => when_conditional_selects_clock_structure(branches, else_branch.as_deref()),
+            } => when_conditional_selects_clock_structure(calls, branches, else_branch.as_deref()),
             _ => false,
         })
 }
 
-fn mentions_clock_conversion(expression: &Expression) -> bool {
+fn mentions_clock_conversion(
+    calls: &dyn rumoca_core::CallResultTable,
+    expression: &Expression,
+) -> bool {
     matches!(
         expression,
         Expression::BuiltinCall {
@@ -687,9 +693,9 @@ fn mentions_clock_conversion(expression: &Expression) -> bool {
                 | BuiltinFunction::NoClock,
             ..
         }
-    ) || expression_children(expression)
+    ) || expression_children(calls, expression)
         .into_iter()
-        .any(mentions_clock_conversion)
+        .any(|child| mentions_clock_conversion(calls, child))
 }
 
 /// The event clock a shifted event clock was derived from, when the shift was

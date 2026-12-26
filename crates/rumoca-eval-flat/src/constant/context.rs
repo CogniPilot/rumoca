@@ -58,6 +58,10 @@ pub struct EvalContext {
     predefined_types: Option<rumoca_ir_flat::PredefinedTypeIds>,
     /// Every name is relative to `lookup_scope`, composite ones included.
     relative_names: bool,
+
+    /// The model's shared record-returning calls (MLS §7.2.3), read through
+    /// [`EvalEnvironment::call_result`](super::EvalEnvironment::call_result).
+    call_results: std::sync::Arc<[rumoca_core::Expression]>,
 }
 
 impl Default for EvalContext {
@@ -84,7 +88,19 @@ impl EvalContext {
             lookup_scope: None,
             predefined_types: None,
             relative_names: false,
+            call_results: std::sync::Arc::default(),
         }
+    }
+
+    /// Give this context the model's shared calls, so a field read of one
+    /// (`FieldAccess` over `CallResult`) evaluates its call.
+    pub fn set_call_results(&mut self, calls: &rumoca_ir_flat::CallResults) {
+        self.call_results = calls.iter().map(|(_, entry)| entry.call.clone()).collect();
+    }
+
+    /// The shared call stored under `id`, if this context holds it.
+    pub fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&rumoca_core::Expression> {
+        self.call_results.get(id.index())
     }
 
     /// Record the model's predefined scalar type identities, so a value stored

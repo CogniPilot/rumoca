@@ -3,6 +3,9 @@ use rumoca_core::{
     ComprehensionIndex, Literal, Reference, SourceId, SourceMap, StructuredIndexDomain, TypeId,
 };
 
+/// These tests build models without shared record calls.
+const NO_CALLS: &rumoca_core::WithoutCallResults = &rumoca_core::WithoutCallResults;
+
 struct TestSource {
     map: SourceMap,
     id: SourceId,
@@ -48,6 +51,18 @@ fn parameter(name: &str, declaration: Span, binding: Expression) -> flat::Variab
     variable
 }
 
+/// A parameter's plan in a model without shared calls or derived bindings.
+fn parameter_plan(variable: &flat::Variable, ordinals: &HashMap<VarName, usize>) -> VariablePlan {
+    plan_variable(
+        NO_CALLS,
+        variable,
+        PlannedRole::Parameter,
+        None,
+        None,
+        ordinals,
+    )
+}
+
 #[test]
 fn only_self_later_and_runtime_function_attributes_reserve() {
     let source = TestSource::new(
@@ -69,26 +84,14 @@ fn only_self_later_and_runtime_function_attributes_reserve() {
         source.span("parameter Real a=b", 0),
         reference("b", source.span("b", 1)),
     );
-    assert!(
-        !plan_variable(&backward, PlannedRole::Parameter, None, None, &ordinals)
-            .requires_reservation(1)
-    );
+    assert!(!parameter_plan(&backward, &ordinals).requires_reservation(1));
 
     let self_reference = parameter(
         "c",
         source.span("parameter Real c=c", 0),
         reference("c", source.span("c", 1)),
     );
-    assert!(
-        plan_variable(
-            &self_reference,
-            PlannedRole::Parameter,
-            None,
-            None,
-            &ordinals
-        )
-        .requires_reservation(2)
-    );
+    assert!(parameter_plan(&self_reference, &ordinals).requires_reservation(2));
 
     let runtime_call = parameter(
         "d",
@@ -100,10 +103,7 @@ fn only_self_later_and_runtime_function_attributes_reserve() {
             span: source.span("f()", 0),
         },
     );
-    assert!(
-        plan_variable(&runtime_call, PlannedRole::Parameter, None, None, &ordinals)
-            .requires_reservation(3)
-    );
+    assert!(parameter_plan(&runtime_call, &ordinals).requires_reservation(3));
 
     let record_constructor = parameter(
         "e",
@@ -118,16 +118,7 @@ fn only_self_later_and_runtime_function_attributes_reserve() {
             span: source.span("R(1)", 0),
         },
     );
-    assert!(
-        !plan_variable(
-            &record_constructor,
-            PlannedRole::Parameter,
-            None,
-            None,
-            &ordinals
-        )
-        .requires_reservation(4)
-    );
+    assert!(!parameter_plan(&record_constructor, &ordinals).requires_reservation(4));
     for function in [BuiltinFunction::Previous, BuiltinFunction::Hold] {
         let intrinsic_attribute = parameter(
             "e",
@@ -141,16 +132,7 @@ fn only_self_later_and_runtime_function_attributes_reserve() {
                 span: source.span("R(1)", 0),
             },
         );
-        assert!(
-            !plan_variable(
-                &intrinsic_attribute,
-                PlannedRole::Parameter,
-                None,
-                None,
-                &ordinals
-            )
-            .requires_reservation(4)
-        );
+        assert!(!parameter_plan(&intrinsic_attribute, &ordinals).requires_reservation(4));
     }
     let _ = source.into_map();
 }
@@ -174,8 +156,15 @@ fn later_reference_reserves_but_lexical_binders_do_not() {
         reference("b", source.span("b", 0)),
     );
     assert!(
-        plan_variable(&forward, PlannedRole::Parameter, None, None, &ordinals)
-            .requires_reservation(0)
+        plan_variable(
+            NO_CALLS,
+            &forward,
+            PlannedRole::Parameter,
+            None,
+            None,
+            &ordinals
+        )
+        .requires_reservation(0)
     );
 
     let comprehension = parameter(
@@ -205,6 +194,7 @@ fn later_reference_reserves_but_lexical_binders_do_not() {
     );
     assert!(
         !plan_variable(
+            NO_CALLS,
             &comprehension,
             PlannedRole::Parameter,
             None,
@@ -214,7 +204,7 @@ fn later_reference_reserves_but_lexical_binders_do_not() {
         .requires_reservation(2)
     );
 
-    let mut derived = AttributeDependencyCollector::new(&ordinals);
+    let mut derived = AttributeDependencyCollector::new(NO_CALLS, &ordinals);
     derived.with_shadowed([VarName::new("i")], |collector| {
         collector.visit_expression(&reference("i", source.span("i", 1)));
     });
@@ -318,8 +308,15 @@ fn calculated_parameter_attributes_do_not_create_a_false_binding_cycle() {
     b.start = Some(reference("A", source.span("A", 1)));
 
     let variables = vec![
-        plan_variable(&a, PlannedRole::Algebraic, Some(&derived), None, &ordinals),
-        plan_variable(&b, PlannedRole::Parameter, None, None, &ordinals),
+        plan_variable(
+            NO_CALLS,
+            &a,
+            PlannedRole::Algebraic,
+            Some(&derived),
+            None,
+            &ordinals,
+        ),
+        plan_variable(NO_CALLS, &b, PlannedRole::Parameter, None, None, &ordinals),
     ];
     let full_components = rumoca_core::dependency_first_sccs(&[vec![1], vec![0]]).unwrap();
     assert!(full_components[0].recursive);

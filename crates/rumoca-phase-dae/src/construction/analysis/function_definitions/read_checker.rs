@@ -48,6 +48,10 @@ impl<'scope> DefinedValueReadChecker<'scope> {
 }
 
 impl FallibleExpressionVisitor for DefinedValueReadChecker<'_> {
+    /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) -> Result<(), Self::Error> {
+        Ok(())
+    }
     type Error = ToDaeError;
 
     fn visit_var_ref(

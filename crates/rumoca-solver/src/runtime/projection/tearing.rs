@@ -384,7 +384,7 @@ fn reduced_jacobian<M: ImplicitProjectionModel>(
         },
     };
     Ok(tangent_reduced_jacobian(
-        &exact,
+        exact,
         shape,
         tearing,
         certify_coordinates,
@@ -426,10 +426,10 @@ fn model_torn_tangent(
         for (index, (step, coefficient)) in steps.iter().zip(&coefficients).enumerate() {
             let value = -tangent(&seed, step.row)? / coefficient;
             seed[step.y_index] = value;
-            recovered[index * tears + column] = value;
+            recovered[column * steps.len() + index] = value;
         }
         for (row, &residual_row) in tearing.residual_rows.iter().enumerate() {
-            residual[row * tears + column] = tangent(&seed, residual_row)?;
+            residual[column * tears + row] = tangent(&seed, residual_row)?;
         }
         seed[tear] = 0.0;
         for step in steps {
@@ -447,7 +447,7 @@ fn model_torn_tangent(
 /// zero at a symmetric start, such as a squared norm at the origin) leaves the
 /// Newton system singular, and the block declines to its dense solve.
 fn tangent_reduced_jacobian(
-    exact: &rumoca_eval_solve::TornTangentJacobian,
+    mut exact: rumoca_eval_solve::TornTangentJacobian,
     (rows, columns): (usize, usize),
     tearing: &solve::BlockTearing,
     certify_coordinates: bool,
@@ -457,16 +457,19 @@ fn tangent_reduced_jacobian(
     } else {
         0
     };
-    let recovered = exact.recovered.get(..recovered_rows * columns)?;
+    exact.recovered.truncate(recovered_rows * columns);
     let finite = exact
         .residual
         .iter()
-        .chain(recovered)
+        .chain(&exact.recovered)
         .all(|value| value.is_finite());
-    if !finite || exact.residual.len() != rows * columns {
+    if !finite
+        || exact.residual.len() != rows * columns
+        || exact.recovered.len() != recovered_rows * columns
+    {
         return None;
     }
-    let residual = DMatrix::from_row_slice(rows, columns, &exact.residual);
+    let residual = DMatrix::from_vec(rows, columns, exact.residual);
     let vanished = residual
         .row_iter()
         .any(|row| row.iter().all(|value| *value == 0.0))
@@ -475,7 +478,7 @@ fn tangent_reduced_jacobian(
             .any(|column| column.iter().all(|value| *value == 0.0));
     (!vanished).then(|| ReducedJacobian {
         residual: super::BlockJacobian::dense(residual),
-        recovered: DMatrix::from_row_slice(recovered_rows, columns, recovered),
+        recovered: DMatrix::from_vec(recovered_rows, columns, exact.recovered),
     })
 }
 

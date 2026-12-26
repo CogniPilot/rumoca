@@ -18,6 +18,8 @@ pub fn try_eval_flat_expr_boolean(
         declared_enums: None,
         functions: &FxHashMap::default(),
         var_context: None,
+        // No functions here, so no call (and no shared call result) is evaluated.
+        call_results: &rumoca_core::WithoutCallResults,
     };
     ParamEvaluator::new(&param_ctx).eval_boolean(expr, None)
 }

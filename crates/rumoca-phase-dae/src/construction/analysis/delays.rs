@@ -53,6 +53,10 @@ impl ModelExpressionOwnerVisitor for DelayAnalyzer<'_> {
 }
 
 impl FallibleExpressionVisitor for DelayAnalyzer<'_> {
+    /// Each shared call is visited once as its own owner.
+    fn visit_call_result(&mut self, _: rumoca_core::CallResultId) -> Result<(), Self::Error> {
+        Ok(())
+    }
     type Error = ToDaeError;
 
     fn visit_expression(&mut self, expression: &Expression) -> Result<(), Self::Error> {

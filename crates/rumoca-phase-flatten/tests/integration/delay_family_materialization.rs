@@ -38,6 +38,11 @@ struct DelayCalls {
 }
 
 impl ExpressionVisitor for DelayCalls {
+    // This model has no record-valued call, so Flatten makes no shared call.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        unreachable!("no shared call expected, found {id:?}");
+    }
+
     fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
         if *function == BuiltinFunction::Delay {
             self.args.push(args.to_vec());

@@ -100,7 +100,8 @@ fn producer_counts(
         if matches!(equation.origin, flat::EquationOrigin::Connection { .. }) {
             continue;
         }
-        if let Ok(Some(plan)) = discrete_value_assignment(&equation.residual, roles, equation.span)
+        if let Ok(Some(plan)) =
+            discrete_value_assignment(flat, &equation.residual, roles, equation.span)
         {
             count(plan.target);
         }

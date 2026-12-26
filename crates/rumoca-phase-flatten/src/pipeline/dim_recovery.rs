@@ -156,7 +156,10 @@ pub(crate) fn infer_expr_dims(
             crate::postprocess::field_access_flat_path(base, field)
                 .and_then(|name| var_dims.get(&name).cloned())
         }
+        // A whole record value has no array dimensions of its own; its field
+        // reads are `FieldAccess` and are named by their flat path above.
         Expression::Tuple { .. }
+        | Expression::CallResult { .. }
         | Expression::Range { .. }
         | Expression::Index { .. }
         | Expression::Empty { .. } => None,

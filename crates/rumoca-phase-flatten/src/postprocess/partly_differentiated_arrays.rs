@@ -58,7 +58,11 @@ pub(crate) fn split_partly_differentiated_arrays(
     let mut operands = DerivativeOperands {
         binder_ids,
         translation_parameters,
-        ..Default::default()
+        calls: rumoca_core::CallResultWalk::new(&flat.call_results),
+        elements: FxHashMap::default(),
+        whole: FxHashSet::default(),
+        non_literal: FxHashSet::default(),
+        runtime_indices: FxHashMap::default(),
     };
     for equation in flat.equations.iter().chain(&flat.initial_equations) {
         operands.visit_expression(&equation.residual);
@@ -149,8 +153,9 @@ fn literal_indices(subscripts: &[Subscript]) -> Option<Vec<i64>> {
 /// The operands of `der` in the equations, by variable: the elements named
 /// by literal subscripts, the variables differentiated whole, and those with
 /// an element chosen by a subscript that is not a literal.
-#[derive(Default)]
-struct DerivativeOperands {
+struct DerivativeOperands<'t> {
+    /// A `der` in a shared call's arguments is reached through its field reads.
+    calls: rumoca_core::CallResultWalk<'t>,
     elements: FxHashMap<VarName, FxHashSet<Vec<i64>>>,
     whole: FxHashSet<VarName>,
     non_literal: FxHashSet<VarName>,
@@ -159,7 +164,7 @@ struct DerivativeOperands {
     translation_parameters: FxHashSet<VarName>,
 }
 
-impl DerivativeOperands {
+impl DerivativeOperands<'_> {
     fn record(&mut self, variable: VarName, subscripts: &[Subscript]) {
         if subscripts.is_empty() {
             self.whole.insert(variable);
@@ -190,7 +195,13 @@ impl DerivativeOperands {
     }
 }
 
-impl ExpressionVisitor for DerivativeOperands {
+impl ExpressionVisitor for DerivativeOperands<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
         if matches!(function, BuiltinFunction::Der)
             && let [
@@ -213,6 +224,11 @@ struct SubscriptReferences<'a> {
 }
 
 impl ExpressionVisitor for SubscriptReferences<'_> {
+    /// A subscript read through a shared call is not a static reference.
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {
+        self.has_other = true;
+    }
+
     fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
         if name
             .target_def_id()
@@ -262,7 +278,7 @@ fn keep_unmaterialized_families_whole(
             .iter()
             .filter(|family| !family.interiors_materialized())
         {
-            let mut names = NameCollector::default();
+            let mut names = NameCollector::new(&flat.call_results);
             names.visit_all(family.template.iter().flat_map(|template| &template.body));
             let rows = family
                 .materialized_rows()
@@ -274,12 +290,20 @@ fn keep_unmaterialized_families_whole(
     }
 }
 
-#[derive(Default)]
-struct NameCollector {
+struct NameCollector<'t> {
     names: FxHashSet<VarName>,
+    /// A name read in a shared call's arguments is read by its field reads.
+    calls: rumoca_core::CallResultWalk<'t>,
 }
 
-impl NameCollector {
+impl<'t> NameCollector<'t> {
+    fn new(calls: &'t flat::CallResults) -> Self {
+        Self {
+            names: FxHashSet::default(),
+            calls: rumoca_core::CallResultWalk::new(calls),
+        }
+    }
+
     fn visit_all<'a>(&mut self, expressions: impl IntoIterator<Item = &'a Expression>) {
         for expression in expressions {
             self.visit_expression(expression);
@@ -287,7 +311,13 @@ impl NameCollector {
     }
 }
 
-impl ExpressionVisitor for NameCollector {
+impl ExpressionVisitor for NameCollector<'_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
         self.names.insert(name.var_name().clone());
         self.walk_var_ref(name, subscripts);
@@ -657,6 +687,16 @@ fn selected(
 }
 
 impl ExpressionRewriter for SubscriptFolder<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_var_ref_expression(
         &mut self,
         name: &Reference,
@@ -706,6 +746,16 @@ struct ElementRewriter<'a> {
 }
 
 impl ExpressionRewriter for ElementRewriter<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_var_ref_expression(
         &mut self,
         name: &Reference,
@@ -735,6 +785,9 @@ impl ExpressionRewriter for ElementRewriter<'_> {
 }
 
 fn rewrite_model(flat: &mut flat::Model, rewriter: &mut ElementRewriter<'_>) {
+    for entry in flat.call_results.iter_mut() {
+        entry.call = rewriter.rewrite_expression(&entry.call);
+    }
     for equation in flat
         .equations
         .iter_mut()
@@ -772,8 +825,9 @@ fn rewrite_model(flat: &mut flat::Model, rewriter: &mut ElementRewriter<'_>) {
 /// its scalar rows, which are rewritten; the family groups whole-array rows
 /// and is dropped, so no later phase reads it as one owner of the array.
 fn drop_families_of_split_arrays(flat: &mut flat::Model, split: &FxHashMap<VarName, Vec<i64>>) {
+    let calls = &flat.call_results;
     let names_split = |family: &flat::StructuredEquationFamily, equations: &[flat::Equation]| {
-        let mut names = NameCollector::default();
+        let mut names = NameCollector::new(calls);
         names.visit_all(family.template.iter().flat_map(|template| &template.body));
         let rows = family
             .materialized_rows()

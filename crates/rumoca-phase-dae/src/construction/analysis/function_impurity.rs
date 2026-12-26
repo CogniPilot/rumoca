@@ -194,7 +194,7 @@ fn reject_impure_calls(
             *span,
         ));
     }
-    for child in expression_children(expression) {
+    for child in expression_children(flat, expression) {
         reject_impure_calls(child, flat, context)?;
     }
     Ok(())
@@ -263,6 +263,12 @@ impl RepeatableCalls<'_> {
 }
 
 impl rumoca_core::ExpressionVisitor for RepeatableCalls<'_> {
+    /// An argument may read a shared call; its call is checked like any other.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = rumoca_core::CallResultTable::call_result(self.flat, id) {
+            self.visit_expression(call);
+        }
+    }
     fn visit_function_call(
         &mut self,
         name: &rumoca_core::Reference,

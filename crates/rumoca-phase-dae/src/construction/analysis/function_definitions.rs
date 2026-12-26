@@ -398,7 +398,7 @@ impl FunctionDefinitions {
                 continue;
             };
             let mut references = Vec::new();
-            guard.collect_var_refs(&mut references);
+            guard.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
             let invariant = references.iter().all(|target| {
                 !reseeded.contains(target)
                     && generated
@@ -1458,7 +1458,7 @@ pub(super) fn reads_only_immutable(
     context: FunctionValidationContext<'_>,
 ) -> bool {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
     references.iter().all(|reference| {
         context.static_integers.contains_key(reference)
             || context.loop_binders.contains(reference)

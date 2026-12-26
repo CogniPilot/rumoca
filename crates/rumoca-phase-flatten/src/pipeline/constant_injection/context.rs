@@ -18,6 +18,11 @@ impl ConstantOccurrenceId {
 
 /// Context for flattening.
 pub(crate) struct Context {
+    /// The flat model's shared calls as of the last evaluation round, so a
+    /// binding that reads a field of one evaluates its call (MLS §7.2.3).
+    /// Entries are only added while variables are created and are otherwise
+    /// rewritten to equal values, so the copy taken per round stays exact.
+    pub(crate) call_results: rumoca_ir_flat::CallResults,
     pub(crate) declared_dimensions: std::sync::Arc<rumoca_eval_ast::eval::DeclaredDimensions>,
     /// Constant declarations by declaration identity, indexed on first use.
     pub(crate) declared_constants: std::cell::OnceCell<rumoca_ir_ast::DeclaredConstants>,

@@ -64,6 +64,7 @@ fn validate(
             // the exact policy boundary without relaxing effect admission.
             families: SelectedFamilies::mandatory(families),
             equations: &equations,
+            calls: &rumoca_core::WithoutCallResults,
             initialization: false,
             excluded: &HashSet::new(),
         },

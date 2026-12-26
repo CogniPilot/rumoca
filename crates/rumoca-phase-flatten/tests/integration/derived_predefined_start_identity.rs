@@ -86,7 +86,7 @@ fn assert_start_reads_only(
         .as_ref()
         .unwrap_or_else(|| panic!("`{variable_name}` retains its start expression"));
 
-    let mut calls = FunctionCallCollector::new();
+    let mut calls = FunctionCallCollector::new(model);
     calls.visit_expression(start);
     assert!(
         calls.names().is_empty(),
@@ -94,7 +94,7 @@ fn assert_start_reads_only(
         calls.names()
     );
 
-    let mut references = VarRefCollector::new();
+    let mut references = VarRefCollector::new(model);
     references.visit_expression(start);
     let spelled: Vec<_> = references.vars().iter().map(|name| name.as_str()).collect();
     assert_eq!(spelled, [expected_reference]);
@@ -132,7 +132,7 @@ fn resolved_record_modifications_remain_record_constant_values() {
         .start
         .as_ref()
         .expect("record field start is retained");
-    let mut calls = FunctionCallCollector::new();
+    let mut calls = FunctionCallCollector::new(&flat);
     calls.visit_expression(start);
     assert!(
         calls.names().is_empty(),

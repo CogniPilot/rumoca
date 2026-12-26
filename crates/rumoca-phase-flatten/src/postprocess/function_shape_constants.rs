@@ -157,6 +157,16 @@ impl FunctionShapeConstantMaterializer<'_> {
 }
 
 impl FallibleExpressionRewriter for FunctionShapeConstantMaterializer<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> Result<rumoca_core::Expression, Self::Error> {
+        Ok(rumoca_core::Expression::CallResult { id, span })
+    }
     type Error = FlattenError;
 
     fn rewrite_var_ref_expression(

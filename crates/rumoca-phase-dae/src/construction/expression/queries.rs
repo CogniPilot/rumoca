@@ -48,6 +48,9 @@ pub(in crate::construction) fn variable_attribute_expressions(
     .flatten()
 }
 
+/// Every model-level expression, each shared call once as its own owner. A
+/// walk over these that collects facts independent of where an expression
+/// sits passes [`OWNED_CALLS`], so a read of a call does not walk it again.
 pub(in crate::construction) fn all_model_expressions(
     flat: &flat::Model,
 ) -> impl Iterator<Item = &Expression> {
@@ -60,10 +63,32 @@ pub(in crate::construction) fn all_model_expressions(
                 .iter()
                 .map(|equation| &equation.residual),
         )
+        .chain(flat.call_results.iter().map(|(_, entry)| &entry.call))
 }
 
-pub(in crate::construction) fn expression_children(expression: &Expression) -> Vec<&Expression> {
+/// The call table of a walk whose owners include every shared call (see
+/// [`all_model_expressions`]): a read is a leaf, its call walked as an owner.
+pub(in crate::construction) struct OwnedCalls;
+
+impl rumoca_core::CallResultTable for OwnedCalls {
+    fn call_result(&self, _: rumoca_core::CallResultId) -> Option<&Expression> {
+        None
+    }
+}
+
+pub(in crate::construction) const OWNED_CALLS: &OwnedCalls = &OwnedCalls;
+
+/// The direct operands of `expression`. A read of a shared call has the call
+/// as its one operand, looked up in `calls`, so every caller says what a read
+/// means: the model (follow it), [`OWNED_CALLS`] (a leaf, its call walked as
+/// an owner) or [`crate::construction::FUNCTION_BODY_CALLS`] (refused).
+pub(in crate::construction) fn expression_children<'a>(
+    calls: &'a dyn rumoca_core::CallResultTable,
+    expression: &'a Expression,
+) -> Vec<&'a Expression> {
     match expression {
+        Expression::CallResult { id, .. } => calls.call_result(*id).into_iter().collect(),
+
         Expression::Binary { lhs, rhs, .. } => vec![lhs, rhs],
         Expression::Unary { rhs, .. } => vec![rhs],
         Expression::BuiltinCall { args, .. } | Expression::FunctionCall { args, .. } => {

@@ -30,7 +30,10 @@ use crate::{
 };
 use indexmap::IndexSet;
 
-use rumoca_core::{ExpressionVisitor, FallibleExpressionVisitor, Reference};
+use rumoca_core::{
+    CallResultId, CallResultTable, CallResultWalk, ExpressionVisitor, FallibleExpressionVisitor,
+    Reference,
+};
 
 pub enum StatementScope<'a> {
     ForStatement(&'a [ForIndex]),
@@ -328,19 +331,21 @@ pub trait FallibleStatementVisitor: FallibleExpressionVisitor {
 ///
 /// Usage:
 /// ```ignore
-/// let mut collector = FunctionCallCollector::new();
+/// let mut collector = FunctionCallCollector::new(&model);
 /// collector.visit_expression(&expr);
 /// let function_names = collector.into_names();
 /// ```
-pub struct FunctionCallCollector {
+pub struct FunctionCallCollector<'t> {
     names: IndexSet<String>,
+    calls: CallResultWalk<'t>,
 }
 
-impl FunctionCallCollector {
-    /// Create a new function call collector.
-    pub fn new() -> Self {
+impl<'t> FunctionCallCollector<'t> {
+    /// Create a collector that follows shared call results into `calls`.
+    pub fn new(calls: &'t dyn CallResultTable) -> Self {
         Self {
             names: IndexSet::new(),
+            calls: CallResultWalk::new(calls),
         }
     }
 
@@ -355,13 +360,13 @@ impl FunctionCallCollector {
     }
 }
 
-impl Default for FunctionCallCollector {
-    fn default() -> Self {
-        Self::new()
+impl ExpressionVisitor for FunctionCallCollector<'_> {
+    fn visit_call_result(&mut self, id: CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
     }
-}
 
-impl ExpressionVisitor for FunctionCallCollector {
     fn visit_function_call(
         &mut self,
         name: &rumoca_core::Reference,
@@ -409,7 +414,10 @@ impl Default for AlgorithmOutputCollector {
     }
 }
 
-impl ExpressionVisitor for AlgorithmOutputCollector {}
+impl ExpressionVisitor for AlgorithmOutputCollector {
+    /// Only assignment targets are outputs, and a call result is never one.
+    fn visit_call_result(&mut self, _id: CallResultId) {}
+}
 
 impl StatementVisitor for AlgorithmOutputCollector {
     fn visit_assignment(&mut self, comp: &ComponentReference, value: &Expression) {
@@ -449,15 +457,17 @@ impl StatementVisitor for AlgorithmOutputCollector {
 /// collector.visit_expression(&expr);
 /// let states = collector.into_states();
 /// ```
-pub struct StateVariableCollector {
+pub struct StateVariableCollector<'t> {
     states: IndexSet<VarName>,
+    calls: CallResultWalk<'t>,
 }
 
-impl StateVariableCollector {
-    /// Create a new state variable collector.
-    pub fn new() -> Self {
+impl<'t> StateVariableCollector<'t> {
+    /// Create a collector that follows shared call results into `calls`.
+    pub fn new(calls: &'t dyn CallResultTable) -> Self {
         Self {
             states: IndexSet::new(),
+            calls: CallResultWalk::new(calls),
         }
     }
 
@@ -472,13 +482,13 @@ impl StateVariableCollector {
     }
 }
 
-impl Default for StateVariableCollector {
-    fn default() -> Self {
-        Self::new()
+impl ExpressionVisitor for StateVariableCollector<'_> {
+    fn visit_call_result(&mut self, id: CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
     }
-}
 
-impl ExpressionVisitor for StateVariableCollector {
     fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
         if *function == BuiltinFunction::Der
             && let Some(Expression::VarRef { name, .. }) = args.first()
@@ -504,20 +514,31 @@ impl ExpressionVisitor for StateVariableCollector {
 /// ```ignore
 /// let contains = ContainsDerChecker::check(&expr);
 /// ```
-pub struct ContainsDerChecker {
+pub struct ContainsDerChecker<'t> {
     found: bool,
+    calls: CallResultWalk<'t>,
 }
 
-impl ContainsDerChecker {
-    /// Check if an expression contains any der() calls.
-    pub fn check(expr: &Expression) -> bool {
-        let mut checker = Self { found: false };
+impl<'t> ContainsDerChecker<'t> {
+    /// Check if an expression contains any der() calls, following shared
+    /// call results into `calls`.
+    pub fn check(expr: &Expression, calls: &'t dyn CallResultTable) -> bool {
+        let mut checker = Self {
+            found: false,
+            calls: CallResultWalk::new(calls),
+        };
         checker.visit_expression(expr);
         checker.found
     }
 }
 
-impl ExpressionVisitor for ContainsDerChecker {
+impl ExpressionVisitor for ContainsDerChecker<'_> {
+    fn visit_call_result(&mut self, id: CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_expression(&mut self, expr: &Expression) {
         // Short-circuit if we already found der()
         if !self.found {
@@ -548,24 +569,37 @@ impl ExpressionVisitor for ContainsDerChecker {
 /// let state_vars: IndexSet<VarName> = ...;
 /// let is_ode = ContainsDerOfStateChecker::check(&expr, &state_vars);
 /// ```
-pub struct ContainsDerOfStateChecker<'a> {
+pub struct ContainsDerOfStateChecker<'a, 't> {
     state_vars: &'a IndexSet<VarName>,
     found: bool,
+    calls: CallResultWalk<'t>,
 }
 
-impl<'a> ContainsDerOfStateChecker<'a> {
-    /// Check if an expression contains der() applied to a state variable.
-    pub fn check(expr: &Expression, state_vars: &'a IndexSet<VarName>) -> bool {
+impl<'a, 't> ContainsDerOfStateChecker<'a, 't> {
+    /// Check if an expression contains der() applied to a state variable,
+    /// following shared call results into `calls`.
+    pub fn check(
+        expr: &Expression,
+        state_vars: &'a IndexSet<VarName>,
+        calls: &'t dyn CallResultTable,
+    ) -> bool {
         let mut checker = Self {
             state_vars,
             found: false,
+            calls: CallResultWalk::new(calls),
         };
         checker.visit_expression(expr);
         checker.found
     }
 }
 
-impl ExpressionVisitor for ContainsDerOfStateChecker<'_> {
+impl ExpressionVisitor for ContainsDerOfStateChecker<'_, '_> {
+    fn visit_call_result(&mut self, id: CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
     fn visit_expression(&mut self, expr: &Expression) {
         // Short-circuit if we already found der(state)
         if !self.found {
@@ -595,19 +629,22 @@ impl ExpressionVisitor for ContainsDerOfStateChecker<'_> {
 ///
 /// Usage:
 /// ```ignore
-/// let mut collector = VarRefCollector::new();
+/// let mut collector = VarRefCollector::new(&model);
 /// collector.visit_expression(&expr);
 /// let vars = collector.into_vars();
 /// ```
-pub struct VarRefCollector {
+pub struct VarRefCollector<'t> {
     vars: IndexSet<VarName>,
+    calls: CallResultWalk<'t>,
 }
 
-impl VarRefCollector {
-    /// Create a new variable reference collector.
-    pub fn new() -> Self {
+impl<'t> VarRefCollector<'t> {
+    /// Create a collector that follows shared call results into `calls`, so
+    /// a variable read only by a shared call's arguments is still collected.
+    pub fn new(calls: &'t dyn CallResultTable) -> Self {
         Self {
             vars: IndexSet::new(),
+            calls: CallResultWalk::new(calls),
         }
     }
 
@@ -622,13 +659,13 @@ impl VarRefCollector {
     }
 }
 
-impl Default for VarRefCollector {
-    fn default() -> Self {
-        Self::new()
+impl ExpressionVisitor for VarRefCollector<'_> {
+    fn visit_call_result(&mut self, id: CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
     }
-}
 
-impl ExpressionVisitor for VarRefCollector {
     fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
         self.vars.insert(name.var_name().clone());
         self.walk_var_ref(name, subscripts);
@@ -703,7 +740,7 @@ mod tests {
             ],
         );
 
-        let mut collector = FunctionCallCollector::new();
+        let mut collector = FunctionCallCollector::new(&rumoca_core::WithoutCallResults);
         collector.visit_expression(&expr);
         let names = collector.into_names();
 
@@ -728,7 +765,7 @@ mod tests {
             span: rumoca_core::Span::DUMMY,
         };
 
-        let mut collector = StateVariableCollector::new();
+        let mut collector = StateVariableCollector::new(&rumoca_core::WithoutCallResults);
         collector.visit_expression(&expr);
         let states = collector.into_states();
 
@@ -747,7 +784,10 @@ mod tests {
             rhs: Box::new(make_var("y")),
             span: rumoca_core::Span::DUMMY,
         };
-        assert!(ContainsDerChecker::check(&with_der));
+        assert!(ContainsDerChecker::check(
+            &with_der,
+            &rumoca_core::WithoutCallResults
+        ));
 
         // Expression without der(): x + y
         let without_der = Expression::Binary {
@@ -756,11 +796,17 @@ mod tests {
             rhs: Box::new(make_var("y")),
             span: rumoca_core::Span::DUMMY,
         };
-        assert!(!ContainsDerChecker::check(&without_der));
+        assert!(!ContainsDerChecker::check(
+            &without_der,
+            &rumoca_core::WithoutCallResults
+        ));
 
         // Nested der(): f(der(x))
         let nested_der = make_func_call("f", vec![make_der("x")]);
-        assert!(ContainsDerChecker::check(&nested_der));
+        assert!(ContainsDerChecker::check(
+            &nested_der,
+            &rumoca_core::WithoutCallResults
+        ));
     }
 
     #[test]
@@ -778,7 +824,7 @@ mod tests {
             span: rumoca_core::Span::DUMMY,
         };
 
-        let mut collector = VarRefCollector::new();
+        let mut collector = VarRefCollector::new(&rumoca_core::WithoutCallResults);
         collector.visit_expression(&expr);
         let vars = collector.into_vars();
 

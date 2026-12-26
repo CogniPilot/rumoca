@@ -2,6 +2,7 @@
 import {scubaDiver} from './scuba-diver.mjs';
 import {trainingRigOverlay} from './training-rig-overlay.mjs';
 import {trainingCameraDrag} from './training-camera.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 
 const overviewLimit=768;
 
@@ -184,14 +185,14 @@ export async function trainingView(T,canvas,signal,onStatus=()=>{}){
       'Showing '+batch.indices.length.toLocaleString()+' of '+batch.rows.length.toLocaleString()+' divers':'';
   }
   let rateStart=performance.now(),rendered=0,fps;
-  function draw(now){
+  const draw=guardedFrame(now=>{
     if(signal.aborted)return;
     advance(now);interpolate(now);cameraPose();if(dirty)visible();
     renderer.render(scene,camera);
     rendered++;
     if(now-rateStart>=1000){fps=1000*rendered/(now-rateStart);rateStart=now;rendered=0;}
     raf=requestAnimationFrame(draw);
-  }
+  },error=>showPageError(error,{title:'The diver view stopped',part:true}));
   function overlayPose(){
     if(!diagnostics)return;
     diagnostics.clear();

@@ -873,6 +873,8 @@ struct RecordSelfReadChecker<'scope> {
 }
 
 impl ExpressionVisitor for RecordSelfReadChecker<'_> {
+    /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
     fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
         for subscript in subscripts {
             self.visit_subscript(subscript);

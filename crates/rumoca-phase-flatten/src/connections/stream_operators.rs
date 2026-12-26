@@ -632,8 +632,11 @@ fn indexed_endpoint_expression(
     })
 }
 
+/// A mixing expression is built from connector variables, never from a
+/// shared call; a stream operator in a call's arguments is rewritten once in
+/// its entry.
 fn contains_stream_operator(expression: &Expression) -> bool {
-    expression.contains_subexpression(|candidate| {
+    expression.contains_subexpression(&rumoca_core::WithoutCallResults, |candidate| {
         matches!(
             candidate,
             Expression::FunctionCall { name, .. }
@@ -771,6 +774,16 @@ fn concrete_stream_access(access: &StreamAccess, stream: VarName, span: Span) ->
 }
 
 impl FallibleExpressionRewriter for StreamOperatorRewriter {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> Result<rumoca_core::Expression, Self::Error> {
+        Ok(rumoca_core::Expression::CallResult { id, span })
+    }
     type Error = FlattenError;
 
     fn rewrite_expression(&mut self, expr: &Expression) -> Result<Expression, Self::Error> {
@@ -1260,6 +1273,9 @@ fn rewrite_variable_expressions(
     model: &mut flat::Model,
     rewriter: &mut StreamOperatorRewriter,
 ) -> Result<(), FlattenError> {
+    for entry in model.call_results.iter_mut() {
+        entry.call = rewriter.rewrite_expression(&entry.call)?;
+    }
     for variable in model.variables.values_mut() {
         rewrite_optional_expression(&mut variable.binding, rewriter)?;
         rewrite_optional_expression(&mut variable.start, rewriter)?;

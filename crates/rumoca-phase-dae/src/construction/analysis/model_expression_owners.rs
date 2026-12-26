@@ -187,6 +187,10 @@ mod tests {
     impl FallibleExpressionVisitor for MarkerVisitor {
         type Error = Infallible;
 
+        fn visit_call_result(&mut self, _: rumoca_core::CallResultId) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
         fn visit_expression(&mut self, expression: &Expression) -> Result<(), Self::Error> {
             if let Expression::Literal {
                 value: Literal::Integer(marker),

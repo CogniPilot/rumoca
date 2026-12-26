@@ -569,7 +569,7 @@ impl FoldScopes {
 
     fn reads_binder_expression(&self, expression: &Expression) -> bool {
         let mut references = Vec::new();
-        expression.collect_var_refs(&mut references);
+        expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
         references.iter().any(|reference| self.is_binder(reference))
     }
 

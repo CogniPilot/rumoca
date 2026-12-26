@@ -55,6 +55,7 @@ pub(super) fn validate_when_chains(
             // read there. OMC rejects the shape for the same reason
             // ("Argument 1 of pre must be a discrete expression").
             validate_condition_expression(
+                flat,
                 &branch.condition,
                 scope.expression_roles,
                 scope.states,
@@ -137,7 +138,7 @@ fn validate_when_equations(
             // `analyze_when_function_calls` proves the receivers; the call
             // itself is read like any other when-body value.
             flat::WhenEquation::FunctionCallOutputs { function, .. } => {
-                validate_clocked_temporal_expressions(function, scope.roles, clocked)?;
+                validate_clocked_temporal_expressions(scope.flat, function, scope.roles, clocked)?;
                 validate_read(function, scope, clocked)?;
             }
         }
@@ -152,6 +153,7 @@ fn validate_read(
     clocked: bool,
 ) -> Result<(), ToDaeError> {
     validate_when_expression(
+        scope.flat,
         expression,
         scope.expression_roles,
         scope.states,
@@ -169,14 +171,17 @@ fn validate_branch_condition(
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     clocked: bool,
 ) -> Result<(), ToDaeError> {
-    validate_when_condition_expression(
+    validate_condition_in_scope(
+        ConditionScope {
+            calls: scope.flat,
+            roles: scope.expression_roles,
+            states: scope.states,
+            constants: scope.constants,
+            when_clause: when_body_context(clocked),
+            enumeration_literals: Some(scope.model_values),
+        },
         condition,
-        scope.expression_roles,
-        scope.states,
-        scope.constants,
         sample_lattices,
-        clocked,
-        scope.model_values,
     )
 }
 
@@ -263,7 +268,7 @@ fn validate_assignment(
     validate_discrete_target(target, span, scope)?;
     // `previous(...)` names a coordinate, so its operand is proven against the
     // coordinate plan, not the expression catalog.
-    validate_clocked_temporal_expressions(value, scope.roles, clocked)?;
+    validate_clocked_temporal_expressions(scope.flat, value, scope.roles, clocked)?;
     validate_read(value, scope, clocked)
 }
 
@@ -290,6 +295,7 @@ fn validate_discrete_target(
 }
 
 fn validate_clocked_temporal_expressions(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     clocked: bool,
@@ -333,8 +339,8 @@ fn validate_clocked_temporal_expressions(
         }
         return Ok(());
     }
-    for child in expression_children(expression) {
-        validate_clocked_temporal_expressions(child, roles, clocked)?;
+    for child in expression_children(calls, expression) {
+        validate_clocked_temporal_expressions(calls, child, roles, clocked)?;
     }
     Ok(())
 }

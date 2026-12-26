@@ -13,7 +13,10 @@ use rumoca_ir_flat as flat;
 use crate::ast_lower;
 use crate::errors::FlattenError;
 use crate::functions;
-use crate::qualify::{ImportMap, QualifyOptions, qualify_expression_with_imports};
+use crate::qualify::{
+    ImportMap, QualifyOptions, SharedBaseIds, qualify_expression_with_imports, shared_base_key,
+};
+use crate::shared_calls::{self, SharedCallKey, SharedCallSink};
 use crate::source_spans::required_location_span;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
@@ -93,7 +96,7 @@ fn missing_instance_source_scope_error(
     }
 }
 
-fn instance_source_span(
+pub(crate) fn instance_source_span(
     instance: &ast::InstanceData,
     tree: &ast::ClassTree,
     context: &str,
@@ -206,6 +209,7 @@ pub(crate) fn create_flat_variable(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     imports: &VariableImportContext,
+    shared_calls: &mut SharedCallSink<'_>,
 ) -> Result<flat::Variable, FlattenError> {
     let name = rumoca_core::VarName::new(instance.qualified_name.to_flat_string());
     let source_span = instance_source_span(instance, tree, "flat variable")?;
@@ -231,14 +235,17 @@ pub(crate) fn create_flat_variable(
     // - Modification bindings (e.g., `body(useQuaternions=useQuaternions)`) reference
     //   variables in the lexical scope where the modification is written.
     //   This scope is tracked during instantiation (MLS §7.2.4).
-    let binding = qualify_variable_binding(VariableQualifyContext {
-        instance,
-        tree,
-        class_index,
-        imports,
-        prefix: &prefix,
-        opts,
-    })?;
+    let binding = qualify_variable_binding(
+        VariableQualifyContext {
+            instance,
+            tree,
+            class_index,
+            imports,
+            prefix: &prefix,
+            opts,
+        },
+        shared_calls,
+    )?;
 
     let component_ref =
         Some(instance.component_ref.clone().ok_or_else(|| {
@@ -402,7 +409,7 @@ struct VariableQualifyContext<'a, 'tree> {
     class_index: &'a ast::ClassDefIndex<'tree>,
     imports: &'a VariableImportContext,
     prefix: &'a ast::QualifiedName,
-    opts: QualifyOptions,
+    opts: QualifyOptions<'a>,
 }
 
 struct QualifiedVariableAttributes {
@@ -455,6 +462,7 @@ fn qualify_variable_attribute(
             &qualified,
             ast_lower::LoweringContext {
                 instance_name: None,
+                shared_bases: None,
                 predefined_string_declaration: ctx.class_index.predefined().string(),
                 predefined_intrinsics: ctx.class_index.predefined().intrinsics(),
             },
@@ -495,6 +503,7 @@ fn broadcast_attribute(
 
 fn qualify_variable_binding(
     ctx: VariableQualifyContext<'_, '_>,
+    shared_calls: &mut SharedCallSink<'_>,
 ) -> Result<Option<rumoca_core::Expression>, FlattenError> {
     let Some(expr) = ctx
         .instance
@@ -504,12 +513,82 @@ fn qualify_variable_binding(
     else {
         return Ok(None);
     };
-    if ctx.instance.binding_from_modification
-        && !references_declaration_component(ctx.instance, ctx.class_index, expr)
-    {
-        return qualify_modification_binding(ctx, expr).map(Some);
+    let from_modification = ctx.instance.binding_from_modification
+        && !references_declaration_component(ctx.instance, ctx.class_index, expr);
+    let mut shared = SharedBaseIds::default();
+    let bases = shared_calls::call_bases(expr);
+    if !bases.is_empty() {
+        // The same prefix and scope the binding itself is qualified in
+        // (`qualify_modification_binding`, `qualify_declaration_binding`).
+        let (prefix, source_scope) = if from_modification {
+            (
+                modification_binding_prefix(
+                    ctx.instance,
+                    ctx.tree,
+                    ctx.imports.binding_scope.as_ref(),
+                )?,
+                ctx.imports.binding_scope.as_ref(),
+            )
+        } else {
+            (ctx.prefix.clone(), Some(&ctx.imports.declaration_scope))
+        };
+        let prefix = prefix.to_flat_string();
+        let source_scope = source_scope.map(ast::QualifiedName::to_flat_string);
+        for base in bases {
+            // A projected field belongs to the record component the binding
+            // was written for, however deep it sits: `o.part.x` and `o.w`
+            // both read the one call of `o = g(u)`. A call read inside a
+            // larger expression belongs to this variable's own scope.
+            let owner = shared_calls::projection_depth(expr, &base)
+                .and_then(|depth| {
+                    let path = &shared_calls.field_path;
+                    path.len()
+                        .checked_sub(depth)
+                        .and_then(|end| path.prefix(end))
+                })
+                .map(|owner| owner.to_flat_string());
+            let receiver_scope = owner
+                .clone()
+                .unwrap_or_else(|| shared_calls.receiver_scope.clone());
+            let record =
+                rumoca_core::VarName::new(owner.unwrap_or_else(|| ctx.prefix.to_flat_string()));
+            let key = SharedCallKey {
+                base: Arc::clone(&base),
+                prefix: prefix.clone(),
+                from_modification,
+                source_scope: source_scope.clone(),
+                binding_scope: shared_calls.binding_scope,
+                receiver_scope,
+            };
+            let id = shared_calls.entry(key, record, |call| {
+                qualify_binding(ctx, call, from_modification, &SharedBaseIds::default())
+            })?;
+            shared.insert(shared_base_key(&base), id);
+        }
     }
-    qualify_declaration_binding(ctx, expr).map(Some)
+    qualify_binding(ctx, expr, from_modification, &shared).map(Some)
+}
+
+/// `expr` qualified and lowered in the scope its binding was written in,
+/// reading each base in `shared` through its entry.
+fn qualify_binding(
+    ctx: VariableQualifyContext<'_, '_>,
+    expr: &ast::Expression,
+    from_modification: bool,
+    shared: &SharedBaseIds,
+) -> Result<rumoca_core::Expression, FlattenError> {
+    let ctx = VariableQualifyContext {
+        opts: QualifyOptions {
+            shared_bases: shared_calls::shared(shared),
+            ..ctx.opts
+        },
+        ..ctx
+    };
+    if from_modification {
+        qualify_modification_binding(ctx, expr)
+    } else {
+        qualify_declaration_binding(ctx, expr)
+    }
 }
 
 fn references_declaration_component(
@@ -578,6 +657,7 @@ fn qualify_modification_binding(
             &qualified,
             ast_lower::LoweringContext {
                 instance_name: None,
+                shared_bases: ctx.opts.shared_bases,
                 predefined_string_declaration: ctx.class_index.predefined().string(),
                 predefined_intrinsics: ctx.class_index.predefined().intrinsics(),
             },
@@ -609,6 +689,7 @@ fn qualify_declaration_binding(
             &qualified,
             ast_lower::LoweringContext {
                 instance_name: None,
+                shared_bases: ctx.opts.shared_bases,
                 predefined_string_declaration: ctx.class_index.predefined().string(),
                 predefined_intrinsics: ctx.class_index.predefined().intrinsics(),
             },
@@ -677,8 +758,36 @@ impl rumoca_ir_ast::Visitor for ValueComponentImportShadows<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared_calls::SharedCalls;
     use rumoca_ir_ast as ast;
     use std::sync::Arc;
+
+    /// Create one variable with nothing shared yet.
+    fn create_alone(
+        instance: &ast::InstanceData,
+        tree: &ast::ClassTree,
+        class_index: &ast::ClassDefIndex<'_>,
+        imports: &VariableImportContext,
+    ) -> Result<flat::Variable, FlattenError> {
+        let mut calls = SharedCalls::default();
+        let mut entries = flat::CallResults::default();
+        let mut sink = SharedCallSink {
+            calls: &mut calls,
+            entries: &mut entries,
+            binding_scope: rumoca_core::InstanceId(0),
+            receiver_scope: String::new(),
+            field_path: instance.qualified_name.to_component_path(),
+            created: Vec::new(),
+        };
+        create_flat_variable(
+            instance,
+            instance.type_id,
+            tree,
+            class_index,
+            imports,
+            &mut sink,
+        )
+    }
 
     fn test_tree() -> ast::ClassTree {
         let mut tree = ast::ClassTree::new();
@@ -805,8 +914,7 @@ mod tests {
             ..VariableImportContext::default()
         };
         let class_index = ast::ClassDefIndex::from_tree(&tree);
-        let flat =
-            create_flat_variable(&instance, instance.type_id, &tree, &class_index, &imports)?;
+        let flat = create_alone(&instance, &tree, &class_index, &imports)?;
         assert_eq!(
             flat.component_ref
                 .as_ref()
@@ -861,8 +969,8 @@ mod tests {
             ..VariableImportContext::default()
         };
         let class_index = ast::ClassDefIndex::from_tree(&tree);
-        let flat = create_flat_variable(&instance, instance.type_id, &tree, &class_index, &imports)
-            .expect("flat variable");
+        let flat = create_alone(&instance, &tree, &class_index, &imports).expect("flat variable");
+
         let max = flat.max.expect("max");
         match max {
             rumoca_core::Expression::VarRef {

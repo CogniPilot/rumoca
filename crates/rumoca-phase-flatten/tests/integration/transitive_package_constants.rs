@@ -44,6 +44,11 @@ struct ConstantUseCollector {
 }
 
 impl ExpressionVisitor for ConstantUseCollector {
+    // This model has no record-valued call, so Flatten makes no shared call.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        unreachable!("no shared call expected, found {id:?}");
+    }
+
     fn visit_expression(&mut self, expression: &rumoca_core::Expression) {
         if let rumoca_core::Expression::Literal {
             value: rumoca_core::Literal::Real(value),

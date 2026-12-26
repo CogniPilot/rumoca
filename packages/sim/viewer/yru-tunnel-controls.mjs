@@ -1,3 +1,5 @@
+import {guardedFrame} from './frame-errors.mjs';
+
 function fanAudio(){
   let ctx,tone,filter,volume;
   return {
@@ -44,8 +46,9 @@ export async function installTunnelControls({el,rig,rotors,draw,visibility,loadI
     }
     if(visible&&rpm>0)for(const rotor of rotors)rotor.rotation.x+=rpm*dt*2*Math.PI/600;
     if(visible)draw();
-    if(!frame&&visible&&fan.checked)frame=requestAnimationFrame(t=>{frame=0;update(t);});
+    if(!frame&&visible&&fan.checked)frame=requestAnimationFrame(updateFrame);
   }
+  const updateFrame=guardedFrame(time=>{frame=0;update(time);});
   function input(){update(performance.now(),true);}
   function mode(){
     if(fan.checked){rpm=0;jet=0;}

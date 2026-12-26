@@ -495,11 +495,12 @@ fn whole_torn_directional_owner_preserves_faults_and_recovers_without_source_ret
     assert_eq!(backend.source.calls.get(), 0);
 }
 
-/// A backend that binds the issued tangent rows answers the tear Jacobian
-/// with one call of that schedule per point: the per-row values, and never a
-/// call of the compiled JVP owner the per-row tangent would sweep.
+/// A backend that binds the issued tangent rows answers the tear Jacobian of
+/// this block, one tear over one causal step, with one call per point: the
+/// per-row values, and never a call of the compiled JVP owner the per-row
+/// tangent would sweep.
 #[test]
-fn the_tear_jacobian_is_read_from_one_issued_schedule_call_per_point() {
+fn a_lone_tear_jacobian_is_read_from_one_issued_schedule_call() {
     let model = model();
     let backend = Rc::new(IssuingBackend {
         native_calls: Rc::default(),

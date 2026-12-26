@@ -134,7 +134,7 @@ pub(in crate::construction) fn equation_partition<'flat>(
     if let Some(plans) = discrete_element_assignments(flat, &equation.residual, roles) {
         return Ok(EquationPartition::DiscreteElements(plans));
     }
-    if let Some(plan) = discrete_value_assignment(&equation.residual, roles, equation.span)? {
+    if let Some(plan) = discrete_value_assignment(flat, &equation.residual, roles, equation.span)? {
         return Ok(EquationPartition::DiscreteValue(plan));
     }
     let Expression::Binary {
@@ -728,6 +728,7 @@ fn discrete_value_base_reference<'flat>(
 }
 
 pub(in crate::construction) fn discrete_value_assignment<'flat>(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &'flat Expression,
     roles: &HashMap<VarName, PlannedRole>,
     owner: Span,
@@ -739,7 +740,7 @@ pub(in crate::construction) fn discrete_value_assignment<'flat>(
             rhs,
             ..
         } => {
-            if !assignment_side_mentions_discrete_value(lhs, roles) {
+            if !assignment_side_mentions_discrete_value(calls, lhs, roles) {
                 return Ok(None);
             }
             let Expression::VarRef {
@@ -766,10 +767,13 @@ pub(in crate::construction) fn discrete_value_assignment<'flat>(
             else_branch,
             span,
         } => {
-            let fallback = discrete_value_assignment(else_branch, roles, owner)?;
+            let fallback = discrete_value_assignment(calls, else_branch, roles, owner)?;
             let mut branch_plans = Vec::with_capacity(branches.len());
             for (condition, branch) in branches {
-                branch_plans.push((condition, discrete_value_assignment(branch, roles, owner)?));
+                branch_plans.push((
+                    condition,
+                    discrete_value_assignment(calls, branch, roles, owner)?,
+                ));
             }
             if fallback.is_none() && branch_plans.iter().all(|(_, plan)| plan.is_none()) {
                 return Ok(None);
@@ -808,7 +812,7 @@ pub(in crate::construction) fn discrete_value_assignment<'flat>(
                 ordered_scalar_self_dependencies: false,
             }))
         }
-        _ if expression_mentions_discrete_value(expression, roles) => {
+        _ if expression_mentions_discrete_value(calls, expression, roles) => {
             Err(invalid_discrete_lhs(owner))
         }
         _ => Ok(None),
@@ -816,13 +820,14 @@ pub(in crate::construction) fn discrete_value_assignment<'flat>(
 }
 
 pub(in crate::construction) fn structured_discrete_assignments<'flat>(
+    calls: &dyn rumoca_core::CallResultTable,
     bodies: &'flat [Expression],
     roles: &HashMap<VarName, PlannedRole>,
     owner: Span,
 ) -> Result<Option<Vec<DiscreteValueAssignmentPlan<'flat>>>, ToDaeError> {
     let assignments = bodies
         .iter()
-        .map(|body| discrete_value_assignment(body, roles, owner))
+        .map(|body| discrete_value_assignment(calls, body, roles, owner))
         .collect::<Result<Vec<_>, _>>()?;
     if assignments.iter().all(Option::is_none) {
         return Ok(None);
@@ -843,17 +848,19 @@ pub(in crate::construction) fn structured_discrete_assignments<'flat>(
 }
 
 fn expression_mentions_discrete_value(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
 ) -> bool {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(calls, &mut references);
     references
         .iter()
         .any(|name| matches!(roles.get(name), Some(PlannedRole::DiscreteValue)))
 }
 
 fn assignment_side_mentions_discrete_value(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
 ) -> bool {
@@ -862,11 +869,11 @@ fn assignment_side_mentions_discrete_value(
             matches!(roles.get(name.var_name()), Some(PlannedRole::DiscreteValue))
         }
         Expression::Index { base, .. } | Expression::Unary { rhs: base, .. } => {
-            assignment_side_mentions_discrete_value(base, roles)
+            assignment_side_mentions_discrete_value(calls, base, roles)
         }
         Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => elements
             .iter()
-            .any(|value| assignment_side_mentions_discrete_value(value, roles)),
+            .any(|value| assignment_side_mentions_discrete_value(calls, value, roles)),
         Expression::If {
             branches,
             else_branch,
@@ -874,10 +881,10 @@ fn assignment_side_mentions_discrete_value(
         } => {
             branches
                 .iter()
-                .any(|(_, value)| assignment_side_mentions_discrete_value(value, roles))
-                || assignment_side_mentions_discrete_value(else_branch, roles)
+                .any(|(_, value)| assignment_side_mentions_discrete_value(calls, value, roles))
+                || assignment_side_mentions_discrete_value(calls, else_branch, roles)
         }
-        _ => expression_mentions_discrete_value(expression, roles),
+        _ => expression_mentions_discrete_value(calls, expression, roles),
     }
 }
 
@@ -1020,6 +1027,8 @@ fn collect_assignment_target_names<'flat>(
         | Expression::ArrayComprehension { .. }
         | Expression::Range { .. }
         | Expression::FieldAccess { .. }
+        // A shared call's value, like the call it reads, is no target.
+        | Expression::CallResult { .. }
         | Expression::Empty { .. } => {}
     }
 }
@@ -1079,17 +1088,18 @@ pub(super) fn defined_discrete_targets(
         // target is only the side the solved form assigns; a connection row
         // (`a - b`) defines the other side just as much, and dropping it would
         // count the equation without counting its unknown.
-        targets.extend(discrete_references(&equation.residual, roles));
+        targets.extend(discrete_references(flat, &equation.residual, roles));
     }
     Ok(targets)
 }
 
 fn discrete_references(
+    flat: &flat::Model,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
 ) -> Vec<VarName> {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(flat, &mut references);
     references.retain(|name| {
         matches!(
             roles.get(name),

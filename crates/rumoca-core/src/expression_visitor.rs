@@ -1,6 +1,6 @@
 use crate::{
-    BuiltinFunction, ComprehensionIndex, Expression, Literal, OpBinary, OpUnary, Reference,
-    StringConversionFormat, Subscript,
+    BuiltinFunction, CallResultId, ComprehensionIndex, Expression, Literal, OpBinary, OpUnary,
+    Reference, StringConversionFormat, Subscript,
 };
 
 #[derive(Clone, Copy)]
@@ -54,6 +54,7 @@ pub trait ExpressionVisitor {
             } => self.visit_index(base, subscripts),
             Expression::FieldAccess { base, field, .. } => self.visit_field_access(base, field),
             Expression::Empty { .. } => {}
+            Expression::CallResult { id, .. } => self.visit_call_result(*id),
         }
     }
 
@@ -190,6 +191,12 @@ pub trait ExpressionVisitor {
     fn visit_field_access(&mut self, base: &Expression, _field: &str) {
         self.visit_expression(base);
     }
+
+    /// A shared call's result (MLS §7.2.3). Deliberately without a default:
+    /// the call and its arguments live once in the owning model, not inside
+    /// this expression, so every walker must say whether it follows the
+    /// entry (and through which model) or why it may not occur here.
+    fn visit_call_result(&mut self, id: CallResultId);
 }
 
 pub trait FallibleExpressionVisitor {
@@ -240,6 +247,7 @@ pub trait FallibleExpressionVisitor {
             } => self.visit_index(base, subscripts),
             Expression::FieldAccess { base, field, .. } => self.visit_field_access(base, field),
             Expression::Empty { .. } => Ok(()),
+            Expression::CallResult { id, .. } => self.visit_call_result(*id),
         }
     }
 
@@ -403,4 +411,7 @@ pub trait FallibleExpressionVisitor {
     fn visit_field_access(&mut self, base: &Expression, _field: &str) -> Result<(), Self::Error> {
         self.visit_expression(base)
     }
+
+    /// See [`ExpressionVisitor::visit_call_result`]: no default on purpose.
+    fn visit_call_result(&mut self, id: CallResultId) -> Result<(), Self::Error>;
 }

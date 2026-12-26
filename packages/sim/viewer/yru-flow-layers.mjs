@@ -1,5 +1,6 @@
 import T from './vendor/three-browser.mjs';
 import {flowParticleMaterial} from './wreck-particle-material.mjs';
+import {guardedFrame} from './frame-errors.mjs';
 
 const tint=new T.Color();
 function rgb(value,lo,hi){
@@ -62,7 +63,8 @@ export function flowLayers(root,el,draw){
     }
     draw();schedule();
   }
-  function schedule(){if(!frame&&visible&&!document.hidden&&data&&(particles.visible&&data.tracks.length||playing&&data.wake.length))frame=requestAnimationFrame(tick);}
+  const tickFrame=guardedFrame(tick);
+  function schedule(){if(!frame&&visible&&!document.hidden&&data&&(particles.visible&&data.tracks.length||playing&&data.wake.length))frame=requestAnimationFrame(tickFrame);}
   function toggles(){
     tracks.visible=el('paper-streams').checked;particles.visible=el('air-particles').checked;wake.visible=el('air-wake').checked;
     el('wake-control').hidden=!wake.visible;el('air-plane').hidden=!el('air-section').value;

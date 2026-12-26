@@ -67,7 +67,7 @@ fn the_backend_compiles_an_issued_tangent_schedule_over_its_own_slots() {
         let total = schedule.slots().total;
         assert!(total > y.len(), "the slots extend the solver Y");
         let compiled = backend
-            .compile_issued_assignment_rows(schedule.rows())
+            .compile_issued_assignment_rows(schedule.column())
             .expect("the issued rows compile over their own slots");
         let mut model_y = y.clone();
         let refused = compiled

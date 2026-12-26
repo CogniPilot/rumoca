@@ -243,7 +243,8 @@ pub(in crate::construction) fn discrete_connection_ranks(
         if matches!(equation.origin, flat::EquationOrigin::Connection { .. }) {
             continue;
         }
-        if let Ok(Some(plan)) = discrete_value_assignment(&equation.residual, roles, equation.span)
+        if let Ok(Some(plan)) =
+            discrete_value_assignment(flat, &equation.residual, roles, equation.span)
         {
             producers.insert(plan.target.clone());
         }

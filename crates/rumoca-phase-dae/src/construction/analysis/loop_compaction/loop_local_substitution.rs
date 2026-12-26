@@ -344,7 +344,7 @@ pub(super) fn expression_dependencies_change(
     statements: &[rumoca_core::Statement],
 ) -> bool {
     let mut references = Vec::new();
-    expression.collect_var_refs(&mut references);
+    expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
     references
         .iter()
         .any(|reference| statements_write_value_named(statements, reference))
@@ -557,6 +557,16 @@ pub(super) struct LocalSubstitution<'a> {
 }
 
 impl ExpressionRewriter for LocalSubstitution<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_var_ref_expression(
         &mut self,
         name: &Reference,
@@ -583,6 +593,8 @@ pub(in crate::construction::analysis) fn statements_read_name(
         found: bool,
     }
     impl rumoca_core::ExpressionVisitor for Finder<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             self.found |= reference_reads_name(reference, self.name);
             self.walk_var_ref(reference, subscripts);
@@ -615,6 +627,8 @@ fn statement_segments_read_count(segments: &[&[rumoca_core::Statement]], name: &
         count: usize,
     }
     impl rumoca_core::ExpressionVisitor for Counter<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             if self.count < 2 && reference_reads_name(reference, self.name) {
                 self.count += 1;
@@ -651,6 +665,8 @@ pub(super) fn statements_read_nonrewritable_name(
         found: bool,
     }
     impl rumoca_core::ExpressionVisitor for Finder<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             self.found |= reference_reads_name(reference, self.name)
                 && (reference.var_name() != self.name || !subscripts.is_empty());
@@ -672,6 +688,8 @@ pub(super) fn expression_reads_name(expression: &Expression, name: &VarName) -> 
         found: bool,
     }
     impl rumoca_core::ExpressionVisitor for Finder<'_> {
+        /// A read is a leaf: function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
         fn visit_var_ref(&mut self, reference: &Reference, subscripts: &[Subscript]) {
             self.found |= reference_reads_name(reference, self.name);
             self.walk_var_ref(reference, subscripts);
@@ -898,6 +916,8 @@ fn binder_slice_gain(
     shapes: &ShapeEnvironment,
 ) -> Option<SliceGain> {
     match expression {
+        // Function bodies hold no shared call (see `FUNCTION_BODY_CALLS`).
+        Expression::CallResult { .. } => None,
         Expression::VarRef {
             name, subscripts, ..
         } => {
@@ -1399,6 +1419,16 @@ struct BinderSliceReplacement<'a> {
 }
 
 impl ExpressionRewriter for BinderSliceReplacement<'_> {
+    /// The read of a shared call keeps pointing at its entry: function
+    /// bodies never hold one, and a model pass rewrites each entry once with
+    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    fn rewrite_call_result(
+        &mut self,
+        id: rumoca_core::CallResultId,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::CallResult { id, span }
+    }
     fn rewrite_expression(&mut self, expression: &Expression) -> Expression {
         if matches!(
             expression,

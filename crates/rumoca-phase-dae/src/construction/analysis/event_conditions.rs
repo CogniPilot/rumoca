@@ -9,6 +9,7 @@ use super::*;
 /// enumeration literals through the literal catalog, so they may compare
 /// against `E.lit` (MLS §4.9.5) the same way a plain equation may.
 pub(super) fn validate_condition_expression(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -16,54 +17,51 @@ pub(super) fn validate_condition_expression(
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     enumeration_literals: &ShapeEnvironment,
 ) -> Result<(), ToDaeError> {
-    validate_condition_expression_in_context(
+    validate_condition_in_scope(
+        ConditionScope {
+            calls,
+            roles,
+            states,
+            constants,
+            when_clause: PreContext::Continuous,
+            enumeration_literals: Some(enumeration_literals),
+        },
         expression,
-        roles,
-        states,
-        constants,
         sample_lattices,
-        PreContext::Continuous,
-        Some(enumeration_literals),
     )
 }
 
-/// Validate a condition a when-clause *body* evaluates.
+/// What a condition is validated against: the reads it may make, the `pre()`
+/// rule of where it is evaluated, and the literal catalog it compares with.
 ///
-/// These are the guards of if-equations and assertions written inside the body,
-/// which the event instant reaches only after the clause has already activated.
-/// MLS §3.7.5 therefore admits `pre()` of a continuous coordinate in them for
-/// the same reason it admits one in the body's definitions. The clause's own
-/// activation condition is a different context and uses
-/// [`validate_condition_expression`].
-pub(super) fn validate_when_condition_expression(
+/// A guard of an if-equation or assertion inside a when-clause *body* is
+/// reached only after the clause has activated, so MLS §3.7.5 admits `pre()` of
+/// a continuous coordinate in it (`when_body_context`); the clause's own
+/// activation condition keeps the continuous rule
+/// ([`validate_condition_expression`]).
+#[derive(Clone, Copy)]
+pub(super) struct ConditionScope<'a> {
+    pub(super) calls: &'a dyn rumoca_core::CallResultTable,
+    pub(super) roles: &'a HashMap<VarName, PlannedRole>,
+    pub(super) states: &'a HashSet<VarName>,
+    pub(super) constants: &'a EvalContext,
+    pub(super) when_clause: PreContext,
+    pub(super) enumeration_literals: Option<&'a ShapeEnvironment>,
+}
+
+pub(super) fn validate_condition_in_scope(
+    scope: ConditionScope<'_>,
     expression: &Expression,
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    constants: &EvalContext,
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
-    clocked: bool,
-    enumeration_literals: &ShapeEnvironment,
 ) -> Result<(), ToDaeError> {
-    validate_condition_expression_in_context(
-        expression,
+    let ConditionScope {
+        calls,
         roles,
         states,
         constants,
-        sample_lattices,
-        when_body_context(clocked),
-        Some(enumeration_literals),
-    )
-}
-
-fn validate_condition_expression_in_context(
-    expression: &Expression,
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    constants: &EvalContext,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
-    when_clause: PreContext,
-    enumeration_literals: Option<&ShapeEnvironment>,
-) -> Result<(), ToDaeError> {
+        when_clause,
+        enumeration_literals,
+    } = scope;
     match expression {
         Expression::BuiltinCall {
             function: BuiltinFunction::Initial,
@@ -98,39 +96,15 @@ fn validate_condition_expression_in_context(
             op: OpUnary::Not,
             rhs,
             ..
-        } => validate_condition_expression_in_context(
-            rhs,
-            roles,
-            states,
-            constants,
-            sample_lattices,
-            when_clause,
-            enumeration_literals,
-        ),
+        } => validate_condition_in_scope(scope, rhs, sample_lattices),
         Expression::Binary {
             op: OpBinary::And | OpBinary::Or,
             lhs,
             rhs,
             ..
         } => {
-            validate_condition_expression_in_context(
-                lhs,
-                roles,
-                states,
-                constants,
-                sample_lattices,
-                when_clause,
-                enumeration_literals,
-            )?;
-            validate_condition_expression_in_context(
-                rhs,
-                roles,
-                states,
-                constants,
-                sample_lattices,
-                when_clause,
-                enumeration_literals,
-            )
+            validate_condition_in_scope(scope, lhs, sample_lattices)?;
+            validate_condition_in_scope(scope, rhs, sample_lattices)
         }
         // MLS §8.5 states the vector form as one of the two ways to enable a
         // `when` during initialization — "`when initial() then` or
@@ -141,19 +115,12 @@ fn validate_condition_expression_in_context(
         // reach lowering with no collected clock lattice.
         Expression::Array { elements, .. } => {
             for element in elements {
-                validate_condition_expression_in_context(
-                    element,
-                    roles,
-                    states,
-                    constants,
-                    sample_lattices,
-                    when_clause,
-                    enumeration_literals,
-                )?;
+                validate_condition_in_scope(scope, element, sample_lattices)?;
             }
             Ok(())
         }
         _ => validate_expression_in_context_with_literals(
+            calls,
             expression,
             roles,
             states,
@@ -164,6 +131,7 @@ fn validate_condition_expression_in_context(
 }
 
 pub(super) fn validate_algorithm_condition(
+    calls: &dyn rumoca_core::CallResultTable,
     expression: &Expression,
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
@@ -189,24 +157,31 @@ pub(super) fn validate_algorithm_condition(
             op: OpUnary::Not,
             rhs,
             ..
-        } => validate_algorithm_condition(rhs, roles, states, constants, sample_lattices),
+        } => validate_algorithm_condition(calls, rhs, roles, states, constants, sample_lattices),
         Expression::Binary {
             op: OpBinary::And | OpBinary::Or,
             lhs,
             rhs,
             ..
         } => {
-            validate_algorithm_condition(lhs, roles, states, constants, sample_lattices)?;
-            validate_algorithm_condition(rhs, roles, states, constants, sample_lattices)
+            validate_algorithm_condition(calls, lhs, roles, states, constants, sample_lattices)?;
+            validate_algorithm_condition(calls, rhs, roles, states, constants, sample_lattices)
         }
         // Same MLS §8.5 vector activation, reached through `lower_algorithm_when`.
         Expression::Array { elements, .. } => {
             for element in elements {
-                validate_algorithm_condition(element, roles, states, constants, sample_lattices)?;
+                validate_algorithm_condition(
+                    calls,
+                    element,
+                    roles,
+                    states,
+                    constants,
+                    sample_lattices,
+                )?;
             }
             Ok(())
         }
-        _ => validate_expression(expression, roles, states),
+        _ => validate_expression(calls, expression, roles, states),
     }
 }
 

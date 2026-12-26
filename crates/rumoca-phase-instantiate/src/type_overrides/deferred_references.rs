@@ -117,6 +117,26 @@ struct DynamicExpressionTargetResolver<'a> {
 }
 
 impl ExpressionTransformer for DynamicExpressionTargetResolver<'_> {
+    /// A child that holds no reference this resolver would change stays the
+    /// same `Arc`. Instantiation shares one `Arc` of a record binding's call
+    /// among the record's field bindings (MLS §7.2.3), and copying it here
+    /// would give every field its own call.
+    fn transform_arc(
+        &mut self,
+        mut arc: std::sync::Arc<ast::Expression>,
+    ) -> std::sync::Arc<ast::Expression> {
+        if self.error.is_some() || !self.resolves_any(&arc) {
+            return arc;
+        }
+        let Some(slot) = std::sync::Arc::get_mut(&mut arc) else {
+            return std::sync::Arc::new(self.transform_expression((*arc).clone()));
+        };
+        let placeholder = ast::Expression::Empty { span: slot.span() };
+        let taken = std::mem::replace(slot, placeholder);
+        *slot = self.transform_expression(taken);
+        arc
+    }
+
     fn transform_component_ref_inner(
         &mut self,
         mut reference: ast::ComponentReference,
@@ -178,6 +198,26 @@ impl DynamicExpressionTargetResolver<'_> {
             selected_component_types,
             error: None,
         }
+    }
+
+    /// Whether `reference` is one [`Self::transform_component_ref_inner`]
+    /// resolves: no target yet, and a root whose class a selection names.
+    fn resolves(&self, reference: &ast::ComponentReference) -> bool {
+        reference.target_def_id().is_none()
+            && reference.root_def_id().is_some_and(|root| {
+                self.overrides.target_for_alias_def_id(root).is_some()
+                    || self.selected_component_types.get(&root).is_some()
+            })
+    }
+
+    /// Whether any reference or call target in `expression` is resolved here.
+    fn resolves_any(&self, expression: &ast::Expression) -> bool {
+        let mut finder = ResolvedReferenceFinder {
+            resolver: self,
+            found: false,
+        };
+        let _ = rumoca_ir_ast::Visitor::visit_expression(&mut finder, expression);
+        finder.found
     }
 
     fn finish<T>(self, value: T) -> InstantiateResult<T> {
@@ -358,5 +398,32 @@ impl DynamicExpressionTargetResolver<'_> {
                 .map(|statement| self.transform_statement(statement))
                 .collect(),
         }
+    }
+}
+
+struct ResolvedReferenceFinder<'r, 'a> {
+    resolver: &'r DynamicExpressionTargetResolver<'a>,
+    found: bool,
+}
+
+impl rumoca_ir_ast::Visitor for ResolvedReferenceFinder<'_, '_> {
+    fn visit_component_reference(
+        &mut self,
+        reference: &ast::ComponentReference,
+    ) -> std::ops::ControlFlow<()> {
+        if self.resolver.resolves(reference) {
+            self.found = true;
+            return std::ops::ControlFlow::Break(());
+        }
+        rumoca_ir_ast::visitor::walk_component_reference_default(self, reference)
+    }
+
+    fn visit_expr_function_call(
+        &mut self,
+        target: &ast::ComponentReference,
+        args: &[ast::Expression],
+    ) -> std::ops::ControlFlow<()> {
+        self.visit_component_reference(target)?;
+        self.visit_each(args, Self::visit_expression)
     }
 }

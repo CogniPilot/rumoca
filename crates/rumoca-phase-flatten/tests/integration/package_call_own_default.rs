@@ -179,22 +179,46 @@ fn flatten(model: &str) -> (ast::InstancedTree, flat::Model) {
     (instanced, flat)
 }
 
-#[derive(Default)]
-struct Calls(Vec<Reference>);
+struct Calls<'t> {
+    found: Vec<Reference>,
+    shared: rumoca_core::CallResultWalk<'t>,
+}
 
-impl ExpressionVisitor for Calls {
+impl ExpressionVisitor for Calls<'_> {
     fn visit_function_call(&mut self, name: &Reference, args: &[Expression], constructor: bool) {
         if !constructor {
-            self.0.push(name.clone());
+            self.found.push(name.clone());
         }
         self.walk_function_call(name, args, constructor);
     }
+
+    // A shared call is one evaluation however many fields read it: count it
+    // once per collection.
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.shared.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
 }
 
-fn calls_in(expression: &Expression) -> Vec<Reference> {
-    let mut calls = Calls::default();
-    calls.visit_expression(expression);
-    calls.0
+/// Every non-constructor call in `expressions`, reading shared calls from
+/// `table`.
+fn calls_in_all<'e>(
+    table: &dyn rumoca_core::CallResultTable,
+    expressions: impl IntoIterator<Item = &'e Expression>,
+) -> Vec<Reference> {
+    let mut calls = Calls {
+        found: Vec::new(),
+        shared: rumoca_core::CallResultWalk::new(table),
+    };
+    for expression in expressions {
+        calls.visit_expression(expression);
+    }
+    calls.found
+}
+
+fn calls_in(table: &dyn rumoca_core::CallResultTable, expression: &Expression) -> Vec<Reference> {
+    calls_in_all(table, [expression])
 }
 
 #[test]
@@ -211,7 +235,8 @@ fn a_nested_inherited_function_selects_its_sibling_through_the_extended_package(
             function.body
         );
     };
-    let calls = calls_in(value);
+    // A function body reads no model-level shared call.
+    let calls = calls_in(&rumoca_core::WithoutCallResults, value);
     let [call] = calls.as_slice() else {
         panic!("expected one sibling call in the inherited function: {calls:?}");
     };
@@ -229,23 +254,22 @@ fn component_density_calls(flat: &flat::Model, component: &str) -> Vec<Reference
     let prefix = format!("{component}.");
     let mentions_component = |expression: &Expression| {
         let mut names = Vec::new();
-        expression.collect_var_refs(&mut names);
+        expression.collect_var_refs(flat, &mut names);
         names.iter().any(|name| name.as_str().starts_with(&prefix))
     };
-    let mut calls = Vec::new();
-    for (name, variable) in &flat.variables {
-        if name.as_str().starts_with(&prefix)
-            && let Some(binding) = &variable.binding
-        {
-            calls.extend(calls_in(binding));
-        }
-    }
-    for equation in flat.equations.iter().chain(&flat.initial_equations) {
-        if mentions_component(&equation.residual) {
-            calls.extend(calls_in(&equation.residual));
-        }
-    }
-    calls
+    let bindings = flat.variables.iter().filter_map(|(name, variable)| {
+        name.as_str()
+            .starts_with(&prefix)
+            .then_some(variable.binding.as_ref())
+            .flatten()
+    });
+    let equations = flat
+        .equations
+        .iter()
+        .chain(&flat.initial_equations)
+        .map(|equation| &equation.residual)
+        .filter(|residual| mentions_component(residual));
+    calls_in_all(flat, bindings.chain(equations))
 }
 
 fn assert_component_calls(
@@ -317,7 +341,7 @@ fn a_root_call_and_a_component_call_select_their_own_function() {
         .find_map(|(name, variable)| (name.as_str() == "d").then_some(variable))
         .and_then(|variable| variable.binding.as_ref())
         .expect("root d has a binding");
-    let calls = calls_in(binding);
+    let calls = calls_in(&flat, binding);
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].target_def_id(), Some(gas));
     let collected = flat
@@ -330,16 +354,16 @@ fn a_root_call_and_a_component_call_select_their_own_function() {
 
 /// Every call in the flat model, wherever it is written.
 fn all_calls(flat: &flat::Model) -> Vec<Reference> {
-    let mut calls = Vec::new();
-    for variable in flat.variables.values() {
-        if let Some(binding) = &variable.binding {
-            calls.extend(calls_in(binding));
-        }
-    }
-    for equation in flat.equations.iter().chain(&flat.initial_equations) {
-        calls.extend(calls_in(&equation.residual));
-    }
-    calls
+    let bindings = flat
+        .variables
+        .values()
+        .filter_map(|variable| variable.binding.as_ref());
+    let equations = flat
+        .equations
+        .iter()
+        .chain(&flat.initial_equations)
+        .map(|equation| &equation.residual);
+    calls_in_all(flat, bindings.chain(equations))
 }
 
 fn assert_every_call_is_gas_density(model: &str) {
@@ -396,8 +420,9 @@ fn binding_call(flat: &flat::Model, variable: &str) -> Reference {
         .find_map(|(name, candidate)| (name.as_str() == variable).then_some(candidate))
         .and_then(|candidate| candidate.binding.as_ref())
         .unwrap_or_else(|| panic!("{variable} has a binding"));
-    let calls = calls_in(binding);
+    let calls = calls_in(flat, binding);
     assert_eq!(calls.len(), 1, "{variable}: {calls:?}");
+
     calls.into_iter().next().unwrap()
 }
 
