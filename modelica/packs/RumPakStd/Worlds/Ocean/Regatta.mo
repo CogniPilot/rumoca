@@ -62,7 +62,7 @@ equation
         +swellHeight*sin(world.swell[2]+impacts.points[i,1:2]*world.swell[3:4]) for i in 1:siteCount};
   end when;
   when sample(0,world.wind.dt) then
-    courseWind={Rumoca.Marine.Environment.MarineWind.sampleWind(world.wind.field,
+    courseWind={Rumoca.Marine.Environment.sampleWind(world.wind.field,
         mooringPoint[i,1],mooringPoint[i,2],world.wind.period) for i in 1:buoyCapacity+1};
   end when;
   when sample(0,world.waves.dt) then

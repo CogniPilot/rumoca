@@ -1,10 +1,11 @@
 within RumPakStd.Entities.Defender110;
 model System "World-coupled Defender110 with driver commands"
-  extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=4,body=plant.body);
+  extends Rumoca.Simulation.Robotics.PartialSystem(spawn(heading=0),final nSites=4,body=plant.body);
   Real terrain[nSites]={world.terrain(sites[i,:],time,worldData) for i in 1:nSites} "Terrain height at each site [m]";
   extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=6));
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
-  parameter Real initialState[21]=zeros(21);
+  parameter Real initialState[21]=cat(1,{spawn.positionENU[1],spawn.positionENU[2],spawn.heading},zeros(3),
+    {spawn.positionENU[3]},zeros(14));
   parameter Real drivePowerLimit(min=0,max=1)=1 "Maximum accelerator command as a fraction of the full range";
   input Real drive=0 "Accelerator pedal, 0 to 1";
   input Real brake=0 "Brake pedal, 0 to 1";

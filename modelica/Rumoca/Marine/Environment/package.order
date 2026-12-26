@@ -1,4 +1,6 @@
+seaDensity
 SpectralSea
+sampleWind
 MarineWind
 HullWindage
 MooringLoads
@@ -14,3 +16,5 @@ elevationAt
 SurfaceHullWake
 Seawater
 CurrentCondition
+HarborWater
+seaHeight

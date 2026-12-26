@@ -5,7 +5,8 @@ model System "World-coupled Microduck"
   extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=15));
   Real windENU[3]=world.air(sites[1,:],time,worldData);
   Real airEffort[6]=airLoad(windENU,plant.trunk.v_0,plant.bodyRotation[1,:,:],plant.trunk.frame_a.R.w);
-  Robot plant(floorElevation=terrain[1],trunkContact(
+  Robot plant(initialSite=spawn.positionENU,initialYaw=spawn.yawENU,
+    floorElevation=terrain[1],trunkContact(
     additionalForce=airEffort[1:3],additionalMoment=plant.bodyRotation[1,:,:]*airEffort[4:6]));
 equation
   sites[1,:]=plant.bodyPosition[1,:];

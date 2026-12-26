@@ -48,14 +48,23 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
     output Real truth[nTruth];
   end SensedSlot;
 
+  type Motion = enumeration(
+    Static "Fixed to the world",
+    Kinematic "Pose and velocity prescribed by a model",
+    Dynamic "Responds to forces and moments");
+
   connector ShellPort "Entity kinematics and resultant contact load, ENU"
     extends Core.PartialComponent(version=1);
-    output Real position[3],rotation[3,3],velocity[3],spin[3];
-    input Real wrench[6];
+    output Real position[3](each unit="m") "Owner origin in world coordinates";
+    output Real rotation[3,3] "Owner to world rotation";
+    output Real velocity[3](each unit="m/s") "Velocity at the origin, in world axes";
+    output Real spin[3](each unit="rad/s") "Angular velocity in world axes";
+    input Real wrench[6] "World force [N] and moment at the origin [N.m]";
   end ShellPort;
   connector ShellSlot "Collision system side of a shell"
     extends Core.PartialComponent(version=1);
-    input Real position[3],rotation[3,3],velocity[3],spin[3];
+    input Real position[3](each unit="m"),rotation[3,3];
+    input Real velocity[3](each unit="m/s"),spin[3](each unit="rad/s");
     output Real wrench[6];
   end ShellSlot;
 
@@ -120,14 +129,22 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
 
   model EarthWorld "A world with air, water, a water surface, terrain and gravity; each field a sentinel until redeclared"
     extends Core.World;
+    parameter Modelica.Units.SI.Position altitudeDatum=0 "Height of the local ENU origin above mean sea level";
     replaceable function water = Fields.NoWater constrainedby Core.Fields.VectorField "Water velocity, ENU [m/s]";
     replaceable function air = Fields.NoAir constrainedby Core.Fields.VectorField "Air velocity, ENU [m/s]";
     replaceable function surface = Fields.NoSurface constrainedby Core.Fields.ScalarField "Free-surface height [m]";
     replaceable function terrain = Fields.NoTerrain constrainedby Core.Fields.ScalarField "Terrain or bed height [m]";
     parameter Modelica.Units.SI.Acceleration g = 9.80665;
+    replaceable model CollisionSystem = Rumoca.Simulation.Systems.Collision
+      constrainedby Rumoca.Simulation.Systems.Collision;
+    CollisionSystem collision(final nBoxes=nObstacles,final boxes=obstacles);
+    ShellSlot contactFrames[collision.nBodies] "World boundary for body and link contact";
+    parameter Integer sceneryPageSize(min=0)=0 "Largest local set of additional fixed boxes streamed by a host";
     parameter Integer nObstacles(min=0) = 0 "Static solid boxes the world exposes";
     parameter Real obstacles[nObstacles,7] = zeros(nObstacles,7)
       "Static solid boxes, one Collision box row each: centre and half extents [m], then yaw about up [rad]";
+  equation
+    connect(contactFrames,collision.frames);
   end EarthWorld;
 
 end Robotics;

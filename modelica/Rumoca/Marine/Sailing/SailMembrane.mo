@@ -264,6 +264,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     output Real p[n,3],v[n,3],force[3],moment[3],wetArea,leechSpeed,clewForce[3],mastLoad[3],wireForce[2];
     output Real pressureJump[(rows-1)*(cols-1)];
   protected
+    Real vertexDepth[rows*cols];
     Real invMass[n],boomArm[n],mass[n],nodal[n,3],normal[3],a[3],b[3],c[3],center[3],dv[3],q[3],load[3],relative[3];
     Real implicitFactor,gust,pressureSlope,stall,attached,normalWind,liftCoefficient,d[3],low,mid,high,wet,area,u,vn,dist,reference,extension,wa,wb,correction,restArea;
     Real spacing,relaxation,bendDiagonal[2],bendCross,determinant,bendRhs[2,3],bendLoad[2,3];
@@ -274,6 +275,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     Integer left,j,k,c1,c2,c3,backRow;
     Real minX[rows],maxX[rows],minZ[rows],maxZ[rows];
     Real panelArea,attachedArea,maxBoundLoad,boundMagnitude,chord[3],airArea,airNormalLoad,clewRise;
+    Real rotationalVelocity[3],effectiveArealMass,cornerMass,cornerLoad[3];
   algorithm
     relaxation:=0;
     wireStart:=zeros(3);
@@ -281,6 +283,8 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     direction:=0;
     p:=old;v:=oldV;mass:=fill(.0001,n);nodal:=zeros(n,3);force:=zeros(3);moment:=zeros(3);wetArea:=0;
     pressureJump:=zeros((rows-1)*(cols-1));
+    // Adjacent triangles share vertices and use the same water plane.
+    vertexDepth:={plane[4]+plane[1:3]*old[i,:] for i in 1:rows*cols};
     for row in 0:rows-2 loop
       for col in 1:cols-1 loop
         left:=row*cols+col;
@@ -295,11 +299,14 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
           c3:=if tri==1 then left+cols+1 else left+cols;
           a:=old[c1,:];b:=old[c2,:];c:=old[c3,:];
           normal:=cross(b-a,c-a);area:=.5*sqrt(normal*normal);normal:=normal/max(1e-9,2*area);
-          center:=(a+b+c)/3;dv:=(oldV[c1,:]+oldV[c2,:]+oldV[c3,:])/3+cross(omega,center);
-          d:={plane[4]+plane[1:3]*a,plane[4]+plane[1:3]*b,plane[4]+plane[1:3]*c};
+          center:=(a+b+c)/3;
+          rotationalVelocity:=cross(omega,center);
+          dv:=(oldV[c1,:]+oldV[c2,:]+oldV[c3,:])/3+rotationalVelocity;
+          d:={vertexDepth[c1],vertexDepth[c2],vertexDepth[c3]};
           low:=min(d);high:=max(d);mid:=sum(d)-low-high;
           wet:=if high<=0 then 0 elseif low>=0 then 1 elseif mid<=0 then high/(high-low)*high/(high-mid)
             else 1-low/(low-high)*low/(low-mid);
+          effectiveArealMass:=mu+wet*1025*.04;
           wetArea:=wetArea+wet*area;load:=zeros(3);
           panelArea:=panelArea+area;
           for fluid in 1:2 loop
@@ -316,7 +323,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
                 // Blend back to plate pressure at stall or in reversed flow.
                 stall:=max(0,min(1,(abs(vn)/max(.001,u)-.22)/.23));
                 attached:=(1-stall*stall*(3-2*stall))*max(0,min(1,((relative*chord)/max(.001,u)-.15)/.12));
-                implicitFactor:=1/(1+dt*.7*1.225*u*(1-wet)/(mu+wet*1025*.04));
+                implicitFactor:=1/(1+dt*.7*1.225*u*(1-wet)/effectiveArealMass);
                 load:=load+.6125*(1-wet)*area*(implicitFactor*1.4*(1-attached)*u*vn*normal+
                   .008*u*(relative-vn*normal));
                 attachedArea:=attachedArea+(1-wet)*area*attached;
@@ -327,10 +334,10 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
                 stall:=max(0,min(1,(abs(vn)/max(.001,u)-.22)/.34));
                 attached:=1-stall*stall*(3-2*stall);
                 pressureSlope:=1.4+(airLiftSlope-1.4)*attached;
-                implicitFactor:=1/(1+.5*dt*1.225*u*(1-wet)*pressureSlope/(mu+wet*1025*.04));
+                implicitFactor:=1/(1+.5*dt*1.225*u*(1-wet)*pressureSlope/effectiveArealMass);
                 // Dampen the panel's motion relative to the rig. Applying
                 // this factor to the entire load attenuates even a fixed sail.
-                panelWind:=relative+dv-cross(omega,center);
+                panelWind:=relative+dv-rotationalVelocity;
                 normalWind:=panelWind*normal;
                 normalWind:=normalWind+(vn-normalWind)*implicitFactor;
                 liftCoefficient:=airLiftSlope*normalWind/max(.001,u);
@@ -339,7 +346,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
                   (.008+attached*inducedDrag*liftCoefficient^2)*u*relative);
               else
                 // Retain the added-mass limit for submerged fabric.
-                implicitFactor:=if fluid==1 then 1/(1+dt*.7*1.225*u*(1-wet)/(mu+wet*1025*.04)) else 1/(1+dt*.7*1025*u*wet/(mu+wet*1025*.04));
+                implicitFactor:=if fluid==1 then 1/(1+dt*.7*1.225*u*(1-wet)/effectiveArealMass) else 1/(1+dt*.7*1025*u*wet/effectiveArealMass);
                 load:=load+implicitFactor*.5*(if fluid==1 then 1.225*(1-wet) else 1025*wet)*area*
                   (1.4*u*vn*normal+.008*u*(relative-vn*normal));
               end if;
@@ -351,10 +358,12 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
           end for;
           force:=force+load;moment:=moment+cross(center,load);
           q:=cross(rest[c2,:]-rest[c1,:],rest[c3,:]-rest[c1,:]);restArea:=.5*sqrt(q*q);
+          cornerMass:=restArea*effectiveArealMass/3;
+          cornerLoad:=load/3;
           for corner in 1:3 loop
             j:=if corner==1 then c1 elseif corner==2 then c2 else c3;
-            mass[j]:=mass[j]+restArea*(mu+wet*1025*.04)/3;
-            nodal[j,:]:=nodal[j,:]+load/3;
+            mass[j]:=mass[j]+cornerMass;
+            nodal[j,:]:=nodal[j,:]+cornerLoad;
           end for;
         end for;
         if recordPressure and airArea>1e-9 then

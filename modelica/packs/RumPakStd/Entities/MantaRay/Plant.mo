@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 within RumPakStd.Entities.MantaRay;
 model Plant "Mobuliform swimming, gliding and surface breaches in an ENU harbor"
-  import Rumoca.Marine.Wreck.MantaContact;
+  import Rumoca.Marine.Wildlife.MantaContact;
   parameter Boolean enableContacts=true "Resolve geometric contacts with the environment" annotation(Evaluate=true);
   parameter Real span(unit="m")=5.5,mass(unit="kg")=420,wingArea(unit="m2")=5.8;
   parameter Real fullSwimSpeed(unit="m/s")=3.5, sprintSwimSpeed(unit="m/s")=7;
   parameter Real routeCenter[2]={-12,24},routeRadii[2]={19,9};
-  parameter Real initialState[16]={-25,17.4,-7.4,1.24,-.50,0,-.38,0,0,0,0,0,0,.34,0,60};
+  constant Real homePosition[3](each unit="m")={-25,17.4,-7.4};
+  constant Real homeYaw(unit="rad")=-.38;
+  parameter Real initialPosition[3](each unit="m")=homePosition;
+  parameter Real initialYaw(unit="rad")=homeYaw;
+  parameter Real initialState[16]=cat(1,initialPosition,{1.24,-.50,0,initialYaw,0,0,0,0,0,0,.34,0,60});
   input Real currentVelocity[3]=zeros(3), waterLevel=0, bedHeight=-13.7;
   input Real breach=0,autoBreach=0,sprint=0 "Sprint enable at positive manual swim effort";
   input Real pilot[5]=zeros(5) "Occupied, turn to port, nose up, stroke effort, port wing up; axes -1..1";

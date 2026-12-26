@@ -6,6 +6,10 @@ CityCurbTurn
 CityWall
 CityHobieContact
 ClockedCameraTests
+F16UnitParity
+F16LieParity
+F16CanopyContact
+F16ConfigurationLoads
 HullWindageTests
 IndianaWorldFields
 MarinePhysicsTests
@@ -26,3 +30,6 @@ MultirotorInnerLoopTests
 OpticalFlowPlaneTests
 PositionLoopStabilityTests
 RotorVibrationHoverStudy
+CameraMounts
+LidarReturns
+CoastalFields

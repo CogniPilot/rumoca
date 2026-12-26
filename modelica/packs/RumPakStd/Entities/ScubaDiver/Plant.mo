@@ -184,7 +184,11 @@ model Plant "Neutrally trimmed recreational diver swimming in a current"
   output Real selfContactTorque[10] "Internal contact moments (N m)";
   output Real selfContactLateralTorque[4] "Internal reaction at hip sweep and blade cant joints (N m)";
   output Real selfContactStatus[4] "Overlapping pairs, maximum compression (m), peak normal load (N), elastic energy (J)";
-  parameter Real initialState[16]={-18.6,16.4,-9.4,0,0,0,0,0,0,0,0,0,0,.25,0,0};
+  constant Real homePosition[3](each unit="m")={-18.6,16.4,-9.4};
+  constant Real homeYaw(unit="rad")=0;
+  parameter Real initialPosition[3](each unit="m")=homePosition;
+  parameter Real initialYaw(unit="rad")=homeYaw;
+  parameter Real initialState[16]=cat(1,initialPosition,{0,0,0,initialYaw,0,0,0,0,0,0,.25,0,0});
   constant Real surfaceBar=1.01325;
   parameter Real cylinderLitres=12;
   // Fresh tissues equilibrated with sea-level air, 0.79*(1.01325-0.0627) bar.

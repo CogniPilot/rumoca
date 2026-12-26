@@ -1,4 +1,10 @@
 {
+  "scenarios": {"Defender110":"Drive"},
+  "preview": {"ground":"coast","simFolder":"coastal-drive","tiles":"map.json","layers":["City.glb","roads.glb"],"waterHeight":-0.5},
+  "spawnPoints": [
+    {"id":"road","label":"Coastal road","positionENU":[1.5,-34,0],"heading":0,"suggest":[{"any":["Ground vehicle"]}]},
+    {"id":"sea","label":"Open water","positionENU":[230,0,-0.5],"suggest":[{"any":["Powerboat","Sailboat"]}]}
+  ],
   "name": "Coastal Drive",
   "tags": [
     "Outdoor"

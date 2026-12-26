@@ -21,5 +21,7 @@ model World "A downtown junction with two-way streets and marked crossings"
   end ground;
 equation
   data=windENU;
-  annotation(Documentation(info="<html><p>The origin is the center of the junction. The world supplies dry ground: the road, and the sidewalks and blocks raised by the curb height beyond each curb line. The four blocks behind the building frontage are solid boxes for collision.</p></html>"));
+  annotation(Documentation(info="<html><p>The origin is the center of the junction. The world supplies dry ground: the road, and the sidewalks and blocks raised by the curb height beyond each curb line. The four blocks behind the building frontage are solid boxes for collision.</p>
+    <p>Use DefenderDrive for the complete drive and DefenderEntity for a separately stepped vehicle. TrafficLights belongs to the junction. Each vehicle reads the ground at its wheels. Use placedObstacles for additional static boxes.</p>
+    <p>Example pairing for <a href=\"modelica://Rumoca.Simulation.Robotics.Scenario\">Scenario</a> in the <a href=\"modelica://RumPakStd.Worlds\">worlds guide</a> uses <a href=\"modelica://RumPakStd.Entities.Defender110.System\">Defender110.System</a> as PlatformType.</p></html>"));
 end World;

@@ -1,30 +1,8 @@
 within RumPakStd.Worlds.AucklandTwistedWindTunnel;
 model World "Open-jet tunnel operating point and instrumented sail pressure rig"
-  extends Rumoca.Simulation.Robotics.EarthWorld(
-    nData=10,
-    redeclare function air = jetAir,
-    redeclare function terrain = floor,
-    redeclare function surface = floor);
-  function jetAir "The open jet inside the test section, its twist set by the wires; still air outside"
-    extends Rumoca.Simulation.Core.Fields.VectorField;
-  algorithm
-    v := if abs(r[2])<=3.5 and r[3]>=0 and r[3]<=3.5 then data[1]*TwistWires.direction(r[3],data[2:9]) else zeros(3);
-  end jetAir;
-  function floor "The tunnel floor"
-    extends Rumoca.Simulation.Core.Fields.ScalarField;
-  algorithm
-    value := data[10];
-  end floor;
-  parameter Real stepTime(unit="s")=.02;
-  input Real speed(unit="m/s")=sqrt(65/1.225),yaw(unit="rad")=19*Modelica.Constants.pi/180;
-  input Real fanMode=0,wire[8](each unit="m")=zeros(8);
-  discrete Real rpm(start=0,fixed=true),jet(start=0,fixed=true);
-  TunnelOperatingPoint drive(previousRpm=rpm,previousJet=jet,elapsed=stepTime,fanMode=fanMode,imposedSpeed=speed);
-  PressureRig.Plant rig(jet=if fanMode>.5 then jet else speed,yaw=yaw,wire=wire);
-equation
-  data=cat(1,{rig.jet},wire,{0}) "Jet speed, wire settings, floor height";
-  when sample(stepTime,stepTime) then
-    rpm=pre(drive.fanRpm);
-    jet=pre(drive.jetSpeed);
-  end when;
+  extends TestSection;
+  input Real yaw(unit="rad")=19*Modelica.Constants.pi/180;
+  PressureRig.Plant rig(jet=jetSpeed,yaw=yaw,wire=wire);
+  annotation(Documentation(info="<html><p>Use the air field to sample the twisted jet at a vehicle site. The jet spans lateral positions from -3.5 to 3.5 m and heights from 0 to 3.5 m. Outside it the air is still. Change wire settings or the fan input on the world. The pressure rig and the aircraft both sample the same drive conditions.</p>
+    <p>Example pairing for <a href=\"modelica://Rumoca.Simulation.Robotics.Scenario\">Scenario</a> in the <a href=\"modelica://RumPakStd.Worlds\">worlds guide</a> uses <a href=\"modelica://RumPakStd.Entities.Cubs2.System\">Cubs2.System</a> as PlatformType.</p></html>"));
 end World;

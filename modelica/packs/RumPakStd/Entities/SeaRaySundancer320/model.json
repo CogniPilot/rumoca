@@ -1,4 +1,7 @@
 {
+  "sessionModel": "Cruise",
+  "name": "Sea Ray Sundancer 320",
+  "preview": {"asset":"sundancer-320.glb","distance":18,"groundLift":0.76},
   "tags": [
     "Powerboat"
   ]

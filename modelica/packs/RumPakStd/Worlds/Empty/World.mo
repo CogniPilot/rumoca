@@ -6,15 +6,13 @@ model World "Flat ground, still air, and no scene objects"
     redeclare function surface = ground,
     final nObstacles = 0);
 
-  function stillAir
-    extends Rumoca.Simulation.Core.Fields.VectorField;
-  algorithm
-    v := zeros(3);
-  end stillAir;
+  function stillAir = Rumoca.Simulation.Core.Fields.Still;
 
   function ground
     extends Rumoca.Simulation.Core.Fields.ScalarField;
   algorithm
     value := 0;
   end ground;
+  annotation(Documentation(info="<html><p>Begin here to check command direction, coordinates and pose publication. Air velocity and ground elevation are zero. There are no static obstacles. DefenderDrive publishes a root pose and six link rows.</p>
+    <p>Example pairing for <a href=\"modelica://Rumoca.Simulation.Robotics.Scenario\">Scenario</a> in the <a href=\"modelica://RumPakStd.Worlds\">worlds guide</a> uses <a href=\"modelica://RumPakStd.Entities.Defender110.System\">Defender110.System</a> as PlatformType.</p></html>"));
 end World;

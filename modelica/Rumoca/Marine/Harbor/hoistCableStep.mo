@@ -30,10 +30,10 @@ algorithm
   // Predict the eye to that same instant before evaluating relative geometry.
   point:=eye+dt*velocity;
   bodyPosition:=point-PortLift.bridleHeight*up;
-  wet:=max(0,min(1,(waterline-bodyPosition[3]+Rumoca.Marine.Wreck.piccardWaterlineHalfHeight)/(2*Rumoca.Marine.Wreck.piccardWaterlineHalfHeight)));
+  wet:=max(0,min(1,(waterline-bodyPosition[3]+Rumoca.Marine.Harbor.PortLift.piccardWaterlineHalfHeight)/(2*Rumoca.Marine.Harbor.PortLift.piccardWaterlineHalfHeight)));
   hookWet:=max(0,min(1,(waterline-point[3]+.035)/.07));
-  mass:=hookMass+(if occupied then Rumoca.Marine.Wreck.piccardDryMass+2*Rumoca.Marine.Wreck.rho*Rumoca.Marine.Wreck.piccardInitialTankVolume else 0);
-  waterMass:=Rumoca.Marine.Wreck.rho*(hookVolume*hookWet+(if occupied then Rumoca.Marine.Wreck.piccardDisplacement*wet else 0));
+  mass:=hookMass+(if occupied then Rumoca.Marine.Harbor.PortLift.piccardDryMass+2*Rumoca.Marine.Environment.seaDensity*Rumoca.Marine.Harbor.PortLift.piccardInitialTankVolume else 0);
+  waterMass:=Rumoca.Marine.Environment.seaDensity*(hookVolume*hookWet+(if occupied then Rumoca.Marine.Harbor.PortLift.piccardDisplacement*wet else 0));
   fluidMass:=mass+(if occupied then 6*wet else .08*hookWet);
 
   offset:=point-tip;length:=sqrt(offset*offset);
@@ -45,13 +45,13 @@ algorithm
   // this load across its ends; the hook also feels its own weight and drag.
   rel:=.5*(velocity+tipVelocity)-waterVelocity;
   crossFlow:=rel-(rel*unit)*unit;
-  cableLoad:={0,0,Rumoca.Marine.Wreck.g*paid*(Rumoca.Marine.Wreck.rho*lineArea*wetLine-lineMassPerLength)}
-    -.5*Rumoca.Marine.Wreck.rho*1.1*lineDiameter*paid*wetLine*sqrt(crossFlow*crossFlow)*crossFlow;
+  cableLoad:={0,0,Modelica.Constants.g_n*paid*(Rumoca.Marine.Environment.seaDensity*lineArea*wetLine-lineMassPerLength)}
+    -.5*Rumoca.Marine.Environment.seaDensity*1.1*lineDiameter*paid*wetLine*sqrt(crossFlow*crossFlow)*crossFlow;
   rel:=velocity-waterVelocity;
   bodyDrag:=transpose(frame)*rel;
-  force:={0,0,Rumoca.Marine.Wreck.g*(waterMass-mass)}+.5*cableLoad-.5*Rumoca.Marine.Wreck.rho*.004*hookWet*sqrt(rel*rel)*rel;
+  force:={0,0,Modelica.Constants.g_n*(waterMass-mass)}+.5*cableLoad-.5*Rumoca.Marine.Environment.seaDensity*.004*hookWet*sqrt(rel*rel)*rel;
   if occupied then
-    force:=force-wet*frame*(Rumoca.Marine.Wreck.piccardLinearDrag*bodyDrag+Rumoca.Marine.Wreck.piccardDrag.*bodyDrag.*abs(bodyDrag));
+    force:=force-wet*frame*(Rumoca.Marine.Harbor.PortLift.piccardLinearDrag*bodyDrag+Rumoca.Marine.Harbor.PortLift.piccardDrag.*bodyDrag.*abs(bodyDrag));
   end if;
 
   // Cradle pads act only within their footprint. Low side guides center

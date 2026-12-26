@@ -1,4 +1,5 @@
 {
+  "preview": {"scene":"GreatWhite.glb","distance":7.5,"groundLift":0.8,"height":0},
   "name": "Great white shark",
   "tags": [
     "Marine animal"

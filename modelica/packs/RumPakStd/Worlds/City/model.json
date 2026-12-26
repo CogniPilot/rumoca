@@ -1,4 +1,9 @@
 {
+  "scenarios": {"Defender110":"DefenderDrive"},
+  "spawnPoints": [
+    {"id":"street","label":"Street","positionENU":[0,-4,0],"heading":0,"orbitAngle":3.14159265,"suggest":[{"any":["Ground vehicle"]}]},
+    {"id":"sidewalk","label":"Sidewalk","positionENU":[-7,-7,0.15],"heading":0,"orbitAngle":-1.57079633,"suggest":[{"any":["Character","Humanoid"]}]}
+  ],
   "name": "City",
   "cameras": [
     {

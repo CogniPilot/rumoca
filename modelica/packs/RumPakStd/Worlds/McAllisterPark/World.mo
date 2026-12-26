@@ -47,5 +47,7 @@ model World "McAllister Park terrain and the Wabash River"
   end river;
 equation
   data=cat(1, windENU, currentENU);
-  annotation(Documentation(info="<html><p>ENU coordinates in metres. The 5 m USGS 3DEP survey is clamped at its boundary. Wabash water levels follow the smoothed DEM channel centre. The submerged bed is illustrative. Set currentENU and windENU for the experiment.</p></html>"));
+  annotation(Documentation(info="<html><p>ENU coordinates in metres. The 5 m USGS 3DEP survey is clamped at its boundary. Wabash water levels follow the smoothed DEM channel centre. The submerged bed is illustrative. Set currentENU and windENU for the experiment.</p>
+    <p>An aircraft reads wind and terrain. For a submerged platform use bed elevation and surface level separately. The water field applies the prescribed current only inside the channel.</p>
+    <p>Example pairing for <a href=\"modelica://Rumoca.Simulation.Robotics.Scenario\">Scenario</a> in the <a href=\"modelica://RumPakStd.Worlds\">worlds guide</a> uses <a href=\"modelica://RumPakStd.Entities.Cubs2.System\">Cubs2.System</a> as PlatformType.</p></html>"));
 end World;

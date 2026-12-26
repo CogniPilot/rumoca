@@ -1385,11 +1385,21 @@ public
     // points instead would leave the moment of a friction force over the gap between them unbalanced.
     pA := point.armA - 0.5 * point.gap * point.n;
     pB := point.armB + 0.5 * point.gap * point.n;
+    (fA,tauA,fB,tauB) := wrenchesAtPoint(point, pA, pB, vA, wA, vB, wB, material);
+  end pairWrenches;
+
+  function wrenchesAtPoint "Both forces act at one point, expressed relative to each frame origin"
+    input ContactPoint point;
+    input Real pA[3](each unit="m"), pB[3](each unit="m");
+    input Real vA[3], wA[3], vB[3], wB[3];
+    input Material material;
+    output Real fA[3], tauA[3], fB[3], tauB[3];
+  algorithm
     fA := contactForce(point, (vA + cross(wA, pA)) - (vB + cross(wB, pB)), material);
     tauA := cross(pA, fA);
     fB := -fA;
     tauB := cross(pB, fB);
-  end pairWrenches;
+  end wrenchesAtPoint;
 
   function regularizedSlidingForce "Normal load and isotropic regularized Coulomb friction"
     input Real normal[3], slip[3], normalLoad, friction, regularizationSpeed;
@@ -1605,8 +1615,9 @@ public
         for sample in 1:8 loop
           if sample<=samples then
             point:=planeSphere(originB+centreB,worldToB[3,:],originA,centres[sample,:],sampleRadius);
-            point.armB:=point.armB-originB;
-            (fa,ta,fb,tb):=pairWrenches(point,vA,wA,vB,wB,material);
+            // The finite shape rolls on its support point even under compression.
+            (fa,ta,fb,tb):=wrenchesAtPoint(point,point.armA,(originA-originB)+point.armA,
+              vA,wA,vB,wB,material);
             forceA:=forceA+fa;torqueA:=torqueA+ta;forceB:=forceB+fb;torqueB:=torqueB+tb;
           end if;
         end for;
@@ -1631,7 +1642,7 @@ public
     input Integer staticMaterial[size(staticKind,1)],staticGroup[size(staticKind,1)];
     input Real k[:],d[size(k,1)],mu[size(k,1)],eps[size(k,1)],v_eps[size(k,1)];
     input Boolean collides[:,:] "Symmetric shape group mask";
-    input Boolean bodyPairs[size(origin,1),size(origin,1)] "Symmetric body frame mask for self-collision exclusions";
+    input Boolean bodyPairs[:,:] "Empty or one symmetric row per owner";
     output Real force[size(origin,1),3],torque[size(origin,1),3] "World-frame forces and torques about each origin";
     output Real evaluatedPairs "Number of mask-eligible shape pairs surviving the broad phase, a diagnostic that creates no events";
   protected
@@ -1663,7 +1674,7 @@ public
       a:=owner[i];
       for j in 1:size(kind,1) loop
         b:=owner[j];
-        if j>i and a<>b and bodyPairs[a,b] and collides[group[i],group[j]] then
+        if j>i and a<>b and (if size(bodyPairs,1)==0 then true else bodyPairs[a,b]) and collides[group[i],group[j]] then
           pair:=pairMaterial(materialRow(material[i],k,d,mu,eps,v_eps),materialRow(material[j],k,d,mu,eps,v_eps));
           (fa,ta,fb,tb,evaluated):=boundedPairWrenches(kind[i],kind[j],origin[a,:],origin[b,:],centre[i,:],centre[j,:],
             worldToShape[i,:,:],worldToShape[j,:,:],dimensions[i,:],dimensions[j,:],radius[i],radius[j],

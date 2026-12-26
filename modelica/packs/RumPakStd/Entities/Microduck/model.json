@@ -1,4 +1,5 @@
 {
+  "preview": {"simAsset":"microduck/microduck.glb","distance":0.65,"height":0.055,"lift":0.07},
   "name": "MicroDuck",
   "tags": [
     "Humanoid"

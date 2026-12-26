@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Collision;
 package ConvexPairs "Contact witnesses for an ordered set of convex collider pairs"
-  record Colliders "Body-local vertex hulls with a sphere sweep and explicit collision pairs"
+  record ColliderData "Body-local vertex hulls with a sphere sweep and explicit collision pairs"
     parameter Integer shapes(min=0)=0 annotation(Evaluate=true);
     parameter Integer maxVertices(min=1)=1 annotation(Evaluate=true);
     parameter Integer pairs(min=0)=0 annotation(Evaluate=true);
@@ -13,10 +13,16 @@ package ConvexPairs "Contact witnesses for an ordered set of convex collider pai
     parameter Real sweep[shapes](each unit="m",each min=0) "Positive for a sphere or a capsule with its endpoints in the first two vertex rows";
     parameter Real vertices[if packedVertexCount>0 then 1 else shapes,maxVertices,3](each unit="m")
       "Padded hulls for legacy models, with one unused row when a packed table is supplied";
-    parameter Real packedVertices[packedVertexCount+1,3](each unit="m") = zeros(packedVertexCount+1,3)
+    parameter Real packedVertices[packedVertexCount+1,3](each unit="m")
       "Packed hulls followed by an unused row";
-    parameter Integer vertexStart[shapes+1] = fill(1,shapes+1)
+    parameter Integer vertexStart[shapes+1]
       "One-based start of each packed hull followed by an end sentinel";
+  end ColliderData;
+
+  record Colliders "Construct a hull table with optional packed storage"
+    extends ColliderData(
+      packedVertices=zeros(packedVertexCount+1,3),
+      vertexStart=fill(1,shapes+1));
   end Colliders;
 
   function broadPhase "Test independent pairs of enclosing spheres in input order"
@@ -33,7 +39,7 @@ package ConvexPairs "Contact witnesses for an ordered set of convex collider pai
   end broadPhase;
 
   function appendSelfContacts "Fill unused contact slots with Modelica convex self-collision witnesses"
-    input Colliders geometry;
+    input ColliderData geometry;
     input Real position[:,3];
     input Real rotation[size(position,1),3,3];
     input Integer externalCount;
@@ -144,7 +150,7 @@ protected
   end nextOverlap;
 
   function selfCollisionWitness "Evaluate one overlapping pair with private vertex buffers"
-    input Colliders geometry;
+    input ColliderData geometry;
     input Integer a;
     input Integer b;
     input Real positionA[3];
@@ -191,7 +197,7 @@ protected
   end selfCollisionWitness;
 
   function transformHull "Transform the active hull prefix, or just its capsule endpoints"
-    input Colliders geometry;
+    input ColliderData geometry;
     input Integer collider;
     input Real position[3];
     input Real rotation[3,3];

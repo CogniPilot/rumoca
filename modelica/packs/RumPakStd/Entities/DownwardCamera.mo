@@ -1,6 +1,6 @@
 within RumPakStd.Entities;
 partial model DownwardCamera "Downward-facing sensor with a forward-left-up airframe mount"
-  parameter Integer frameRate(min=1, unit="Hz");
+  parameter Integer frameRate(min=1) "Frames per second";
   parameter Integer width(min=1);
   parameter Integer height(min=1);
   parameter Boolean level=false "Keep the optical axis vertical and preserve aircraft heading";

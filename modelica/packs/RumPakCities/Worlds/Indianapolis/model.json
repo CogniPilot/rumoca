@@ -1,16 +1,19 @@
 {
+  "scenarios": {"Defender110":"DefenderDrive"},
+  "preview": {"tiles":"districts.json"},
+  "districtSpawns": {"suggest":[{"any":["Ground vehicle"]}]},
   "name": "Downtown Indianapolis",
   "tags": ["Outdoor", "Robotics"],
   "spawns": [
     {"id": "washington", "label": "Washington Street", "east": -60, "north": 0, "heading": 1.570796327},
-    {"id": "west-washington", "label": "West Washington Street", "east": -3100, "north": -67, "heading": 1.428309},
+    {"id": "west-washington", "surfaceOffset": 0.04, "label": "West Washington Street", "east": -3100, "north": -67, "heading": 1.428309},
     {"id": "fountain-square", "label": "Fountain Square", "east": 1455, "north": -1621, "heading": 1.570796327},
     {"id": "virginia-avenue", "label": "Virginia Avenue", "east": 475, "north": -504, "heading": 2.317713},
-    {"id": "bates-overpass", "label": "Bates Street overpass", "east": 1045, "north": -436.2, "heading": 1.5914, "deck": true},
+    {"id": "bates-overpass", "surfaceOffset": 0.014, "label": "Bates Street overpass", "east": 1045, "north": -436.2, "heading": 1.5914, "deck": true},
     {"id": "i65-under-bates", "label": "I-65 below Bates Street", "east": 1140.2, "north": -502, "heading": 0.02},
     {"id": "fletcher-overpass", "label": "Fletcher Avenue overpass", "east": 1034.408, "north": -744.855, "heading": 2.206762, "deck": true},
     {"id": "i65-under-fletcher", "label": "I-65 below Fletcher Avenue", "east": 1132.435, "north": -889.746, "heading": 0.040533},
-    {"id": "virginia-overpass", "label": "Virginia Avenue overpass", "east": 965.033, "north": -1084.217, "heading": 2.461252, "deck": true},
+    {"id": "virginia-overpass", "surfaceOffset": 0.014, "label": "Virginia Avenue overpass", "east": 965.033, "north": -1084.217, "heading": 2.461252, "deck": true},
     {"id": "i65-under-virginia", "label": "I-65 below Virginia Avenue", "east": 1043.889, "north": -1098.366, "heading": -2.908296},
     {"id": "i65-elevated", "label": "Elevated I-65 near New York Street", "east": 1158.7, "north": 389, "heading": 0.029462, "deck": true},
     {"id": "new-york-under-i65", "label": "New York Street below I-65", "east": 1094.899, "north": 448.803, "heading": 1.590113}

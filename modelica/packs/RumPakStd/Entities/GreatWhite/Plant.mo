@@ -233,7 +233,7 @@ equation
   finDepth=surface-z-.65*sp+.18*cp*cr;
   portWet=Rumoca.Marine.Hydrodynamics.ellipsoidWetFraction(finDepth-.91*sr*cp,.27);
   starboardWet=Rumoca.Marine.Hydrodynamics.ellipsoidWetFraction(finDepth+.91*sr*cp,.27);
-  pectoralLoad=pectorals(noEvent(directDrive>.5),along,if noEvent(directDrive>.5) then cr*(normal+.65*x[4])-sr*v else normal-.55*x[4],
+  pectoralLoad=pectorals(directDrive>.5,along,if noEvent(directDrive>.5) then cr*(normal+.65*x[4])-sr*v else normal-.55*x[4],
     finAngle,pectoralArea*finExposure,finWet,portWet,starboardWet,
     bankTorque,portAngle,starboardAngle,bank[2],x[9]);
   finX=pectoralLoad[1];finZ=pectoralLoad[2];

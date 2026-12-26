@@ -4,7 +4,7 @@ import { constants, gzipSync } from 'node:zlib';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildReference } from './reference-build.mjs';
-import { modelPackages, modelMetadata } from '../../modelica/packs/model-metadata.mjs';
+import { modelPackages, modelMetadata, placementModel, placementPoints, scenarioAdapters, checkedSystems } from '../../modelica/packs/model-metadata.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '../..');
@@ -21,6 +21,7 @@ const packRoots = readdirSync(join(repo,'modelica/packs'),{withFileTypes:true})
   .filter(entry => entry.isDirectory() && existsSync(join(repo,'modelica/packs',entry.name,'source-pack.json')))
   .map(entry => join(repo,'modelica/packs',entry.name));
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
+const sceneIndex = JSON.parse(readFileSync(join(repo,'modelica/packs/scene-index.json'),'utf8'));
 const items = [];
 const title = id => id.replace(/([a-z])([A-Z0-9])/g, '$1 $2');
 function add(pack, kind, dir, parts, entry, metadata) {
@@ -34,6 +35,13 @@ function add(pack, kind, dir, parts, entry, metadata) {
   const qualified = [pack, ...names];
   const vis = join(dir, 'Resources/Visualization');
   const assets = existsSync(vis) ? readdirSync(vis, {withFileTypes: true}).filter(f => f.isFile()).map(f => f.name) : [];
+  const preview = metadata.preview?.scene;
+  if (preview?.includes('/')) {
+    if (!/^[\w.-]+(?:\/[\w.-]+)*\.glb$/.test(preview) || preview.split('/').includes('..')) {
+      throw Error('Invalid scene path in ' + dir);
+    }
+    assets.push(preview);
+  }
   const audioFolder = join(dir, 'Resources/Audio');
   const audio = existsSync(audioFolder) ? readdirSync(audioFolder, {withFileTypes: true})
     .filter(file => file.isFile()).map(file => file.name) : [];
@@ -45,6 +53,14 @@ function add(pack, kind, dir, parts, entry, metadata) {
   // where it loads a library model (packages/sim/viewer/library-model.mjs), and
   // this page where a visitor downloads one (catalog.mjs).
   for (const asset of assets) {
+    if (asset.includes('/')) {
+      const subfolder = asset.split('/').slice(0,-1).join('/');
+      mkdirSync(join(destination, subfolder), {recursive:true});
+      for (const file of ['NOTICE.md','LICENSE.txt']) {
+        const source = join(dir,'Resources',subfolder,file);
+        if (existsSync(source)) copyFileSync(source,join(destination,subfolder,file));
+      }
+    }
     if (asset.endsWith('.glb')) {
       writeFileSync(join(destination, asset + '.gz'),
         gzipSync(readFileSync(join(vis, asset)), {level: constants.Z_BEST_COMPRESSION}));
@@ -67,14 +83,14 @@ function add(pack, kind, dir, parts, entry, metadata) {
     return [];
   }) : [];
   const credits = existsSync(join(dir,'Resources/README.md')) ? repository+'/Resources/README.md' : undefined;
-  // A variant is a system a Scenario can instantiate, so a partial model is not one.
-  const variant = text => /\bextends\s+Rumoca\.Simulation\.Robotics\.PartialSystem\b/.test(text) &&
-    !/^\s*partial\s+model\b/m.test(text);
-  const variants = kind === 'Entities' ? readdirSync(dir).filter(file => file.endsWith('.mo') &&
-    variant(readFileSync(join(dir,file),'utf8'))).map(file => ({
-      name:file.slice(0,-3), model:qualified.slice(0,-1).concat(file.slice(0,-3)).join('.'), url:repository+'/'+file
-    })) : [];
-  items.push({id, variants, kind, tags: metadata.tags ?? [], name, description,
+  const variants = kind === 'Entities' ? scenarioAdapters(dir).map(name => ({
+    name, model:qualified.slice(0,-1).concat(name).join('.'), url:repository+'/'+name+'.mo'
+  })) : [];
+  const environment = kind === 'Worlds' ? placementModel(qualified.join('.'), metadata) : undefined;
+  items.push({id, key: folder, variants, kind, tags: metadata.tags ?? [], name, description,
+    spawnPoints: placementPoints(dir,metadata), preview: metadata.preview, scenarios: metadata.scenarios,
+    environment, systems: environment && checkedSystems(sceneIndex,environment),
+    visualization: metadata.visualization,
     model: qualified.join('.'), source: base + entry + '.mo', thumbnail: thumbnail && base + thumbnail,
     repository, components, credits,
     resources: [...assets.filter(a => a !== thumbnail), ...audio.map(file => "audio/" + file)]

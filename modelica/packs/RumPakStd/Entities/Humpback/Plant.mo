@@ -4,7 +4,11 @@ model Plant "Ten-metre humpback with a hinged caudal peduncle and oscillating hy
   import foil = Rumoca.Marine.Hydrodynamics.oscillatingFoilForce;
   import wet = Rumoca.Marine.Hydrodynamics.ellipsoidWetFraction;
   // ENU metres, radians, seconds. Positive pitch raises the rostrum.
-  parameter Real startState[18]={2,-18,-3,1.7,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+  constant Real homePosition[3](each unit="m")={2,-18,-3};
+  constant Real homeYaw(unit="rad")=0;
+  parameter Real initialPosition[3](each unit="m")=homePosition;
+  parameter Real initialYaw(unit="rad")=homeYaw;
+  parameter Real startState[18]=cat(1,initialPosition,{1.7,0,0,0,0,0,initialYaw,0,0,0,0,0,0,0,0});
   input Real boatLoad[3] "Hull reaction in forward and port axes, and yaw moment";
   input Real pilot[4] "Manual flag, desired pitch, stroke effort, breach cycle seconds (-1 idle)";
   input Real bankCommand "Manual bank demand, positive starboard-down radians";

@@ -1,6 +1,5 @@
 within Rumoca.Marine.Sailing;
 model FleetCollision "Sampled hull contacts against vessels and wildlife"
-  extends Rumoca.Simulation.Systems.Collision;
   parameter Real kind;
   parameter Real contactPeriod(unit="s")=2*Rumoca.Simulation.Systems.contactTick;
   parameter Real wildlifeLength(unit="m")=0 "Hull length for wildlife contact, zero disables wildlife";

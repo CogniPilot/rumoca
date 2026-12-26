@@ -1,5 +1,7 @@
 {
+  "preview": {"distance":9,"height":0.96},
   "name": "Defender 110",
+  "sessionModel": "Drive",
   "visualization": {
     "glb": "defender-110.glb",
     "body": "Chassis",

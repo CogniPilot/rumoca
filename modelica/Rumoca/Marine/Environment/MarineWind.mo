@@ -74,21 +74,7 @@ model MarineWind "Advected gusts, directional shifts and short-wave response on 
     tile:={gustCell(eastOffsets[i,:],northOffsets[j,:],prev[j,i,3],speed,direction,c,s,
       meanShift,width,lengths,turn,gain,t,rise,fall) for i in 1:n, j in 1:n};
   end fieldStep;
-  function sampleWind
-    input Real grid[n,n,3],east,north,period;
-    output Real wind[3];
-  protected
-    Real x,y,a,b;
-    Integer i,j,k,l;
-  algorithm
-    x:=mod(east,period)*n/period;y:=mod(north,period)*n/period;
-    i:=min(n,integer(floor(x))+1);j:=min(n,integer(floor(y))+1);
-    k:=mod(i,n)+1;l:=mod(j,n)+1;a:=x-i+1;b:=y-j+1;
-    for axis in 1:2 loop
-      wind[axis]:=(1-b)*((1-a)*grid[j,i,axis]+a*grid[j,k,axis])+b*((1-a)*grid[l,i,axis]+a*grid[l,k,axis]);
-    end for;
-    wind[3]:=0;
-  end sampleWind;
+  function sampleWind = Rumoca.Marine.Environment.sampleWind;
   Real boatWind[3];
 equation
   weatherTime=time+phaseOffset;

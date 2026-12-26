@@ -35,7 +35,9 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
   end WildlifeSwim;
 
   model DroneFlight "RDD2 with marine weather, immersion and landing contact"
-    extends Mission;
+    extends Mission(world(collision(
+      nIslandStructures=size(islandStructures,1),nIslandTrunks=size(islandTrunks,1),
+      islandStructures=islandStructures,islandTrunks=islandTrunks)));
     input Real flightManual(start=1),flightPilot[4],motorCut;
     input Real flightMode(start=0),racePilot(start=0);
     input Real autoLand=0,landingCue[6]=zeros(6),landingRange[2]=zeros(2);
@@ -47,7 +49,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     input Real islandStructures[320,13]=zeros(320,13),islandTrunks[40,7]=zeros(40,7);
     RumPakStd.Entities.Rdd2.Rdd2Survey drone(autoLand=autoLand,landingCue=landingCue,landingRange=landingRange,vesselDecks=vesselDecks,rotorWakeTraffic=rotorWakeTraffic,droneTraffic=droneTraffic,flightMode=flightMode,gpsDropout=0,sailDeckEnabled=peerDeck[1],isCatamaran=peerDeck[2],sailDeckState=peerDeck[3:14],
       movingPanels=world.landing.panels,panelSpeed=world.landing.speed,
-      islandStructures=islandStructures,islandTrunks=islandTrunks,
+      islandStructures=world.collision.islandStructures,islandTrunks=world.collision.islandTrunks,
       deckEnabled=1,deckState=race.deckState,windENU=world.wind.droneWind,currentENU=world.boatWater.velocity,
       waterLevel=world.boatWater.surface+probe.elevation[1],pilot=flightManual,forward=flightPilot[1],
       left=flightPilot[2],climb=flightPilot[3],turn=flightPilot[4],raceNavigation=racePilot,
@@ -114,7 +116,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       throttleLever=throttleLever,helmLever=helmLever,bilgePump=bilgePump,lowerAnchor=lowerAnchor,omitWake=omitWake);
     Rumoca.Simulation.Systems.Render render(nEntities=1);
   equation
-    connect(boat.collider,world.collision.shells[1]);
+    connect(boat.collider,world.vesselShells[1]);
     connect(boat.rendered,render.entities[1]);
     focus=boat.boatPose[1:3];
     committeeLoad=zeros(6);
@@ -209,7 +211,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       committeeTilt={race.launchPose[2],-race.launchPose[3]},
       referenceMass=referenceMass,cruiserStations=cruiserStations,halfStripBeam=halfStripBeam,displacementFraction=displacementFraction,addedHeaveMass=addedHeaveMass,rollInertia=rollInertia,pitchInertia=pitchInertia,initialEast=initialEast,initialNorth=initialNorth,initialHeading=initialHeading,throttleLever=throttleLever,helmLever=helmLever,startEncounter=startEncounter,lowerAnchor=lowerAnchor,wiperSwitch=wiperSwitch,peerSubs=peerSubs,droneLandingLoad=droneLandingLoad,initialHoistLevel=initialHoistLevel,sternLiftGoal=sternLiftGoal,sternLiftOccupied=sternLiftOccupied,liftFormCd=liftFormCd,liftForkExposure=liftForkExposure,bilgePump=bilgePump,encounterTargets=encounterTargets,traffic=traffic,trafficTilt=trafficTilt,npcTilt=npcTilt,npcVessels=npcVessels,swimmerWater=swimmerWater,animalJoints=animalJoints,animalTraffic=animalTraffic,animals=animals,engineOffAfter=engineOffAfter,engineCrankTime=engineCrankTime,shaftRpmAhead=shaftRpmAhead,shaftRpmAstern=shaftRpmAstern);
   equation
-    connect(boat.collider,world.collision.shells[1]);
+    connect(boat.collider,world.vesselShells[1]);
     focus=boat.focus; committeeLoad={boat.committeeReaction[1],boat.committeeReaction[2],0,0,0,boat.committeeReaction[3]};
   end SeaRayCruise;
 
@@ -311,12 +313,14 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       tide=world.boatWater.tide,swellHeight=boat.swellAmplitude,windBearing=prevailingBearing,utc=epoch+time,raceStart=raceStart,finishAllowed=finishAllowed,east=boat.east,north=boat.north,
       bowSources=boat.bowSources,bowFrame=boat.bowFrame,bowSpeed=boat.bowSpeed);
   equation
-    connect(boat.collider,world.collision.shells[1]);
+    connect(boat.collider,world.vesselShells[1]);
     raceMarks=[race.pinEast,race.pinNorth;race.markEast[1],race.markNorth[1];race.markEast[2],race.markNorth[2]];
   end Race;
 
   model HobieSurvey "Single-clock marine world, with onboard perception and guidance"
-    extends Race;
+    extends Race(world(collision(
+      nIslandStructures=size(islandStructures,1),nIslandTrunks=size(islandTrunks,1),
+      islandStructures=islandStructures,islandTrunks=islandTrunks)));
     input Real imagingSonar(start=0) "Request a sonar ping independently of optical acquisition and mapping";
     input Real idleCamera(start=0) "Camera and SLAM mode: -1 active, 0 use startup setting, 1 idle";
     input Real subManual(start=1),subPilot[4],subMode(start=0),subAttitudePilot[2],flightManual(start=1),flightPilot[4],motorCut;
@@ -337,12 +341,12 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     RumPakStd.Worlds.Ocean.Piccard sub(imagingSonar=imagingSonar,idleCamera=idleCamera,mappedCurrent=mappedCurrent,stationCurrent=stationCurrent,animalTraffic=animalTraffic,animalJoints=animalJoints,flood=subFlood,peerCruisers=peerCruisers,peerLiftStates=peerLiftStates,hoist=subHoist,hoistUp=subHoistUp,hoistQuaternion=subHoistQuaternion,
       hoistAngularVelocity=subHoistAngularVelocity,scanConstraints=scanConstraints,seaClockOffset=seaClockOffset,seaState=seaState,windSpeed=windSpeed,windDirection=windBearing,
       manual=subManual,pilot=subPilot,manualMode=subMode,attitudePilot=subAttitudePilot,ballastTrim=subBallastTrim,hullSurfaceOffset=receiverWater[1],propSurfaceOffset=receiverWater[2:7]);
-    Rumoca.Marine.Wreck.Ocean droneWater(seaClockOffset=seaClockOffset,seaState=seaState,pos=drone.position,windSpeed=windSpeed,windDirection=windBearing);
+    Rumoca.Marine.Environment.HarborWater droneWater(seaClockOffset=seaClockOffset,seaState=seaState,pos=drone.position,windSpeed=windSpeed,windDirection=windBearing);
     input Real rotorWakeTraffic[4,12]=zeros(4,12),droneTraffic[4,14]=zeros(4,14);
     input Real vesselDecks[4,14]=zeros(4,14) "Nearby surface vessel deck pose and twist";
     RumPakStd.Entities.Rdd2.Rdd2Survey drone(autoLand=autoLand,landingCue=landingCue,landingRange=landingRange,vesselDecks=vesselDecks,rotorWakeTraffic=rotorWakeTraffic,droneTraffic=droneTraffic,flightMode=flightMode,gpsDropout=0,sailDeckEnabled=1,sailDeckState=boat.landingDeck,isCatamaran=if hobie then 1 else 0,deckEnabled=1,deckState=race.deckState,windENU=world.wind.droneWind,currentENU=droneWater.velocity,waterLevel=droneWater.surface+receiverWater[8],
       movingPanels=world.landing.panels,panelSpeed=world.landing.speed,
-      islandStructures=islandStructures,islandTrunks=islandTrunks,
+      islandStructures=world.collision.islandStructures,islandTrunks=world.collision.islandTrunks,
       pilot=flightManual,forward=flightPilot[1],left=flightPilot[2],climb=flightPilot[3],turn=flightPilot[4],
       stationEast=if racePilot>.5 or droneStationHold>.5 then station[1] else sub.estimate[1],
       stationNorth=if racePilot>.5 or droneStationHold>.5 then station[2] else sub.estimate[2],stationUp=stationUp,motorCut=motorCut,

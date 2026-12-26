@@ -1,4 +1,6 @@
 {
+  "name": "Pilothouse Sloop",
+  "preview": {"distance":6.2,"scene":"PilothouseSloop.glb","height":1.25,"groundLift":0.845},
   "tags": [
     "Sailboat"
   ]

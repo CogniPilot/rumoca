@@ -1,4 +1,12 @@
 {
+  "scenarios": {"Rdd2":"DroneFlight"},
+  "preview": {"ground":"water","scene":"harbor.glb"},
+  "spawnPoints": [
+    {"id":"launch","label":"Harbor launch","positionENU":[3,-15,0],"orbitAngle":4.20,"orbitTilt":0.14,"suggest":[{"any":["Powerboat","Sailboat"]},{"all":["Aircraft","Amphibious"]}]},
+    {"id":"offshore","label":"Open water","positionENU":[-182,105,0],"orbitAngle":2.90,"orbitTilt":0.12,"suggest":[{"any":["Powerboat","Sailboat","Diver","Submarine","Marine animal"]}]},
+    {"id":"beach","label":"Island beach","positionENU":[22.5,40,0.66928],"orbitAngle":3.14159,"suggest":[{"any":["Character","Humanoid","Diver"]}]},
+    {"id":"reef","label":"Reef","positionENU":[16,18,-3.7],"orbitTilt":-0.07,"suggest":[{"any":["Diver","Submarine","Marine animal"]}]}
+  ],
   "name": "Open Ocean",
   "tags": [
     "Outdoor"

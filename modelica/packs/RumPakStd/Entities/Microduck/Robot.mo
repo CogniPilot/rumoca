@@ -56,7 +56,9 @@ model Robot "Named MultiBody assembly with editable component defaults"
   output Real score(start=0,fixed=true) "Privileged reward only";
   output Boolean fallen;
   inner MB.World world(n={0,0,-1},g=9.80665,enableAnimation=false);
-  C.Trunk trunk;
+  parameter Real initialSite[3](each unit="m")=zeros(3);
+  parameter Real initialYaw(unit="rad")=0;
+  C.Trunk trunk(angles_start={0,0,initialYaw});
   C.LeftHipYawLink leftHipYawLink;
   C.LeftHipRollLink leftHipRollLink;
   C.LeftUpperLeg leftUpperLeg(length=upperLegLength);
@@ -148,7 +150,7 @@ protected
   );
   Real goalDistance;
 initial equation
-  trunk.r_0={0,0,startHeight};
+  trunk.r_0=initialSite+{0,0,startHeight};
   trunk.v_0=zeros(3);
   trunk.w_a=zeros(3);
   assert(upperLegLength>=0.042190056700720374*0.7 and upperLegLength<=0.042190056700720374*1.3 and lowerLegLength>=0.04939635614091388*0.7 and lowerLegLength<=0.04939635614091388*1.3,"Leg design outside tutorial bounds");
@@ -319,7 +321,7 @@ equation
   end when;
   nearestObstacle=min({if lidarValid[i,j] then lidarRange[i,j] else 4 for i in 1:8,j in 1:8});
   goalDistance=sqrt((trunk.r_0[1]-goal[1])^2+(trunk.r_0[2]-goal[2])^2+1e-8);
-  fallen=trunk.r_0[3]<0.5*startHeight;
+  fallen=trunk.r_0[3]-floorElevation<0.5*startHeight;
   der(score)=(if fallen then -5 else exp(-8*goalDistance)+0.1)-0.01*sum({motorTorque[i]^2 for i in 1:15});
   annotation(experiment(StopTime=2,Interval=0.02,Tolerance=1e-5));
 end Robot;

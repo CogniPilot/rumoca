@@ -1,5 +1,8 @@
 {
+  "sessionModel": "Flight",
+  "preview": {"exampleAsset":"airplane.glb","scale":0.0474138,"distance":0.91,"lift":0.0561,"height":0.03,"yaw":3.14159265},
   "name": "Sport Cub S2",
+  "scenarioAdapters": ["System", "Kinematic"],
   "tags": [
     "Fixed wing"
   ]

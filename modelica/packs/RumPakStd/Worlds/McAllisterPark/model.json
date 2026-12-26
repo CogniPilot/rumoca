@@ -1,4 +1,7 @@
 {
+  "spawnPoints": [
+    {"id":"park","label":"Park entrance","positionENU":[0,0,0],"suggest":[{"any":["Character","Humanoid","Multirotor"]}]}
+  ],
   "name": "McAllister Park",
   "tags": [
     "Outdoor"

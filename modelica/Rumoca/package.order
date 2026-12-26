@@ -11,7 +11,11 @@ GeneralRelativity
 FEA
 FFT
 Geodesy
+Astronomy
+Weather
+Atmosphere
 GNSS
+GUI
 LieGroups
 LinearAlgebra
 Marine

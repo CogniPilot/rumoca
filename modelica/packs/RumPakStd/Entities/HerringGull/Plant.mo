@@ -170,7 +170,11 @@ model Plant "Flap-gliding herring gull with paired wing strips and a trimming ta
     load:=cat(1,f,moment,{hinge*cross(r-hub,f),wet});
   end paddleLoad;
   parameter Real mass=.705,span=1.35,area=.200,rho=1.225;
-  parameter Real startState[8]={4,-12,8,0,13.4,0,0,0};
+  constant Real homePosition[3](each unit="m")={4,-12,8};
+  constant Real homeYaw(unit="rad")=0;
+  parameter Real initialPosition[3](each unit="m")=homePosition;
+  parameter Real initialYaw(unit="rad")=homeYaw;
+  parameter Real startState[8]=cat(1,initialPosition,{initialYaw,13.4,0,0,0});
   parameter Real startMemory[7]={0,0,.015,0,0,0,1};
   parameter Real startWaterMode=0 "0 flying, 1 swimming awaiting release, 2 swimming ready";
   parameter Real beatFrequency=3.13,rollInertia=.027,pitchInertia=.0057;

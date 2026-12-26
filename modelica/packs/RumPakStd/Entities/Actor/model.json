@@ -1,0 +1,8 @@
+{
+  "preview": {"scene":"Momentum/Standing.glb","distance":3.2,"height":0.9,"wardrobeScene":1},
+  "sessionModel": "Walk",
+  "scenarioAdapters": ["Walker"],
+  "name": "Actor",
+  "entry": "Walker",
+  "tags": ["Character"]
+}

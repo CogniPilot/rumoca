@@ -76,7 +76,7 @@ package Bathymetry "Triangulated harbor bed shared with the rendered terrain"
       if flat>=.08 and flat<distance and (x<=BedGrid.low or x>=BedGrid.high or y<=BedGrid.low or y>=BedGrid.high) then distance:=flat;end if;
       if flat>=.08 and flat<distance and (x-10)^2+y^2<27^2 then distance:=flat;end if;
     end if;
-    (entry,leave):=Rumoca.Marine.Wreck.Perception.slabInterval(o,d,{BedGrid.low,BedGrid.low,-49.0},{BedGrid.high,BedGrid.high,BedGrid.datum},1e-12);
+    (entry,leave):=Rumoca.Collision.slabInterval(o,d,{BedGrid.low,BedGrid.low,-49.0},{BedGrid.high,BedGrid.high,BedGrid.datum},1e-12);
     if max(.08,entry)<=min(leave,distance) then distance:=traceGrid(o,d,max(.08,entry),min(leave,distance),distance);end if;
   end range;
 end Bathymetry;

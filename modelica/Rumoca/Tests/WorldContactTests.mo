@@ -53,6 +53,18 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
       "The shared capsule-box witness did not apply a balanced world contact");
   end CapsuleBoxPair;
 
+  model RollingOnPlane "A compliant normal displacement must not induce slip at the rolling radius"
+    Real force[1,3], torque[1,3], queries;
+  equation
+    (force,torque,queries)=Collision.worldWrenches([0,0,.099],{identityRows},[1,0,0],[0,10,0],
+      {Kind.Sphere},{1},zeros(1,3),{identity(3)},[.1,0,0],{1},{1},
+      {Kind.Plane},zeros(1,3),{identity(3)},zeros(1,3),{1},{1},
+      {1e4},{.5},{.8},{.0001},{.01},fill(true,1,1),fill(true,0,0));
+    assert(queries==1 and force[1,3]>9.9,"The sphere must carry a normal load");
+    assert(abs(force[1,1])<1e-9 and max(abs(torque))<1e-9,
+      "Rolling without slip generated a tangential reaction, Fx="+String(force[1,1]));
+  end RollingOnPlane;
+
   model PlaneLoads "A supported frame receives the ground reaction through its world contact connector"
     inner MultiBodyLie.World world(g=0,enableAnimation=false);
     inner Collision.Scene scene(k={1e4});
@@ -105,11 +117,70 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
     assert(time<.025 or joint.phi<-.025,"The contact moment did not turn the joint");
   end ArticulatedLink;
 
+  model EcsMobility "A parked body receives loads, a prescribed frame only supplies motion"
+    import Motion=Rumoca.Simulation.Robotics.Motion;
+    inner Rumoca.Simulation.Robotics.UniformWorld world(
+      nObstacles=1,obstacles=[4.25,0,0,.19,.15,.2,0],
+      collision(nBodies=3,entity={10,21,21},link={0,1,2},
+        motion={Motion.Dynamic,Motion.Kinematic,Motion.Dynamic},
+        nShapes=3,owner={1,2,3},size=fill({.25,0,0},3),
+        r=[0,0,0;0,0,0;0,0,.1],boxEntity={42},boxShape={2}));
+    Rumoca.Simulation.Robotics.ShellPort shell[3];
+    parameter Real x[3]={0,.4,3.9};
+  equation
+    for i in 1:3 loop
+      connect(shell[i],world.contactFrames[i]);
+      shell[i].position={x[i],0,0};
+      shell[i].rotation=identity(3);
+      shell[i].velocity=zeros(3);
+      shell[i].spin=zeros(3);
+    end for;
+    assert(world.collision.staticEntity[1]==42 and world.collision.staticShape[1]==2,
+      "Static owner or local shape was lost");
+    assert(abs(world.collision.evaluatedPairs-2)<1e-9,"Expected one prescribed and one scenery contact");
+    assert(shell[1].wrench[1]<-100,"A stationary dynamic body must receive its reaction");
+    assert(max(abs(shell[2].wrench))<1e-12,"A kinematic frame must not integrate a reaction");
+    assert(shell[3].wrench[1]<-100 and shell[3].wrench[5]<-10,"The scenery load must include the offset moment");
+  end EcsMobility;
+
+  model Support "A compound collision shape on one link"
+    outer MultiBodyLie.World world;
+    parameter Integer link;
+    MultiBodyLie.Parts.FixedTranslation stand(r={link-1,0,0});
+    Collision.BodyShapes shapes(n=2,entity=41,link=link,
+      motion=if link==1 then Simulation.Robotics.Motion.Dynamic else Simulation.Robotics.Motion.Kinematic,
+      size=[.10,0,0;.02,0,0],r=[0,0,.10;0,.3,0],v0=zeros(3));
+  equation
+    connect(world.frame_b,stand.frame_a);
+    connect(stand.frame_b,shapes.frame_a);
+  end Support;
+
+  model DeclaredScene "Input to sim compose. Two links, two new obstacles and one world box"
+    inner MultiBodyLie.World world(g=0,enableAnimation=false);
+    inner Collision.Scene scene(nStatic=0);
+    inner Simulation.Robotics.UniformWorld domain(nObstacles=1,obstacles=[8,0,1,.5,.5,.5,0]);
+    Support foot[2](link={1,2});
+    Support inactive(link=3) if false;
+    Simulation.Robotics.StaticShapes rocks(n=2,entity={19,19},shape={1,2},
+      size=[.10,0,0;.10,0,0],r=[.19,0,.10;1.19,0,.10]);
+  equation
+    if foot[1].shapes.useWorldContacts then
+      assert(domain.collision.nBodies==2 and domain.collision.nShapes==4 and domain.collision.nStatic==3,
+        "The scene must contain exactly the enabled shapes and the existing world obstacle");
+      assert(abs(foot[1].shapes.f[1]+1000)<.01 and abs(foot[1].shapes.tau[2]+100)<.01,
+        "The support must receive one offset reaction");
+      assert(max(abs(foot[2].shapes.f))<1e-12,"A prescribed link cannot receive a reaction");
+      assert(abs(foot[1].stand.frame_b.f[1]-foot[1].shapes.f[1])<1e-8,"The contact load must reach the multibody frame");
+    end if;
+  end DeclaredScene;
+
   model Suite
+    EcsMobility mobility;
     PairTables pairs;
     SmoothingMargin margin;
     CapsuleBoxPair capsuleBox;
     PlaneLoads plane;
+    RollingOnPlane rolling;
     OffCentreImpact impact;
     ArticulatedLink articulated;
     annotation(experiment(StopTime=.24,Interval=.001,Tolerance=1e-8));

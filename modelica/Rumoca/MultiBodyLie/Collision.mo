@@ -63,48 +63,19 @@ package Collision "Collision shapes, the scene tables and contact points between
   // another; which pairs of bodies can touch is stated by the BodyPair instances of a model, one per
   // pair. WorldContacts builds both kinds of pair across an entire fixed scene.
 
-  model Scene "The static shapes of the world, the materials and the groups that may collide"
-    parameter Integer nStatic(min = 0) = 1 "Number of static shapes";
-    parameter Integer nMaterials(min = 1) = 1 "Number of materials";
-    parameter Integer nGroups(min = 1) = 1 "Number of collision groups";
-    parameter ShapeKind staticKind[nStatic] = fill(ShapeKind.Plane, nStatic)
-      "Kind of each static shape; the default scene is the ground plane z = 0 with normal +z";
-    parameter Real staticR[nStatic, 3](each unit = "m") = zeros(nStatic, 3) "Origin of each static shape, world frame";
-    parameter Real staticT[nStatic, 3, 3] = {identity(3) for i in 1:nStatic}
-      "Rotation from the world frame to each static shape's frame";
-    parameter Real staticSize[nStatic, 3](each unit = "m") = zeros(nStatic, 3)
-      "Dimensions of each static shape; their meaning is given by the kind";
-    parameter Integer staticMaterial[nStatic](each min = 1) = ones(nStatic) "Material row of each static shape";
-    parameter Integer staticGroup[nStatic](each min = 1) = ones(nStatic) "Collision group of each static shape";
-    parameter Real k[nMaterials](each unit = "N/m") = fill(1e5, nMaterials) "Contact stiffness of each material";
-    parameter Real d[nMaterials](each unit = "s/m") = fill(0.5, nMaterials) "Hunt-Crossley damping of each material";
-    parameter Real mu[nMaterials] = fill(0.8, nMaterials) "Friction coefficient of each material";
-    parameter Real eps[nMaterials](each unit = "m") = fill(1e-4, nMaterials) "Penetration smoothing of each material";
-    parameter Real v_eps[nMaterials](each unit = "m/s") = fill(0.01, nMaterials)
-      "Friction regularization speed of each material";
-    parameter Boolean collides[nGroups, nGroups] = fill(true, nGroups, nGroups)
-      "collides[i, j] = true when a shape of group i may touch a shape of group j; must be symmetric";
-  initial equation
-    for i in 1:nStatic loop
-      assert(staticMaterial[i] <= nMaterials, "A static shape names a material row the scene does not have");
-      assert(staticGroup[i] <= nGroups, "A static shape names a collision group the scene does not have");
-    end for;
-    for i in 1:nGroups loop
-      for j in 1:nGroups loop
-        assert(collides[i, j] == collides[j, i], "The collides matrix of a scene must be symmetric");
-      end for;
-    end for;
+  model Scene "Standalone collision environment with a default ground plane"
+    extends Rumoca.Simulation.Robotics.ContactScene(nStatic=1);
   end Scene;
 
 
-  model BodyShapes "Collision shapes of one rigid body against the static shapes of the scene: one force and torque at frame_a"
-    parameter Integer n(min = 0) "Number of shapes";
-    parameter ShapeKind kind[n] = fill(ShapeKind.Sphere, n) "Kind of each shape";
-    parameter Real r[n, 3](each unit = "m") = zeros(n, 3) "Origin of each shape, resolved in frame_a";
-    parameter Real T[n, 3, 3] = {identity(3) for i in 1:n} "Rotation from frame_a to each shape's frame";
-    parameter Real size[n, 3](each unit = "m") = zeros(n, 3) "Dimensions of each shape; their meaning is given by the kind";
-    parameter Integer material[n](each min = 1) = ones(n) "Material row of each shape in the scene's table";
-    parameter Integer group[n](each min = 1) = ones(n) "Collision group of each shape";
+  model BodyShapes "One frame's collision geometry and reaction at the frame origin"
+    import Robotics=Rumoca.Simulation.Robotics;
+    extends Robotics.ShapeBatch;
+    parameter Integer entity(min=0)=0 "Owning entity, zero when unspecified";
+    parameter Integer link(min=0)=0 "Link index, zero for the root";
+    parameter Robotics.Motion motion=Robotics.Motion.Dynamic;
+    parameter Boolean useWorldContacts=false annotation(Evaluate=true);
+    input Real worldLoad[6]=zeros(6) "Assembled ENU force and moment at frame_a";
     input Real v0[3](each unit = "m/s") "Velocity of the frame_a origin, world frame";
     outer Scene scene "The scene whose static shapes, materials and groups this body collides with";
     Interfaces.Frame_a frame_a;
@@ -112,15 +83,25 @@ package Collision "Collision shapes, the scene tables and contact points between
     Real f[3](each unit = "N") "Total contact force, world frame";
     Real tau[3](each unit = "N.m") "Total contact torque about the frame_a origin, world frame";
   initial equation
-    for i in 1:n loop
-      assert(material[i] <= scene.nMaterials, "A body shape names a material row the scene does not have");
-      assert(group[i] <= scene.nGroups, "A body shape names a collision group the scene does not have");
-    end for;
+    if not useWorldContacts then
+      for i in 1:n loop
+        assert(material[i] <= scene.nMaterials, "A body shape names a material row the scene does not have");
+        assert(group[i] <= scene.nGroups, "A body shape names a collision group the scene does not have");
+      end for;
+    end if;
   equation
     connect(frame_a, wrench.frame_b);
-    (f, tau) = sceneWrench(frame_a.r_0, frame_a.R.T, frame_a.R.w, v0, kind, r, T, size, material, group,
-      scene.staticKind, scene.staticR, scene.staticT, scene.staticMaterial, scene.staticGroup,
-      scene.k, scene.d, scene.mu, scene.eps, scene.v_eps, scene.collides);
+    if useWorldContacts then
+      f=worldLoad[1:3];
+      tau=worldLoad[4:6];
+    elseif motion==Robotics.Motion.Dynamic then
+      (f, tau) = sceneWrench(frame_a.r_0, frame_a.R.T, frame_a.R.w, v0, kind, r, T, size, material, group,
+        scene.staticKind, scene.staticR, scene.staticT, scene.staticMaterial, scene.staticGroup,
+        scene.k, scene.d, scene.mu, scene.eps, scene.v_eps, scene.collides);
+    else
+      f=zeros(3);
+      tau=zeros(3);
+    end if;
     wrench.force = f;
     wrench.torque = tau;
   end BodyShapes;
@@ -174,49 +155,34 @@ package Collision "Collision shapes, the scene tables and contact points between
 
 
   model WorldContacts "Apply one contact wrench per body or articulated link in a collision scene"
-    parameter Integer nBodies(min=1)=1;
-    parameter Integer nShapes(min=0)=0;
-    parameter ShapeKind kind[nShapes]=fill(ShapeKind.Sphere,nShapes);
-    parameter Integer owner[nShapes](each min=1,each max=nBodies)=fill(1,nShapes) "Body frame index for each shape";
-    parameter Real r[nShapes,3](each unit="m")=zeros(nShapes,3) "Shape origins in their owner's frame";
-    parameter Real T[nShapes,3,3]={identity(3) for i in 1:nShapes} "Rotation from owner frame to shape frame";
-    parameter Real size[nShapes,3](each unit="m",each min=0)=zeros(nShapes,3);
-    parameter Integer material[nShapes](each min=1)=ones(nShapes);
-    parameter Integer group[nShapes](each min=1)=ones(nShapes);
-    parameter Boolean bodyPairs[nBodies,nBodies]=fill(true,nBodies,nBodies) "Symmetric body-pair mask; a diagonal is ignored";
-    outer Scene scene "Static shapes, material parameters and group mask shared by the world";
+    extends Rumoca.Simulation.Robotics.FrameShapes(nBodies=1);
+    outer Scene scene;
     Interfaces.Frame_a frames[nBodies];
     output Real force[nBodies,3](each unit="N");
     output Real torque[nBodies,3](each unit="N.m");
-    output Real evaluatedPairs;
+    output Real evaluatedPairs=contacts.evaluatedPairs;
   protected
     Forces.WorldForceAndTorque wrench[nBodies](each resolveInFrame=Types.ResolveInFrameB.world,each animation=false);
-    Real origin[nBodies,3],worldToBody[nBodies,9],velocity[nBodies,3],angularVelocity[nBodies,3];
-  initial equation
-    for i in 1:nBodies loop
-      for j in 1:nBodies loop
-        assert(bodyPairs[i,j]==bodyPairs[j,i],"WorldContacts.bodyPairs must be symmetric");
-      end for;
-    end for;
-    for i in 1:nShapes loop
-      assert(owner[i]>=1 and owner[i]<=nBodies,"WorldContacts shape has an invalid owner index");
-      assert(kind[i]<>ShapeKind.Plane,"WorldContacts planes must be static scene shapes");
-      assert(material[i]>=1 and material[i]<=scene.nMaterials,"WorldContacts shape has an invalid material row");
-      assert(group[i]>=1 and group[i]<=scene.nGroups,"WorldContacts shape has an invalid group row");
-    end for;
+    Rumoca.Simulation.Systems.RigidContacts contacts(
+      nBodies=nBodies,entity=entity,link=link,motion=motion,nShapes=nShapes,kind=kind,owner=owner,
+      r=r,T=T,size=size,material=material,group=group,bodyPairs=bodyPairs,
+      nStatic=scene.nStatic,staticEntity=scene.staticEntity,staticShape=scene.staticShape,
+      staticKind=scene.staticKind,staticR=scene.staticR,staticT=scene.staticT,staticSize=scene.staticSize,
+      staticMaterial=scene.staticMaterial,staticGroup=scene.staticGroup,
+      nMaterials=scene.nMaterials,nGroups=scene.nGroups,k=scene.k,d=scene.d,
+      mu=scene.mu,eps=scene.eps,v_eps=scene.v_eps,collides=scene.collides);
   equation
     for i in 1:nBodies loop
       connect(frames[i],wrench[i].frame_b);
-      origin[i,:]=frames[i].r_0;
-      worldToBody[i,:]=cat(1,frames[i].R.T[1,:],frames[i].R.T[2,:],frames[i].R.T[3,:]);
-      velocity[i,:]=transpose(frames[i].R.T)*frames[i].v;
-      angularVelocity[i,:]=transpose(frames[i].R.T)*frames[i].R.w;
+      contacts.frames[i].position=frames[i].r_0;
+      contacts.frames[i].rotation=transpose(frames[i].R.T);
+      contacts.frames[i].velocity=transpose(frames[i].R.T)*frames[i].v;
+      contacts.frames[i].spin=transpose(frames[i].R.T)*frames[i].R.w;
+      force[i,:]=contacts.frames[i].wrench[1:3];
+      torque[i,:]=contacts.frames[i].wrench[4:6];
       wrench[i].force=force[i,:];
       wrench[i].torque=torque[i,:];
     end for;
-    (force,torque,evaluatedPairs)=worldWrenches(origin,worldToBody,velocity,angularVelocity,kind,owner,r,T,size,material,group,
-      scene.staticKind,scene.staticR,scene.staticT,scene.staticSize,scene.staticMaterial,scene.staticGroup,
-      scene.k,scene.d,scene.mu,scene.eps,scene.v_eps,scene.collides,bodyPairs);
     annotation(Documentation(info="<html><p>Use one assembly with an <code>inner MultiBodyLie.Collision.Scene</code> in the model containing the bodies. Connect each <code>frames[i]</code> to the frame that owns the corresponding body or articulated link. Each row of the shape table names its owner and its local placement. Shapes sharing a frame never collide. Use <code>bodyPairs</code> to exclude adjacent links and <code>scene.collides</code> to exclude group combinations.</p><p>Sphere bounds prune finite pairs. A plane projection prunes distant plane contacts. The scan uses fixed tables and is quadratic in the number of moving shapes. It evaluates the current pose and does not provide collision detection between integration steps. The existing primitive queries determine the supported pairs. An enabled unsupported pair is an error.</p></html>"));
   end WorldContacts;
 end Collision;

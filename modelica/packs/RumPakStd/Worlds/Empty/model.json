@@ -1,4 +1,9 @@
 {
+  "scenarios": {"Defender110":"DefenderDrive"},
+  "preview": {"ground":"grid"},
+  "spawnPoints": [
+    {"id":"origin","label":"Origin","positionENU":[0,0,0],"heading":0}
+  ],
   "name": "Empty World",
   "tags": [
     "Utility"

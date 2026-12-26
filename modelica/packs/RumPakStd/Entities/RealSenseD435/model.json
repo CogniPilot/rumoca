@@ -1,0 +1,10 @@
+{
+  "preview": {"distance":0.18,"height":0,"lift":0.013},
+  "name": "RealSense D435",
+  "tags": [
+    "Sensor",
+    "Camera",
+    "Depth",
+    "RGB-D"
+  ]
+}

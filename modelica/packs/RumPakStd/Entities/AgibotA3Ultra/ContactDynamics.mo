@@ -88,8 +88,7 @@ package ContactDynamics "Foot contact for the coupled-joint floating-base plant"
     input Real driveTarget[size(driveLimit,1)] = zeros(size(driveLimit,1));
     input Real driveStiffness[size(driveLimit,1)] = zeros(size(driveLimit,1));
     input Real driveDamping[size(driveLimit,1)] = zeros(size(driveLimit,1));
-    input Geometry.ConvexColliders selfColliders = Geometry.ConvexColliders(
-      body=fill(1,0),pair=fill(1,0,2),center=zeros(0,3),bound=zeros(0),sweep=zeros(0),vertices=zeros(0,1,3));
+    input Rumoca.Collision.ConvexPairs.ColliderData selfColliders;
     input Real applied[:] = zeros(0) "Unconstrained effort before the inertia solve, when available";
     input Rumoca.Simulation.Robotics.SurfaceContactQuery.Query queryScene;
     input Boolean enableGeometryContact = true "Evaluate terrain and self-collision";

@@ -1,4 +1,9 @@
 {
+  "placementModel": "Basin",
+  "preview": {"ground":"water"},
+  "spawnPoints": [
+    {"id":"basin","label":"Basin center","positionENU":[0,0,0],"suggest":[{"any":["Powerboat","Sailboat"]}]}
+  ],
   "name": "IIHR Wave Basin",
   "tags": [
     "Labs"

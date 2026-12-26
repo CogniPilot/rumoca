@@ -1,6 +1,8 @@
 {
+  "preview": {"distance":0.98,"height":0.2},
   "name": "Bosch MIC IP fusion 9000i",
   "tags": [
-    "Sensor"
+    "Sensor",
+    "Camera"
   ]
 }

@@ -101,8 +101,8 @@ For the Linux example and FMU build instructions, see the
 chapter. After building the sample FMU, run it from the repository root.
 
 ```bash
-cargo run --locked --manifest-path examples/bevy-world/Cargo.toml \
-  --bin rumoca-bevy-world -- \
+cargo run --locked --manifest-path crates/rumsim-bevy/Cargo.toml \
+  --features native-fmi --bin rumoca-bevy-world -- \
   path/to/BevyWorld-native.fmu drive 1.25
 ```
 
@@ -148,6 +148,8 @@ resolution. Medium and Low trace at 70% and 45% of that size on each axis.
 
 Compile `Rumoca.Rendering.RayTriangle` with the callable WGSL target and give
 the generated file to `serve-ocean-preview.mjs --modelica-ray-shader`.
+Stage the callable `Rumoca.Rendering.OceanCausticRay` output as
+`modelica-render/caustics.wgsl` under the server's preview data directory.
 For the Empty World and Defender preview, compile
 `Rumoca.Rendering.ViewportVertex` with the same target and pass
 `--modelica-vertex-shader`. Selecting Modelica there loads the real Defender
@@ -168,6 +170,9 @@ exports the checked stateless computation and named slots. Compile
 `Rumoca.Rendering.OceanReflection` with that target. Pass the WGSL files
 to the preview server with `--modelica-shader`, `--modelica-ocean-shader` and
 `--modelica-water-optics`, respectively.
+Stage the callable `Rumoca.Rendering.OceanSky` output as
+`modelica-render/sky.wgsl` under the same preview data directory. Both
+Modelica rendering methods use it for the sun disk and clear sky.
 
 The library also includes small image formation examples in
 `Rumoca.Rendering`. These use primitive geometry and Modelica equations to

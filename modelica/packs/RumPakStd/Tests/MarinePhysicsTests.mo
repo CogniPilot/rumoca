@@ -74,19 +74,19 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     Real reference[4,3],observed[4,3],dz;
     Boolean valid;
   algorithm
-    reference:=Rumoca.Marine.Wreck.Perception.dvlWorldPoints({2,3,-4},0,0,Modelica.Constants.pi/2,
+    reference:=Rumoca.Marine.Sensors.dvlWorldPoints({2,3,-4},0,0,Modelica.Constants.pi/2,
       fill(2,4),axes);
     assert(abs(reference[1,2]-3-2*sin(phi))<1e-9 and
       abs(reference[1,3]+4+.15+2*cos(phi))<1e-9,
       "DVL beam uses the transducer offset, slant range and ENU attitude");
     observed:=reference;observed[:,3]:=observed[:,3]+fill(.10,4);
-    (dz,valid):=Rumoca.Marine.Wreck.Perception.dvlHeightCorrection(observed,reference);
+    (dz,valid):=Rumoca.Marine.Sensors.dvlHeightCorrection(observed,reference);
     assert(valid and abs(dz+.10)<1e-9,"Overlapping coplanar returns correct positive height bias downward");
     observed[1,3]:=observed[1,3]+.30;
-    (dz,valid):=Rumoca.Marine.Wreck.Perception.dvlHeightCorrection(observed,reference);
+    (dz,valid):=Rumoca.Marine.Sensors.dvlHeightCorrection(observed,reference);
     assert(not valid,"A discontinuous DVL footprint cannot constrain height");
     observed:=reference;observed[:,1]:=observed[:,1]+fill(5.,4);
-    (dz,valid):=Rumoca.Marine.Wreck.Perception.dvlHeightCorrection(observed,reference);
+    (dz,valid):=Rumoca.Marine.Sensors.dvlHeightCorrection(observed,reference);
     assert(not valid,"A spatially disjoint footprint cannot constrain height");
     passed:=true;
   end checkDvl;
@@ -129,20 +129,20 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
   protected
     constant Real t=0.25;
     constant Integer hitCell=45;
-    constant Real hitRange=(hitCell-0.5)*Rumoca.Marine.Wreck.ImagingSonar.rangeMax/Rumoca.Marine.Wreck.ImagingSonar.bins;
-    Real ranges[Rumoca.Marine.Wreck.ImagingSonar.bearings,Rumoca.Marine.Wreck.ImagingSonar.verticalSamples], words[Rumoca.Marine.Wreck.ImagingSonar.bearings,32], profile[49];
+    constant Real hitRange=(hitCell-0.5)*Rumoca.Marine.Sensors.ImagingSonar.rangeMax/Rumoca.Marine.Sensors.ImagingSonar.bins;
+    Real ranges[Rumoca.Marine.Sensors.ImagingSonar.bearings,Rumoca.Marine.Sensors.ImagingSonar.verticalSamples], words[Rumoca.Marine.Sensors.ImagingSonar.bearings,32], profile[49];
     Real expected;
   algorithm
-    ranges:=fill(Rumoca.Marine.Wreck.ImagingSonar.rangeMax,Rumoca.Marine.Wreck.ImagingSonar.bearings,Rumoca.Marine.Wreck.ImagingSonar.verticalSamples);
-    ranges[1,:]:=fill(hitRange,Rumoca.Marine.Wreck.ImagingSonar.verticalSamples);
-    (words,profile):=Rumoca.Marine.Wreck.ImagingSonar.formEcho(t,zeros(3),identity(3),ranges);
+    ranges:=fill(Rumoca.Marine.Sensors.ImagingSonar.rangeMax,Rumoca.Marine.Sensors.ImagingSonar.bearings,Rumoca.Marine.Sensors.ImagingSonar.verticalSamples);
+    ranges[1,:]:=fill(hitRange,Rumoca.Marine.Sensors.ImagingSonar.verticalSamples);
+    (words,profile):=Rumoca.Marine.Sensors.ImagingSonar.formEcho(t,zeros(3),identity(3),ranges);
     assert(abs(profile[1]-hitRange)<1e-10 and max(abs(profile[2:49]))<1e-10,
       "Only the first bearing sees the reflector, at the center of its range cell");
     assert(mod(words[1,div(hitCell-1,4)+1],256)>100,
       "The near byte of the hit word contains the reflector");
-    for bearing in 2:Rumoca.Marine.Wreck.ImagingSonar.bearings loop
+    for bearing in 2:Rumoca.Marine.Sensors.ImagingSonar.bearings loop
       for w in 1:32 loop
-        expected:=sum(256.0^(k-1)*floor(2*(1+Rumoca.Marine.Wreck.Perception.noise(t,4*(w-1)+k+3*bearing))) for k in 1:4);
+        expected:=sum(256.0^(k-1)*floor(2*(1+Rumoca.Marine.Sensors.noise(t,4*(w-1)+k+3*bearing))) for k in 1:4);
         assert(abs(words[bearing,w]-expected)<0.5,"Each empty bearing retains its four noise bytes in range order");
       end for;
     end for;
