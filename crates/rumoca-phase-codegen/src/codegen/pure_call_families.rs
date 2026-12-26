@@ -27,7 +27,9 @@ mod canonical;
 mod cuda_maps;
 mod demand;
 mod json_view;
+mod routed;
 pub(super) use demand::{demand_suffix, scalar_boolean_call_value, scalar_packed_call_value};
+pub(super) use routed::primal_closure;
 
 /// Project the issued register aliases into the numeric names printed by C.
 fn register_alias_roots(homes: &[Json]) -> Json {
@@ -144,6 +146,7 @@ pub(super) struct PureCallFamilies {
     /// (SOLVE-C152), 0 without a target profile.
     local_budget: u64,
     cuda_maps: Vec<Json>,
+    cuda_pair: crate::CudaPairLaunch,
     cuda_map_compositions: Vec<cuda_maps::MapComposition>,
     cuda_map_bodies: BTreeMap<String, Json>,
 }
@@ -207,6 +210,7 @@ impl PureCallFamilies {
             emit_directional,
             local_budget,
             cuda_maps: Vec::new(),
+            cuda_pair: crate::CudaPairLaunch::default(),
             cuda_map_compositions: Vec::new(),
             cuda_map_bodies: BTreeMap::new(),
         })
@@ -219,6 +223,7 @@ impl PureCallFamilies {
             forwards_assertions => self.forwards_assertions,
             observes_assertions => self.observes_assertions,
             cuda_maps => Value::from_serialize(&self.cuda_maps),
+            cuda_pair => Value::from_serialize(self.cuda_pair),
             cuda_map_compositions => Value::from_serialize(&self.cuda_map_compositions),
             cuda_map_bodies => Value::from_serialize(&self.cuda_map_bodies),
             cooperative_scratch_cells => self.owners.iter()

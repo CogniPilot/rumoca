@@ -1,21 +1,63 @@
 //! Exact SSA literal values shared by layout proofs and constant storage.
-use super::{SolveOperation, TypedProgram};
-use crate::{SolveConversionOperator, SolveRealFormat, SolveScalarType, SolveValueKind};
 use std::sync::Arc;
+
+use super::real_facts::shape::row_major_offset;
+use super::{SolveOperation, TypedProgram};
+use crate::{
+    SolveBinaryOperator, SolveConversionOperator, SolveRealFormat, SolveScalarType, SolveValueKind,
+    fold_scalar_binary,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Literal {
     Scalar(SolveValueKind),
     Table(Arc<[SolveValueKind]>),
+    // Keep fill compact even for tensors too large to materialize.
+    IntegerFill(i64),
 }
 
 impl Literal {
-    fn as_slice(&self) -> &[SolveValueKind] {
+    fn as_slice(&self) -> Option<&[SolveValueKind]> {
         match self {
-            Self::Scalar(value) => std::slice::from_ref(value),
-            Self::Table(values) => values,
+            Self::Scalar(value) => Some(std::slice::from_ref(value)),
+            Self::Table(values) => Some(values),
+            Self::IntegerFill(_) => None,
         }
     }
+
+    fn integer_at(&self, index: usize) -> Option<i64> {
+        match self {
+            Self::IntegerFill(value) => Some(*value),
+            Self::Table(values) => match values.get(index)? {
+                SolveValueKind::Integer(value) => Some(*value),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+// Fold only checked lanes of an explicitly sized table. Two compact fills
+// must never cause a dense allocation, even if the operation is constant.
+fn integer_table(
+    element: SolveScalarType,
+    operator: SolveBinaryOperator,
+    lhs: &Literal,
+    rhs: &Literal,
+    remaining: &mut usize,
+) -> Option<Literal> {
+    let ((Literal::Table(values), _) | (_, Literal::Table(values))) = (lhs, rhs) else {
+        return None;
+    };
+    if !matches!(element, SolveScalarType::Integer(_)) {
+        return None;
+    }
+    *remaining = remaining.checked_sub(values.len())?;
+    let entries = (0..values.len()).map(|i| {
+        let operands = (lhs.integer_at(i)?, rhs.integer_at(i)?);
+        fold_scalar_binary(element, operator, operands).map(SolveValueKind::Integer)
+    });
+    Some(Literal::Table(entries.collect::<Option<_>>()?))
 }
 
 /// Record an aggregate's table when every element is a literal; otherwise
@@ -36,20 +78,18 @@ fn aggregate_literal(
     literals: &[Option<Literal>],
 ) -> Option<Literal> {
     let parts = elements
-        .map(|index| literals[index].as_ref())
+        .map(|index| literals[index].as_ref()?.as_slice())
         .collect::<Option<Vec<_>>>()?;
     Some(Literal::Table(
-        parts
-            .into_iter()
-            .flat_map(Literal::as_slice)
-            .copied()
-            .collect(),
+        parts.into_iter().flatten().copied().collect(),
     ))
 }
 
 impl TypedProgram {
     pub(super) fn literals_before(&self, before: usize) -> Vec<Option<Literal>> {
         let mut literals = vec![None; self.register_types().len()];
+        // Bound additional element work across all derived tables in the body.
+        let mut remaining = before.saturating_mul(4);
         for issued in self.operations().iter().take(before) {
             match issued.operation() {
                 SolveOperation::Constant { destination, value } if finite_literal(value.kind()) => {
@@ -73,6 +113,41 @@ impl TypedProgram {
                     destination.index(),
                     elements.iter().map(|id| id.index()),
                 ),
+                SolveOperation::Fill { destination, value } => {
+                    if let Some(Literal::Scalar(SolveValueKind::Integer(n))) =
+                        literals[value.index()]
+                    {
+                        literals[destination.index()] = Some(Literal::IntegerFill(n));
+                    }
+                }
+                SolveOperation::Binary {
+                    destination,
+                    operator,
+                    lhs,
+                    rhs,
+                } => {
+                    if let (Some(left), Some(right)) =
+                        (&literals[lhs.index()], &literals[rhs.index()])
+                    {
+                        let ty = self.register_types()[destination.index()].element_type();
+                        literals[destination.index()] =
+                            integer_table(ty, *operator, left, right, &mut remaining);
+                    }
+                }
+                SolveOperation::ProjectElement {
+                    destination,
+                    aggregate,
+                    indices,
+                } => {
+                    if let Some(Literal::Table(values)) = &literals[aggregate.index()] {
+                        let dims = self.register_types()[aggregate.index()].dimensions();
+                        let offset = row_major_offset(dims, indices.iter().copied().map(i64::from));
+                        literals[destination.index()] = offset
+                            .and_then(|i| values.get(i))
+                            .copied()
+                            .map(Literal::Scalar);
+                    }
+                }
                 // Select is eager. Its operands and condition still run.
                 // Compare literal bits, including the sign of zero.
                 SolveOperation::Select {

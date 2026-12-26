@@ -419,7 +419,7 @@ extern "C" __global__ void {{ lane_name }}_typed_workspace_attach(void *base)
 // Each world supplies one packed array per captured formal input. Captures
 // are immutable. Each point owns its result. Each worker owns its workspace.
 #define {{ lane_name | upper }}_MAP_{{ map.family }}_WORKSPACE_BYTES {{ map.workspace_bytes }}u
-extern "C" __global__ __launch_bounds__({{ map.block_threads }})
+extern "C" __global__ __launch_bounds__({{ map.block_threads }}{% if map.min_blocks_per_sm|default(none) %}, {{ map.min_blocks_per_sm }}{% endif %})
 void {{ lane_name }}_map_{{ map.family }}_batch(
     const void* const* inputs, {{ ctype(map.stage.result) }}* results,
     unsigned char* workspace, int* status, unsigned worlds)
@@ -437,6 +437,9 @@ void {{ lane_name }}_map_{{ map.family }}_batch(
 {%- endfor %}
             &index
         };
+{%- if map.unroll|default(none) %}
+        #pragma unroll {{ map.unroll }}
+{%- endif %}
         for (size_t point = worker % {{ map.threads }}u; point < {{ map.stage.points }}u; point += {{ map.threads }}u) {
             index = {{ integer(map.stage.first) }} + (int64_t)point;
             const size_t result = world * {{ map.stage.points }}u + point;

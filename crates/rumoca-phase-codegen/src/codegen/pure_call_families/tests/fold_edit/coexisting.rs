@@ -258,6 +258,20 @@ int main(void) {
 "#;
 
 fn without_retained_leaf(source: &str) -> String {
+    // The conditional produces a whole new first result. The edit to the
+    // third result must not force it through an extra staging array.
+    let mut folds = 0;
+    for function in source.split("\nstatic ") {
+        let signature = function.lines().next().unwrap_or_default();
+        if signature.contains("_fold(const") && signature.matches("_region_").count() == 1 {
+            folds += 1;
+            assert!(
+                function.contains("memcpy(RMC_TYPED_OUTPUT(out[0], double), r"),
+                "{function}"
+            );
+        }
+    }
+    assert_eq!(folds, 2, "{source}");
     assert!(
         !source.contains("bool kept["),
         "a fold with an edit keeps no retained route: {source}"

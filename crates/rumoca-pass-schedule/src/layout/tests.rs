@@ -182,3 +182,91 @@ fn chain_forgets_dead_layouts_and_keeps_only_two_live_choices() {
     assert_eq!(plan.duration_ns, N as u64 + 3);
     assert_eq!(replay(&regions, &plan.choices), Some(plan.duration_ns));
 }
+
+#[test]
+fn execution_keeps_one_remote_copy_and_charges_the_return_direction() {
+    const HOST: u32 = 7;
+    const DEVICE: u32 = 11;
+    let regions = [
+        Region {
+            inputs: vec![],
+            variants: vec![variant(&[], HOST, 0, &[(DEVICE, 17)])],
+        },
+        Region {
+            inputs: vec![0],
+            variants: vec![
+                variant(&[HOST], HOST, 24, &[(DEVICE, 17)]),
+                variant(&[DEVICE], DEVICE, 2, &[(HOST, 8)]),
+            ],
+        },
+        Region {
+            inputs: vec![0, 1, 0],
+            variants: vec![
+                variant(&[HOST, HOST, HOST], HOST, 20, &[]),
+                variant(&[DEVICE, DEVICE, DEVICE], DEVICE, 3, &[(HOST, 8)]),
+            ],
+        },
+        Region {
+            inputs: vec![2, 0],
+            variants: vec![variant(&[HOST, HOST], HOST, 1, &[])],
+        },
+    ];
+    let deployment = plan(&regions, 100).unwrap();
+    assert_eq!(deployment.selection.duration_ns, 31);
+    assert_eq!(deployment.selection.choices, [0, 1, 1, 0]);
+    assert_eq!(
+        deployment.steps,
+        [
+            Step::Run {
+                region: 0,
+                variant: 0,
+                duration_ns: 0
+            },
+            Step::Convert {
+                producer: 0,
+                source: HOST,
+                target: DEVICE,
+                duration_ns: 17
+            },
+            Step::Run {
+                region: 1,
+                variant: 1,
+                duration_ns: 2
+            },
+            Step::Run {
+                region: 2,
+                variant: 1,
+                duration_ns: 3
+            },
+            Step::Convert {
+                producer: 2,
+                source: DEVICE,
+                target: HOST,
+                duration_ns: 8
+            },
+            Step::Run {
+                region: 3,
+                variant: 0,
+                duration_ns: 1
+            },
+        ]
+    );
+    assert_eq!(plan(&regions, 0), Err(LayoutError::BudgetExceeded));
+    let fixed = plan_for(&regions, &[0, 0, 0, 0]).unwrap();
+    assert_eq!(fixed.steps.len(), 4);
+    assert_eq!(fixed.selection.duration_ns, 45);
+    assert_eq!(
+        plan_for(&regions, &[0, 0, 0]),
+        Err(LayoutError::WrongChoiceCount {
+            expected: 4,
+            found: 3
+        })
+    );
+    assert_eq!(
+        plan_for(&regions, &[0, 2, 0, 0]),
+        Err(LayoutError::UnknownVariant {
+            region: 1,
+            variant: 2
+        })
+    );
+}

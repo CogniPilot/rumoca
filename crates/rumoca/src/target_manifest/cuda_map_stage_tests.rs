@@ -434,7 +434,9 @@ fn check_timed_pipeline(
 block_threads = 64
 timings = [
   {{ family = {first}, points = 64, block_threads = 64, duration_ns = 300 }},
-  {{ family = {first}, points = 64, block_threads = 32, duration_ns = 120 }},{consumer}
+  {{ family = {first}, points = 64, block_threads = 32, duration_ns = 250 }},
+  {{ family = {first}, points = 64, block_threads = 32, workers_per_world = 8, duration_ns = 130 }},
+  {{ family = {first}, points = 64, block_threads = 32, workers_per_world = 8, occupancy_waves = 0, min_blocks_per_sm = 3, unroll = 2, duration_ns = 120 }},{consumer}
 ]
 "#
     );
@@ -477,9 +479,22 @@ timings = [
             .find(|m| m["family"] == family)
             .unwrap();
         assert_eq!(map["block_threads"], width);
-        assert!(code.contains(&format!(
-            "__launch_bounds__({width})\nvoid {model}_map_{family}_batch("
-        )));
+        let workers = if family == first { 8 } else { 64 };
+        assert_eq!(map["threads"], workers);
+        let entry = format!("void {model}_map_{family}_batch(");
+        let body = code
+            .split_once(&entry)
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        assert!(body.contains(&format!("world = worker / {workers}u")));
+        assert!(body.contains(&format!("point += {workers}u")));
+        let hint = if family == first { ", 3" } else { "" };
+        assert_eq!(map["occupancy_waves"], if family == first { 0 } else { 8 });
+        assert_eq!(body.contains("#pragma unroll 2"), family == first);
+        assert!(code.contains(&format!("__launch_bounds__({width}{hint})\n{entry}")));
     }
 }
 
@@ -490,7 +505,20 @@ fn cuda_map_timings_require_safe_widths_and_a_comparable_baseline() {
         format!("{{family = 2, points = 64, block_threads = {threads}, duration_ns = {ns}}}")
     };
     let base = row(128, 1);
-    for invalid in [row(128, 2), row(1, 5), row(64, 0)] {
+    let team = |n| {
+        format!(
+            "{{family = 2, points = 64, block_threads = 128, workers_per_world = {n}, duration_ns = 2}}"
+        )
+    };
+    for invalid in [
+        row(128, 2),
+        row(1, 5),
+        row(64, 0),
+        team(0),
+        team(3),
+        team(64),
+        team(256),
+    ] {
         let configured = format!("{text}\n[cuda_maps]\ntimings = [{base}, {invalid}]");
         assert!(parse_target_manifest(&configured).is_err());
     }

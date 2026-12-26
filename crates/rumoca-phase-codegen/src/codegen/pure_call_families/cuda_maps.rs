@@ -24,6 +24,10 @@ struct Entry<'table> {
     threads: u32,
     block_threads: u32,
     occupancy_waves: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_blocks_per_sm: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unroll: Option<std::num::NonZeroU32>,
     stage: SolveMapStage<'table>,
 }
 
@@ -51,8 +55,20 @@ impl PureCallFamilies {
         launch: &CudaMapLaunch,
     ) -> Result<(), CodegenError> {
         launch.validate()?;
+        self.cuda_pair = launch.pair.unwrap_or_default();
         if launch.min_points == 0 {
             return Ok(());
+        }
+        if launch.warp_scratch_bytes > 0 {
+            for owner in Arc::make_mut(&mut self.owners) {
+                if let Some(values) = owner["packed_leaf"]["sweep"][1].as_u64() {
+                    let cells = values.div_ceil(2);
+                    if cells <= u64::from(launch.warp_scratch_bytes / 8) {
+                        owner["warp_map_cells"] = Json::from(cells);
+                        owner["warp_sweep"] = owner["packed_leaf"]["sweep"][0].clone();
+                    }
+                }
+            }
         }
         let (stages, compositions) = prepare_map_stages(table);
         if stages.is_empty() {
@@ -109,9 +125,13 @@ impl PureCallFamilies {
             let entry = Entry {
                 family,
                 workspace_bytes,
-                threads: stage.points().div_ceil(launch.points_per_thread),
+                threads: launch.workers(stage.points(), timing),
                 block_threads: timing.map_or(launch.block_threads, |t| t.block_threads),
-                occupancy_waves: launch.occupancy_waves,
+                occupancy_waves: timing
+                    .and_then(|t| t.occupancy_waves)
+                    .unwrap_or(launch.occupancy_waves),
+                min_blocks_per_sm: timing.and_then(|t| t.min_blocks_per_sm),
+                unroll: timing.and_then(|t| t.unroll),
                 stage,
             };
             self.cuda_maps.push(

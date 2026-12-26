@@ -182,7 +182,7 @@ fn validate_lowered_solve_export(
         maps: manifest
             .cuda_maps
             .as_ref()
-            .filter(|launch| launch.min_points != 0)
+            .filter(|launch| launch.min_points != 0 || launch.pair.is_some())
             .map(|launch| (target, launch)),
         local_arrays: selected.filter(|_| manifest.cuda_local_arrays),
     };

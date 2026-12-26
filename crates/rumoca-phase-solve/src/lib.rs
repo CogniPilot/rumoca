@@ -29,6 +29,7 @@ pub mod map_workers;
 pub mod packed_substitution;
 pub mod periodic_updates;
 pub mod read_only_fills;
+pub mod resource_profile;
 pub mod scalar_boolean_calls;
 pub mod shared_selections;
 pub mod staged_outputs;

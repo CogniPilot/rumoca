@@ -33,6 +33,7 @@
 //! branch. They never select a branch or fold a value.
 
 mod intervals;
+mod merge;
 mod path_set;
 mod selections;
 #[cfg(test)]
@@ -40,6 +41,7 @@ mod tests;
 mod transfer;
 
 use super::*;
+use merge::{conjoin, disjoin};
 pub(super) use path_set::PathSet;
 use rumoca_core::{IntegerInterval, RealInterval};
 use selections::{ArmValue, Selection, single_branch_and};
@@ -238,34 +240,6 @@ impl<K: Clone, V: Clone> IntoIterator for SharedMap<K, V> {
             .unwrap_or_else(|shared| (*shared).clone())
             .into_iter()
     }
-}
-
-fn conjoin(lhs: PathFacts, rhs: PathFacts) -> PathFacts {
-    let (mut lhs, rhs) = (lhs?, rhs?);
-    for (subject, fact) in rhs {
-        let merged = match lhs.get(&subject) {
-            Some(existing) => existing.meet(fact),
-            None => fact,
-        };
-        if merged.is_empty() {
-            return None;
-        }
-        lhs.insert(subject, merged);
-    }
-    Some(lhs)
-}
-
-/// What holds on either of two paths: a fact both paths prove, widened to
-/// cover both.
-fn disjoin(lhs: PathFacts, rhs: PathFacts) -> PathFacts {
-    let (Some(lhs), Some(rhs)) = (&lhs, &rhs) else {
-        return lhs.or(rhs);
-    };
-    Some(
-        lhs.iter()
-            .filter_map(|(subject, fact)| Some((subject.clone(), fact.hull(*rhs.get(subject)?)?)))
-            .collect(),
-    )
 }
 
 fn trivial(facts: &PathFacts) -> bool {

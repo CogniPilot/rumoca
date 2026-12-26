@@ -967,6 +967,11 @@ fn register_filters_and_symbols(env: &mut Environment<'static>) {
     // Helpers for target-local emitted symbols. Flattening supplies globally
     // unique Modelica names; templates provide target keyword/generated-alias policy.
     env.add_function("allocate_symbols", allocate_symbols_function);
+    env.add_function(
+        "cuda_triangle_tiles",
+        crate::cuda_map_launch::triangle_tiles,
+    );
+    env.add_function("primal_closure", pure_call_families::primal_closure);
     env.add_function("symbol", symbol_function);
     env.add_function("source_ref", source_ref_function);
 

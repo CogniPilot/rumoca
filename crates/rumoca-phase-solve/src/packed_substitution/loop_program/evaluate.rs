@@ -346,6 +346,24 @@ impl Evaluation<'_> {
                 }
                 frame.buffers.get(buffer)?.get(offset).copied()
             }
+            Real::Fma32(x, y, z) => {
+                if self.program.real_format != SolveRealFormat::Binary32 {
+                    return None;
+                }
+                let (a, b, c) = (
+                    self.real(frame, x)?,
+                    self.real(frame, y)?,
+                    self.real(frame, z)?,
+                );
+                Some(self.arena.fused_multiply_add32(a, b, c))
+            }
+            Real::ReciprocalSqrt32(x) => {
+                if self.program.real_format != SolveRealFormat::Binary32 {
+                    return None;
+                }
+                let arg = self.real(frame, x)?;
+                Some(self.arena.reciprocal_sqrt32(arg))
+            }
             Real::Negate(operand) => {
                 let operand = self.real(frame, operand)?;
                 let ty = SolveScalarType::Real {
@@ -356,7 +374,13 @@ impl Evaluation<'_> {
             Real::Binary(op, lhs, rhs) => {
                 let lhs = self.real(frame, lhs)?;
                 let rhs = self.real(frame, rhs)?;
-                self.arena.real_binary(*op, lhs, rhs)
+                if *op == SolveBinaryOperator::Max
+                    && self.program.real_format == SolveRealFormat::Binary32
+                {
+                    self.arena.real_extremum(*op, lhs, rhs)
+                } else {
+                    self.arena.real_binary(*op, lhs, rhs)
+                }
             }
         }
     }

@@ -54,6 +54,8 @@ pub struct Selection {
 pub enum LayoutError {
     InvalidInput { region: usize, input: usize },
     WrongArity { region: usize, variant: usize },
+    WrongChoiceCount { expected: usize, found: usize },
+    UnknownVariant { region: usize, variant: usize },
     Infeasible { region: usize },
     BudgetExceeded,
     TimeOverflow,
@@ -70,6 +72,12 @@ impl fmt::Display for LayoutError {
                     f,
                     "region {region} variant {variant} has the wrong input count"
                 )
+            }
+            Self::WrongChoiceCount { expected, found } => {
+                write!(f, "expected {expected} region choices, found {found}")
+            }
+            Self::UnknownVariant { region, variant } => {
+                write!(f, "unknown variant {variant} for region {region}")
             }
             Self::Infeasible { region } => write!(f, "no legal layout at region {region}"),
             Self::BudgetExceeded => f.write_str("layout search exhausted its transition budget"),
@@ -112,6 +120,7 @@ fn extend(
     frontier: &Frontier,
     region: usize,
     variant: usize,
+    mut convert: impl FnMut(Step),
 ) -> Option<(Frontier, u128)> {
     let task = &regions[region];
     let implementation = &task.variants[variant];
@@ -121,7 +130,14 @@ fn extend(
         let value = next.get_mut(&input).expect("earlier operand is live");
         let source = &regions[input].variants[value.variant];
         if required != source.output && value.copies.insert(required) {
-            cost += u128::from(*source.conversions.get(&required)?);
+            let duration_ns = *source.conversions.get(&required)?;
+            cost += u128::from(duration_ns);
+            convert(Step::Convert {
+                producer: input,
+                source: source.output,
+                target: required,
+                duration_ns,
+            });
         }
     }
     next.retain(|&input, _| last[input] > region);
@@ -161,7 +177,8 @@ pub fn select(regions: &[Region], budget: usize) -> Result<Selection, LayoutErro
                 return Err(LayoutError::BudgetExceeded);
             }
             evaluations += 1;
-            let Some((state, cost)) = extend(regions, &last, frontier, region, variant) else {
+            let Some((state, cost)) = extend(regions, &last, frontier, region, variant, |_| {})
+            else {
                 continue;
             };
             let ns = prefix.ns.saturating_add(cost);
@@ -194,6 +211,82 @@ pub fn select(regions: &[Region], budget: usize) -> Result<Selection, LayoutErro
             .map_err(|_| LayoutError::TimeOverflow)?,
         evaluations,
     })
+}
+
+/// One operation of a selected serial deployment. A layout can encode both
+/// where a value resides and how its entries are represented there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Produce a new copy without invalidating the original. Several consumers
+    /// can share it. A transfer is a conversion between memory domains.
+    Convert {
+        producer: usize,
+        source: u32,
+        target: u32,
+        duration_ns: u64,
+    },
+    Run {
+        region: usize,
+        variant: usize,
+        duration_ns: u64,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub selection: Selection,
+    pub steps: Vec<Step>,
+}
+
+/// Materialize precisely the conversions charged in the selected deployment.
+/// The search stores only predecessor links. Replay its winning transitions
+/// once so the consumer never needs to infer which buffers to copy.
+pub fn plan(regions: &[Region], budget: usize) -> Result<Plan, LayoutError> {
+    let selection = select(regions, budget)?;
+    let mut plan = plan_for(regions, &selection.choices)?;
+    debug_assert_eq!(selection.duration_ns, plan.selection.duration_ns);
+    plan.selection.evaluations = selection.evaluations;
+    Ok(plan)
+}
+
+/// Price and materialize an explicit assignment under the same rules as the
+/// optimizer. Useful for replaying a deployment or comparing a reference.
+pub fn plan_for(regions: &[Region], choices: &[usize]) -> Result<Plan, LayoutError> {
+    if choices.len() != regions.len() {
+        return Err(LayoutError::WrongChoiceCount {
+            expected: regions.len(),
+            found: choices.len(),
+        });
+    }
+    let last = last_uses(regions)?;
+    let mut frontier = Frontier::new();
+    let mut steps = Vec::with_capacity(regions.len());
+    let mut duration_ns = 0u64;
+    for (region, &variant) in choices.iter().enumerate() {
+        let selected = regions[region]
+            .variants
+            .get(variant)
+            .ok_or(LayoutError::UnknownVariant { region, variant })?;
+        let (next, cost) = extend(regions, &last, &frontier, region, variant, |copy| {
+            steps.push(copy)
+        })
+        .ok_or(LayoutError::Infeasible { region })?;
+        duration_ns = (u128::from(duration_ns) + cost)
+            .try_into()
+            .map_err(|_| LayoutError::TimeOverflow)?;
+        frontier = next;
+        steps.push(Step::Run {
+            region,
+            variant,
+            duration_ns: selected.duration_ns,
+        });
+    }
+    let selection = Selection {
+        choices: choices.to_vec(),
+        duration_ns,
+        evaluations: 0,
+    };
+    Ok(Plan { selection, steps })
 }
 
 #[cfg(test)]

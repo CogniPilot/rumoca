@@ -139,23 +139,36 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
         else {
             return None;
         };
-        let args = self
-            .rewrite_expressions(args)
+        let args = self.rewrite_expressions(args);
+        let (name, args) = self.select_call(name, args, *is_constructor, *span);
+        Some(function_call(name, args, *is_constructor, *span))
+    }
+
+    /// A tuple assignment and a scalar call select the same redeclaration
+    /// (MLS §7.3, §12.4.3). Their arguments have already been traversed.
+    fn select_call(
+        &mut self,
+        name: &rumoca_core::Reference,
+        args: Vec<Expression>,
+        is_constructor: bool,
+        span: rumoca_core::Span,
+    ) -> (rumoca_core::Reference, Vec<Expression>) {
+        let args = args
             .into_iter()
             .map(|arg| self.rewrite_function_value(arg))
             .collect::<Vec<_>>();
         if reference_targets_function_local_def(name, self.ctx) {
-            return Some(function_call(name.clone(), args, *is_constructor, *span));
+            return (name.clone(), args);
         }
-        let rewrite = match resolve_exact_function_rewrite(name, *is_constructor, self.ctx, *span) {
+        let rewrite = match resolve_exact_function_rewrite(name, is_constructor, self.ctx, span) {
             Ok(Some(rewrite)) => rewrite,
-            Ok(None) => return Some(function_call(name.clone(), args, *is_constructor, *span)),
+            Ok(None) => return (name.clone(), args),
             Err(error) => {
                 self.error.get_or_insert(error);
-                return Some(function_call(name.clone(), args, *is_constructor, *span));
+                return (name.clone(), args);
             }
         };
-        Some(self.rewrite_selected_call(name, args, *is_constructor, *span, &rewrite))
+        self.rewrite_selected_call(name, args, is_constructor, span, &rewrite)
     }
 
     /// An argument naming a function (a function value for a functional
@@ -203,7 +216,7 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
         is_constructor: bool,
         span: rumoca_core::Span,
         rewrite: &ResolvedFunctionRewrite,
-    ) -> Expression {
+    ) -> (rumoca_core::Reference, Vec<Expression>) {
         let args = if is_constructor {
             args
         } else {
@@ -221,11 +234,9 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
                 }
             }
         };
-        function_call(
+        (
             rewritten_selected_function_reference(name, rewrite, self.ctx.class_index),
             args,
-            is_constructor,
-            span,
         )
     }
 }
@@ -278,7 +289,27 @@ impl ExpressionRewriter for FunctionOverrideExpressionRewriter<'_> {
     }
 }
 
-impl StatementRewriter for FunctionOverrideExpressionRewriter<'_> {}
+impl StatementRewriter for FunctionOverrideExpressionRewriter<'_> {
+    fn rewrite_statement(&mut self, statement: &rumoca_core::Statement) -> rumoca_core::Statement {
+        let rewritten = self.walk_statement(statement);
+        let rumoca_core::Statement::FunctionCall {
+            comp,
+            args,
+            outputs,
+            span,
+        } = rewritten
+        else {
+            return rewritten;
+        };
+        let (comp, args) = self.select_call(&comp, args, false, span);
+        rumoca_core::Statement::FunctionCall {
+            comp,
+            args,
+            outputs,
+            span,
+        }
+    }
+}
 
 fn function_call(
     name: rumoca_core::Reference,

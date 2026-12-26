@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Mapping for a resident producer and consumer with independent batch elements.
+
+use crate::CodegenError;
+use minijinja::{Error, ErrorKind, Value};
+use rumoca_pass_schedule::triangle;
+use serde::{Deserialize, Serialize};
+
+/// Physical launch options for the two entries. Zero minimum occupancy
+/// leaves the allocation decision to the CUDA compiler.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CudaPairLaunch {
+    pub threads: [u32; 2],
+    /// One scalar owner per thread or a cooperative group per owner.
+    pub workers_per_world: [u32; 2],
+    /// Inline nested typed calls, or let NVCC compile owners separately.
+    pub inline_calls: bool,
+    pub min_blocks_per_sm: [u32; 2],
+    /// Optional descending order by the producer's declared work count.
+    pub order: Option<BucketOrder>,
+    /// Number of consecutive factor pivots that share a trailing loop extent.
+    pub pivot_band: u32,
+    /// Unroll count inside a band. Changing it never reorders the pivots.
+    pub pivot_unroll: u32,
+    /// Maximum rows owned by one lane per triangular tile. Zero uses
+    /// the fixed strided assignment. Both orders preserve each cell's fold.
+    pub triangle_rows: u32,
+    /// Optional independent band width and unroll for the producer's factor.
+    pub producer_pivots: Option<[u32; 2]>,
+    /// Number of complete warp batches to accumulate before draining the
+    /// producer's stable prefix queue. Zero retains all pending indices.
+    pub queue_batches: u32,
+}
+
+impl Default for CudaPairLaunch {
+    fn default() -> Self {
+        Self {
+            threads: [32; 2],
+            workers_per_world: [1; 2],
+            inline_calls: true,
+            min_blocks_per_sm: [0; 2],
+            order: None,
+            pivot_band: 32,
+            pivot_unroll: 2,
+            triangle_rows: 0,
+            producer_pivots: None,
+            queue_batches: 1,
+        }
+    }
+}
+
+/// Counts at and above the last bucket saturate there. No item is discarded.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BucketOrder {
+    pub buckets: u32,
+    pub width: u32,
+}
+
+impl CudaPairLaunch {
+    pub(super) fn validate(self) -> Result<(), CodegenError> {
+        if self.queue_batches > 32 {
+            return Err(CodegenError::template(
+                "CUDA prefix queues support at most 32 batches before draining",
+            ));
+        }
+        let valid = |[band, unroll]: [u32; 2]| {
+            band.is_power_of_two() && band <= 32 && unroll.is_power_of_two() && unroll <= band
+        };
+        if !valid([self.pivot_band, self.pivot_unroll])
+            || !self.producer_pivots.is_none_or(valid)
+            || self.triangle_rows > 8
+        {
+            return Err(CodegenError::template(
+                "CUDA factor bands and unrolls require powers of two through 32, unroll <= band and at most 8 triangular rows per lane",
+            ));
+        }
+        for (threads, blocks) in self.threads.into_iter().zip(self.min_blocks_per_sm) {
+            super::check_width(threads)?;
+            // A nonzero minimum must fit at least one complete resident group.
+            if blocks > 32 || threads * blocks > 2048 {
+                return Err(CodegenError::template(
+                    "CUDA pair launch bounds exceed block or thread capacity",
+                ));
+            }
+        }
+        for (threads, workers) in self.threads.into_iter().zip(self.workers_per_world) {
+            if workers != 1 && !(workers == 32 && threads == 32) {
+                return Err(CodegenError::template(
+                    "CUDA pair requires one thread per owner or a single cooperative warp per block",
+                ));
+            }
+        }
+        if let Some(order) = self.order
+            && (!(2..=256).contains(&order.buckets) || order.width == 0)
+        {
+            return Err(CodegenError::template(
+                "CUDA pair requires 2..256 buckets and a positive width",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The emitter needs column, first row and stride for a lane, which fit
+/// in one word. Out-of-range lanes have a first row beyond the tile.
+pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
+    if !(1..=8).contains(&max_rows) {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            "expected 1..8 rows per lane",
+        ));
+    }
+    // Minimize the number of bands, then the number of rank update slots.
+    // The latter is at most side, since rows never exceeds the band height.
+    let bands = triangle::schedule(side, 32, max_rows, |band| {
+        Some(u64::from(side + 1 + band.rows))
+    })
+    .ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidOperation,
+            "triangular tile exceeds a warp",
+        )
+    })?;
+    Ok(Value::from_iter(bands.iter().map(|band| {
+        let mut codes=[32u32<<8;32];
+        for (code,c) in codes.iter_mut().zip(band.columns()) {
+            *code=c.column|(c.first<<8)|(c.stride<<16);
+        }
+        minijinja::context!(begin=>band.begin, end=>band.end, rows=>band.rows, lanes=>Value::from_serialize(codes))
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validate_each_region_and_the_optional_work_order() {
+        let launch = CudaPairLaunch {
+            threads: [32, 64],
+            min_blocks_per_sm: [12, 11],
+            order: Some(BucketOrder {
+                buckets: 64,
+                width: 2,
+            }),
+            ..Default::default()
+        };
+        launch.validate().unwrap();
+        CudaPairLaunch::default().validate().unwrap();
+        for t in [
+            CudaPairLaunch {
+                pivot_band: 0,
+                ..launch
+            },
+            CudaPairLaunch {
+                pivot_band: 6,
+                ..launch
+            },
+            CudaPairLaunch {
+                pivot_band: 64,
+                ..launch
+            },
+            CudaPairLaunch {
+                pivot_band: 4,
+                pivot_unroll: 8,
+                ..launch
+            },
+            CudaPairLaunch {
+                pivot_unroll: 0,
+                ..launch
+            },
+            CudaPairLaunch {
+                triangle_rows: 9,
+                ..launch
+            },
+            CudaPairLaunch {
+                queue_batches: 33,
+                ..launch
+            },
+            CudaPairLaunch {
+                producer_pivots: Some([16, 32]),
+                ..launch
+            },
+            CudaPairLaunch {
+                producer_pivots: Some([3, 2]),
+                ..launch
+            },
+            CudaPairLaunch {
+                threads: [0, 64],
+                ..launch
+            },
+            CudaPairLaunch {
+                workers_per_world: [1, 32],
+                ..launch
+            },
+            CudaPairLaunch {
+                workers_per_world: [16, 1],
+                ..launch
+            },
+            CudaPairLaunch {
+                threads: [32, 1024],
+                ..launch
+            },
+            CudaPairLaunch {
+                min_blocks_per_sm: [33, 1],
+                ..launch
+            },
+            CudaPairLaunch {
+                order: Some(BucketOrder {
+                    buckets: 1,
+                    width: 1,
+                }),
+                ..launch
+            },
+            CudaPairLaunch {
+                order: Some(BucketOrder {
+                    buckets: 64,
+                    width: 0,
+                }),
+                ..launch
+            },
+            CudaPairLaunch {
+                order: Some(BucketOrder {
+                    buckets: 257,
+                    width: 2,
+                }),
+                ..launch
+            },
+        ] {
+            assert!(t.validate().is_err());
+        }
+    }
+}

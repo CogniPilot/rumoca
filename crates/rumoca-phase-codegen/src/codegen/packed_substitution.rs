@@ -10,10 +10,15 @@ pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, Code
         }
         _ => None,
     };
+    let sweep = match plan {
+        PackedHostLeaf::LoopProgram(program) => program.cooperative_sweep(),
+        _ => None,
+    };
     let kernel =
         serde_json::to_value(plan).map_err(|error| CodegenError::template(error.to_string()))?;
     Ok(serde_json::json!({
         "kernel": kernel,
+        "sweep":sweep,
         "inputs": plan.inputs(),
         "private_result_rows": private_result_rows,
         "private_result_entry": plan.accepts_private_result(),

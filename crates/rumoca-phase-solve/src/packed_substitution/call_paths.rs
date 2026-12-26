@@ -15,7 +15,7 @@ use crate::literal_call_inputs::{
     IntegerVector, LiteralCallInputs, LiteralInputRegion, ScalarLiteralInputs,
 };
 
-use super::cholesky::prove_blocked_solve;
+use super::cholesky::{prove_blocked_solve, prove_column_solve};
 use super::loop_program::LoopProgram;
 use super::{
     CooperativeCudaFactor, GuardedUnilateralPrefix, LiteralGather, PackedAncestryFactor,
@@ -178,7 +178,7 @@ fn prepare_call_paths(
         paths: if collect_pass_schedules {
             prepare_packed_body_proofs(table)
         } else {
-            PackedCallPaths::default()
+            prepare_cuda_body_proofs(table, target)
         },
         contexts: BTreeMap::new(),
         attempted: BTreeSet::new(),
@@ -187,6 +187,32 @@ fn prepare_call_paths(
     let Ok(()) = collector.visit_solve_problem(problem);
     let Ok(()) = collector.visit_solve_artifacts(artifacts);
     collector.paths
+}
+
+/// A factor and solve proved on symbolic Real inputs has no literal
+/// requirements. Publish it for direct callers and every result demand.
+fn prepare_cuda_body_proofs(
+    table: &SolvePureCallTable,
+    target: &SolveTargetProfile,
+) -> PackedCallPaths {
+    let mut paths = PackedCallPaths::default();
+    if target.device_arithmetic() != SolveDeviceArithmetic::NvptxF32 {
+        return paths;
+    }
+    for owner in table.owners() {
+        let id = owner.id();
+        if let Some(source) = table.shared_body_source(id) {
+            paths.body_sources.insert(id.index(), source.index());
+            continue;
+        }
+        let result = prove_column_solve(table, id);
+        if let Ok(plan) = result {
+            paths
+                .owner_leaves
+                .insert(id.index(), PackedHostLeaf::LoopProgram(plan));
+        }
+    }
+    paths
 }
 
 fn prepare_packed_body_proofs(table: &SolvePureCallTable) -> PackedCallPaths {

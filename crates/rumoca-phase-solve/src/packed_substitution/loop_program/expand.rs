@@ -139,6 +139,13 @@ impl Expansion<'_> {
         match expr {
             Real::Literal(_) | Real::Literal32(_) | Real::Local(_) => Some(expr.clone()),
             Real::Read(buffer, index) => Some(self.index(index, indices)?.read(buffer)),
+            Real::Fma32(x, y, z) => Some(
+                self.real(x, indices)?
+                    .fma32(self.real(y, indices)?, self.real(z, indices)?),
+            ),
+            Real::ReciprocalSqrt32(x) => {
+                Some(Real::ReciprocalSqrt32(Box::new(self.real(x, indices)?)))
+            }
             Real::Negate(operand) => Some(self.real(operand, indices)?.negate()),
             Real::Binary(operator, left, right) => Some(
                 self.real(left, indices)?

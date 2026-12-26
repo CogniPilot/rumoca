@@ -68,6 +68,74 @@ fn render(table: &solve::SolvePureCallTable) -> String {
     render_with_budget(table, 0)
 }
 
+// A dynamic lookup into cat(1, {1}, offsets + fill(1, n)) uses static
+// projections to pack the sum. Only the final subscript is dynamic.
+fn computed_lookup(last: Option<i64>) -> solve::SolvePureCallTable {
+    let profile = profile();
+    let ty = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile));
+    solve::SolvePureCallTable::construct(profile, |table| {
+        table.add_owner(
+            identity(1910),
+            vec![ty.clone()],
+            vec![solve::SolvePureCallOutput::result(ty)],
+            span(1910),
+            |builder, inputs, outputs| {
+                let at = span(1911);
+                let index = builder.load(inputs[0], at)?;
+                let int = |n| solve::SolveValue::integer(profile, n).unwrap();
+                let one = builder.constant(int(1), at)?;
+                let mut offsets = (1..16)
+                    .map(|n| builder.constant(int(n * 2), at))
+                    .collect::<Result<Vec<_>, _>>()?;
+                offsets.push(match last {
+                    Some(value) => builder.constant(int(value), at)?,
+                    None => index,
+                });
+                let offsets = builder.construct_aggregate(&offsets, vec![16], at)?;
+                let ones = builder.fill(one, vec![16], at)?;
+                let sum = builder.binary(solve::SolveBinaryOperator::Add, offsets, ones, at)?;
+                let mut packed = vec![one];
+                for lane in 0..16 {
+                    packed.push(builder.project_element(sum, vec![lane], at)?);
+                }
+                let lookup = builder.construct_aggregate(&packed, vec![17], at)?;
+                let result = builder.project_element_dynamic(lookup, &[index], at)?;
+                builder.store(outputs[0], result, at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_checked_integer_table_keeps_only_the_final_lookup_and_dynamic_bounds() {
+    for device in [true, false] {
+        let rendered = render_for_target(&computed_lookup(Some(32)), 0, device);
+        // Start at the owner prototype. The device copy helpers above it
+        // have their own unrelated 16-element scratch arrays.
+        let (_, source) = rendered.split_once("int rumoca_pure_0(").unwrap();
+        assert!(source.contains("[17]={"), "{source}");
+        assert!(!source.contains("[16]"), "{source}");
+        assert!(source.contains("INT64_C(33)"), "{source}");
+        assert!(
+            source.contains("if (r0[0]<1 || r0[0]>17) return 1;"),
+            "{source}"
+        );
+        assert!(source.contains("[index]"), "{source}");
+        assert!(!source.contains("INT64_MAX-"), "{source}");
+    }
+}
+
+#[test]
+fn an_unknown_or_faulting_lane_preserves_checked_integer_arithmetic() {
+    for last in [None, Some(i64::MAX)] {
+        let source = render_for_target(&computed_lookup(last), 0, true);
+        assert!(!source.contains("[17]={"), "{source}");
+        assert!(source.contains("INT64_MAX-"), "{source}");
+    }
+}
+
 /// The host frame plan places arrays under the target's budget (SOLVE-C152).
 fn render_with_budget(table: &solve::SolvePureCallTable, bytes: u64) -> String {
     render_for_target(table, bytes, false)

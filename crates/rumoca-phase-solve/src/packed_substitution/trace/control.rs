@@ -46,7 +46,13 @@ impl<'source> Trace<'source> {
                 continuation,
             } => {
                 let count = domain.scalar_count().ok()?;
-                if domain.binders.len() != 1 || continuation.is_none() && count > self.max_passes {
+                // An expression trace follows the checked tuple iterator and
+                // tests the continuation before taking each pass, including
+                // the first. A scheduled fold still requires one binder.
+                let tuples = self.defers_assertions() && !self.probes(operation);
+                if (domain.binders.len() != 1 && !tuples)
+                    || continuation.is_none() && count > self.max_passes
+                {
                     return None;
                 }
                 let carried = frame.values(initial)?;

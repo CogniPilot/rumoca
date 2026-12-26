@@ -115,6 +115,22 @@ impl Residency {
     }
 }
 
+/// Estimate blocks per multiprocessor for a compiled or predicted allocation.
+/// Grid tails do not change device capacity. An infeasible or unknown
+/// allocation yields zero. The device's occupancy query remains authoritative.
+pub fn resident_blocks(limits: LaunchLimits, shape: LaunchShape) -> u32 {
+    if shape.default_registers == 0 || shape.default_registers > limits.registers_per_thread {
+        return 0;
+    }
+    Residency::new(limits, shape).map_or(0, |model| {
+        model.blocks(
+            shape
+                .default_registers
+                .div_ceil(limits.register_granularity),
+        )
+    })
+}
+
 /// Propose minimum resident blocks per multiprocessor for a fixed block size.
 /// The first candidate is always the unmodified compiler default (`None`).
 /// Missing limits, empty grids and infeasible shapes yield only that baseline.
@@ -157,7 +173,60 @@ pub fn launch_bounds_candidates(limits: LaunchLimits, shape: LaunchShape) -> Vec
 
 #[cfg(test)]
 mod tests {
-    use super::{LaunchLimits, LaunchShape, launch_bounds_candidates, strided_width};
+    use super::{
+        LaunchLimits, LaunchShape, launch_bounds_candidates, resident_blocks, strided_width,
+    };
+
+    #[test]
+    fn register_cliffs_and_shared_limits_are_joint_constraints() {
+        let block = LaunchShape {
+            blocks: 1,
+            threads: 32,
+            shared_bytes: 0,
+            default_registers: 128,
+        };
+        assert_eq!(resident_blocks(LIMITS, block), 16);
+        assert_eq!(
+            resident_blocks(
+                LIMITS,
+                LaunchShape {
+                    default_registers: 129,
+                    ..block
+                }
+            ),
+            12
+        );
+        assert_eq!(
+            resident_blocks(
+                LIMITS,
+                LaunchShape {
+                    shared_bytes: 10240,
+                    ..block
+                }
+            ),
+            10
+        );
+        assert_eq!(
+            resident_blocks(
+                LIMITS,
+                LaunchShape {
+                    default_registers: 0,
+                    ..block
+                }
+            ),
+            0
+        );
+        assert_eq!(
+            resident_blocks(
+                LIMITS,
+                LaunchShape {
+                    threads: 0,
+                    ..block
+                }
+            ),
+            0
+        );
+    }
 
     #[test]
     fn invalid_or_empty_domains_have_no_launch() {

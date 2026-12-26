@@ -9,6 +9,8 @@ mod ancestry;
 pub(super) use ancestry::{factor, factor_levels, factor_separated, factor_signed, substitute};
 mod blocked;
 pub(super) use blocked::solve_blocked;
+mod column;
+pub(super) use column::factor_and_solve;
 mod diagonal_last;
 pub(super) use diagonal_last::substitute_diagonal_last;
 mod evaluate;
@@ -121,6 +123,8 @@ pub(super) enum Real {
     Local(&'static str),
     Read(&'static str, Index),
     Negate(Box<Real>),
+    Fma32(Box<Real>, Box<Real>, Box<Real>),
+    ReciprocalSqrt32(Box<Real>),
     Binary(SolveBinaryOperator, Box<Real>, Box<Real>),
 }
 
@@ -277,7 +281,12 @@ impl Real {
     fn note_reads(&self, access: &mut BTreeMap<&'static str, (bool, bool)>) {
         match self {
             Self::Read(buffer, _) => access.entry(buffer).or_default().0 = true,
-            Self::Negate(operand) => operand.note_reads(access),
+            Self::Negate(operand) | Self::ReciprocalSqrt32(operand) => operand.note_reads(access),
+            Self::Fma32(x, y, z) => {
+                x.note_reads(access);
+                y.note_reads(access);
+                z.note_reads(access);
+            }
             Self::Binary(_, lhs, rhs) => {
                 lhs.note_reads(access);
                 rhs.note_reads(access);
@@ -291,7 +300,12 @@ impl Real {
             // Round to nearest, as IEEE 754 conversion does.
             #[allow(clippy::cast_possible_truncation)]
             Self::Literal(value) => *self = Self::Literal32((*value as f32).to_bits()),
-            Self::Negate(operand) => operand.round_literals(),
+            Self::Negate(operand) | Self::ReciprocalSqrt32(operand) => operand.round_literals(),
+            Self::Fma32(x, y, z) => {
+                x.round_literals();
+                y.round_literals();
+                z.round_literals();
+            }
             Self::Binary(_, lhs, rhs) => {
                 lhs.round_literals();
                 rhs.round_literals();
@@ -302,6 +316,10 @@ impl Real {
 
     pub(super) fn negate(self) -> Self {
         Self::Negate(Box::new(self))
+    }
+
+    fn fma32(self, y: Self, z: Self) -> Self {
+        Self::Fma32(Box::new(self), Box::new(y), Box::new(z))
     }
 
     pub(super) fn binary(self, operator: SolveBinaryOperator, rhs: Self) -> Self {

@@ -17,10 +17,13 @@ pub(crate) fn materialize_flat_function_call_args(
     flat: &mut flat::Model,
 ) -> Result<(), FlattenError> {
     let catalog = FunctionCatalog::from_model(flat)?;
+    // Function locals can shadow a model array (MLS §5.3). Only a resolved
+    // runtime occurrence can supply the model dimensions for §12.4.6.
     let variable_dims = flat
         .variables
-        .iter()
-        .map(|(name, variable)| (name.clone(), variable.dims.clone()))
+        .values()
+        .filter(|variable| !variable.dims.is_empty())
+        .map(|variable| (variable.instance_id, variable.dims.clone()))
         .collect();
     let mut rewriter = CallArgumentMaterializer {
         catalog,
@@ -106,7 +109,7 @@ enum CallUse {
 
 struct CallArgumentMaterializer {
     catalog: FunctionCatalog,
-    variable_dims: FxHashMap<rumoca_core::VarName, Vec<i64>>,
+    variable_dims: FxHashMap<rumoca_core::InstanceId, Vec<i64>>,
 }
 
 impl CallArgumentMaterializer {
@@ -475,7 +478,7 @@ fn call_error(
 fn validate_vectorized_dimensions(
     signature: &FunctionSignature,
     args: &[rumoca_core::Expression],
-    variable_dims: &FxHashMap<rumoca_core::VarName, Vec<i64>>,
+    variable_dims: &FxHashMap<rumoca_core::InstanceId, Vec<i64>>,
     span: rumoca_core::Span,
 ) -> Result<(), FlattenError> {
     let mut vectorized: Option<(Vec<i64>, String)> = None;
@@ -489,7 +492,7 @@ fn validate_vectorized_dimensions(
         if !subscripts.is_empty() {
             continue;
         }
-        let Some(dims) = variable_dims.get(name.var_name()) else {
+        let Some(dims) = name.instance_id().and_then(|id| variable_dims.get(&id)) else {
             continue;
         };
         if dims.len() <= input.dimensions().len() {
@@ -751,6 +754,42 @@ mod tests {
             .instance_id
             .expect("function instance");
         (model, instance_id)
+    }
+
+    #[test]
+    fn argument_shapes_respect_the_instance_even_when_local_names_match() {
+        // The same call is legal on two local scalars, illegal on the enclosing arrays.
+        for on_arrays in [false, true] {
+            let (mut model, function) = model_with_function();
+            let mut args = Vec::new();
+            for (ident, width, index) in [("u", 29, 51), ("v", 35, 52)] {
+                let name = rumoca_core::VarName::new(ident);
+                let instance = rumoca_core::InstanceId::new(index);
+                model.add_variable(
+                    name.clone(),
+                    flat::Variable {
+                        name,
+                        instance_id: instance,
+                        dims: vec![width],
+                        ..flat::Variable::empty_with_span(span())
+                    },
+                );
+                let mut argument = parameter_ref(rumoca_core::DefId::new(u64::from(index)), ident);
+                if on_arrays && let rumoca_core::Expression::VarRef { name, .. } = &mut argument {
+                    *name = name.clone().with_instance_id(instance);
+                }
+                args.push(argument);
+            }
+            model.add_equation(flat::Equation::new(
+                resolved_call(function, args),
+                span(),
+                flat::EquationOrigin::ComponentEquation {
+                    component: "y".to_string(),
+                },
+            ));
+            let checked = materialize_flat_function_call_args(&mut model);
+            assert_eq!(checked.is_err(), on_arrays, "{checked:?}");
+        }
     }
 
     #[test]

@@ -424,7 +424,18 @@ fn composition_binds_invocations_and_publications_by_value() {
         )
         .unwrap();
     let table = builder.finish();
-    let (_, compositions) = prepare_map_stages(&table);
+    let (stages, compositions) = prepare_map_stages(&table);
+    let profile = stages[0].resources();
+    assert_eq!(profile.instructions, 7);
+    assert_eq!(profile.indexed_reads, 2);
+    assert_eq!(profile.edges, 7);
+    assert_eq!(profile.reuses, 1);
+    assert_eq!(profile.dependency_depth, 4);
+    assert_eq!(profile.peak_scalar_bits, 128);
+    assert_eq!(profile.peak_input_bits, 256);
+    assert_eq!(profile.peak_temporary_bits, 0);
+    assert_eq!(profile.additions, 1);
+    assert!(profile.simple_arithmetic);
     let [composition] = compositions.as_slice() else {
         panic!("expected one composition");
     };

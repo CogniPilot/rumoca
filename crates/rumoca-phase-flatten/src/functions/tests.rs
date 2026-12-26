@@ -1,5 +1,6 @@
 mod formal_shadowing;
 mod function_context_and_metadata;
+mod function_slot;
 mod lexical_exposures;
 
 use super::*;

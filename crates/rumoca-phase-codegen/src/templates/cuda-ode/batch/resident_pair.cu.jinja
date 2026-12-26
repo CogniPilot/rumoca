@@ -1,0 +1,260 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+   Two pure calls per tick. Inputs and carried state are disjoint FP32 arrays.
+   Pass the complete typed tuple through a per-instance exchange. #}
+{%- from "fmi-typed-arithmetic.jinja" import ctype %}
+{%- set names = namespace(first=[], second=[]) %}
+{%- set state_shapes = pair_inputs[:pair_state] %}
+{%- set args = namespace(shapes=[]) %}
+{%- for index in pair_source %}
+    {%- set args.shapes = args.shapes + [pair_inputs[index]] %}
+{%- endfor %}
+{%- for op in typed_pure_calls.owners if op.symbol|default(none) is none %}
+    {%- set shapes = op.inputs|map(attribute="dimensions")|list %}
+    {%- if shapes == args.shapes and op.outputs|length > 1 %}
+        {%- set names.first = names.first + [op] %}
+    {%- endif %}
+{%- endfor %}
+{%- if names.first|length != 1 %}{{ fail("Expected a single producer for this signature") }}{% endif %}
+{%- set first = names.first[0] %}
+{%- set fields = first.outputs|selectattr("role.kind","equalto","result")|list %}
+{%- for op in typed_pure_calls.owners if op.symbol|default(none) is none %}
+    {%- if op.inputs|length == pair_state + fields|length
+           and op.inputs[:pair_state]|map(attribute="dimensions")|list == state_shapes
+           and op.inputs[pair_state:] == fields|map(attribute="value_type")|list
+           and op.outputs[0].value_type.dimensions == [pair_result]
+           and op.outputs[0].role.kind == "result" %}
+        {%- set names.second = names.second + [op] %}
+    {%- endif %}
+{%- endfor %}
+{%- if names.second|length != 1 %}{{ fail("Expected one consumer receiving the exact producer tuple") }}{% endif %}
+{%- set second = names.second[0] %}
+{%- for ty in first.inputs + second.inputs[:pair_state] + [second.outputs[0].value_type] %}
+    {%- if ty.scalar.kind != "real" or ty.scalar.profile.format != "binary32" %}
+        {{- fail("Batch interface requires FP32 state, inputs and result") }}
+    {%- endif %}
+{%- endfor %}
+{%- set state_widths = second.inputs[:pair_state]|map(attribute="scalar_count")|list %}
+{%- if state_widths|sum > pair_result %}{{ fail("Incomplete state in result vector") }}{% endif %}
+{%- for field in first.outputs[:fields|length] %}
+    {%- if field.role.kind != "result" or field.value_type.scalar.kind not in ["real","integer"] %}
+        {{- fail("Intermediate must have numeric leading results") }}
+    {%- endif %}
+{%- endfor %}
+
+{%- set pair_launch = typed_pure_calls.cuda_pair %}
+{%- set order = pair_launch.order %}
+{%- if order and (pair_work is undefined or pair_work < 0 or pair_work >= fields|length
+        or fields[pair_work].value_type.scalar.kind != "integer"
+        or fields[pair_work].value_type.dimensions) %}
+    {{- fail("Ordered batches need an Integer scalar work count from the producer") }}
+{%- endif %}
+{% if pair_operators is defined %}
+{{ pair_operators(fields,pair_launch) }}
+{% endif %}
+{% if pair_storage is defined %}
+{% if not pair_producer|default(none) or not pair_consumer|default(none) %}
+    {{- fail("Packed exchange requires two cooperative entries") }}
+{% endif %}
+using RmcExchange = {{ pair_storage }}<
+{% for field in fields -%}
+    {{ ctype(field.value_type) }}[{{ field.value_type.scalar_count }}]{{ ", " if not loop.last }}
+{% endfor %}>;
+{% else %}
+struct alignas(16) RmcExchange {
+    {% for field in fields -%}
+    {{ ctype(field.value_type) }} slot{{ loop.index0 }}[{{ field.value_type.scalar_count }}];
+    {% endfor %}
+};
+{% endif %}
+extern "C" {
+#ifdef RMC_PAIR_SOURCE
+#define RMC_STRING_INNER(x) #x
+#define RMC_STRING(x) RMC_STRING_INNER(x)
+__device__ __constant__ char {{ model_name }}_pair_source[] = RMC_STRING(RMC_PAIR_SOURCE);
+#undef RMC_STRING
+#undef RMC_STRING_INNER
+#endif
+__device__ __constant__ unsigned {{ model_name }}_exchange_bytes = sizeof(RmcExchange);
+__device__ __constant__ unsigned {{ model_name }}_producer_threads = {{ pair_launch.threads[0] }}u;
+__device__ __constant__ unsigned {{ model_name }}_consumer_threads = {{ pair_launch.threads[1] }}u;
+__device__ __constant__ unsigned {{ model_name }}_producer_workers = {{ pair_launch.workers_per_world[0] }}u;
+__device__ __constant__ unsigned {{ model_name }}_consumer_workers = {{ pair_launch.workers_per_world[1] }}u;
+{% if order %}
+__device__ __constant__ unsigned {{ model_name }}_buckets = {{ order.buckets }}u;
+{% endif %}
+}
+{% if order %}
+// Bucket order changes issue order alone. Each producer also queues failed
+// instances so the order remains a permutation when an assertion fails.
+static __device__ __forceinline__ void rmc_enqueue_world(unsigned* counts, RmcExchange* records,
+        unsigned worlds, unsigned i, bool ok) {
+    auto* queue = reinterpret_cast<unsigned*>(records + worlds);
+    const int64_t load = ok ? records[i].slot{{ pair_work }}[0] : 0;
+    const uint64_t level = load > 0 ? static_cast<uint64_t>(load) / {{ order.width }}u : 0;
+    const unsigned last = {{ order.buckets - 1 }}u;
+    const unsigned bin = level < last ? last - static_cast<unsigned>(level) : 0u;
+    const size_t pos = atomicAdd(counts + bin, 1u);
+    queue[(size_t)bin * worlds + pos] = i;
+}
+
+static __device__ __forceinline__ unsigned rmc_dequeue_world(const unsigned* counts,
+        const RmcExchange* records, unsigned worlds, unsigned ordinal) {
+    const auto* queue = reinterpret_cast<const unsigned*>(records + worlds);
+{% if pair_launch.workers_per_world[1] == 32 %}
+// Parallel bucket lookup adapted from NablaEngine's dk_order_world in
+// g1_engine/host.py, Copyright 2026 The NablaEngine Authors, Apache-2.0.
+// All lanes of this warp consume the same ordinal. Scan consecutive bucket
+// counts per lane, then broadcast the winning queue offset.
+    constexpr unsigned mask = 0xffffffffu;
+    constexpr unsigned bins = {{ order.buckets }}u;
+    constexpr unsigned chunk = (bins+31)/32;
+    const unsigned lane = threadIdx.x & 31;
+    unsigned offsets[chunk];
+    unsigned sum = 0;
+    #pragma unroll
+    for (unsigned j=0;j<chunk;++j) {
+        const unsigned bin = lane*chunk+j;
+        offsets[j] = bin < bins ? counts[bin] : 0;
+        sum += offsets[j];
+    }
+    unsigned end = sum;
+    #pragma unroll
+    for (unsigned i=1;i<32;i*=2) {
+        const unsigned prior = __shfl_up_sync(mask,end,i);
+        if (lane>=i) end += prior;
+    }
+    const unsigned winner = __popc(__ballot_sync(mask,end<=ordinal));
+    if (winner>=32) return worlds;
+    unsigned local = ordinal - (end-sum);
+    unsigned bin = lane*chunk;
+    #pragma unroll
+    for (unsigned j=0;j+1<chunk;++j) {
+        if (local<offsets[j]) break;
+        local -= offsets[j];
+        ++bin;
+    }
+    const unsigned group = __shfl_sync(mask,bin,winner);
+    const unsigned rank = __shfl_sync(mask,local,winner);
+    return queue[(size_t)group * worlds + rank];
+{% else %}
+#pragma unroll 1
+    for (unsigned bin = 0; bin < {{ order.buckets }}u; ++bin) {
+        const unsigned size = counts[bin];
+        if (ordinal < size) return queue[(size_t)bin * worlds + ordinal];
+        ordinal -= size;
+    }
+    return worlds;
+{% endif %}
+}
+{% endif %}
+
+{%- macro original(k,width) -%}
+{%- if k < pair_state -%}
+(previous ? previous + (size_t)i * {{ pair_result }}u + {{ state_widths[:k]|sum }}u : input{{ k }} + (size_t)i * {{ state_widths[k] }}u)
+{%- else -%}
+input{{ k }} + (size_t)i * {{ width }}u
+{%- endif -%}
+{%- endmacro %}
+
+{%- for owner in [first,second] %}
+{%- set producer = loop.first %}
+{%- set nout = fields|length if producer else 1 %}
+{%- set checks = owner.outputs|length - nout %}
+{%- for check in owner.outputs[nout:] %}
+    {%- if check.role.kind != "assertion_predicate" or check.value_type.dimensions
+           or check.value_type.scalar.kind != "boolean" %}
+        {{- fail("Unbound result or assertion in batch interface") }}
+    {%- endif %}
+{%- endfor %}
+{%- set minimum = pair_launch.min_blocks_per_sm[loop.index0] %}
+{%- set team = pair_launch.workers_per_world[loop.index0] == 32 %}
+{%- set cells = typed_pure_calls.cooperative_map_cells|default(0) %}
+{%- set cooperative = pair_producer|default(none) if producer else pair_consumer|default(none) %}
+{%- if cooperative and not team %}{{ fail("A warp entry requires 32 workers per world") }}{% endif %}
+{%- if team and not cells and not cooperative %}
+    {{- fail("A cooperative batch entry requires at least one checked Map that fits the deployment") }}
+{%- endif %}
+#if !defined({{ "RMC_CONSUMER_ONLY" if producer else "RMC_PRODUCER_ONLY" }})
+extern "C" __global__ void {% if minimum %}__launch_bounds__({{ pair_launch.threads[loop.index0] }},{{ minimum }}) {% endif %}{{ model_name }}_{{ "producer" if producer else "consumer" }}(
+    {% for shape in pair_inputs %}const float* input{{ loop.index0 }}, {% endfor %}
+    float* result, int* status, unsigned worlds, const float* previous, RmcExchange* records{% if order %}, unsigned* counts{% endif %})
+{
+    {% if team %}
+    const size_t index = blockIdx.x;
+    {% else %}
+    const size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    {% endif %}
+    if (index >= worlds) return;
+    {% if order and not producer %}
+    const unsigned i = rmc_dequeue_world(counts, records, worlds, (unsigned)index);
+    if ({% if team %}__any_sync(0xffffffffu, i >= worlds){% else %}i >= worlds{% endif %}) return;
+    {% else %}
+    const unsigned i = (unsigned)index;
+    {% endif %}
+    {% if producer %}
+    if (!previous{% if team %} && threadIdx.x == 0{% endif %}) status[i] = 0;
+    {% if team %}__syncwarp();{% endif %}
+    {% endif %}
+    if ({% if team %}__any_sync(0xffffffffu, status[i]){% else %}status[i]{% endif %}) {
+        {% if producer and order %}{% if team %}if (threadIdx.x == 0) {% endif %}rmc_enqueue_world(counts, records, worlds, i, false);{% endif %}
+        return;
+    }
+    {% if cooperative %}
+    const int error = {{ cooperative }}(records[i],
+        {% if producer %}
+        {% for k in pair_source %}{{ original(k,first.inputs[loop.index0].scalar_count) }}{{ ", " if not loop.last }}{% endfor %}
+        {% else %}
+        {% for k in range(pair_state) %}{{ original(k,state_widths[k]) }}, {% endfor %}
+        result + (size_t)i * {{ pair_result }}u
+        {% endif %});
+    __syncwarp();
+    if (threadIdx.x == 0) {
+        status[i] = error;
+        {% if producer and order %}rmc_enqueue_world(counts, records, worlds, i, !error);{% endif %}
+    }
+    {% else %}
+    {% if team %}
+    __shared__ RmcCudaFactorWorker worker;
+    __shared__ __align__(8) unsigned char scratch[{{ cells * 8 }}];
+    if (threadIdx.x != 0) {
+        while (rmc_factor_exchange(&worker)) {}
+        return;
+    }
+    worker.scratch = scratch;
+    RmcAssertionObserver observer = {nullptr, false, &worker};
+    {% endif %}
+    RmcExchange& data = records[i];
+    const void* inputs[] = {
+        {% if producer %}
+        {% for k in pair_source %}{{ original(k,first.inputs[loop.index0].scalar_count) }}, {% endfor %}
+        {% else %}
+        {% for k in range(pair_state) %}{{ original(k,state_widths[k]) }}, {% endfor %}
+        {% for field in fields %}data.slot{{ loop.index0 }}, {% endfor %}
+        {% endif %}
+    };
+    void* outputs[{{ owner.outputs|length }}] = {
+        {% if producer %}
+        {% for field in fields %}data.slot{{ loop.index0 }}, {% endfor %}
+        {% else %}
+        result + (size_t)i * {{ pair_result }}u
+        {% endif %}
+    };
+    {% if checks %}
+    bool predicates[{{ checks }}] = {};
+    for (int p = 0; p < {{ checks }}; ++p) outputs[p+{{ nout }}] = predicates+p;
+    {% endif %}
+    int error = rumoca_pure_{{ owner.id }}(inputs, outputs, {% if team %}&observer{% else %}nullptr{% endif %});
+    {% if team %}
+    worker.run = nullptr;
+    rmc_factor_exchange(&worker);
+    {% endif %}
+    {% if checks %}
+    for (int p = 0; p < {{ checks }}; ++p) error |= !predicates[p];
+    {% endif %}
+    status[i] = error;
+    {% if producer and order %}rmc_enqueue_world(counts, records, worlds, i, !error);{% endif %}
+    {% endif %}
+}
+#endif
+{%- endfor %}
