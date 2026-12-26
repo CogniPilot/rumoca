@@ -110,10 +110,11 @@ pub(super) fn stage(root: &Path, output: &Path, host: &str) -> Result<()> {
     )?;
     let generated = output.join("generated");
     fs::create_dir(&generated)?;
-    fs::copy(
-        root.join("crates/rumoca-exec-cuda/examples/compute_probe/design.rs"),
-        generated.join("design.rs"),
-    )?;
+    let probe = root.join("crates/rumoca-exec-cuda/examples/compute_probe");
+    fs::copy(probe.join("design.rs"), generated.join("design.rs"))?;
+    if host == "machine" {
+        fs::copy(probe.join("device.rs"), generated.join("device.rs"))?;
+    }
     fs::copy(dir.join("workload.rs"), generated.join("workload.rs"))?;
     if host != "host" {
         fs::copy(
