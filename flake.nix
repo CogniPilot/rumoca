@@ -389,14 +389,16 @@
                 --bin rumoca-sim-worker \
                 --bin rumoca-msl-tools \
                 --bin rumoca-msl-profile \
-                --test msl_tests
+                --test msl_tests --message-format=json-render-diagnostics > msl-artifacts.jsonl
             '';
             nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.autoPatchelfHook ];
             buildInputs = commonArgs.buildInputs ++ [ pkgs.stdenv.cc.cc.lib ];
             installPhaseCommand = ''
               mkdir -p $out/bin
-              bin=$(find target/release/deps -maxdepth 1 -type f \
-                -name 'msl_tests-*' ! -name '*.d' -perm -u+x | head -1)
+              bin=$(${pkgs.jq}/bin/jq -er '
+                select(.reason == "compiler-artifact" and .target.name == "msl_tests" and
+                       (.target.kind | index("test")) and .executable != null)
+                | .executable' msl-artifacts.jsonl)
               test -n "$bin" || { echo "msl_tests test binary not found"; exit 1; }
               cp "$bin" $out/bin/msl_tests
               cp target/release/rumoca-worker $out/bin/rumoca-worker
