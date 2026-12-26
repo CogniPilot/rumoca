@@ -184,7 +184,8 @@ pub(super) {% if not scalar_kernel.inputs %}const {% endif %}fn {{ scalar_kernel
 {%- endfor %}
 {%- endfor %}
     [{% for i in range(scalar_kernel.outputs) %}__out[{{ i }}]{{ ", " if not loop.last else "" }}{% endfor %}]
-{%- endset %}{{ real_extremum_prelude("rust")|indent(4,true) }}{{ printed_body }}
+{%- endset %}{{ real_extremum_prelude("rust")|indent(4,true) }}
+{{ printed_body }}
 }
 {%- else %}
 #![allow(dead_code, non_snake_case)]

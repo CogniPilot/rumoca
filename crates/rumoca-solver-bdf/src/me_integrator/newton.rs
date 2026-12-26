@@ -1,7 +1,10 @@
 //! Simplified Newton iteration with a colored, analytic state Jacobian.
 //! A successful step has a correction measured at its returned point.
 
+mod secants;
+
 use rumoca_solver::{fmi_me::integrator::jacobian_column_groups, sparse_lu::SparseIterationLu};
+use secants::Secants;
 
 use super::{
     MeIntegrationError, MeNumericalFailure, Settings,
@@ -110,10 +113,10 @@ impl Iterate {
         }
     }
 
-    fn update(&mut self, from: &Self, prediction: &[f64], damping: f64) {
+    fn update(&mut self, from: &Self, prediction: &[f64], direction: &[f64], damping: f64) {
         for (i, &predicted) in prediction.iter().enumerate() {
             [self.delta[i], self.state[i]] =
-                kernels::correct([predicted, from.delta[i], from.correction[i], damping]);
+                kernels::correct([predicted, from.delta[i], direction[i], damping]);
         }
     }
 
@@ -160,6 +163,7 @@ pub(super) struct Newton {
     linear: Linearization,
     current: Iterate,
     trial: Iterate,
+    secants: Secants,
     rhs: Vec<f64>,
 }
 
@@ -169,6 +173,7 @@ impl Newton {
             linear: Linearization::new(width, pattern)?,
             current: Iterate::new(width),
             trial: Iterate::new(width),
+            secants: Secants::default(),
             rhs: vec![0.0; width],
         })
     }
@@ -217,6 +222,8 @@ impl Newton {
             .state
             .copy_from_slice(&problem.table.prediction);
         calls.rhs(problem.step.end, &self.current.state, &mut self.rhs)?;
+        let retained = self.linear.valid;
+        self.secants.clear();
         self.linear
             .factor(calls, problem.step, &self.current.state)?;
         self.current
@@ -226,38 +233,54 @@ impl Newton {
         }
         for iteration in 0..MAX_ITERATIONS {
             calls.counts.newton_iterations += 1;
-            let previous = self.current.norm;
-            self.backtrack(calls, problem)?;
-            let remaining = self.current.norm;
-            if remaining <= problem.settings.newton_tolerance {
+            if !self.propose(calls, problem, retained)? {
+                continue;
+            }
+            std::mem::swap(&mut self.current, &mut self.trial);
+            if self.current.norm <= problem.settings.newton_tolerance {
                 self.retire_slow_jacobian(iteration);
                 return Ok(());
-            }
-            if remaining >= previous {
-                return Err(Failure::Convergence);
             }
         }
         Err(Failure::Convergence)
     }
 
     fn retire_slow_jacobian(&mut self, iteration: usize) {
-        if iteration >= 3 {
+        if iteration >= 4 {
             self.invalidate();
         }
     }
 
-    fn backtrack<M: Source>(&mut self, calls: &mut Equations<M>, problem: &Problem) -> Trial<()> {
+    /// A fresh Jacobian uses Armijo backtracking. With a retained matrix
+    /// a failed direction can supply a new secant at this same point.
+    /// Both paths must measure a decrease or satisfy the correction test.
+    fn propose<M: Source>(
+        &mut self,
+        calls: &mut Equations<M>,
+        problem: &Problem,
+        retained: bool,
+    ) -> Trial<bool> {
         let mut damping = 1.0;
+        let direction = self.secants.direction(&self.current.correction);
         for _ in 0..=MAX_BACKTRACKS {
             self.trial
-                .update(&self.current, &problem.table.prediction, damping);
+                .update(&self.current, &problem.table.prediction, direction, damping);
             calls.rhs(problem.step.end, &self.trial.state, &mut self.rhs)?;
             self.trial
                 .measure(problem, &mut self.linear, &mut self.rhs)?;
-            let bound = kernels::contraction([self.current.norm, damping])[0];
-            if self.trial.norm <= bound || self.trial.norm <= problem.settings.newton_tolerance {
-                std::mem::swap(&mut self.current, &mut self.trial);
-                return Ok(());
+            if self.trial.norm <= problem.settings.newton_tolerance {
+                return Ok(true);
+            }
+            let decreased =
+                self.trial.norm <= kernels::contraction([self.current.norm, damping])[0];
+            if retained {
+                let independent = self.secants.record(problem, &self.current, &self.trial);
+                return (decreased || independent)
+                    .then_some(decreased)
+                    .ok_or(Failure::Convergence);
+            }
+            if decreased {
+                return Ok(true);
             }
             damping *= 0.5;
         }

@@ -88,3 +88,84 @@ fn singular_shift_does_not_reuse_unrelated_factors() {
     assert!(matches!(value, Err(Failure::Singular | Failure::NonFinite)));
     assert_eq!(counts.factorizations, 1);
 }
+
+/// At time zero the Jacobian is zero. At h=alpha the shifted system has
+/// matrix [[4, 1], [1, 2]] and solution [1, -1]. Its first chord step
+/// overshoots. Two independent secants determine the inverse.
+struct MovingMatrix(f64);
+
+impl super::equations::Source for MovingMatrix {
+    fn rhs(&self, t: f64, x: &[f64], out: &mut [f64]) -> super::equations::Trial<()> {
+        self.product(t, x, x, out)?;
+        out[0] += 3.0;
+        out[1] -= 1.0;
+        Ok(())
+    }
+
+    fn product(
+        &self,
+        t: f64,
+        _: &[f64],
+        seed: &[f64],
+        out: &mut [f64],
+    ) -> super::equations::Trial<()> {
+        out[0] = -(3.0 * seed[0] + seed[1]) * (t / self.0);
+        out[1] = -(seed[0] + seed[1]) * (t / self.0);
+        Ok(())
+    }
+}
+
+#[test]
+fn two_secants_recover_a_changed_operator_without_refactoring() {
+    let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0, 2.0], 2, None).unwrap();
+    let h = Order::FIRST.alpha();
+    let problem = Problem {
+        step: Step {
+            end: h,
+            h,
+            order: Order::FIRST,
+        },
+        settings: &Settings::new(&setup).unwrap(),
+        table: &Differences::new(2),
+    };
+    let source = MovingMatrix(h);
+    let mut counts = MeWorkCounts::default();
+    let mut calls = Equations::new(&source, &mut counts);
+    let mut newton = Newton::new(2, &[vec![0, 1], vec![0, 1]]).unwrap();
+    newton.initialize(&mut calls, 0.0, &[0.0, 0.0]).unwrap();
+    for _ in 0..2 {
+        newton.solve(&mut calls, &problem).unwrap();
+        assert!((newton.state()[0] - 1.0).abs() < 1.0e-10);
+        assert!((newton.state()[1] + 1.0).abs() < 1.0e-10);
+    }
+    assert_eq!(counts.jacobian_products, 2);
+    assert_eq!(counts.factorizations, 1);
+    // Each solve needs its own two secants and a fresh check at [1, -1].
+    assert_eq!(counts.rhs_evaluations, 8);
+}
+
+#[test]
+fn a_flat_residual_cannot_certify_an_accelerated_step() {
+    let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0], 1, None).unwrap();
+    let h = Order::FIRST.alpha();
+    let problem = Problem {
+        step: Step {
+            end: h,
+            h,
+            order: Order::FIRST,
+        },
+        settings: &Settings::new(&setup).unwrap(),
+        table: &Differences::new(1),
+    };
+    let source = Scalar(|t, x| 1.0 + (t / h) * x, 0.0);
+    let mut counts = MeWorkCounts::default();
+    let mut calls = Equations::new(&source, &mut counts);
+    let mut newton = Newton::new(1, &[vec![0]]).unwrap();
+    newton.initialize(&mut calls, 0.0, &[0.0]).unwrap();
+    assert_eq!(
+        newton.solve(&mut calls, &problem),
+        Err(Failure::Convergence)
+    );
+    assert_eq!(counts.newton_failures, 1);
+    assert!(!newton.can_refresh());
+}

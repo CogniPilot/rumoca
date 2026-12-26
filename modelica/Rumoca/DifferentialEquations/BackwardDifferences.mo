@@ -95,6 +95,67 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     square := scaled*scaled;
   end scaledSquare;
 
+  function secantWeight "Fix one scalar product for the entire chord solve"
+    input Real prediction;
+    input Real atol;
+    input Real rtol;
+    output Real weight;
+  algorithm
+    weight := 1/(atol + rtol*abs(prediction));
+  end secantWeight;
+
+  function innerProductTerm "Contribution to the weighted inner product"
+    input Real weight;
+    input Real x;
+    input Real y;
+    output Real term;
+  algorithm
+    term := (weight*x)*(weight*y);
+  end innerProductTerm;
+
+  function secantPair "Change in preconditioned residual and the corresponding displacement"
+    input Real fromPoint[2] "Correction and accumulated displacement";
+    input Real toPoint[2];
+    output Real pair[2];
+  algorithm
+    pair := {fromPoint[1]-toPoint[1],toPoint[2]-fromPoint[2]};
+  end secantPair;
+
+  function orthogonalize "Apply one Gram-Schmidt update to both sides of a secant"
+    input Real pair[2];
+    input Real basisPair[2];
+    input Real projection;
+    output Real next[2];
+  algorithm
+    next := pair - projection*basisPair;
+  end orthogonalize;
+
+  function independentScale "Reject nearly dependent secants before normalization"
+    input Real normSquared;
+    input Real originalSquared;
+    input Real epsilon;
+    output Real scale;
+  algorithm
+    scale := if normSquared > 64*epsilon*originalSquared then 1/sqrt(normSquared) else 0;
+  end independentScale;
+
+  function normalizePair "Scale both sides by the inverse residual norm"
+    input Real pair[2];
+    input Real scale;
+    output Real next[2];
+  algorithm
+    next := scale*pair;
+  end normalizePair;
+
+  function acceleratedStep "Apply one term of the inverse multisecant update"
+    input Real step;
+    input Real basisPair[2] "Unit residual change q and corresponding displacement u";
+    input Real projection "Weighted inner product of q and the unmodified correction";
+    output Real next;
+  algorithm
+    next := step + projection*(basisPair[2]-basisPair[1]);
+  end acceleratedStep;
+
   function defect "Native continuous extension's scaled derivative defect"
     input Real h;
     input Real polynomialRate "Polynomial derivative in units of h";
@@ -146,5 +207,11 @@ weights and implicit coefficient from
 Solving for the correction from that prediction avoids subtracting two
 nearby states to estimate local error. The same basis evaluates both the
 continuous extension and its derivative.</p>
+<p>For a retained chord matrix, write c(x) for the correction evaluated
+at x. A trial displacement d supplies an inverse secant from c(x)-c(x+d)
+to d. Orthogonalizing both sides gives pairs (q,u) with orthonormal q in
+the predictor metric. The inverse map is the identity on the orthogonal
+complement and takes each q to u. It proposes a displacement only.
+Convergence uses a new c at the actual trial point.</p>
 </html>"));
 end BackwardDifferences;
