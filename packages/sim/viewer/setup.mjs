@@ -201,10 +201,13 @@ function initialize(worlds) {
       else catalogSites.delete(option);
       option.textContent=label+(!ready?' (preview)':'');
       option.style.color=match?'#94e2d3':!ready?'#c1c8d0':'';
-      return {option,order:match?0:ready?1:2};
+      return {option,ready,order:match?0:ready?1:2};
     });
     ranked.sort((a,b)=>a.order-b.order);
     vehicles.replaceChildren(...ranked.map(({option})=>option));
+    // A world opens on a system that runs there, though a suggested preview may be listed above it.
+    const first=ranked.find(({ready})=>ready)??ranked[0];
+    if(first)vehicles.value=first.option.value;
     listed=id;
     if(options.has(previous) && (reorder || (options.get(previous).live && previous!==noEntity)))vehicles.value=previous;
     if(id==='empty' && !reorder)vehicles.value=noEntity;
