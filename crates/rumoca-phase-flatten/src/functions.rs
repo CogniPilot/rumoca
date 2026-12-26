@@ -1303,6 +1303,9 @@ fn convert_function<'tree>(
 
     // Extract derivative annotations (MLS §12.7.1)
     func.derivatives = lower_derivative_annotations(&class_def.annotation, &func.inputs)?;
+    for derivative in &mut func.derivatives {
+        qualify_derivative_target(&mut derivative.derivative_function, class_index);
+    }
 
     // MLS §18.3 Inline / LateInline. Carried, not acted on here: whether a call
     // is substituted is a backend question, and this phase is the last place

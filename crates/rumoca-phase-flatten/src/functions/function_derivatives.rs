@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// Unqualified annotations in distinct packages can have the same spelling.
+/// Give dependency collection the path proved by the resolved declaration
+/// before it creates a function-table key. An explicit package prefix already
+/// carries its own (possibly redeclared) exposure.
+pub(super) fn qualify_derivative_target(
+    target: &mut rumoca_core::Reference,
+    class_index: &ast::ClassDefIndex<'_>,
+) {
+    let Some(component) = target.component_ref() else {
+        return;
+    };
+    let [part] = component.parts() else { return };
+    if let Some(qualified) = class_index.qualified_name(part.def_id)
+        && let Some(path) = callable_scope_identity::scope_qualified_path(
+            class_index,
+            component,
+            &rumoca_core::VarName::new(qualified),
+        )
+    {
+        *target = target.with_rewritten_component_reference(qualified, path);
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct ParsedDerivativeAnnotation {
     pub(super) derivative_function: rumoca_core::Reference,

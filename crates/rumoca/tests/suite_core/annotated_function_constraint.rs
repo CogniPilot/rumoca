@@ -216,3 +216,66 @@ end ArrayDerivatives;
         assert_eq!(extents, [2, 3]);
     });
 }
+
+#[test]
+fn same_named_derivative_targets_keep_their_own_package_signatures() {
+    let source = r#"
+model DerivativeScopes
+ package First
+  function f
+   input Real u;
+   output Real y;
+  algorithm
+   y := u^2;
+   annotation(derivative = df);
+  end f;
+  function df
+   input Real u;
+   input Real du;
+   output Real dy;
+  algorithm
+   dy := 2*u*du;
+  end df;
+ end First;
+ package Other
+  function f
+   input Real z;
+   input Real u;
+   output Real y;
+  algorithm
+   y := z*u;
+   annotation(derivative = df);
+  end f;
+  function df
+   input Real z;
+   input Real u;
+   input Real dz;
+   input Real du;
+   output Real dy;
+  algorithm
+   dy := dz*u + z*du;
+  end df;
+ end Other;
+ Real x(start=1,fixed=true);
+ Real y;
+equation
+ der(x)=1;
+ y=First.f(x)+Other.f(time,x);
+end DerivativeScopes;
+"#;
+    let compiled = Compiler::new()
+        .model("DerivativeScopes")
+        .compile_str(source, "derivative_scopes.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    let y = result.names.iter().position(|name| name == "y").unwrap();
+    assert!((result.data[y].last().unwrap() - 6.0).abs() < 1e-6);
+}
