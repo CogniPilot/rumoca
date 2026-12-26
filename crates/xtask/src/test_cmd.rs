@@ -56,6 +56,22 @@ pub(crate) fn run_workspace_clippy(root: &Path) -> Result<()> {
     run_status(cmd)
 }
 
+pub(crate) fn run_gui_tests(root: &Path) -> Result<()> {
+    run_cargo(
+        root,
+        &[
+            "test",
+            "--locked",
+            "--manifest-path",
+            "crates/rumoca-view/Cargo.toml",
+            "--no-default-features",
+            "--features",
+            "window",
+            "--lib",
+        ],
+    )
+}
+
 pub(crate) fn run_workspace_docs(root: &Path) -> Result<()> {
     docs_cmd::check(root)
 }

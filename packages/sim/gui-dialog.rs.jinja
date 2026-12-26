@@ -8,7 +8,22 @@ use super::{Action, Dialog, Field, Kind, OptionLabel, Theme, rgb};
 
 pub const DIALOG: Dialog = Dialog {
     label: {{ text(prefix, "label") }},
-    {%- for field, rust in [["width","width"], ["inset","inset"], ["gap","gap"], ["fontSize","font_size"], ["target","target"]] %}
+    {%- for field, rust in [
+        ["width","width"],
+        ["inset","inset"],
+        ["gap","gap"],
+        ["fontSize","font_size"],
+        ["target","target"],
+        ["margin","margin"],
+        ["compactWidth","compact_width"],
+        ["compactHeight","compact_height"],
+        ["compactInset","compact_inset"],
+        ["compactGap","compact_gap"],
+        ["inlineWidth","inline_width"],
+        ["inlineLabelWidth","inline_label_width"],
+        ["swatchHeight","swatch_height"],
+        ["actionWidth","action_width"]
+    ] %}
     {{ rust }}: {{ flat.variables[prefix ~ field].binding.Literal.value.Integer }}.0,
     {%- endfor %}
 };

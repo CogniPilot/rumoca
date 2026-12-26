@@ -84,15 +84,26 @@ fn frame(ui: &Ui, r: Rect, t: &Theme, active: bool, over: bool) {
     );
 }
 
+fn swatch_height(font: f32, compact: bool) -> f32 {
+    if compact {
+        DIALOG.target
+    } else {
+        font * 1.5 + DIALOG.swatch_height
+    }
+}
+
+fn fitted(p: &Painter, label: &str, size: f32, width: f32) -> f32 {
+    let measured = p
+        .layout_no_wrap(label.into(), FontId::proportional(size), Color32::WHITE)
+        .size();
+    size * (width / measured.x.max(1.)).clamp(0.5, 1.)
+}
+
 fn theme_choices(ui: &mut Ui, s: &mut Settings, width: f32, font: f32, compact: bool) {
     let t = s.colors();
     let buttons = THEMES;
     let gap = DIALOG.gap * 0.75;
-    let h = if compact {
-        DIALOG.target
-    } else {
-        font * 1.5 + 63.
-    };
+    let h = swatch_height(font, compact);
     let (row, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
     let w = (width - gap * (buttons.len() - 1) as f32) / buttons.len() as f32;
     for (i, opt) in buttons.iter().enumerate() {
@@ -110,7 +121,7 @@ fn theme_choices(ui: &mut Ui, s: &mut Settings, width: f32, font: f32, compact: 
             );
             pos2(r.center().x, r.center().y + 24.)
         };
-        let size = font.min((w - 8.) * 0.255);
+        let size = fitted(ui.painter(), opt.label, font, w - 8.);
         label(
             ui.painter(),
             center,
@@ -156,7 +167,7 @@ fn choices(
             r.center(),
             Align2::CENTER_CENTER,
             opt.label,
-            font,
+            fitted(ui.painter(), opt.label, font, w - 8.),
             if on { t.on_accent } else { t.text },
         );
         if hit.clicked() {
@@ -197,7 +208,7 @@ fn actions(ui: &mut Ui, fields: &[&Field], t: &Theme, width: f32, font: f32) -> 
     let (row, _) = ui.allocate_exact_size(vec2(width, DIALOG.target), Sense::hover());
     let gap = DIALOG.gap * 0.66;
     let n = fields.len() as f32;
-    let w = ((width + gap) / n - gap).min(116.);
+    let w = ((width + gap) / n - gap).min(DIALOG.action_width);
     let mut event = None;
     for (index, field) in fields.iter().enumerate() {
         let Kind::Action(action) = field.kind else {
@@ -227,7 +238,7 @@ fn actions(ui: &mut Ui, fields: &[&Field], t: &Theme, width: f32, font: f32) -> 
             frame(ui, r, t, false, hit.hovered());
             t.text
         } else {
-            center.x = r.left() + font * 1.32;
+            center.x = (r.left() + font * 1.32).min(r.center().x);
             if hit.hovered() { t.accent } else { t.muted }
         };
         label(
@@ -235,7 +246,7 @@ fn actions(ui: &mut Ui, fields: &[&Field], t: &Theme, width: f32, font: f32) -> 
             center,
             Align2::CENTER_CENTER,
             field.label,
-            font,
+            fitted(ui.painter(), field.label, font, w - 6.),
             color,
         );
         let shortcut = Key::from_name(field.key).is_some_and(|key| {
@@ -253,29 +264,78 @@ fn rows() -> impl Iterator<Item = &'static [&'static Field]> {
     FIELDS.chunk_by(|a, b| a.row == b.row)
 }
 
-fn form_height(font: f32, compact: bool) -> f32 {
-    let mut height = font * 1.45 * 1.32;
-    for row in rows() {
-        height += match row[0].kind {
-            Kind::Action(_) => 1. + DIALOG.target + 2. * DIALOG.gap,
-            Kind::Stats => DIALOG.target + DIALOG.gap,
-            kind => {
-                let h = if matches!(kind, Kind::Theme) && !compact {
-                    font * 1.5 + 63.
-                } else {
-                    DIALOG.target
-                };
-                font * 1.26 + h + 2. * DIALOG.gap
-            }
-        }
-    }
-    height
+fn action_row(row: &[&Field]) -> bool {
+    matches!(row[0].kind, Kind::Action(_))
 }
 
-fn form(ui: &mut Ui, s: &mut Settings, width: f32, compact: bool) -> Option<Action> {
+pub(super) struct Layout {
+    pub card: Rect,
+    pub body: Rect,
+    pub footer: Rect,
+    pub compact: bool,
+    pub inline: bool,
+    gap: f32,
+}
+
+impl Layout {
+    pub fn new(screen: Rect, scale: f32) -> Self {
+        let d = &DIALOG;
+        let compact = screen.width() < d.compact_width || screen.height() < d.compact_height;
+        let inline = screen.width() >= d.inline_width && screen.height() < d.compact_height;
+        let gap = if compact { d.compact_gap } else { d.gap };
+        let inset = if compact { d.compact_inset } else { d.inset };
+        let font = d.font_size * scale;
+        let base = d.width + if inline { d.inline_label_width } else { 0. };
+        let width = (base + (scale - 1.) * d.width / 3.).min(screen.width() - 2. * d.margin);
+        let mut height = font * 1.45 * 1.32;
+        let mut buttons = 0.;
+        for row in rows() {
+            if action_row(row) {
+                buttons += 1. + 2. * gap + d.target;
+            } else {
+                height += match row[0].kind {
+                    _ if inline => d.target + gap,
+                    Kind::Stats => d.target + gap,
+                    Kind::Theme => font * 1.26 + swatch_height(font, compact) + 2. * gap,
+                    _ => font * 1.26 + d.target + 2. * gap,
+                };
+            }
+        }
+        // Leave one logical pixel per row for device-pixel rounding.
+        let full_height = height + buttons + 2. * inset + rows().count() as f32;
+        let height = full_height.min(screen.height() - 2. * d.margin);
+        let card = Rect::from_center_size(screen.center(), vec2(width, height).max(vec2(1., 1.)));
+        let inner = card.shrink(inset.min(card.width().min(card.height()) * 0.25));
+        let mut body = inner;
+        body.max.y = (inner.bottom() - buttons).max(inner.top());
+        let mut footer = inner;
+        footer.min.y = (body.bottom() + gap).min(inner.bottom());
+        Self {
+            card,
+            body,
+            footer,
+            compact,
+            inline,
+            gap,
+        }
+    }
+}
+
+fn selector(ui: &mut Ui, kind: Kind, s: &mut Settings, width: f32, compact: bool) {
     let font = DIALOG.font_size * s.factor();
     let t = s.colors();
-    ui.spacing_mut().item_spacing.y = DIALOG.gap;
+    match kind {
+        Kind::Theme => theme_choices(ui, s, width, font, compact),
+        Kind::Scale(opts) => choices(ui, "scale", &mut s.scale, opts, t, width, font),
+        Kind::Device(opts) => choices(ui, "device", &mut s.device, opts, t, width, font),
+        _ => {}
+    }
+}
+
+fn form(ui: &mut Ui, s: &mut Settings, width: f32, layout: &Layout) {
+    let font = DIALOG.font_size * s.factor();
+    let t = s.colors();
+    ui.spacing_mut().item_spacing.y = layout.gap;
     let title = font * 1.45;
     let (r, _) = ui.allocate_exact_size(vec2(width, title * 1.32), Sense::hover());
     label(
@@ -286,14 +346,26 @@ fn form(ui: &mut Ui, s: &mut Settings, width: f32, compact: bool) -> Option<Acti
         title,
         t.text,
     );
-    let mut event = None;
-    for row in rows() {
-        let field = row[0];
+    for field in FIELDS.iter() {
         match field.kind {
-            Kind::Action(_) => {
-                event = actions(ui, row, t, width, font).or(event);
-            }
+            Kind::Action(_) => {}
             Kind::Stats => toggle(ui, s, field.label, width, font),
+            kind if layout.inline => {
+                let (r, _) = ui.allocate_exact_size(vec2(width, DIALOG.target), Sense::hover());
+                let col = (DIALOG.inline_label_width * s.factor()).min(width * 0.34);
+                let size = fitted(ui.painter(), field.label, font, col - layout.gap);
+                label(
+                    ui.painter(),
+                    r.left_center(),
+                    Align2::LEFT_CENTER,
+                    field.label,
+                    size,
+                    t.muted,
+                );
+                let inner = Rect::from_min_max(r.min + vec2(col, 0.), r.max);
+                let mut input = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                selector(&mut input, kind, s, inner.width(), true);
+            }
             kind => {
                 let (r, _) = ui.allocate_exact_size(vec2(width, font * 1.26), Sense::hover());
                 label(
@@ -304,16 +376,27 @@ fn form(ui: &mut Ui, s: &mut Settings, width: f32, compact: bool) -> Option<Acti
                     font,
                     t.muted,
                 );
-                match kind {
-                    Kind::Theme => theme_choices(ui, s, width, font, compact),
-                    Kind::Scale(opts) => choices(ui, "scale", &mut s.scale, opts, t, width, font),
-                    Kind::Device(opts) => {
-                        choices(ui, "device", &mut s.device, opts, t, width, font)
-                    }
-                    _ => unreachable!(),
-                }
+                selector(ui, kind, s, width, layout.compact);
             }
         }
+    }
+}
+
+fn content(ui: &mut Ui, settings: &mut Settings, layout: &Layout) -> Option<Action> {
+    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(layout.body));
+    body.set_clip_rect(layout.body.intersect(ui.clip_rect()));
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(&mut body, |ui| {
+            form(ui, settings, ui.available_width(), layout)
+        });
+    let mut footer = ui.new_child(egui::UiBuilder::new().max_rect(layout.footer));
+    footer.spacing_mut().item_spacing.y = layout.gap;
+    let mut event = None;
+    for fields in rows().filter(|fields| action_row(fields)) {
+        let width = layout.footer.width();
+        let font = DIALOG.font_size * settings.factor();
+        event = actions(&mut footer, fields, settings.colors(), width, font).or(event);
     }
     event
 }
@@ -330,20 +413,10 @@ impl Display {
         let Some(settings) = &mut self.draft else {
             return;
         };
-        let screen = ui.max_rect();
-        let d = &DIALOG;
+        let layout = Layout::new(ui.max_rect(), settings.factor());
+        let card = layout.card;
         let t = settings.colors();
         ui.visuals_mut().override_text_color = Some(t.text);
-        let compact = screen.width() < 400. || screen.height() < 560.;
-        let inset = if compact { d.inset * 0.58 } else { d.inset };
-        let w = (d.width + (settings.factor() - 1.) * 160.)
-            .min(screen.width() - 20.)
-            .max(10.);
-        let font = d.font_size * settings.factor();
-        let h = (form_height(font, compact) + 2. * inset)
-            .min(screen.height() - 20.)
-            .max(10.);
-        let card = Rect::from_center_size(screen.center(), vec2(w, h));
         let p = ui.painter();
         p.rect_filled(
             card.translate(vec2(0., 6.)).expand(3.),
@@ -357,15 +430,7 @@ impl Display {
             Stroke::new(1., t.line),
             StrokeKind::Inside,
         );
-        let inner = card.shrink(inset);
-        let mut dialog = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-        let result = egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut dialog, |ui| {
-                form(ui, settings, ui.available_width(), compact)
-            })
-            .inner;
-        if let Some(action) = result {
+        if let Some(action) = content(ui, settings, &layout) {
             match action {
                 Action::Reset => self.draft = Some(Settings::default()),
                 Action::Submit => {

@@ -8,6 +8,15 @@ pub const DIALOG: Dialog = Dialog {
     gap: 12.0,
     font_size: 15.0,
     target: 44.0,
+    margin: 10.0,
+    compact_width: 440.0,
+    compact_height: 560.0,
+    compact_inset: 12.0,
+    compact_gap: 6.0,
+    inline_width: 520.0,
+    inline_label_width: 140.0,
+    swatch_height: 63.0,
+    action_width: 116.0,
 };
 
 pub const THEMES: &[Theme] = &[

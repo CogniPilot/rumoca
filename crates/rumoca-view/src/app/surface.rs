@@ -50,7 +50,7 @@ impl Surface {
     }
     pub fn present(
         &mut self,
-        window: &Arc<Window>,
+        _window: &Arc<Window>,
         ctx: &Context,
         output: FullOutput,
     ) -> super::Result<()> {
@@ -80,7 +80,7 @@ impl Surface {
                     &meshes,
                     &mut textures,
                     Vec::new(),
-                    window,
+                    _window,
                 );
             }
         }

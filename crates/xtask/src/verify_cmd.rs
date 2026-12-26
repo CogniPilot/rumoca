@@ -623,6 +623,8 @@ pub(crate) enum VerifyCommand {
     Clippy,
     /// Required bounded proofs under the repository-pinned Kani toolchain
     Kani(VerifyKaniArgs),
+    /// Exercise the Modelica GUI at desktop, tablet and phone sizes without a display
+    Gui,
     /// Workspace tests that mirror the main test matrix
     Workspace(test_cmd::WorkspaceArgs),
     /// Environment-dependent example template runtime checks
@@ -863,6 +865,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::Lint => run_lint_job(root),
         VerifyCommand::Clippy => test_cmd::run_workspace_clippy(root),
         VerifyCommand::Kani(args) => kani::run(root, &args),
+        VerifyCommand::Gui => test_cmd::run_gui_tests(root),
         VerifyCommand::Workspace(args) => args.run(root),
         VerifyCommand::TemplateRuntimes(args) => run_template_runtime_checks(root, args),
         VerifyCommand::RfReference { trace } => rf_reference::run(root, &trace),

@@ -13,6 +13,15 @@ pub struct Dialog {
     pub gap: f32,
     pub font_size: f32,
     pub target: f32,
+    pub margin: f32,
+    pub compact_width: f32,
+    pub compact_height: f32,
+    pub compact_inset: f32,
+    pub compact_gap: f32,
+    pub inline_width: f32,
+    pub inline_label_width: f32,
+    pub swatch_height: f32,
+    pub action_width: f32,
 }
 
 pub struct Theme {

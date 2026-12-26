@@ -629,6 +629,19 @@ jobs:
           # writers' objects must fit the 10 GB cache beside its other entries.
           writes: ${{ matrix.part == 'test' || (matrix.part == 'lint' && matrix.os == 'windows-2025') }}
 
+      - name: Verify Modelica GUI layouts
+        if: matrix.part == 'test'
+        run: cargo xtask verify gui
+
+      - name: Upload Modelica GUI previews
+        if: matrix.part == 'test' && !cancelled()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gui-layout-${{ matrix.os }}
+          path: target/gui-layout/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Cache MSL
         uses: actions/cache@v5
         continue-on-error: true

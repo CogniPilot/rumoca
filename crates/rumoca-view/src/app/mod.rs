@@ -1,5 +1,7 @@
 mod description;
 mod dialog;
+#[cfg(test)]
+mod layout_tests;
 mod store;
 mod surface;
 use dialog::Display;
@@ -14,6 +16,25 @@ use winit::{
     window::{Window, WindowId},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+fn context() -> Context {
+    let ctx = Context::default();
+    let mut fonts = egui::FontDefinitions::empty();
+    fonts.font_data.insert(
+        "Liberation Sans".into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../../../assets/fonts/LiberationSans-Regular.ttf"
+        ))
+        .into(),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts
+            .families
+            .insert(family, vec!["Liberation Sans".into()]);
+    }
+    ctx.set_fonts(fonts);
+    ctx
+}
+
 struct View {
     input: egui_winit::State,
     target: Surface,
@@ -22,22 +43,10 @@ struct View {
     icon: egui::TextureHandle,
 }
 impl View {
-    async fn new(window: Arc<Window>, mut display: Display) -> Result<Self> {
-        let ctx = Context::default();
-        let mut fonts = egui::FontDefinitions::empty();
-        fonts.font_data.insert(
-            "Liberation Sans".into(),
-            egui::FontData::from_static(include_bytes!(
-                "../../../../assets/fonts/LiberationSans-Regular.ttf"
-            ))
-            .into(),
-        );
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts
-                .families
-                .insert(family, vec!["Liberation Sans".into()]);
-        }
-        ctx.set_fonts(fonts);
+    async fn new(window: Arc<Window>, display: Display) -> Result<Self> {
+        let ctx = context();
+        #[cfg(feature = "gpu")]
+        let mut display = display;
         #[cfg(feature = "gpu")]
         let target = if display.applied.device != "cpu" {
             match Surface::gpu(ctx.clone(), &window).await {
@@ -94,35 +103,39 @@ impl View {
         for y in 0..=(rect.height() / step) as usize {
             p.hline(rect.x_range(), y as f32 * step, grid);
         }
-        let header = rect.min + vec2(22., 32.);
-        p.image(
-            self.icon.id(),
-            Rect::from_center_size(header + vec2(16., 0.), vec2(32., 32.)),
-            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-            egui::Color32::WHITE,
-        );
-        p.text(
-            header + vec2(44., 0.),
-            Align2::LEFT_CENTER,
-            "Rumoca Sim",
-            FontId::proportional(19.),
-            t.text,
-        );
-        let mut device = self.target.name().to_owned();
-        if settings.stats {
-            device.push_str(&format!(
-                "   {:.0} FPS",
-                1. / ui.input(|i| i.stable_dt).max(0.001)
-            ));
-            ui.ctx().request_repaint();
+        let header_clear = self.display.draft.is_none()
+            || dialog::Layout::new(rect, settings.factor()).card.top() >= rect.top() + 54.;
+        if header_clear {
+            let header = rect.min + vec2(22., 32.);
+            p.image(
+                self.icon.id(),
+                Rect::from_center_size(header + vec2(16., 0.), vec2(32., 32.)),
+                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+            p.text(
+                header + vec2(44., 0.),
+                Align2::LEFT_CENTER,
+                "Rumoca Sim",
+                FontId::proportional(19.),
+                t.text,
+            );
+            let mut device = self.target.name().to_owned();
+            if settings.stats {
+                device.push_str(&format!(
+                    "   {:.0} FPS",
+                    1. / ui.input(|i| i.stable_dt).max(0.001)
+                ));
+                ui.ctx().request_repaint();
+            }
+            p.text(
+                rect.right_top() + vec2(-22., 32.),
+                Align2::RIGHT_CENTER,
+                device,
+                FontId::monospace(14.),
+                t.accent,
+            );
         }
-        p.text(
-            rect.right_top() + vec2(-22., 32.),
-            Align2::RIGHT_CENTER,
-            device,
-            FontId::monospace(14.),
-            t.accent,
-        );
         if self.display.draft.is_some() {
             self.display.show(ui);
         } else {

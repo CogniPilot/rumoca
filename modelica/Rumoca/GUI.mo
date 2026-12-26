@@ -148,6 +148,15 @@ package GUI "Shared host actions for simulation viewers"
     parameter Integer gap(min=0)=12;
     parameter Integer fontSize(min=12)=15;
     parameter Integer target(min=32)=44;
+    parameter Integer margin(min=0)=10 "Clearance from the edge of the viewport";
+    parameter Integer compactWidth(min=1)=440;
+    parameter Integer compactHeight(min=1)=560;
+    parameter Integer compactInset(min=0)=12;
+    parameter Integer compactGap(min=0)=6;
+    parameter Integer inlineWidth(min=1)=520 "Use inline labels on a short, wide viewport";
+    parameter Integer inlineLabelWidth(min=1)=140;
+    parameter Integer swatchHeight(min=0)=63 "Additional space for palette preview";
+    parameter Integer actionWidth(min=32)=116;
   end Dialog;
 
   model DisplayOptions "Local display preferences with a reversible preview"

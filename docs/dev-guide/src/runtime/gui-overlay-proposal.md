@@ -167,6 +167,16 @@ This is a design review of relevant research, standards and working toolkits. It
 
 The [Modelica library](../../../../modelica/Rumoca/GUI.mo) declares the default controls, launcher and display options. The [action template](../../../../packages/sim/gui-actions.rs.jinja) generates Rust widgets for View and Bevy. A [second template](../../../../packages/sim/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](../../../../packages/sim/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
 
+### Checking the display layout
+
+Run `cargo xtask verify gui` on Linux, Windows or macOS. The underlying command works without a window server.
+
+```sh
+cargo test --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-features --features window --lib
+```
+
+The tests render the actual form with the bundled fonts, resize a live context through eight viewport sizes at five densities and check that action hit areas remain visible at every declared text size. The CPU renderer writes four previews to `target/gui-layout/`. The operating system test matrix publishes those previews for visual review. These checks cover layout and rasterization. Window events, WebGPU, mobile browser chrome and touch input still need live browser or device checks.
+
 ## Delivery order and exit tests
 
 1. **Prove the viewer boundary.** Move the dialog into the lightweight viewer. Feed it a second declaration with changed order, choices and text. Test Apply, Cancel, Escape, invalid settings, resizing and recovery on both devices. Inspect the dependency tree for compiler, solver and engine dependencies in attached mode.
