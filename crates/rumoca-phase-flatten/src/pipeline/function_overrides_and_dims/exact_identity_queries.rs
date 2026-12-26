@@ -64,7 +64,7 @@ pub(super) fn collect_function_exposures_for_implementation(
     }
 }
 
-pub(super) fn resolve_function_extends_target_def_id(
+pub(crate) fn resolve_function_extends_target_def_id(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     exposure: rumoca_core::DefId,
 ) -> Option<rumoca_core::DefId> {

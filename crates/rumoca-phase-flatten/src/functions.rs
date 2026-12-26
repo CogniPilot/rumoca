@@ -175,6 +175,15 @@ pub(crate) fn collect_functions(
         requested.push((request.clone(), caller_scope.clone()));
 
         if let Some(qualified_name) = existing_executable_flat_function(flat, &request.name)
+            .filter(|existing| {
+                request.target_instance_id.is_some()
+                    || shadowed_declaration(
+                        class_index,
+                        request.component_ref.as_ref(),
+                        existing.def_id,
+                    )
+                    .is_none()
+            })
             .map(|existing| existing.name.as_str().to_string())
         {
             let existing = flat
@@ -363,6 +372,28 @@ fn refine_existing_function_nonreplaceability(
         existing.transitively_non_replaceable &=
             request_proves_transitive_non_replaceability(class_index, request);
     }
+}
+
+/// MLS §5.3. The short key used during precollection can belong to a
+/// different lexical scope. A qualified exposure has its own selection
+/// rules, and a resolved instance has already been selected.
+fn shadowed_declaration(
+    class_index: &ast::ClassDefIndex<'_>,
+    reference: Option<&rumoca_core::ComponentReference>,
+    candidate: Option<rumoca_core::DefId>,
+) -> Option<rumoca_core::DefId> {
+    let [part] = reference?.parts() else {
+        return None;
+    };
+    let candidate = candidate?;
+    if candidate == part.def_id {
+        return None;
+    }
+    // The selected declaration and the inherited body it exposes can
+    // legitimately differ. Resolve that relationship before ruling out a key.
+    let implementation =
+        |id| crate::pipeline::resolve_function_extends_target_def_id(class_index, id).unwrap_or(id);
+    (implementation(candidate) != implementation(part.def_id)).then_some(part.def_id)
 }
 
 fn existing_executable_flat_function<'model>(
