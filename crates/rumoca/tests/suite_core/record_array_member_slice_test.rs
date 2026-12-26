@@ -393,3 +393,57 @@ end ProjectedSections;
         .value;
     assert_eq!(der_x, (3.0 + 5.0) + 100.0 * (7.0 + 11.0));
 }
+
+#[test]
+fn field_projection_of_a_conditional_record_keeps_call_and_occurrence_distinct() {
+    let source = r#"
+model ChooseRecord
+  record Pair
+    Real x;
+    Real y;
+  end Pair;
+  function swap
+    input Pair a;
+    output Pair b;
+  algorithm
+    b:=Pair(a.y,a.x);
+  end swap;
+  function difference
+    input Pair a;
+    output Real result;
+  algorithm
+    result:=a.x - a.y;
+  end difference;
+  model Compare
+    input Pair v;
+    parameter Boolean flip=false;
+    output Real y;
+  equation
+    y = difference(if flip then swap(v) else v);
+  end Compare;
+  Compare a;
+  Compare b(flip=true);
+  Real z = a.y+10*b.y;
+equation
+  a.v = Pair(time,2.0);
+  b.v = Pair(3.0,time);
+end ChooseRecord;
+"#;
+    let compiled = Compiler::new()
+        .model("ChooseRecord")
+        .compile_str(source, "ChooseRecord.mo")
+        .unwrap();
+    let result = rumoca_sim::simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let z = result.names.iter().position(|name| name == "z").unwrap();
+    for (&time, &value) in result.times.iter().zip(&result.data[z]) {
+        assert_eq!(value, (time - 2.0) + 10.0 * (time - 3.0));
+    }
+}

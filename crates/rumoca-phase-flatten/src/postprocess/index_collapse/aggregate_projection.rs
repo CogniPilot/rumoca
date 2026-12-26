@@ -65,6 +65,24 @@ impl RecordFields {
     }
 }
 
+// MLS §§3.7, 10.5. A field selection of a conditional record
+// selects the same field in the chosen arm, with the original guard.
+fn project_conditional(
+    branches: &[(Expression, Expression)],
+    otherwise: &Expression,
+    span: Span,
+    select: impl Fn(&Expression) -> Option<Expression>,
+) -> Option<Expression> {
+    Some(Expression::If {
+        branches: branches
+            .iter()
+            .map(|(guard, arm)| Some((guard.clone(), select(arm)?)))
+            .collect::<Option<_>>()?,
+        else_branch: Box::new(select(otherwise)?),
+        span,
+    })
+}
+
 fn project_element(
     record: &Expression,
     indices: &[Subscript],
@@ -72,23 +90,14 @@ fn project_element(
     span: Span,
     known: &KnownFlatVars,
 ) -> Option<Expression> {
-    // MLS §§3.7, 10.5. A selection on a conditional record array
-    // belongs to the chosen arm. Keep the original guard and require an
-    // exact member in every arm before replacing the aggregate selection.
     if let Expression::If {
         branches,
         else_branch,
         ..
     } = record
     {
-        let select = |arm: &Expression| project_element(arm, indices, field, span, known);
-        return Some(Expression::If {
-            branches: branches
-                .iter()
-                .map(|(guard, arm)| Some((guard.clone(), select(arm)?)))
-                .collect::<Option<_>>()?,
-            else_branch: Box::new(select(else_branch)?),
-            span,
+        return project_conditional(branches, else_branch, span, |arm| {
+            project_element(arm, indices, field, span, known)
         });
     }
     if let Some(element) = known.indexed_occurrence_expression(record, indices, span)
@@ -130,6 +139,11 @@ pub(super) fn project(
         span,
     };
     match base {
+        Expression::If {
+            branches,
+            else_branch,
+            ..
+        } => project_conditional(branches, else_branch, span, |arm| Some(project(arm))),
         Expression::Index {
             base, subscripts, ..
         } => project_element(base, subscripts, field_def_id, span, known),
