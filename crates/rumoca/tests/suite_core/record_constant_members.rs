@@ -158,3 +158,47 @@ end NamedCoefficients;
         assert!((value - 5.0 * (1.0 + time)).abs() < 1e-8);
     }
 }
+
+const CHECK_DATA: &str = r#"
+model CheckData
+  record Item
+    Boolean ready;
+    String label;
+    Real factor;
+  end Item;
+  constant Item items[2]={Item(true,"left",2),Item(true,"right",3)};
+  function f
+    input Real x;
+    output Real y[2];
+  algorithm
+    for i in 1:2 loop
+      assert(items[i].ready, "missing " + items[i].label);
+      y[i] := items[i].factor*x;
+    end for;
+  end f;
+  Real y[2]=f(time);
+end CheckData;
+"#;
+
+#[test]
+fn an_assertion_can_use_the_same_boolean_field_at_every_loop_index() {
+    let result = simulate(CHECK_DATA, "CheckData");
+    for (name, factor) in [("y[1]", 2.0), ("y[2]", 3.0)] {
+        for (time, y) in result.times.iter().zip(series(&result, name)) {
+            assert!((y - factor * time).abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+fn one_false_record_field_keeps_the_loop_assertion_active() {
+    let source = CHECK_DATA
+        .replace("Item(true,\"right\"", "Item(false,\"right\"")
+        .replace("\"missing \" + items[i].label", "\"missing entry\"");
+    let model = Compiler::new()
+        .model("CheckData")
+        .compile_str(&source, "CheckData.mo")
+        .unwrap();
+    let error = simulate_dae_with_diagnostics(&model.dae, &SimOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("missing entry"), "{error}");
+}

@@ -924,10 +924,17 @@ fn plan_proven_function_assertion(
         context.flat,
         context.shapes,
     )?;
-    if matches!(
-        context.shapes.proven_value(assertion.condition),
-        Some(ProvenValue::Boolean(true))
-    ) {
+    let proved = context
+        .shapes
+        .proven_value(assertion.condition)
+        .or_else(|| {
+            context.shapes.uniform_record_field(
+                assertion.condition,
+                context.flat,
+                context.loop_binders,
+            )
+        });
+    if proved == Some(ProvenValue::Boolean(true)) {
         return Ok(FunctionStatementPlan::ProvenAssertion);
     }
     if !context.call_scoped_actions {

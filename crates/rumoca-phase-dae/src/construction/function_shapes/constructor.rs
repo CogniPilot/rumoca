@@ -188,3 +188,83 @@ fn exact_constructor<'flat>(
     }
     Ok(constructor)
 }
+
+impl ShapeEnvironment {
+    /// A settled field shared by every record a bounded, immutable index
+    /// can select. Only literal constructors enter the proof: forming the
+    /// table cannot fault or require observing another call (MLS §12.6).
+    pub(in crate::construction) fn uniform_record_field(
+        &self,
+        expression: &Expression,
+        flat: &flat::Model,
+        loop_binders: &HashSet<VarName>,
+    ) -> Option<ProvenValue> {
+        let Expression::FieldAccess {
+            base, field_def_id, ..
+        } = expression
+        else {
+            return None;
+        };
+        let Expression::Index {
+            base, subscripts, ..
+        } = base.as_ref()
+        else {
+            return None;
+        };
+        let [Subscript::Expr { expr, .. }] = subscripts.as_slice() else {
+            return None;
+        };
+        let binder = runtime_record_fields::whole_value_reference(expr)?;
+        if !loop_binders.contains(binder.var_name()) {
+            return None;
+        }
+        let Expression::Array {
+            elements,
+            kind: rumoca_core::ArrayConstructor::Array,
+            ..
+        } = base.as_ref()
+        else {
+            return None;
+        };
+        let (lo, hi) = self.proven_integer_bounds(expr)?;
+        let start = usize::try_from(lo.checked_sub(1)?).ok()?;
+        let end = usize::try_from(hi).ok()?;
+        let selected = elements.get(start..end)?;
+        let value = self.proven_value(literal_field(flat, selected.first()?, *field_def_id)?)?;
+        for (index, element) in elements.iter().enumerate() {
+            let field = literal_field(flat, element, *field_def_id)?;
+            if (start..end).contains(&index) && self.proven_value(field) != Some(value) {
+                return None;
+            }
+        }
+        Some(value)
+    }
+}
+
+fn literal_field<'a>(
+    flat: &flat::Model,
+    record: &'a Expression,
+    field: DefId,
+) -> Option<&'a Expression> {
+    let Expression::FunctionCall {
+        name,
+        args,
+        span,
+        is_constructor: true,
+    } = record
+    else {
+        return None;
+    };
+    if !args
+        .iter()
+        .all(|arg| matches!(arg, Expression::Literal { .. }))
+    {
+        return None;
+    }
+    let constructor = exact_constructor(flat, name, args.len(), *span).ok()?;
+    let ordinal = constructor
+        .inputs
+        .iter()
+        .position(|input| input.def_id == Some(field))?;
+    args.get(ordinal)
+}
