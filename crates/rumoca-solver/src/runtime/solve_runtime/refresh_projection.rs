@@ -225,7 +225,7 @@ pub(super) struct RefreshProjectionModel<'a> {
     pub(super) block_indices: &'a [usize],
     pub(super) plan_validated: bool,
     pub(super) jacobian_v: ProjectionJacobian<'a>,
-    pub(super) seed_linearizations: Option<RefCell<std::cell::RefMut<'a, SeedProjectionCache>>>,
+    pub(super) seed_linearizations: Option<RefCell<&'a mut SeedProjectionCache>>,
 }
 
 pub(super) struct RuntimeManifoldProjection<'a> {
