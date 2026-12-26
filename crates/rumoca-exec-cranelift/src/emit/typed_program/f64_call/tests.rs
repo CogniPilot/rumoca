@@ -597,3 +597,93 @@ fn dynamic_aggregate_copies_checked_segments_bit_for_bit() {
         );
     }
 }
+
+fn window_table(columns: u32) -> solve::SolvePureCallTable {
+    use solve::ProgramTensorViewAxis as Axis;
+    let grid = solve::SolveValueType::tensor(real().element_type(), vec![2, 4, 10]).unwrap();
+    let part = solve::SolveValueType::tensor(real().element_type(), vec![2, columns]).unwrap();
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![grid.clone(), real(), real(), part.clone()],
+            vec![
+                solve::SolvePureCallOutput::result(part),
+                solve::SolvePureCallOutput::result(grid),
+            ],
+            at(),
+            |b, inputs, outputs| {
+                let tensor = b.load(inputs[0], at())?;
+                let plane = b.load(inputs[1], at())?;
+                let start = b.load(inputs[2], at())?;
+                let data = b.load(inputs[3], at())?;
+                let convert = solve::SolveConversionOperator::RealToIntegerTowardZero;
+                let axes = [
+                    Axis::Index(b.convert(convert, plane, at())?),
+                    Axis::Window {
+                        start: b.convert(convert, start, at())?,
+                        extent: 2,
+                    },
+                    Axis::Span {
+                        origin: 10 - columns,
+                        extent: columns,
+                    },
+                ];
+                let view = b.project_view(tensor, &axes, at())?;
+                b.store(outputs[0], view, at())?;
+                let updated = b.update_view(tensor, data, &axes, at())?;
+                b.store(outputs[1], updated, at())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn dynamic_views_copy_only_the_checked_cells_and_fail_atomically() {
+    let original: Vec<_> = (0..80).map(f64::from).collect();
+    for columns in [1_usize, 7, 10] {
+        let table = window_table(columns as u32);
+        let (mut call, report) = crate::record_expansion_report(|| {
+            CompiledCheckedF64Call::compile(
+                &table,
+                &table.owners()[0].call_site(),
+                &[80, 2, 2 * columns],
+            )
+            .unwrap()
+        });
+        assert!(report.complete);
+        for kind in ["ProjectView", "UpdateView"] {
+            let entry = report.entries.iter().find(|e| e.kind == kind).unwrap();
+            assert_eq!(entry.path == "contiguous-view", columns == 10);
+        }
+        let data: Vec<_> = (0..2 * columns).map(|i| -100.0 - i as f64).collect();
+        let mut output = vec![42.0; 80 + data.len()];
+        for point in [[2., 3.], [1., 1.], [0., 3.], [2., 4.], [-1., 1.], [1., 2.]] {
+            let before = output.clone();
+            let result = call.call(&[&original, &point, &data], &mut output);
+            if point[0] < 1.0 || point[1] > 3.0 {
+                assert!(matches!(
+                    result,
+                    Err(CompileError::SourceOperation {
+                        kind: crate::NativeSourceFault::TensorIndex,
+                        ..
+                    })
+                ));
+                assert_eq!(output, before);
+                continue;
+            }
+            result.unwrap();
+            let start = 40 * (point[0] as usize - 1) + 10 * point[1] as usize - columns;
+            let mut expected = original.clone();
+            for row in 0..2 {
+                let source = start + row * 10;
+                let cells = source..source + columns;
+                let packed = row * columns..(row + 1) * columns;
+                assert_eq!(output[packed.clone()], original[cells.clone()]);
+                expected[cells].copy_from_slice(&data[packed]);
+            }
+            assert_eq!(output[data.len()..], expected);
+        }
+    }
+}
