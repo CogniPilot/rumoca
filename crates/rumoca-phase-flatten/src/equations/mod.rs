@@ -38,11 +38,11 @@ mod branch_asserts;
 mod branch_terminates;
 mod cheapen;
 mod conditional_and_eval;
-mod delay_families;
 mod der_divergent_branches;
 mod if_equation_alignment;
 mod if_equation_multi_output;
 mod parameter_selections;
+mod template_eligibility;
 use branch_terminates::split_branch_terminates;
 use cheapen::{CheapenPlan, build_cheapen_plan, cheapen_equation_bodies, placeholder_interiors};
 use der_divergent_branches::{branches_differ_in_der_targets, try_select_parameter_branch};
@@ -1032,11 +1032,7 @@ fn expand_for_equation(
     // stays symbolic. Needed BEFORE the cheapen decision: a parameter-variability
     // family is only cheapenable when its template can rebuild the promoted value.
     let template = capture_comprehension_template(ctx, indices, equations, prefix, def_map);
-    // Delay ownership requires a concrete source and timing expression at each
-    // occurrence (MLS §3.7.2). Preserve the family domain, but drop the template
-    // so its scalar rows stay complete and authoritative until delay plans
-    // support symbolic family binders.
-    let template = template.filter(|template| !delay_families::template_contains_delay(template));
+    let template = template.filter(template_eligibility::supports_symbolic_body);
 
     // A regular family lowered with materialization off keeps only its corner cells
     // (base + one neighbor per binder) with full bodies; the interior cells get a
