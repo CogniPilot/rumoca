@@ -10,6 +10,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::Command,
+    time::Instant,
 };
 use zip::ZipArchive;
 
@@ -159,8 +160,9 @@ pub(crate) struct NewtonInitArgs {
     /// Index finite contributions inside the Hessian and force producers.
     #[arg(long, requires = "direct_scatter")]
     fused_scatter: bool,
-    /// After exact replay, separately time ordinary FP32 atomics for Hessian and transpose.
-    #[arg(long, requires_all = ["fused_scatter", "atomic_learner", "atomic_timing"])]
+    /// After deterministic replay, time nondeterministic FP32 reductions and strided constraint updates.
+    #[arg(long = "compare-nondeterministic", visible_alias = "compare-atomic-scatter",
+        requires_all = ["fused_scatter", "atomic_learner", "atomic_timing"])]
     compare_atomic_scatter: bool,
     /// Use CUDA warps to pack plane contacts, assemble connect rows, and allocate contact rows.
     #[arg(long, requires = "standalone_rollout")]
@@ -225,7 +227,7 @@ pub(crate) struct NewtonInitArgs {
     /// Compare the rigid direct-motor model with Warp's implicitfast integrator.
     #[arg(long, requires = "compare_warp")]
     compare_implicitfast: bool,
-    /// Also time stock Warp with unordered reductions as a separate throughput control.
+    /// Also time default nondeterministic Warp (NONE) as a separate throughput control.
     #[arg(long, requires_all = ["compare_warp", "ppo_epochs"])]
     compare_warp_default: bool,
     /// Also time stock Warp retaining contact and constraint order with ordinary atomics.
@@ -302,6 +304,7 @@ pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
 }
 
 fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
+    let start = Instant::now();
     let cubin = build_initial(root, args)?;
     let output = args.device.output.canonicalize()?;
     rollout_batch::build_mjlab_signals(root, args, &output)?;
@@ -314,6 +317,10 @@ fn verify_newton(root: &Path, args: &NewtonInitArgs) -> Result<()> {
         .then(|| build_hessian(root, args, &output.join("hessian")))
         .transpose()?;
     let search = SearchBuild::prepare(root, args, &output)?;
+    println!(
+        "Newton CUDA build {:.3} s (excludes prebuilt inputs, reference and replay)",
+        start.elapsed().as_secs_f64()
+    );
     let reference = rollout_batch::reference(root, &output, args)?;
     for (index, trace) in args.trace.iter().chain(&reference).enumerate() {
         let path = output.join(format!("trace-{index}"));

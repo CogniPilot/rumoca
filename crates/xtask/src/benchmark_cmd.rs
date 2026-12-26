@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path, process::Command};
+use std::{collections::BTreeMap, fs, path::Path, process::Command, time::Instant};
 
 pub(crate) mod agibot_speed;
 pub(crate) mod agibot_warp_replay;
@@ -17,6 +17,29 @@ pub(crate) mod microduck_speed;
 pub(crate) mod mjlab_agibot;
 pub(crate) mod neural;
 pub(crate) mod python_reference;
+
+fn compile_cuda_scene(
+    scene: &str,
+    build_cubin: bool,
+    emit: impl FnOnce() -> Result<()>,
+    assemble: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let start = Instant::now();
+    emit()?;
+    if !build_cubin {
+        return Ok(());
+    }
+    let emitted = Instant::now();
+    assemble()?;
+    let end = Instant::now();
+    println!(
+        "{scene} Modelica to CUDA {:.3} s, CUDA to cubin {:.3} s, total {:.3} s",
+        (emitted - start).as_secs_f64(),
+        (end - emitted).as_secs_f64(),
+        (end - start).as_secs_f64(),
+    );
+    Ok(())
+}
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 struct CudaReplayArgs {
@@ -166,6 +189,43 @@ pub(crate) fn estimator_sources(destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cubin_measurement_is_explicit_and_requires_successful_emission() -> Result<()> {
+        use clap::Parser;
+        #[derive(Parser)]
+        enum Cli {
+            Agi(agibot_speed::Args),
+            Duck(microduck_cuda::MicroduckCudaArgs),
+        }
+        for command in [
+            "test agi compiler msl assets output",
+            "test duck compiler msl output",
+        ] {
+            let args = command.split_whitespace();
+            assert!(Cli::try_parse_from(args.clone().chain(["--assemble"])).is_err());
+            Cli::try_parse_from(args.clone().chain(["--compile-only"]))?;
+            Cli::try_parse_from(args.chain(["--compile-only", "--assemble"]))?;
+        }
+        let mut assembled = false;
+        let mut assemble = || {
+            assembled = true;
+            Ok(())
+        };
+        compile_cuda_scene("test", false, || Ok(()), &mut assemble)?;
+        let failed = compile_cuda_scene(
+            "test",
+            true,
+            || anyhow::bail!("export failed"),
+            &mut assemble,
+        );
+        assert!(failed.is_err());
+        assert!(!assembled);
+        let result =
+            compile_cuda_scene("test", true, || Ok(()), || anyhow::bail!("assembly failed"));
+        assert!(result.is_err());
+        Ok(())
+    }
 
     #[test]
     fn cuda_replay_options_precede_ordered_stage_arguments() -> Result<()> {

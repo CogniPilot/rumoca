@@ -46,9 +46,12 @@ pub(crate) struct Args {
     /// Interpreter used only for the pinned MuJoCo reference.
     #[arg(long, required_unless_present = "compile_only")]
     python: Option<PathBuf>,
-    /// Emit the two CUDA sources and ABI headers without assembling or replaying.
+    /// Emit the two CUDA sources and ABI headers without running the replay.
     #[arg(long, conflicts_with = "baseline")]
     compile_only: bool,
+    /// Also time compilation through the GPU binaries with a fresh cache per scene.
+    #[arg(long, requires = "compile_only")]
+    assemble: bool,
     #[arg(long, value_enum, default_value = "both")]
     backend: Backend,
     /// Previous gate.json from the same runner, for a second regression check.
@@ -300,10 +303,15 @@ impl Benchmark<'_> {
                 scene == "collision",
             ),
         )?;
+        let cache_root = if self.args.assemble {
+            directory
+        } else {
+            &self.output
+        };
         let mut compile = Command::new(&self.args.compiler);
         compile
             .arg("--cache-dir")
-            .arg(self.output.join("cache"))
+            .arg(cache_root.join("cache"))
             .arg("compile")
             .arg(&source)
             .args(["--model", "AgibotVelocityTraining"]);
@@ -326,6 +334,19 @@ impl Benchmark<'_> {
             "agibot/{scene} compile {:.3} s",
             start.elapsed().as_secs_f64()
         );
+        Ok(())
+    }
+
+    fn compile_scenes(&self) -> Result<()> {
+        for scene in ["free", "collision"] {
+            let dir = self.output.join(scene);
+            super::compile_cuda_scene(
+                &format!("agibot/{scene}"),
+                self.args.assemble,
+                || self.compile_scene(scene, &dir),
+                || self.build_device(&dir),
+            )?;
+        }
         Ok(())
     }
 
@@ -557,10 +578,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     benchmark.stage_assets()?;
     benchmark.stage_target()?;
     if args.compile_only {
-        for scene in ["free", "collision"] {
-            benchmark.compile_scene(scene, &benchmark.output.join(scene))?;
-        }
-        return Ok(());
+        return benchmark.compile_scenes();
     }
     let mut gate = Gate {
         protocol,

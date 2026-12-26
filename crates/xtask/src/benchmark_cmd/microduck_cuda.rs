@@ -64,9 +64,12 @@ pub(crate) struct MicroduckCudaArgs {
     /// Measure this many complete training updates after checking all transitions.
     #[arg(long, requires = "walking_policy_build", value_parser = clap::value_parser!(u32).range(1..))]
     timing_samples: Option<u32>,
-    /// Emit the free and contact CUDA sources without assembling or replaying.
+    /// Emit the free and contact CUDA sources without running the replay.
     #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel"])]
     compile_only: bool,
+    /// Also time compilation through the GPU binaries with a fresh cache per scene.
+    #[arg(long, requires = "compile_only")]
+    assemble: bool,
     /// CUDA architecture for the standalone free replay.
     #[arg(long, default_value = "sm_86")]
     cuda_arch: String,
@@ -406,9 +409,15 @@ impl Benchmark {
             fs::create_dir(dir)?;
             self.stage_target(&dir.join("target"), CudaTarget::Walking)?;
             let model = "MicroDuckWalkingContact";
-            self.compile(dir, model, &self.training.join(format!("{model}.mo")))?;
-            Self::stage_gradient_headers(root, args)?;
-            self.compile_cubin(dir, model, "walking-contact.cubin")?;
+            super::compile_cuda_scene(
+                "microduck/walking-contact",
+                true,
+                || {
+                    self.compile(dir, model, &self.training.join(format!("{model}.mo")))?;
+                    Self::stage_gradient_headers(root, args)
+                },
+                || self.compile_cubin(dir, model, "walking-contact.cubin"),
+            )?;
         }
         println!(
             "Walking cubin SHA-256 {}",
@@ -418,8 +427,12 @@ impl Benchmark {
             fs::create_dir(servo)?;
             self.stage_target(&servo.join("target"), CudaTarget::Servo)?;
             let model = "MicroDuckWalkingServo";
-            self.compile(servo, model, &self.training.join(format!("{model}.mo")))?;
-            self.compile_cubin(servo, model, "walking-servo.cubin")?;
+            super::compile_cuda_scene(
+                "microduck/walking-servo",
+                true,
+                || self.compile(servo, model, &self.training.join(format!("{model}.mo"))),
+                || self.compile_cubin(servo, model, "walking-servo.cubin"),
+            )?;
             Some(servo.join("walking-servo.cubin"))
         } else {
             args.walking_servo_cubin.clone()
@@ -630,12 +643,19 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
     verify_checksums(&bench.free_fixture)?;
     if args.compile_only {
         fs::create_dir(&args.output)?;
-        bench.compile_scene(&args.output.join("free"), "MicroDuckSparseEuler", true)?;
-        return bench.compile_scene(
-            &args.output.join("contact"),
-            "MuJoCoMicroDuckCollision",
-            false,
-        );
+        for (scene, model) in [
+            ("free", "MicroDuckSparseEuler"),
+            ("contact", "MuJoCoMicroDuckCollision"),
+        ] {
+            let dir = args.output.join(scene);
+            super::compile_cuda_scene(
+                &format!("microduck/{scene}"),
+                args.assemble,
+                || bench.compile_scene(&dir, model, scene == "free"),
+                || bench.compile_cubin(&dir, model, "model.cubin"),
+            )?;
+        }
+        return Ok(());
     }
     if args.compare_warp {
         fs::create_dir(&args.output)?;

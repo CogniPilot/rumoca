@@ -379,7 +379,11 @@ impl Timing {
         samples.sort_by(f64::total_cmp);
         let n = samples.len();
         let seconds = (samples[(n - 1) / 2] + samples[n / 2]) * 0.5;
-        let mode = if self.atomic { "atomic" } else { "ordered" };
+        let mode = if self.atomic {
+            "nondeterministic reductions"
+        } else {
+            "deterministic reductions"
+        };
         if let Some(sampler) = &self.sampling {
             let updates = f64::from(sampler.updates);
             let transitions = (self.worlds * STEPS) as f64 * updates;

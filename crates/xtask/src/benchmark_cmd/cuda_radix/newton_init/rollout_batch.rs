@@ -573,7 +573,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
         (None, false) => String::from("Physics only (no PPO)"),
     };
     println!(
-        "{workload}, {worlds} worlds × {ticks} substeps per rollout, {samples} samples, median submit + sync: Rumoca {:.3} ms, {steps:.2} world-steps/s",
+        "{workload}, {worlds} worlds × {ticks} substeps per rollout, {samples} samples, median submit + sync: Rumoca deterministic reductions {:.3} ms, {steps:.2} world-steps/s",
         native / 1e6,
     );
     if args.policy_build.is_some() && args.compare_warp.is_empty() {
@@ -582,7 +582,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
     if args.compare_atomic_scatter {
         let atomic = median_ns(&fs::read(target.join("atomic_ns.bin"))?, samples)?;
         println!(
-            "Rumoca atomic scatter (throughput only): {:.3} ms, {:.2} policy transitions/s, vs deterministic {:.4}×",
+            "Rumoca nondeterministic reductions (throughput only): {:.3} ms, {:.2} policy transitions/s, vs deterministic {:.4}×",
             atomic / 1e6,
             rates(worlds, updates, decisions, atomic).1,
             native / atomic
@@ -590,7 +590,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
         if args.compare_warp_default {
             let default = median_ns(&fs::read(target.join("warp_default_ns.bin"))?, samples)?;
             println!(
-                "Rumoca atomic scatter / default Warp throughput {:.4}×",
+                "Rumoca nondeterministic reductions / default Warp throughput {:.4}×",
                 default / atomic
             );
         }
@@ -621,7 +621,7 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
                 );
             }
             println!(
-                "Warp default (unordered reductions, throughput only): {:.3} ms, {:.2} policy transitions/s, Rumoca/Warp default {:.4}×",
+                "Warp default (nondeterministic NONE, throughput only): {:.3} ms, {:.2} policy transitions/s, Rumoca deterministic / Warp default {:.4}×",
                 default / 1e6,
                 rates(worlds, updates, decisions, default).1,
                 default / native

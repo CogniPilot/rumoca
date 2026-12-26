@@ -158,7 +158,7 @@ pub(super) fn report(trace: &Path, count: u32, args: &MicroduckCudaArgs) -> Resu
             rate(ns) * DECIMATION as f64
         );
     };
-    show("Rumoca", native);
+    show("Rumoca deterministic reductions", native);
     if !args.walking_reference.is_empty() {
         let warp = median_ns(&fs::read(trace.join("warp_ns.bin"))?, count)?;
         show("MuJoCo Warp deterministic ALL", warp);
@@ -166,7 +166,10 @@ pub(super) fn report(trace: &Path, count: u32, args: &MicroduckCudaArgs) -> Resu
     }
     if args.default_warp_control {
         let warp = median_ns(&fs::read(trace.join("warp_default_ns.bin"))?, count)?;
-        show("Warp default reductions (throughput only)", warp);
+        show(
+            "MuJoCo Warp default nondeterministic NONE (throughput only)",
+            warp,
+        );
         println!(
             "Rumoca/default Warp throughput {:.4}× (no parity assertion)",
             warp / native

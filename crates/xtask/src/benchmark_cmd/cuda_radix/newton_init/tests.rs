@@ -303,7 +303,7 @@ fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::R
     let parse = |extra: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(extra));
     let update = &["--mjlab-update", "build", "capture", "library"][..];
     let timing = &["--mjlab-samples", "7"][..];
-    let atomic = &["--compare-atomic-scatter"][..];
+    let atomic = &["--compare-nondeterministic"][..];
     let fused = &["--warp-gradient", "--direct-scatter", "--fused-scatter"][..];
     assert!(parse(timing).is_err());
     for count in ["0", "1", "1000", "1001"] {
@@ -316,6 +316,8 @@ fn mjlab_timing_requires_native_updates_and_checked_fused_scatter() -> anyhow::R
     let with_replay = [update, timing, atomic, fused, &["--replay-stages", "old"]].concat();
     let args = parse(&with_replay)?.options;
     assert!(args.compare_atomic_scatter);
+    let legacy = [update, timing, &["--compare-atomic-scatter"], fused].concat();
+    assert!(parse(&legacy)?.options.compare_atomic_scatter);
     assert_eq!(args.mjlab_samples, Some(7));
     let check = &["--mjlab-check-sampling", "witness"][..];
     assert!(parse(&[update, timing, check].concat()).is_err());

@@ -502,9 +502,9 @@ impl<'a> Step<'a> {
             Self::check_sample(source, replay, history, &last)?;
             measurements.push(u64::try_from(elapsed.as_nanos())?.to_le_bytes());
             let status = if source.atomic_scatter {
-                "atomic throughput control"
+                "nondeterministic reductions, throughput only"
             } else {
-                "final state verified"
+                "deterministic reductions, final state verified"
             };
             println!(
                 "Standalone rollout sample {sample}: {} worlds, {updates} × {steps} substeps, {:.6} ms, {:.2} world-steps/s, {status}",

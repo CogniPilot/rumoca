@@ -49,6 +49,52 @@ kernels for several minutes. Wait for the learner summary before judging a
 run. Simulation rate counts one transition per world per policy decision,
 regardless of physics substeps or minibatches.
 
+### Measure cold physics builds
+
+Use the same compiler, CUDA toolkit and thread count for both robots.
+Set `MSL_ROOT` to the Modelica Standard Library 4.1.0 source root.
+Run these checks separately from GPU training.
+
+```bash
+export RAYON_NUM_THREADS=4
+cargo xtask verify microduck-cuda "$RUMOCA" "$MSL_ROOT" "$BUILD/duck-physics" \
+  --compile-only --assemble
+cargo xtask verify agibot-speed "$RUMOCA" "$MSL_ROOT" "$ASSETS" "$BUILD/agi-physics" \
+  --compile-only --assemble
+```
+
+Each scene starts with an empty Rumoca cache. The first interval includes
+fixture staging and CUDA source generation. The second ends when the NVIDIA
+toolchain produces the physics cubin. Rust builds, controller and learner
+kernels, data capture, graph setup and warmup are outside those intervals.
+Use these small physics cases to track compiler regressions. The live
+training builds below assemble additional kernels and reuse some inputs.
+
+### Measure the training kernels
+
+Use new output directories for each build. For AgiBot, read the
+`Newton CUDA build` line before replay. Record all prebuilt inputs,
+including `--replay-stages`. For MicroDuck, use `--walking-servo-build`
+and omit `--replay-walking`. Add the `microduck/walking-contact` and
+`microduck/walking-servo` totals. The reference trainer and policy
+replay are outside these timers.
+
+One run with the optimized `msl-fast` compiler, CUDA 13.4.92 and
+four Rayon threads on an RTX 3090 host gave these wall times.
+Concurrent CPU work affected this run. Treat the results as a diagnostic.
+
+| Native training component | Time | Inputs already built |
+|---|---:|---|
+| AgiBot Newton, task signals and live constraint kernels | 75.2 s | Selected dynamics stages, inertia, convex collision, reductions and PPO |
+| MicroDuck walking contacts and dynamics | 43.2 s | Reduction headers and hosted policy |
+| MicroDuck BAM servo | 28.5 s | Compiled separately from the contact model |
+
+The MicroDuck source exports took 25.0 and 25.5 seconds respectively.
+The corresponding NVIDIA compiler intervals were about 18.2 and 3.0
+seconds from the build logs. The first two rows cover different portions
+of the training stack. Measuring a full cold start also requires building
+the remaining inputs and timing initialization and graph capture.
+
 ## Resume a MicroDuck walking policy
 
 The task is `Mjlab-Velocity2-Rough-Backlash-MicroDuck`. The runner verifies
@@ -98,6 +144,32 @@ and Adam steps, then f64 elapsed seconds. `elapsed.bin` holds cumulative
 f64 seconds at each update. A flat-ground linear-policy benchmark exercises
 a different system and cannot supply the native half of this ratio.
 
+### MicroDuck results on an RTX 3090
+
+With `--updates 5` at 4,096 worlds the Pollen reference completed 491,520
+transitions and 100 Adam steps. It measured 17,051 transitions/s over
+28.826 seconds, or 19,064/s excluding the first update. The actor and
+critic both changed and the losses stayed finite. This run used the
+default nondeterministic MuJoCo Warp 4.1 mode.
+
+The [flat walking test](microduck_training/README.md#compare-one-hosted-walking-ppo-update)
+uses 15 actuators, a linear actor and critic, six decisions per world
+and five full-batch PPO epochs. Each of five timed samples restarted the
+same update. All five native samples matched the deterministic reference
+for the final state, weights and Adam moments. The default reference
+provides a separate throughput measurement.
+
+| 8,192 worlds, flat walking | Median transitions/s | Rumoca / reference |
+|---|---:|---:|
+| Rumoca, deterministic reductions | 154,600 | — |
+| MuJoCo Warp, deterministic `ALL` | 13,537 | 11.42× |
+| MuJoCo Warp, default nondeterministic `NONE` | 177,663 | 0.87× |
+
+Use `--walking-worlds 8192 --timing-samples 5 --reuse-physics-graphs
+--default-warp-control` for this case. The reference submitted 60 CUDA
+graphs per update and Rumoca submitted 25. Both rates include submission
+and synchronization. Other CPU workloads were active during the test.
+
 ## Train an AgiBot velocity controller
 
 Set `MSL_ROOT` to the extracted Modelica Standard Library 4.1.0 root and
@@ -144,30 +216,46 @@ Run the following two commands one at a time.
 cargo xtask "${agi[@]}" --worlds 32 --updates 2 --repeats 5
 cargo xtask verify cuda-sonic-newton-init "$RUMOCA" "$MSL_ROOT" \
   "$BUILD/check-32" "${check_mjlab[@]}" --mjlab-samples 5 --mjlab-updates 2 \
-  --mjlab-check-sampling "$BUILD/sequence" --compare-atomic-scatter
+  --mjlab-check-sampling "$BUILD/sequence" --compare-nondeterministic
 ```
 
-Each sample contains 1,536 policy transitions and 40 Adam steps. The
-ordered native path must pass the deterministic checks before the atomic
-run starts. The atomic path uses the same training schedule with unordered
-floating-point sums. Its outputs can differ. This small batch is sensitive
-to CPU scheduling and framework overhead.
+Each sample contains 1,536 policy transitions and 40 Adam steps. This
+small batch is sensitive to CPU scheduling and framework overhead.
+
+### Choose a determinism mode
+
+Rumoca runs the deterministic reduction checks first. Add
+`--compare-nondeterministic` to time both modes. The previous spelling
+`--compare-atomic-scatter` remains an alias. Both runs use the same PPO
+schedule. Nondeterministic reductions let GPU threads add floating-point
+contributions to a shared sum in any order. This changes rounding and
+can change the trajectory even with the same random seed.
+
+| Mode | Rumoca native AgiBot | MuJoCo Warp 4.1 |
+|---|---|---|
+| Deterministic | Fixed reduction order for Hessian and generalized forces | `--deterministic` selects `ALL` for contact order, constraint order and reductions |
+| Nondeterministic | FP32 atomics for those sums and strided constraint updates | The default `NONE` disables all three ordering guarantees |
+
+The native switch preserves contact ordering. Compare the modes by
+throughput and check numerical parity separately. A deterministic
+reduction alone cannot guarantee an identical training run.
 
 One RTX 3090 run with driver 595.71.05 produced these wall-clock rates.
-The reference ran first, followed by ordered Rumoca and atomic Rumoca.
+The reference ran first, followed by Rumoca with deterministic and then
+nondeterministic reductions.
 Each row has five warmed samples with zero falls.
 
 | 32 worlds, rollout + PPO | Median transitions/s | Range | Median / reference |
 |---|---:|---:|---:|
 | MJLab, default MuJoCo Warp 4.1 | 1,223 | 1,020–1,678 | 1.00× |
-| Rumoca, ordered | 4,686 | 4,678–4,732 | 3.83× |
-| Rumoca, atomic | 5,265 | 5,152–5,590 | 4.31× |
+| Rumoca, deterministic reductions | 4,686 | 4,678–4,732 | 3.83× |
+| Rumoca, nondeterministic reductions | 5,265 | 5,152–5,590 | 4.31× |
 
 The reference uses RSL-RL's normal optimizer initialization during the
 first update. Rumoca preallocates its optimizer buffers. These numbers
 include framework costs and only describe this batch size. Only the
-ordered path checked the two updates against deterministic Warp bit for
-bit. The atomic path checked the random sequence, finite state and
+deterministic path checked the two updates against deterministic Warp bit for
+bit. The nondeterministic path checked the random sequence, finite state and
 parameter changes.
 
 ### Check the wider rollout
@@ -190,7 +278,7 @@ cargo xtask verify cuda-sonic-newton-init "$RUMOCA" "$MSL_ROOT" \
   --mjlab-samples 5 --mjlab-updates 2 --mjlab-check-sampling "$BUILD/sequence-256"
 ```
 
-On the RTX 3090 the ordered check matched all 192 ticks across two
+On the RTX 3090 the deterministic check matched all 192 ticks across two
 updates, including solver counts and limit flags. Seven worlds reached
 the solver iteration limit. No worlds fell. Both updates also matched
 the action samples, log probabilities, returns, advantages, loss metrics,
@@ -205,20 +293,20 @@ and variances each combine 24 partials over 6,144 rows. The order matters
 for the next rollout because both networks consume these statistics.
 
 For timing, repeat the default-mode reference command with 256 worlds
-and five samples. Add `--compare-atomic-scatter` to the native command
+and five samples. Add `--compare-nondeterministic` to the native command
 to time both modes. The faster of two MJLab runs is the denominator here.
 Both native modes completed 12,288 transitions per sample.
 
 | 256 worlds, rollout + PPO | Median transitions/s | Median / reference |
 |---|---:|---:|
 | MJLab, default MuJoCo Warp 4.1 | 9,843 | 1.00× |
-| Rumoca, ordered | 26,356 | 2.68× |
-| Rumoca, atomic | 31,503 | 3.20× |
+| Rumoca, deterministic reductions | 26,356 | 2.68× |
+| Rumoca, nondeterministic reductions | 31,503 | 3.20× |
 
 These rates predate the live row and contact launch changes. The first
 MJLab run overlapped CPU compilation. An independent repeat
 without that build measured 9,001 transitions/s. The native runs used
-the GPU separately. The atomic result has no bitwise physics guarantee.
+the GPU separately. The nondeterministic result has no bitwise physics guarantee.
 
 ### Check the generated CUDA deployment
 
@@ -252,8 +340,8 @@ row publication or total kernel counts. The next table lists differences
 in the selected stages' launch counts or dimensions. The final table
 includes register and shared memory use. A match on the selected stages
 leaves the other kernels and graph dependencies unchecked. The audit
-uses the last sample, so an export with `--compare-atomic-scatter`
-selects the atomic process. Exclude profiler runs from throughput results.
+uses the last sample, so an export with `--compare-nondeterministic`
+selects the nondeterministic process. Exclude profiler runs from throughput results.
 
 On the RTX 3090, the 256-world audit paired all 192 ticks. Each tick
 matched the selected 13 stages' grid and block dimensions, launch counts
@@ -271,7 +359,7 @@ per thread in Rumoca and 80 in Warp.
 
 At 8,192 worlds, profile a default reference by omitting `--deterministic`.
 Set both world counts and the SQL parameter to 8192 and replace
-`--row-counter "$BUILD/counter"` with `--compare-atomic-scatter`.
+`--row-counter "$BUILD/counter"` with `--compare-nondeterministic`.
 Use new output paths. One such comparison matched the grid and block
 dimensions for all 13 stages, including 5,248 contact Jacobian blocks
 and 2,048 sparse product blocks. Newton iteration counts differed on
@@ -313,7 +401,7 @@ the same `vprintf` function and 171-byte format string.
 ## Measure the same work
 
 For throughput, restore default Warp mode by omitting `--deterministic`.
-After the small ordered test, use the same batch size, update count and
+After the small deterministic test, use the same batch size, update count and
 repeat count in [the native large-batch run](agibot_speed/README.md#measure-a-larger-training-batch)
 and the reference. For example, to collect an independent sampling check
 and a separate timing on the reference, use these commands.
@@ -336,7 +424,7 @@ warmup and timing. It checks random draws and permutations at the deployment
 width. Matching the learner on recorded observations leaves full physics
 parity at that width unproven. Legacy captures without observations or
 initial parameters check only the random draws and permutation. Record
-any solver limits, falls and resets. Report ordered and atomic results
+any solver limits, falls and resets. Report both reduction modes
 separately. Keep validation copies, compilation and graph warmup outside
 both timers. Include collection, rewards, returns, PPO and synchronization
 on both sides.
