@@ -6,18 +6,19 @@ error is the maximum absolute error over both state components and all six
 checkpoints. Compare methods at the same measured error across the tolerance
 sweep. Requested tolerances alone can yield different trajectory errors.
 
-Build the Modelica methods with a Rumoca binary and a C11 compiler. Build the
-comparison executable in the workspace with the pinned Diffsol version.
+Run the comparison from the repository root. It needs Bash, a C11 compiler,
+ripgrep and Python 3. The command builds the Rumoca CLI in release mode unless
+you supply an existing executable with `--rumoca PATH`.
 
 ```bash
-benches/solvers/build-step-bench.sh Stiff /tmp/solver-stiff
-benches/solvers/build-step-bench.sh Oscillator /tmp/solver-oscillator
-cargo build --release -p rumoca-solver-diffsol --example solver_bench
-python3 benches/solvers/compare_steps.py \
-  --stiff /tmp/solver-stiff/step_bench \
-  --oscillator /tmp/solver-oscillator/step_bench \
-  --diffsol target/release/examples/solver_bench
+cargo xtask verify solver-benchmark
+cargo xtask verify solver-benchmark --repeats 1 --tolerances 1e-6
 ```
+
+Only this benchmark builds the Diffsol reference. Its standalone Cargo
+workspace and lockfile live in `benches/solvers/diffsol`. Its pinned Git
+dependency is fetched on the first comparison. Ordinary Rumoca builds and
+other xtask commands do not resolve that dependency.
 
 The Modelica steps are compiled to C. The driver retains accepted history and
 calls the generated solver functions. Diffsol uses its dense Faer LU for the

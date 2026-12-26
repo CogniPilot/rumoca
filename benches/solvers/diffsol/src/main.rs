@@ -1,8 +1,8 @@
 //! diffsol on the benchmark problems of `benches/solvers/SolverBench.mo`, with
 //! the same right-hand sides, start values and end times.
 //!
-//! `cargo run --release -p rumoca-solver-diffsol --example solver_bench --
-//! <problem> <method> <rtol> [repeats]` prints one JSON line: the end state,
+//! Built only by `cargo xtask verify solver-benchmark`. The runner supplies
+//! `<problem> <method> <rtol> [repeats]`. Each JSON line reports the end state,
 //! accepted steps, right-hand side evaluations, and the best and worst of 5 hot
 //! samples after one warm-up. A sample is `repeats` whole solves, each
 //! accumulated into the reported mean end state, exactly as the Modelica
