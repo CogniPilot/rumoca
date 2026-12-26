@@ -95,7 +95,7 @@ export function createOceanSky(T, scene, U, {clouds, cloudField, radius=280, yUp
  vec4 skyRadiance`)+'varying vec2 p;void main(){float a=(p.x-.5)*6.2831853,h=p.y*1.66079633-.09;gl_FragColor=skyRadiance(vec3(cos(a)*cos(h),sin(a)*cos(h),sin(h)));}'})));
  let lastSky=-Infinity,skyKey='';
  function updateSky(renderer,time,key){
-   if(key===skyKey && time-lastSky<(U.storm.value>.3?.075:.35))return;
+   if(key===skyKey && time>=lastSky && time-lastSky<(U.storm.value>.3?.075:.35))return;
    lastSky=time;skyKey=key;
    const target=renderer.getRenderTarget();
    renderer.setRenderTarget(skyTarget);

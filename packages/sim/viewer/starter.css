@@ -157,7 +157,7 @@ main:has(.session-dock) {
   --session-card: #0e2b38f2;
   --accent: #99e7d9;
 }
-main:has(.session-dock) .heading, .session-tabs, .session-drawer, .hud-panel {
+main:has(.session-dock) .heading, .session-tabs, .session-drawer, .hud-panel, .session-map {
   color: #effafb;
   border: 1px solid #426b79;
   border-left: 3px solid #f5a941;
@@ -199,8 +199,8 @@ main:has(.session-dock) #worldPicker { display: none; }
 .session-drawer [data-action=close] { float: right; }
 .session-section:not([hidden]) { display: grid; gap: .4rem; clear: both; padding-top: .45rem; }
 .session-section button, .session-section a { text-align: center; min-height: 2.6rem; box-sizing: border-box; }
-.session-section [aria-pressed]::after { content: "   Off"; white-space: pre; }
-.session-section [aria-pressed=true]::after { content: "   On"; }
+.session-section [aria-pressed]:not([data-action=pause])::after { content: "   Off"; white-space: pre; }
+.session-section [aria-pressed=true]:not([data-action=pause])::after { content: "   On"; }
 .session-section .renderer-choice:not([hidden]) { display: flex; align-items: center; justify-content: space-between; }
 .session-drawer .session-controls {
   position: static; clear: both; width: 100%; max-height: none; min-height: 0;
@@ -222,6 +222,58 @@ main:has(.session-dock) #worldPicker { display: none; }
 }
 @media (max-height: 520px) and (min-width: 621px) {
   .camera.session-dock { width: 49vw; }
+  .session-drawer { max-height: calc(100dvh - 5.5rem); }
   main:has(.session-dock) .scene-panels { top: .65rem; }
   main:has(.session-dock) .heading { max-width: 52vw; }
+}
+
+.session-dock [hidden], .heading.compact .session-pins, .session-map[hidden] { display: none; }
+.session-drawer [data-action=back] { float: right; margin-right: .4rem; }
+.session-group::after, .session-map button:last-child::after { content: '›'; float: right; color: var(--accent); }
+.session-section :is([aria-current],.session-group:hover), .session-pin[aria-pressed=true] { background: #225363; color: var(--accent); }
+.session-choice, .session-key {
+  display: flex; justify-content: space-between; gap: .5rem; align-items: center;
+}
+.session-choice select { max-width: 64%; }
+.session-key kbd { background: #284046; border-radius: .3rem; padding: .4rem .7rem; }
+.session-pins { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.session-pins:not(:has(button:not([hidden]))), .session-controls:empty { display: none; }
+.session-pin { flex: 1 0 auto; padding: .4rem .7rem; font-size: .9rem; }
+.session-dock .session-controls { display: grid; gap: .28rem; }
+.session-dock .session-controls:empty { display: none; }
+.session-dock .session-controls > div { min-height: 2.5rem; }
+.session-drawer .session-hint { position: static; clip-path: none; width: auto; height: auto; color: var(--accent); }
+.session-map {
+  position: absolute; z-index: 3; top: 1.25rem; right: 1.25rem;
+  width: min(18rem, 100vw - 1.3rem); max-height: 78dvh; overflow: auto;
+  padding: .7rem; font-size: .9rem;
+}
+.session-map > strong { line-height: 2rem; color: var(--accent); }
+.session-map button:first-child { float: right; padding: .35rem .55rem; }
+.session-map button:last-child { width: 100%; padding: .45rem; }
+.session-map output { display: block; margin-block: .5rem; color: #ffbf5e; font: .82rem ui-monospace, monospace; }
+.session-chart {
+  position: relative; margin-top: .5rem; width: 100%; aspect-ratio: 262/162;
+  background: linear-gradient(90deg,#8bb7c337 1px,transparent 1px), linear-gradient(#8bb7c337 1px,transparent 1px), #163a48;
+  background-size: 12.5% 12.5%; overflow: hidden;
+}
+.session-chart span {
+  position: absolute; left: -9px; top: -9px; width:18px; height:18px;
+  border-radius: 50%; text-align:center; font: 12px/18px ui-monospace,monospace; color:#102d39; background:#bdd5dc;
+}
+.session-chart .current { background: var(--accent); }
+.session-chart .ownship { top: -5px; left: -5px; width:10px; height:10px; background:#ffbf5e; }
+main:has(.session-map:not([hidden])) .scene-panels { top: 21.5rem; }
+@media (max-width: 700px), (max-height: 600px) {
+  .session-pin { min-height: 2.55rem; }
+  main:has(.session-dock) .scene-panels { top: auto; bottom: 5rem; }
+  .session-map { right: .65rem; top: auto; bottom: 5rem; }
+  main:has(.session-map:not([hidden])) .scene-panels,
+  main:has(.session-drawer:not([hidden])) .session-map,
+  main:has(.session-map:not([hidden])) #performanceTimeline:not([hidden]) ~ .session-map { visibility: hidden; }
+}
+@media (max-height: 520px) and (min-width: 701px) {
+  .session-map { right: .65rem; top: .65rem; bottom: auto; }
+  main:has(.session-dock) .scene-panels { top: .65rem; bottom: auto; }
+  main:has(.session-drawer:not([hidden])) .session-map { visibility: visible; }
 }

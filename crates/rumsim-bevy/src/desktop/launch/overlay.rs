@@ -1,7 +1,8 @@
 //! The menu and the active scene share a Picker, so changing a panel never restarts the scene.
 use super::{
-    Action, Catalog, Picker, instruments, menu, pad,
-    ui::{self, CARD, EDGE, FIELD, MINT, MUTED, SELECT, TEXT, button, full, label, row},
+    Action, Catalog, Picker, drawer, instruments, menu, navigation,
+    preferences::Preferences,
+    ui::{self, CARD, EDGE, FIELD, MINT, SELECT, TEXT, button, full},
 };
 use bevy::prelude::*;
 use rumsim_bevy::hud::Id;
@@ -12,8 +13,11 @@ pub(super) struct Display {
     pub section: Option<Id>,
     pub page: usize,
     pub compact: bool,
-    pub telemetry: bool,
-    pub stats: bool,
+    pub preferences: Preferences,
+    pub sticks: bool,
+    pub compass: bool,
+    pub map: bool,
+    pub physics: bool,
     pub timeline: bool,
     pub freeze: bool,
     pub clear: u32,
@@ -25,8 +29,7 @@ pub(super) struct Display {
 impl Display {
     pub fn leave(&mut self) {
         *self = Self {
-            stats: self.stats,
-            telemetry: self.telemetry,
+            preferences: std::mem::take(&mut self.preferences),
             ..default()
         };
     }
@@ -36,14 +39,20 @@ impl Display {
     }
     fn restore(&mut self) {
         self.compact = false;
-        self.telemetry = false;
-        self.stats = false;
+        self.preferences = default();
+        self.sticks = false;
+        self.compass = false;
+        self.map = false;
+        self.physics = false;
         self.timeline = false;
         self.freeze = false;
         self.clear += 1;
         self.reset_view();
     }
-    fn reset_view(&mut self) {
+    pub fn speed(&self) -> f64 {
+        self.preferences.value(Id::Speed).parse().unwrap_or(1.)
+    }
+    pub fn reset_view(&mut self) {
         self.view = 0;
         self.camera_reset += 1;
     }
@@ -53,15 +62,38 @@ impl Picker {
     pub(super) fn hud(&mut self, id: Id, catalog: &Catalog) {
         let d = &mut self.overlay;
         match id {
-            Id::Controls | Id::Instruments | Id::Settings | Id::Menu => d.toggle(id),
+            Id::Controls
+            | Id::Instruments
+            | Id::Settings
+            | Id::Menu
+            | Id::Keyboard
+            | Id::Shortcuts
+            | Id::Spawn
+            | Id::View
+            | Id::Graphics
+            | Id::Environment
+            | Id::Audio => d.toggle(id),
+            Id::Back => {
+                d.section = d.section.and_then(Id::parent);
+                d.page = 0;
+            }
+            Id::Sticks => {
+                d.sticks = !d.sticks;
+                d.compact = false;
+            }
+            Id::Compass => d.compass = !d.compass,
+            Id::Map => d.map = !d.map,
+            Id::Physics => d.physics = !d.physics,
+            Id::Quality | Id::Speed | Id::Sky | Id::Wind | Id::Volume => d.preferences.advance(id),
+            Id::Sound | Id::Radio => {}
             Id::Minimize => d.compact = !d.compact,
             Id::Close => d.section = None,
             Id::Telemetry => {
-                d.telemetry = !d.telemetry;
+                d.preferences.telemetry = !d.preferences.telemetry;
                 d.compact = false;
             }
             Id::Stats => {
-                d.stats = !d.stats;
+                d.preferences.stats = !d.preferences.stats;
                 d.compact = false;
             }
             Id::Timeline => {
@@ -83,18 +115,42 @@ impl Picker {
         }
     }
 
-    fn active(&self, id: Id) -> bool {
-        match id {
-            Id::Pause => self.paused,
-            Id::Telemetry => self.overlay.telemetry,
-            Id::Stats => self.overlay.stats,
-            Id::Timeline => self.overlay.timeline,
-            Id::Freeze => self.overlay.freeze,
-            _ => self.overlay.section == Some(id),
+    pub(super) fn supports(&self, c: &Catalog, id: Id, controls: Option<&Panel>) -> bool {
+        let item = &c.entities[self.entity];
+        let world = &c.worlds[self.world];
+        if item.rig.is_some() && matches!(id, Id::CycleCamera | Id::ResetCamera) {
+            return false;
+        }
+        match id.widget().requires_service.as_str() {
+            "" => true,
+            "map" => !world.spawn_points.is_empty(),
+            "commands" => controls.is_some_and(|p| !p.shortcuts().is_empty()),
+            "session" => controls.is_some() || (id == Id::Pause && item.rig.is_some()),
+            "pose" => true,
+            "water" => world.preview.ground == "water" || world.preview.water_height.is_some(),
+            _ => false,
         }
     }
 
-    fn command(&self, p: &mut ChildSpawnerCommands, id: Id) {
+    pub(super) fn active(&self, id: Id) -> bool {
+        match id {
+            Id::Pause => self.paused,
+            Id::Physics => self.overlay.physics,
+            Id::Compass => self.overlay.compass,
+            Id::Sticks => self.overlay.sticks,
+            Id::Map => self.overlay.map,
+            Id::Telemetry => self.overlay.preferences.telemetry,
+            Id::Stats => self.overlay.preferences.stats,
+            Id::Timeline => self.overlay.timeline,
+            Id::Freeze => self.overlay.freeze,
+            _ => {
+                self.overlay.section == Some(id)
+                    || self.overlay.section.and_then(Id::parent) == Some(id)
+            }
+        }
+    }
+
+    pub(super) fn command(&self, p: &mut ChildSpawnerCommands, id: Id) {
         let on = self.active(id);
         let mut name = id.caption(on);
         if id == Id::Renderer {
@@ -102,6 +158,10 @@ impl Picker {
         } else if id == Id::CycleCamera {
             let view = ["Orbit", "On board", "Overview"][self.overlay.view as usize];
             name.push_str(&format!("   {view}"));
+        } else if let Some(choice) = self.overlay.preferences.choice(id) {
+            name.push_str(&format!("   {}", choice.label));
+        } else if id.widget().role == "group" {
+            name.push_str("   >");
         } else if id.widget().role == "toggle" && id.widget().active_label.is_empty() {
             name.push_str(if on { "   On" } else { "   Off" });
         }
@@ -139,57 +199,6 @@ pub(super) fn card(width: f32) -> (Node, BackgroundColor, BorderColor) {
     )
 }
 
-fn drawer(
-    body: &mut ChildSpawnerCommands,
-    s: &Picker,
-    c: &Catalog,
-    controls: Option<&Panel>,
-    size: usize,
-    id: Id,
-) {
-    body.spawn(row()).with_children(|r| {
-        r.spawn(Node {
-            flex_grow: 3.,
-            ..default()
-        })
-        .with_child(label(&id.widget().label, 17., MINT));
-        button(
-            r,
-            &Id::Close.widget().label,
-            Action::Hud(Id::Close),
-            FIELD,
-            TEXT,
-            32.,
-        );
-    });
-    let item = &c.entities[s.entity];
-    if id == Id::Controls {
-        body.spawn(label("Drag to orbit  |  Scroll to zoom", 14., MUTED));
-        if let Some(panel) = controls {
-            pad::rows(body, panel, s.overlay.page, size);
-        } else if item.id == "none" {
-            body.spawn(label("W A S D   Move    Q E   Down / up", 14., TEXT));
-        } else if item.rig.is_some() {
-            body.spawn(label(
-                "W A S D   Walk    R   Reset    V   Camera",
-                14.,
-                TEXT,
-            ));
-        } else if item.panel.is_some() {
-            body.spawn(label("Waiting for the first simulation frame", 14., MUTED));
-        }
-    }
-    for id in id.children() {
-        if id == Id::Respawn && controls.is_none() {
-            continue;
-        }
-        if item.rig.is_some() && matches!(id, Id::CycleCamera | Id::ResetCamera) {
-            continue;
-        }
-        s.command(body, id);
-    }
-}
-
 pub(super) fn render(
     root: &mut ChildSpawnerCommands,
     s: &Picker,
@@ -197,8 +206,11 @@ pub(super) fn render(
     controls: Option<&Panel>,
     size: usize,
 ) {
-    root.spawn(card(404.))
-        .with_children(|p| ui::heading(p, s, c));
+    root.spawn(card(404.)).with_children(|p| {
+        ui::heading(p, s, c);
+        drawer::shortcuts(p, s, c, controls);
+    });
+    navigation::render(root, s, c);
     root.spawn(Node {
         position_type: PositionType::Absolute,
         left: px(16),
@@ -212,7 +224,7 @@ pub(super) fn render(
     .with_children(|dock| {
         if let Some(id) = s.overlay.section {
             dock.spawn(card(432.))
-                .with_children(|p| drawer(p, s, c, controls, size, id));
+                .with_children(|p| drawer::render(p, s, c, controls, size, id));
         }
         let (mut base, bg, border) = card(432.);
         base.flex_direction = FlexDirection::Row;

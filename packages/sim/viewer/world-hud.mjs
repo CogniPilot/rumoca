@@ -60,6 +60,7 @@ export function localTimeline(hud, name, gl) {
     state:() => ({running:!hud.paused}),
     onToggle(open) {
       previous = undefined;
+      hud.timeline?.(open);
       if (open) hud.openPanel(null);
     },
   });

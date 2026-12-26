@@ -80,8 +80,9 @@ export async function openEmptyWorld(canvas, reset) {
   let lightMode = () => 'auto';
   const cameraPane = mountSceneCamera(canvas, camera, {world: {label: worldLabel, views}, signal, redraw});
 
+  const environment = placement && (await import('./catalog-view.mjs')).displaySettings(scene,placement,surface,signal);
   const hud = placement && (await import('./session-hud.mjs')).sessionHud({
-    canvas,signal,camera:cameraPane,gl:renderer.getContext(),redraw,placement
+    canvas,signal,camera:cameraPane,gl:renderer.getContext(),redraw,placement,environment
   });
 
   function stepActors(now) {
@@ -106,7 +107,8 @@ export async function openEmptyWorld(canvas, reset) {
     stepActors(now);
     const {clientWidth: width, clientHeight: height} = canvas;
     if (!width || !height) return;
-    const ratio = Math.min(devicePixelRatio, 2);
+    const ratio = environment?.ratio() ?? Math.min(devicePixelRatio,2);
+    if (environment?.animate(now,canvas.dataset.session)) redraw();
     if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio)) {
       renderer.setPixelRatio(ratio);
       renderer.setSize(width, height, false);

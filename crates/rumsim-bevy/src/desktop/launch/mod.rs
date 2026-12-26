@@ -1,15 +1,19 @@
+mod atmosphere;
 mod binding;
 mod catalog;
 mod check;
 mod controls;
+mod drawer;
 mod instruments;
 mod live;
 mod lobby;
 mod menu;
+mod navigation;
 mod options;
 mod overlay;
 mod pad;
 mod placements;
+mod preferences;
 mod prepared;
 mod rig;
 mod session;
@@ -78,6 +82,8 @@ enum Action {
     Skin,
     Hud(rumsim_bevy::hud::Id),
     ControlPage(usize),
+    Pin(rumsim_bevy::hud::Id),
+    Relocate(usize),
 }
 impl Picker {
     fn apply(&mut self, action: Action, catalog: &Catalog) {
@@ -128,6 +134,13 @@ impl Picker {
             Action::Skin => self.skin = (self.skin + 1) % 3,
             Action::Hud(id) => self.hud(id, catalog),
             Action::ControlPage(page) => self.overlay.page = page,
+            Action::Pin(id) => self.overlay.preferences.switch_pin(id),
+            Action::Relocate(point) => {
+                self.point = point;
+                self.overlay.section = None;
+                self.overlay.reset += 1;
+                self.overlay.reset_view();
+            }
         }
         if self.fleet.is_some() && lobby::supported(self, catalog).is_none() {
             self.fleet = None;
@@ -147,7 +160,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut picker: ResMut<Picker>, catalog
                 && id == Id::MainMenu
                 && picker.overlay.section.is_some()
             {
-                picker.apply(Action::Hud(Id::Close), &catalog);
+                picker.apply(Action::Hud(Id::Back), &catalog);
             } else if picker.screen == Screen::Running {
                 picker.apply(Action::Hud(id), &catalog);
             } else if id == Id::MainMenu {
@@ -233,6 +246,9 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
     let out = options.check_placements;
     let mut app = App::new();
     let verifying = out.is_some();
+    if !verifying {
+        picker.overlay.preferences = preferences::Preferences::load();
+    }
     let mut resolution = (1180, 760);
     if let Some(out) = out {
         let check = check::Check::new(
@@ -282,7 +298,16 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
         .init_resource::<view::Look>()
         .init_resource::<pad::Pad>()
         .init_resource::<instruments::Meter>()
-        .add_systems(PostUpdate, instruments::refresh)
+        .add_systems(
+            PostUpdate,
+            (
+                instruments::refresh,
+                navigation::update,
+                atmosphere::axes,
+                atmosphere::update,
+                preferences::persist.run_if(not(resource_exists::<check::Check>)),
+            ),
+        )
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn((
                 SimulationCamera,

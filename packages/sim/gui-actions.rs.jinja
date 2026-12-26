@@ -1,0 +1,12 @@
+// Generated from Rumoca.GUI.Default by Rumoca.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialOrd, Ord, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Id {
+    #[serde(rename = "")]
+    Root,
+    Header,
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {%- set id = var.binding.Literal.value.String %}
+    {{ id[:1] | upper }}{{ id[1:] }},
+    {%- endfor %}
+}

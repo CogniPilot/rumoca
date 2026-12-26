@@ -92,8 +92,9 @@ export async function addCatalogWorld(scene, world, point, signal) {
   scene.fog=new T.Fog(scene.background,500,4500);
   const key=new T.DirectionalLight(0xfff9ed,2.1);
   key.position.set(5,8,4);
-  scene.add(key,new T.HemisphereLight(0xe5efff,0x777261,1.5),scenery);
-  return {world, point, solids, worldId: worldId(world), grid: terrain.ground === 'grid',
+  const ambient = new T.HemisphereLight(0xe5efff,0x777261,1.5);
+  scene.add(key,ambient,scenery);
+  return {world, point, solids, key, ambient, worldId: worldId(world), grid: terrain.ground === 'grid',
     worldMeshes: meshCount(scenery)};
 }
 
@@ -135,4 +136,51 @@ export async function catalogPlacement(scene, params, signal) {
     addCatalogWorld(scene, world, point, signal), addCatalogEntity(scene, entity, world, point, signal)
   ]);
   return {...placedWorld, ...placedEntity};
+}
+
+export function displaySettings(scene, placement, surface, signal) {
+  const {body, ambient, key, views} = placement;
+  let axes, prefs, phase = 0, previous;
+  const light = new T.Color(), night = new T.Color(0x0e1d33), day = new T.Color(0x9ec4de);
+  const warm = new T.Color(0xfca471);
+  function illuminate() {
+    const elevation = ({sunset:.105, moonlit:-.22, night:-.65, cycle:Math.sin(phase)})[prefs.value('sky')] ?? .79;
+    const daylight = T.MathUtils.clamp((elevation+.3)*1.22,0,1);
+    const dusk = Math.max(0,1-Math.abs(elevation-.1)*3.2);
+    key.position.set(.5,elevation,.4).normalize();
+    key.intensity = .15 + Math.max(elevation,0)*2.3 + daylight*.15;
+    key.color.setHex(0x99c2ff).lerp(light.setHex(0xfff9ed),daylight).lerp(warm,dusk);
+    ambient.intensity = .17+daylight*1.33;
+    scene.background.copy(night).lerp(day,daylight).lerp(warm,dusk);
+    scene.fog.color.copy(scene.background);
+    const detail = {low:0, balanced:2, high:3}[prefs.value('quality')];
+    surface?.setWeather(Number(prefs.value('wind')), key.position, detail);
+  }
+  signal.addEventListener('abort',() => axes?.dispose(),{once:true});
+  return {
+    water:!!surface,
+    update(values, showAxes) {
+      prefs = values;
+      if (showAxes && !axes) {
+        axes = new T.AxesHelper(views[0].orbit.distance * .32);
+        axes.rotation.x = -Math.PI/2;
+        body.add(axes);
+      }
+      if (axes) axes.visible = showAxes;
+      illuminate();
+    },
+    ratio() {
+      const quality = prefs.value('quality');
+      if (quality === 'low') return Math.min(devicePixelRatio,1)*.75;
+      return Math.min(devicePixelRatio,quality === 'high' ? 2 : 1.5);
+    },
+    animate(now,state) {
+      const dt = Math.min((now-(previous ?? now))*.001,.1);
+      previous = now;
+      if (prefs.value('sky') !== 'cycle' || state === 'paused') return false;
+      phase += dt * Math.PI / 60;
+      illuminate();
+      return true;
+    }
+  };
 }

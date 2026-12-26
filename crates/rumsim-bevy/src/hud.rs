@@ -1,41 +1,35 @@
 use bevy::{prelude::*, reflect::enums::Enum};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::LazyLock};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum Id {
-    #[serde(rename = "")]
-    Root,
-    Controls,
-    Instruments,
-    Settings,
-    Menu,
-    Header,
-    Minimize,
-    Close,
-    Telemetry,
-    Stats,
-    Timeline,
-    Clear,
-    Freeze,
-    Renderer,
-    CycleCamera,
-    ResetCamera,
-    Defaults,
-    Pause,
-    Respawn,
-    Training,
-    MainMenu,
+include!("hud_ids.rs");
+
+#[derive(Deserialize)]
+pub struct Choice {
+    pub label: String,
+    pub value: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Widget {
     pub label: String,
+    #[serde(default)]
     pub key: String,
+    #[serde(default)]
     pub active_label: String,
+    #[serde(default)]
     pub href: String,
+    #[serde(default)]
+    pub requires_service: String,
+    #[serde(default)]
+    pub initial_value: String,
+    #[serde(default)]
+    pub shortcut: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
     pub role: String,
     section: Id,
     row: usize,
@@ -59,6 +53,17 @@ impl Id {
             .collect();
         ids.sort_by_key(|id| id.widget().row);
         ids
+    }
+    pub fn parent(self) -> Option<Id> {
+        DEFAULTS
+            .get(&self)
+            .map(|w| w.section)
+            .filter(|id| *id != Self::Root)
+    }
+    pub fn shortcuts() -> impl Iterator<Item = Id> {
+        DEFAULTS
+            .iter()
+            .filter_map(|(&key, w)| (!w.shortcut.is_empty()).then_some(key))
     }
     pub fn key_binding(key: KeyCode) -> Option<Self> {
         DEFAULTS

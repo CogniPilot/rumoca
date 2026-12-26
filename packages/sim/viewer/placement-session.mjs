@@ -26,7 +26,8 @@ function frameBinding({body,entity}, entry) {
   };
 }
 
-function bindControls(worker, info, signal, toggle, list) {
+function bindControls(worker, info, signal, toggle, hud) {
+  const list = hud.panel;
   const codes = new Set([...info.keys, 'Home', 'ShiftLeft', 'ShiftRight']);
   const held = new Map();
   function change(source, chord, down) {
@@ -37,10 +38,13 @@ function bindControls(worker, info, signal, toggle, list) {
       else owners.delete(source);
       held.set(code, owners);
       if (wasDown !== (owners.size > 0)) worker.postMessage({code,down});
+      if (!owners.size) held.delete(code);
     }
+    hud.held([...held.keys()]);
   }
   function release() {
     held.clear();
+    hud.held([]);
     for (const button of list.querySelectorAll('button.held')) button.classList.remove('held');
     worker.postMessage({blur:true});
   }
@@ -122,7 +126,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
   function step(now) {
     frame = undefined;
     if (paused || document.hidden) return;
-    const dt = Math.min(.16,Math.max(0,(now - (last ?? now)) / 1000));
+    const dt = Math.min(.16,Math.max(0,(now - (last ?? now)) * hud.speed() / 1000));
     last = now;
     if (!dt) return schedule();
     busy = true;
@@ -153,7 +157,7 @@ export async function openSession(placement,canvas,signal,redraw,hud) {
     try {
       bind(data.poses);
       if (data.info) {
-        release = bindControls(worker,data.info,lifetime.signal,toggle,hud.panel);
+        release = bindControls(worker,data.info,lifetime.signal,toggle,hud);
         hud.connect(release,toggle,() => {
           release();
           worker.postMessage({reset:true});

@@ -59,10 +59,10 @@ pub(super) enum Display {
 pub(super) struct Column(usize);
 
 pub(super) fn readouts(p: &mut ChildSpawnerCommands, s: &Picker) {
-    if s.overlay.telemetry {
+    if s.overlay.preferences.telemetry {
         p.spawn((label("", 14., TEXT), Display::Pose));
     }
-    if s.overlay.stats {
+    if s.overlay.preferences.stats {
         p.spawn((label("", 14., MUTED), Display::Stats));
     }
 }

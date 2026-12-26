@@ -124,6 +124,10 @@ pub(super) fn rows(body: &mut ChildSpawnerCommands, panel: &Panel, page: usize, 
             }
         });
     }
+    pagination(body, page, pages);
+}
+
+pub(super) fn pagination(body: &mut ChildSpawnerCommands, page: usize, pages: usize) {
     if pages > 1 {
         body.spawn(row()).with_children(|r| {
             button(

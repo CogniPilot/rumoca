@@ -2,6 +2,12 @@
 
 Updated 2026-12-26. Checked items have a repeatable check or a confirmed result. Open items include work that is implemented but still needs verification.
 
+## Ocean interface and motion
+
+- [ ] Restore the original performance timeline on both hosts, including per-thread work, frame budgets, peaks over time, freeze, clear and timing detail.
+- [ ] Match Ocean's harbor hover, island pad and Boston Whaler 190 helipad poses. Show the committee boat and animate RDD2's propellers from the motor state.
+- [ ] Check each original Ocean panel and shortcut against the shared Modelica interface on both hosts, with screenshots and interaction tests.
+
 ## Collision and spawn verification
 
 - [x] Reproduce the old OceanFlight input mismatch with 317 deck solids and 38 trunks. Verify the compatible flight build at the committee pad using the web Modelica ray renderer.

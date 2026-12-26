@@ -2,172 +2,306 @@
   "controls": {
     "row": 1,
     "label": "Controls",
-    "key": "KeyH",
-    "activeLabel": "",
     "role": "tab",
     "section": "",
-    "href": ""
+    "key": "KeyH"
   },
   "instruments": {
     "row": 2,
     "label": "Instruments",
-    "key": "",
-    "activeLabel": "",
     "role": "tab",
-    "section": "",
-    "href": ""
+    "section": ""
   },
   "settings": {
     "row": 3,
     "label": "Settings",
-    "key": "",
-    "activeLabel": "",
     "role": "tab",
-    "section": "",
-    "href": ""
+    "section": ""
   },
   "menu": {
     "row": 4,
     "label": "Menu",
-    "key": "",
-    "activeLabel": "",
     "role": "tab",
-    "section": "",
-    "href": ""
+    "section": ""
   },
   "minimize": {
     "row": 1,
     "label": "Collapse",
-    "key": "",
-    "activeLabel": "Expand",
     "role": "toggle",
     "section": "header",
-    "href": ""
+    "activeLabel": "Expand"
   },
   "close": {
     "row": 2,
     "label": "Close",
-    "key": "",
-    "activeLabel": "",
     "role": "button",
-    "section": "header",
-    "href": ""
+    "section": "header"
   },
-  "telemetry": {
+  "back": {
+    "row": 3,
+    "label": "Back",
+    "role": "button",
+    "section": "header"
+  },
+  "keyboard": {
     "row": 1,
-    "label": "Detailed telemetry",
-    "key": "",
-    "activeLabel": "",
-    "role": "toggle",
-    "section": "instruments",
-    "href": ""
+    "label": "Keyboard shortcuts",
+    "role": "group",
+    "section": "controls"
   },
-  "stats": {
+  "sticks": {
     "row": 2,
-    "label": "Frame rate and simulation speed",
-    "key": "",
-    "activeLabel": "",
+    "label": "Show control inputs",
     "role": "toggle",
-    "section": "instruments",
-    "href": ""
+    "section": "controls",
+    "requiresService": "commands"
   },
   "timeline": {
-    "row": 3,
+    "row": 1,
     "label": "Performance timeline",
-    "key": "",
-    "activeLabel": "",
     "role": "toggle",
     "section": "instruments",
-    "href": ""
+    "shortcut": "Timing"
+  },
+  "compass": {
+    "row": 2,
+    "label": "Compass",
+    "role": "toggle",
+    "section": "instruments",
+    "requiresService": "pose",
+    "shortcut": "Compass"
+  },
+  "map": {
+    "row": 3,
+    "label": "Map and spawn points",
+    "role": "toggle",
+    "section": "instruments",
+    "requiresService": "map",
+    "shortcut": "Map",
+    "pinned": true
+  },
+  "telemetry": {
+    "row": 4,
+    "label": "Detailed telemetry",
+    "role": "toggle",
+    "section": "instruments"
+  },
+  "stats": {
+    "row": 5,
+    "label": "Frame rate and simulation speed",
+    "role": "toggle",
+    "section": "instruments"
+  },
+  "shortcuts": {
+    "row": 6,
+    "label": "Toolbar shortcuts",
+    "role": "group",
+    "section": "instruments"
+  },
+  "defaults": {
+    "row": 7,
+    "label": "Restore defaults",
+    "role": "button",
+    "section": "instruments"
   },
   "freeze": {
     "row": 1,
     "label": "Freeze",
-    "key": "",
-    "activeLabel": "Resume",
     "role": "toggle",
     "section": "timeline",
-    "href": ""
+    "activeLabel": "Resume"
   },
   "clear": {
     "row": 2,
     "label": "Clear",
-    "key": "",
-    "activeLabel": "",
     "role": "button",
-    "section": "timeline",
-    "href": ""
+    "section": "timeline"
+  },
+  "view": {
+    "row": 1,
+    "label": "Camera and diagnostics",
+    "role": "group",
+    "section": "settings"
+  },
+  "graphics": {
+    "row": 2,
+    "label": "Graphics and performance",
+    "role": "group",
+    "section": "settings"
+  },
+  "environment": {
+    "row": 3,
+    "label": "Environment",
+    "role": "group",
+    "section": "settings"
+  },
+  "audio": {
+    "row": 4,
+    "label": "Audio",
+    "role": "group",
+    "section": "settings",
+    "requiresService": "audio"
+  },
+  "cycleCamera": {
+    "row": 1,
+    "label": "Switch camera",
+    "role": "button",
+    "section": "view",
+    "key": "KeyV",
+    "shortcut": "View"
+  },
+  "resetCamera": {
+    "row": 2,
+    "label": "Reset camera",
+    "role": "button",
+    "section": "view"
+  },
+  "physics": {
+    "row": 3,
+    "label": "Body axes",
+    "role": "toggle",
+    "section": "view",
+    "requiresService": "pose"
   },
   "renderer": {
     "row": 1,
     "label": "Renderer",
-    "key": "F6",
-    "activeLabel": "",
     "role": "selector",
-    "section": "settings",
-    "href": ""
+    "section": "graphics",
+    "key": "F6",
+    "choices": [
+    ]
   },
-  "cycleCamera": {
+  "quality": {
     "row": 2,
-    "label": "Switch camera",
-    "key": "KeyV",
-    "activeLabel": "",
-    "role": "button",
-    "section": "settings",
-    "href": ""
+    "label": "Graphics quality",
+    "role": "selector",
+    "section": "graphics",
+    "initialValue": "balanced",
+    "choices": [
+      {"value": "low", "label": "Low"},
+      {"value": "balanced", "label": "Balanced"},
+      {"value": "high", "label": "High"}
+    ]
   },
-  "resetCamera": {
+  "speed": {
     "row": 3,
-    "label": "Reset camera",
-    "key": "",
-    "activeLabel": "",
-    "role": "button",
-    "section": "settings",
-    "href": ""
+    "label": "Simulation speed",
+    "role": "selector",
+    "section": "graphics",
+    "requiresService": "session",
+    "initialValue": "1",
+    "choices": [
+      {"value": "1", "label": "Real time"},
+      {"value": "1.5", "label": "1.5x"},
+      {"value": "2", "label": "2x"},
+      {"value": "4", "label": "4x"},
+      {"value": "8", "label": "8x"},
+      {"value": "10", "label": "10x"},
+      {"value": "16", "label": "16x"},
+      {"value": "20", "label": "20x"},
+      {"value": "0.5", "label": "Half speed"}
+    ]
   },
-  "defaults": {
-    "row": 4,
-    "label": "Restore defaults",
-    "key": "",
-    "activeLabel": "",
-    "role": "button",
-    "section": "settings",
-    "href": ""
+  "sky": {
+    "row": 1,
+    "label": "Time of day",
+    "role": "selector",
+    "section": "environment",
+    "initialValue": "day",
+    "choices": [
+      {"value": "day", "label": "Day"},
+      {"value": "sunset", "label": "Sunset"},
+      {"value": "moonlit", "label": "Moonlit"},
+      {"value": "night", "label": "Night"},
+      {"value": "cycle", "label": "Day and night"}
+    ]
+  },
+  "wind": {
+    "row": 2,
+    "label": "Surface wind",
+    "role": "selector",
+    "section": "environment",
+    "requiresService": "water",
+    "initialValue": "5",
+    "choices": [
+      {"value": "0", "label": "Calm"},
+      {"value": "5", "label": "5 m/s"},
+      {"value": "9", "label": "9 m/s"},
+      {"value": "12", "label": "12 m/s"}
+    ]
+  },
+  "sound": {
+    "row": 1,
+    "label": "Sound effects",
+    "role": "toggle",
+    "section": "audio",
+    "requiresService": "audio",
+    "shortcut": "Sound"
+  },
+  "volume": {
+    "row": 2,
+    "label": "Effects volume",
+    "role": "selector",
+    "section": "audio",
+    "requiresService": "audio",
+    "initialValue": "50",
+    "choices": [
+      {"value": "10", "label": "10%"},
+      {"value": "25", "label": "25%"},
+      {"value": "50", "label": "50%"},
+      {"value": "75", "label": "75%"},
+      {"value": "100", "label": "100%"}
+    ]
+  },
+  "radio": {
+    "row": 3,
+    "label": "Radio",
+    "role": "toggle",
+    "section": "audio",
+    "requiresService": "radio",
+    "shortcut": "Radio"
   },
   "pause": {
     "row": 1,
     "label": "Pause",
-    "key": "KeyP",
-    "activeLabel": "Resume",
     "role": "toggle",
     "section": "menu",
-    "href": ""
+    "key": "KeyP",
+    "activeLabel": "Resume",
+    "requiresService": "session",
+    "shortcut": "Pause",
+    "pinned": true
   },
   "respawn": {
     "row": 2,
     "label": "Respawn",
-    "key": "Home",
-    "activeLabel": "",
     "role": "button",
     "section": "menu",
-    "href": ""
+    "key": "Home",
+    "requiresService": "session",
+    "shortcut": "Respawn"
+  },
+  "spawn": {
+    "row": 3,
+    "label": "Change spawn point",
+    "role": "group",
+    "section": "menu",
+    "requiresService": "map"
   },
   "training": {
-    "row": 3,
+    "row": 4,
     "label": "Training",
-    "key": "",
-    "activeLabel": "",
     "role": "link",
     "section": "menu",
     "href": "ocean.html?menu=1\u0026training=choose"
   },
   "mainMenu": {
-    "row": 4,
+    "row": 5,
     "label": "Main menu",
-    "key": "Escape",
-    "activeLabel": "",
     "role": "button",
     "section": "menu",
-    "href": ""
+    "key": "Escape",
+    "shortcut": "Menu"
   }
 }

@@ -20,6 +20,7 @@ pub struct Runtime {
     articulated: bool,
     pub time: f64,
     last_reset: u32,
+    point: Option<usize>,
     message: String,
     waiting: bool,
     elapsed: f64,
@@ -179,6 +180,13 @@ pub fn drive(
     let Ok((mut pose, mut links)) = subjects.single_mut() else {
         return;
     };
+    if state.point != Some(s.point) {
+        *state = Runtime {
+            point: Some(s.point),
+            last_reset: s.overlay.reset,
+            ..default()
+        };
+    }
     if state.session.is_none() && state.message.is_empty() {
         state.start(&c.host, source, &world.spawn_points[s.point], entity, world);
     }
@@ -192,7 +200,11 @@ pub fn drive(
         &mut links,
         &mut look,
         &super::pad::Inputs(Keyboard(&keys), &pad),
-        if s.paused { 0. } else { time.delta_secs_f64() },
+        if s.paused {
+            0.
+        } else {
+            time.delta_secs_f64() * s.overlay.speed()
+        },
     ) {
         error!("{e}");
         state.session = None;

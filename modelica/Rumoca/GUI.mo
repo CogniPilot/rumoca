@@ -33,13 +33,23 @@ package GUI "Shared host actions for simulation viewers"
     parameter Real respawnDelay(unit="s")=0 "For an event timestamp, reset after this delay. Negative timestamps mean no event";
   end Readout;
 
-  record Widget "A named control in a section of the host interface"
+  record Widget "A typed control, group or live instrument in a host interface"
     extends Action;
-    parameter String section="" "Container identifier, empty at the root";
+    parameter String section="" "Parent, empty at the root";
     parameter String role "Presentation and interaction kind";
     parameter Integer row(min=1);
     parameter String href="" "Destination relative to the simulation site";
+    parameter String requiresService="" "Only offer controls the selected scenario can supply";
+    parameter String initialValue="" "Initial selection or true for an enabled toggle";
+    parameter String shortcut="" "Short label when pinned to the toolbar";
+    parameter Boolean pinned=false "Pin by default";
   end Widget;
+
+  record Choice "Value delivered to the host when a menu item is selected"
+    parameter String owner "Widget identifier";
+    parameter String value;
+    parameter String label;
+  end Choice;
 
   model Default "Shared session layout. Hosts bind supported actions to their own devices."
     parameter Widget controls(id="controls", label="Controls", role="tab", row=1, key="KeyH");
@@ -49,22 +59,72 @@ package GUI "Shared host actions for simulation viewers"
 
     parameter Widget minimize(id="minimize", label="Collapse", activeLabel="Expand", role="toggle", section="header", row=1);
     parameter Widget close(id="close", label="Close", role="button", section="header", row=2);
+    parameter Widget back(id="back", label="Back", role="button", section="header", row=3);
 
-    parameter Widget telemetry(id="telemetry", label="Detailed telemetry", role="toggle", section="instruments", row=1);
-    parameter Widget stats(id="stats", label="Frame rate and simulation speed", role="toggle", section="instruments", row=2);
-    parameter Widget timeline(id="timeline", label="Performance timeline", role="toggle", section="instruments", row=3);
+    parameter Widget keyboard(id="keyboard", label="Keyboard shortcuts", role="group", section="controls", row=1);
+    parameter Widget sticks(id="sticks", label="Show control inputs", role="toggle", section="controls", row=2, requiresService="commands");
+
+    parameter Widget timeline(id="timeline", label="Performance timeline", role="toggle", section="instruments", row=1, shortcut="Timing");
+    parameter Widget compass(id="compass", label="Compass", role="toggle", section="instruments", row=2, shortcut="Compass", requiresService="pose");
+    parameter Widget map(id="map", label="Map and spawn points", role="toggle", section="instruments", row=3, shortcut="Map", pinned=true, requiresService="map");
+    parameter Widget telemetry(id="telemetry", label="Detailed telemetry", role="toggle", section="instruments", row=4);
+    parameter Widget stats(id="stats", label="Frame rate and simulation speed", role="toggle", section="instruments", row=5);
+    parameter Widget shortcuts(id="shortcuts", label="Toolbar shortcuts", role="group", section="instruments", row=6);
+    parameter Widget defaults(id="defaults", label="Restore defaults", role="button", section="instruments", row=7);
     parameter Widget freeze(id="freeze", label="Freeze", activeLabel="Resume", role="toggle", section="timeline", row=1);
     parameter Widget clear(id="clear", label="Clear", role="button", section="timeline", row=2);
 
-    parameter Widget renderer(id="renderer", label="Renderer", role="selector", section="settings", row=1, key="F6");
-    parameter Widget camera(id="cycleCamera", label="Switch camera", role="button", section="settings", row=2, key="KeyV");
-    parameter Widget resetCamera(id="resetCamera", label="Reset camera", role="button", section="settings", row=3);
-    parameter Widget defaults(id="defaults", label="Restore defaults", role="button", section="settings", row=4);
+    parameter Widget view(id="view", label="Camera and diagnostics", role="group", section="settings", row=1);
+    parameter Widget graphics(id="graphics", label="Graphics and performance", role="group", section="settings", row=2);
+    parameter Widget environment(id="environment", label="Environment", role="group", section="settings", row=3);
+    parameter Widget audio(id="audio", label="Audio", role="group", section="settings", row=4, requiresService="audio");
+    parameter Widget cycleCamera(id="cycleCamera", label="Switch camera", role="button", section="view", row=1, key="KeyV", shortcut="View");
+    parameter Widget resetCamera(id="resetCamera", label="Reset camera", role="button", section="view", row=2);
+    parameter Widget physics(id="physics", label="Body axes", role="toggle", section="view", row=3, requiresService="pose");
+    parameter Widget renderer(id="renderer", label="Renderer", role="selector", section="graphics", row=1, key="F6");
+    parameter Widget quality(id="quality", label="Graphics quality", role="selector", section="graphics", row=2, initialValue="balanced");
+    parameter Widget speed(id="speed", label="Simulation speed", role="selector", section="graphics", row=3, initialValue="1", requiresService="session");
+    parameter Widget sky(id="sky", label="Time of day", role="selector", section="environment", row=1, initialValue="day");
+    parameter Widget wind(id="wind", label="Surface wind", role="selector", section="environment", row=2, initialValue="5", requiresService="water");
+    parameter Widget sound(id="sound", label="Sound effects", role="toggle", section="audio", row=1, shortcut="Sound", requiresService="audio");
+    parameter Widget volume(id="volume", label="Effects volume", role="selector", section="audio", row=2, initialValue="50", requiresService="audio");
+    parameter Widget radio(id="radio", label="Radio", role="toggle", section="audio", row=3, shortcut="Radio", requiresService="radio");
 
-    parameter Widget pause(id="pause", label="Pause", activeLabel="Resume", role="toggle", section="menu", row=1, key="KeyP");
-    parameter Widget respawn(id="respawn", label="Respawn", role="button", section="menu", row=2, key="Home");
-    parameter Widget training(id="training", label="Training", role="link", section="menu", row=3, href="ocean.html?menu=1&training=choose");
-    parameter Widget mainMenu(id="mainMenu", label="Main menu", role="button", section="menu", row=4, key="Escape");
+    parameter Widget pause(id="pause", label="Pause", activeLabel="Resume", role="toggle", section="menu", row=1, key="KeyP", shortcut="Pause", pinned=true, requiresService="session");
+    parameter Widget respawn(id="respawn", label="Respawn", role="button", section="menu", row=2, key="Home", shortcut="Respawn", requiresService="session");
+    parameter Widget spawn(id="spawn", label="Change spawn point", role="group", section="menu", row=3, requiresService="map");
+    parameter Widget training(id="training", label="Training", role="link", section="menu", row=4, href="ocean.html?menu=1&training=choose");
+    parameter Widget mainMenu(id="mainMenu", label="Main menu", role="button", section="menu", row=5, key="Escape", shortcut="Menu");
+
+    parameter Choice low(owner="quality", value="low", label="Low");
+    parameter Choice balanced(owner="quality", value="balanced", label="Balanced");
+    parameter Choice high(owner="quality", value="high", label="High");
+
+    parameter Choice realTime(owner="speed", value="1", label="Real time");
+    parameter Choice speed15(owner="speed", value="1.5", label="1.5x");
+    parameter Choice speed2(owner="speed", value="2", label="2x");
+    parameter Choice speed4(owner="speed", value="4", label="4x");
+    parameter Choice speed8(owner="speed", value="8", label="8x");
+    parameter Choice speed10(owner="speed", value="10", label="10x");
+    parameter Choice speed16(owner="speed", value="16", label="16x");
+    parameter Choice speed20(owner="speed", value="20", label="20x");
+    parameter Choice slow(owner="speed", value="0.5", label="Half speed");
+
+    parameter Choice day(owner="sky", value="day", label="Day");
+    parameter Choice sunset(owner="sky", value="sunset", label="Sunset");
+    parameter Choice moon(owner="sky", value="moonlit", label="Moonlit");
+    parameter Choice night(owner="sky", value="night", label="Night");
+    parameter Choice cycle(owner="sky", value="cycle", label="Day and night");
+    parameter Choice calm(owner="wind", value="0", label="Calm");
+    parameter Choice breeze(owner="wind", value="5", label="5 m/s");
+    parameter Choice fresh(owner="wind", value="9", label="9 m/s");
+    parameter Choice strong(owner="wind", value="12", label="12 m/s");
+
+    parameter Choice quiet(owner="volume", value="10", label="10%");
+    parameter Choice soft(owner="volume", value="25", label="25%");
+    parameter Choice normal(owner="volume", value="50", label="50%");
+    parameter Choice loud(owner="volume", value="75", label="75%");
+    parameter Choice fullVolume(owner="volume", value="100", label="100%");
   end Default;
 
   record Renderer "A viewport choice. Only the browser hosts Three.js."
