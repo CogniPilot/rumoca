@@ -36,10 +36,10 @@
         };
         rumocaVersion = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
 
-        # Pin the EXACT toolchain from rust-toolchain.toml (nightly-2026-02-27 +
+        # Pin the EXACT toolchain from rust-toolchain.toml (nightly-2026-12-25 +
         # rust-src + wasm32) via fenix, so the Nix build and CI use the same
         # rustc the developers pin. The sha256 is discovered on first build.
-        rustChannelSha256 = "sha256-5twI9QsrPl0ryOZ4POGYAivSeI08jgmWnv0wVvzbjcE=";
+        rustChannelSha256 = "sha256-vEtRs3CtAnDRTOzX4LabwjI8y1lYSXo2FUD0Yr2Ifrs=";
         rustToolchain = fenix.packages.${system}.fromToolchainFile {
           file = ./rust-toolchain.toml;
           sha256 = rustChannelSha256;
@@ -449,6 +449,7 @@
               pkgs.wasm-tools
               pkgs.libxml2
               wasiCc
+              pkgs.llvmPackages.lld
             ]
             ++ extraPackages
           )).overrideAttrs

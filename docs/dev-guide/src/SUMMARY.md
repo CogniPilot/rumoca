@@ -15,12 +15,14 @@
 
 - [Simulation Runtime](./runtime/simulation-runtime.md)
 - [Simulation System Composition Review](./runtime/system-composition-review.md)
+- [Shared Rumoca GUI Proposal](./runtime/gui-overlay-proposal.md)
 - [Simulation Pack Roadmap](./runtime/simulation-pack-roadmap.md)
 - [Indianapolis Visual and Driving Roadmap](./runtime/indianapolis-roadmap.md)
 - [Bevy Native Host](./runtime/bevy-native-host.md)
 - [Diffsol Maintenance](./runtime/diffsol-maintenance.md)
 - [Code Generation Engine](./runtime/codegen.md)
 - [Rendering and Differentiable Vision](./runtime/rendering.md)
+- [Astronomy and Atmospheric Rendering Proposal](./runtime/astronomy-and-atmospheric-rendering.md)
 - [WASM, LSP, and Editors](./runtime/wasm-lsp.md)
 
 # Contributing

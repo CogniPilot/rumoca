@@ -44,8 +44,8 @@ headers="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers
   zip -q ../BevyWorld-native.fmu "$binary"
 )
 export BINDGEN_EXTRA_CLANG_ARGS="$(cat "$NIX_CC/nix-support/libc-cflags")"
-cargo run --locked --manifest-path examples/bevy-world/Cargo.toml \
-  --bin rumoca-bevy-world -- \
+cargo run --locked --manifest-path crates/rumsim-bevy/Cargo.toml \
+  --features native-fmi --bin rumoca-bevy-world -- \
   "$demo/BevyWorld-native.fmu" drive 1.25
 ```
 
@@ -57,17 +57,17 @@ platform. Native FMUs execute code in the host process, so use FMUs from a
 trusted source.
 
 Run the Bevy interface tests independently of the FMU build with
-`cargo test --locked --manifest-path examples/bevy-world/Cargo.toml`.
+`cargo test --locked --features camera --manifest-path crates/rumsim-bevy/Cargo.toml`.
 
 ## Open the desktop window
 
 The `desktop` feature runs the same FMU in a Bevy window. It displays the
 pose table as 3D markers. Hold W or S to set the sample's `drive` input, drag
-to orbit, scroll to zoom, and press Space to pause.
+to orbit, scroll to zoom, and press P to pause.
 
 ```sh
-cargo run --locked --manifest-path examples/bevy-world/Cargo.toml \
-  --features desktop --bin rumoca-bevy-desktop -- \
+cargo run --locked --manifest-path crates/rumsim-bevy/Cargo.toml \
+  --features desktop --bin rumsim -- \
   "$demo/BevyWorld-native.fmu" drive 1.25
 ```
 
@@ -82,14 +82,14 @@ The model's presentation file supplies the camera anchors and keys to both viewe
 
 ```sh
 presentation=modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json
-cargo run --locked --manifest-path examples/bevy-world/Cargo.toml \
-  --features desktop --bin rumoca-bevy-desktop -- \
+cargo run --locked --manifest-path crates/rumsim-bevy/Cargo.toml \
+  --features desktop --bin rumsim -- \
   --city modelica/packs/RumPakStd/Worlds/City/Resources/Visualization \
   "$preview" "$presentation" "$runner"
 ```
 
 W/S select forward or backward walking, A/D turn, V cycles orbit and FPV,
-R respawns, and Space pauses. Drag to orbit and scroll to zoom.
+R respawns, and P pauses. Drag to orbit and scroll to zoom.
 
 The window title shows display updates per second and simulated seconds per
 wall-clock second. Pass `--timings` after the runner to log average terrain
@@ -104,7 +104,7 @@ The Bevy HUD also builds as a WebAssembly module. Use the preview server's
 `--bevy-hud` option to serve the module in both Ocean and City.
 
 ```sh
-wasm-pack build examples/bevy-world --release --target web \
+wasm-pack build crates/rumsim-bevy --release --target web \
   --out-dir target/bevy-web --out-name bevy_hud \
   --no-default-features --features web
 ```
@@ -120,7 +120,7 @@ Build the scene module into the same directory passed to the preview server's
 the Bevy HUD independently.
 
 ```sh
-wasm-pack build examples/bevy-world --release --target web \
+wasm-pack build crates/rumsim-bevy --release --target web \
   --out-dir "$(pwd)/target/bevy-web" --out-name bevy_scene \
   --no-default-features --features web-scene
 ```
@@ -152,7 +152,7 @@ alongside it.
 npm ci --prefix packages/sim
 ocean_assets="$PWD/target/bevy-web/ocean"
 node packages/sim/bake-bevy-ocean.mjs "$OCEAN_URL" "$ocean_assets" "$CHROMIUM"
-wasm-pack build examples/bevy-world --release --target web \
+wasm-pack build crates/rumsim-bevy --release --target web \
   --out-dir "$ocean_assets" --out-name bevy_ocean \
   --no-default-features --features web-ocean
 ```
