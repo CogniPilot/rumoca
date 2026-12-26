@@ -1247,8 +1247,9 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<rumoca_ir_flat::Model, Box<StrictCompileFailure>> {
-        self.strict_flat_query(model_name, |session, tree, mode| {
-            session.flat_model_query_impl(tree, mode, model_name, false)
+        let name = self.qualified_target_name(model_name);
+        self.strict_flat_query(&name, |session, tree, mode| {
+            session.flat_model_query_impl(tree, mode, &name, false)
         })
     }
 
@@ -1260,16 +1261,16 @@ impl Session {
         model_name: &str,
         inspect: impl FnOnce(ComponentClasses<'_>),
     ) -> std::result::Result<flat::Model, Box<StrictCompileFailure>> {
-        self.strict_flat_query(model_name, |session, tree, mode| {
-            let typed = session.typed_model_query_impl(tree, mode, model_name, false);
+        let name = self.qualified_target_name(model_name);
+        self.strict_flat_query(&name, |session, tree, mode| {
+            let typed = session.typed_model_query_impl(tree, mode, &name, false);
             if let TypedModelOutcome::Success(overlay) = &typed {
                 inspect(ComponentClasses::new(tree, overlay));
             }
-            let (outcome, warnings) =
-                session.flatten_typed_model(tree, mode, model_name, typed, false);
+            let (outcome, warnings) = session.flatten_typed_model(tree, mode, &name, typed, false);
             session
                 .connector_quantity_warnings_by_model
-                .insert(model_name.to_string(), warnings);
+                .insert(name.to_string(), warnings);
             outcome
         })
     }
@@ -1374,8 +1375,9 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<StrictCompilation, Box<StrictCompileReport>> {
-        let target = self.strict_target_with_report(model_name)?;
-        self.compile_strict_target_once(model_name, target)
+        let name = self.qualified_target_name(model_name);
+        let target = self.strict_target_with_report(&name)?;
+        self.compile_strict_target_once(&name, target)
     }
 
     /// Check strict-recovery compilation for the requested model and return coarse timing
@@ -1384,23 +1386,24 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> Result<StrictCheckTiming, String> {
+        let name = self.qualified_target_name(model_name);
         let total_started = maybe_start_timer();
 
         let build_resolved_started = maybe_start_timer();
         let target = self
-            .resolve_strict_target(model_name)
+            .resolve_strict_target(&name)
             .and_then(|target| {
                 admit_root(
                     &target.closure.compile_target,
-                    model_name,
+                    &name,
                     &target.resolved.inner().source_map,
                 )
-                .map_err(|failure| with_parse_causes(failure, &self.documents, model_name))?;
+                .map_err(|failure| with_parse_causes(failure, &self.documents, &name))?;
                 Ok(target)
             })
             .map_err(|failure| {
-                let requested = requested_missing_result_message(model_name, &failure.failures);
-                format_strict_failure_summary(model_name, requested, &failure.failures, 8)
+                let requested = requested_missing_result_message(&name, &failure.failures);
+                format_strict_failure_summary(&name, requested, &failure.failures, 8)
             })?;
         let target_resolution_ms = maybe_elapsed_duration(build_resolved_started)
             .map(|d| d.as_millis() as u64)
@@ -1410,19 +1413,15 @@ impl Session {
         let mut failures = Vec::new();
 
         let dae_query_started = maybe_start_timer();
-        let requested_result = self.dae_phase_result_query(tree, target.query_mode, model_name);
+        let requested_result = self.dae_phase_result_query(tree, target.query_mode, &name);
         let dae_phase_query_ms = maybe_elapsed_duration(dae_query_started)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let requested = dae_phase_result_requested_message(model_name, &requested_result);
-        failures.extend(dae_phase_result_to_failures(
-            tree,
-            model_name,
-            &requested_result,
-        ));
+        let requested = dae_phase_result_requested_message(&name, &requested_result);
+        failures.extend(dae_phase_result_to_failures(tree, &name, &requested_result));
         if !failures.is_empty() {
             return Err(format_strict_failure_summary(
-                model_name, requested, &failures, 8,
+                &name, requested, &failures, 8,
             ));
         }
 
@@ -1478,11 +1477,12 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<Box<DaeCompilationResult>, Box<StrictCompileFailure>> {
-        self.clear_policy_warnings(model_name);
+        let name = self.qualified_target_name(model_name);
+        self.clear_policy_warnings(&name);
         let target = self
-            .resolve_strict_compilation_target(model_name)
-            .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
-        self.compile_strict_target_dae(model_name, target)
+            .resolve_strict_compilation_target(&name)
+            .map_err(|failure| Box::new(strict_pre_phase_failure(&name, failure)))?;
+        self.compile_strict_target_dae(&name, target)
     }
 
     /// Read the selection recorded by the normal strict resolver.
@@ -1490,8 +1490,8 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> Option<StrictSourceSelection> {
-        self.cached_save_resolution_proof(model_name)?
-            .source_selection
+        let name = self.qualified_target_name(model_name);
+        self.cached_save_resolution_proof(&name)?.source_selection
     }
 
     /// Compile a selection restored by the native source cache using the same
@@ -1502,8 +1502,9 @@ impl Session {
         model_name: &str,
         selection: StrictSourceSelection,
     ) -> Option<Box<DaeCompilationResult>> {
-        let target = self.admit_source_selection(model_name, selection)?;
-        self.compile_strict_target_dae(model_name, target).ok()
+        let name = self.qualified_target_name(model_name);
+        let target = self.admit_source_selection(&name, selection)?;
+        self.compile_strict_target_dae(&name, target).ok()
     }
 
     /// Compile a restored source selection while retaining the admitted
@@ -1513,8 +1514,9 @@ impl Session {
         model_name: &str,
         selection: StrictSourceSelection,
     ) -> Option<StrictCompilation> {
-        let target = self.admit_source_selection(model_name, selection)?;
-        self.compile_strict_target_once(model_name, target).ok()
+        let name = self.qualified_target_name(model_name);
+        let target = self.admit_source_selection(&name, selection)?;
+        self.compile_strict_target_once(&name, target).ok()
     }
 
     fn admit_source_selection(
@@ -1610,8 +1612,9 @@ impl Session {
         model_name: &str,
         use_compile_cache: bool,
     ) -> std::result::Result<(StrictCompileReport, ResolvedTree), Box<StrictCompileReport>> {
-        let target = self.strict_target_with_report(model_name)?;
-        Ok(self.compile_admitted_strict_target(model_name, target, use_compile_cache))
+        let name = self.qualified_target_name(model_name);
+        let target = self.strict_target_with_report(&name)?;
+        Ok(self.compile_admitted_strict_target(&name, target, use_compile_cache))
     }
 
     fn strict_target_with_report(
