@@ -80,24 +80,37 @@ fn retained_states(view: dae::DaeView<'_>, expression: u32) -> std::collections:
     states
 }
 
-fn lift_model(extent: u32, independent: bool) -> dae::Dae {
-    lift_model_with_start(extent, independent, None)
+#[derive(Clone, Copy)]
+enum Motion {
+    Feedback,
+    UnitRate,
+    CoupledRate,
 }
 
-/// [`lift_model`], where `start` declares `v(start = zeros(n), fixed = ...)`.
-fn lift_model_with_start(extent: u32, independent: bool, start: Option<bool>) -> dae::Dae {
-    let stated = start.is_some();
-    let rhs = if independent { "x" } else { "der(x)" };
+fn lift_model(extent: u32, independent: bool) -> dae::Dae {
     let motion = if independent {
-        "der(x)=ones(n)"
+        Motion::UnitRate
     } else {
-        "a=-q"
+        Motion::Feedback
+    };
+    lift_fixture(extent, motion, None)
+}
+
+/// With a start, declare `v(start = zeros(n), fixed = ...)`.
+fn lift_fixture(extent: u32, motion: Motion, start: Option<bool>) -> dae::Dae {
+    let stated = start.is_some();
+    let independent = !matches!(motion, Motion::Feedback);
+    let rhs = if independent { "x" } else { "der(x)" };
+    let equation = match motion {
+        Motion::Feedback => "a=-q",
+        Motion::UnitRate => "der(x)=ones(n)",
+        Motion::CoupledRate => "der(x)=a",
     };
     let text = format!("function shift input Real u[:],p[size(u,1)]; output Real v[size(u,1)]; algorithm v:=u+p; end shift;
         function forward input Real v[:]; output Real q[size(v,1)]; algorithm q:=v; end forward;
         model LiftOwner parameter Integer n={extent};
         Real x[n],q[n],u[n],v[n],a[n]; Real first;
-        equation u={rhs}; v=shift(u,zeros(n)); q=forward(v); der(q)=a; {motion}; first=q[1]; end LiftOwner;");
+        equation u={rhs}; v=shift(u,zeros(n)); q=forward(v); der(q)=a; {equation}; first=q[1]; end LiftOwner;");
     let mut sources = SourceMap::new();
     let source = sources.add("lift_owner.mo", &text);
     let at = source_provenance(source, &text, &text);
@@ -149,11 +162,13 @@ fn lift_model_with_start(extent: u32, independent: bool, start: Option<bool>) ->
                     .binary(dae::BinaryOperator::Subtract, q_value, forwarded)?,
                 e.at(at).binary(dae::BinaryOperator::Subtract, dq, a)?,
             ];
-            rows.push(if independent {
-                let ones = e.at(at).builtin(dae::PureBuiltin::Ones, [n])?;
-                e.at(at).binary(dae::BinaryOperator::Subtract, dx, ones)?
-            } else {
-                e.at(at).binary(dae::BinaryOperator::Add, a, q_value)?
+            rows.push(match motion {
+                Motion::Feedback => e.at(at).binary(dae::BinaryOperator::Add, a, q_value)?,
+                Motion::UnitRate => {
+                    let ones = e.at(at).builtin(dae::PureBuiltin::Ones, [n])?;
+                    e.at(at).binary(dae::BinaryOperator::Subtract, dx, ones)?
+                }
+                Motion::CoupledRate => e.at(at).binary(dae::BinaryOperator::Subtract, dx, a)?,
             });
             let first = e
                 .at(at)
@@ -200,7 +215,7 @@ fn a_lifted_algebraic_never_loses_a_stated_initial_value() {
                 })
         })
     };
-    let fixed = lift_model_with_start(3, true, Some(true));
+    let fixed = lift_fixture(3, Motion::UnitRate, Some(true));
     assert!(
         fixed.inspect(stated_initial_variables).contains(&3),
         "v(fixed = true) states its initial value"
@@ -210,7 +225,7 @@ fn a_lifted_algebraic_never_loses_a_stated_initial_value() {
         "a fixed algebraic is never lifted"
     );
 
-    let model = lift_model_with_start(3, true, Some(false));
+    let model = lift_fixture(3, Motion::UnitRate, Some(false));
     let constraint = lifts_v(&model).expect("u=x supplies an independent source state");
     let (rebuilt, _) =
         rebuild_holonomic_constraint(&ReductionSource::new(&model), &constraint, &[]).unwrap();
@@ -323,9 +338,16 @@ fn lifted_holonomic_candidates_are_bounded_soundly() {
         }
     }
     assert!(bounded > 0, "the fixtures exercise the bound");
-    // The lift of `v` itself is bounded, not only the other candidates.
-    let model = lift_model(3, true);
-    let (_, reusable) = structural_analysis_capturing(&model, None, None);
+}
+
+#[test]
+fn lifting_an_owner_already_matched_by_its_algebraic_cannot_reduce_the_residue() {
+    // With der(x) = a the replacement gains column a. Leaving v on its
+    // other reader q = forward(v) would make a perfect match look possible.
+    let model = lift_fixture(3, Motion::CoupledRate, None);
+    super::demotion_bounds::assert_holonomic_bounds_sound(&model);
+    let (original, reusable) = structural_analysis_capturing(&model, None, None);
+    let residue = unmatched_residue(&original.err().expect("the model is singular")).unwrap();
     let reusable = reusable.expect("the fixture builds its incidence");
     let source = ReductionSource::new(&model);
     let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
@@ -336,8 +358,6 @@ fn lifted_holonomic_candidates_are_bounded_soundly() {
             .expect("u=x supplies an independent source state");
         screen.holonomic_residue_bound(view, facts, &lift)
     });
-    assert!(
-        bound.is_some(),
-        "the lift of v is bounded through its lifted value"
-    );
+    assert!(residue > 0);
+    assert_eq!(bound, Some(residue), "each defining row matches its own v");
 }
