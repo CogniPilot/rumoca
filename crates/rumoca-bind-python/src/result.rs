@@ -24,8 +24,9 @@ fn to_py_array(py: Python<'_>, values: &[f64]) -> Py<PyAny> {
         return arr.into_any().unbind();
     }
     PyList::new(py, values.iter().copied())
-            .expect("numeric column converts to a Python list")
-            .into_any().unbind()
+        .expect("numeric column converts to a Python list")
+        .into_any()
+        .unbind()
 }
 
 #[pyclass(module = "rumoca")]
@@ -162,7 +163,10 @@ impl Result {
         let kwargs = PyDict::new(py);
         kwargs.set_item("index", to_py_array(py, &self.times))?;
         let df = pd.call_method("DataFrame", (columns,), Some(&kwargs))?;
-        Ok(df.call_method1("rename_axis", ("time",))?.into_any().unbind())
+        Ok(df
+            .call_method1("rename_axis", ("time",))?
+            .into_any()
+            .unbind())
     }
 
     /// Plot the named variables (all states by default) against time. Requires

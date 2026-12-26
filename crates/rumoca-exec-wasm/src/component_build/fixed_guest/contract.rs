@@ -138,8 +138,10 @@ impl State {
         if import.module == "GOT.mem" {
             return match import.ty {
                 TypeRef::Global(global)
-                    if matches!(import.name, "__heap_base" | "__heap_end" | "__stack_high" | "__stack_low")
-                        && global.content_type == ValType::I32
+                    if matches!(
+                        import.name,
+                        "__heap_base" | "__heap_end" | "__stack_high" | "__stack_low"
+                    ) && global.content_type == ValType::I32
                         && global.mutable
                         && !global.shared =>
                 {

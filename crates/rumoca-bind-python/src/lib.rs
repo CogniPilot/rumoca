@@ -169,7 +169,8 @@ pub(crate) fn json_value_to_py(py: Python<'_>, value: &Value) -> Py<PyAny> {
                 .collect::<Vec<_>>();
             PyList::new(py, items)
                 .expect("Python objects convert to a Python list")
-                .into_any().unbind()
+                .into_any()
+                .unbind()
         }
         Value::Object(values) => {
             let dict = PyDict::new(py);
@@ -634,15 +635,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // exception hierarchy
     let py = m.py();
-    m.add(
-        "RumocaError",
-        py.get_type::<diagnostics::RumocaError>(),
-    )?;
+    m.add("RumocaError", py.get_type::<diagnostics::RumocaError>())?;
     m.add("ParseError", py.get_type::<diagnostics::ParseError>())?;
-    m.add(
-        "CompileError",
-        py.get_type::<diagnostics::CompileError>(),
-    )?;
+    m.add("CompileError", py.get_type::<diagnostics::CompileError>())?;
     m.add(
         "SimulationError",
         py.get_type::<diagnostics::SimulationError>(),

@@ -261,7 +261,12 @@ impl VarView {
     }
 
     fn __iter__(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let items = slf.items.iter().cloned().map(|item| Py::new(py, item)).collect::<PyResult<Vec<_>>>()?;
+        let items = slf
+            .items
+            .iter()
+            .cloned()
+            .map(|item| Py::new(py, item))
+            .collect::<PyResult<Vec<_>>>()?;
         let py_list = pyo3::types::PyList::new(py, items)?;
         Ok(py_list.as_any().try_iter()?.into_any().unbind())
     }
@@ -322,7 +327,12 @@ impl ParamView {
     }
 
     fn __iter__(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let items = slf.items.iter().cloned().map(|item| Py::new(py, item)).collect::<PyResult<Vec<_>>>()?;
+        let items = slf
+            .items
+            .iter()
+            .cloned()
+            .map(|item| Py::new(py, item))
+            .collect::<PyResult<Vec<_>>>()?;
         let py_list = pyo3::types::PyList::new(py, items)?;
         Ok(py_list.as_any().try_iter()?.into_any().unbind())
     }

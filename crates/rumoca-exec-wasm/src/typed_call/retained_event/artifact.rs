@@ -107,10 +107,7 @@ impl PrecompiledRetainedEvent {
             source_key: key,
             invocations: self.invocations.clone(),
             scratch: RefCell::new(vec![0; bytes as usize / 8]),
-            #[cfg(any(
-                all(target_arch = "wasm32", target_os = "unknown"),
-                host_engine
-            ))]
+            #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
             runtime,
         })
     }

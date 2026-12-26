@@ -65,7 +65,10 @@ impl CompiledExactAssignmentWasm {
                 "exact schedule input lengths differ from issued layout".into(),
             ));
         }
-        #[cfg(any(all(host_engine, target_os = "emscripten"), all(target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(any(
+            all(host_engine, target_os = "emscripten"),
+            all(target_arch = "wasm32", target_os = "unknown")
+        ))]
         {
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             let status = self.runtime.call_assignments(y, p, time, scratch)?;
@@ -87,7 +90,10 @@ impl CompiledExactAssignmentWasm {
             }
             Ok(())
         }
-        #[cfg(not(any(all(host_engine, target_os = "emscripten"), all(target_arch = "wasm32", target_os = "unknown"))))]
+        #[cfg(not(any(
+            all(host_engine, target_os = "emscripten"),
+            all(target_arch = "wasm32", target_os = "unknown")
+        )))]
         {
             let _ = (y, p, time, scratch);
             Err(WasmCompileError::Input(
@@ -145,7 +151,10 @@ impl CompiledExactAssignmentWasm {
         let runtime =
             crate::WasmKernelRuntime::new_named(artifact.module_bytes(), "eval_assignments")?;
         #[cfg(all(host_engine, target_os = "emscripten"))]
-        let runtime = crate::host_runtime::HostKernelRuntime::new_named(artifact.module_bytes(), "eval_assignments")?;
+        let runtime = crate::host_runtime::HostKernelRuntime::new_named(
+            artifact.module_bytes(),
+            "eval_assignments",
+        )?;
         Ok(Self {
             gather_faults: artifact.gather_faults.clone(),
             #[cfg(any(
@@ -159,7 +168,10 @@ impl CompiledExactAssignmentWasm {
             source_key,
             y_count: layout.y_scalars(),
             p_count: layout.p_scalars(),
-            #[cfg(any(all(host_engine, target_os = "emscripten"), all(target_arch = "wasm32", target_os = "unknown")))]
+            #[cfg(any(
+                all(host_engine, target_os = "emscripten"),
+                all(target_arch = "wasm32", target_os = "unknown")
+            ))]
             runtime,
         })
     }

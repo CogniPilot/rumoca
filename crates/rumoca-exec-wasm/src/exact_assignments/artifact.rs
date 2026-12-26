@@ -103,7 +103,10 @@ impl PrecompiledExactAssignments {
         let runtime =
             crate::WasmKernelRuntime::new_named(self.payload.module_bytes(), "eval_assignments")?;
         #[cfg(all(host_engine, target_os = "emscripten"))]
-        let runtime = crate::host_runtime::HostKernelRuntime::new_named(self.payload.module_bytes(), "eval_assignments")?;
+        let runtime = crate::host_runtime::HostKernelRuntime::new_named(
+            self.payload.module_bytes(),
+            "eval_assignments",
+        )?;
         Ok(CompiledExactAssignmentWasm {
             artifact: self.payload.clone(),
             gather_faults: self.gather.clone(),
@@ -111,7 +114,10 @@ impl PrecompiledExactAssignments {
             source_key: self.source_key.clone(),
             y_count: self.y,
             p_count: self.p,
-            #[cfg(any(all(host_engine, target_os = "emscripten"), all(target_arch = "wasm32", target_os = "unknown")))]
+            #[cfg(any(
+                all(host_engine, target_os = "emscripten"),
+                all(target_arch = "wasm32", target_os = "unknown")
+            ))]
             runtime,
         })
     }

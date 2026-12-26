@@ -92,10 +92,7 @@ impl CodegenResult {
     }
 
     fn __iter__(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let tuples = slf
-            .files
-            .iter()
-            .map(|f| (&f.path, &f.content));
+        let tuples = slf.files.iter().map(|f| (&f.path, &f.content));
         let list = PyList::new(py, tuples)?;
         Ok(list.as_any().try_iter()?.into_any().unbind())
     }
@@ -106,8 +103,8 @@ impl CodegenResult {
         &self,
         out: &Bound<'_, PyAny>,
     ) -> std::result::Result<Vec<String>, PyRuntimeStringError> {
-        let out = crate::path_string(out)
-            .map_err(|error| PyRuntimeStringError(format!("{error}")))?;
+        let out =
+            crate::path_string(out).map_err(|error| PyRuntimeStringError(format!("{error}")))?;
         self.save_all_to(&out)
     }
 

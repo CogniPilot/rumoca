@@ -400,8 +400,8 @@ impl Model {
         path: &Bound<'_, PyAny>,
         stage: &str,
     ) -> std::result::Result<(), PyRuntimeStringError> {
-        let path = crate::path_string(path)
-            .map_err(|error| PyRuntimeStringError(format!("{error}")))?;
+        let path =
+            crate::path_string(path).map_err(|error| PyRuntimeStringError(format!("{error}")))?;
         let text = self.to_json(stage, true)?;
         std::fs::write(&path, text)
             .map_err(|e| PyRuntimeStringError(format!("Failed to write {path}: {e}")))
@@ -515,10 +515,9 @@ impl Model {
             initial_inputs: to_pairs(Some(inputs)),
             ..SimOptions::default()
         };
-        let probe = Python::attach(|py| {
-            py.detach(|| rumoca_sim::eval_dae_at(dae, &options, &[], 0.0))
-        })
-        .map_err(|error| ApiError::Sim(error.to_string()))?;
+        let probe =
+            Python::attach(|py| py.detach(|| rumoca_sim::eval_dae_at(dae, &options, &[], 0.0)))
+                .map_err(|error| ApiError::Sim(error.to_string()))?;
         if let Some(error) = probe.report.error {
             return Err(ApiError::Sim(error));
         }

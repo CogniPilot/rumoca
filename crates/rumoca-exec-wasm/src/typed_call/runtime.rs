@@ -17,20 +17,14 @@ impl PreparedTypedCallWasm {
         table: &solve::SolvePureCallTable,
         site: &solve::SolvePureCallSite,
     ) -> Result<Self, crate::WasmCompileError> {
-        #[cfg(not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        )))]
+        #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         {
             let _ = (table, site);
             Err(crate::WasmCompileError::Input(
                 "compiled typed calls have no admitted engine on this target".into(),
             ))
         }
-        #[cfg(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        ))]
+        #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
         {
             let artifact = compile_pure_call_wasm(table, site)
                 .map_err(crate::WasmCompileError::TypedAdmission)?;
@@ -41,10 +35,7 @@ impl PreparedTypedCallWasm {
             let runtime = crate::host_typed_call_runtime::HostTypedCallRuntime::new(&artifact)?;
             Ok(Self {
                 artifact,
-                #[cfg(any(
-                    all(target_arch = "wasm32", target_os = "unknown"),
-                    host_engine
-                ))]
+                #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
                 runtime,
             })
         }
@@ -69,10 +60,7 @@ impl PreparedTypedCallWasm {
                 "typed invocation buffer footprint differs".into(),
             ));
         }
-        #[cfg(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        ))]
+        #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
         {
             let status = self.runtime.call_typed(input, output, scratch)?;
             if status == 0 {
@@ -90,10 +78,7 @@ impl PreparedTypedCallWasm {
                 })?;
             Err(crate::WasmCompileError::TypedSource(fault.clone()))
         }
-        #[cfg(not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        )))]
+        #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         Err(crate::WasmCompileError::Input(
             "compiled typed calls have no admitted engine on this target".into(),
         ))

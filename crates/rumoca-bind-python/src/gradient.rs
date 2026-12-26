@@ -126,7 +126,8 @@ impl GradientResult {
         }
         PyList::new(py, self.values.iter().copied())
             .expect("numeric column converts to a Python list")
-            .into_any().unbind()
+            .into_any()
+            .unbind()
     }
 
     /// Stack `(names, gradient)` into a pandas `Series` indexed by parameter name.

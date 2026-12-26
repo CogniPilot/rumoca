@@ -2,11 +2,7 @@
 use super::*;
 use crate::typed_call::{TypedCallFaultKind, observations::ObservationSource};
 
-#[cfg(any(
-    test,
-    all(target_arch = "wasm32", target_os = "unknown"),
-    host_engine
-))]
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
 impl<'model> CompiledCheckedAssertionWasm<'model> {
     pub(super) fn decode_execution<'proof>(
         &'proof self,

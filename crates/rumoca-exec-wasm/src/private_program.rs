@@ -16,10 +16,7 @@ pub struct CompiledPrivateProgramWasm {
     gather_faults: Vec<NativeGatherFault>,
     // Read only by an admitted engine's status mapping.
     #[cfg_attr(
-        not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        )),
+        not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)),
         allow(dead_code)
     )]
     linear_solve_faults: Vec<NativeLinearSolveFault>,
@@ -78,10 +75,7 @@ impl CompiledPrivateProgramWasm {
     }
 
     #[cfg_attr(
-        not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        )),
+        not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)),
         allow(dead_code)
     )]
     fn status_error(&self, status: u32) -> WasmCompileError {
@@ -147,10 +141,7 @@ impl CompiledPrivateProgramWasm {
             }
             Ok(())
         }
-        #[cfg(not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        )))]
+        #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         {
             let _ = (y, p, time, scratch);
             Err(WasmCompileError::Input(
@@ -244,19 +235,13 @@ fn compile_admitted(
         #[cfg(host_engine)]
         let runtimes =
             crate::host_runtime::HostKernelRuntime::new_entries(module.module_bytes(), &exports)?;
-        #[cfg(not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        )))]
+        #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         let runtimes = vec![(); exports.len()];
         let module = Rc::new(crate::program_payload::ProgramPayload::from(module));
         for ((artifact, runtime), &(block, seed_len, _)) in
             artifacts.into_iter().zip(runtimes).zip(sources.by_ref())
         {
-            #[cfg(not(any(
-                all(target_arch = "wasm32", target_os = "unknown"),
-                host_engine
-            )))]
+            #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
             let () = runtime;
             let seed = match (seed_len, artifact.seed_offset) {
                 (Some(count), Some(offset)) => Some(directional::SeedStorage {
@@ -285,10 +270,7 @@ fn compile_admitted(
                 source_key: source
                     .private_program(block, seed_len)
                     .map_err(WasmCompileError::Input)?,
-                #[cfg(any(
-                    all(target_arch = "wasm32", target_os = "unknown"),
-                    host_engine
-                ))]
+                #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
                 runtime,
             });
         }

@@ -148,10 +148,7 @@ impl CompiledRetainedEventWasm {
             source_key,
             invocations,
             scratch,
-            #[cfg(any(
-                all(target_arch = "wasm32", target_os = "unknown"),
-                host_engine
-            ))]
+            #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
             runtime,
         })
     }
@@ -211,10 +208,7 @@ impl CompiledRetainedEventWasm {
             self.runtime
                 .call_native(&mut y.to_vec(), p, time, scratch, &mut [])
         }
-        #[cfg(not(any(
-            all(target_arch = "wasm32", target_os = "unknown"),
-            host_engine
-        )))]
+        #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         {
             let _ = (y, p, time, scratch);
             Err(WasmCompileError::Input(

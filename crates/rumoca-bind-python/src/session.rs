@@ -233,7 +233,11 @@ impl Session {
     }
 
     /// Load a package directory or a Modelica package file.
-    fn load_library(slf: Py<Self>, py: Python<'_>, path: &Bound<'_, PyAny>) -> ApiResult<Py<PyAny>> {
+    fn load_library(
+        slf: Py<Self>,
+        py: Python<'_>,
+        path: &Bound<'_, PyAny>,
+    ) -> ApiResult<Py<PyAny>> {
         let path = crate::path_string(path)?;
         let (name, catalog) = slf.borrow_mut(py).library_catalog(Path::new(&path))?;
         python_library(py, slf, &name, catalog)
@@ -308,9 +312,7 @@ fn python_library(
     name: &str,
     catalog: crate::library::Catalog,
 ) -> ApiResult<Py<PyAny>> {
-    let constructor = py
-        .import("rumoca._library")?
-        .getattr("_native_library")?;
+    let constructor = py.import("rumoca._library")?.getattr("_native_library")?;
     Ok(constructor
         .call1((
             session,
@@ -333,8 +335,8 @@ pub fn validate(
     path: &Bound<'_, PyAny>,
     model: Option<&str>,
 ) -> std::result::Result<Vec<Diagnostic>, PyRuntimeStringError> {
-    let path = crate::path_string(path)
-        .map_err(|error| PyRuntimeStringError(format!("{error}")))?;
+    let path =
+        crate::path_string(path).map_err(|error| PyRuntimeStringError(format!("{error}")))?;
     let source = std::fs::read_to_string(&path)
         .map_err(|e| PyRuntimeStringError(format!("Failed to read {path}: {e}")))?;
     let _ = model;

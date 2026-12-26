@@ -561,7 +561,6 @@ fn parent_dir_or_current(path: &Path) -> &Path {
     path.parent().unwrap_or_else(|| Path::new("."))
 }
 
-
 impl ScenarioOverrides {
     fn from_py(overrides: Option<&Bound<'_, PyDict>>) -> ApiResult<Self> {
         let Some(overrides) = overrides else {

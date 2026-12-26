@@ -674,7 +674,10 @@ fn qualify_declaration_binding(
 ) -> Result<rumoca_core::Expression, FlattenError> {
     let imports = imports_without_component_shadowing(
         ctx.imports.binding_imports(),
-        ctx.imports.binding_scope.as_ref().or(Some(&ctx.imports.declaration_scope)),
+        ctx.imports
+            .binding_scope
+            .as_ref()
+            .or(Some(&ctx.imports.declaration_scope)),
         ctx.class_index,
         expr,
     );

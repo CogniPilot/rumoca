@@ -7,7 +7,8 @@ use bevy::{
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster},
     prelude::*,
     render::{
-        Render, RenderApp, RenderSystems, render_resource::PipelineCache, renderer::RenderQueue, view::Tonemapping,
+        Render, RenderApp, RenderSystems, render_resource::PipelineCache, renderer::RenderQueue,
+        view::Tonemapping,
     },
     window::WindowResolution,
     winit::{EventLoopProxy, EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent},
