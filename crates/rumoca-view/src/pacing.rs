@@ -34,7 +34,7 @@ impl StepPacer {
     pub fn tick(&mut self, now: Duration, speed: f64) -> f64 {
         if speed != self.speed || !(speed.is_finite() && speed > 0.) {
             self.speed = speed;
-            self.last = (speed > 0.).then_some(now);
+            self.last = (speed.is_finite() && speed > 0.).then_some(now);
             self.due = 0.;
             return 0.;
         }
@@ -45,19 +45,27 @@ impl StepPacer {
             .last
             .replace(now)
             .map_or(0., |last| now.saturating_sub(last).as_secs_f64());
-        let requested = (self.due + elapsed * speed).min(0.1 * speed);
+        // A suspension cannot enqueue an unbounded step. Accelerated replay
+        // can repay short CPU stalls without leaving debt after pause or reset.
+        let horizon = if speed > 1. { 0.25 } else { 0.1 };
+        let requested = (self.due + elapsed * speed).min(horizon * speed);
         let dt = self.interval(requested);
         self.due = requested - dt;
         dt
     }
 
-    /// Keep one job per frame at steady state and allow back-to-back
-    /// jobs when a limited step left an interval waiting to be solved.
+    /// An unfinished interval counts toward the next frame, even when
+    /// the remainder is too short for a full solver step.
     pub fn wait(&self, now: Duration) -> Duration {
         match self.last {
             None => Duration::MAX,
-            Some(_) if self.due >= self.limit.min(self.speed * FRAME_SECONDS) => Duration::ZERO,
-            Some(last) => PERIOD.saturating_sub(now.saturating_sub(last)),
+            Some(_) if self.due >= self.limit => Duration::ZERO,
+            Some(last) => {
+                let backlog = Duration::from_secs_f64(self.due / self.speed);
+                PERIOD
+                    .saturating_sub(backlog)
+                    .saturating_sub(now.saturating_sub(last))
+            }
         }
     }
 
@@ -65,9 +73,15 @@ impl StepPacer {
         if !advanced.is_finite() || !wall.is_finite() || advanced <= 0. || wall <= 0. {
             return;
         }
-        // Back off quickly after an overrun. Grow gradually when the worker has spare time.
-        let estimate = advanced * FRAME_SECONDS / wall;
-        let next = if estimate < self.limit {
+        // A sporadic event or a scheduler interruption can make one job
+        // expensive. Allow some catch-up headroom at accelerated speeds.
+        let budget = if self.speed > 1. {
+            1.25 * FRAME_SECONDS
+        } else {
+            FRAME_SECONDS
+        };
+        let estimate = advanced * budget / wall;
+        let next = if wall >= 2. * budget && estimate < self.limit {
             estimate
         } else {
             self.limit + 0.25 * (estimate.min(5.0 * self.limit) - self.limit)
@@ -79,6 +93,27 @@ impl StepPacer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_partial_job_does_not_delay_the_next_release_by_another_full_frame() {
+        let mut pacer = StepPacer {
+            limit: 0.3,
+            ..Default::default()
+        };
+        let mut now = Duration::ZERO;
+        let speed = 20.;
+        pacer.tick(now, speed);
+        now += PERIOD;
+        let first = pacer.tick(now, speed);
+        assert!((first - 0.3).abs() < 1e-9);
+        pacer.observe(first, 0.009);
+        let wait = pacer.wait(now);
+        assert!(wait < PERIOD);
+        now += wait;
+        let second = pacer.tick(now, speed);
+        assert!((first + second - speed * now.as_secs_f64()).abs() < 1e-9);
+        assert!((second - FRAME_SECONDS * speed).abs() < 1e-7);
+    }
+
     #[test]
     fn delayed_jobs_do_not_lose_elapsed_time() {
         let mut pacer = StepPacer::default();
@@ -97,6 +132,30 @@ mod tests {
         let end = late + PERIOD;
         elapsed += pacer.tick(end, speed);
         assert!((elapsed - (end - now).as_secs_f64() * speed).abs() < 1e-12);
+    }
+
+    #[test]
+    fn accelerated_playback_repays_short_cpu_stalls() {
+        let mut pacer = StepPacer {
+            limit: 0.5,
+            ..Default::default()
+        };
+        let speed = 20.;
+        let mut now = Duration::ZERO;
+        let mut simulated = pacer.tick(now, speed);
+        for step in 0..100 {
+            now += pacer.wait(now);
+            let dt = pacer.tick(now, speed);
+            let work = match step {
+                0 => 0.15,
+                1..=3 => 0.03,
+                _ => dt / 40.,
+            };
+            pacer.observe(dt, work);
+            simulated += dt;
+            now += Duration::from_secs_f64(work);
+        }
+        assert!((simulated - speed * pacer.last.unwrap().as_secs_f64()).abs() < 1e-8);
     }
 
     #[test]
