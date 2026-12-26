@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 pub(super) struct Raster {
     painter: EguiSoftwareRender,
     previous: Vec<ClippedShape>,
+    order: ColorFieldOrder,
     scale: f32,
     size: [u32; 2],
 }
@@ -15,6 +16,7 @@ impl Raster {
         Self {
             painter: EguiSoftwareRender::new(order).with_caching(false),
             previous: Vec::new(),
+            order,
             scale: 0.,
             size: [0, 0],
         }
@@ -58,8 +60,21 @@ impl Raster {
                 (area.y + area.height.get()) as f32,
             ) / scale,
         );
-        let visible: Vec<_> = self
-            .previous
+        let (base, foreground) = layers(&self.previous, clip, scale);
+        let mut color = base.to_array();
+        if matches!(self.order, ColorFieldOrder::Bgra) {
+            color.swap(0, 2);
+        }
+        let left = area.x as usize;
+        let right = left + area.width.get() as usize;
+        for row in pixels
+            .chunks_exact_mut(size[0] as usize)
+            .skip(area.y as usize)
+            .take(area.height.get() as usize)
+        {
+            row[left..right].fill(color);
+        }
+        let visible: Vec<_> = foreground
             .iter()
             .filter(|s| bounds(s).expand(2. / scale).intersects(clip))
             .cloned()
@@ -74,6 +89,32 @@ impl Raster {
         frame.textures_delta.clear();
         Some(area)
     }
+}
+
+// Skip everything behind the top solid fill covering the damage. Stay
+// inside its stroke and rounded corners, including the antialiasing fringe.
+fn layers(shapes: &[ClippedShape], clip: Rect, scale: f32) -> (egui::Color32, &[ClippedShape]) {
+    for (i, shape) in shapes.iter().enumerate().rev() {
+        let egui::Shape::Rect(r) = &shape.shape else {
+            continue;
+        };
+        if r.angle != 0.
+            || r.blur_width != 0.
+            || r.brush.is_some()
+            || !r.fill.is_opaque()
+            || shape.transform_after_tessellation != egui::emath::TSTransform::IDENTITY
+            || !shape.clip_rect.contains_rect(clip)
+        {
+            continue;
+        }
+        let c = r.corner_radius;
+        let radius = c.nw.max(c.ne).max(c.sw).max(c.se);
+        let inset = f32::from(radius) + r.stroke.width + 2. / scale;
+        if r.rect.shrink(inset).contains_rect(clip) {
+            return (r.fill, &shapes[i + 1..]);
+        }
+    }
+    (egui::Color32::TRANSPARENT, shapes)
 }
 
 fn append_only(textures: &TexturesDelta) -> bool {
