@@ -127,6 +127,48 @@ package GUI "Shared host actions for simulation viewers"
     parameter Choice fullVolume(owner="volume", value="100", label="100%");
   end Default;
 
+  record Theme "Semantic colors in sRGB"
+    extends Choice(final owner="theme");
+    parameter String canvas;
+    parameter String panel;
+    parameter String field;
+    parameter String line;
+    parameter String text;
+    parameter String muted;
+    parameter String accent;
+    parameter String onAccent;
+    parameter String highlight;
+  end Theme;
+
+  record Dialog "Modal form in logical pixels"
+    extends Widget(final role="dialog");
+    parameter Integer width(min=240)=494;
+    parameter Integer inset(min=0)=24;
+    parameter Integer gap(min=0)=12;
+    parameter Integer fontSize(min=12)=15;
+    parameter Integer target(min=32)=44;
+  end Dialog;
+
+  model DisplayOptions "Local display preferences with a reversible preview"
+    parameter Dialog display(id="display", label="Display options", row=1);
+    parameter Widget palette(id="theme", label="Theme", role="selector", section="display", row=1, initialValue="ocean");
+    parameter Theme ocean(value="ocean", label="Ocean", canvas="#081C28", panel="#102D3C", field="#183D50", line="#355668", text="#F0F9FF", muted="#AEC7D5", accent="#7EE1CC", onAccent="#07292B", highlight="#FFB454");
+    parameter Theme daylight(value="daylight", label="Daylight", canvas="#DCE8EF", panel="#FFFFFF", field="#ECF2F7", line="#B8CBD8", text="#102834", muted="#445E70", accent="#006C66", onAccent="#FFFFFF", highlight="#BA5200");
+    parameter Theme contrast(value="contrast", label="Contrast", canvas="#030405", panel="#091017", field="#19202B", line="#A2AEBC", text="#FFFFFF", muted="#E3EAF1", accent="#FFE05C", onAccent="#171202", highlight="#64DDFB");
+    parameter Widget scale(id="scale", label="Text size", role="selector", section="display", row=2, initialValue="100");
+    parameter Choice regular(owner="scale", value="100", label="100%");
+    parameter Choice large(owner="scale", value="125", label="125%");
+    parameter Choice largest(owner="scale", value="150", label="150%");
+    parameter Widget device(id="device", label="GUI rendering", role="selector", section="display", row=3, initialValue="auto");
+    parameter Choice automatic(owner="device", value="auto", label="Auto");
+    parameter Choice hardware(owner="device", value="gpu", label="GPU");
+    parameter Choice software(owner="device", value="cpu", label="CPU");
+    parameter Widget stats(id="stats", label="Show frame rate", role="toggle", section="display", row=4, initialValue="false");
+    parameter Widget reset(id="reset", label="Reset", role="reset", section="display", row=5);
+    parameter Widget cancel(id="cancel", label="Cancel", role="cancel", section="display", row=5, key="Escape");
+    parameter Widget apply(id="apply", label="Apply", role="submit", section="display", row=5, key="Enter");
+  end DisplayOptions;
+
   record Renderer "A viewport choice. Only the browser hosts Three.js."
     parameter String value;
     parameter String label;

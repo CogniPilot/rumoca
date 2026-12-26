@@ -16,10 +16,20 @@
     {%- if flat.variables[prefix ~ "pinned"].binding.Literal.value.Boolean %},
     "pinned": true
     {%- endif %}
+    {%- if flat.variables[prefix ~ "role"].binding.Literal.value.String == "dialog" %}
+      {%- for field in ["width", "inset", "gap", "fontSize", "target"] %},
+    "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.Integer }}
+      {%- endfor %}
+    {%- endif %}
     {%- if flat.variables[prefix ~ "role"].binding.Literal.value.String == "selector" %},
     "choices": [
       {%- for option, value in flat.variables | items if option[-6:] == ".owner" and value.binding.Literal.value.String == id %}
-      {"value": {{ flat.variables[option[:-5] ~ "value"].binding.Literal.value.String | tojson }}, "label": {{ flat.variables[option[:-5] ~ "label"].binding.Literal.value.String | tojson }}}{% if not loop.last %},{% endif %}
+      {"value": {{ flat.variables[option[:-5] ~ "value"].binding.Literal.value.String | tojson }}, "label": {{ flat.variables[option[:-5] ~ "label"].binding.Literal.value.String | tojson }}
+        {%- if (option[:-5] ~ "canvas") in flat.variables %}
+          {%- for color in ["canvas", "panel", "field", "line", "text", "muted", "accent", "onAccent", "highlight"] %},
+       "{{ color }}": {{ flat.variables[option[:-5] ~ color].binding.Literal.value.String | tojson }}
+          {%- endfor %}
+        {%- endif %}}{% if not loop.last %},{% endif %}
       {%- endfor %}
     ]
     {%- endif %}
