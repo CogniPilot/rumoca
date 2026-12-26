@@ -868,6 +868,9 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             Builtin::Exp | Builtin::Log => {
                 self.differentiate_exponential(builtin, arguments, order, provenance)
             }
+            Builtin::Atan | Builtin::Tanh => {
+                self.differentiate_atan_or_tanh(builtin, arguments, order, provenance)
+            }
             Builtin::Atan2 => self.differentiate_atan2_builtin(arguments, order, provenance),
             Builtin::LinearSolve => self.differentiate_linear_solve(arguments, order, provenance),
             Builtin::Smooth => self.differentiate_smooth(arguments, order, provenance),

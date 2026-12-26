@@ -1,8 +1,96 @@
 //! MLS §§10.4.4, 10.5, 10.7: field projection distributes over record
 //! array construction and concatenation, retaining the field's trailing axes.
 
-use super::KnownFlatVars;
-use rumoca_core::{BuiltinFunction, DefId, Expression, Literal, Span};
+use super::{
+    KnownFlatVars, derivatives,
+    occurrence_graph::{OccurrenceGraph, PathCursor},
+};
+use rumoca_core::{BuiltinFunction, DefId, Expression, InstanceId, Literal, Span, Subscript};
+use rumoca_ir_flat as flat;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// An array of records can own one tensor per field. This representation
+/// has a single occurrence for the entire field, unlike an array of
+/// components with a separate occurrence for each element.
+#[derive(Default)]
+pub(super) struct RecordFields {
+    empty: FxHashSet<(InstanceId, DefId)>,
+    retained: FxHashMap<(InstanceId, DefId), (InstanceId, usize)>,
+}
+
+impl RecordFields {
+    pub(super) fn new(
+        model: &flat::Model,
+        occurrences: &OccurrenceGraph,
+        variables: &FxHashMap<InstanceId, derivatives::Variable>,
+    ) -> Self {
+        let mut fields = Self::default();
+        for record in model
+            .record_instances
+            .values()
+            .filter(|r| !r.dims.is_empty())
+        {
+            let Some(layout) = model.record_types.get(&record.type_def_id) else {
+                continue;
+            };
+            for field in &layout.fields {
+                let key = (record.instance_id, field.def_id);
+                if record.dims == [0] {
+                    fields.empty.insert(key);
+                    continue;
+                }
+                let Some(PathCursor::At(id)) = occurrences.select_member(
+                    PathCursor::At(record.instance_id),
+                    field.def_id,
+                    &[],
+                ) else {
+                    continue;
+                };
+                let Some(variable) = variables
+                    .get(&id)
+                    .and_then(|v| model.variables.get(v.reference.var_name()))
+                else {
+                    continue;
+                };
+                if variable
+                    .dims
+                    .iter()
+                    .eq(record.dims.iter().chain(&field.dims))
+                {
+                    fields.retained.insert(key, (id, record.dims.len()));
+                }
+            }
+        }
+        fields
+    }
+}
+
+fn project_element(
+    record: &Expression,
+    indices: &[Subscript],
+    field: DefId,
+    span: Span,
+    known: &KnownFlatVars,
+) -> Option<Expression> {
+    let Expression::VarRef {
+        name, subscripts, ..
+    } = record
+    else {
+        return None;
+    };
+    let &(id, rank) = known
+        .record_fields
+        .retained
+        .get(&(name.instance_id()?, field))?;
+    if !subscripts.is_empty() || indices.len() != rank {
+        return None;
+    }
+    Some(Expression::VarRef {
+        name: known.by_occurrence.get(&id)?.reference.clone(),
+        subscripts: indices.to_vec(),
+        span,
+    })
+}
 
 pub(super) fn project(
     base: &Expression,
@@ -18,6 +106,9 @@ pub(super) fn project(
         span,
     };
     match base {
+        Expression::Index {
+            base, subscripts, ..
+        } => project_element(base, subscripts, field_def_id, span, known),
         Expression::Array { elements, kind, .. } if !elements.is_empty() => {
             Some(Expression::Array {
                 elements: elements.iter().map(project).collect(),
@@ -70,5 +161,5 @@ fn empty_vector_field(expression: &Expression, field: DefId, known: &KnownFlatVa
     subscripts.is_empty()
         && name
             .instance_id()
-            .is_some_and(|instance| known.empty_record_fields.contains(&(instance, field)))
+            .is_some_and(|instance| known.record_fields.empty.contains(&(instance, field)))
 }

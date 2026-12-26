@@ -2,6 +2,111 @@ use rumoca::Compiler;
 use rumoca_sim::{SimOptions, SimSolverMode, simulate_dae_with_diagnostics};
 
 #[test]
+fn atan_and_tanh_constraints_preserve_velocity_and_acceleration() {
+    for function in ["atan", "tanh"] {
+        let source = format!(
+            r#"
+model Curved
+  Real h(start=0.5, fixed=true, stateSelect=StateSelect.always);
+  Real v(start=-1, fixed=true, stateSelect=StateSelect.always);
+  Real y;
+  Real rate;
+  Real acceleration;
+equation
+  der(h) = v;
+  der(v) = 1;
+  y = {function}(h);
+  rate = der(y);
+  acceleration = der(rate);
+end Curved;
+"#
+        );
+        let compiled = Compiler::new()
+            .model("Curved")
+            .compile_str(&source, "Curved.mo")
+            .unwrap();
+        let result = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 0.5,
+                dt: Some(0.05),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (row, &time) in result.times.iter().enumerate() {
+            let v = time - 1.0;
+            let h = 0.5 * v * v;
+            let (rate, acceleration) = if function == "atan" {
+                let g = 1.0 / (1.0 + h * h);
+                (v * g, g - 2.0 * h * (v * g).powi(2))
+            } else {
+                let g = 1.0 / h.cosh().powi(2);
+                (v * g, g - 2.0 * h.tanh() * v * v * g)
+            };
+            for (name, expected) in [("rate", rate), ("acceleration", acceleration)] {
+                let column = result.names.iter().position(|n| n == name).unwrap();
+                let actual = result.data[column][row];
+                assert!(
+                    (actual - expected).abs() < 1e-4,
+                    "{function} {name} at {time}: {actual} != {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn clipped_argument_has_zero_rate_outside_both_active_branches() {
+    let source = r#"
+model Clipped
+  Real h(start=0, fixed=true);
+  Real z;
+  Real r;
+  Real f;
+  Real rate;
+equation
+  der(h) = 1;
+  z = if h < 0.2 then 0.2 elseif h > 0.8 then 0.8 else h;
+  r = atan(z);
+  f = tanh(z-1);
+  rate = if h < 0.5 then der(r) else der(f);
+end Clipped;
+"#;
+    let compiled = Compiler::new()
+        .model("Clipped")
+        .compile_str(source, "Clipped.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let column = result.names.iter().position(|n| n == "rate").unwrap();
+    for (time, expected) in [
+        (0.1, 0.0),
+        (0.3, 1.0 / 1.09),
+        (0.6, 1.0 / 0.4_f64.cosh().powi(2)),
+        (0.9, 0.0),
+    ] {
+        let row = result
+            .times
+            .iter()
+            .position(|t| (t - time).abs() < 1e-8)
+            .unwrap();
+        let actual = result.data[column][row];
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "rate at {time}: {actual} != {expected}"
+        );
+    }
+}
+
+#[test]
 fn atan2_constraint_preserves_angular_acceleration() {
     check_angular_motion(0.0, false);
 }

@@ -13,9 +13,11 @@
 //! variables — before, and independently of, any name shortening.
 
 use super::*;
+use derivatives::derivative_of_collapsed;
 use rumoca_core::{ExpressionRewriter, StatementRewriter};
 
 mod aggregate_projection;
+mod derivatives;
 mod equation_shapes;
 
 pub(crate) fn collapse_index_refs_to_known_varrefs(
@@ -206,37 +208,6 @@ fn collapse_index_statements(
     }
 }
 
-/// `der` of a collapsed operand. The derivative of an array is the array of
-/// its elements' derivatives (MLS §3.7.4.2), so `der` distributes over an
-/// array constructor. That covers a constructor the model writes
-/// (`der({x, y})`) and a reference through an array of components
-/// (`mediums.h`), which names no single variable and collapses to the array
-/// of the elements' variables.
-fn derivative_of_collapsed(
-    operand: rumoca_core::Expression,
-    span: rumoca_core::Span,
-) -> rumoca_core::Expression {
-    match operand {
-        rumoca_core::Expression::Array {
-            elements,
-            kind,
-            span: array_span,
-        } => rumoca_core::Expression::Array {
-            elements: elements
-                .into_iter()
-                .map(|element| derivative_of_collapsed(element, span))
-                .collect(),
-            kind,
-            span: array_span,
-        },
-        operand => rumoca_core::Expression::BuiltinCall {
-            function: rumoca_core::BuiltinFunction::Der,
-            args: vec![operand],
-            span,
-        },
-    }
-}
-
 fn collapse_index_expr(
     expr: &mut rumoca_core::Expression,
     known_flat_vars: &KnownFlatVars,
@@ -258,12 +229,10 @@ struct KnownFlatVars {
     names: rustc_hash::FxHashMap<rumoca_core::VarNameId, rumoca_core::Reference>,
     record_instances: rustc_hash::FxHashMap<rumoca_core::VarNameId, rumoca_core::Reference>,
     /// Flat variables keyed by the exact occurrence they materialize.
-    by_occurrence: rustc_hash::FxHashMap<rumoca_core::InstanceId, rumoca_core::Reference>,
+    by_occurrence: rustc_hash::FxHashMap<rumoca_core::InstanceId, derivatives::Variable>,
     /// Scalarized record containers keyed by the exact occurrence they hold.
     records_by_occurrence: rustc_hash::FxHashMap<rumoca_core::InstanceId, rumoca_core::Reference>,
-    /// Fields of typed zero-length record vectors, which contribute no elements
-    /// when their containing vector is concatenated (MLS §10.7).
-    empty_record_fields: rustc_hash::FxHashSet<(rumoca_core::InstanceId, rumoca_core::DefId)>,
+    record_fields: aggregate_projection::RecordFields,
     /// Exact containment graph the reference paths are resolved against.
     occurrences: occurrence_graph::OccurrenceGraph,
     /// Compile-time integer values of `constant`/`parameter` variables, used to
@@ -286,7 +255,7 @@ impl KnownFlatVars {
                 let component_ref = var.component_ref.clone()?;
                 Some((
                     name,
-                    var.instance_id,
+                    var,
                     rumoca_core::Reference::with_component_reference(name.as_str(), component_ref)
                         .with_instance_id(var.instance_id),
                 ))
@@ -296,7 +265,12 @@ impl KnownFlatVars {
             .map(|(name, _, reference)| (name.id(), reference))
             .collect();
         let by_occurrence = variable_references()
-            .map(|(_, instance_id, reference)| (instance_id, reference))
+            .map(|(_, var, reference)| {
+                (
+                    var.instance_id,
+                    derivatives::Variable::new(flat, var, reference),
+                )
+            })
             .collect();
         let record_references = || {
             flat.record_instances.iter().map(|(name, record)| {
@@ -344,28 +318,16 @@ impl KnownFlatVars {
                     .map(|values| (name.as_str().to_string(), values))
             })
             .collect();
+        let occurrences = occurrence_graph::OccurrenceGraph::build(flat);
+        let record_fields =
+            aggregate_projection::RecordFields::new(flat, &occurrences, &by_occurrence);
         Self {
             names,
             record_instances,
             by_occurrence,
             records_by_occurrence,
-            empty_record_fields: flat
-                .record_instances
-                .values()
-                .filter(|record| record.dims == [0])
-                .flat_map(|record| {
-                    flat.record_types
-                        .get(&record.type_def_id)
-                        .into_iter()
-                        .flat_map(move |layout| {
-                            layout
-                                .fields
-                                .iter()
-                                .map(move |field| (record.instance_id, field.def_id))
-                        })
-                })
-                .collect(),
-            occurrences: occurrence_graph::OccurrenceGraph::build(flat),
+            record_fields,
+            occurrences,
             integer_values,
             integer_values_by_occurrence,
             integer_vectors,
@@ -467,6 +429,7 @@ impl KnownFlatVars {
         let reference = self
             .by_occurrence
             .get(&instance_id)
+            .map(|variable| &variable.reference)
             .or_else(|| self.records_by_occurrence.get(&instance_id))?;
         Some(rumoca_core::Expression::VarRef {
             name: reference.clone(),
@@ -593,7 +556,7 @@ impl KnownFlatVars {
         let occurrence_graph::PathCursor::At(instance_id) = cursor else {
             return None;
         };
-        let reference = self.by_occurrence.get(&instance_id)?;
+        let reference = &self.by_occurrence.get(&instance_id)?.reference;
         Some(rumoca_core::Expression::VarRef {
             name: reference.clone(),
             subscripts: subscripts.to_vec(),
@@ -670,7 +633,11 @@ impl ExpressionRewriter for CollapseIndexRewriter<'_> {
         } = expr
             && let [operand] = args.as_slice()
         {
-            return derivative_of_collapsed(self.rewrite_expression(operand), *span);
+            return derivative_of_collapsed(
+                self.rewrite_expression(operand),
+                *span,
+                self.known_flat_vars,
+            );
         }
         if let rumoca_core::Expression::VarRef {
             name,
