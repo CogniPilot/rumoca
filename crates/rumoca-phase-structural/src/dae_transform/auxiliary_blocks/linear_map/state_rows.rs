@@ -22,26 +22,32 @@ pub(in crate::dae_transform) fn derive_state_blocks(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
 ) -> Vec<Arc<AuxiliaryBlock>> {
+    let mut candidates = view
+        .variables()
+        .filter_map(|(id, variable)| {
+            let [extent] = variable.value_type().dimensions() else {
+                return None;
+            };
+            (variable.role() == dae::VariableRole::State
+                && variable.state_select() != StateSelect::Always
+                && variable.value_type().scalar_type() == dae::ScalarType::Real
+                && *extent != 0)
+                .then_some((id.index(), *extent))
+        })
+        .peekable();
+    if candidates.peek().is_none() {
+        return Vec::new();
+    }
     let mut sources = MaterializedSources::new(view, facts);
     let residuals = view
         .continuous_owners()
         .flat_map(super::source_residuals)
         .collect::<Vec<_>>();
     let relevance = ResidualRelevance::record(&mut sources, &residuals);
-    view.variables()
-        .filter_map(|(id, variable)| {
-            let [extent] = variable.value_type().dimensions() else {
-                return None;
-            };
-            if variable.role() != dae::VariableRole::State
-                || variable.state_select() == StateSelect::Always
-                || variable.value_type().scalar_type() != dae::ScalarType::Real
-                || *extent == 0
-            {
-                return None;
-            }
-            let residuals = relevance.residuals_for(id.index(), &residuals);
-            derive_block(&mut sources, id.index(), *extent, &residuals).map(Arc::new)
+    candidates
+        .filter_map(|(state, extent)| {
+            let residuals = relevance.residuals_for(state, &residuals);
+            derive_block(&mut sources, state, extent, &residuals).map(Arc::new)
         })
         .collect()
 }

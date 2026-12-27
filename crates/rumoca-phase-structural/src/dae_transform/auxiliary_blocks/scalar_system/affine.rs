@@ -1,6 +1,6 @@
-//! Exact scalar affine decomposition over a closed arithmetic profile.
+//! Postorder proof of the scalar affine residuals admitted by one source.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -15,244 +15,231 @@ pub(super) struct AffineExpression {
     pub(super) offset: TensorExpression,
 }
 
-pub(super) struct AffineProof<'dae, 'facts, 'sources> {
-    view: dae::DaeView<'dae>,
-    sources: &'sources mut MaterializedSources<'dae, 'facts>,
-    /// Per expression ordinal: not yet proved (`None`), not affine
-    /// (`Some(None)`), or its shared decomposition.
-    cache: Vec<Option<Option<Rc<AffineExpression>>>>,
+/// The keys of the coefficient map, even for terms whose coefficients cancel.
+/// Constants and single-coordinate reads need no allocation.
+#[derive(Clone)]
+enum Terms {
+    Empty,
+    One(u32),
+    Many(Rc<[u32]>),
 }
 
-impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
-    pub(super) fn new(sources: &'sources mut MaterializedSources<'dae, 'facts>) -> Self {
-        Self {
-            view: sources.view,
-            cache: vec![None; sources.view.expression_count()],
-            sources,
+impl Terms {
+    fn keys(&self) -> &[u32] {
+        match self {
+            Self::Empty => &[],
+            Self::One(key) => std::slice::from_ref(key),
+            Self::Many(keys) => keys,
         }
     }
 
-    pub(super) fn expression(&mut self, root: dae::ExprId<'dae>) -> Option<AffineExpression> {
-        let mut pending = vec![(root, false)];
-        while let Some((expression, operands_ready)) = pending.pop() {
-            if self.cache[expression.index() as usize].is_some() {
-                continue;
+    fn combine(&self, operator: dae::BinaryOperator, rhs: &Self) -> Option<Self> {
+        match (self, rhs) {
+            (Self::Empty, _) => Some(rhs.clone()),
+            (_, Self::Empty) => Some(self.clone()),
+            _ if operator == dae::BinaryOperator::Multiply => None,
+            _ if self.keys() == rhs.keys() => Some(self.clone()),
+            _ => {
+                let mut keys = Vec::with_capacity(self.keys().len() + rhs.keys().len());
+                keys.extend_from_slice(self.keys());
+                keys.extend_from_slice(rhs.keys());
+                keys.sort_unstable();
+                keys.dedup();
+                Some(Self::Many(keys.into()))
             }
-            let node = self.view.expression(expression).unwrap();
-            if !node.value_type().is_scalar() || node.binder_domain().is_some() {
-                self.cache[expression.index() as usize] = Some(None);
-                continue;
-            }
-            if !operands_ready {
-                pending.push((expression, true));
-                match node.operation() {
-                    dae::ExpressionOperation::Unary {
-                        operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
-                        operand,
-                    } => pending.push((operand, false)),
-                    dae::ExpressionOperation::Binary {
-                        operator:
-                            dae::BinaryOperator::Add
-                            | dae::BinaryOperator::Subtract
-                            | dae::BinaryOperator::Multiply,
-                        lhs,
-                        rhs,
-                    } => pending.extend([(rhs, false), (lhs, false)]),
-                    _ => (),
-                }
-                continue;
-            }
-            let value = self
-                .operation(expression, node.operation())
-                .map(|value| Rc::new(value.shared(expression.index())));
-            self.cache[expression.index() as usize] = Some(value);
         }
-        self.proved(root)
-            .map(|value| AffineExpression::clone(&value))
     }
+}
 
-    /// The decomposition already proved for `expression`, if it is affine.
-    /// The walk proves every operand before the expression that reads it, so
-    /// a slot read here has always been proved.
-    fn proved(&self, expression: dae::ExprId<'dae>) -> Option<Rc<AffineExpression>> {
-        let slot = &self.cache[expression.index() as usize];
-        debug_assert!(slot.is_some(), "an operand is proved before its reader");
-        slot.clone().flatten()
-    }
+#[derive(Clone, Copy)]
+enum Operation<'dae> {
+    Terminal(Option<u32>),
+    Sign(dae::UnaryOperator, dae::ExprId<'dae>),
+    Binary(dae::BinaryOperator, dae::ExprId<'dae>, dae::ExprId<'dae>),
+}
 
-    fn operation(
-        &mut self,
-        expression: dae::ExprId<'dae>,
-        operation: dae::ExpressionOperation<'dae>,
-    ) -> Option<AffineExpression> {
-        match operation {
+impl<'dae> Operation<'dae> {
+    fn read(view: dae::DaeView<'dae>, id: dae::ExprId<'dae>) -> Option<Self> {
+        let node = view.expression(id)?;
+        if !node.value_type().is_scalar() || node.binder_domain().is_some() {
+            return None;
+        }
+        Some(match node.operation() {
             dae::ExpressionOperation::Unary {
-                operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
+                operator: operator @ (dae::UnaryOperator::Plus | dae::UnaryOperator::Negate),
                 operand,
-            } => {
-                let value = self.proved(operand)?;
-                if matches!(
-                    operation,
-                    dae::ExpressionOperation::Unary {
-                        operator: dae::UnaryOperator::Negate,
-                        ..
-                    }
-                ) {
-                    Some(value.scale(&TensorExpression::Negate(Box::new(TensorExpression::One))))
-                } else {
-                    Some(AffineExpression::clone(&value))
-                }
+            } => Self::Sign(operator, operand),
+            dae::ExpressionOperation::Binary {
+                operator:
+                    operator @ (dae::BinaryOperator::Add
+                    | dae::BinaryOperator::Subtract
+                    | dae::BinaryOperator::Multiply),
+                lhs,
+                rhs,
+            } => Self::Binary(operator, lhs, rhs),
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) => {
+                let declaration = view.variable(variable.into())?;
+                Self::Terminal(
+                    (declaration.value_type().scalar_type() == dae::ScalarType::Real
+                        && declaration.variability() == dae::ExpressionVariability::Continuous)
+                        .then_some(variable.index()),
+                )
             }
-            dae::ExpressionOperation::Binary { operator, lhs, rhs }
-                if matches!(
-                    operator,
-                    dae::BinaryOperator::Add
-                        | dae::BinaryOperator::Subtract
-                        | dae::BinaryOperator::Multiply
-                ) =>
-            {
-                let lhs = self.proved(lhs)?;
-                let rhs = self.proved(rhs)?;
+            _ => Self::Terminal(None),
+        })
+    }
+
+    fn operands(self, mut mark: impl FnMut(dae::ExprId<'dae>)) {
+        match self {
+            Self::Terminal(_) => (),
+            Self::Sign(_, value) => mark(value),
+            Self::Binary(_, lhs, rhs) => {
+                mark(rhs);
+                mark(lhs);
+            }
+        }
+    }
+
+    fn support(self, earlier: &[Option<Terms>], materialized: bool) -> Option<Terms> {
+        let read = |id: dae::ExprId<'_>| earlier[id.index() as usize].as_ref();
+        match self {
+            Self::Terminal(_) if materialized => Some(Terms::Empty),
+            Self::Terminal(variable) => variable.map(Terms::One),
+            Self::Sign(_, operand) => read(operand).cloned(),
+            Self::Binary(operator, lhs, rhs) => read(lhs)?.combine(operator, read(rhs)?),
+        }
+    }
+}
+
+struct Step<'dae> {
+    id: dae::ExprId<'dae>,
+    operation: Operation<'dae>,
+}
+
+/// One dependency order for all residuals in the immutable source. A repeated
+/// pass can change the materialization of a terminal, never the order, shapes,
+/// or operation of any node.
+pub(super) struct AffinePlan<'dae> {
+    steps: Vec<Step<'dae>>,
+    supports: Vec<Option<Terms>>,
+}
+
+impl<'dae> AffinePlan<'dae> {
+    pub(super) fn new(view: dae::DaeView<'dae>, roots: &[dae::ExprId<'dae>]) -> Self {
+        let mut steps = Vec::new();
+        let mut done = vec![false; view.expression_count()];
+        let mut pending: Vec<_> = roots.iter().rev().map(|&root| (root, None)).collect();
+        while let Some((id, ready)) = pending.pop() {
+            let slot = &mut done[id.index() as usize];
+            if *slot {
+                continue;
+            }
+            if let Some(operation) = ready {
+                steps.push(Step { id, operation });
+                *slot = true;
+            } else if let Some(operation) = Operation::read(view, id) {
+                pending.push((id, Some(operation)));
+                operation.operands(|operand| pending.push((operand, None)));
+            } else {
+                *slot = true;
+            }
+        }
+        Self {
+            steps,
+            supports: vec![None; view.expression_count()],
+        }
+    }
+
+    pub(super) fn refresh(&mut self, sources: &mut MaterializedSources<'dae, '_>) {
+        let mut changed = vec![false; self.supports.len()];
+        for &Step { id, operation } in &self.steps {
+            let index = id.index() as usize;
+            let terminal = matches!(operation, Operation::Terminal(_));
+            let mut affected = terminal;
+            operation.operands(|operand| affected |= changed[operand.index() as usize]);
+            if !affected {
+                continue;
+            }
+            let materialized = terminal && sources.can_materialize(id.index());
+            let value = operation.support(&self.supports, materialized);
+            changed[index] =
+                value.as_ref().map(Terms::keys) != self.supports[index].as_ref().map(Terms::keys);
+            self.supports[index] = value;
+        }
+    }
+
+    pub(super) fn support(&self, id: dae::ExprId<'dae>) -> Option<&[u32]> {
+        self.supports[id.index() as usize].as_ref().map(Terms::keys)
+    }
+
+    /// Only the dependencies of the selected square blocks need coefficients.
+    pub(super) fn coefficients(
+        &self,
+        roots: impl Iterator<Item = dae::ExprId<'dae>>,
+    ) -> Vec<Option<Box<AffineExpression>>> {
+        let mut needed = vec![false; self.supports.len()];
+        for root in roots {
+            needed[root.index() as usize] = true;
+        }
+        for step in self.steps.iter().rev() {
+            if needed[step.id.index() as usize] {
+                step.operation
+                    .operands(|operand| needed[operand.index() as usize] = true);
+            }
+        }
+        let mut values = vec![None; self.supports.len()];
+        for step in &self.steps {
+            let index = step.id.index() as usize;
+            if !needed[index] {
+                continue;
+            }
+            if let Some(value) = step.decompose(&values, self.support(step.id)) {
+                debug_assert!(
+                    self.support(step.id)
+                        .is_some_and(|terms| terms.iter().eq(value.terms.keys()))
+                );
+                values[index] = Some(Box::new(value.shared(step.id.index())));
+            }
+        }
+        values
+    }
+}
+
+impl Step<'_> {
+    fn decompose(
+        &self,
+        earlier: &[Option<Box<AffineExpression>>],
+        support: Option<&[u32]>,
+    ) -> Option<AffineExpression> {
+        let read = |id: dae::ExprId<'_>| earlier[id.index() as usize].as_deref();
+        let support = support?;
+        match self.operation {
+            Operation::Terminal(_) => match support {
+                [] => Some(constant(self.id)),
+                &[variable] => Some(AffineExpression {
+                    terms: BTreeMap::from([(variable, TensorExpression::One)]),
+                    offset: zero(),
+                }),
+                _ => None,
+            },
+            Operation::Sign(dae::UnaryOperator::Negate, operand) => Some(
+                read(operand)?.scale(&TensorExpression::Negate(Box::new(TensorExpression::One))),
+            ),
+            Operation::Sign(_, operand) => read(operand).cloned(),
+            Operation::Binary(operator, lhs, rhs) => {
+                let lhs = read(lhs)?;
+                let rhs = read(rhs)?;
                 if lhs.terms.is_empty() && rhs.terms.is_empty() {
-                    return Some(constant(expression));
+                    return Some(constant(self.id));
                 }
                 match operator {
                     dae::BinaryOperator::Multiply if lhs.terms.is_empty() => {
                         Some(rhs.scale(&lhs.offset))
                     }
-                    dae::BinaryOperator::Multiply if rhs.terms.is_empty() => {
-                        Some(lhs.scale(&rhs.offset))
-                    }
-                    dae::BinaryOperator::Multiply => None,
-                    _ => Some(lhs.sum(operator, &rhs)),
+                    dae::BinaryOperator::Multiply => Some(lhs.scale(&rhs.offset)),
+                    _ => Some(lhs.sum(operator, rhs)),
                 }
             }
-            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable))
-                if !self.sources.can_materialize(expression.index()) =>
-            {
-                let declaration = self.view.variable(variable.into())?;
-                (declaration.value_type().scalar_type() == dae::ScalarType::Real
-                    && declaration.variability() == dae::ExpressionVariability::Continuous)
-                    .then(|| AffineExpression {
-                        terms: BTreeMap::from([(variable.index(), TensorExpression::One)]),
-                        offset: zero(),
-                    })
-            }
-            _ => self
-                .sources
-                .can_materialize(expression.index())
-                .then(|| constant(expression)),
-        }
-    }
-}
-
-/// The variables an [`AffineProof`] decomposition would carry terms for,
-/// proved without building their coefficients: `None` where the proof finds
-/// the expression not affine, otherwise exactly the keys of its `terms`.
-///
-/// It walks and consults the sources in the proof's own order, so a proof run
-/// after it over the same rows meets only settled materialization answers.
-pub(super) struct AffineSupport<'dae, 'facts, 'sources> {
-    view: dae::DaeView<'dae>,
-    sources: &'sources mut MaterializedSources<'dae, 'facts>,
-    cache: Vec<Option<Option<Rc<BTreeSet<u32>>>>>,
-}
-
-impl<'dae, 'facts, 'sources> AffineSupport<'dae, 'facts, 'sources> {
-    pub(super) fn new(sources: &'sources mut MaterializedSources<'dae, 'facts>) -> Self {
-        Self {
-            view: sources.view,
-            cache: vec![None; sources.view.expression_count()],
-            sources,
-        }
-    }
-
-    /// The affine support of `root`, by the walk [`AffineProof::expression`]
-    /// takes.
-    pub(super) fn expression(&mut self, root: dae::ExprId<'dae>) -> Option<Rc<BTreeSet<u32>>> {
-        let mut pending = vec![(root, false)];
-        while let Some((expression, operands_ready)) = pending.pop() {
-            if self.cache[expression.index() as usize].is_some() {
-                continue;
-            }
-            let node = self.view.expression(expression).unwrap();
-            if !node.value_type().is_scalar() || node.binder_domain().is_some() {
-                self.cache[expression.index() as usize] = Some(None);
-                continue;
-            }
-            if !operands_ready {
-                pending.push((expression, true));
-                match node.operation() {
-                    dae::ExpressionOperation::Unary {
-                        operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
-                        operand,
-                    } => pending.push((operand, false)),
-                    dae::ExpressionOperation::Binary {
-                        operator:
-                            dae::BinaryOperator::Add
-                            | dae::BinaryOperator::Subtract
-                            | dae::BinaryOperator::Multiply,
-                        lhs,
-                        rhs,
-                    } => pending.extend([(rhs, false), (lhs, false)]),
-                    _ => (),
-                }
-                continue;
-            }
-            let value = self.operation(expression, node.operation());
-            self.cache[expression.index() as usize] = Some(value);
-        }
-        self.proved(root)
-    }
-
-    fn proved(&self, expression: dae::ExprId<'dae>) -> Option<Rc<BTreeSet<u32>>> {
-        let slot = &self.cache[expression.index() as usize];
-        debug_assert!(slot.is_some(), "an operand is proved before its reader");
-        slot.clone().flatten()
-    }
-
-    /// [`AffineProof::operation`]'s cases, keeping only which variables carry
-    /// a term: a sum carries both sides' terms, and a product is affine only
-    /// when one side has none.
-    fn operation(
-        &mut self,
-        expression: dae::ExprId<'dae>,
-        operation: dae::ExpressionOperation<'dae>,
-    ) -> Option<Rc<BTreeSet<u32>>> {
-        match operation {
-            dae::ExpressionOperation::Unary {
-                operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
-                operand,
-            } => self.proved(operand),
-            dae::ExpressionOperation::Binary { operator, lhs, rhs }
-                if matches!(
-                    operator,
-                    dae::BinaryOperator::Add
-                        | dae::BinaryOperator::Subtract
-                        | dae::BinaryOperator::Multiply
-                ) =>
-            {
-                let lhs = self.proved(lhs)?;
-                let rhs = self.proved(rhs)?;
-                match operator {
-                    _ if rhs.is_empty() => Some(lhs),
-                    _ if lhs.is_empty() => Some(rhs),
-                    dae::BinaryOperator::Multiply => None,
-                    _ => Some(Rc::new(lhs.union(&rhs).copied().collect())),
-                }
-            }
-            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable))
-                if !self.sources.can_materialize(expression.index()) =>
-            {
-                let declaration = self.view.variable(variable.into())?;
-                (declaration.value_type().scalar_type() == dae::ScalarType::Real
-                    && declaration.variability() == dae::ExpressionVariability::Continuous)
-                    .then(|| Rc::new(BTreeSet::from([variable.index()])))
-            }
-            _ => self
-                .sources
-                .can_materialize(expression.index())
-                .then(|| Rc::new(BTreeSet::new())),
         }
     }
 }
@@ -315,3 +302,6 @@ impl AffineExpression {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
