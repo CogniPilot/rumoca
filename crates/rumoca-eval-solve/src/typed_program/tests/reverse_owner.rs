@@ -2,6 +2,8 @@
 //! identity `λᵀ(J v) = (Jᵀλ)ᵀ v` against the directional owner, its primal
 //! outputs, its kink rules, and its admission.
 
+mod slices;
+
 use super::*;
 use crate::reverse::eval_pure_call_reverse;
 use rumoca_ir_solve::{SolveOperation, SolveSlotAccess, SolveStorageClass};

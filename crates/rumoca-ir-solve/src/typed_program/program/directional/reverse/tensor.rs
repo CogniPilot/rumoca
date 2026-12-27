@@ -81,6 +81,27 @@ impl<'program> ReverseBuilder<'_, 'program> {
                 self.builder
                     .construct_aggregate(&elements, dimensions, provenance)
             }
+            SolveOperation::ProjectSlice {
+                destination,
+                aggregate,
+                origin,
+            } => {
+                let shape = self.type_of(*destination).dimensions().to_vec();
+                let source = self.value(*aggregate, provenance)?;
+                self.builder
+                    .project_slice(source, origin.to_vec(), shape, provenance)
+            }
+            SolveOperation::UpdateSlice {
+                aggregate,
+                value,
+                origin,
+                ..
+            } => {
+                let source = self.value(*aggregate, provenance)?;
+                let written = self.value(*value, provenance)?;
+                self.builder
+                    .update_slice(source, written, origin.to_vec(), provenance)
+            }
             SolveOperation::ProjectView {
                 aggregate, axes, ..
             } => {
@@ -165,6 +186,44 @@ impl<'program> ReverseBuilder<'_, 'program> {
             }
             SolveOperation::ConstructAggregate { elements, .. } => {
                 self.pull_back_construct(elements, destination, cotangent, provenance)
+            }
+            SolveOperation::ProjectSlice {
+                aggregate, origin, ..
+            } => {
+                // Contributions can overlap, even if no two forward stores do.
+                let current = self.adjoint_or_zero(*aggregate, provenance)?;
+                let shape = self.type_of(destination).dimensions().to_vec();
+                let part =
+                    self.builder
+                        .project_slice(current, origin.to_vec(), shape, provenance)?;
+                let sum =
+                    self.builder
+                        .binary(SolveBinaryOperator::Add, part, cotangent, provenance)?;
+                let updated =
+                    self.builder
+                        .update_slice(current, sum, origin.to_vec(), provenance)?;
+                self.replace_adjoint(*aggregate, updated);
+                Ok(())
+            }
+            SolveOperation::UpdateSlice {
+                aggregate,
+                value,
+                origin,
+                ..
+            } => {
+                let shape = self.type_of(*value);
+                let part = self.builder.project_slice(
+                    cotangent,
+                    origin.to_vec(),
+                    shape.dimensions().to_vec(),
+                    provenance,
+                )?;
+                self.accumulate(*value, part, provenance)?;
+                let zero = self.zero(&shape, provenance)?;
+                let cleared =
+                    self.builder
+                        .update_slice(cotangent, zero, origin.to_vec(), provenance)?;
+                self.accumulate(*aggregate, cleared, provenance)
             }
             SolveOperation::ProjectView {
                 aggregate, axes, ..

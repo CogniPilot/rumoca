@@ -47,7 +47,7 @@
 //! map that gathers one element of a capture per iteration costs O(1) per
 //! iteration in that capture's adjoint.
 //!
-//! - **`Select`, broadcasts, `Cross`, aggregate construction, views and
+//! - **`Select`, broadcasts, `Cross`, aggregate construction, slices, views and
 //!   element updates** use their linear adjoints (`tensor`), with a guard for
 //!   the zero an untaken `Select` operand receives.
 //! - **`Call`**: the callee's body is inlined as a nested sweep (`inlined`).
@@ -216,6 +216,12 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                 | SolveOperation::UpdateElement { .. }
                 | SolveOperation::UpdateView { .. }
                 | SolveOperation::Convert { .. }
+                | SolveOperation::ProjectSlice { .. }
+                | SolveOperation::UpdateSlice { .. }
+                | SolveOperation::Native {
+                    body: NativeBody::FusedMultiplyAdd,
+                    ..
+                }
                 | SolveOperation::LinearSolve { .. } => true,
                 SolveOperation::Map { body, .. } => {
                     body.outputs().len() == 1
@@ -787,7 +793,21 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                         .project_element_dynamic(aggregate, &indices, provenance)?,
                 )
             }
+            SolveOperation::Native {
+                body: NativeBody::FusedMultiplyAdd,
+                operands,
+                destinations,
+            } => {
+                let inputs = self.values_of(operands, provenance)?;
+                (
+                    destinations[0],
+                    self.builder
+                        .native(NativeBody::FusedMultiplyAdd, &inputs, provenance)?[0],
+                )
+            }
             SolveOperation::Select { destination, .. }
+            | SolveOperation::ProjectSlice { destination, .. }
+            | SolveOperation::UpdateSlice { destination, .. }
             | SolveOperation::BroadcastBinary { destination, .. }
             | SolveOperation::Cross { destination, .. }
             | SolveOperation::ConstructAggregate { destination, .. }
@@ -1048,7 +1068,23 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 self.replace_adjoint(*aggregate, updated);
                 Ok(())
             }
+            SolveOperation::Native {
+                body: NativeBody::FusedMultiplyAdd,
+                operands,
+                ..
+            } => {
+                // The product shares the directional owner's two partials.
+                // Replay retains the fused primal even at a cancellation.
+                self.pull_back_pointwise_product(
+                    [operands[0], operands[1]],
+                    cotangent,
+                    provenance,
+                )?;
+                self.accumulate(operands[2], cotangent, provenance)
+            }
             SolveOperation::Select { .. }
+            | SolveOperation::ProjectSlice { .. }
+            | SolveOperation::UpdateSlice { .. }
             | SolveOperation::BroadcastBinary { .. }
             | SolveOperation::Cross { .. }
             | SolveOperation::ConstructAggregate { .. }
@@ -1375,7 +1411,14 @@ fn operation_destination(operation: &SolveOperation) -> Option<SolveRegisterId> 
         | SolveOperation::ProjectView { destination, .. }
         | SolveOperation::UpdateElement { destination, .. }
         | SolveOperation::UpdateView { destination, .. }
+        | SolveOperation::ProjectSlice { destination, .. }
+        | SolveOperation::UpdateSlice { destination, .. }
         | SolveOperation::LinearSolve { destination, .. } => Some(*destination),
+        SolveOperation::Native {
+            body: NativeBody::FusedMultiplyAdd,
+            destinations,
+            ..
+        } => destinations.first().copied(),
         _ => None,
     }
 }
