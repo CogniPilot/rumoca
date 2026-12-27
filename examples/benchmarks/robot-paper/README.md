@@ -63,16 +63,37 @@ newer changes. Rerun the acquisition on the publication revision.
   1,326 versus 1,222 (1.085×, 1.057–1.107). All 16 trajectory manifests
   still matched E. Those intervals measure the difference between
   backends, so the change from E to F needs its own paired experiment.
-  Table 5 reports A and B. C through F are follow-ups. Compare backends
+  Replications G and H use CPU cores 12–17 and share the same learner.
+  G permits warp votes on common decisions and leaves the consumer
+  register budget to the compiler (`g1-votes.toml`). H also drops the
+  producer's minimum block count and buffers its full queue
+  (`g1-paired.toml`). Across 4,096 worlds, G measured 495,725 versus
+  449,687 transitions/s (1.102×, paired 95% interval 1.101–1.104).
+  H measured 495,602 versus 447,181 (1.108×, 1.104–1.112). The
+  corresponding one-world ratios were 1.119× and 1.122×. The two
+  Rumoca rates at full width are almost identical. Neither series
+  times the separate simulator-gradient learner.
+  Table 5 reports A and B. C through H are follow-ups. Compare backends
   within a series. Hardware load and the shared learner changed between
   acquisitions, so cross-series differences cannot isolate a layout effect.
 - `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
   captured references and compiled modules. `g1-ppo-checks.tsv` records
   matched SHA-256 digests, including a digest of the whole list of 379
-  files. The two backends in all five series gave the same list for the
-  same width and seed. The summary also records the reward, falls,
-  maximum parameter change and flag count checked across all 40 timed
-  samples for each width and seed.
+  files. The two backends gave the same list for the same width and
+  seed across all eight series. The summary also records the reward,
+  falls, maximum parameter change and flag count checked across the
+  20 timed samples per series, width and seed.
+- `g1-paired-search.tsv` records the separate 16-build tuning run for H.
+  Each proposal in trials 1–15 uses only earlier measurements. The input
+  set comprises three fixed fixtures at each width and six intervals
+  from a separate rollout with seed 991. The reference in row zero uses
+  `g1-jacobian-cache.toml`. The mass product codes 0, 1 and 2 mean packed,
+  sparse panels and cached panels. The two predicted time fractions
+  sum to `predicted_ratio`. The measured ratio uses the uninterrupted
+  graph with interleaved reference replays. Trial 12 measured 0.9353
+  against that reference with worst fixture 0.9527. This is the cost of
+  the physics section on tuning inputs. Use the separate PPO measurements
+  for training throughput.
 - Figure 5 uses `g1-ppo-profile.tsv`. An independent Nsight Systems
   run kept two updates after two warmup updates. Starting at the third
   sampling launch, group the GPU kernel events by function and sum
