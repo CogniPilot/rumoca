@@ -366,23 +366,27 @@ fn a_supplied_vector_component_preserves_the_independent_capacity_balance() {
                 },
             )
             .unwrap();
-            for (row, &time) in trace.times.iter().enumerate() {
-                let value = 293.15 + time / 3.0;
-                for (name, expected) in [
-                    ("x", value),
-                    ("y", value),
-                    ("z", value),
-                    ("v", 1. / 3.),
-                    ("q", 2. / 3.),
-                ] {
-                    let column = trace.names.iter().position(|key| key == name).unwrap();
-                    let actual = trace.data[column][row];
-                    assert!(
-                        (actual - expected).abs() < 1e-7,
-                        "{solver_mode:?} {name}({time}) = {actual}"
-                    );
-                }
-            }
+            check_capacity_balance(&trace, solver_mode);
+        }
+    }
+}
+
+fn check_capacity_balance(trace: &rumoca_sim::SimResult, solver_mode: SimSolverMode) {
+    for (row, &time) in trace.times.iter().enumerate() {
+        let value = 293.15 + time / 3.0;
+        for (name, expected) in [
+            ("x", value),
+            ("y", value),
+            ("z", value),
+            ("v", 1. / 3.),
+            ("q", 2. / 3.),
+        ] {
+            let column = trace.names.iter().position(|key| key == name).unwrap();
+            let actual = trace.data[column][row];
+            assert!(
+                (actual - expected).abs() < 1e-7,
+                "{solver_mode:?} {name}({time}) = {actual}"
+            );
         }
     }
 }
