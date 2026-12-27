@@ -100,6 +100,28 @@ pub(crate) struct Capture {
     pub(crate) cases: [&'static str; 3],
 }
 
+impl Capture {
+    pub(crate) fn check_split_replay(&self, dir: &Path, library: &Path) -> Result<()> {
+        let matches = |key: &str, value: &str| self.meta.get(key).is_some_and(|v| v == value);
+        ensure!(
+            matches("nabla.engine", "g1")
+                && matches("nabla.forward", "split")
+                && matches("nabla.forward_defines", "[]")
+                && matches("nabla.maxcon", "64")
+                && matches("nabla.nefc", "192")
+                && matches("library_sha256", &hash(library)?),
+            "expected the captured G1 split library"
+        );
+        let packed = "model/constants.bin";
+        let bytes = checked_file(dir, &self.hashes, packed)?;
+        ensure!(
+            bytes == 12920 && matches("nabla.consts_sha256", &hash(&dir.join(packed))?),
+            "constants differ from the captured G1 library"
+        );
+        Ok(())
+    }
+}
+
 fn fields(text: &str, header: &str) -> Result<Fields> {
     let mut lines = text.lines();
     ensure!(lines.next() == Some(header), "invalid G1 metadata header");

@@ -409,8 +409,8 @@ impl Timing {
             let sampler = self
                 .sampling
                 .as_ref()
-                .filter(|s| s.learner_inputs().is_some())
-                .ok_or("live recording requires a full default-mode learner witness")?;
+                .filter(|s| s.records_own_trajectory() || s.learner_inputs().is_some())
+                .ok_or("recording requires live sampling or a complete learner witness")?;
             fs::create_dir_all(root.parent().ok_or("missing live directory")?)?;
             fs::create_dir(root)?;
             self.sample(&mut update, capture, true)?;

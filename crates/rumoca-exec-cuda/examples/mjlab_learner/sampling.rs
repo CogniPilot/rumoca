@@ -43,6 +43,7 @@ impl Sampler {
         worlds: usize,
         witness: Option<&Path>,
         seed_only: bool,
+        stream_seed: Option<u32>,
     ) -> Result<Self> {
         let limit = if seed_only {
             MAX_LIVE_WORLDS as usize
@@ -74,7 +75,7 @@ impl Sampler {
             ("mlp_noise", "mlp_permutation", None)
         };
         Ok(Self {
-            seed: seed.unwrap_or(DEFAULT_SEED),
+            seed: seed.or(stream_seed).unwrap_or(DEFAULT_SEED),
             updates,
             seed_only,
             plan,
@@ -186,6 +187,10 @@ impl Sampler {
             .as_ref()
             .filter(|w| w.mode == Comparison::Physics && !atomic)
             .map(|w| w.root.join(format!("update-{:03}", index + 1)))
+    }
+
+    pub(super) fn records_own_trajectory(&self) -> bool {
+        self.seed_only && self.witness.is_none()
     }
 
     pub(super) fn learner_inputs(&self) -> Option<&Path> {

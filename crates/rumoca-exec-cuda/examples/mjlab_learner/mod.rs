@@ -37,7 +37,7 @@ use verify::Checks;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const INPUTS: [u32; 4] = [32, 512, 256, 128];
-const STEPS: usize = 24;
+pub(crate) const STEPS: usize = 24;
 const MINIBATCHES: usize = 4;
 const EPOCHS: usize = 5;
 pub(crate) const MAX_LIVE_WORLDS: u32 = 8192;
@@ -374,6 +374,7 @@ fn check_scalar_rows(worlds: usize, minimum: Option<u32>) -> Result<()> {
 pub(crate) struct Comparison<'a> {
     pub(crate) witness: Option<&'a Path>,
     pub(crate) record_live: Option<&'a Path>,
+    pub(crate) stream_seed: Option<u32>,
 }
 
 pub(crate) fn run(
@@ -385,6 +386,7 @@ pub(crate) fn run(
     Comparison {
         witness,
         record_live,
+        stream_seed,
     }: Comparison<'_>,
     atomic: bool,
 ) -> Result<()> {
@@ -393,8 +395,15 @@ pub(crate) fn run(
     };
     let worlds = world_count(verify::worlds(capture)?, samples, updates, live_worlds)?;
     let seed_only = live_worlds.is_some();
-    if record_live.is_some() && !(seed_only && witness.is_some() && samples == Some(1)) {
-        return Err("live recording needs a sampling witness, live worlds and one sample".into());
+    if stream_seed.is_some() && (!seed_only || witness.is_some()) {
+        return Err(
+            "an independent sampling seed requires live worlds without a replay witness".into(),
+        );
+    }
+    if record_live.is_some()
+        && !(seed_only && samples == Some(1) && (witness.is_some() || stream_seed.is_some()))
+    {
+        return Err("live recording needs a seed or witness, live worlds and one sample".into());
     }
     let libraries = Libraries::open(library)?;
     let scratch = Buffer::matrix(
@@ -449,7 +458,9 @@ pub(crate) fn run(
             })
         }),
         sampling: updates
-            .map(|n| sampling::Sampler::new(driver, build, n, worlds, witness, seed_only))
+            .map(|n| {
+                sampling::Sampler::new(driver, build, n, worlds, witness, seed_only, stream_seed)
+            })
             .transpose()?,
     };
     timing.run(&ops, &blas, modules, capture, task)

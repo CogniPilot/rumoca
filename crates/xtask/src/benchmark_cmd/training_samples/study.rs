@@ -75,13 +75,13 @@ fn plan(path: &Path) -> Result<BTreeMap<u32, BTreeSet<u32>>> {
     Ok(widths)
 }
 
-fn mean(values: &[f64]) -> f64 {
+pub(in crate::benchmark_cmd) fn mean(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / values.len() as f64
 }
 
 // A fixed resampling stream keeps the reported percentiles reproducible.
 // Draw entire paired log ratios. Reject the modulo tail for arbitrary N.
-fn interval(logs: &[f64]) -> [f64; 2] {
+pub(in crate::benchmark_cmd) fn interval(logs: &[f64]) -> [f64; 2] {
     const DRAWS: usize = 20_000;
     let n = logs.len() as u64;
     let mut stream =

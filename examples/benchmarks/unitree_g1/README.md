@@ -1,0 +1,112 @@
+# Unitree G1 with a shared GPU learner
+
+Compare two implementations of forward dynamics inside the same training loop.
+The task is a short flat-ground throughput test. It measures the effect of
+changing physics while retaining the same learner, task, initial parameters,
+sampling stream, resets and precision. It does not measure time to learn to
+walk or gradient propagation through the simulator.
+
+## What runs
+
+[G1WalkingTask.mo](G1WalkingTask.mo) supplies joint targets, reset, observations
+and rewards. The 29 targets are offsets from the home pose. Each command
+lasts four 5 ms physics ticks with up to ten Newton iterations per tick.
+Each environment receives a forward command of 0.5 m/s. Both runs use a
+friction scale of one and zero torso mass-center displacement.
+
+The same Rust CUDA runner calls either the split deployment of
+[G1Tree.mo](G1Tree.mo) or the forward entry point of the pinned
+[NablaEngine G1 implementation](https://github.com/sailab-ai/NablaEngine/tree/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine).
+The external ABI requires a contact output buffer even when only the state
+and counters are consumed. Its optional adjoint tape is disabled. The
+reference library receives the constants that initialized its original JAX
+capture. Use a local, trusted build. The benchmark checks the fixture,
+device, shared library and constant block against the captured metadata.
+
+We reuse the 32-input, 29-action actor and scalar critic from the AgiBot
+learner test as a fixed **initialization**. They have hidden widths of 512,
+256 and 128 with ELU activations. The joint semantics, reward, observation
+mapping and physics come from G1. This is a deliberately controlled
+experiment, separate from upstream imitation learning. No Python process
+sits in either timed loop.
+
+## Reproduce the test
+
+Use the repository root in `nix develop .#ci-template-cuda`. Follow the
+[reference setup](../robot-comparisons.md#reproduce-the-reference-runs)
+for `ENGINE` and `ENGINE_PY`. Use the compiler, toolkit, MSL and library paths
+in [the learner setup](../robot-rl.md#train-an-agibot-velocity-controller).
+Complete its 32-world deterministic policy capture and
+`cuda-mjlab-policy` build. The paths below refer to those outputs. The
+recorded experiment used an RTX 3090, driver 595.71.05, CUDA 13.4.92 for
+the physics and task, NVCC 12.9 for the learner and cuBLASLt 13.
+Choose a fresh output directory each time.
+
+```bash
+out=$(mktemp -d)
+NVCC="$CUDA13/bin/nvcc"
+export CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_PREALLOCATE=false
+for n in 1 4096
+do
+  cargo xtask verify nabla "$ENGINE" "$out/states-$n" --python "$ENGINE_PY" \
+    g1 --worlds "$n"
+done
+cargo xtask verify cuda-g1 "$out/trace" "$out/states-1" --compile-only \
+  --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC"
+cargo xtask verify cuda-g1 "$out/forward" "$out/states-1" --check-only \
+  --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
+  --trace-build "$out/trace" --split --tiled --tree --parallel-build \
+  --deployment examples/benchmarks/robot-paper/data/g1-deployment.toml
+cargo xtask verify cuda-g1-ppo build "$out/task" --compiler "$RUMOCA" \
+  --msl "$MSL_ROOT" --nvcc "$NVCC"
+```
+
+Set `NABLA_SO` to the exact local shared object used by the external
+capture. The experiment used `libdk_g1_sm_86_4427560748d173b970ad.so`
+under `~/.cache/nablaengine/`. Compare its SHA-256 with `library_sha256`
+in `states-1/provenance.tsv`. A different compiler or driver can produce
+a different artifact. Use the one identified by your own capture.
+
+```bash
+for n in 4096 1
+do
+  cargo xtask verify cuda-g1-ppo study "$out/states-$n" "$out/task" \
+    --nabla "$NABLA_SO" --rumoca "$out/forward" \
+    --policy "$BUILD/mlp-replay" --initial "$BUILD/mlp-reference" \
+    --cublaslt "$BLAS/libcublasLt.so.13" --samples 5 --updates 6 \
+    --seeds 101,203,307,409,503,607,709,811 --output "$out/study-$n"
+  cat "$out/study-$n/rates.tsv"
+done
+```
+
+## Interpret the evidence
+
+1. The runner checks a free and two contact inputs against the recorded end
+   of the fourth tick before starting either learner. Use the
+   [forward validation protocol](../robot-comparisons.md#g1-validation-protocol)
+   for checks of each intermediate tick on the fixed replay.
+2. For each seed, two untimed runs capture the 109 fields per world before
+   any episode reset at each control boundary, plus learner tensors. The
+   study requires identical sizes and digests. Each seed gets a separate
+   `identical.tsv`. The raw captures are temporary. To retain one, use
+   `cuda-g1-ppo run` with one engine, `--seed`, `--capture` and the same
+   workload. The runner disables timing while saving a trace.
+3. Separate fresh processes run both orders. Each sample restores the
+   starting conditions and executes six successive updates. Each update
+   includes 24 control decisions per world, returns, five epochs of four
+   minibatches and the optimizer step in every minibatch. The host clock
+   includes GPU submission and completion. It excludes graph setup,
+   restoring the sample, six warmup updates, recording and validation.
+4. `samples.tsv` links each duration to its verification manifest.
+   `inputs.tsv` identifies the measured binaries and initial tensors.
+   `rates.tsv` uses medians within each order and geometric means across
+   orders and seeds. Confidence intervals resample entire paired seeds.
+   Keep clock logs and report any competing activity. The 4,096-world
+   fixture is the larger validated input. GPU capacity was not measured.
+5. Check reward, falls, parameter changes and iteration flags in the logs.
+   An identical trace can still be a poor policy. In these measurements
+   both arms averaged two falls per world across the six updates.
+
+See [the review data](../robot-paper/README.md) for the two measurement
+series. The independent MuJoCo Warp replay changed G1 contact membership,
+so the G1 training table has no Warp ratio.

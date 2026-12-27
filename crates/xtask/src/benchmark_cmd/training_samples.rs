@@ -365,7 +365,7 @@ fn microduck(log: &str, worlds: u64, matched: bool, seed: u32) -> Result<Group> 
     Ok(group)
 }
 
-fn median(times: &[f64]) -> f64 {
+pub(super) fn median(times: &[f64]) -> f64 {
     let mut sorted = times.to_vec();
     sorted.sort_by(f64::total_cmp);
     (sorted[(sorted.len() - 1) / 2] + sorted[sorted.len() / 2]) * 0.5

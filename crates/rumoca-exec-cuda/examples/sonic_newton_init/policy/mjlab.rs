@@ -326,6 +326,7 @@ pub(crate) fn verify_update(
         mjlab_learner::Comparison {
             witness: options.mjlab_check_sampling.as_deref(),
             record_live: options.mjlab_record_live.as_deref(),
+            ..Default::default()
         },
         source.atomic_scatter,
     )?;

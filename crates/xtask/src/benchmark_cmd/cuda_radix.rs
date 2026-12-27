@@ -13,6 +13,7 @@ pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 mod g1;
+mod g1_ppo;
 mod machine_code;
 mod mass_layout;
 mod microduck_policy;
@@ -80,6 +81,9 @@ pub(crate) enum CudaCommand {
     /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
     #[command(name = "cuda-g1")]
     G1(g1::Args),
+    /// Compare live G1 PPO with one common task and learner.
+    #[command(name = "cuda-g1-ppo")]
+    G1Ppo(g1_ppo::Args),
 }
 
 impl CudaCommand {
@@ -101,6 +105,7 @@ impl CudaCommand {
             Self::Counter(args) => counter::run(root, args),
             Self::Binned(args) => binned::run(root, args),
             Self::G1(args) => g1::run(root, args),
+            Self::G1Ppo(args) => g1_ppo::run(root, args),
             Self::SonicFreePrefix(args) => free_prefix::run(root, args),
             Self::SonicFreePrefixReplay(args) => free_prefix::run_replay(root, args),
             Self::SonicInertia(args) => sonic_inertia::run(root, args),

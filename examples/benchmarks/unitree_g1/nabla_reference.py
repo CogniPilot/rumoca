@@ -159,6 +159,14 @@ def main():
         settings.update({"split.geometry": "active-J16-v1", "split.stages": "qsm-qacc0-D-aref-v1",
                          "split.newton": "two-H-qa-qadv-v2",
                          "split.adapter_sha256": digest(nabla_stages.__file__)})
+    # The external reference can be replayed in a separate, shared-learner
+    # benchmark. Export the exact constant block passed to this library.
+    model = args.output / "model"
+    model.mkdir()
+    packed = model / "constants.bin"
+    np.asarray(jax_ffi._STATE["consts"], dtype="<f4").tofile(packed)
+    if digest(packed) != info["consts_sha256"]:
+        raise ValueError("Exported constants differ from the forward library")
     provenance(args.output, args.worlds, device.device_kind, __file__, packages, settings)
 
 
