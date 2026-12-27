@@ -199,33 +199,82 @@ mod tests {
         solve::ComputeBlock::from_scalar_program_block(block)
     }
 
-    #[test]
-    fn linked_component_rejects_an_unprojectable_derivative_dependency_by_name() {
+    /// x' = y[n], with y[0] = x and one projection row per y[i] = y[i-1].
+    fn derivative_chain(len: usize) -> solve::SolveModel {
+        use solve::LinearOp::{Binary, LoadY, StoreOutput};
         let mut model = solve::SolveModel::default();
         model.problem.solve_layout.state_scalar_count = 1;
-        model.problem.solve_layout.algebraic_scalar_count = 1;
-        model.problem.layout = crate::fixture_layout::named_y_layout(
-            model.problem.layout.clone(),
-            vec!["x".to_owned(), "a".to_owned()],
-        );
-        model.problem.continuous.derivative_rhs = block(vec![vec![
-            solve::LinearOp::LoadY { dst: 0, index: 1 },
-            solve::LinearOp::StoreOutput { src: 0 },
+        model.problem.solve_layout.algebraic_scalar_count = len;
+        let names = std::iter::once("x".to_owned())
+            .chain((1..=len).map(|i| format!("a{i}")))
+            .collect();
+        model.problem.layout =
+            crate::fixture_layout::named_y_layout(model.problem.layout.clone(), names);
+        model.initial_y = vec![0.0; len + 1].into();
+        let continuous = &mut model.problem.continuous;
+        continuous.derivative_rhs = block(vec![vec![
+            LoadY { dst: 0, index: len },
+            StoreOutput { src: 0 },
         ]]);
-        model.initial_y = vec![0.0, 0.0].into();
+        if len != 0 {
+            continuous.implicit_rhs = block(
+                (0..len)
+                    .map(|row| {
+                        vec![
+                            LoadY {
+                                dst: 0,
+                                index: row + 1,
+                            },
+                            LoadY { dst: 1, index: row },
+                            Binary {
+                                dst: 2,
+                                op: solve::BinaryOp::Sub,
+                                lhs: 0,
+                                rhs: 1,
+                            },
+                            StoreOutput { src: 2 },
+                        ]
+                    })
+                    .collect(),
+            );
+        }
+        continuous.algebraic_projection_plan.blocks = (0..len)
+            .map(|row| solve::AlgebraicProjectionBlock {
+                rows: vec![row],
+                y_indices: vec![row + 1],
+                ..Default::default()
+            })
+            .collect::<Vec<_>>()
+            .into();
+        model
+    }
 
-        let error = validate_explicit_solve_model(&model)
-            .expect_err("an unproduced derivative dependency must be rejected");
-        let MeError::UnsupportedModel { reason } = error else {
-            panic!("the missing projection owner must be an unsupported-model error");
-        };
-        assert!(
-            reason.contains("der(x)") && reason.contains("'a'") && reason.contains("y[1]"),
-            "the rejection must name the derivative and missing coordinate: {reason}"
-        );
-        assert!(
-            reason.contains("retired"),
-            "the rejection must state that no implicit fallback remains: {reason}"
-        );
+    #[test]
+    fn linked_component_accepts_state_only_and_complete_projection_chains() {
+        for len in [0, 1, 3, 2048] {
+            validate_explicit_solve_model(&derivative_chain(len)).unwrap();
+        }
+    }
+
+    #[test]
+    fn linked_component_rejects_an_unprojectable_derivative_dependency_by_name() {
+        for len in [1, 3] {
+            let mut model = derivative_chain(len);
+            let plan = &mut model.problem.continuous.algebraic_projection_plan;
+            plan.blocks = plan.blocks.scalar_blocks()[1..].to_vec().into();
+            let error = validate_explicit_solve_model(&model)
+                .expect_err("an unproduced derivative dependency must be rejected");
+            let MeError::UnsupportedModel { reason } = error else {
+                panic!("the missing projection owner must be an unsupported-model error");
+            };
+            assert!(
+                reason.contains("der(x)") && reason.contains("'a1'") && reason.contains("y[1]"),
+                "the rejection must name the derivative and missing coordinate: {reason}"
+            );
+            assert!(
+                reason.contains("retired"),
+                "the rejection must state that no implicit fallback remains: {reason}"
+            );
+        }
     }
 }

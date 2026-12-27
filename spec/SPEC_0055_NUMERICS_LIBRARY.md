@@ -9,19 +9,20 @@ solves, root finding, initialization) are written once, in standard Modelica,
 in the numerics set: named subpackages of Rumoca of `modelica/` in this repository
 (NUM-003), called Numerics below. The compiler stays in Rust and does every transformation of the model. The
 library ships as source inside every rumoca binary and is compiled with each
-model, so every backend runs the same methods. diffsol is removed when the
-gates in §5 pass. All of CogniPilot/modelica_models moves into `modelica/` first.
+model, so every backend runs the same methods. Diffsol remains an independent
+benchmark reference. The migration gates in §5 cover numerical equivalence
+and the move of CogniPilot/modelica_models into `modelica/`.
 
 ## Motivation
 - One implementation for every backend (native, C, WASM, FMI, CUDA, embedded)
   instead of one per backend; the same direction as Solve IR owning all
   optimization (thin backends).
-- No external solver dependency. Today rumoca uses exactly one thing from
-  diffsol: variable-order BDF with Newton and a sparse LU.
+- No external solver dependency. The internal variable-order BDF plugin
+  uses the Modelica step formulas with Newton and a sparse LU.
 - Compiling our own methods is the strongest test of the compiler there is.
 
 Measured on main c2782fc85 (Dec 1, 2026), the MSL 4.1.0 examples: 379 of 566
-simulate, all on diffsol's BDF (what `auto` picks). With rumoca's own explicit
+simulated, all on Diffsol's BDF (then the `auto` default). With rumoca's own explicit
 RK45 only, 351 complete within 150 s; 26 complete only on BDF (stiff electrical
 and magnetic circuits); 2 complete on neither. Completion only, not accuracy.
 
@@ -84,7 +85,7 @@ and magnetic circuits); 2 complete on neither. Completion only, not accuracy.
 | 1. Function arguments | NUM-022 rows pass: a generic step function taking the right-hand side compiles and runs on native, C and WASM. |
 | 2. Explicit methods | Fixed-step RK4 and adaptive Dormand-Prince with step rejection in `DifferentialEquations` replace `rumoca-solver-rk45`; every MSL example that completes on the Rust RK45 today completes on them, with no ranked rise and no band or certification loss in the MSL gate (SPEC_0050), and the Rust crate is deleted (NUM-012). |
 | 3. Implicit method | One implicit method (SDIRK or BDF) with Newton in `NonlinearEquations` and a linear solve in `LinearAlgebra` completes the 26 stiff examples, with no ranked rise and no band or certification loss in the MSL gate (SPEC_0050). |
-| 4. diffsol removed | The MSL gate passes with `auto` selecting only Numerics methods; `rumoca-solver-diffsol`, `rumoca-bind-wasm-diffsol`, the `solver-diffsol` features and the diffsol dependency are deleted in that change. |
+| 4. Independent solver build | The MSL gate passes with `auto` selecting only Numerics methods. Diffsol is absent from the workspace dependency graph and lockfile. Only `cargo xtask verify solver-benchmark` builds the separately locked reference. |
 
 Every stage is its own pull request with red rows first, the MSL gate run and
 the wasm32 checks; the compile-time and run-time cost of each switch is

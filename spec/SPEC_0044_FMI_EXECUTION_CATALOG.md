@@ -791,31 +791,22 @@ These rows refine the SPEC_0038 native ME execution rule; each binds by referenc
 
 #### Acceptance Contract: the reduced state-only system
 
-Phase 2 deletes the Diffsol backend's general/implicit DAE construction, so the
-reduced state-only ODE becomes the only system a state-carrying model is
-integrated as. Per SPEC_0008 *Acceptance Contract Before Rejection*, the new
-rejection path ships with the shapes that stay legal:
+The linked component owns the reduced state-only ODE contract before
+integration (SPEC_0008, *Acceptance Contract Before Rejection*).
+`rumoca-solver::fmi_me::validation::validate_explicit_solve_model` checks one
+derivative row per continuous state and follows each non-state read through
+its transitive algebraic projection producers. The proof has no model-size
+cutoff. A missing producer rejects construction with
+`MeError::UnsupportedModel`, naming the derivative and missing coordinate.
+The simulation adapter preserves this reason in `SimError::SolveIr`, which
+the worker reports as `EX002` for runtime preparation. No implicit DAE
+fallback remains. A zero-state component uses the time-only plugin.
 
-- [ ] `EX002` (`SimError::StateOnlyPathUnavailable`) rejects a state-carrying
-      model whose state-derivative rows read a solver coordinate that the
-      algebraic projection plan cannot produce, or that does not present one
-      derivative row per continuous state;
-      accepts (a) models with zero continuous states, which keep the no-state
-      runtime path, (b) models whose derivative rows read only continuous
-      states, and (c) models whose non-state reads are transitively produced by
-      the algebraic projection plan — including chains through several producer
-      rows, and including algebraic counts far above any MSL model's;
-      owned by `rumoca-solver-diffsol::bdf::require_state_only_bdf`, with the
-      rejection minted in `rumoca-solver-diffsol::error::StateOnlyRejection`
-      and bucketed by `rumoca-worker::failure_classification` at
-      `SimFailureStage::BackendBuild`;
-      evidence `rumoca-solver-diffsol/src/tests/state_path_integration.rs::state_only_bdf_accepts_projection_backed_derivative_dependencies`
-      (acceptance plus its ablation),
-      `::state_only_bdf_accepts_transitive_projection_dependencies` (chained
-      producers), and
-      `::simulate_rejects_an_unprojectable_derivative_dependency_by_name`
-      (the rejection reaches the caller by name).
-
+The controls in `rumoca-solver/src/fmi_me/validation.rs` accept direct
+state reads and complete projection chains, then remove the first producer
+to check direct and transitive rejection. The session test
+`zero_state_event_continuation_is_independent_of_value_tolerance` covers the
+time-only case.
 
 #### Exported partial derivatives
 
