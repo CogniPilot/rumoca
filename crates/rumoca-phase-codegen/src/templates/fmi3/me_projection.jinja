@@ -3748,18 +3748,21 @@ RMC_COLD {{ q }} void rmc_init_scales(ModelInstance* m, const RmcInitBlock* b, c
     size_t n = b->n;
     for (size_t i = 0; i < n; ++i) { size_t u = rmc_init_pool[b->unknowns + i]; vscale[i] = rmc_init_scale(pscale, u, *rmc_init_slot(m, u)); }
     for (size_t row = 0; row < n; ++row) {
-        double scale = 0.0;
+        double scale = 0.0, rounding = 0.0;
         size_t first = b->pattern ? rmc_init_pool[b->row_ptr + row] : 0, last = b->pattern ? rmc_init_pool[b->row_ptr + row + 1] : n;
         for (size_t e = first; e < last; ++e) {
             size_t col = b->pattern ? rmc_init_pool[b->col_idx + e] : e;
             double contribution = fabs(jac[row * n + col]) * rmc_valid_scale(vscale[col]);
             if (isfinite(contribution)) scale = fmax(scale, contribution);
+            /* scaling.rs: row_rounding_error */
+            double term = fabs(jac[row * n + col] * *rmc_init_slot(m, rmc_init_pool[b->unknowns + col])) * DBL_EPSILON;
+            if (isfinite(term)) rounding += term;
         }
         size_t target = rmc_init_pool[b->fallback + row];
         rscale[row] = scale > 0.0 ? scale : (target != 0 ? rmc_init_scale(pscale, target - 1, m->y[target - 1]) : vscale[row]);
         if (newton) newton[row] = rscale[row];
         size_t coordinate = rmc_init_pool[b->constraint + row];
-        if (coordinate != 0) rscale[row] = fmin(rscale[row], rmc_init_scale(pscale, coordinate - 1, m->y[coordinate - 1]));
+        if (coordinate != 0) rscale[row] = fmin(rscale[row], fmax(rmc_init_scale(pscale, coordinate - 1, m->y[coordinate - 1]), rounding / fabs(m->rmc_tol)));
     }
 }
 /* initial.rs: initial_block_residual at one trial point. */
