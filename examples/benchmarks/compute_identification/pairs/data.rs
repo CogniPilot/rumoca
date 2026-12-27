@@ -158,7 +158,7 @@ impl Device {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Case {
     pub worlds: u32,
     ticks: usize,
@@ -336,6 +336,21 @@ impl Trial {
         Ok(())
     }
 
+    /// Retain every fixture at this grid size, preserving the case keys
+    /// used for same-workload checks and the measured device allocation.
+    pub fn at_size(&self, worlds: u32) -> Result<Self> {
+        let cases: BTreeMap<_, _> = self
+            .cases
+            .iter()
+            .filter(|(_, case)| case.worlds == worlds)
+            .map(|(key, case)| (key.clone(), *case))
+            .collect();
+        if cases.is_empty() {
+            return Err("missing grid size in trial".into());
+        }
+        Ok(Self { cases, ..*self })
+    }
+
     pub fn worlds(&self) -> u32 {
         self.cases
             .values()
@@ -361,6 +376,53 @@ impl Trial {
 #[cfg(test)]
 mod measurement_tests {
     use super::*;
+
+    #[test]
+    fn grid_subsets_keep_all_matching_fixtures_and_their_identity() {
+        let sample = |worlds, graph| Case {
+            worlds,
+            graph,
+            ticks: 2,
+            stages: [graph * 0.25, graph * 0.75],
+        };
+        let trial = Trial {
+            device: Device {
+                hw: LaunchLimits {
+                    multiprocessors: 2,
+                    warp_size: 32,
+                    warps_per_sm: 16,
+                    blocks_per_sm: 8,
+                    registers_per_sm: 32768,
+                    register_partitions: 2,
+                    registers_per_thread: 255,
+                    register_granularity: 8,
+                    shared_bytes_per_sm: 49152,
+                },
+                reserve: 0,
+                quantum: 256,
+                capability: (8, 6),
+            },
+            used: [[32, 0, 0, 8]; 2],
+            plan: [8, 2, 0, 1, 4, 1, 0, 0, 0, 0, 0, 0, 0],
+            cases: BTreeMap::from([
+                ("batch/a".into(), sample(128, 20.)),
+                ("batch/b".into(), sample(128, 50.)),
+                ("single/a".into(), sample(1, 2.)),
+            ]),
+        };
+        let mut batch = trial.at_size(128).unwrap();
+        assert_eq!(batch.cases.len(), 2);
+        assert_eq!(batch.used, trial.used);
+        assert_eq!(batch.worlds(), 128);
+        assert_eq!(trial.at_size(1).unwrap().worlds(), 1);
+        assert!(trial.at_size(2).is_err());
+        batch.cases.get_mut("batch/b").unwrap().graph *= 4.;
+        let reference = trial.at_size(128).unwrap();
+        assert_eq!(batch.ratio(&reference, None), (2., 4.));
+        let renamed = batch.cases.remove("batch/b").unwrap();
+        batch.cases.insert("batch/c".into(), renamed);
+        assert!(batch.check(&reference).is_err());
+    }
 
     #[test]
     fn marker_pairs_cover_each_complete_round_once() {

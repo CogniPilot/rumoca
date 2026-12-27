@@ -263,6 +263,17 @@ the prefix. Keep the same fixtures and GPU across the whole recording.
   The comparison is within the held-out set. The deployment still requires
   the per-fixture checks against the original baseline.
 
+- `holdout-grids.tsv` repeats the prediction for each world count. The
+  pooled prediction is for the combined workload. The grid prediction
+  comes from fitting just the fixtures at that size on the same prefix.
+  Both are frozen before reading any of the remaining measurements.
+- `holdout-grids-summary.tsv` scores these two predictions against each
+  size's measurements separately. The `pooled` rows show the cost at each
+  size of choosing one schedule for the combined workload. The `grid`
+  rows show which schedule an independent fit would pick. Lower average
+  error can still lead to a slower choice. These diagnostics leave the
+  search and its acceptance checks unchanged.
+
 When an occupancy sweep is available, `residency-holdout.tsv` reports
 predictions for the perturbations on each held-out binary using its
 unrestricted stage costs and measured resources. The separate
