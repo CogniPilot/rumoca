@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Offline glTF export of the MJCF body's initial joint configuration.
 use super::*;
-use glb::Glb;
+use rumoca_import_robot::{glb::Glb, stl};
 use std::path::Path;
-
-mod glb;
-mod stl;
 
 fn body_nodes(root: Node, tree: &Tree) -> Result<Vec<Value>> {
     let q = tree.initial(root)?;

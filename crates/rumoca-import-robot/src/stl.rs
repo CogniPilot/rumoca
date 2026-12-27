@@ -3,8 +3,8 @@ use anyhow::{Context, Result, ensure};
 use glam::Vec3;
 use std::collections::BTreeMap;
 
-#[derive(Default)]
-pub(super) struct Mesh {
+#[derive(Default, Clone, Debug)]
+pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
@@ -48,7 +48,7 @@ fn decode(bytes: &[u8]) -> Result<(Vec<[f32; 3]>, Vec<u32>)> {
     Ok((points, indices))
 }
 
-pub(super) fn read(bytes: &[u8]) -> Result<Mesh> {
+pub fn read(bytes: &[u8]) -> Result<Mesh> {
     let (points, indices) = decode(bytes)?;
     let mut reduced = vec![0; indices.len()];
     let target = (indices.len() / 36).max(96) * 3;
@@ -58,6 +58,14 @@ pub(super) fn read(bytes: &[u8]) -> Result<Mesh> {
     } else {
         &indices[..]
     };
+    surface(&points, idx)
+}
+
+pub(crate) fn surface(points: &[[f32; 3]], idx: &[u32]) -> Result<Mesh> {
+    ensure!(
+        idx.len() % 3 == 0 && idx.iter().all(|&i| (i as usize) < points.len()),
+        "invalid triangle list"
+    );
     let mut mesh = Mesh::default();
     let mut groups = vec![Vec::new(); points.len()];
     for tri in idx.as_chunks::<3>().0 {

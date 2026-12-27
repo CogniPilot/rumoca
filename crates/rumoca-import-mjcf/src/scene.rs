@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-pub fn quaternion(node: Node) -> Result<[f64; 4]> {
+pub(crate) fn quaternion(node: Node) -> Result<[f64; 4]> {
     let [x, y, z, w] = rotation(node)?.to_array();
     Ok([w, x, y, z])
 }

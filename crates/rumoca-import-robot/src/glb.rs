@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::*;
-use stl::Mesh;
+use crate::{scene_mesh::Texture, stl::Mesh};
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
 
 #[derive(Default)]
-pub(super) struct Glb {
+pub struct Glb {
     pub nodes: Vec<Value>,
     materials: Vec<Value>,
+    images: Vec<Value>,
+    textures: Vec<Value>,
     meshes: Vec<Value>,
     accessors: Vec<Value>,
     views: Vec<Value>,
@@ -24,13 +27,14 @@ impl Glb {
         count: usize,
         component: u32,
     ) -> usize {
-        let index = self.views.len();
+        let index = self.accessors.len();
+        let view = self.views.len();
         let offset = self.data.len();
         self.data.extend(raw);
         self.views
             .push(json!({"buffer":0,"byteOffset":offset,"byteLength":self.data.len()-offset}));
         self.accessors
-            .push(json!({"bufferView":index,"type":kind,"count":count,"componentType":component}));
+            .push(json!({"bufferView":view,"type":kind,"count":count,"componentType":component}));
         align(&mut self.data, 0);
         index
     }
@@ -44,8 +48,20 @@ impl Glb {
         )
     }
 
-    fn material(&mut self, rgba: [f64; 4]) -> usize {
+    fn material(&mut self, rgba: [f64; 4], texture: Option<&Texture>) -> usize {
         let mut mat = json!({"pbrMetallicRoughness":{"baseColorFactor":rgba,"metallicFactor":0.12,"roughnessFactor":0.55}});
+        if let Some(texture) = texture {
+            let i = self.images.len();
+            let offset = self.data.len();
+            self.data.extend_from_slice(&texture.image);
+            self.images
+                .push(json!({"bufferView":self.views.len(),"mimeType":texture.mime}));
+            self.textures.push(json!({"source":i}));
+            self.views
+                .push(json!({"buffer":0,"byteOffset":offset,"byteLength":texture.image.len()}));
+            align(&mut self.data, 0);
+            mat["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index":i});
+        }
         if rgba[3] < 1. {
             mat["alphaMode"] = json!("BLEND");
         }
@@ -57,6 +73,15 @@ impl Glb {
     }
 
     pub fn mesh(&mut self, name: &str, mesh: &Mesh, color: [f64; 4]) -> usize {
+        self.textured_mesh(name, mesh, color, None)
+    }
+    pub(crate) fn textured_mesh(
+        &mut self,
+        name: &str,
+        mesh: &Mesh,
+        color: [f64; 4],
+        texture: Option<&Texture>,
+    ) -> usize {
         let pos = self.vec3(&mesh.positions);
         let mut lo = mesh.positions[0];
         let mut hi = lo;
@@ -84,23 +109,37 @@ impl Glb {
                 5125,
             )
         };
-        let material = self.material(color);
-        self.meshes.push(
-            json!({"name":name,"primitives":[{"attributes":{"POSITION":pos,"NORMAL":normal},
-            "indices":index,"material":material}]}),
-        );
+        let material = self.material(color, texture);
+        let mut attributes = json!({"POSITION":pos,"NORMAL":normal});
+        if let Some(t) = texture {
+            let uv = self.accessor(
+                t.uv.iter().flatten().flat_map(|x| x.to_le_bytes()),
+                "VEC2",
+                t.uv.len(),
+                5126,
+            );
+            attributes["TEXCOORD_0"] = json!(uv);
+        }
+        self.meshes
+            .push(json!({"name":name,"primitives":[{"attributes":attributes,
+            "indices":index,"material":material}]}));
         self.meshes.len() - 1
     }
 
     pub fn finish(self) -> Result<Vec<u8>> {
         ensure!(!self.meshes.is_empty(), "no visual meshes to export");
-        let mut json = serde_json::to_vec(&json!({
-            "asset":{"version":"2.0","generator":"rumoca-import-mjcf"},
+        let mut asset = json!({
+            "asset":{"version":"2.0","generator":"rumoca-import-robot"},
             "scene":0,"scenes":[{"nodes":[0]}],"nodes":self.nodes,
             "meshes":self.meshes,"materials":self.materials,
             "buffers":[{"byteLength":self.data.len()}],"bufferViews":self.views,
             "accessors":self.accessors
-        }))?;
+        });
+        if !self.images.is_empty() {
+            asset["images"] = json!(self.images);
+            asset["textures"] = json!(self.textures);
+        }
+        let mut json = serde_json::to_vec(&asset)?;
         align(&mut json, b' ');
         let size = u32::try_from(28u64 + json.len() as u64 + self.data.len() as u64)?;
         let mut file = b"glTF".to_vec();

@@ -1,4 +1,18 @@
-# Import a floating-base robot
+# Import an MJCF or MJB robot
+
+```bash
+cargo run --locked -p rumoca-import-mjcf -- arm.xml Arm
+```
+
+A directory output creates a Modelica ECS package, example, metadata,
+visual GLB, thumbnail and import report. See the
+[robot import guide](../../docs/user-guide/src/simulation/importing-robots.md)
+for strict mode, asset roots, Python, the supported MJB layout and validation.
+
+## Data-only XML export
+
+A `.mo` output selects the older XML exporter for existing package profiles.
+The following restrictions apply to this path.
 
 Run this from the repository root with a local MJCF file and an output package name.
 
@@ -14,7 +28,7 @@ The first six velocities describe the base. Independent hinges follow in
 parent-first traversal order. Affine joint equalities share a coordinate and
 intersect the limits on that coordinate.
 
-## Supported inputs
+### Supported inputs
 
 Provide one free root with at least one hinged child. Give each body a unique
 name, mass and principal inertias. Use quaternions for rotations, an explicit
@@ -29,7 +43,7 @@ viscous damping and armature into the tree. Actuator control, friction laws,
 other contact shapes, execution timing and terrain belong to the receiving
 simulation. The generated tree alone does not reproduce a complete MJCF scene.
 
-## Catalog preview
+### Catalog preview
 
 Pass `--preview Robot.glb --mesh-dir ./assets` to also build a self-contained
 glTF file for both hosts. Only this option reads mesh data. Each visual mesh
@@ -39,7 +53,7 @@ first keyframe or the model defaults. It simplifies the visual triangles and
 rebuilds normals offline. Collision and inertia data keep their original
 precision. See the [G1 example](../../modelica/packs/RumPakStd/Entities/UnitreeG1/Resources/README.md).
 
-## Package bindings
+### Package bindings
 
 Use `--profile path/to/profile.json` to adapt the output to a Modelica package.
 [The AgiBot example](../../modelica/packs/RumPakStd/Entities/AgibotA3Ultra/mjcf.json)

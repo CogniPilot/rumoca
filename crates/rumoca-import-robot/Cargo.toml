@@ -1,0 +1,25 @@
+[package]
+name = "rumoca-import-robot"
+description = "Shared Modelica robot descriptions and visualization assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+rumoca-core = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+gltf = { workspace = true }
+image-webp = { workspace = true }
+serde = { workspace = true }
+meshopt-rs = { workspace = true }
+hcdformat = { workspace = true, features = ["bake-dae"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+clap = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

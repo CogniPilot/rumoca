@@ -7,7 +7,7 @@ import platform
 import subprocess
 import sys
 
-TESTS = ("smoke_test.py", "fmi_codegen_test.py", "api_test.py", "magic_test.py", "export_test.py")
+TESTS = ("smoke_test.py", "fmi_codegen_test.py", "api_test.py", "robot_import_test.py", "magic_test.py", "export_test.py")
 
 
 def main():

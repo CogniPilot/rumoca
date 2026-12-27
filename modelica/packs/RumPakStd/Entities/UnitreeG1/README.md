@@ -4,7 +4,21 @@
 in NablaEngine revision `ac6f419878f4da47dfe6859a8316b5a409fbd656`.
 The source was `fixtures/mjlab/g1_train.mjb`, SHA-256
 `757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379`.
-MuJoCo 3.17.0 was used to read the binary and check the conversion offline.
+The Rust importer reads this MuJoCo 3.17.0 binary directly. To regenerate
+the tables into a fresh file and compare them with the committed Modelica,
+set `MJB` to the path of the pinned fixture and run from the repository root
+
+```bash
+dest=$(mktemp -d)
+cargo run --locked -p rumoca-import-mjcf -- "$MJB" "$dest/Data.mo" \
+  --training-data --within RumPakStd.Entities.UnitreeG1
+RUMOCA_G1_MJB="$MJB" cargo test --locked -p rumoca-import-mjcf \
+  --test mjb -- --include-ignored --nocapture
+```
+
+The test checks the fixture digest, dimensions and 4,961 scalar values.
+Only the rotated inertia entries allow an absolute difference of up to
+`1e-16`. Retain the source comments and license notices when updating data.
 The Modelica data are self-contained. The [catalog preview](Resources/README.md)
 uses the same starting pose.
 

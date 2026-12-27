@@ -61,61 +61,13 @@ fn mapping(root: Node, joints: &[Node]) -> Result<Vec<Coord>> {
         .collect()
 }
 
-// One-based packed storage, including the six floating-base velocities.
-fn pattern(parents: &[usize], map: &[usize], size: usize) -> Result<Vec<Vec<usize>>> {
-    let mut rows = vec![BTreeSet::new(); size];
-    for (full, &i) in map.iter().enumerate() {
-        let mut ancestor = full + 1;
-        while ancestor > 0 {
-            let j = map[ancestor - 1];
-            rows[i.max(j) - 1].insert(i.min(j));
-            ancestor = if ancestor <= 6 {
-                ancestor - 1
-            } else {
-                parents[ancestor - 6] + 5
-            };
-        }
-    }
-    let rows: Vec<Vec<_>> = rows
-        .into_iter()
-        .map(|row| row.into_iter().collect())
-        .collect();
-    for (i, row) in rows.iter().enumerate() {
-        ensure!(row.last() == Some(&(i + 1)), "missing diagonal");
-        if row.len() > 1 {
-            ensure!(
-                rows[row[row.len() - 2] - 1] == row[..row.len() - 1],
-                "coupled inertia is not ancestor closed at row {}",
-                i + 1
-            );
-        }
-    }
-    Ok(rows)
-}
-
 fn projection(parents: &[usize], map: &[usize], size: usize) -> Result<Value> {
-    let full = pattern(parents, &(1..=map.len()).collect::<Vec<_>>(), map.len())?;
-    let rows = pattern(parents, map, size)?;
-    let mut starts = vec![1];
-    let mut columns = Vec::new();
-    for row in &rows {
-        columns.extend_from_slice(row);
-        starts.push(columns.len() + 1);
-    }
-    let mut targets = Vec::new();
-    let mut multiplicity = Vec::new();
-    for (i, row) in full.iter().enumerate() {
-        for &col in row {
-            let (a, b) = (map[i], map[col - 1]);
-            let index = a.max(b) - 1;
-            let slot = rows[index]
-                .binary_search(&a.min(b))
-                .ok()
-                .context("missing projection slot")?;
-            targets.push(starts[index] + slot);
-            multiplicity.push(if i + 1 != col && a == b { 2.0 } else { 1.0 });
-        }
-    }
+    let rumoca_import_robot::coordinates::Packed {
+        targets,
+        columns,
+        starts,
+        multiplicity,
+    } = rumoca_import_robot::coordinates::projection(parents, map, size)?;
     Ok(
         json!({"physicalEntries": targets.len(), "entries":columns.len(), "rowStart":starts,
         "column":columns, "targetSlot":targets,"multiplicity":multiplicity}),
@@ -151,7 +103,12 @@ fn limits(joints: &[Node], coords: &[Coord], size: usize) -> Result<Vec<[f64; 2]
     Ok(bounds)
 }
 
-pub fn bindings(root: Node, parents: &[usize], joints: &[Node], initial: &[f64]) -> Result<Value> {
+pub(super) fn bindings(
+    root: Node,
+    parents: &[usize],
+    joints: &[Node],
+    initial: &[f64],
+) -> Result<Value> {
     let coords = mapping(root, joints)?;
     let dependents: BTreeSet<_> = root
         .children()

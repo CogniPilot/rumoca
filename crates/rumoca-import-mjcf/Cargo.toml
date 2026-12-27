@@ -1,19 +1,25 @@
 [package]
 name = "rumoca-import-mjcf"
-version = "0.1.0"
-edition = "2024"
-license = "Apache-2.0"
-publish = false
-
-[workspace]
+description = "MJCF and MJB to Modelica importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
-rumoca-core = { path = "../rumoca-core" }
-anyhow = "1"
-clap = { version = "4", features = ["derive"] }
-glam = "0.33"
-meshopt-rs = { version = "0.1.2", features = ["experimental"] }
-roxmltree = "0.21"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
+rumoca-core = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+rumoca-import-robot = { workspace = true }
+clap = { workspace = true }
+roxmltree = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -33,6 +33,65 @@ Pathish = str | Path | PathLike[str]
 
 __all__: Sequence[str]
 
+class ImportFinding:
+    @property
+    def level(self) -> str: ...
+    @property
+    def code(self) -> str: ...
+    @property
+    def element(self) -> str: ...
+    @property
+    def message(self) -> str: ...
+    @property
+    def repair(self) -> str: ...
+
+class RobotImport:
+    @property
+    def name(self) -> str: ...
+    @property
+    def source(self) -> str: ...
+    @property
+    def complete(self) -> bool: ...
+    @property
+    def has_errors(self) -> bool: ...
+    @property
+    def findings(self) -> list[ImportFinding]: ...
+    @property
+    def command_joints(self) -> list[str]: ...
+    @property
+    def sensor_channels(self) -> list[tuple[str, int, int]]: ...
+    @property
+    def glb(self) -> bytes: ...
+    @property
+    def thumbnail(self) -> bytes: ...
+    def write(self, directory: Pathish) -> Path: ...
+
+def import_mjcf(
+    path: Pathish,
+    *,
+    name: str = ...,
+    within: str = ...,
+    asset_roots: Sequence[Pathish] | None = ...,
+    strict: bool = ...,
+    visual_source: Pathish | None = ...,
+) -> RobotImport: ...
+def import_sdf(
+    path: Pathish,
+    *,
+    name: str = ...,
+    within: str = ...,
+    asset_roots: Sequence[Pathish] | None = ...,
+    strict: bool = ...,
+) -> RobotImport: ...
+def import_hcdf(
+    path: Pathish,
+    *,
+    name: str = ...,
+    within: str = ...,
+    asset_roots: Sequence[Pathish] | None = ...,
+    strict: bool = ...,
+) -> RobotImport: ...
+
 # ── module-level stateless tools ────────────────────────────────────────────
 def validate(path: Pathish, *, model: str | None = ...) -> list[Diagnostic]: ...
 def validate_source(

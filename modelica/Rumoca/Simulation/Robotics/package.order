@@ -29,6 +29,14 @@ SeabedSystem
 AirTerrainSystem
 SurfaceContactInputs
 SurfaceContactQuery
+ContactDynamics
+JointDrive
+SampledJointDrive
+FloatingPlant
+linkTransforms
+KinematicEntity
+TreeSensors
+FloatingEntity
 UniformWorld
 FieldProbe
 SceneryPage

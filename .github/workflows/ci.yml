@@ -425,6 +425,7 @@ jobs:
           rm target/msl/msl-v4.1.0.zip
 
       - name: Build the rumoca CLI
+        id: modelica-cli
         run: nix develop .#full --command cargo build --release -p rumoca --bin rumoca
 
       - name: Check the Modelica library release zip with rumoca
@@ -435,6 +436,21 @@ jobs:
           unzip -q target/rumoca-library/rumoca-standard-0.0.0.zip -d target/rumoca-library
           nix develop .#full --command infra/modelica_models/check_with_rumoca.sh \
             target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0 target/rumoca-library/rumoca-standard-0.0.0
+
+      - name: Compare imported entities with MuJoCo and Gazebo SDFormat
+        if: "!cancelled() && steps.modelica-cli.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/robot-reference"
+          "$CONDA/bin/conda" create -y --override-channels -c conda-forge -p "$prefix" \
+            python=3.12 pip sdformat-python=16.1.0
+          "$prefix/bin/python" -m pip install 'mujoco==3.17.0'
+          curl -fL --retry 3 -o "$RUNNER_TEMP/g1_train.mjb" \
+            https://raw.githubusercontent.com/sailab-ai/NablaEngine/ac6f419878f4da47dfe6859a8316b5a409fbd656/fixtures/mjlab/g1_train.mjb
+          nix develop .#full --command cargo xtask verify robot-import \
+            target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0 \
+            --g1-mjb "$RUNNER_TEMP/g1_train.mjb" --reference-python "$prefix/bin/python"
 
   kani:
     if: github.event.action != 'closed'

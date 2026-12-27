@@ -18,6 +18,10 @@ members = [
     "crates/rumoca-msl-quality",
     "crates/rumoca-core",
     "crates/rumoca-mat",
+    "crates/rumoca-import-robot",
+    "crates/rumoca-import-mjcf",
+    "crates/rumoca-import-sdf",
+    "crates/rumoca-import-hcdf",
     "crates/rumoca-contracts",
     # Executable reference semantics (SPEC_0037 verification track)
     "crates/rumoca-reference",
@@ -106,6 +110,10 @@ rumoca-worker = { path = "crates/rumoca-worker" }
 rumoca-allocator = { path = "crates/rumoca-allocator" }
 rumoca-core = { path = "crates/rumoca-core" }
 rumoca-mat = { path = "crates/rumoca-mat" }
+rumoca-import-robot = { path = "crates/rumoca-import-robot" }
+rumoca-import-mjcf = { path = "crates/rumoca-import-mjcf" }
+rumoca-import-sdf = { path = "crates/rumoca-import-sdf" }
+rumoca-import-hcdf = { path = "crates/rumoca-import-hcdf" }
 rumoca-contracts = { path = "crates/rumoca-contracts" }
 rumoca-reference = { path = "crates/rumoca-reference" }
 rumoca-ir-dae = { path = "crates/rumoca-ir-dae" }
@@ -165,6 +173,13 @@ rumoca-msl-quality = { path = "crates/rumoca-msl-quality" }
 
 # External dependencies
 anyhow = "1.0"
+glam = "0.33"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+image-webp = "0.2"
+hcdformat = { git = "https://github.com/CogniPilot/hcdformat", rev = "05d27b58dcf6a8ca17781e7b7cabd17945375975", default-features = false }
+meshopt-rs = { version = "0.1.2", features = ["experimental"] }
+roxmltree = "0.21"
+sha2 = "0.10"
 mimalloc = "0.1"
 libmimalloc-sys = "0.1"
 num_cpus = "1.17"
@@ -326,4 +341,3 @@ opt-level = 2
 opt-level = 3
 [profile.dev.package.scnr2]
 opt-level = 3
-

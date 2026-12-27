@@ -9,6 +9,7 @@ Forces
 Contact
 Collision
 Geometry
+LoopClosure
 FloatingTree
 AffineCoordinates
 Integration
