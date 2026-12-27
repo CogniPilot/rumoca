@@ -80,7 +80,7 @@ fn session(root: &Path) -> Session {
             )
             .unwrap();
     }
-    let bench = "benches/solvers/HeatBench.mo";
+    let bench = "infra/benchmarks/solvers/HeatBench.mo";
     compiler
         .add_document(bench, &fs::read_to_string(root.join(bench)).unwrap())
         .unwrap();
@@ -196,7 +196,7 @@ fn regenerate(write: bool) {
             lu2(),
         ),
         (
-            "benches/solvers/workload/heat.rs",
+            "infra/benchmarks/solvers/workload/heat.rs",
             "HeatBench",
             &[
                 ("row", 4, 1, "{HeatBench.row(x[1], x[2], x[3], x[4])}"),

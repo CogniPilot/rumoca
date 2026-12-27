@@ -43,7 +43,7 @@ Regenerate the kernels with
 ### Reading the report
 
 Only this benchmark builds the Diffsol reference. Its standalone Cargo
-workspace and lockfile live in `benches/solvers/diffsol`. Its pinned Git
+workspace and lockfile live in `infra/benchmarks/solvers/diffsol`. Its pinned Git
 dependency is fetched on the first comparison. Ordinary Rumoca builds and
 other xtask commands do not resolve that dependency.
 
@@ -99,7 +99,7 @@ configuration including ARKODE. Build the Rumoca and upstream comparison
 executable on Linux with the same C toolchain.
 
 ```bash
-benches/solvers/build-ark-bench.sh /path/to/sundials /path/to/sundials-build /tmp/solver-ark
+infra/benchmarks/solvers/build-ark-bench.sh /path/to/sundials /path/to/sundials-build /tmp/solver-ark
 /tmp/solver-ark/ark_upstream 7 ARKODE_ARK436L2SA_ERK_6_3_4 ARKODE_ARK436L2SA_DIRK_6_3_4 1e-6 11
 ```
 

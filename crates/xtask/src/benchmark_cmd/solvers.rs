@@ -39,7 +39,7 @@ fn tolerance(value: &str) -> Result<String, String> {
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
-    let source = root.join("benches/solvers");
+    let source = root.join("infra/benchmarks/solvers");
     let target = cargo_target_dir(root);
     let work = target.join("bench/solvers");
     let runtime = match &args.runtime {
@@ -69,13 +69,17 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         .arg(runtime)
         .arg("--diffsol")
         .arg(reference);
+    // Compiler products remember their source paths. Keep each comparison's
+    // generated FMUs private even when several checkouts share a target dir.
+    let steps;
     if args.bdf_sizes.is_empty() {
-        build_step_benches(root, &target, &work, args)?;
+        steps = tempfile::tempdir_in(&work)?;
+        build_step_benches(root, &source, &target, steps.path(), args)?;
         comparison
             .arg("--stiff")
-            .arg(work.join("Stiff/step_bench"))
+            .arg(steps.path().join("Stiff/step_bench"))
             .arg("--oscillator")
-            .arg(work.join("Oscillator/step_bench"));
+            .arg(steps.path().join("Oscillator/step_bench"));
     } else {
         comparison
             .arg("--bdf-sizes")
@@ -96,7 +100,13 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     run_status(comparison)
 }
 
-fn build_step_benches(root: &Path, target: &Path, work: &Path, args: &Args) -> Result<()> {
+fn build_step_benches(
+    root: &Path,
+    source: &Path,
+    target: &Path,
+    work: &Path,
+    args: &Args,
+) -> Result<()> {
     let rumoca = match &args.rumoca {
         Some(path) => path
             .canonicalize()
@@ -107,7 +117,7 @@ fn build_step_benches(root: &Path, target: &Path, work: &Path, args: &Args) -> R
         let mut step = Command::new("bash");
         step.current_dir(root)
             .env("RUMOCA", &rumoca)
-            .arg(root.join("benches/solvers").join("build-step-bench.sh"))
+            .arg(source.join("build-step-bench.sh"))
             .arg(problem)
             .arg(work.join(problem));
         run_status(step)?;

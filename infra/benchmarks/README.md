@@ -47,6 +47,7 @@ commands from `infra/modelica_models`.
 
 | Benchmark | Entry point | What it measures |
 | --- | --- | --- |
+| [ODE solvers](solvers/README.md) | `cargo xtask verify solver-benchmark` | Solver accuracy and runtime against Diffsol and optional OrdinaryDiffEq references |
 | [Neural networks](neural_networks/README.md) | `cargo xtask verify neural-benchmark` | Forward output, gradient agreement and synchronized execution time against the fastest validated reference |
 | [Estimator replay](estimation/README.md) | `cargo xtask verify estimator-sources` | Pinned PX4 and ArduPilot source acquisition for the native estimator comparison |
 | [DE440s ephemerides](ephemeris/README.md) | `cargo xtask verify ephemeris-benchmark` | Kernel index and position and velocity queries against Ephemerides.jl |

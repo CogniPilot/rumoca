@@ -75,7 +75,7 @@ fn diffsol_is_exclusive_to_the_standalone_solver_benchmark() {
         assert!(!locked(&path), "Diffsol entered {}", path.display());
     }
     assert!(
-        locked(&root.join("benches/solvers/diffsol/Cargo.lock")),
+        locked(&root.join("infra/benchmarks/solvers/diffsol/Cargo.lock")),
         "keep the comparison pinned independently from the Rumoca workspace"
     );
 }
