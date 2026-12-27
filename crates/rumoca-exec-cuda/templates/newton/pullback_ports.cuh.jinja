@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+{# Independent primal and reverse calls on packed rows of [operands, seed].
+   Real owners only, retain both copies of the primal for the replay gate. #}
+{%- for owner in resident.pullbacks %}
+  {%- set name = resident.pullback_names[loop.index0] %}
+  {%- if owner.inputs | rejectattr("scalar.kind", "equalto", "real") | list | length
+      or owner.outputs|length != owner.inputs|length %}
+    {{ fail("The differential test requires Real inputs and one Real result") }}
+  {%- endif %}
+  {%- set width = namespace(x=0,y=0) %}
+  {%- for arg in owner.inputs[:-1] %}
+      {%- set width.x = width.x + arg.scalar_count %}
+  {%- endfor %}
+  {%- set width.y = owner.inputs[-1].scalar_count %}
+extern "C" {
+__device__ __constant__ unsigned rmc_vjp_{{ name }}_layout[2] = { {{ width.x }}, {{ width.y }} };
+__global__ void rmc_vjp_{{ name }}(const float* input, float* output, unsigned* status, unsigned worlds) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=worlds) return;
+    const float* x=input+i*{{ width.x + width.y }}u;
+    float* y=output+i*{{ width.x + 2*width.y }}u;
+    {% set off = namespace(k=0) %}
+    const void* in[]={ {% for arg in owner.inputs %}x+{{ off.k }}, {% set off.k=off.k+arg.scalar_count %}{% endfor %} };
+    {% set off.k=width.y %}
+    void* primal[]={y};
+    void* out[]={ {% for arg in owner.outputs %}y+{{ off.k }}, {% set off.k=off.k+arg.value_type.scalar_count %}{% endfor %} };
+    int code=rumoca_pure_{{ owner.id }}(in,primal,nullptr);
+    if(!code) code=rumoca_pure_reverse_{{ owner.id }}(in,out,nullptr);
+    status[i]=code;
+}
+}
+{%- endfor %}

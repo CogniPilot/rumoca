@@ -1201,6 +1201,17 @@ __attribute__((unused))
 {% endif -%}
 {% endmacro %}
 
+{# Checked reverse owners inline all nested sweeps. Their arguments are
+   the primal inputs followed by the result cotangents. #}
+{%- macro pullbacks(owners, device=false) -%}
+{% if owners %}
+{{ output_alignment(device) -}}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", owners, {"kind": "reverse_", "device": device, "workspace": false}) }}
+#undef RMC_TYPED_OUTPUT
+#undef RMC_PRESENT_OUTPUT
+{% endif %}
+{%- endmacro %}
+
 {%- macro cuda_map_point(program, name) -%}
 {{ output_alignment(true) }}
 {{ definition(program, name, device=true) }}

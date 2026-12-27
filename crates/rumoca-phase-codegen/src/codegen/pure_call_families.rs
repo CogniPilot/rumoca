@@ -28,6 +28,7 @@ mod canonical;
 mod cuda_maps;
 mod demand;
 mod json_view;
+mod reverse;
 mod routed;
 pub(super) use demand::{demand_suffix, scalar_boolean_call_value, scalar_packed_call_value};
 pub(super) use routed::primal_closure;

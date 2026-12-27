@@ -43,6 +43,29 @@ capacity only. Alternate run order and repeat with several seeds before
 reporting a speed ratio. Use `--report-only` before `joystick` with the
 same arguments to audit an existing result.
 
+## Native derivative check
+
+The following independent check uses the same G1 tree model as the forward
+deployment. Set `MSL` to the absolute path of the Modelica Standard Library
+source root. Run in the CUDA shell above with a compiler from this checkout.
+
+```bash
+cargo xtask verify cuda-g1-pullback "$out/gate" --compiler "$RUMOCA" \
+    --msl "$MSL" --nvcc "$(command -v nvcc)"
+```
+
+This asks the compiler for selected reverse functions of the original pure
+Modelica calls. Each device call receives the forward inputs and a seed with
+the shape of the output. It returns the primal output and one sensitivity
+per real input, with each input's shape. The check compares those values
+against independent centered differences of the device primal at 13
+smooth points per operator. It requires bitwise replay of the primal and
+two identical device runs. The scaled tolerance is 0.001 relative to one
+plus the magnitude of the difference estimate. A missing requested reverse
+function fails the build. This tests individual operators, leaving the
+implicit solve, contact transitions and closed-loop training as separate
+validation problems.
+
 ## What changes
 
 Each collector retains 1,000 states. Each state observes a sliding window

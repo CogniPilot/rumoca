@@ -127,15 +127,14 @@ pub(crate) struct Args {
     cuda_stack_bytes: Option<std::num::NonZeroU32>,
 }
 
-fn sources(root: &Path, args: &Args) -> Result<Vec<PathBuf>> {
+pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Result<Vec<PathBuf>> {
     let rumoca = root.join("modelica/Rumoca");
     let packs = root.join("modelica/packs/RumPakStd");
-    let msl = args.msl.as_ref().context("missing MSL root")?;
     let icons = &["package.mo", "Icons.mo"];
-    let Some(msl_package) = modelica(msl, icons).filter(|_| !args.full_source_roots) else {
-        return Ok(vec![rumoca, packs, msl.clone()]);
+    let Some(msl_package) = modelica(msl, icons).filter(|_| !full) else {
+        return Ok(vec![rumoca, packs, msl.to_owned()]);
     };
-    let local = args.output.join("sources");
+    let local = output.join("sources");
     let library = local.join("Rumoca");
     let entities = local.join("RumPakStd");
     subset(
@@ -294,10 +293,15 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         &args.output,
         &fixture,
         model,
-        &sources(root, args)?
-            .iter()
-            .map(PathBuf::as_path)
-            .collect::<Vec<_>>(),
+        &sources(
+            root,
+            &args.output,
+            args.msl.as_deref().context("missing MSL root")?,
+            args.full_source_roots,
+        )?
+        .iter()
+        .map(PathBuf::as_path)
+        .collect::<Vec<_>>(),
     )?;
     let generated = start.elapsed().as_secs_f64();
     if args.parallel_build {

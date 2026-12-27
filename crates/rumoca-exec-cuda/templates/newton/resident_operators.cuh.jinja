@@ -30,7 +30,7 @@ typedef unsigned int uint32_t;
 #endif
 #endif
 
-{% macro resident_definitions(table) %}
+{% macro resident_definitions(table, adjoints=[]) %}
 {% set printed_operators %}
 typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 #define RMC_UNUSED __attribute__((unused))
@@ -41,6 +41,9 @@ typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 {{ device_assertions(device=true) }}
 #ifndef RMC_RESIDENT_EXTERNAL_FRAMES
 {{ functions(table, device=true, workspace=false) }}
+{%- if adjoints %}
+{% from "fmi-typed-functions.jinja" import pullbacks %}{{ pullbacks(adjoints, device=true) }}
+{%- endif %}
 #endif
 {%- endset %}
 {{ real_extremum_prelude("cuda") }}
