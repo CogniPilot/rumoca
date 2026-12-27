@@ -3,7 +3,7 @@
 use super::{sim_opts, state_fixture, zero_state_fixture};
 use crate::bdf::{build_simulation_artifact, simulate_prepared_with_observation};
 use rumoca_solver::fmi_me::numerical_observation::{
-    IncompleteReason, RecordKind, SettingsCollector, SettingsStage,
+    ConstructionPurpose, IncompleteReason, RecordKind, SettingsCollector, SettingsStage,
 };
 use rumoca_solver::{SimExecutionPolicy, SimResult};
 
@@ -216,7 +216,7 @@ fn actual_bdf_reinitialization_keeps_one_instance_without_reissuing_setup() {
         &opts,
         super::super::BDF_INTEGRATOR,
         Some(&collector),
-        rumoca_solver::fmi_me::numerical_observation::ConstructionPurpose::SelectedRun,
+        ConstructionPurpose::SelectedRun,
     )
     .unwrap();
     let mut session = host
@@ -418,13 +418,34 @@ end ObservedFacade;",
     assert!(observed.times.last().unwrap() > observed.times.first().unwrap());
     let snapshot = collector.finish();
     assert_eq!(snapshot.incomplete, 0);
+    let expected: &[ConstructionPurpose] = if cfg!(feature = "solver-rk45") {
+        &[
+            ConstructionPurpose::AutoCapabilityProbe,
+            ConstructionPurpose::SelectedRun,
+        ]
+    } else {
+        &[ConstructionPurpose::SelectedRun]
+    };
+    let purposes: Vec<_> = snapshot
+        .records
+        .iter()
+        .filter_map(|record| match record.kind {
+            RecordKind::BackendConstruction {
+                backend: rumoca_solver::NumericalBackend::Bdf,
+                stage: SettingsStage::Constructed,
+                purpose,
+            } => Some(purpose),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(purposes, expected);
     assert_eq!(
         snapshot
             .records
             .iter()
             .filter(|record| record.kind == RecordKind::Initialized)
             .count(),
-        2,
+        expected.len(),
     );
     assert!(snapshot.records.iter().any(|record| {
         record.kind
