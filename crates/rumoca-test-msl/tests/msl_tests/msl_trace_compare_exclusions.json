@@ -129,19 +129,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.ComparisonPullInStroke",
-      "kind": "model_issue",
-      "reason": "Only the two stopper_xMin.lossPower channels are non-high (477 of 479 channels high). Both traces reach the stopper at the same instants and dissipate the same impact energy; the channels differ in the damped bounce tail of the stiff elastic stopper, whose loss power is not converged at the annotation tolerance: Rumoca at rtol=atol=1e-9 differs from its own 1e-6 trace by more than either differs from OMC. Pointwise comparison of this unconverged event-local observable is non-identifying, while every position, velocity, flux, current and force channel is high.",
-      "evidence": {
-        "facts": [
-          "477/0/2 high/minor/deviation channels; non-high: advancedSolenoid.armature.stopper_xMin.lossPower, simpleSolenoid.armature.stopper_xMin.lossPower",
-          "stopper contact begins at t=0.0136 (advancedSolenoid) and peaks at t=0.0124 (simpleSolenoid) in both traces",
-          "peak loss power 76.85 W (OMC) vs 76.67 W (Rumoca) and 94.48 W vs 94.72 W; dissipated energy 1.4956e-2 J vs 1.4896e-2 J and 2.2124e-2 J vs 2.2190e-2 J",
-          "summed |difference| on the OMC grid: Rumoca 1e-6 vs Rumoca 1e-9 is 7.0 and 6.3, OMC vs Rumoca 1e-6 is 3.3 and 3.6, OMC vs Rumoca 1e-9 is 3.8 and 2.7"
-        ]
-      }
-    },
-    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_withLosses",
       "kind": "reference_failure",
       "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters (V_m.im structurally zero, V_m.re alternating with the phase current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these two angles.",
@@ -260,22 +247,6 @@
           "CCCV_Stack and CCCV_CellRC in the same run: all compared channels in the high band (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)"
         ],
         "artifact": "msl:Modelica.Electrical.Batteries.Examples.CCCV_StackRC"
-      }
-    },
-    {
-      "model_name": "Modelica.Fluid.Examples.IncompressibleFluidNetwork",
-      "kind": "reference_failure",
-      "reason": "All 148 non-high channels belong to pipe1 and carry one and the same score, 0.348: they are functions of the pipe's one medium temperature, which is nearly constant (range 1.3e-5 K on 300 K), and the default OMC reference does not resolve it. Against OMC at tolerance 1e-8 the default OMC trace is off by 6.4e-6 K on that temperature, which is half of its range, and Rumoca by 3.1e-7 K; on every channel that was compared Rumoca is 10 to 20 times closer to the 1e-8 run than the reference is. The reference's own error accounts for the score: the gate records a mean error of 7.15e-6 K on a range of 1.34e-5 K, and Rumoca differs from the same reference by 6.2e-6 K away from the valve steps. All 22 states match and all initial conditions are high. This is a reference limitation, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "1074/0/148 channels (high/minor/deviating) of 1222, all 1222 initial conditions high, 22 states on both sides, all matching (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "the ten worst channels all score 0.348: pipe1.mediums[1].cp, pipe1.Us[1], pipe1.Hb_flows[1], pipe1.mediums[1].T_degC and six names of the pipe1 medium temperature (mean error 7.15e-6 K, reference range 1.34e-5 K, level 300 K)",
-          "OMC ran dassl at tolerance 1e-06 with 500 intervals to stop time 200 s",
-          "mean absolute difference, 13 channels (7 of pipe1, 6 of the valves) sampled every 0.4 s and at least 0.5 s away from the valve steps at 50, 100 and 150 s: pipe1.mediums[1].T Rumoca to OMC at 1e-08 3.1e-7 K, Rumoca to default OMC 6.2e-6 K, default OMC to OMC at 1e-08 6.4e-6 K; pipe1.Hb_flows[1] 0.0045 W, 0.091 W, 0.094 W; pipe1.m_flows[1] 1.5e-9, 1.5e-8, 1.4e-8 kg/s",
-          "of the gate's ten named channels only the temperature and pipe1.Hb_flows[1] were among the 13 compared; cp, Us[1] and the flow-model states were not",
-          "the samples at the valve steps were not compared"
-        ],
-        "artifact": "msl:Modelica.Fluid.Examples.IncompressibleFluidNetwork"
       }
     },
     {
