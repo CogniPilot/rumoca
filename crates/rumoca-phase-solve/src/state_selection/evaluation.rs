@@ -86,8 +86,13 @@ impl TrialPoint {
                 eval_pure_call_checked(programs.table(), program.site.owner(), &arguments)
                     .map_err(failure)?;
             check_assertions(program.site.outputs(), &outputs)?;
-            self.values[guess.target.index() as usize] =
-                Some(real_outputs(&outputs[..program.value_outputs])?);
+            // A causal equation can be undefined at the trial starts of its
+            // inputs (e.g. a reciprocal before its denominator is solved).
+            // Only a complete finite value can replace the target's start.
+            // The actual stage still checks every residual and tangent.
+            if let Some(seed) = finite_real_outputs(&outputs[..program.value_outputs])? {
+                self.values[target as usize] = Some(seed);
+            }
         }
         Ok(())
     }
@@ -613,16 +618,19 @@ fn typed(kind: &solve::SolveValueType, values: &[f64]) -> Result<TypedValue, Str
 }
 
 fn real_outputs(values: &[TypedValue]) -> Result<Vec<f64>, StructuralError> {
-    values
+    finite_real_outputs(values)?.ok_or_else(|| failure("non-finite stage residual"))
+}
+
+fn finite_real_outputs(values: &[TypedValue]) -> Result<Option<Vec<f64>>, StructuralError> {
+    let reals = values
         .iter()
         .flat_map(|v| v.elements())
         .map(|v| match v {
-            solve::SolveValueKind::Real64(v) if f64::from_bits(*v).is_finite() => {
-                Ok(f64::from_bits(*v))
-            }
-            _ => Err(failure("non-finite or non-Real stage residual")),
+            solve::SolveValueKind::Real64(bits) => Ok(f64::from_bits(*bits)),
+            _ => Err(failure("non-Real stage output")),
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(reals.iter().all(|value| value.is_finite()).then_some(reals))
 }
 
 fn check_assertions(
