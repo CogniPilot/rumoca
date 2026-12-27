@@ -961,6 +961,11 @@ the complete source selection and rules.
 
 Solve lowering gives each unclocked scalar model relation with a checked root
 one dedicated current-truth buffer keyed by its exact source expression.
+When structural differentiation reconstructs a nested model arm, it reads
+the original relation through its direct condition if the checked root's
+activation is exactly that relation. The fresh arm cannot refer to an
+expression in the closed source arm. A compound activation does not certify
+this substitution, and replay preserves the original root and its guard.
 DAE condition lowering consumes the expression's constructed variability:
 parameter-only comparisons become literal discrete conditions, without
 continuous crossing roots or relation buffers (MLS §3.8.3/§8.5). This preserves

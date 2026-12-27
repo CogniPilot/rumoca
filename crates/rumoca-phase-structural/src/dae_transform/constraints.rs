@@ -69,6 +69,8 @@ pub(super) struct ExplicitDerivativeDefinition {
 /// differentiating, gathered once per source system.
 pub(super) struct DifferentiationFacts {
     pub(super) equalities: SystemEqualities,
+    /// Guarded relation expression ordinal to its direct condition ordinal.
+    pub(super) guarded_conditions: std::collections::BTreeMap<u32, u32>,
     additive_values: lifted_values::AdditiveValueFacts,
     pub(super) derivative_definitions: Vec<Option<ExplicitDerivativeDefinition>>,
     pub(super) algebraic_definitions: Vec<Option<u32>>,
@@ -112,6 +114,7 @@ impl DifferentiationFacts {
             .collect();
         let mut facts = Self {
             equalities: SystemEqualities::collect(view),
+            guarded_conditions: super::event_owners::guarded_relation_conditions(view),
             additive_values: lifted_values::AdditiveValueFacts::collect(view),
             derivative_definitions: explicit_derivative_definitions(view),
             causal_definitions: algebraic_definitions.clone(),

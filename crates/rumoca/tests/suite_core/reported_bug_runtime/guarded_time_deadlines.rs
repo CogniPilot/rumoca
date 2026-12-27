@@ -171,3 +171,61 @@ fn guarded_dynamic_deadline_preserves_equality_truth_at_initialization() {
         }
     }
 }
+
+/// A continuous trial may lie beyond the event before the host has located
+/// it. The value and its derivative must both use the incoming side. Only
+/// initialization is allowed to read the literal comparison in these rows.
+#[test]
+fn a_differentiated_ramp_uses_the_same_guarded_deadline_as_its_value() {
+    use rumoca_eval_solve::{eval_scalar_program_block, to_scalar_program_block};
+    use rumoca_ir_solve::ScalarSlot;
+
+    let model = compile(
+        r#"model NestedRamp
+          Real t0(start=0, fixed=true);
+          Real v;
+          Real slope;
+          Real q(start=0, fixed=true);
+        equation
+          when sample(0, 1) then t0 = time; end when;
+          v = if time < 0.125 then 0 else
+              if time < t0 + 0.625 then time - 0.125 else t0 + 0.5;
+          slope = der(v);
+          der(q) = slope;
+        end NestedRamp;"#,
+        "NestedRamp",
+    );
+    let solve = rumoca_sim::lower_dae_for_simulation(&model.dae, &Default::default()).unwrap();
+    let problem = &solve.problem;
+    let [Some(ScalarSlot::P { index, .. })] =
+        problem.events.root_relation_memory_targets.as_slice()
+    else {
+        panic!("one root for the nested ramp deadline");
+    };
+    let rows = to_scalar_program_block(&problem.continuous.implicit_rhs).unwrap();
+    let slot = |name| match problem.layout.binding(name) {
+        Some(ScalarSlot::Y { index, .. }) => index,
+        _ => panic!("expected a coordinate for {name}"),
+    };
+    let mut p = vec![0.0; problem.solve_layout.compiled_parameter_len];
+    let mut y = vec![0.0; problem.layout.y_scalars()];
+    let initial = problem.solve_layout.initial_event_parameter_index.unwrap();
+    for (t, active, initializing, value, slope) in [
+        (0.75, true, false, 0.625, 1.0),
+        (0.25, false, false, 0.5, 0.0),
+        (0.75, true, true, 0.5, 0.0),
+        (0.25, false, true, 0.125, 1.0),
+        (0.0, true, false, 0.0, 0.0),
+    ] {
+        p[*index] = f64::from(active);
+        p[initial] = f64::from(initializing);
+        y[slot("v")] = value;
+        y[slot("slope")] = slope;
+        let mut residual = vec![f64::NAN; rows.stored_output_count()];
+        eval_scalar_program_block(&rows, &y, &p, t, None, &mut residual).unwrap();
+        assert!(
+            residual.iter().all(|&r| r == 0.0),
+            "t={t}, active={active}, initial={initializing}, residual={residual:?}"
+        );
+    }
+}

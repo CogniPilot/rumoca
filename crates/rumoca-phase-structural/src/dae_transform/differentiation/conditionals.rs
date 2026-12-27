@@ -51,6 +51,10 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
 
     /// Record that the rebuilt guard `relation` of `source` must own an event.
     fn take_event_owner(&mut self, source: dae::ExprId<'source>, relation: dae::ExprId<'target>) {
+        // The original guarded relation and its root are replayed together.
+        if self.facts.guarded_conditions.contains_key(&source.index()) {
+            return;
+        }
         let span = self
             .source
             .expression(source)

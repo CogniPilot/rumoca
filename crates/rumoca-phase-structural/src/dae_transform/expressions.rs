@@ -321,7 +321,19 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         if let Some(value) = self.scoped_cache.model_values.get(&key).copied() {
             return Ok(value);
         }
-        let value = self.rebuild_value(source_id, source)?;
+        // A fresh arm cannot read an expression from its closed source arm.
+        // Reuse the checked condition so a differentiated value observes the
+        // same event side as its primal, including during root location.
+        let value = if let Some(&condition) = self.facts.guarded_conditions.get(&source_id.index())
+        {
+            self.target
+                .at(source.provenance())
+                .coordinate(dae::CoordinateInput::Condition(
+                    self.conditions[condition as usize],
+                ))?
+        } else {
+            self.rebuild_value(source_id, source)?
+        };
         self.scoped_cache.model_values.insert(key, value);
         Ok(value)
     }
