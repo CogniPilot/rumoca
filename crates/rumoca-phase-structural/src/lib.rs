@@ -40,11 +40,11 @@ pub use dae_transform::{
     ReductionLane, ReductionOutcome, ReductionRecord, ReductionReport, ReductionSnapshot,
     ReductionStop, RefusedOperation, StateSelection, UnlocalizableGuard, UnmatchedKind,
     UnmatchedName, WithheldCause, WithheldPreference, add_input_derivatives, alias_quotient_report,
-    construct_formal_derivatives, demote_inert_states, fold_constant_values,
-    fold_evaluable_parameters, formal_alias_quotient_report, inline_annotated_calls,
-    inline_formal_calls, inspect_prepare_for_solve, inspect_quotient_aliases,
-    own_loop_guarded_relations, prepare_for_solve, quotient_aliases, quotient_formal_aliases,
-    unlocalizable_loop_guards, unread_input_derivatives,
+    bind_instance_parameters, construct_formal_derivatives, demote_inert_states,
+    fold_constant_values, fold_evaluable_parameters, formal_alias_quotient_report,
+    inline_annotated_calls, inline_formal_calls, inspect_prepare_for_solve,
+    inspect_quotient_aliases, own_loop_guarded_relations, prepare_for_solve, quotient_aliases,
+    quotient_formal_aliases, unlocalizable_loop_guards, unread_input_derivatives,
 };
 pub use dae_transform::{
     ReductionTally, SourceStructuralAnalysis, prepare_for_solve_from_source,

@@ -32,7 +32,7 @@ pub fn fold_evaluable_parameters(model: &dae::Dae) -> Result<Option<dae::Dae>, S
     if plan.iter().all(Option::is_none) {
         return Ok(None);
     }
-    super::reconstruction::rebuild_folded_parameters(model, &plan).map(Some)
+    super::reconstruction::rebuild_parameters(model, &plan, &[]).map(Some)
 }
 
 /// One settled value per declaration ordinal, present only for a read

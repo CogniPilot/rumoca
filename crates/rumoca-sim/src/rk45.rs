@@ -9,8 +9,7 @@ scheduled_executor_items! {
 use crate::me_backend::BackendSimulationSession;
 use crate::simulation_session::SessionState;
 use crate::solve_lowering::{
-    SimulationDiagnosticError, apply_correlated_simulation_overrides, finish_runtime_fmi_artifact,
-    lower_correlated_for_simulation_with_stage_timing_and_param_overrides, tunable_param_overrides,
+    SimulationDiagnosticError, SimulationInstance, finish_runtime_fmi_artifact,
 };
 use crate::{BuildSimulationTimings, SimError};
 
@@ -208,21 +207,11 @@ impl SimulationSession {
     ) -> Result<(Self, BuildSimulationTimings), SimError> {
         let (instance_name, integrator) = integrator_for(opts.solver_mode)?;
         crate::backend_options::validate_for_backend(&opts, integrator.backend)?;
-        let param_overrides = tunable_param_overrides(dae_model, &opts)
+        let instance = SimulationInstance::new(dae_model, &opts)
             .map_err(SimulationDiagnosticError::into_sim_error)?;
-        let (mut lowered, solve_timings) =
-            lower_correlated_for_simulation_with_stage_timing_and_param_overrides(
-                dae_model,
-                &opts,
-                &param_overrides,
-                &mut begin_stage,
-            )
+        let (lowered, solve_timings) = instance
+            .lower(&mut begin_stage)
             .map_err(SimulationDiagnosticError::into_sim_error)?;
-        begin_stage("sim_overrides");
-        let override_apply_start = Instant::now();
-        apply_correlated_simulation_overrides(&mut lowered, dae_model, &opts)
-            .map_err(SimulationDiagnosticError::into_sim_error)?;
-        let override_apply_seconds = override_apply_start.elapsed().as_secs_f64();
         begin_stage("sim_build");
         let backend_build_start = Instant::now();
         let inner = crate::backend_build::within_backend_build(|| {
@@ -240,11 +229,8 @@ impl SimulationSession {
         Ok((
             Self { inner },
             BuildSimulationTimings {
-                ir_solve_structural_dae_seconds: solve_timings.ir_solve_structural_dae_seconds,
-                ir_solve_lower_seconds: solve_timings.ir_solve_lower_seconds,
-                ir_solve_seconds: solve_timings.ir_solve_seconds,
-                override_apply_seconds,
                 backend_build_seconds,
+                ..solve_timings
             },
         ))
     }

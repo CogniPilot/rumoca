@@ -233,3 +233,50 @@ fn continuous_returned_field_requires_agreement_of_all_reachable_assignments() {
     let error = returned_coefficient("RetainedSwitch", 1.0).unwrap_err();
     assert!(error.contains("active arm"), "{error}");
 }
+
+#[test]
+fn closed_coefficient_instances_use_their_own_parameters_in_both_directions() {
+    for product in ["a.factor * j", "j * a.factor"] {
+        let source = RETURNED_COEFFICIENT
+            .replace("parameter Real n = 0;", "parameter Real n = 2;")
+            .replace("a.factor * j", product);
+        let compiled = Compiler::new()
+            .model("TunableCoefficient")
+            .compile_str(&source, "TunableCoefficient.mo")
+            .unwrap();
+        let options = |n| SimOptions {
+            t_end: 0.1,
+            dt: Some(0.01),
+            param_overrides: vec![("n".into(), n)],
+            ..Default::default()
+        };
+        let zero = rumoca_sim::build_simulation(&compiled.dae, &options(0.)).unwrap();
+        let live = rumoca_sim::build_simulation(&compiled.dae, &options(1.)).unwrap();
+        for (instance, expected) in [(&zero, 1.), (&live, 1. - (-0.1_f64).exp()), (&zero, 1.)] {
+            let result = instance.run().unwrap();
+            let j = result.names.iter().position(|name| name == "j").unwrap();
+            let value = *result.data[j].last().unwrap();
+            assert!((value - expected).abs() < 1e-6, "{product}: j={value}");
+        }
+        assert!(compiled.dae.inspect(|view| {
+            view.variables()
+                .any(|(_, var)| var.name().to_string() == "n" && var.is_tunable())
+        }));
+        let open =
+            rumoca_sim::lower_for_simulation_with_overrides(&compiled.dae, &options(1.)).unwrap();
+        rumoca_sim::refresh_prepared_vectors(&open, 0., &[("n".into(), 2.)]).unwrap();
+    }
+}
+
+#[test]
+fn a_zero_instance_keeps_the_record_call_and_its_assertions() {
+    let source = RETURNED_COEFFICIENT
+        .replace("length >= 0", "length > 0")
+        .replace("a.factor * j = time - y;", "j = a.factor * time;");
+    let compiled = Compiler::new()
+        .model("TunableCoefficient")
+        .compile_str(&source, "TunableCoefficient.mo")
+        .unwrap();
+    let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("negative length"), "{error}");
+}

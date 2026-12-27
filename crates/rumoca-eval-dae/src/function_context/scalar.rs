@@ -18,6 +18,7 @@ enum Purpose<'points, 'dae> {
     // The owner still executes the entire call. A proof may look
     // through an assigned result without discharging the call's effects.
     RetainedBinding,
+    Nominate(&'points mut dyn FnMut(dae::VariableView<'dae>) -> Option<f64>),
 }
 
 struct ScalarSelection<'points, 'dae> {
@@ -55,6 +56,34 @@ impl<'dae> FunctionCallContext<'dae> {
         view: dae::DaeView<'dae>,
         binding: dae::ExprId<'dae>,
     ) -> bool {
+        Self::retained_zero(view, binding, Purpose::RetainedBinding)
+    }
+
+    /// Nominate arguments for a closed instance of a retained Modelica call.
+    /// The returned bindings describe a candidate instance only. Its own
+    /// checked product incidence must prove any omitted term again.
+    pub(crate) fn retained_zero_candidates(
+        view: dae::DaeView<'dae>,
+        binding: dae::ExprId<'dae>,
+        mut value: impl FnMut(dae::VariableView<'dae>) -> Option<f64>,
+    ) -> Vec<(dae::VariableId<'dae>, f64)> {
+        let mut candidates = Vec::new();
+        let mut record = |variable: dae::VariableView<'dae>| {
+            let actual = value(variable)?;
+            candidates.push((variable.id(), actual));
+            Some(actual)
+        };
+        if !Self::retained_zero(view, binding, Purpose::Nominate(&mut record)) {
+            candidates.clear();
+        }
+        candidates
+    }
+
+    fn retained_zero(
+        view: dae::DaeView<'dae>,
+        binding: dae::ExprId<'dae>,
+        purpose: Purpose<'_, 'dae>,
+    ) -> bool {
         let Some(node) = view.expression(binding) else {
             return false;
         };
@@ -67,7 +96,7 @@ impl<'dae> FunctionCallContext<'dae> {
         let mut selection = ScalarSelection {
             view,
             visited: BTreeMap::new(),
-            purpose: Purpose::RetainedBinding,
+            purpose,
         };
         is_zero(selection.resolve(binding, &Self::default(), &[]))
     }
@@ -204,6 +233,11 @@ impl<'dae> ScalarSelection<'_, 'dae> {
             )) => self.resolve(context.parameter_argument(parameter)?, context, indices),
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter)) => {
                 let variable = self.view.variable(parameter.into())?;
+                if variable.is_tunable()
+                    && let Purpose::Nominate(actual) = &mut self.purpose
+                {
+                    return actual(variable).map(dae::DaeLiteral::Real);
+                }
                 let binding = if self.retained() {
                     super::fixed_parameter_binding(variable)?
                 } else if variable.role() == dae::VariableRole::Constant {
@@ -268,7 +302,10 @@ impl<'dae> ScalarSelection<'_, 'dae> {
     }
 
     fn retained(&self) -> bool {
-        matches!(self.purpose, Purpose::RetainedBinding)
+        matches!(
+            self.purpose,
+            Purpose::RetainedBinding | Purpose::Nominate(_)
+        )
     }
 
     // An unknown guard makes both its branch and the remainder reachable.
