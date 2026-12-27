@@ -10,6 +10,8 @@ use super::{
     storage::Storage,
 };
 
+use rumoca_pass_schedule::worksharing::register_budget;
+
 #[derive(Clone, Copy)]
 pub struct Prediction {
     pub fraction: f64,
@@ -162,7 +164,11 @@ impl Model {
                 .predict(&resources, 1. + self.reference[i] as f64)?;
             allocation[i] = (predicted - 1.).round() as u32;
         }
-        allocation[0] = allocation[0].max(1);
+        // The kernel declaration sets a register budget even if shared
+        // memory subsequently limits how many blocks actually fit.
+        let hw = self.device.hw;
+        let budget = register_budget(hw, hw.warp_size, plan[2]).unwrap_or(hw.registers_per_thread);
+        allocation[0] = allocation[0].clamp(1, budget);
         allocation[3] = self
             .device
             .resident(self.worlds, allocation[0], allocation[1]);

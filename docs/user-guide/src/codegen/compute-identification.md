@@ -134,6 +134,28 @@ Modelica fit includes their interaction. Read `consumer_local`,
 `consumer_registers` and `consumer_resident` beside `duration_ratio`
 and `worst_ratio` in `measured.tsv` before selecting a deployment.
 
+### Search register budgets separately from occupancy
+
+A block count can change the compiler's register budget even if it
+cannot save a wave. For example, eight and twelve 32-thread blocks on
+an RTX 3090 permit up to 255 and 168 registers per thread respectively.
+Both grids can finish in one wave for a small batch. The compiled kernels
+can still differ in instruction count, local loads and stores.
+
+The pair tuner keeps the compiler default, the supplied minimum, the
+bounds where a wave can be saved, and one minimum per distinct register
+budget. For a proposed block count, it rounds threads up to whole warps,
+then divides those warps across the device's register partitions. Only
+whole allocation units fit in the busiest partition. This limits the
+predicted register count before the tuner estimates shared memory and
+residency. The device profile supplies the allocation units and partition
+count. See NVIDIA's [launch bounds](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-extensions.html#launch-bounds)
+for how the compiler uses these constraints.
+
+Check `measured.tsv` for the actual allocation and driver occupancy.
+Shared memory can still lower residency. A register budget cannot
+guarantee a speedup or validate a kernel's results.
+
 ### Tune active blocks on the compiled kernels
 
 For the coupled launch, `min_blocks_per_sm` gives the CUDA compiler a

@@ -3,7 +3,7 @@
 
 use super::{Result, grid};
 use rumoca_pass_schedule::worksharing::{
-    LaunchLimits, LaunchShape, launch_bounds_candidates, resident_blocks,
+    LaunchLimits, LaunchShape, launch_bounds_candidates, register_bound_candidates, resident_blocks,
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -151,6 +151,7 @@ impl Device {
                 .into_iter()
                 .flatten(),
         );
+        choices.extend(register_bound_candidates(self.hw, self.hw.warp_size));
         choices.sort_unstable();
         choices.dedup();
         choices
