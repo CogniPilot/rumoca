@@ -53,6 +53,7 @@ impl TryFrom<f64> for MaxStep {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Integration {
     MaxStepSeconds(MaxStep),
+    DasslHybrid,
     Gbode,
     GbodeMaxStepSeconds(MaxStep),
 }
@@ -120,6 +121,7 @@ impl Control {
             Self::Integration(Integration::MaxStepSeconds(MaxStep(step))) => {
                 format!("maxStep{step:e}")
             }
+            Self::Integration(Integration::DasslHybrid) => "dasslHybrid".into(),
             Self::Integration(Integration::Gbode) => "gbode".into(),
             Self::Integration(Integration::GbodeMaxStepSeconds(MaxStep(step))) => {
                 format!("gbodeMaxStep{step:e}")
@@ -139,6 +141,9 @@ impl Control {
             ))),
             Self::Integration(Integration::MaxStepSeconds(step)) => {
                 Some(SolverOption::Dassl(step.flag()))
+            }
+            Self::Integration(Integration::DasslHybrid) => {
+                Some(SolverOption::Dassl("-nls=hybrid".into()))
             }
             Self::Integration(Integration::Gbode) => Some(SolverOption::Gbode(None)),
             Self::Integration(Integration::GbodeMaxStepSeconds(step)) => {

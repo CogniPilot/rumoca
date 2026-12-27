@@ -508,6 +508,7 @@ reruns when the original experiment uses DASSL with no simulation flags.
 | Policy field | Effect on the independent OMC run |
 | --- | --- |
 | `"jacobian": "internal_numerical"` | Request `-jacobian=internalNumerical`. |
+| `"integration": "dassl_hybrid"` | Keep DASSL and request OMC's hybrid nonlinear equation solver with `-nls=hybrid`. |
 | `"integration": {"max_step_seconds": 2.5e-6}` | Set `-maxStepSize` to a finite positive value in seconds. The requested output grid stays fixed. |
 | `"integration": "gbode"` | Request OMC's GBODE solver with `method="gbode"`. |
 | `"integration": {"gbode_max_step_seconds": 1e-4}` | Use GBODE with a maximum internal step in seconds. Keep the same output interval and verify both the method and step limit. |

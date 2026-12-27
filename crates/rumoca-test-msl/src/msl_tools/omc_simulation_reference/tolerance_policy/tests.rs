@@ -84,6 +84,7 @@ fn integration_investigations_require_one_checked_profile() {
     let mut row = json!(target());
     row["investigation"] = json!("openmodelica");
     for profile in [
+        json!("dassl_hybrid"),
         json!("gbode"),
         json!({"max_step_seconds": 2.5e-6}),
         json!({"gbode_max_step_seconds": 1e-4}),
