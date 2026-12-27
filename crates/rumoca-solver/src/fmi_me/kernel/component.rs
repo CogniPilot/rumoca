@@ -1591,53 +1591,17 @@ impl SolveMeKernel {
         solver_y: &mut [f64],
         root_relation_overrides: &mut Vec<(usize, f64)>,
     ) -> Result<(), MeError> {
-        let runtime = Rc::clone(&self.runtime);
+        let runtime = &self.runtime;
         let policy = self.algebraic_projection_policy();
-        // Relation-free derived values are safe after `pre` commits and remain
-        // the only discrete owners admitted to this coupled loop. Owners that
-        // evaluate relations already settled during event iteration while
-        // `pre` was frozen and must not be replayed here. Algebraic-dependent
-        // relation memory refreshes from the projected canonical view;
-        // parameter-only relation memory remains on its selected event side.
-        for _ in 0..policy.settle.max_iters {
-            runtime.apply_post_commit_assignments_until_stable(
-                solver_y,
-                Rc::make_mut(&mut self.params).as_mut_slice(),
-                event_time,
-                policy.settle.tol,
-                policy.settle.max_iters,
-            )?;
-            project_algebraics(
-                &runtime,
-                solver_y,
-                Rc::make_mut(&mut self.params).as_mut_slice(),
-                event_time,
-                policy,
-            )?;
-            let mut changed = runtime
-                .update_algebraic_relation_memory_from_solver_y_except_overrides(
-                    event_time,
-                    solver_y,
-                    Rc::make_mut(&mut self.params).as_mut_slice(),
-                    root_relation_overrides,
-                )?;
-            // The projection certifies the coordinate for its input parameters.
-            // Recheck derived rows at that coordinate before accepting the view;
-            // only a changed discrete value requires another certified projection.
-            changed |= runtime.apply_post_commit_assignments_until_stable(
-                solver_y,
-                Rc::make_mut(&mut self.params).as_mut_slice(),
-                event_time,
-                policy.settle.tol,
-                policy.settle.max_iters,
-            )?;
-            if !changed {
-                return Ok(());
-            }
-        }
-        Err(contract(format!(
-            "post-commit derived event view did not converge at t={event_time}"
-        )))
+        runtime.settle_committed_event_view(
+            solver_y,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
+            event_time,
+            policy.settle,
+            root_relation_overrides,
+            &mut |y, p| project_algebraics(runtime, y, p, event_time, policy),
+        )?;
+        Ok(())
     }
 
     pub(super) fn record_event_action_outcome(

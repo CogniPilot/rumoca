@@ -30,14 +30,14 @@ fn fmi3_exact_runtime_oversize_mode_search() {
     rmc_on_surface(&model, &surface);
     model.p[first] = 0.0;
     bool found = false;
-    if (rmc_mode_search(&model, &surface, &found) != fmi3OK || !found) return 3;
+    if (rmc_mode_search(&model, &surface, &found, false) != fmi3OK || !found) return 3;
     if (model.rmc_override_count != RMC_ROOTS) return 4;
     for (size_t k = 0; k < RMC_ROOTS; ++k)
         if (model.rmc_override_root[k] != k || model.rmc_override_value[k] != 0.0) return 5;
     model.rmc_override_count = 0;
     model.y[0] = 1.5;
     model.p[rmc_root_memory[1]] = 1.0;
-    if (rmc_mode_search(&model, &surface, &found) != fmi3Error || found) return 6;
+    if (rmc_mode_search(&model, &surface, &found, false) != fmi3Error || found) return 6;
     if (model.rmc_override_count != 0 || model.p[rmc_root_memory[1]] != 1.0) return 7;
 "#,
     );
@@ -65,7 +65,7 @@ fn main() {
     p[first] = 1.0;
     surface.repeats(&y, &p);
     p[first] = 0.0;
-    assert_eq!(ev_mode_search(&mut events, &surface, 0.0, &mut y, &mut p), Ok(true));
+    assert_eq!(ev_mode_search(&mut events, &surface, 0.0, &mut y, &mut p, false), Ok(true));
     assert_eq!(events.overrides.count, N_ROOTS);
     for k in 0..N_ROOTS {
         assert_eq!((events.overrides.root[k], events.overrides.value[k]), (k, 0.0));
@@ -75,7 +75,7 @@ fn main() {
     let second = ROOT_MEMORY[1].unwrap();
     p[second] = 1.0;
     let before = (y, p);
-    assert_eq!(ev_mode_search(&mut events, &surface, 0.0, &mut y, &mut p), Err(SimError::EventIteration));
+    assert_eq!(ev_mode_search(&mut events, &surface, 0.0, &mut y, &mut p, false), Err(SimError::EventIteration));
     assert_eq!(events.overrides.count, 0);
     assert_eq!((y, p), before);
 }

@@ -1134,6 +1134,7 @@ fn post_commit_coupling_refreshes_only_algebraic_relation_roots() {
     let model = algebraic_relation_partition_model();
     let runtime =
         SolveRuntime::new_fixture(&model).expect("typed relation partition should prepare");
+    let runtime = runtime.scalar_execution().expect("scalar fixture");
     let mut params = model.parameters.to_vec();
 
     runtime
@@ -1351,4 +1352,64 @@ fn discrete_gather_retry_fixture(index: f64) -> solve::SolveModel {
         vec![solve::IntegratorHistoryEffect::Preserve; 2];
     model.problem.discrete.clock_owners = vec![None; 2];
     model
+}
+
+#[test]
+fn post_commit_surface_keeps_a_projected_side_without_changing_frozen_memory() {
+    use crate::runtime::fallbacks::{projection_fallbacks, reset_projection_fallbacks};
+
+    let model = algebraic_relation_partition_model();
+    let runtime = SolveRuntime::new_fixture(&model).expect("scalar fixture");
+    let mut params = model.parameters.to_vec();
+    let mut y = model.initial_y.to_vec();
+    let mut overrides = vec![(0, -1.0)];
+    let project = |side: f64| (side - 0.5) * f64::EPSILON;
+    reset_projection_fallbacks();
+    runtime
+        .settle_committed_event_view(
+            &mut y,
+            &mut params,
+            0.0,
+            AlgebraicSettle {
+                tol: 1e-10,
+                max_iters: 16,
+            },
+            &mut overrides,
+            &mut |y, p| {
+                // Both projections land just across the switching surface.
+                y[1] = project(p[1]);
+                Ok(true)
+            },
+        )
+        .expect("both joint modes were exhausted on the coordinate surface");
+    assert_eq!(y[1], project(params[1]));
+    assert_eq!(params[0], -1.0);
+    assert_eq!(overrides, vec![(0, -1.0)]);
+    assert_eq!(projection_fallbacks().relation_surfaces.get(&1), Some(&1));
+    reset_projection_fallbacks();
+}
+
+#[test]
+fn post_commit_cycle_requires_an_exhaustive_search_to_retain_a_side() {
+    let mut model = algebraic_relation_partition_model();
+    model.problem.discrete.event_iteration_plan.schedule =
+        solve::EventIterationSchedule::standard().with_mode_search_relations(0);
+    let runtime = SolveRuntime::new_fixture(&model).expect("scalar fixture");
+    let error = runtime
+        .settle_committed_event_view(
+            &mut model.initial_y.to_vec(),
+            &mut model.parameters.to_vec(),
+            0.0,
+            AlgebraicSettle {
+                tol: 1e-10,
+                max_iters: 16,
+            },
+            &mut Vec::new(),
+            &mut |y, p| {
+                y[1] = (p[1] - 0.5) * f64::EPSILON;
+                Ok(true)
+            },
+        )
+        .expect_err("a disabled search cannot certify a cycle");
+    assert!(error.to_string().contains("mode search"), "{error}");
 }
