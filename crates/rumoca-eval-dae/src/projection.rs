@@ -89,6 +89,8 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     #[cfg(test)]
     plain_argument_cache_lookups: std::cell::Cell<u64>,
     function_results: HashMap<FunctionSummaryKey, FunctionSummaryEntry>,
+    /// Domains whose binders occur as values anywhere in this DAE.
+    bound_values: Option<Box<[bool]>>,
     conditional_inputs: function_conditionals::ConditionalInputs<'dae>,
     fold_nodes: fold_nodes::Nodes<'dae>,
     fold_recipes: HashMap<fold_nodes::Node<'dae>, fold_graph::FoldRecipe<'dae>>,

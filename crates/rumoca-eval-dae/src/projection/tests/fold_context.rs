@@ -18,17 +18,18 @@ fn nested_index<'dae>(
     outer: dae::DomainId<'dae>,
     inner: dae::DomainId<'dae>,
     offset: i64,
-    only_outer: bool,
+    only_inner: bool,
     at: dae::DaeProvenance,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let p = model.domains(|domains| domains.binder(outer, 0, at))?;
     let q = model.domains(|domains| domains.binder(inner, 0, at))?;
     model.expressions(|expressions| {
-        let p = expressions.at(at).binder(p)?;
         let q = expressions.at(at).binder(q)?;
-        if only_outer {
-            return Ok(p);
+        if only_inner {
+            let two = expressions.at(at).literal(dae::DaeLiteral::Integer(2))?;
+            return expressions.at(at).binary(dae::BinaryOperator::Add, q, two);
         }
+        let p = expressions.at(at).binder(p)?;
         let one = expressions.at(at).literal(dae::DaeLiteral::Integer(1))?;
         let two = expressions.at(at).literal(dae::DaeLiteral::Integer(2))?;
         let last = expressions
@@ -84,7 +85,7 @@ pub(super) fn nested_function<'dae>(
     vector: dae::ValueTypeId<'dae>,
     scalar: dae::ValueTypeId<'dae>,
     offset: i64,
-    only_outer: bool,
+    only_inner: bool,
     at: dae::DaeProvenance,
 ) -> Result<dae::FunctionId<'dae>, dae::DaeConstructionError> {
     model
@@ -123,7 +124,11 @@ pub(super) fn nested_function<'dae>(
                     model
                         .functions(|functions| functions.assign(&mut body, target, selected, at))?;
                 }
-                let outer_domain = model.domains(|domains| domains.structured(range("i"), at))?;
+                let mut outer_range = range("i");
+                if only_inner {
+                    outer_range.binders[0].upper = 64;
+                }
+                let outer_domain = model.domains(|domains| domains.structured(outer_range, at))?;
                 let inner_domain =
                     model.domains(|domains| domains.nested(outer_domain, range("i"), at))?;
                 let outer = model.functions(|functions| {
@@ -133,7 +138,7 @@ pub(super) fn nested_function<'dae>(
                     functions.begin_nested_loop(outer, inner_domain, [y, z], at)
                 })?;
                 let index =
-                    nested_index(model, outer_domain, inner_domain, offset, only_outer, at)?;
+                    nested_index(model, outer_domain, inner_domain, offset, only_inner, at)?;
                 let selected = model.expressions(|expressions| {
                     expressions.at(at).index(
                         u,
@@ -167,7 +172,7 @@ pub(in crate::projection) fn fold_model(offset: i64) -> dae::Dae {
     fold_model_used_axes(offset, false)
 }
 
-pub(in crate::projection) fn fold_model_used_axes(offset: i64, only_outer: bool) -> dae::Dae {
+pub(in crate::projection) fn fold_model_used_axes(offset: i64, only_inner: bool) -> dae::Dae {
     let text = "nested accumulation with shadowed i, sequential y/z reads and an unrelated carry";
     let mut sources = SourceMap::new();
     let source = sources.add("nested_projection.mo", text);
@@ -177,7 +182,7 @@ pub(in crate::projection) fn fold_model_used_axes(offset: i64, only_outer: bool)
             .types(|types| types.derived(dae::ValueType::array(dae::ScalarType::Real, [7]), at))?;
         let scalar = model
             .types(|types| types.derived(dae::ValueType::scalar(dae::ScalarType::Real), at))?;
-        let function = nested_function(model, vector, scalar, offset, only_outer, at)?;
+        let function = nested_function(model, vector, scalar, offset, only_inner, at)?;
         for name in ["a", "b"] {
             let variable = model.variables(|variables| {
                 variables.algebraic(VarName::new(name), vector, at, Default::default())
@@ -241,6 +246,27 @@ fn check_offset_incidence(view: dae::DaeView<'_>, offset: usize) {
         assert_eq!(dependencies(view, root, &mut original), expected);
         assert_eq!(dependencies(view, root, &mut graph), expected);
     }
+}
+
+#[test]
+fn nested_update_ignoring_the_outer_counter_has_one_outer_walk() {
+    fold_model_used_axes(0, true).inspect(|view| {
+        let root = view.expression_id(view.expression_count() - 1).unwrap();
+        let mut reference = ScalarCoordinateProjectionCache {
+            uncached_fold_reference: true,
+            ..Default::default()
+        };
+        let mut cached = ScalarCoordinateProjectionCache::default();
+        assert_eq!(
+            ordered_dependencies(view, root, &mut cached),
+            ordered_dependencies(view, root, &mut reference)
+        );
+        assert!(cached.fold_point_walks < 64);
+        assert_eq!(
+            dependencies(view, root, &mut cached),
+            [(1, 0), (1, 1), (1, 2), (1, 3)]
+        );
+    });
 }
 
 #[test]
