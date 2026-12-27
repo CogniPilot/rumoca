@@ -7,7 +7,7 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 use rumoca_phase_structural::{FormalDerivativeStage, FormalDerivativeView, FormalStageEquation};
 
-use super::eager_scope::HomotopyMode;
+use super::eager_scope::ExpressionProjection;
 use super::model_coordinates::ModelCoordinateKey;
 use super::value_types::is_zero_size;
 use super::{
@@ -124,13 +124,18 @@ fn lower_stages<'map, 'source, 'formal>(
     include_highest: bool,
 ) -> Result<FormalDerivativePrograms<'map, 'source, 'formal>, CallLoweringError> {
     let mut registry = PureCallRegistry::new();
+    let projection = if include_highest {
+        ExpressionProjection::Original
+    } else {
+        ExpressionProjection::StateSelection
+    };
     let stages = formal
         .stages()
         .filter(|stage| include_highest || stage.level() < 0)
         .map(|stage| {
             let equations = stage
                 .equations()
-                .map(|equation| registry.formal_residual(formal.view, equation))
+                .map(|equation| registry.formal_residual(formal.view, equation, projection))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(FormalStageProgram { stage, equations })
         })
@@ -160,7 +165,8 @@ pub(crate) fn lower_declared_value<'dae>(
         value_type: variable.value_type_id(),
     };
     let at = variable.declaration().span();
-    let program = registry.formal_expressions(view, vec![body], None, HomotopyMode::Reject, at)?;
+    let program =
+        registry.formal_expressions(view, vec![body], None, ExpressionProjection::Original, at)?;
     Ok((registry.finish(), program))
 }
 
@@ -184,12 +190,12 @@ impl<'formal> FormalCoordinates<'formal> {
     fn collect(
         view: dae::DaeView<'formal>,
         expressions: impl IntoIterator<Item = dae::ExprId<'formal>>,
-        homotopy: HomotopyMode,
+        projection: ExpressionProjection,
         at: Span,
     ) -> Result<Self, solve::SolveProgramConstructionError> {
         let mut inputs = Vec::new();
         let mut empty = Vec::new();
-        for (key, id) in homotopy.collect_coordinates(view, expressions, [], at)? {
+        for (key, id) in projection.collect_coordinates(view, expressions, [], at)? {
             let value_type = view
                 .value_type(id)
                 .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
@@ -208,7 +214,7 @@ fn lower_guesses<'formal>(
     stages: &[FormalStageProgram<'_, '_, 'formal>],
     registry: &mut PureCallRegistry<'formal>,
 ) -> Result<Vec<FormalCausalGuess<'formal>>, CallLoweringError> {
-    let homotopy = HomotopyMode::CausalGuess;
+    let projection = ExpressionProjection::CausalGuess;
     let seeds = rumoca_phase_structural::causal_seeds(view);
     let span = |expression| {
         Ok::<_, solve::SolveProgramConstructionError>(
@@ -231,7 +237,7 @@ fn lower_guesses<'formal>(
             continue;
         }
         let coordinates =
-            FormalCoordinates::collect(view, [seed.value], homotopy, span(seed.value)?)?;
+            FormalCoordinates::collect(view, [seed.value], projection, span(seed.value)?)?;
         for (coordinate, _) in coordinates.inputs {
             if let dae::CoordinateView::Algebraic(variable) = coordinate.coordinate() {
                 needed.insert(variable.index());
@@ -268,7 +274,7 @@ fn lower_guesses<'formal>(
                 value_type,
             };
             let at = span(seed.value)?;
-            let program = registry.formal_expressions(view, vec![body], domain, homotopy, at)?;
+            let program = registry.formal_expressions(view, vec![body], domain, projection, at)?;
             Ok(FormalCausalGuess {
                 target: seed.target,
                 program,
@@ -366,6 +372,7 @@ impl<'formal> PureCallRegistry<'formal> {
         &mut self,
         view: dae::DaeView<'formal>,
         equation: FormalStageEquation<'source, 'formal>,
+        projection: ExpressionProjection,
     ) -> Result<FormalResidualProgram<'source, 'formal>, CallLoweringError> {
         let (bodies, domain, at) = owner_bodies(view, equation.value())?;
         let bodies = bodies
@@ -380,7 +387,7 @@ impl<'formal> PureCallRegistry<'formal> {
                 })
             })
             .collect::<Result<_, solve::SolveProgramConstructionError>>()?;
-        let program = self.formal_expressions(view, bodies, domain, HomotopyMode::Reject, at)?;
+        let program = self.formal_expressions(view, bodies, domain, projection, at)?;
         Ok(FormalResidualProgram { equation, program })
     }
 
@@ -389,16 +396,16 @@ impl<'formal> PureCallRegistry<'formal> {
         view: dae::DaeView<'formal>,
         bodies: Vec<FormalExpressionBody<'formal>>,
         domain: Option<ResidualBodyDomain<'formal>>,
-        homotopy: HomotopyMode,
+        projection: ExpressionProjection,
         at: Span,
     ) -> Result<FormalExpressionProgram<'formal>, CallLoweringError> {
         let coordinates =
-            FormalCoordinates::collect(view, bodies.iter().map(|body| body.value), homotopy, at)?;
+            FormalCoordinates::collect(view, bodies.iter().map(|body| body.value), projection, at)?;
         let (callees, predicate_ranges, assertions, assertion_slots, selected_calls) = self
             .register_expression_calls(
                 view,
                 bodies.iter().map(|body| (body.value, ())),
-                homotopy,
+                projection,
             )?;
         let arithmetic = self.arithmetic();
         let inputs = coordinates
@@ -429,7 +436,7 @@ impl<'formal> PureCallRegistry<'formal> {
                     }
                     let mut lowerer =
                         ExpressionLowerer::for_model_coordinates(view, builder, model_coordinates);
-                    lowerer.eager.homotopy = homotopy;
+                    lowerer.eager.projection = projection;
                     lowerer.callees = callees.into();
                     lowerer.predicate_ranges = predicate_ranges.into();
                     lowerer.predicate_values = vec![None; assertion_slots.len()];

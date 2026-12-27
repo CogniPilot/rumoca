@@ -1190,6 +1190,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .expression(expression)
             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
         let at = node.provenance().span();
+        if let Some(operand) = self.eager.projection.operand(self.view, node) {
+            let value = self.expression(operand)?;
+            return self.coerce_value(value, node.value_type_id(), at);
+        }
         let value = match node.operation() {
             dae::ExpressionOperation::Literal(value) => {
                 self.literal(value, node.value_type_id(), at)?

@@ -229,3 +229,48 @@ fn a_differentiated_ramp_uses_the_same_guarded_deadline_as_its_value() {
         );
     }
 }
+
+/// The second derivative needs formal state selection. Its trial has no
+/// event buffer yet, so the nested deadline must use the trial comparison.
+#[test]
+fn a_guarded_motion_profile_preserves_both_derivatives_through_state_selection() {
+    let profile = compile(
+        r#"model Slew
+          parameter Real startTime=0.125;
+          parameter Real speed[1]={2};
+          Real d[1];
+          Real c;
+          Real t1;
+          Real x;
+          Real v;
+          Real a;
+        equation
+          d[1] = 1/speed[1];
+          c = max(abs(d));
+          t1 = startTime + 0.5;
+          x = if time < startTime then 0 else
+              if time < t1 then c*(time-startTime)*(time-startTime)
+              else c*(time-startTime-0.25);
+          v = der(x);
+          a = der(v);
+        end Slew;"#,
+        "Slew",
+    );
+    for policy in [SimExecutionPolicy::Interpreter, SimExecutionPolicy::Auto] {
+        let mut session = SimulationSession::new(&profile.dae, options(policy)).unwrap();
+        for (time, expected) in [
+            (0.0, [0.0, 0.0, 0.0]),
+            (0.25, [0.0078125, 0.125, 1.0]),
+            (0.5, [0.0703125, 0.375, 1.0]),
+            (0.75, [0.1875, 0.5, 0.0]),
+            (1.0, [0.3125, 0.5, 0.0]),
+        ] {
+            if time > 0.0 {
+                session.advance_to(time).unwrap();
+            }
+            let state = session.state().unwrap();
+            let actual = ["x", "v", "a"].map(|name| state.values[name]);
+            assert_eq!(actual, expected, "{policy:?} at {time}");
+        }
+    }
+}

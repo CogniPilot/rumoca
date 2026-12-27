@@ -966,6 +966,10 @@ the original relation through its direct condition if the checked root's
 activation is exactly that relation. The fresh arm cannot refer to an
 expression in the closed source arm. A compound activation does not certify
 this substitution, and replay preserves the original root and its guard.
+State selection runs before event memory exists. At a trial point, a direct
+relation with no further condition reads uses its comparison over trial
+coordinates. Coordinate discovery, branch captures and evaluation follow
+the same projected operand. The prepared model keeps the buffered condition.
 DAE condition lowering consumes the expression's constructed variability:
 parameter-only comparisons become literal discrete conditions, without
 continuous crossing roots or relation buffers (MLS §3.8.3/§8.5). This preserves

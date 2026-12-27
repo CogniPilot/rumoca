@@ -388,7 +388,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         expressions: impl IntoIterator<Item = dae::ExprId<'dae>>,
         visit: impl FnMut(dae::ExprId<'dae>, dae::ExpressionView<'dae>) -> bool,
     ) {
-        self.eager.homotopy.visit_pruned(
+        self.eager.projection.visit_pruned(
             traversal,
             self.view,
             expressions,
