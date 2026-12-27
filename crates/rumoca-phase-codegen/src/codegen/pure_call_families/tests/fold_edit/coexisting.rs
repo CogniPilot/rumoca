@@ -262,8 +262,10 @@ fn without_retained_leaf(source: &str) -> String {
     // third result must not force it through an extra staging array.
     let mut folds = 0;
     for function in source.split("\nstatic ") {
-        let signature = function.lines().next().unwrap_or_default();
-        if signature.contains("_fold(const") && signature.matches("_region_").count() == 1 {
+        let is_fold = function.lines().next().is_some_and(|signature| {
+            signature.contains("_fold(const") && signature.matches("_region_").count() == 1
+        });
+        if is_fold {
             folds += 1;
             assert!(
                 function.contains("memcpy(RMC_TYPED_OUTPUT(out[0], double), r"),
