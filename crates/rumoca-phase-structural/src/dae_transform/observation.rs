@@ -192,17 +192,10 @@ pub(super) enum ReductionEvent<'a> {
 /// `observe` returns `()` and its argument is built entirely from data the
 /// caller already had in hand, so an implementation cannot influence which
 /// candidate is tried next, which is accepted, or what the reduction returns
-/// — the trait admits no channel back into the reduction it watches.
-pub(super) trait ReductionObserver {
+/// — the trait admits no channel back into the reduction it watches. It is
+/// `Send` because pass B, which it also watches, runs on its own thread.
+pub(super) trait ReductionObserver: Send {
     fn observe(&mut self, event: ReductionEvent<'_>);
-
-    /// Whether this observer keeps what it is shown, so the reduction must
-    /// show it events in their sequential order. `()` keeps nothing, and
-    /// [`super::ReductionTally`] keeps only counts of the events the running
-    /// thread shows it.
-    fn records_events(&self) -> bool {
-        true
-    }
 
     /// Transfers a stalled intermediate only when reduction would discard it.
     /// The production observer drops these already-owned values unchanged.
@@ -217,10 +210,6 @@ pub(super) trait ReductionObserver {
 
 impl ReductionObserver for () {
     fn observe(&mut self, _event: ReductionEvent<'_>) {}
-
-    fn records_events(&self) -> bool {
-        false
-    }
 }
 
 /// A coarse, presentation-only classification of one unmatched unknown name.

@@ -73,11 +73,35 @@ fn the_direct_wasm_target_refuses_a_state_that_the_general_target_packages() {
         .err()
         .expect("Tank has a state");
     assert!(
-        format!("{error:#}").contains("native evaluation has no continuous states"),
+        format!("{error:#}").contains("unsupported-feature:continuous_states"),
         "{error:#}"
     );
     prepare_packaged_target(&result, "Tank", "fmi-ls-wasm-kernel").unwrap();
     prepare_packaged_target(&decay(), "Decay", "fmi-ls-wasm").unwrap();
+}
+
+/// The direct Wasm target has no clock partitions either: a clocked model
+/// without a state is refused there by the same gate, and packaged by the
+/// general target.
+#[test]
+fn the_direct_wasm_target_refuses_a_clock_that_the_general_target_packages() {
+    let result = Compiler::new()
+        .model("Ticks")
+        .compile_str(
+            "model Ticks parameter Real gain = 2 annotation(Evaluate = false); \
+             Clock c = Clock(1, 10); output Real y(start = 0); \
+             equation when c then y = gain; end when; end Ticks;",
+            "Ticks.mo",
+        )
+        .unwrap();
+    let error = prepare_packaged_target(&result, "Ticks", "fmi-ls-wasm")
+        .err()
+        .expect("Ticks has a clock");
+    assert!(
+        format!("{error:#}").contains("unsupported-feature:clocks"),
+        "{error:#}"
+    );
+    prepare_packaged_target(&result, "Ticks", "fmi-ls-wasm-kernel").unwrap();
 }
 
 /// A rumoca built without the direct export's feature still prepares its

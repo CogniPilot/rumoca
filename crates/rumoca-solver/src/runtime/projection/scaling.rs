@@ -207,7 +207,8 @@ pub(super) fn initial_block_coordinate_scales<M: AlgebraicProjectionModel + ?Siz
 }
 
 /// Equilibrate the linear system by its Jacobian. A reconstructed
-/// coordinate can impose a stricter scale for certifying convergence.
+/// coordinate can impose a stricter scale for certifying convergence, down to
+/// the rounding error of the row itself.
 pub(super) struct InitialRowScales {
     pub(super) newton: Vec<f64>,
     bounded: Option<Vec<f64>>,
@@ -230,18 +231,44 @@ pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
     jacobian: &BlockJacobian,
     (variables, fallback): (&[f64], &[f64]),
     structure: Option<&solve::StructuralPattern>,
+    tol: f64,
 ) -> InitialRowScales {
     let newton = jacobian_row_scales(jacobian, variables, fallback, structure);
     let mut bounded = None;
     for (offset, &row) in block.rows.iter().enumerate() {
         if let Some(index) = model.initial_coordinate_constraint(row) {
-            let cap = model_variable_scale(model, index, y[index]);
+            let rounding = row_rounding_error(jacobian, offset, (y, &block.y_indices), structure);
+            let cap = model_variable_scale(model, index, y[index]).max(rounding / tol.abs());
             if cap < newton[offset] {
                 bounded.get_or_insert_with(|| newton.clone())[offset] = cap;
             }
         }
     }
     InitialRowScales { newton, bounded }
+}
+
+/// The error a row carries because its unknowns are stored in `f64`: one unit
+/// in the last place of each, through its coefficient. The rate of a pressure
+/// of 1e5 with a slope of 4e5 moves by 6e-6 when the pressure moves by one
+/// unit, so no iterate can meet a tolerance below that except by chance.
+fn row_rounding_error(
+    jacobian: &BlockJacobian,
+    row: usize,
+    (y, unknowns): (&[f64], &[usize]),
+    structure: Option<&solve::StructuralPattern>,
+) -> f64 {
+    let mut error = 0.0;
+    jacobian.visit_row(
+        row,
+        matching_pattern(jacobian, structure),
+        &mut |column, value| {
+            let term = (value * y[unknowns[column]]).abs() * f64::EPSILON;
+            if term.is_finite() {
+                error += term;
+            }
+        },
+    );
+    error
 }
 
 pub(super) fn jacobian_row_scales(
@@ -291,6 +318,7 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
     t: f64,
     plan: &solve::AlgebraicProjectionPlan,
     measured: &[Vec<f64>],
+    tol: f64,
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let residual_len = model.initial_residual_len();
     let mut scales = (0..residual_len)
@@ -318,6 +346,7 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
                 &jacobian,
                 (&variables, &fallback),
                 structure,
+                tol,
             );
             fresh.convergence()
         } else {

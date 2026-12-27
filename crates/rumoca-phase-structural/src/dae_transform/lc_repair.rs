@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{BltBlock, StructuralError, UnknownId};
 use rumoca_ir_dae as dae;
+use std::ops::ControlFlow;
 
 /// Per continuous owner, its residual and provenance when it is one scalar
 /// residual row; `None` for a structured or non-scalar owner.
@@ -43,8 +44,9 @@ pub(super) fn prepare_with_dependence_repair<'source>(
     model: &'source dae::Dae,
     source_round: Option<SourceRound>,
     observer: &mut impl ReductionObserver,
+    before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    let prepared = prepare_with_source_round(model, source_round, observer)?;
+    let prepared = prepare_with_source_round(model, source_round, observer, before_pass_b)?;
     let Some(mut repaired) = repaired_source(model, &prepared)? else {
         return Ok(prepared);
     };
@@ -52,7 +54,7 @@ pub(super) fn prepare_with_dependence_repair<'source>(
     // number bounds how many can apply.
     let mut remaining = repairable_owner_count(model);
     loop {
-        let prepared = prepare_with_source_round(&repaired, None, observer)?;
+        let prepared = prepare_with_source_round(&repaired, None, observer, before_pass_b)?;
         let next = repaired_source(&repaired, &prepared)?;
         if let Some(further) = next.filter(|_| remaining > 1) {
             remaining -= 1;

@@ -34,7 +34,7 @@ fmu_state = false
 serialize_fmu_state = false
 
 [capabilities]
-continuous_states = true
+continuous_states = false
 residual_equations = false
 exact_algebraic_assignments = true
 algebraic_projection = true
@@ -47,7 +47,7 @@ parameter_initialization = true
 events = false
 static_assertions = true
 runtime_events = false
-clocks = true
+clocks = false
 dynamic_ranges = false
 dynamic_derivative_subscripts = false
 forward_ad = false

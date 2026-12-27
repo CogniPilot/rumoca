@@ -45,6 +45,7 @@ end Example;
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |
 | `Collision` | Rigid-shape queries and balanced contact wrenches |
 | `Communications` | Complex-baseband channel models and signal processing |
+| `Compute` | Device specifications and execution time models |
 | `Control` | Reusable control algorithms |
 | `DifferentialEquations` | Numerical integration of ordinary differential equations |
 | `Estimation` | Aided inertial filters and delayed fusion |

@@ -2,12 +2,11 @@
 
 use super::observation::{Lane, ReductionEvent, ReductionObserver};
 
-/// The steps one reduction took on the thread that runs it.
+/// The steps one reduction took.
 ///
-/// The tally keeps no event, so the reduction runs exactly as production's
-/// does: the holonomic lane on the pristine model (pass B) keeps its own
-/// thread, and its steps are not counted; [`Self::pristine_retried`] says
-/// whether its result was read.
+/// The tally keeps no event and cannot change the reduction. The steps of the
+/// holonomic lane on the pristine model (pass B) are not counted;
+/// [`Self::pristine_retried`] says whether pass B ran.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReductionTally {
     /// Direct-lane rounds entered, the one that stalled included.
@@ -18,13 +17,17 @@ pub struct ReductionTally {
     pub direct_steps: u32,
     /// Holonomic replacements selected on the demoted model (pass A).
     pub holonomic_steps: u32,
-    /// Whether pass A stalled on a demoted model and the holonomic lane on
-    /// the pristine model was read instead.
+    /// Whether pass A stalled on a demoted model and the holonomic lane ran on
+    /// the pristine model instead.
     pub pristine_retried: bool,
 }
 
 impl ReductionObserver for ReductionTally {
     fn observe(&mut self, event: ReductionEvent<'_>) {
+        // Pass B's own rounds and steps are not pass A's.
+        if self.pristine_retried {
+            return;
+        }
         match event {
             ReductionEvent::Round {
                 lane: Lane::Direct, ..
@@ -43,9 +46,5 @@ impl ReductionObserver for ReductionTally {
             ReductionEvent::RetriedPristine { .. } => self.pristine_retried = true,
             _ => {}
         }
-    }
-
-    fn records_events(&self) -> bool {
-        false
     }
 }

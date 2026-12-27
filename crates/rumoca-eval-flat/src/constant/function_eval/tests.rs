@@ -655,6 +655,315 @@ fn element_assignment_writes_into_the_declared_extent() {
     );
 }
 
+/// An element write into an input is refused, as a whole write is (MLS 3.6
+/// §12.2): the element is written in place, and an input has no slot to write.
+#[test]
+fn an_element_write_to_an_input_is_refused() {
+    let mut func = Function::new("test.writeInput", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_input(real_vector_param("u", "n"));
+    func.add_output(real_param("y"));
+    func.pure = true;
+    func.body = vec![assign(
+        element_target(
+            "u",
+            vec![Subscript::Index {
+                value: 1,
+                span: test_span(),
+            }],
+        ),
+        real_literal(1.0),
+    )];
+
+    let error = eval_function(
+        &func,
+        vec![
+            Value::Integer(2),
+            Value::Array(vec![Value::Real(0.0), Value::Real(0.0)]),
+        ],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+    .expect_err("an input element is not assignable");
+    assert!(
+        error.to_string().contains("cannot assign to array: u"),
+        "{error}"
+    );
+}
+
+/// `y[4] := 1.0` into a declared `Real y[3]` is refused as out of bounds.
+#[test]
+fn an_element_write_past_the_extent_is_refused() {
+    let mut func = Function::new("test.writePast", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_output(real_vector_param("y", "n"));
+    func.pure = true;
+    func.body = vec![assign(
+        element_target(
+            "y",
+            vec![Subscript::Index {
+                value: 4,
+                span: test_span(),
+            }],
+        ),
+        real_literal(1.0),
+    )];
+
+    let error = eval_function(
+        &func,
+        vec![Value::Integer(3)],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+    .expect_err("index 4 of a 3-vector");
+    assert!(
+        matches!(
+            error,
+            EvalError::IndexOutOfBounds {
+                index: 4,
+                size: 3,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+fn computed_index(name: &str) -> Subscript {
+    Subscript::Expr {
+        expr: Box::new(var_ref(name)),
+        span: test_span(),
+    }
+}
+
+fn computed_index_writer(value: Expression) -> Function {
+    let mut func = Function::new("test.writeAt", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_input(integer_param("k"));
+    func.add_output(real_vector_param("y", "n"));
+    func.pure = true;
+    func.body = vec![assign(
+        element_target("y", vec![computed_index("k")]),
+        value,
+    )];
+    func
+}
+
+fn write_at(func: &Function, n: i64, k: i64) -> Result<Value, EvalError> {
+    eval_function(
+        func,
+        vec![Value::Integer(n), Value::Integer(k)],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+}
+
+/// `y[k] := 7` with a computed index writes the one element, converted to the
+/// declared Real, exactly as the literal `y[3] := 7` does.
+#[test]
+fn a_computed_index_writes_one_element() {
+    let func = computed_index_writer(integer_literal(7));
+    assert_eq!(
+        write_at(&func, 3, 2).expect("y[2] := 7 folds"),
+        Value::Array(vec![Value::Real(0.0), Value::Real(7.0), Value::Real(0.0)])
+    );
+}
+
+/// A computed index past the extent is refused like a literal one.
+#[test]
+fn a_computed_index_past_the_extent_is_refused() {
+    let func = computed_index_writer(real_literal(1.0));
+    let error = write_at(&func, 3, 4).expect_err("index 4 of a 3-vector");
+    assert!(
+        matches!(
+            error,
+            EvalError::IndexOutOfBounds {
+                index: 4,
+                size: 3,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+fn for_loop(index: &str, end: Expression, body: Vec<Statement>) -> Statement {
+    Statement::For {
+        indices: vec![ForIndex {
+            binder: rumoca_core::IndexBinderProvenance::Generated,
+            ident: index.into(),
+            range: Expression::Range {
+                start: Box::new(integer_literal(1)),
+                step: None,
+                end: Box::new(end),
+                span: test_span(),
+            },
+        }],
+        equations: body,
+        span: test_span(),
+    }
+}
+
+/// The loops a filled array is built with: `for j in 1:n loop y[j] := j;`
+/// then `for j in 1:n-1 loop y[j+1] := y[j+1] + y[j];` gives the running sums
+/// `{1, 3, 6, 10}` for n = 4. Each write names one element by an index computed
+/// from the loop variable.
+#[test]
+fn loop_writes_through_computed_indices_build_the_array() {
+    let next = || binary(rumoca_core::OpBinary::Add, var_ref("j"), integer_literal(1));
+    let next_element = || Expression::VarRef {
+        name: rumoca_core::Reference::new("y"),
+        subscripts: vec![Subscript::Expr {
+            expr: Box::new(next()),
+            span: Span::DUMMY,
+        }],
+        span: Span::DUMMY,
+    };
+    let mut func = Function::new("test.runningSums", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_output(real_vector_param("y", "n"));
+    func.pure = true;
+    func.body = vec![
+        for_loop(
+            "j",
+            var_ref("n"),
+            vec![assign(
+                element_target("y", vec![computed_index("j")]),
+                var_ref("j"),
+            )],
+        ),
+        for_loop(
+            "j",
+            binary(rumoca_core::OpBinary::Sub, var_ref("n"), integer_literal(1)),
+            vec![assign(
+                element_target(
+                    "y",
+                    vec![Subscript::Expr {
+                        expr: Box::new(next()),
+                        span: test_span(),
+                    }],
+                ),
+                binary(
+                    rumoca_core::OpBinary::Add,
+                    next_element(),
+                    indexed("y", "j"),
+                ),
+            )],
+        ),
+    ];
+
+    let result = eval_function(
+        &func,
+        vec![Value::Integer(4)],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+    .expect("runningSums(4) folds");
+    assert_eq!(
+        result,
+        Value::Array(vec![
+            Value::Real(1.0),
+            Value::Real(3.0),
+            Value::Real(6.0),
+            Value::Real(10.0),
+        ])
+    );
+}
+
+/// `x[j]` in the form Flat gives a read, an index into the plain reference
+/// `x`: summing `{1, 2, 3, 4}` element by element in a loop gives 10, from an
+/// input and from a local copy alike.
+#[test]
+fn indexed_reads_in_a_loop_read_each_element() {
+    let read = |array: &str| Expression::Index {
+        base: Box::new(var_ref(array)),
+        subscripts: vec![computed_index("j")],
+        span: Span::DUMMY,
+    };
+    let sum_over = |array: &str| {
+        let mut func = Function::new("test.sumOver", Span::DUMMY);
+        func.add_input(integer_param("n"));
+        func.add_input(real_vector_param("x", "n"));
+        func.add_local(real_vector_param("y", "n").with_default(var_ref("x")));
+        func.add_output(real_param("s"));
+        func.pure = true;
+        func.body = vec![
+            assign(component_reference("s"), real_literal(0.0)),
+            for_loop(
+                "j",
+                var_ref("n"),
+                vec![assign(
+                    component_reference("s"),
+                    binary(rumoca_core::OpBinary::Add, var_ref("s"), read(array)),
+                )],
+            ),
+        ];
+        func
+    };
+    let values = Value::Array((1..=4).map(|v| Value::Real(f64::from(v))).collect());
+    for array in ["x", "y"] {
+        let result = eval_function(
+            &sum_over(array),
+            vec![Value::Integer(4), values.clone()],
+            &EvalContext::new(),
+            &EvalLimits::default(),
+            0,
+            Span::DUMMY,
+        )
+        .unwrap_or_else(|error| panic!("summing {array} folds: {error}"));
+        assert_eq!(result, Value::Real(10.0), "summing {array}");
+    }
+}
+
+/// A read `x[j]` in that form past the extent is refused as out of bounds, as
+/// a read of the copied array was.
+#[test]
+fn an_indexed_read_past_the_extent_is_refused() {
+    let mut func = Function::new("test.readAt", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_input(integer_param("k"));
+    func.add_input(real_vector_param("x", "n"));
+    func.add_output(real_param("s"));
+    func.pure = true;
+    func.body = vec![assign(
+        component_reference("s"),
+        Expression::Index {
+            base: Box::new(var_ref("x")),
+            subscripts: vec![computed_index("k")],
+            span: Span::DUMMY,
+        },
+    )];
+    let values = Value::Array(vec![Value::Real(1.0); 3]);
+    let error = eval_function(
+        &func,
+        vec![Value::Integer(3), Value::Integer(4), values],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+    .expect_err("reading x[4] of a Real x[3] is refused");
+    assert!(
+        matches!(
+            error,
+            EvalError::IndexOutOfBounds {
+                index: 4,
+                size: 3,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
 /// The same rule for a range target: `y[1:2] := {1.0, 2.0}` writes the first
 /// two elements of the declared `Real y[n]` and leaves the extent alone.
 #[test]

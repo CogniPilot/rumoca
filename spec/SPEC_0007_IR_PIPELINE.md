@@ -70,9 +70,7 @@ MUST NOT be advertised as FMI components or deployment substitutes.
 ### Built-in Target Product Contract
 
 Every target registered below `rumoca-phase-codegen/src/templates/` MUST be an
-executable or inspectable product satisfying these rules:
-
-The complete product and evidence requirements are normative in
+executable or inspectable product; its product and evidence requirements are normative in
 [SPEC_0040 §4](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#4-built-in-target-product-contract-spec_0007).
 
 ---
@@ -132,10 +130,8 @@ generate simulation code.
 | Rule | Why |
 |---|---|
 | Instantiation and flattening are separate logical phases | Instantiate modifications/overlay → typecheck → traverse overlay, expand connections, produce `flat::Model` |
-| Binding specialization follows [FLAT-C01](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2) | Preserves parameter dependencies |
-| A checked foreign interface may bind a compiler-supplied Modelica function under [FLAT-C09](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2) | One numerical implementation serves all targets |
+| Binding specialization, compiler-supplied Modelica functions behind checked foreign interfaces, and discrete model algorithms with ordered loop exits follow [FLAT-C01, FLAT-C09, FLAT-C10](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2) | Preserves parameter dependencies, one numerical implementation for all targets, and loop exit order |
 | Arrays stay symbolic through Flat and DAE | Backends requesting scalar form call scalarization in structural/solver layers with shape metadata, not via display-string parsing |
-| Discrete model algorithms with ordered loop exits may become a pure tuple call under [FLAT-C10](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2) | The function loop owner preserves exit order and partial array writes |
 | Function algorithms remain structured; conditional joins retain checked shared-branch correlation and ordered branch evaluation owners under DAE-C20 and DAE-C35 | Downstream projections preserve source order, activation, and call cardinality |
 | A function-algorithm `assert` is a flow action, not an ordinary call or a value expression | A value-proven function specialization may erase the statement only when its exact specialization environment proves the condition `true`. An unsettled condition may lower only through the call-specialized guarded root/action schedule in SOLVE-C25; a proven-false or otherwise unrepresentable schedule is typed-rejected. It is never discarded or lowered as a multi-result call. |
 | Model algorithms lower to DAE only when they fit the declarative subset | Unsupported forms fail explicitly with `ED013` |
@@ -179,11 +175,10 @@ condition, event, and clock systems own behavior. The current
 `DAE_SCHEMA_VERSION` wire schema is the only supported version; every other
 version is rejected without superseded readers or adapters.
 
-Every 64-bit id is a canonical decimal string in JSON; binary formats carry it
-as u64. This holds for every IR wire (Flat, DAE, Solve): a JSON number is exact
-only up to 2^53 in JavaScript, and a reader refuses a number, so no writer can
-emit one unnoticed (`rumoca-core` `ir_primitives/wide_id.rs`; `DefId`,
-`SourceId`).
+Every 64-bit id is a canonical decimal string in JSON on every IR wire (Flat,
+DAE, Solve); binary formats carry it as u64. A JSON number is exact only up to
+2^53, so a reader refuses one and no writer can emit one unnoticed
+(`rumoca-core` `ir_primitives/wide_id.rs`; `DefId`, `SourceId`).
 
 Finalized DAE is valid by construction. Invariant-bearing fields are private,
 checked child constructors establish local expression/type/shape/domain
@@ -301,9 +296,8 @@ Sparsity follows [SPEC_0039](SPEC_0039_PROOF_CARRYING_SPARSITY.md); compact
 affine patterns originate from SPEC_0032 owners, never scalar-row recovery.
 
 Typed-call certificates, periodic history publication, specialized value
-publication and call reachability (SOLVE-C154–C156), and the checked
-scalar centered logistic identity (SOLVE-C159) are catalogued in
-[SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md).
+publication, call reachability and the checked scalar centered logistic
+identity (SOLVE-C154–C156, SOLVE-C159) are catalogued in [SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.
 
@@ -334,7 +328,7 @@ Tangents and non-additive lifts replay exact anchors.
 Additive lifts share acyclic source-row value/derivative proofs excluding replaced owners and lifted coordinates.
 Holonomic replacement excludes value identities; undoing lifts restores original equations.
 
-STRUCT-T03 reconstruction rows are cataloged in [SPEC_0040 §5](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#5-struct-t03-reconstruction-rows-spec_0007-structural-lowering-scope) and are normative by reference.
+STRUCT-T03 reconstruction rows are cataloged in [SPEC_0040 §5](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#5-struct-t03-reconstruction-rows-spec_0007-structural-lowering-scope).
 
 **Placement requirement:**
 
@@ -342,11 +336,9 @@ STRUCT-T03 reconstruction rows are cataloged in [SPEC_0040 §5](SPEC_0040_IR_STA
 STRUCT-T02 quotients copy and negation aliases before state selection and again among formal-derivative coordinates after it, each through one checked reconstruction; eliminated members stay defined, observable variables, and every unquotiented class is explicit.
 `rumoca-phase-solve` lowers finalized DAE only. STRUCT-T09 permits exact implicit-derivative
 and mixed derivative/algebraic aliases, never scalar pivot selection or numerical
-coefficient matrices. Other dummy-derivative transformations, unrelated symbolic
-simplification, and control-design linearization require a spec update.
+coefficient matrices.
 
 ## References
 
-- [SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md) — stage contract catalog
-- `SPEC_0029` — Crate boundary rules
-- `SPEC_0021` — Maintainability and deterministic collection rules
+- [SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md) (stage contracts), `SPEC_0029` (crate boundaries),
+  `SPEC_0021` (maintainability, deterministic collections)

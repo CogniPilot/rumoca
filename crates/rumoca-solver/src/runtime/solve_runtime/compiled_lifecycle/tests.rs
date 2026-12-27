@@ -512,12 +512,14 @@ fn a_selected_batch_refreshes_complete_results_in_visit_order() {
     let first = source.program_span(0).unwrap();
     let second = source.program_span(1).unwrap();
     let original = CompiledPrograms::new("selection", &source, &backend).unwrap();
-    let groups = native_specialization::ProgramSelection::from_groups(vec![
-        (1, vec![(0, 0)]),
-        (0, vec![(1, 1), (2, 0)]),
-        (1, vec![(3, 0)]),
-    ]);
-    let batch = root_batches::NumericBatch::prepare(&groups.groups, &source, &original, &backend)
+    // A batch visits its groups as given, here with one owner recurring. A
+    // `ProgramSelection` promises ascending owners and cannot hold this order.
+    let groups: [native_specialization::ProgramGroup; 3] = [
+        (1, Box::new([(0, 0)])),
+        (0, Box::new([(1, 1), (2, 0)])),
+        (1, Box::new([(3, 0)])),
+    ];
+    let batch = root_batches::NumericBatch::prepare(&groups, &source, &original, &backend)
         .unwrap()
         .unwrap();
     let evaluate = |y: &[f64], t| {

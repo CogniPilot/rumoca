@@ -7,7 +7,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
   import H = Rumoca.MultiBodyLie.HingeSteps;
   import R = Rumoca.MultiBodyLie.RootFrame;
   import P = Rumoca.MultiBodyLie.PyramidBlocks;
-  import M = Rumoca.Collision.CapsuleManifold;
+  import M = Rumoca.MultiBodyLie.CapsuleManifold;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   extends G1Tiles;
   final parameter Integer treeParent[size(D.parent,1)] = D.parent;

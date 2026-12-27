@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use rumoca::{CompilationResult, Compiler};
-use rumoca_sim::{SimOptions, SimResult, SimSolverMode, simulate_dae};
+use rumoca_sim::{SimOptions, SimResult, SimSolverMode, simulate_with_diagnostics};
 use rumoca_solver::SimExecutionPolicy;
 
 #[derive(Copy, Clone)]
@@ -126,17 +126,24 @@ fn every_tracked_shared_model_demo_compiles_with_its_authored_defaults() {
 }
 
 fn simulate(name: &str, end: f64) -> (SimResult, SimOptions) {
+    let (result, options) = simulate_by(SimSolverMode::RkLike, name, end);
+    // Only BDF keeps work statistics, so none here means RK45 ran.
+    assert_eq!(result.work_counts, None, "{name} ran the method it names");
+    (result, options)
+}
+
+fn simulate_by(solver_mode: SimSolverMode, name: &str, end: f64) -> (SimResult, SimOptions) {
     let compiled = compile(name).unwrap_or_else(|error| panic!("{error}"));
     let options = SimOptions {
         execution_policy: SimExecutionPolicy::Interpreter,
-        solver_mode: SimSolverMode::RkLike,
+        solver_mode,
         t_end: end,
         dt: Some(0.01),
         rtol: 1e-9,
         atol: 1e-9,
         ..SimOptions::default()
     };
-    let result = simulate_dae(&compiled.dae, &options)
+    let result = simulate_with_diagnostics(&compiled.dae, &options)
         .unwrap_or_else(|error| panic!("actual {name} simulates: {error:?}"));
     assert!(result.termination.is_none(), "{name} ended early");
     assert!(!result.times.is_empty());
@@ -153,6 +160,17 @@ fn assert_curve(
     name: &str,
     expected: impl Fn(f64) -> f64,
 ) {
+    assert_curve_within(result, name, expected, |expected| {
+        20.0 * (options.atol + options.rtol * expected.abs())
+    });
+}
+
+fn assert_curve_within(
+    result: &SimResult,
+    name: &str,
+    expected: impl Fn(f64) -> f64,
+    bound: impl Fn(f64) -> f64,
+) {
     let index = result
         .names
         .iter()
@@ -166,7 +184,7 @@ fn assert_curve(
     );
     for (&time, &actual) in result.times.iter().zip(values) {
         let expected = expected(time);
-        let bound = 20.0 * (options.atol + options.rtol * expected.abs());
+        let bound = bound(expected);
         assert!(
             actual.is_finite() && expected.is_finite() && (actual - expected).abs() <= bound,
             "{name}({time})={actual}, expected {expected}, bound {bound}"
@@ -200,21 +218,53 @@ fn actual_circuit_follows_its_independent_rc_charging_curve() {
     });
 }
 
+/// Authored L=1, C=0.001 and R=100 give V''+10V'+1000V=1000Vs, with the 24 V
+/// step at 0.5.
+fn switched_rlc_voltage(time: f64) -> f64 {
+    if time <= 0.5 {
+        return 0.0;
+    }
+    let elapsed = time - 0.5;
+    let frequency = 975.0_f64.sqrt();
+    24.0 * (1.0
+        - (-5.0 * elapsed).exp()
+            * ((frequency * elapsed).cos() + 5.0 / frequency * (frequency * elapsed).sin()))
+}
+
 #[test]
 fn actual_local_switched_rlc_follows_the_independent_voltage_step_response() {
     let (result, options) = simulate("SwitchedRLC", 0.6);
-    // Authored L=1, C=0.001 and R=100 give V''+10V'+1000V=1000Vs.
-    assert_curve(&result, &options, "V", |time| {
-        if time <= 0.5 {
-            0.0
-        } else {
-            let elapsed = time - 0.5;
-            let frequency = 975.0_f64.sqrt();
-            24.0 * (1.0
-                - (-5.0 * elapsed).exp()
-                    * ((frequency * elapsed).cos() + 5.0 / frequency * (frequency * elapsed).sin()))
-        }
-    });
+    assert_curve(&result, &options, "V", switched_rlc_voltage);
+}
+
+/// BDF controls the error of one step, so the global bound follows from the
+/// steps it took. Between events an error (v, i) obeys the source-free circuit,
+/// whose energy C*v^2 + L*i^2 only falls: an error once made never grows in
+/// the norm sqrt(v^2 + L/C*i^2). An accepted step has a root mean square error
+/// of at most one tolerance over the two states, which is at most
+/// sqrt(2)*max(tol_v, sqrt(L/C)*tol_i) in that norm.
+#[test]
+fn bdf_switched_rlc_stays_within_its_accumulated_step_tolerances() {
+    let (result, options) = simulate_by(SimSolverMode::Bdf, "SwitchedRLC", 0.6);
+    let steps = result
+        .work_counts
+        .expect("a BDF run reports its work")
+        .steps;
+    let tolerance = |name: &str| {
+        let index = result
+            .names
+            .iter()
+            .position(|column| column == name)
+            .unwrap_or_else(|| panic!("actual trace must contain {name}: {:?}", result.names));
+        let peak = result.data[index]
+            .iter()
+            .fold(0.0_f64, |peak, value| peak.max(value.abs()));
+        options.atol + options.rtol * peak
+    };
+    let impedance = 1000.0_f64.sqrt();
+    let step = 2.0_f64.sqrt() * tolerance("V").max(impedance * tolerance("i_L"));
+    let bound = steps as f64 * step;
+    assert_curve_within(&result, "V", switched_rlc_voltage, |_| bound);
 }
 
 /// The value a held output shows just after `time`.

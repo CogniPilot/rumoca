@@ -464,6 +464,44 @@ fn a_direct_initial_equation_bounds_the_reconstructed_coordinate() {
     }
 }
 
+/// The steady start `rate = 0` fixes p at the root of 2e10, whose neighbours
+/// in `f64` are 6e-11 apart: rate moves by 8e-6 between them and is nowhere
+/// closer to zero than 3.8e-6. The unit scale of rate asks for 1e-10.
+#[test]
+fn a_direct_initial_equation_asks_no_more_than_the_unknowns_can_resolve() {
+    let model = "DeviceInitRounding";
+    let compiled = compile(
+        "model DeviceInitRounding
+           Real p(start=1e5);
+           Real rate;
+         initial equation
+           rate = 0;
+         equation
+           rate = p*p - 2e10;
+           der(p) = -p;
+         end DeviceInitRounding;",
+        model,
+    );
+    let root = 2.0e10_f64.sqrt();
+    let check = |state: &[f64]| {
+        let units = (state[0] - root).abs() / (root.next_up() - root);
+        assert!(units <= 2.0, "{} is {units} units from the root", state[0]);
+    };
+    assert_eq!(
+        lowered(&compiled).problem.solve_layout.state_scalar_count,
+        1
+    );
+    for (values, _) in runtime_lanes(&compiled) {
+        check(&values);
+    }
+    let lanes = device_lanes(&compiled, model);
+    assert_eq!(lanes.len(), GUESSES);
+    for (settled, values, _) in lanes {
+        assert!(settled);
+        check(&values);
+    }
+}
+
 #[test]
 fn a_curved_initial_constraint_uses_the_newton_metric_for_descent() {
     // At (1,1) a Newton step along the tangent reduces the linear error

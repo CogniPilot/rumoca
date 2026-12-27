@@ -23,6 +23,33 @@
 //! });
 //! ```
 //!
+//! A condition identity resolves without a check only in the DAE that issued
+//! it:
+//!
+//! ```compile_fail
+//! # use rumoca_core::SourceMap;
+//! # use rumoca_ir_dae::Dae;
+//! # let left = Dae::construct(SourceMap::new(), |_| Ok(())).unwrap();
+//! # let right = Dae::construct(SourceMap::new(), |_| Ok(())).unwrap();
+//! left.inspect(|left_view| {
+//!     right.inspect(|right_view| {
+//!         right_view.resolved_condition(left_view.condition_id(0).unwrap());
+//!     })
+//! });
+//! ```
+//!
+//! The same call on the view that issued the identity compiles:
+//!
+//! ```
+//! # use rumoca_core::SourceMap;
+//! # use rumoca_ir_dae::Dae;
+//! # let left = Dae::construct(SourceMap::new(), |_| Ok(())).unwrap();
+//! left.inspect(|left_view| {
+//!     let first = left_view.condition_id(0);
+//!     assert!(first.map(|id| left_view.resolved_condition(id)).is_none());
+//! });
+//! ```
+//!
 //! Expression insertion cannot omit provenance:
 //!
 //! ```compile_fail

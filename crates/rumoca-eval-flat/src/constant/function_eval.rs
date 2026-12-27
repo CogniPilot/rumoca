@@ -1579,6 +1579,23 @@ fn eval_array_index(
     env: &FunctionEnv,
     eval: &EvalState<'_>,
 ) -> Result<Value, EvalError> {
+    // `x[j]` reaches here as an index into the plain reference `x`. It is read
+    // where `x` is stored, as `eval_var_ref` reads `x` with its own subscripts:
+    // evaluating `x` first copied the whole array for every element read, so a
+    // loop over the array's elements was quadratic in its size. Only a name the
+    // function itself holds is read this way; a scalar record is completed
+    // before it is indexed, as before.
+    if let Expression::VarRef {
+        name,
+        subscripts: base_subscripts,
+        ..
+    } = base
+        && base_subscripts.is_empty()
+        && env.get(name.as_str()).is_some()
+        && !env.record_layouts.contains_key(name.as_str())
+    {
+        return eval_var_ref(name, subscripts, env, eval);
+    }
     let base_val = eval_expr_in_function(base, env, eval)?;
     if subscripts.is_empty() {
         Ok(base_val)
@@ -1860,7 +1877,11 @@ fn coerce_to_declared(slot: &Value, value: Value) -> Value {
     }
 }
 
-/// Assign to an array element.
+/// Assign to an array element, writing into the stored array in place.
+///
+/// Copying the whole array to change one element made a loop over an array's
+/// elements quadratic in its size. Only the written element is converted to the
+/// declared type: every other element already was, when it was stored.
 fn assign_array_element(
     env: &mut FunctionEnv,
     base_name: &str,
@@ -1868,18 +1889,21 @@ fn assign_array_element(
     value: Value,
     eval: &EvalState<'_>,
 ) -> Result<(), EvalError> {
-    let arr = env
-        .get(base_name)
-        .ok_or_else(|| EvalError::unknown_variable(base_name, eval.span))?
-        .clone();
-    let new_arr = set_array_element(arr, indices, value, eval.span)?;
-    if !env.set(base_name, new_arr, eval.span)? {
-        return Err(EvalError::function_error(
-            format!("cannot assign to array: {}", base_name),
-            eval.span,
-        ));
-    }
-    Ok(())
+    let declared = env.declared.get(base_name).copied();
+    let slot = match env.outputs.get_mut(base_name) {
+        Some(slot) => slot,
+        None => match env.locals.get_mut(base_name) {
+            Some(slot) => slot,
+            None if env.inputs.contains_key(base_name) => {
+                return Err(EvalError::function_error(
+                    format!("cannot assign to array: {}", base_name),
+                    eval.span,
+                ));
+            }
+            None => return Err(EvalError::unknown_variable(base_name, eval.span)),
+        },
+    };
+    set_array_element(slot, indices, value, declared, eval.span)
 }
 
 /// Evaluate the element indices of an assignment target.
@@ -1911,39 +1935,43 @@ fn eval_subscript_indices(
         .collect()
 }
 
-/// Set an element in a (possibly nested) array.
+/// Write `value` into the element `indices` of the (possibly nested) array
+/// `slot`, converted to `declared` when that is the declaration's type.
 fn set_array_element(
-    arr: Value,
+    slot: &mut Value,
     indices: &[i64],
     value: Value,
+    declared: Option<DeclaredScalar>,
     span: Span,
-) -> Result<Value, EvalError> {
-    if indices.is_empty() {
-        return Ok(value);
-    }
-
-    let mut vec = arr
-        .as_array()
-        .ok_or_else(|| EvalError::type_mismatch("Array", arr.type_name(), span))?
-        .clone();
-
-    let idx = usize::try_from(indices[0])
+) -> Result<(), EvalError> {
+    let Some((&index, rest)) = indices.split_first() else {
+        *slot = match declared {
+            Some(declared) => declared.convert(value, span)?,
+            None => value,
+        };
+        return Ok(());
+    };
+    let type_name = slot.type_name();
+    let vec = slot
+        .as_array_mut()
+        .ok_or_else(|| EvalError::type_mismatch("Array", type_name, span))?;
+    let size = vec.len();
+    let cell = usize::try_from(index)
         .ok()
-        .filter(|idx| (1..=vec.len()).contains(idx))
-        .ok_or(EvalError::IndexOutOfBounds {
-            index: indices[0],
-            size: vec.len(),
-            span,
-        })?;
-
-    if indices.len() == 1 {
+        .filter(|idx| (1..=size).contains(idx))
+        .and_then(|idx| vec.get_mut(idx - 1))
+        .ok_or(EvalError::IndexOutOfBounds { index, size, span })?;
+    if rest.is_empty() {
         // MLS §10.6.13 again: the slot carries the declared element type.
-        vec[idx - 1] = coerce_to_declared(&vec[idx - 1], value);
+        let value = coerce_to_declared(cell, value);
+        *cell = match declared {
+            Some(declared) => declared.convert(value, span)?,
+            None => value,
+        };
+        Ok(())
     } else {
-        vec[idx - 1] = set_array_element(vec[idx - 1].clone(), &indices[1..], value, span)?;
+        set_array_element(cell, rest, value, declared, span)
     }
-
-    Ok(Value::Array(vec))
 }
 
 /// Apply Flat subscripts using the function's local evaluation environment.

@@ -134,7 +134,6 @@ fn sources(root: &Path, args: &Args) -> Result<Vec<PathBuf>> {
         &[
             "package.mo",
             "Collision/package.mo",
-            "Collision/CapsuleManifold.mo",
             "Collision/PyramidalContact.mo",
             "MathUtilities/package.mo",
             "MathUtilities/fusedMultiplyAdd.mo",
@@ -156,6 +155,7 @@ fn sources(root: &Path, args: &Args) -> Result<Vec<PathBuf>> {
             "MultiBodyLie/CenterOfMassFrame.mo",
             "MultiBodyLie/FusedKinematics.mo",
             "MultiBodyLie/RootFrame.mo",
+            "MultiBodyLie/CapsuleManifold.mo",
             "MultiBodyLie/ColumnCholesky.mo",
             "MultiBodyLie/Integration.mo",
             "MultiBodyLie/UnilateralNewton.mo",

@@ -230,6 +230,29 @@ fn initial_discrete_value_view(entry: &InitialDiscreteValueEntry) -> InitialDisc
     }
 }
 
+/// Total single-entry accessors, for a walk that follows identities from
+/// entry to entry and so cannot be a storage-order walk.
+///
+/// The brand carries the fact that the slot exists. [`Dae::inspect`] issues
+/// each view under a lifetime no other view shares, and identities are opaque
+/// outside this crate, so an identity of this view's brand was minted here
+/// from this view's storage: by a range-checked `condition_id` or
+/// `relation_id`, by a walk, or from an operand that [`Dae::construct`]
+/// stored, which it checks against its own arena first and reports as a
+/// construction error. Arenas never shrink. An identity of another DAE, or
+/// a raw index, does not type-check here.
+impl<'dae> DaeView<'dae> {
+    /// The checked MLS §8.3.5 activation condition `id` names.
+    pub fn resolved_condition(self, id: ConditionId<'dae>) -> ConditionView<'dae> {
+        condition_view(&self.dae.storage.conditions[id.index() as usize])
+    }
+
+    /// The checked MLS §3.5 relation `id` names.
+    pub fn resolved_relation(self, id: RelationId<'dae>) -> RelationView<'dae> {
+        relation_view(&self.dae.storage.relations[id.index() as usize])
+    }
+}
+
 /// Single-entry accessor and walk for each arena addressed by a branded
 /// identity.
 macro_rules! branded_arena_families {

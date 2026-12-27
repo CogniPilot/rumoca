@@ -6,7 +6,7 @@
 // math.py), Copyright 2025 The Newton Developers, and MuJoCo,
 // Copyright DeepMind Technologies Limited. Modified for Modelica, horizontal
 // floor, capsules specified by local frames and zero contact margin.
-within Rumoca.Collision;
+within Rumoca.MultiBodyLie;
 package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizontal floor"
   import Pose = Rumoca.MultiBodyLie.FusedKinematics;
   import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;

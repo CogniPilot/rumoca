@@ -1,11 +1,10 @@
-//! Pass B on its own thread: the outcome is the sequential rounds' outcome,
-//! and a pass B whose result is not needed is cancelled and never read.
+//! Pass B and the hook before it: a reducer asks its caller only where pass
+//! A has stalled on a demoted model, once, and a caller that stops it there
+//! gets the reducer's singularity without pass B running.
 
 use super::equalities::independent_holonomic_model;
-use super::reduction_observation::assert_prepared_dae_matches;
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::ops::ControlFlow;
 
 fn first_round(model: &dae::Dae) -> (StructuralError, Option<crate::incidence::ReusableIncidence>) {
     match structural_analysis_capturing(model, None, None) {
@@ -14,135 +13,165 @@ fn first_round(model: &dae::Dae) -> (StructuralError, Option<crate::incidence::R
     }
 }
 
-/// The sequential rounds, as an observer that records events gets them.
-fn sequential(model: &dae::Dae) -> Result<PreparedDae<'_>, StructuralError> {
+/// A fixture whose pass A stalls on a demoted model, so pass B runs.
+fn pass_b_model() -> dae::Dae {
+    constrained_state_model(
+        false,
+        FixtureFeatures {
+            holonomic: true,
+            ..FixtureFeatures::default()
+        },
+    )
+    .0
+}
+
+/// The reducer on `model`, counting the calls of a hook that answers
+/// `answer`, and whether pass B ran.
+fn reduced(
+    model: &dae::Dae,
+    answer: ControlFlow<()>,
+) -> (Result<PreparedDae<'_>, StructuralError>, usize, bool) {
     let (singular, reusable) = first_round(model);
-    let mut recorder = observation::ReductionRecorder::default();
-    crate::dae_transform::pristine_retry::reduce_singular(model, singular, reusable, &mut recorder)
-}
-
-/// Direct demotion sorts this fixture, so pass B's result is not needed. This B
-/// waits for its cancel flag and then returns an error: were it read, the
-/// outcome would be that error instead of the reduction.
-#[test]
-fn a_pass_b_that_is_not_needed_is_cancelled_and_never_read() {
-    let model = constrained_state_model(false, FixtureFeatures::default()).0;
-    let (singular, reusable) = first_round(&model);
-    let saw_cancel = AtomicBool::new(false);
-    let speculative = crate::dae_transform::pristine_retry::speculative_rounds(
-        &model,
+    let mut asked = 0;
+    let mut tally = ReductionTally::default();
+    let outcome = crate::dae_transform::pristine_retry::reduce_singular(
+        model,
         singular,
         reusable,
-        &mut (),
-        |cancelled| {
-            let start = Instant::now();
-            while !cancelled() && start.elapsed() < Duration::from_secs(60) {
-                std::thread::yield_now();
-            }
-            saw_cancel.store(cancelled(), Ordering::Relaxed);
-            Err(StructuralError::EmptySystem)
+        &mut tally,
+        &mut || {
+            asked += 1;
+            answer
         },
-    )
-    .expect("direct demotion sorts the fixture; the poisoned pass B is not read");
-    assert!(saw_cancel.load(Ordering::Relaxed), "pass B is cancelled");
-    let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
-    assert_prepared_dae_matches(&sequential, &speculative);
+    );
+    (outcome, asked, tally.pristine_retried)
 }
 
-/// A pass B that panics while direct demotion sorts is dropped unread: the outcome
-/// is the sequential one, and the panic never reaches the caller.
+/// Direct demotion sorts this fixture: the hook is never asked, whatever it
+/// would answer, so the outcome cannot depend on it.
 #[test]
-fn a_pass_b_panic_is_dropped_when_pass_b_is_not_needed() {
+fn a_model_direct_demotion_sorts_never_asks_before_pass_b() {
     let model = constrained_state_model(false, FixtureFeatures::default()).0;
-    let (singular, reusable) = first_round(&model);
-    let speculative = crate::dae_transform::pristine_retry::speculative_rounds(
-        &model,
-        singular,
-        reusable,
-        &mut (),
-        |_| {
-            panic!("pass B fails while direct demotion sorts");
-        },
-    )
-    .expect("direct demotion sorts the fixture; the panicking pass B is not read");
-    let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
-    assert_prepared_dae_matches(&sequential, &speculative);
+    let (outcome, asked, retried) = reduced(&model, ControlFlow::Break(()));
+    outcome.expect("direct demotion sorts the fixture");
+    assert_eq!(asked, 0);
+    assert!(!retried);
 }
 
-/// With no direct demotion, the pristine pass is the only holonomic pass.
-/// An injected failure must reach the caller instead of being discarded in
-/// favor of a duplicate reduction on the foreground thread.
+/// With no direct demotion the pristine pass is the only holonomic pass, and
+/// it reduces this fixture: the hook is never asked.
 #[test]
-fn the_undemoted_model_uses_the_pristine_result() {
+fn an_undemoted_model_never_asks_before_pass_b() {
     let model = independent_holonomic_model();
-    let (singular, reusable) = first_round(&model);
-    let outcome = crate::dae_transform::pristine_retry::speculative_rounds(
-        &model,
-        singular,
-        reusable,
-        &mut (),
-        |_| Err(StructuralError::EmptySystem),
-    );
-    assert!(matches!(outcome, Err(StructuralError::EmptySystem)));
-    let ordinary = prepare_for_solve(&model).expect("the pristine pass reduces the fixture");
-    let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
-    assert_prepared_dae_matches(&sequential, &ordinary);
+    let (outcome, asked, retried) = reduced(&model, ControlFlow::Break(()));
+    outcome.expect("the pristine pass reduces the fixture");
+    assert_eq!(asked, 0);
+    assert!(!retried);
 }
 
-/// Pass A stalls on a demoted model here, so pass B's result is read: the
-/// concurrent rounds end exactly as the sequential ones.
+/// Pass A stalls on a demoted model here: the hook is asked once, and when
+/// it continues, pass B runs and the outcome is the one `prepare_for_solve`
+/// gives, which never stops before pass B.
 #[test]
-fn a_needed_pass_b_gives_the_sequential_outcome() {
-    let model = constrained_state_model(
-        false,
-        FixtureFeatures {
-            holonomic: true,
-            ..FixtureFeatures::default()
-        },
-    )
-    .0;
-    let (singular, reusable) = first_round(&model);
-    let finished = AtomicBool::new(false);
-    let speculative = crate::dae_transform::pristine_retry::speculative_rounds(
-        &model,
-        singular,
-        reusable,
-        &mut (),
-        |cancelled| {
-            let round = holonomic_rounds(&model, |_| {}, &mut (), cancelled);
-            finished.store(matches!(round, Ok(Some(_))), Ordering::Relaxed);
-            round
-        },
-    );
-    assert!(finished.load(Ordering::Relaxed), "pass B ran to its end");
+fn a_hook_that_continues_runs_pass_b() {
+    let model = pass_b_model();
+    let (outcome, asked, retried) = reduced(&model, ControlFlow::Continue(()));
+    assert_eq!(asked, 1);
+    assert!(retried, "pass B runs");
     assert_eq!(
-        format!("{:?}", speculative.err()),
-        format!("{:?}", sequential(&model).err()),
+        format!("{:?}", outcome.err()),
+        format!("{:?}", prepare_for_solve(&model).err()),
     );
 }
 
-/// A cancel flag already set stops the holonomic rounds before their first
-/// round, as `None`, never as a stalled round.
+/// A hook that stops the reducer before pass B gets the first round's
+/// singularity, and pass B does not run.
 #[test]
-fn cancelled_holonomic_rounds_return_none() {
-    let model = constrained_state_model(
-        false,
-        FixtureFeatures {
-            holonomic: true,
-            ..FixtureFeatures::default()
-        },
-    )
-    .0;
-    let round = holonomic_rounds(&model, |_| {}, &mut (), &|| true)
-        .expect("a cancelled reduction raises nothing");
-    assert!(round.is_none());
+fn a_hook_that_breaks_ends_singular_without_pass_b() {
+    let model = pass_b_model();
+    let (singular, _) = first_round(&model);
+    let (outcome, asked, retried) = reduced(&model, ControlFlow::Break(()));
+    assert_eq!(asked, 1);
+    assert!(!retried, "pass B does not run");
+    assert_eq!(
+        format!("{:?}", outcome.err()),
+        format!("{:?}", Some(singular)),
+    );
 }
 
-/// Pass B runs on the command thread's stack, not a default 2 MiB one: an
-/// overflow there would abort the whole compile, which no panic handling can
-/// catch.
+/// A stated initial value the reductions before the stop would discard.
+fn discarded(variable: &str) -> DiscardedInitialValue {
+    DiscardedInitialValue {
+        variable: variable.to_string(),
+        span: rumoca_core::Span::DUMMY,
+    }
+}
+
+/// A reducer stopped before pass B keeps today's refusal for a stated
+/// initial value pass A would discard: `DroppedStatedInitialValue`, which
+/// state selection reports as it is, never the singularity it prepares past.
 #[test]
-fn a_pass_b_gets_the_command_stack() {
+fn a_stop_before_pass_b_keeps_pass_a_s_discarded_initial_value() {
+    let model = pass_b_model();
+    let (singular, _) = first_round(&model);
+    let outcome = crate::dae_transform::pristine_retry::stopped_before_pass_b(
+        Some(discarded("a")),
+        None,
+        singular,
+        &mut ReductionTally::default(),
+    );
+    assert!(
+        matches!(
+            &outcome,
+            Err(StructuralError::DroppedStatedInitialValue { variable, .. }) if variable == "a"
+        ),
+        "{:?}",
+        outcome.err()
+    );
+}
+
+/// The direct rounds' finding is kept the same way, and wins over pass A's,
+/// as it does when pass B runs.
+#[test]
+fn a_stop_before_pass_b_keeps_the_direct_rounds_discarded_initial_value() {
+    let model = pass_b_model();
+    let (singular, _) = first_round(&model);
+    let outcome = crate::dae_transform::pristine_retry::stopped_before_pass_b(
+        Some(discarded("a")),
+        Some(discarded("direct")),
+        singular,
+        &mut ReductionTally::default(),
+    );
+    assert!(
+        matches!(
+            &outcome,
+            Err(StructuralError::DroppedStatedInitialValue { variable, .. }) if variable == "direct"
+        ),
+        "{:?}",
+        outcome.err()
+    );
+}
+
+/// With nothing found to discard, the stop ends in the singularity.
+#[test]
+fn a_stop_before_pass_b_with_nothing_discarded_ends_singular() {
+    let model = pass_b_model();
+    let (singular, _) = first_round(&model);
+    let expected = format!("{singular:?}");
+    let outcome = crate::dae_transform::pristine_retry::stopped_before_pass_b(
+        None,
+        None,
+        singular,
+        &mut ReductionTally::default(),
+    );
+    assert_eq!(format!("{:?}", outcome.err()), format!("Some({expected})"));
+}
+
+/// Pass B runs on the command thread's stack, not the caller's: an overflow
+/// on a small pool or blocking thread would abort the whole compile, which no
+/// panic handling can catch.
+#[test]
+fn pass_b_gets_the_command_stack() {
     fn deep(levels: usize) -> usize {
         let frame = std::hint::black_box([levels as u8; 64 * 1024]);
         if levels == 0 {
@@ -150,62 +179,24 @@ fn a_pass_b_gets_the_command_stack() {
         }
         deep(levels - 1) + usize::from(std::hint::black_box(&frame)[1])
     }
-    let model = constrained_state_model(false, FixtureFeatures::default()).0;
-    let (singular, reusable) = first_round(&model);
-    let speculative = crate::dae_transform::pristine_retry::speculative_rounds(
-        &model,
-        singular,
-        reusable,
-        &mut (),
-        |_| {
-            // About 16 MiB of frames: far past a default thread stack.
-            std::hint::black_box(deep(256));
-            Err(StructuralError::EmptySystem)
-        },
-    )
-    .expect("direct demotion sorts the fixture; pass B's error is not read");
-    let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
-    assert_prepared_dae_matches(&sequential, &speculative);
+    // A caller on a 2 MiB stack, as a blocking thread of an async runtime.
+    let small = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            // About 16 MiB of frames: far past the caller's stack.
+            crate::dae_transform::pristine_retry::on_pass_b_stack(|| {
+                std::hint::black_box(deep(256))
+            })
+        })
+        .expect("the caller's thread starts");
+    small.join().expect("pass B returns on its own stack");
 }
 
-/// An observer that panics at the first event, standing for a panic in pass A.
-struct PanicsInPassA;
-
-impl ReductionObserver for PanicsInPassA {
-    fn observe(&mut self, _: ReductionEvent<'_>) {
-        panic!("pass A fails");
-    }
-}
-
-/// A panic in pass A cancels pass B before the scope waits on it, and the
-/// panic reaches the caller.
+/// A panic in pass B reaches the caller.
 #[test]
-fn a_pass_a_panic_cancels_pass_b() {
-    let model = independent_holonomic_model();
-    let (singular, reusable) = first_round(&model);
-    let saw_cancel = AtomicBool::new(false);
-    let start = Instant::now();
-    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::dae_transform::pristine_retry::speculative_rounds(
-            &model,
-            singular,
-            reusable,
-            &mut PanicsInPassA,
-            |cancelled| {
-                let start = Instant::now();
-                while !cancelled() && start.elapsed() < Duration::from_secs(60) {
-                    std::thread::yield_now();
-                }
-                saw_cancel.store(cancelled(), Ordering::Relaxed);
-                Err(StructuralError::EmptySystem)
-            },
-        )
-        .map(drop)
-    }));
-    assert!(unwound.is_err(), "pass A's panic reaches the caller");
-    assert!(saw_cancel.load(Ordering::Relaxed), "pass B is cancelled");
-    assert!(
-        start.elapsed() < Duration::from_secs(30),
-        "the scope did not wait out pass B"
-    );
+fn a_pass_b_panic_reaches_the_caller() {
+    let unwound = std::panic::catch_unwind(|| {
+        crate::dae_transform::pristine_retry::on_pass_b_stack(|| panic!("pass B fails"))
+    });
+    assert!(unwound.is_err());
 }

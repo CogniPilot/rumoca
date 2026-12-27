@@ -369,6 +369,19 @@ pub fn qualify_expression_with_imports_and_locals(
     qualify_expr_inner(expr, prefix, opts, locals, imports)
 }
 
+/// Qualify the callee of a function call, as an expression call's name is
+/// qualified: an imported or inherited short name takes its recorded
+/// qualified spelling, and every other callee keeps its global name.
+pub fn qualify_function_call_ref_with_imports_and_locals(
+    cr: &ComponentReference,
+    prefix: &QualifiedName,
+    opts: QualifyOptions,
+    locals: &HashSet<String>,
+    imports: &ImportMap,
+) -> ComponentReference {
+    qualify_function_call_ref(cr, prefix, opts, locals, imports)
+}
+
 // ── Utility functions ───────────────────────────────────────────────────────
 
 /// Create an integer literal expression for tests.

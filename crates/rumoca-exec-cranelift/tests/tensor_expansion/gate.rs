@@ -126,11 +126,11 @@ mod tests {
 
     #[test]
     fn measured_empty_and_nonempty_rows_use_the_same_comparison() {
-        assert!(check("literal-16", inventory(&[])).is_ok());
-        assert!(check("literal-17", inventory(&[])).is_err());
-        let keys = expected(include_str!("known-warnings.tsv"), "literal-17").unwrap();
+        assert!(check("gathered-16", inventory(&[])).is_ok());
+        assert!(check("gathered-17", inventory(&[])).is_err());
+        let keys = expected(include_str!("known-warnings.tsv"), "gathered-17").unwrap();
         let observed: Vec<_> = keys.iter().map(|key| (*key).to_owned()).collect();
-        assert!(check("literal-17", inventory(&observed)).is_ok());
+        assert!(check("gathered-17", inventory(&observed)).is_ok());
         assert!(check("unknown-fixture", inventory(&observed)).is_err());
     }
 }

@@ -320,9 +320,10 @@ fn lower_function_call_statement(
         });
     }
     Ok(rumoca_core::Statement::FunctionCall {
-        comp: rumoca_core::Reference::from_component_reference(function_component_ref_from_ast(
-            comp, context,
-        )?),
+        // MLS §12.4.3: the statement form names its callee exactly as the
+        // expression form `f(x)` does, including the qualified name recorded
+        // for a callee reached through an import or an inherited member.
+        comp: reference_from_ast_component_ref(comp, context)?,
         // MLS §12.4.1 binds a named argument by the input it names; the
         // statement form `(o1, o2) := f(x = e)` binds exactly like the
         // expression form, so both carry the same named-argument markers.
@@ -504,13 +505,6 @@ fn component_reference_from_ast_with_context(
         .collect::<LowerResult<Vec<_>>>()?;
     rumoca_core::ComponentReference::construct(comp.local, comp_span, parts)
         .map_err(|error| FlattenError::missing_flat_variable_identity(error.to_string(), comp_span))
-}
-
-fn function_component_ref_from_ast(
-    comp: &ast::ComponentReference,
-    context: LoweringContext<'_>,
-) -> LowerResult<rumoca_core::ComponentReference> {
-    component_reference_from_ast_with_context(comp, context)
 }
 
 fn subscript_from_ast(

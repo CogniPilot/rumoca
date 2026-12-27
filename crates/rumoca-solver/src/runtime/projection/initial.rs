@@ -340,7 +340,7 @@ fn finish_initial_projection<M: AlgebraicProjectionModel>(
     if residual_converged(&residual, tol) {
         return Ok(());
     }
-    let residual_scales = initial_residual_scales(model, y, p, t, plan, measured)?;
+    let residual_scales = initial_residual_scales(model, y, p, t, plan, measured, tol)?;
     if scaled_residual_converged(&residual, &residual_scales, tol) {
         return Ok(());
     }
@@ -501,6 +501,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         &jacobian,
         (&variable_scales, &fallback_scales),
         structure,
+        tol,
     );
     let context = InitialBlockDeltaCtx {
         row_scales: row_scales.convergence(),

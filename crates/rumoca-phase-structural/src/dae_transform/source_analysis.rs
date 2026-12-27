@@ -1,6 +1,7 @@
 //! The source system's structural analysis, built once per preparation.
 
 use rumoca_ir_dae as dae;
+use std::ops::ControlFlow;
 
 use super::{PreparedDae, SourceRound, structural_analysis_capturing};
 use crate::StructuralError;
@@ -39,18 +40,31 @@ impl<'source> SourceStructuralAnalysis<'source> {
 
 /// [`super::prepare_for_solve`] of the analyzed source, reusing its analysis
 /// as the reducer's first round.
-pub fn prepare_for_solve_from_source(
-    source: SourceStructuralAnalysis<'_>,
-) -> Result<PreparedDae<'_>, StructuralError> {
-    super::lc_repair::prepare_with_dependence_repair(source.model, Some(source.round), &mut ())
+///
+/// Each reducer it runs calls `before_pass_b` where its pass A has stalled on
+/// a demoted model, before pass B: `Continue` runs pass B and everything after
+/// it as [`super::prepare_for_solve`] does; `Break` ends that reducer with its
+/// singularity instead, and so the whole preparation, since nothing between
+/// the reducer and this function handles a singularity.
+pub fn prepare_for_solve_from_source<'source>(
+    source: SourceStructuralAnalysis<'source>,
+    before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
+) -> Result<PreparedDae<'source>, StructuralError> {
+    super::lc_repair::prepare_with_dependence_repair(
+        source.model,
+        Some(source.round),
+        &mut (),
+        before_pass_b,
+    )
 }
 
 /// [`prepare_for_solve_from_source`], with the steps it took. The reduction
 /// runs as it does without the tally.
-pub fn prepare_for_solve_from_source_tallied(
-    source: SourceStructuralAnalysis<'_>,
+pub fn prepare_for_solve_from_source_tallied<'source>(
+    source: SourceStructuralAnalysis<'source>,
+    before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> (
-    Result<PreparedDae<'_>, StructuralError>,
+    Result<PreparedDae<'source>, StructuralError>,
     super::ReductionTally,
 ) {
     let mut tally = super::ReductionTally::default();
@@ -58,6 +72,7 @@ pub fn prepare_for_solve_from_source_tallied(
         source.model,
         Some(source.round),
         &mut tally,
+        before_pass_b,
     );
     (prepared, tally)
 }

@@ -18,6 +18,7 @@ mod function_argument_materialization;
 mod function_selection_identity;
 mod function_vectorization_certificate;
 mod inherited_predefined_string_identity;
+mod inherited_tuple_call_statement;
 mod instance_scoped_modifier_bindings;
 mod nested_class_constant_scope;
 mod nested_package_record_bindings;

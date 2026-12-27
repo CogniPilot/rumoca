@@ -3,7 +3,6 @@
 within RumPakStd.Entities.UnitreeG1;
 package Constrained "Floating-base G1 with pyramidal contact and joint limits"
   import Tree = Rumoca.MultiBodyLie;
-  import C = Rumoca.Collision;
   import Rig = RumPakStd.Entities.UnitreeG1.Data;
 
   function manifold "Enumerate active frames and apply the randomized sole friction"
@@ -13,7 +12,7 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
     output Integer pairs[64,2], dimension[64];
     output Real point[64,3], basis[64,3,3], friction[64];
   algorithm
-    (contacts,pairs,ids,slots,point,basis,gap) := C.CapsuleManifold.collect(64,
+    (contacts,pairs,ids,slots,point,basis,gap) := Tree.CapsuleManifold.collect(64,
       position,orientation,Rig.body,Rig.geomCenter,Rig.geomOrientation,Rig.geomHalfLength,
       Rig.radius,Rig.pair);
     dimension := fill(1,64);

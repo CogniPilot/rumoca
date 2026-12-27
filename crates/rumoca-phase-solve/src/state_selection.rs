@@ -2,6 +2,8 @@
 
 mod evaluation;
 mod exchange;
+#[cfg(test)]
+mod failure_branch_tests;
 mod known_errors;
 #[cfg(test)]
 mod loop_closure_tests;
@@ -12,6 +14,7 @@ pub(crate) mod trace;
 mod trace_tests;
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 
 use rumoca_core::StateSelect;
 use rumoca_eval_solve::dense_basis::ColumnChoice;
@@ -315,13 +318,30 @@ fn select_source<'source>(
         Ok(None) => {}
         Err(error) => return Err(failed(error, ReductionTally::default())),
     }
+    // Where a reducer would run pass B, the failure branch runs first, once:
+    // its outcome depends on `model` alone, so a later reducer of the same
+    // preparation (the dependence repair's) is given the same answer. When it
+    // finds a selection, the reducer ends singular without pass B and that
+    // selection is reported below. Otherwise (it ends with an error, or the
+    // formal path declines) pass B runs and the preparation goes on as without
+    // the branch; if it then ends singular, the branch's outcome is reported,
+    // as it would have been had the branch run after it.
+    let mut branch: Option<FailureBranch> = None;
+    let mut before_pass_b = || {
+        let outcome = branch.get_or_insert_with(|| failure_branch(model, overrides, input_policy));
+        if outcome.selects() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
     // The tally keeps no event, so the reduction runs as it does without it;
     // it is taken only for an installed observer.
     let (prepared, tally) = if trace::observed() {
-        prepare_for_solve_from_source_tallied(source)
+        prepare_for_solve_from_source_tallied(source, &mut before_pass_b)
     } else {
         (
-            prepare_for_solve_from_source(source),
+            prepare_for_solve_from_source(source, &mut before_pass_b),
             ReductionTally::default(),
         )
     };
@@ -347,36 +367,73 @@ fn select_source<'source>(
         // empty source column, though index reduction can still match it
         // through a differentiated row that reads the state; a system the
         // reducer leaves singular is prepared again with those states declared
-        // algebraic before the formal path.
+        // algebraic before the formal path. The branch runs before pass B
+        // when a reducer reaches it (above), else here.
         Err(error) if matches!(error, StructuralError::Singular { .. }) => {
             finish(SelectionOutcome::Singular, tally);
-            if let Some(demoted) = demote_inert_states(model)? {
-                return prepare_quotient(
-                    demoted,
-                    overrides,
-                    input_policy,
-                    SelectionCause::InertStatesDemoted,
-                );
-            }
-            if let Some(prepared) = prepare_with_input_derivatives(model, overrides, input_policy)?
-            {
-                return Ok(prepared);
-            }
+            let branch = branch.unwrap_or_else(|| failure_branch(model, overrides, input_policy));
             let none = ReductionTally::default();
-            match recover_singular_via_formal(model, overrides, input_policy) {
-                Ok(Some(recovered)) => {
+            match branch {
+                FailureBranch::Prepared(prepared) => prepared,
+                FailureBranch::Formal(Ok(Some(recovered))) => {
                     finish(SelectionOutcome::FormalDelivered, none);
                     Ok(recovered)
                 }
-                Ok(None) => {
+                FailureBranch::Formal(Ok(None)) => {
                     finish(SelectionOutcome::FormalDeclined, none);
                     Err(error)
                 }
-                Err(formal) => Err(failed(formal, none)),
+                FailureBranch::Formal(Err(formal)) => Err(failed(formal, none)),
             }
         }
         Err(error) => Err(failed(error, tally)),
     }
+}
+
+/// What the failure branch of a singular selection found.
+enum FailureBranch {
+    /// The outcome of preparing the model with its inert states demoted, or
+    /// with derivative inputs, or an error building either model.
+    Prepared(Result<PreparedSelection<'static>, StructuralError>),
+    /// Neither applies: the formal path's outcome, `None` when it declines.
+    Formal(Result<Option<PreparedSelection<'static>>, StructuralError>),
+}
+
+impl FailureBranch {
+    /// Whether the branch found a selection. Only then does it stop the
+    /// reducer before pass B: an error of the branch is reported only where
+    /// the reducer also fails, as when the branch ran after it, so pass B may
+    /// still prepare the model.
+    const fn selects(&self) -> bool {
+        matches!(self, Self::Prepared(Ok(_)) | Self::Formal(Ok(Some(_))))
+    }
+}
+
+/// The failure branch of a singular `model`: prepared again with its inert
+/// states demoted, else with derivative inputs, else the formal path.
+fn failure_branch(
+    model: &dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+) -> FailureBranch {
+    match demote_inert_states(model) {
+        Ok(Some(demoted)) => {
+            return FailureBranch::Prepared(prepare_quotient(
+                demoted,
+                overrides,
+                input_policy,
+                SelectionCause::InertStatesDemoted,
+            ));
+        }
+        Ok(None) => {}
+        Err(error) => return FailureBranch::Prepared(Err(error)),
+    }
+    match prepare_with_input_derivatives(model, overrides, input_policy) {
+        Ok(Some(prepared)) => return FailureBranch::Prepared(Ok(prepared)),
+        Ok(None) => {}
+        Err(error) => return FailureBranch::Prepared(Err(error)),
+    }
+    FailureBranch::Formal(recover_singular_via_formal(model, overrides, input_policy))
 }
 
 /// Prepare a structurally singular `model` with derivative inputs (SPEC_0040

@@ -1,8 +1,9 @@
 //! Issue #365: the BDF Jacobian of a 400-cell heat equation is colored from
 //! the Solve IR's certified state-Jacobian relation, so preparing it takes
 //! memory linear in the cell count. The backend used to probe a dense
-//! pattern, whose column-conflict graph has about N^3/2 edges (1.9 GB peak at
-//! N = 400); a run under a 256 MiB address-space limit aborted.
+//! pattern, whose column-conflict graph has about N^3/2 edges: preparing it
+//! needed 1.4 GB at N = 400 on one thread (2.0 GB with the default pool), and a
+//! run under a 256 MiB address-space limit aborted.
 
 #[cfg(target_os = "linux")]
 use std::process::Command;
@@ -60,17 +61,21 @@ fn the_state_jacobian_relation_of_a_heat_equation_is_tridiagonal() {
     );
 }
 
-/// The BDF run of the same shape fits a 256 MiB address space on one worker.
+/// The BDF run of the same shape fits a 192 MiB data limit on one worker.
+///
+/// The limit is `RLIMIT_DATA`, which counts the memory the process can write
+/// (heap, anonymous mappings, thread stacks, writable data), not its code, so
+/// it bounds the run rather than the size of the program it runs.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_400_cell_heat_equation_simulates_with_bdf_under_a_256_mib_address_space() {
+fn a_400_cell_heat_equation_simulates_with_bdf_under_a_192_mib_data_limit() {
     let dir = tempdir().expect("work directory");
     let file = dir.path().join("HeatL.mo");
     std::fs::write(&file, heat_source()).expect("write the heat equation");
     let csv = dir.path().join("result.csv");
     let output = Command::new("sh")
         .arg("-c")
-        .arg("ulimit -v 262144 && exec \"$0\" \"$@\"")
+        .arg("ulimit -d 196608 && exec \"$0\" \"$@\"")
         .arg(env!("CARGO_BIN_EXE_rumoca"))
         .arg("sim")
         .arg(&file)
@@ -79,7 +84,7 @@ fn a_400_cell_heat_equation_simulates_with_bdf_under_a_256_mib_address_space() {
         .arg(&csv)
         .env("RAYON_NUM_THREADS", "1")
         .output()
-        .expect("run rumoca sim under an address-space limit");
+        .expect("run rumoca sim under a data limit");
     assert!(
         output.status.success(),
         "stderr: {}",

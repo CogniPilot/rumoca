@@ -113,8 +113,15 @@ fn qualify_statement(
             args,
             outputs,
         } => ast::Statement::FunctionCall {
-            // Don't qualify function name (it's a global reference)
-            comp: comp.clone(),
+            // MLS §12.4.3: `(a, b) := f(x)` calls the `f` that `f(x)` would,
+            // so the callee is qualified as an expression call's name is.
+            comp: qualify::qualify_function_call_ref_with_imports_and_locals(
+                comp,
+                prefix,
+                ALGORITHM_QUALIFY_OPTS,
+                locals,
+                imports,
+            ),
             args: args
                 .iter()
                 .map(|a| qualify_expr(a, prefix, imports, locals))

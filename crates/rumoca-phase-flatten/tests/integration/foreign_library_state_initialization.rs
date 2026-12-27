@@ -1,7 +1,9 @@
 //! Library state initialized from a parameter binding or an initial equation
 //! (MLS 3.7 §12.3; SPEC_0040 FLAT-C05). Both execute once at initialization,
-//! so the state accesses they hold are ordered there; any other position
-//! that reaches the state is refused.
+//! so the state accesses they hold are ordered there. After it, one algorithm
+//! section or one direct assignment in a single-branch when-equation is the
+//! state's only writer; any other position that reaches the state, or a
+//! second writer, is refused.
 
 use rumoca_core::{Expression, VarName};
 use rumoca_ir_ast as ast;
@@ -126,7 +128,7 @@ fn initial_equation_initializes_a_state_no_section_draws_from() {
 }
 
 #[test]
-fn equation_reaching_the_library_state_is_refused() {
+fn a_single_when_equation_writes_the_library_state() {
     let declarations =
         "  parameter Integer id = initialize(5);\n  discrete Real r(start = 0, fixed = true);";
     let source = model(
@@ -134,10 +136,39 @@ fn equation_reaching_the_library_state_is_refused() {
         declarations,
         "equation\n  when sample(0, 0.1) then\n    r = impureRandom(id);\n  end when;",
     );
-    assert!(
-        refused(&source, "Equation").contains("UnorderedForeignState"),
-        "when equation"
+    let flat = flatten(&source, "Equation").expect("one when-equation is the only writer");
+    let draws = flat
+        .when_chains
+        .iter()
+        .flat_map(rumoca_ir_flat::WhenChain::branches)
+        .flat_map(|branch| &branch.equations)
+        .filter_map(|equation| match equation {
+            rumoca_ir_flat::WhenEquation::FunctionCallOutputs {
+                outputs, function, ..
+            } => Some((outputs, callee(function)?)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(draws.len(), 1, "{draws:?}");
+    let (outputs, called) = &draws[0];
+    assert_eq!(
+        outputs.len(),
+        2,
+        "the result and the updated cell: {outputs:?}"
     );
+    assert_eq!(outputs[0].as_str(), "r");
+    assert!(called.ends_with("impureRandom__foreign_state"), "{called}");
+}
+
+#[test]
+fn two_draws_in_one_when_equation_are_refused() {
+    let source = model(
+        "TwoDraws",
+        "  parameter Integer id = initialize(5);\n  discrete Real r(start = 0, fixed = true);\n  discrete Real s(start = 0, fixed = true);",
+        "equation\n  when sample(0, 0.1) then\n    r = impureRandom(id);\n    s = impureRandom(id);\n  end when;",
+    );
+    let error = refused(&source, "TwoDraws");
+    assert!(error.contains("UnorderedForeignState"), "{error}");
 }
 
 #[test]

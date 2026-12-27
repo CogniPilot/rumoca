@@ -35,15 +35,9 @@ impl<'dae> DaeView<'dae> {
             if !seen.insert(id) {
                 continue;
             }
-            let condition = self
-                .condition(id)
-                .expect("checked condition identity resolves");
-            match condition.operation() {
+            match self.resolved_condition(id).operation() {
                 ConditionOperation::Relation(id) => {
-                    let relation = self
-                        .relation(id)
-                        .expect("checked relation identity resolves");
-                    return Some(relation.expression());
+                    return Some(self.resolved_relation(id).expression());
                 }
                 ConditionOperation::Discrete(expression) => return Some(expression),
                 ConditionOperation::Not(inner) => pending.push(inner),

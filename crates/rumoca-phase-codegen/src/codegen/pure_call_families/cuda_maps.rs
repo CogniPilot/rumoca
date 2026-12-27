@@ -71,7 +71,11 @@ impl PureCallFamilies {
         launch: &CudaMapLaunch,
     ) -> Result<(), CodegenError> {
         launch.validate()?;
-        self.cuda_pair = launch.pair.unwrap_or_default();
+        // A target without a pair setting keeps the launch the constructor
+        // gave: the default has one owner.
+        if let Some(pair) = launch.pair {
+            self.cuda_pair = pair;
+        }
         if launch.min_points == 0 {
             return Ok(());
         }
