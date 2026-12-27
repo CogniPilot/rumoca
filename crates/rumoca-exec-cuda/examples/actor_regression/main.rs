@@ -41,10 +41,17 @@ struct Args {
 fn execute(driver: &CudaDriver, args: &Args, fit: &Path, sample: &Sample) -> Result<()> {
     let module = driver.load_cubin(&args.cubin)?;
     let blas = blas::Blas::open(driver, &args.library)?;
-    let store = storage::Storage::new(driver, sample, args.full_adjoint, args.recompute)?;
-    let reset = store.reset(driver, &sample.network)?;
-    let first = train::build(driver, module, &blas, sample, &store, &sample.rates[..1])?;
-    let full = train::build(driver, module, &blas, sample, &store, &sample.rates)?;
+    let store = sample.prepare(driver, args.full_adjoint, args.recompute)?;
+    let reset = sample.reset(driver, &store)?;
+    let first = train::build(driver, module, &blas, &sample.network, &store, 1)?;
+    let full = train::build(
+        driver,
+        module,
+        &blas,
+        &sample.network,
+        &store,
+        store.schedule.steps,
+    )?;
     let checks = verify::Checks {
         driver,
         store: &store,

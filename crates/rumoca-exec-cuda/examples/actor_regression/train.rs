@@ -8,7 +8,6 @@ use super::{
     blas::{Blas, Matrix},
     graph::{BLOCK, Plan},
     network::{Layer, Network},
-    sample::Sample,
     storage::{BIAS_TILES, Storage, TILES},
 };
 use rumoca_exec_cuda::{
@@ -145,7 +144,11 @@ impl Pass<'_> {
                 A(b.partial),
                 U(2 * n),
                 U(l.outputs),
-                U(if b.full_adjoint { l.stride } else { l.outputs }),
+                U(if b.schedule.full_adjoint {
+                    l.stride
+                } else {
+                    l.outputs
+                }),
                 A(t.product),
                 A(fp32(b.params, l.start + l.weights())),
                 U(l.activation as u32),
@@ -175,7 +178,7 @@ impl Pass<'_> {
                 U(tiles),
             ],
         )?;
-        let columns = self.net.adjoint_columns(index, b.full_adjoint);
+        let columns = self.net.adjoint_columns(index, b.schedule.full_adjoint);
         if columns > 0 {
             plan.product(
                 Matrix::new(b.delta, 2 * n, l.outputs),
@@ -186,7 +189,7 @@ impl Pass<'_> {
         Ok(())
     }
 
-    fn update(&self, plan: &mut Plan<'_>, index: u32, rate: f32) -> Result<()> {
+    fn update(&self, plan: &mut Plan<'_>, index: u32) -> Result<()> {
         let b = self.store;
         let size = self.net.parameters;
         let cells = self.batch * self.net.actions;
@@ -197,7 +200,7 @@ impl Pass<'_> {
             vec![A(b.loss), A(b.grad), A(b.partial), U(cells), U(size)],
         )?;
         plan.grid(
-            "fit_summary",
+            "fit_summary_at",
             [1, 1, 1],
             vec![
                 A(b.partial),
@@ -205,12 +208,13 @@ impl Pass<'_> {
                 A(b.state),
                 U(tiles),
                 U(index + 1),
+                A(b.data.completed),
                 F(BETA1),
                 F(BETA2),
             ],
         )?;
         plan.map(
-            "fit_advance",
+            "fit_advance_at",
             size,
             vec![
                 A(b.grad),
@@ -219,7 +223,7 @@ impl Pass<'_> {
                 A(b.second),
                 A(b.state),
                 U(size),
-                F(rate),
+                A(fp32(b.data.rates, index)),
                 F(BETA1),
                 F(BETA2),
                 F(EPS),
@@ -234,24 +238,27 @@ pub(super) fn build<'d>(
     driver: &'d CudaDriver,
     module: CUmodule,
     blas: &Blas,
-    sample: &Sample,
+    net: &Network,
     store: &Storage,
-    rates: &[f32],
+    steps: u32,
 ) -> Result<CudaGraph<'d>> {
+    if steps == 0 || steps > store.schedule.steps {
+        return Err("regression schedule exceeds the allocated step count".into());
+    }
     let pass = Pass {
-        net: &sample.network,
-        batch: sample.batch,
+        net,
+        batch: store.schedule.batch,
         store,
     };
     let mut graph = Plan::new(driver, module);
-    for (index, &rate) in rates.iter().enumerate() {
-        let ids = store.data.ids + 4 * index as u64 * u64::from(sample.batch);
+    for index in 0..steps {
+        let ids = store.data.ids + 4 * u64::from(index) * u64::from(pass.batch);
         pass.draw(&mut graph, ids)?;
         pass.forward(&mut graph, ids)?;
         for (i, &l) in pass.net.layers.iter().enumerate().rev() {
             pass.reverse(&mut graph, i, l)?;
         }
-        pass.update(&mut graph, index.try_into()?, rate)?;
+        pass.update(&mut graph, index)?;
     }
     graph.capture(blas)
 }

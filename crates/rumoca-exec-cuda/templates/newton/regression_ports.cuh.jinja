@@ -160,8 +160,8 @@ extern "C" __global__ void fit_sum(
     }
 }
 
-extern "C" __global__ void fit_summary(
-    const float* partial, float* loss, FitState* state, unsigned tiles, unsigned step,
+extern "C" __global__ void fit_summary_at(
+    const float* partial, float* loss, FitState* state, unsigned tiles, unsigned step, const unsigned* completed,
     float beta1, float beta2) {
     float n = 0.0f, l = 0.0f;
     for (unsigned j = threadIdx.x; j < tiles; j += blockDim.x) {
@@ -172,7 +172,7 @@ extern "C" __global__ void fit_summary(
     __syncthreads();
     float total = rmc_block_sum(l);
     if (threadIdx.x == 0) {
-        int64_t k = step;
+        int64_t k = int64_t(*completed) + step;
         const void* inputs[] = {&k,&beta1,&beta2};
         void* outputs[] = {state->correction};
         if (RMC_FIT_CORRECTIONS(inputs,outputs,nullptr)
@@ -182,16 +182,16 @@ extern "C" __global__ void fit_summary(
     }
 }
 
-extern "C" __global__ void fit_advance(
+extern "C" __global__ void fit_advance_at(
     const float* gradient, float* value, float* m, float* v, FitState* state, unsigned size,
-    float rate, float beta1, float beta2, float epsilon, float norm_limit, float element_limit) {
+    const float* rate, float beta1, float beta2, float epsilon, float norm_limit, float element_limit) {
     unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
     if (i >= size) return;
     float g;
     const void* raw[] = {gradient+i, &state->squares, &norm_limit, &element_limit};
     void* clipped[] = {&g};
     if (RMC_FIT_CLIP(raw,clipped,nullptr)) atomicOr(&state->error,16u);
-    const void* inputs[] = {value+i, &g, m+i, v+i, &rate, &beta1, &beta2, &epsilon, state->correction};
+    const void* inputs[] = {value+i, &g, m+i, v+i, rate, &beta1, &beta2, &epsilon, state->correction};
     float result[3];
     void* out[] = {result};
     if (RMC_FIT_ADAM(inputs,out,nullptr)) atomicOr(&state->error,32u);

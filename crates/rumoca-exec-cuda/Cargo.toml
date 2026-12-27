@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[[example]]
+name = "actor_update"
+path = "examples/actor_regression/bridge.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 libloading = { workspace = true }
 object = { version = "0.37", default-features = false, features = ["elf", "read_core", "std"] }
