@@ -3,31 +3,8 @@
 
 //! Compare reachable SM residency limits on an unchanged compiled graph.
 
-use super::{
-    CUstream, CudaDriver, CudaStagePair, FINAL, Path, Result, StagePairBuffers, check_tick,
-    integers,
-};
+use super::{CUstream, CudaDriver, CudaStagePair, Path, Result, StagePairBuffers, verify};
 use std::{fmt::Write, fs};
-
-fn verify(
-    driver: &CudaDriver,
-    buffers: &StagePairBuffers<'_>,
-    trace: &[f32],
-    worlds: usize,
-) -> Result<()> {
-    if integers(driver, buffers.status, worlds)?
-        .iter()
-        .any(|&code| code != 0)
-    {
-        return Err("failed control step during residency sweep".into());
-    }
-    let mut state = vec![f32::NAN; worlds * FINAL];
-    for (tick, &ptr) in buffers.states.iter().enumerate() {
-        driver.copy_d2h(&mut state, ptr)?;
-        check_tick(&state, trace, tick)?;
-    }
-    Ok(())
-}
 
 fn comparison(
     driver: &CudaDriver,

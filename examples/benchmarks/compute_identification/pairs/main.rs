@@ -12,6 +12,7 @@ mod fit_step;
 mod grid;
 mod holdout;
 mod initialize_fit;
+mod interleaved;
 mod paired;
 mod predict_step;
 mod regression;

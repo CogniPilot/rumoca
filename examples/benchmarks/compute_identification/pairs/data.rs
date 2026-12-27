@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-use super::{Result, grid};
+use super::{
+    Result, grid,
+    interleaved::{self, Images},
+};
 use rumoca_pass_schedule::worksharing::{
     LaunchLimits, LaunchShape, launch_bounds_candidates, register_bound_candidates, resident_blocks,
 };
@@ -163,12 +166,14 @@ pub struct Case {
     pub worlds: u32,
     ticks: usize,
     pub graph: f64,
+    paired: Option<f64>,
     pub stages: [f64; 2],
 }
 
 #[derive(Debug)]
 pub struct Trial {
     pub device: Device,
+    images: Option<Images>,
     pub plan: Plan,
     pub used: [[u32; 4]; 2],
     pub cases: BTreeMap<String, Case>,
@@ -184,7 +189,7 @@ pub(super) fn median(mut values: Vec<u64>) -> Result<f64> {
 
 type StageRows = BTreeMap<(u32, u32), [u32; 2]>;
 
-fn sample(path: &Path, plan: Plan) -> Result<(Case, [[u32; 4]; 2])> {
+fn sample(path: &Path, plan: Plan, paired: bool) -> Result<(Case, [[u32; 4]; 2])> {
     let mut events = StageRows::new();
     let mut allocated = [[0; 4]; 2];
     let mut n = 0;
@@ -232,12 +237,13 @@ fn sample(path: &Path, plan: Plan) -> Result<(Case, [[u32; 4]; 2])> {
         *slot = ns;
     }
     let (ticks, stages) = measured_stages(events)?;
-    let graph = measured_graph(&fs::read_to_string(path.join("graph.tsv"))?)?;
+    let (graph, paired) = interleaved::measure(path, paired)?;
     Ok((
         Case {
             worlds: n,
             ticks,
             graph,
+            paired,
             stages,
         },
         allocated,
@@ -266,20 +272,6 @@ fn measured_stages(events: StageRows) -> Result<(usize, [f64; 2])> {
     Ok((ticks, [stage(0)?, stage(1)?]))
 }
 
-fn measured_graph(table: &str) -> Result<f64> {
-    let mut replay = BTreeMap::new();
-    for row in table.lines().skip(1) {
-        let [round, time] = fields(row)?;
-        if replay.insert(round, u64::from(time)).is_some() {
-            return Err("duplicate graph round".into());
-        }
-    }
-    if replay.keys().copied().ne(1..=replay.len() as u32) {
-        return Err("missing graph round".into());
-    }
-    median(replay.into_values().collect())
-}
-
 impl Trial {
     pub fn read(input: &Path, index: u32) -> Result<Self> {
         Self::load(&input.join(format!("trial-{index:03}")))
@@ -294,13 +286,14 @@ impl Trial {
             if !dir.is_dir() {
                 break;
             }
+            let images = Images::read(&dir)?;
             for item in fs::read_dir(dir)? {
                 let case = item?.path();
                 if !case.is_dir() {
                     continue;
                 }
-                let (data, used) = sample(&case, plan)?;
-                let config = (Device::read(&case)?, used);
+                let (data, used) = sample(&case, plan, images.is_some_and(Images::paired))?;
+                let config = (Device::read(&case)?, used, images);
                 if machine
                     .replace(config)
                     .is_some_and(|previous| previous != config)
@@ -313,9 +306,10 @@ impl Trial {
                 );
             }
         }
-        let (device, used) = machine.ok_or("missing stage profiles")?;
+        let (device, used, images) = machine.ok_or("missing stage profiles")?;
         Ok(Self {
             device,
+            images,
             plan,
             used,
             cases,
@@ -323,6 +317,9 @@ impl Trial {
     }
 
     pub fn check(&self, base: &Self) -> Result<()> {
+        if let Some(images) = self.images {
+            images.check(base.images)?;
+        }
         if self.device != base.device
             || self.cases.len() != base.cases.len()
             || self.cases.iter().any(|(key, c)| {
@@ -364,8 +361,10 @@ impl Trial {
         let mut worst = 0.0_f64;
         for (k, c) in &self.cases {
             let b = &base.cases[k];
-            let cost = |x: &Case| stage.map_or(x.graph, |i| x.stages[i]);
-            let ratio = cost(c) / cost(b);
+            let ratio = match stage {
+                Some(i) => c.stages[i] / b.stages[i],
+                None => c.paired.unwrap_or(c.graph / b.graph),
+            };
             worst = worst.max(ratio);
             logs += ratio.ln();
         }
@@ -382,10 +381,12 @@ mod measurement_tests {
         let sample = |worlds, graph| Case {
             worlds,
             graph,
+            paired: None,
             ticks: 2,
             stages: [graph * 0.25, graph * 0.75],
         };
         let trial = Trial {
+            images: None,
             device: Device {
                 hw: LaunchLimits {
                     multiprocessors: 2,
@@ -439,13 +440,5 @@ mod measurement_tests {
         assert!(measured_stages(rows.clone()).is_err());
         rows.retain(|(r, _), _| *r != 2);
         assert!(measured_stages(rows).is_err());
-    }
-
-    #[test]
-    fn graph_replays_cannot_duplicate_or_skip_rounds() {
-        let sample = "round\tns\n1\t10\n3\t30\n2\t20\n";
-        assert_eq!(measured_graph(sample).unwrap(), 20.);
-        assert!(measured_graph(&format!("{sample}3\t15\n")).is_err());
-        assert!(measured_graph(&format!("{sample}5\t15\n")).is_err());
     }
 }

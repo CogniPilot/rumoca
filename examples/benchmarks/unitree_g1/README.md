@@ -146,14 +146,30 @@ the contact cache size. Warp control and cache size affect only the
 consumer estimate. The search
 tests 0, 4, 8, 12, 16, 24 and 32 groups without rescoring the producer.
 
-For each fixture the tuner warms up the intact graph for at least five
-calls and 100 ms of device time, capped at 4,096 calls. It uses the median
-of the next 63 calls. Each trial's `graph.tsv` retains every timed sample.
-Inspect `measured.tsv` for each trial's elapsed time divided by the baseline.
-Smaller is faster. Only a checked plan with no measured slowdown on any
-supplied case can replace the baseline in `deployment.toml`. These timings
-cover forward dynamics. Rerun the paired PPO test on independent inputs
-with the chosen deployment before drawing training conclusions.
+For each fixture the tuner warms up the intact graphs for at least five
+calls and 100 ms of device time per graph, capped at 4,096 calls. The
+initial build runs alone for 63 timed calls. Every subsequent build
+runs against that original binary in the same process. Both use the
+same inputs, separate writable buffers and the same tick checks.
+Each block of four launches runs the original, the proposal, the
+proposal again and the original again. The tuner divides the sum of
+the two proposal times by the sum of the two original times, then
+takes the median of 32 such ratios. Alternating order helps control
+for clock drift during a long search.
+
+Inspect `graph.tsv` for the trial timings and `graph-control.tsv` for
+the matching baseline timings and order. Each capture's `images.tsv`
+identifies the compiled programs by SHA-256. The reader checks the
+control against trial zero. Older recordings without paired measurements
+use the ratio of separate medians. To compare two archived builds
+directly, add `--timing-control path/to/first/build` to a
+`--replay --profile-stages --check-only --split --capture DIR` command.
+
+Smaller ratios in `measured.tsv` are faster. Only a checked plan with
+no measured slowdown on any supplied case can replace the baseline in
+`deployment.toml`. These timings cover forward dynamics. Rerun the
+paired PPO test on independent inputs with the chosen deployment before
+drawing training conclusions.
 
 ### Test launch occupancy separately from compilation
 
@@ -262,7 +278,6 @@ the prefix. Keep the same fixtures and GPU across the whole recording.
   measured alternative. Ties count separately and the first minimum wins.
   The comparison is within the held-out set. The deployment still requires
   the per-fixture checks against the original baseline.
-
 - `holdout-grids.tsv` repeats the prediction for each world count. The
   pooled prediction is for the combined workload. The grid prediction
   comes from fitting just the fixtures at that size on the same prefix.

@@ -53,8 +53,8 @@ pub(super) fn observations(raw: &str, full: [u32; 2]) -> Result<Samples> {
     Ok(series)
 }
 
-const PAIRS: usize = 32;
-type Ratios = [f64; PAIRS];
+pub(super) const PAIRS: usize = 32;
+pub(super) type Ratios = [f64; PAIRS];
 
 fn contrast(series: &Samples, full: [u32; 2], expected: [u32; 2]) -> Result<Option<Ratios>> {
     let count = (2 * PAIRS) as u32;
@@ -76,7 +76,7 @@ fn contrast(series: &Samples, full: [u32; 2], expected: [u32; 2]) -> Result<Opti
     })))
 }
 
-fn median(mut values: Ratios) -> f64 {
+pub(super) fn median(mut values: Ratios) -> f64 {
     values.sort_by(f64::total_cmp);
     0.5 * (values[PAIRS / 2 - 1] + values[PAIRS / 2])
 }

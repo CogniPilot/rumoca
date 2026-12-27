@@ -82,6 +82,9 @@ pub(crate) struct Args {
     /// Record CUDA event times for each verified split stage on the recorded ticks.
     #[arg(long,requires_all=["split","check_only"],conflicts_with_all=["compile_only","fast_check"])]
     profile_stages: bool,
+    /// Interleave the same input on an existing checked build as a timing control.
+    #[arg(long,requires_all=["profile_stages","capture"],conflicts_with_all=["profile_residency","tune"])]
+    timing_control: Option<PathBuf>,
     /// Identify the response to launch-time residency limits on both stages.
     #[arg(long, requires_all=["split","check_only"], conflicts_with_all=["compile_only","fast_check"])]
     profile_residency: bool,
@@ -360,6 +363,8 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                     measured.output = dir.join("build");
                     measured.deployment = Some(target.to_owned());
                     measured.profile_residency = args.profile_residency && calibrate;
+                    measured.timing_control =
+                        (!calibrate).then(|| args.output.join("trial-000/build"));
                 }
                 tune::Sample::Replay { build, limits } => {
                     measured.output = build.to_owned();
@@ -383,7 +388,13 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     execute(root, args)
 }
 
-fn resolve_modules(root: &Path, args: &Args) -> Result<(PathBuf, Option<PathBuf>)> {
+struct Modules {
+    cubin: PathBuf,
+    consumer: Option<PathBuf>,
+    digest: String,
+}
+
+fn resolve_modules(root: &Path, args: &Args) -> Result<Modules> {
     let cubin = args.output.join(if args.trace_build.is_some() {
         "control.cubin"
     } else if args.contact_check {
@@ -412,7 +423,11 @@ fn resolve_modules(root: &Path, args: &Args) -> Result<(PathBuf, Option<PathBuf>
         );
     }
     println!("G1 native cubin SHA-256 {digest}");
-    Ok((cubin, second.then_some(consumer)))
+    Ok(Modules {
+        cubin,
+        consumer: second.then_some(consumer),
+        digest,
+    })
 }
 
 fn execute(root: &Path, args: &Args) -> Result<()> {
@@ -437,7 +452,11 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     } else {
         g1::inspect(&args.reference, worlds, false)?.cases
     };
-    let (cubin, consumer) = resolve_modules(root, args)?;
+    let Modules {
+        cubin,
+        consumer,
+        digest,
+    } = resolve_modules(root, args)?;
     if args.compile_only {
         return Ok(());
     }
@@ -475,7 +494,30 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     if args.split {
         runner.arg("--split");
     }
+    let mut control = String::from("-");
+    if let Some(output) = &args.timing_control {
+        let mut baseline = args.clone();
+        baseline.replay = true;
+        baseline.output.clone_from(output);
+        let files = resolve_modules(root, &baseline)?;
+        runner.arg("--control-cubin").arg(files.cubin);
+        if let Some(consumer) = files.consumer {
+            runner.arg("--control-consumer").arg(consumer);
+        }
+        control = files.digest;
+    }
     profile_flags(&mut runner, args);
+    diagnostic_flags(&mut runner, args);
+    checked(&mut runner)?;
+    if args.profile_stages
+        && let Some(dir) = &args.capture
+    {
+        fs::write(dir.join("images.tsv"), format!("{digest}\t{control}\n"))?;
+    }
+    Ok(())
+}
+
+fn diagnostic_flags(runner: &mut Command, args: &Args) {
     if args.warp_maps {
         runner.arg("--warp-maps");
     }
@@ -506,7 +548,6 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     if let Some(bytes) = args.cuda_stack_bytes {
         runner.arg("--cuda-stack-bytes").arg(bytes.to_string());
     }
-    checked(&mut runner)
 }
 
 fn profile_flags(runner: &mut Command, args: &Args) {
