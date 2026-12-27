@@ -46,6 +46,26 @@ fn numbers(out: &mut String, evidence: &Evidence) -> std::fmt::Result {
     writeln!(out)
 }
 
+fn solver_control(out: &mut String, case: &Case<'_>, method: &str) -> std::fmt::Result {
+    use super::ReferenceTrace;
+    writeln!(
+        out,
+        "The timed run used OMC’s original settings. Untimed reruns request `-jacobian={method}`. Reproduce the effect at each tolerance using the corresponding `_default` control. Run those controls separately with a timeout on affected versions. Changing the solver settings prevents drawing an MSL conclusion from this study.\n"
+    )?;
+    match case.confirmation {
+        Some(ReferenceTrace::Trace { tolerance, .. }) => {
+            writeln!(
+                out,
+                "OMC returned the independent confirmation at `tolerance={tolerance:e}`.\n"
+            )
+        }
+        Some(ReferenceTrace::Unavailable { reason, .. }) => {
+            writeln!(out, "The confirmation was unavailable. {reason}\n")
+        }
+        _ => writeln!(out, "No independent confirmation was recorded.\n"),
+    }
+}
+
 fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Result {
     let subject = match case.destination {
         Destination::MslExperiment => "Review the experiment tolerance",
@@ -77,11 +97,16 @@ fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Resul
             "Observed channel `{}`. {}\n",
             target.channel, target.reason
         )?;
-        if case.destination == Destination::MslExperiment {
+        if let Some(jacobian) = target.jacobian {
+            solver_control(out, case, jacobian.method())?;
+        }
+        if case.destination == Destination::MslExperiment
+            && let Some(tolerance) = target.tolerance
+        {
             writeln!(
                 out,
                 "Please consider setting `Tolerance={:e}` in the experiment annotation. Keep the equations, interval and horizon unchanged. The check below measures one output in one tool. Please confirm the accuracy and cost in other tools.\n",
-                target.tolerance
+                tolerance
             )?;
         }
     }

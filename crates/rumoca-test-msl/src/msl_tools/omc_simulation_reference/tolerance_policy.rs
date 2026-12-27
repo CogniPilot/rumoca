@@ -1,7 +1,7 @@
 //! Class-keyed OMC reference settings. The timed run and the comparison
 //! run have distinct identities. Only the latter can be replaced here.
 
-use super::reference_rerun::{self, Purpose, ReferenceTrace, Request};
+use super::reference_rerun::{self, Jacobian, Purpose, ReferenceTrace, Request};
 use super::{
     Args, MslPaths, SimModelResult, resolve_declared_omc_trace_path, resolve_optional_path,
 };
@@ -39,7 +39,10 @@ pub(super) enum Investigation {
 #[serde(deny_unknown_fields)]
 pub(super) struct Target {
     pub(super) model_name: String,
-    pub(super) tolerance: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tolerance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) jacobian: Option<Jacobian>,
     pub(super) channel: String,
     pub(super) investigation: Investigation,
     pub(super) reason: String,
@@ -74,8 +77,15 @@ fn parse(text: &str) -> Result<BTreeMap<String, Target>> {
             "expected a qualified MSL class name: {model:?}"
         );
         ensure!(
-            target.tolerance.is_finite() && target.tolerance > 0.0,
+            target
+                .tolerance
+                .is_none_or(|tol| tol.is_finite() && tol > 0.0)
+                && (target.tolerance.is_some() || target.jacobian.is_some()),
             "{model}: expected a finite positive reference tolerance"
+        );
+        ensure!(
+            target.jacobian.is_none() || target.investigation == Investigation::Openmodelica,
+            "{model}: a DASSL setting must be investigated separately from MSL experiment tolerances"
         );
         ensure!(
             !target.channel.trim().is_empty() && !target.reason.trim().is_empty(),
@@ -111,10 +121,14 @@ pub(super) fn load(options: &Options, root: &Path) -> Result<Policy> {
 
 impl SimModelResult {
     pub(super) fn comparison_tolerance(&self) -> Option<f64> {
-        match &self.comparison_reference {
-            Some(reference) => Some(reference.target.tolerance),
-            None => self.omc_settings.as_ref()?.tolerance,
-        }
+        self.comparison_reference
+            .as_ref()
+            .and_then(|r| r.target.tolerance)
+            .or_else(|| self.omc_settings.as_ref()?.tolerance)
+    }
+
+    pub(super) fn rerun_jacobian(&self) -> Option<Jacobian> {
+        self.comparison_reference.as_ref()?.target.jacobian
     }
 
     pub(super) fn comparison_path(&self, paths: &MslPaths, model: &str) -> Result<PathBuf, String> {
@@ -125,9 +139,21 @@ impl SimModelResult {
         }
         match &self.comparison_reference {
             None => Ok(normal),
+            Some(reference)
+                if reference.target.tolerance.is_none()
+                    && matches!(reference.outcome, ReferenceTrace::Timed) =>
+            {
+                Ok(normal)
+            }
             Some(reference) => reference
                 .outcome
-                .path(paths, reference.target.tolerance)
+                .path(
+                    paths,
+                    reference
+                        .target
+                        .tolerance
+                        .ok_or("selected rerun lacks a tolerance")?,
+                )
                 .map_err(|why| format!("OMC comparison reference unavailable: {why}")),
         }
     }
@@ -136,6 +162,7 @@ impl SimModelResult {
         match &self.comparison_reference {
             None => self.omc_diagnostics.as_deref(),
             Some(reference) => match &reference.outcome {
+                ReferenceTrace::Timed => self.omc_diagnostics.as_deref(),
                 ReferenceTrace::Trace { diagnostics, .. } => diagnostics.as_deref(),
                 ReferenceTrace::Unavailable { .. } => None,
             },
@@ -160,10 +187,21 @@ impl SimModelResult {
             self.replace_reference(None);
             return None;
         };
+        let Some(tolerance) = target.tolerance else {
+            if !self.comparison_reference.as_ref().is_some_and(|prior| {
+                prior.target == *target && matches!(prior.outcome, ReferenceTrace::Timed)
+            }) {
+                self.replace_reference(Some(ComparisonReference {
+                    target: target.clone(),
+                    outcome: ReferenceTrace::Timed,
+                }));
+            }
+            return None;
+        };
         let settings = self.omc_settings.as_ref();
         if settings
             .and_then(|s| s.tolerance)
-            .is_some_and(|t| t > 0.0 && t <= target.tolerance)
+            .is_some_and(|t| t > 0.0 && t <= tolerance)
         {
             // A new tool or library may already supply a stricter experiment.
             self.replace_reference(None);
@@ -175,21 +213,23 @@ impl SimModelResult {
                 || self
                     .comparison_path(paths, &target.model_name)
                     .is_ok_and(|path| {
-                        path == paths.results_dir.join(
-                            Purpose::Comparison.relative(&target.model_name, target.tolerance),
-                        )
+                        path == paths.results_dir.join(Purpose::Comparison.relative(
+                            &target.model_name,
+                            tolerance,
+                            target.jacobian,
+                        ))
                     }))
         {
             return None;
         }
-        let request = settings.and_then(|s| Request::tighter(s, target.tolerance));
+        let request = settings.and_then(|s| Request::tighter(s, tolerance, target.jacobian));
         self.replace_reference(Some(ComparisonReference {
             target: target.clone(),
             outcome: ReferenceTrace::Unavailable {
                 reason: if request.is_some() {
                     "no reply to the requested reference rerun"
                 } else {
-                    "OMC did not report a usable experiment and tolerance"
+                    "OMC did not report compatible experiment and solver settings"
                 }
                 .into(),
                 attempted_in: current.clone(),

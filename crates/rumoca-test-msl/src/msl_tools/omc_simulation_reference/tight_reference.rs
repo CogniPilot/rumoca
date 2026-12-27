@@ -40,7 +40,11 @@ pub(super) fn tight_tolerance(result: &SimModelResult) -> Option<f64> {
 }
 
 fn tight_request(result: &SimModelResult) -> Option<Request> {
-    Request::tighter(result.omc_settings.as_ref()?, tight_tolerance(result)?)
+    Request::tighter(
+        result.omc_settings.as_ref()?,
+        tight_tolerance(result)?,
+        result.rerun_jacobian(),
+    )
 }
 
 /// Whether `reference`, a model's declared normal trace, needs a tight
@@ -252,7 +256,7 @@ mod tests {
         tolerance: f64,
         write: bool,
     ) {
-        let relative = Purpose::Tight.relative(model, tolerance);
+        let relative = Purpose::Tight.relative(model, tolerance, None);
         if write {
             write_pretty_json(&paths.results_dir.join(&relative), &trace(true))
                 .expect("write tight trace");

@@ -8,7 +8,7 @@ mod source;
 mod tests;
 
 use super::omc_session::{OmcSimSettings, simulation_expression, simulation_options};
-use super::reference_rerun::{Purpose, Request};
+use super::reference_rerun::{Purpose, ReferenceTrace, Request};
 use super::tight_reference::tight_tolerance;
 use super::tolerance_policy::{Investigation, Target};
 use super::{Args, MSL_VERSION, MslPaths, SimModelResult, msl_load_lines, write_pretty_json};
@@ -44,6 +44,10 @@ fn destination(
     {
         return Destination::OmcInternalError;
     }
+    if result.rerun_jacobian().is_some() {
+        // Varying a solver control confounds an experiment-only study.
+        return Destination::OmcInvestigation;
+    }
     let Some(evidence) = evidence.filter(|e| e.change_decreased()) else {
         return Destination::Unresolved;
     };
@@ -67,6 +71,7 @@ struct Case<'a> {
     timed_settings: Option<&'a OmcSimSettings>,
     timed_status: &'a str,
     diagnostics: Option<&'a str>,
+    confirmation: Option<&'a ReferenceTrace>,
     commands: Vec<String>,
     evidence: Option<Evidence>,
     incomplete: Option<String>,
@@ -75,20 +80,35 @@ struct Case<'a> {
 fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
     let options = simulation_options(args.stop_time, args.use_experiment_stop_time);
     let mut lines = vec![simulation_expression(model, &options, model)];
-    if let (Some(selected), Some(settings)) = (&result.comparison_reference, &result.omc_settings) {
-        for (purpose, tolerance) in [
-            (Purpose::Comparison, Some(selected.target.tolerance)),
-            (Purpose::Tight, tight_tolerance(result)),
-        ] {
-            if let Some(request) = tolerance.and_then(|value| Request::tighter(settings, value)) {
-                lines.push(simulation_expression(
-                    model,
-                    request.options(),
-                    &purpose.prefix(model),
-                ));
-            }
+    let (Some(selected), Some(settings)) = (&result.comparison_reference, &result.omc_settings)
+    else {
+        return lines;
+    };
+    let jacobian = result.rerun_jacobian();
+    let mut controls = Vec::new();
+    for (purpose, tolerance) in [
+        (Purpose::Comparison, selected.target.tolerance),
+        (Purpose::Tight, tight_tolerance(result)),
+    ] {
+        let Some(tol) = tolerance else { continue };
+        let Some(request) = Request::tighter(settings, tol, jacobian) else {
+            continue;
+        };
+        let prefix = purpose.prefix(model);
+        lines.push(simulation_expression(model, request.options(), &prefix));
+        if jacobian.is_some()
+            && let Some(control) = Request::tighter(settings, tol, None)
+        {
+            controls.push(simulation_expression(
+                model,
+                control.options(),
+                &format!("{prefix}_default"),
+            ));
         }
     }
+    // A control may stall on the affected OMC version. Emit it after the
+    // successful alternative so a reproducer can retain both traces.
+    lines.extend(controls);
     lines
 }
 
@@ -101,7 +121,7 @@ fn investigate<'a>(
 ) -> Case<'a> {
     let origin = Origin::inspect(paths, model);
     let study = target
-        .filter(|_| result.status == "success")
+        .filter(|t| result.status == "success" && t.tolerance.is_some())
         .map(|target| convergence::check(paths, result, target))
         .transpose();
     let (evidence, incomplete) = match study {
@@ -123,6 +143,7 @@ fn investigate<'a>(
                     .or(result.error.as_deref())
             })
             .flatten(),
+        confirmation: result.tight_reference.as_ref(),
         commands: commands(args, model, result),
         evidence,
         incomplete,

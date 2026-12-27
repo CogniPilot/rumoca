@@ -138,10 +138,8 @@ pub(super) fn check(
         .as_ref()
         .context("missing OMC settings")?;
     let normal = settings.tolerance.context("missing tolerance")?;
-    ensure!(
-        normal > target.tolerance,
-        "timed run already meets this tolerance"
-    );
+    let tolerance = target.tolerance.context("no tolerance override")?;
+    ensure!(normal > tolerance, "timed run already meets this tolerance");
     let witness = tight_tolerance(result).context("missing confirmation tolerance")?;
     let normal_file = result.trace_file.as_ref().context("missing timed trace")?;
     let selected = result
@@ -158,5 +156,5 @@ pub(super) fn check(
         read(paths, &selected, target)?,
         read(paths, &tight, target)?,
     ];
-    measure(settings, [normal, target.tolerance, witness], traces)
+    measure(settings, [normal, tolerance, witness], traces)
 }

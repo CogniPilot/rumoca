@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 fn target() -> Target {
     Target {
         model_name: "Modelica.Examples.A".to_string(),
-        tolerance: 1e-8,
+        tolerance: Some(1e-8),
+        jacobian: None,
         channel: "x".into(),
         reason: "Observe the displacement.".into(),
         investigation: Investigation::Unresolved,
@@ -107,13 +108,14 @@ fn the_selected_artifact_controls_excursion_checks_and_cannot_replace_a_speed_sa
     let paths = MslPaths::current().with_results_dir(dir.path());
     let mut result = timed(&paths);
     let mut target = target();
-    let selected = Purpose::Comparison.relative(&target.model_name, target.tolerance);
+    let selected =
+        Purpose::Comparison.relative(&target.model_name, target.tolerance.unwrap(), None);
     std::fs::write(dir.path().join(&selected), "comparison").unwrap();
     result.comparison_reference = Some(ComparisonReference {
         target: target.clone(),
         outcome: ReferenceTrace::Trace {
             file: selected.to_string_lossy().into_owned(),
-            tolerance: target.tolerance,
+            tolerance: target.tolerance.unwrap(),
             diagnostics: Some("comparison diagnostics".into()),
         },
     });
@@ -137,7 +139,7 @@ fn the_selected_artifact_controls_excursion_checks_and_cannot_replace_a_speed_sa
         reason: "old".into(),
         attempted_in: Value::Null,
     });
-    target.tolerance = 1e-9;
+    target.tolerance = Some(1e-9);
     assert!(
         result
             .plan_reference(&paths, Some(&target), &Value::Null)
@@ -206,4 +208,61 @@ fn the_default_audit_is_a_focused_run_and_explicit_model_lists_still_work() {
         policy.select(&args, &paths).unwrap().names,
         ["Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse"]
     );
+}
+
+#[test]
+fn solver_controls_are_closed_and_cannot_support_an_msl_proposal() {
+    let parse_one = |row| {
+        parse(
+            &json!({
+                "schema": "msl_omc_reference_tolerances_v1",
+                "overrides": [row]
+            })
+            .to_string(),
+        )
+    };
+    let mut row = json!(target());
+    row.as_object_mut().unwrap().remove("tolerance");
+    assert!(parse_one(row.clone()).is_err());
+    row["jacobian"] = json!("internal_numerical");
+    row["investigation"] = json!("msl_experiment");
+    assert!(parse_one(row.clone()).is_err());
+    row["investigation"] = json!("openmodelica");
+    assert!(parse_one(row.clone()).is_ok());
+    row["jacobian"] = json!("internalNumerical -s=ida");
+    assert!(parse_one(row).is_err());
+}
+
+#[test]
+fn changing_the_confirmation_method_invalidates_only_the_untimed_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let mut result = timed(&paths);
+    let mut target = target();
+    target.tolerance = None;
+    target.jacobian = Some(Jacobian::InternalNumerical);
+    target.investigation = Investigation::Openmodelica;
+    let failed = ReferenceTrace::Unavailable {
+        reason: "original Jacobian timed out".into(),
+        attempted_in: json!("run"),
+    };
+    result.tight_reference = Some(failed.clone());
+    let run = json!("run");
+    assert!(result.plan_reference(&paths, Some(&target), &run).is_none());
+    assert!(result.tight_reference.is_none());
+    assert_eq!(result.comparison_tolerance(), Some(1e-6));
+    assert_eq!(tight_tolerance(&result), Some(1e-8));
+    assert_eq!(result.comparison_diagnostics(), Some("timed diagnostics"));
+    assert_eq!(result.rerun_jacobian(), target.jacobian);
+    assert_eq!(
+        result.comparison_path(&paths, &target.model_name).unwrap(),
+        dir.path().join("original.json")
+    );
+    result.tight_reference = Some(failed.clone());
+    assert!(result.plan_reference(&paths, Some(&target), &run).is_none());
+    assert_eq!(result.tight_reference, Some(failed));
+    assert!(result.plan_reference(&paths, None, &run).is_none());
+    assert!(result.tight_reference.is_none());
+    assert!(result.rerun_jacobian().is_none());
+    assert_eq!(result.sim_system_seconds, Some(0.123));
 }

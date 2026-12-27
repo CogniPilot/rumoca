@@ -97,7 +97,8 @@ end P;"#,
 fn route_by_evidence_separately_from_who_set_the_tolerance() {
     let target = Target {
         model_name: "Modelica.P.A".into(),
-        tolerance: 1e-8,
+        tolerance: Some(1e-8),
+        jacobian: None,
         channel: "x".into(),
         investigation: Investigation::MslExperiment,
         reason: "Inspect x.".into(),
@@ -152,5 +153,50 @@ fn route_by_evidence_separately_from_who_set_the_tolerance() {
         [
             r#"simulate(Modelica.P.A, stopTime=1, outputFormat="csv", fileNamePrefix="Modelica.P.A")"#
         ]
+    );
+}
+
+#[test]
+fn jacobian_investigation_emits_a_same_tolerance_control_after_the_confirmation() {
+    use super::super::reference_rerun::Jacobian;
+    use super::super::tolerance_policy::ComparisonReference;
+    let target = Target {
+        model_name: "Modelica.P.A".into(),
+        tolerance: None,
+        jacobian: Some(Jacobian::InternalNumerical),
+        channel: "x".into(),
+        investigation: Investigation::Openmodelica,
+        reason: "DASSL stalls during the confirmation.".into(),
+    };
+    let result = SimModelResult {
+        status: "success".into(),
+        omc_settings: Some(OmcSimSettings {
+            method: Some("dassl".into()),
+            simflags: Some(String::new()),
+            ..settings()
+        }),
+        comparison_reference: Some(ComparisonReference {
+            target: target.clone(),
+            outcome: ReferenceTrace::Timed,
+        }),
+        ..empty_omc_result()
+    };
+    let source = Origin::MslAnnotation {
+        file: "Modelica/P.mo".into(),
+        line: 1,
+        tolerance: 1e-6,
+    };
+    assert_eq!(
+        destination(Some(&target), &source, &result, None),
+        Destination::OmcInvestigation
+    );
+    let study = commands(&test_args(), &target.model_name, &result);
+    assert_eq!(study.len(), 3);
+    assert!(!study[0].contains("jacobian"));
+    assert!(study[1].contains("tolerance=1e-8"));
+    assert!(study[1].contains("-jacobian=internalNumerical"));
+    assert_eq!(
+        study[1].replace(", simflags=\"-jacobian=internalNumerical\"", ""),
+        study[2].replace("_default", "")
     );
 }

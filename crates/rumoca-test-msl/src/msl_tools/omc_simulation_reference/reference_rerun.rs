@@ -16,6 +16,22 @@ use std::time::Duration;
 #[cfg(test)]
 mod tests;
 
+/// Supported DASSL controls for untimed reruns. The policy contains no
+/// free-form flags. Refuse to replace any existing simulator options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Jacobian {
+    InternalNumerical,
+}
+
+impl Jacobian {
+    pub(super) fn method(self) -> &'static str {
+        match self {
+            Self::InternalNumerical => "internalNumerical",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Purpose {
     Comparison,
@@ -36,9 +52,17 @@ impl Purpose {
 
     /// A different tolerance must not overwrite the trace named by the last
     /// completed manifest if this process stops before publishing its own.
-    pub(super) fn relative(self, model: &str, tolerance: f64) -> PathBuf {
-        PathBuf::from("sim_traces/omc")
-            .join(format!("{model}.{}.{tolerance:e}.json", self.suffix()))
+    pub(super) fn relative(
+        self,
+        model: &str,
+        tolerance: f64,
+        jacobian: Option<Jacobian>,
+    ) -> PathBuf {
+        let profile = jacobian.map_or_else(String::new, |j| format!(".{}", j.method()));
+        PathBuf::from("sim_traces/omc").join(format!(
+            "{model}.{}.{tolerance:e}{profile}.json",
+            self.suffix()
+        ))
     }
 }
 
@@ -46,6 +70,9 @@ impl Purpose {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(super) enum ReferenceTrace {
+    /// The measured run remains the comparison reference. Only the
+    /// independent confirmation has a solver setting to override.
+    Timed,
     Trace {
         file: String,
         tolerance: f64,
@@ -66,6 +93,7 @@ impl ReferenceTrace {
 
     pub(super) fn path(&self, paths: &MslPaths, expected: f64) -> Result<PathBuf, String> {
         match self {
+            Self::Timed => Err("a timed trace cannot stand in for an independent rerun".into()),
             Self::Unavailable { reason, .. } => Err(reason.clone()),
             Self::Trace { tolerance, .. } if *tolerance != expected => Err(format!(
                 "the declared reference was simulated at tolerance {tolerance:e}, not the required {expected:e}"
@@ -84,12 +112,17 @@ impl ReferenceTrace {
 pub(super) struct Request {
     settings: OmcSimSettings,
     options: String,
+    jacobian: Option<Jacobian>,
 }
 
 impl Request {
-    /// The only variable in a tolerance study is the tolerance. Missing grid
-    /// metadata cannot be reconstructed from event-augmented CSV coordinates.
-    pub(super) fn tighter(settings: &OmcSimSettings, tolerance: f64) -> Option<Self> {
+    /// Recover the exact requested grid from the timed experiment. Never
+    /// infer its interval count from event-augmented CSV coordinates.
+    pub(super) fn tighter(
+        settings: &OmcSimSettings,
+        tolerance: f64,
+        jacobian: Option<Jacobian>,
+    ) -> Option<Self> {
         let base = settings.tolerance?;
         let intervals = settings.number_of_intervals?;
         let (start, stop) = (settings.start_time?, settings.stop_time?);
@@ -103,14 +136,27 @@ impl Request {
         {
             return None;
         }
+        let mut settings = OmcSimSettings {
+            tolerance: Some(tolerance),
+            ..settings.clone()
+        };
+        let mut options = format!(
+            ", tolerance={tolerance:e}, startTime={start}, stopTime={stop}, numberOfIntervals={intervals}"
+        );
+        if let Some(method) = jacobian {
+            if settings.method.as_deref() != Some("dassl")
+                || settings.simflags.as_deref() != Some("")
+            {
+                return None;
+            }
+            let flags = format!("-jacobian={}", method.method());
+            options.push_str(&format!(", simflags=\"{flags}\""));
+            settings.simflags = Some(flags);
+        }
         Some(Self {
-            settings: OmcSimSettings {
-                tolerance: Some(tolerance),
-                ..settings.clone()
-            },
-            options: format!(
-                ", tolerance={tolerance:e}, startTime={start}, stopTime={stop}, numberOfIntervals={intervals}"
-            ),
+            settings,
+            options,
+            jacobian,
         })
     }
 
@@ -206,7 +252,7 @@ impl Simulation<'_> {
         let tolerance = request.validate(result.omc_settings.as_ref())?;
         let csv = resolve_result_file_path(self.paths, model, result.result_file.as_deref())
             .ok_or("the rerun declared no result file")?;
-        let relative = self.purpose.relative(model, tolerance);
+        let relative = self.purpose.relative(model, tolerance, request.jacobian);
         TraceStore::from_omc_csv(model, &csv, &trace_store::spill_dir(self.paths))
             .and_then(|trace| trace.write_trace_json(&self.paths.results_dir.join(&relative)))
             .map_err(|error| format!("failed to write the rerun trace: {error:#}"))?;

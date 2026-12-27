@@ -455,8 +455,8 @@ reaped) on a per-model timeout.
 
 The tracked [reference settings](../../../../crates/rumoca-test-msl/tests/msl_tests/msl_omc_reference_tolerances.json)
 use qualified class names across OMC versions. Each row names one observable,
-a comparison tolerance, a reason and an investigation destination. The
-destination is a hypothesis. It does not decide the score.
+a reason and an investigation destination. A `tolerance` selects a tighter
+comparison. The destination is a hypothesis. It does not decide the score.
 
 Run a focused study after changing OMC, MSL or a proposed tolerance.
 
@@ -480,6 +480,15 @@ original trace. A missing or mismatched rerun leaves a missing reference.
 `omc_simulation_reference.json` keeps the original settings, diagnostics,
 trace and timing beside the selected `comparison_reference`.
 `sim_trace_comparison.json` records the override on each affected score.
+
+When DASSL stalls under refinement, an `openmodelica` investigation may
+set `"jacobian": "internal_numerical"`. The harness passes
+`-jacobian=internalNumerical` only to untimed reruns and checks OMC's
+reported flags. Omitting `tolerance` preserves the timed trajectory for
+scoring and applies the setting only to the independent confirmation.
+The harness refuses to replace existing simulation flags or to change
+integrators. The OMC report includes same-tolerance control commands
+with the default Jacobian. Keep those controls separate from MSL proposals.
 
 The audit requests an independent OMC confirmation at one hundredth of
 the selected tolerance, including for models with a trace exception. It

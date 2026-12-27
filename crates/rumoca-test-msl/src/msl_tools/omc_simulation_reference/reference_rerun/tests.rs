@@ -21,11 +21,11 @@ fn settings() -> OmcSimSettings {
 #[test]
 fn a_rerun_only_changes_the_tolerance() {
     let base = settings();
-    assert!(Request::tighter(&OmcSimSettings::default(), 1e-8).is_none());
+    assert!(Request::tighter(&OmcSimSettings::default(), 1e-8, None).is_none());
     for value in [0., -1., 1e-6, 1e-5, f64::NAN, f64::INFINITY] {
-        assert!(Request::tighter(&base, value).is_none());
+        assert!(Request::tighter(&base, value, None).is_none());
     }
-    let requested = Request::tighter(&base, 1e-8).unwrap();
+    let requested = Request::tighter(&base, 1e-8, None).unwrap();
     assert!(requested.validate(None).is_err());
     assert!(requested.validate(Some(&base)).is_err());
     let mut actual = requested.settings.clone();
@@ -44,7 +44,7 @@ fn tight_job<'a>(paths: &'a MslPaths, model: &str, sim_timeout: Duration) -> Sim
         purpose: Purpose::Tight,
         requests: BTreeMap::from([(
             model.to_string(),
-            Request::tighter(&settings(), 1e-8).unwrap(),
+            Request::tighter(&settings(), 1e-8, None).unwrap(),
         )]),
         sim_timeout,
     }
@@ -64,7 +64,7 @@ fn a_tight_rerun_declares_the_trace_of_its_own_result_file() {
     );
     let (declared, poisoned) = job.run(&mut session, "Event");
     assert!(!poisoned);
-    let relative = Purpose::Tight.relative("Event", 1e-8);
+    let relative = Purpose::Tight.relative("Event", 1e-8, None);
     assert_eq!(
         declared,
         ReferenceTrace::Trace {
@@ -120,4 +120,31 @@ fn a_tight_rerun_without_a_result_declares_why() {
             attempted_in: Value::Null,
         }
     );
+}
+
+#[test]
+fn a_dassl_control_must_be_confirmed_and_cannot_overwrite_another_profile() {
+    let base = settings();
+    let method = Some(Jacobian::InternalNumerical);
+    let request = Request::tighter(&base, 1e-8, method).unwrap();
+    assert_eq!(base.simflags.as_deref(), Some(""));
+    assert!(
+        request
+            .options()
+            .contains("simflags=\"-jacobian=internalNumerical\"")
+    );
+    let mut reply = base.clone();
+    reply.tolerance = Some(1e-8);
+    assert!(request.validate(Some(&reply)).is_err());
+    reply.simflags = Some("-jacobian=internalNumerical".into());
+    assert_eq!(request.validate(Some(&reply)).unwrap(), 1e-8);
+    assert_ne!(
+        Purpose::Tight.relative("Machine", 1e-8, method),
+        Purpose::Tight.relative("Machine", 1e-8, None)
+    );
+    reply.simflags = Some("-maxStepSize=0.01".into());
+    assert!(Request::tighter(&reply, 1e-10, method).is_none());
+    reply.simflags = Some(String::new());
+    reply.method = Some("ida".into());
+    assert!(Request::tighter(&reply, 1e-10, method).is_none());
 }
