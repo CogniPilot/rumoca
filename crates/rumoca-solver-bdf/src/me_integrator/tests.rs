@@ -69,7 +69,7 @@ impl<M: Source> Experiment<M> {
         values
     }
 
-    fn finish(&mut self, end: f64) -> Vec<f64> {
+    pub(super) fn finish(&mut self, end: f64) -> Vec<f64> {
         while self.method.history.time < end {
             self.advance(end).unwrap();
             assert!(self.work.steps < 100_000);

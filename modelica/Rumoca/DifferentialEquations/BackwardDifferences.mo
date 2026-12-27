@@ -173,14 +173,28 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     next := step + projection*(basisPair[2]-basisPair[1]);
   end acceleratedStep;
 
-  function defect "Native continuous extension's scaled derivative defect"
+  function defectSquare "Midpoint residual in units of both state and excursion"
     input Real h;
     input Real polynomialRate "Polynomial derivative in units of h";
     input Real rate;
-    output Real error;
+    input Real value;
+    input Real origin "State at the last history restart";
+    input Real atol;
+    input Real rtol;
+    input Real correctionBudget "Newton correction tolerance in local error units";
+    output Real square;
+  protected
+    Real increment = h*rate;
+    // A first-order step resolving a smooth mode advances by about
+    // sqrt(rtol) of its amplitude. Use that rate scale during startup
+    // and the observed excursion when approaching a turning point.
+    Real excursion = max(abs(value-origin),abs(increment)/sqrt(rtol));
+    // Do not ask the dense extension to resolve below the accuracy
+    // of its endpoint solve. The ordinary state check still applies.
+    Real magnitude = min(abs(value),max(excursion,correctionBudget*abs(value)));
   algorithm
-    error := polynomialRate-h*rate;
-  end defect;
+    square := scaledSquare(polynomialRate-increment,magnitude,atol,rtol);
+  end defectSquare;
 
   function newtonTolerance "Residual correction budget in units of local error"
     input Real rtol;

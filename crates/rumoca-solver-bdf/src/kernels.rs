@@ -410,18 +410,58 @@ pub(super) fn accelerated_step(y: [f64; 4]) -> [f64; 1] {
 }
 
 #[inline]
-pub(super) fn defect(y: [f64; 3]) -> [f64; 1] {
-    let mut __out = [0.0; 3];
+pub(super) fn defect_square(y: [f64; 8]) -> [f64; 1] {
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_min(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
+    }
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_max(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
+    }
+    let mut __out = [0.0; 8];
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
     let __r2: f64 = y[2];
-    let __r3: f64 = __r0 * __r2;
-    let __r4: f64 = __r1 - __r3;
-    let __r5: f64 = 0.0;
-    let __r6: f64 = 0.0;
-    __out[0] = __r4;
-    __out[1] = __r5;
-    __out[2] = __r6;
+    let __r3: f64 = y[3];
+    let __r4: f64 = y[4];
+    let __r5: f64 = y[5];
+    let __r6: f64 = y[6];
+    let __r7: f64 = y[7];
+    let __r8: f64 = __r0 * __r2;
+    let __r9: f64 = __r1 - __r8;
+    let __r10: f64 = __r3.abs();
+    let __r11: f64 = __r3 - __r4;
+    let __r12: f64 = __r11.abs();
+    let __r13: f64 = __r8.abs();
+    let __r14: f64 = __r6.sqrt();
+    let __r15: f64 = __r13 / __r14;
+    let __r16: f64 = rumoca_real_max(__r12, __r15);
+    let __r17: f64 = __r7 * __r10;
+    let __r18: f64 = rumoca_real_max(__r16, __r17);
+    let __r19: f64 = rumoca_real_min(__r10, __r18);
+    let __r20: f64 = __r19.abs();
+    let __r21: f64 = __r6 * __r20;
+    let __r22: f64 = __r5 + __r21;
+    let __r23: f64 = __r9 / __r22;
+    let __r24: f64 = __r23 * __r23;
+    let __r25: f64 = 0.0;
+    let __r26: f64 = 0.0;
+    let __r27: f64 = 0.0;
+    let __r28: f64 = 0.0;
+    let __r29: f64 = 0.0;
+    let __r30: f64 = 0.0;
+    let __r31: f64 = 0.0;
+    __out[0] = __r24;
+    __out[1] = __r25;
+    __out[2] = __r26;
+    __out[3] = __r27;
+    __out[4] = __r28;
+    __out[5] = __r29;
+    __out[6] = __r30;
+    __out[7] = __r31;
     [__out[0]]
 }
 

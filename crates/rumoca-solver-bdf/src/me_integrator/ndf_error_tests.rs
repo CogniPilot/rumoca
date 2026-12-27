@@ -32,6 +32,26 @@ fn native_bdf_relative_error_scale_uses_the_new_zero_crossing_state() {
 }
 
 #[test]
+fn a_large_offset_cannot_hide_the_transient_in_a_cooling_body() {
+    // A single first-order step meets the tolerance on the absolute
+    // temperature while losing over 5% of the change over this interval.
+    let h: f64 = 0.05;
+    let initial = 300.01;
+    let change = 0.01 * (-4.0 * h).exp_m1();
+    for start in [initial, 0.0] {
+        let mut test = scalar(|_, y| -4.0 * (y - 300.0), -4.0, h, start);
+        if start != initial {
+            // Reinitialization must discard the previous temperature scale.
+            test.reset(0.0, &[initial]);
+            test.method.startup = false;
+        }
+        let error = (test.finish(h)[0] - initial - change).abs();
+        assert!(error <= 1e-10 + 1e-3 * change.abs(), "error={error}");
+        assert!(test.work.rejected_steps > 0);
+    }
+}
+
+#[test]
 fn replaced_bdf_state_starts_a_new_equal_step_history() {
     let mut test = scalar(|_, _| 1.0, 0.0, 0.001, 0.0);
     test.advance(1.0).unwrap();

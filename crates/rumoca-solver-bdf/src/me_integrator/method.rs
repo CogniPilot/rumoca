@@ -18,6 +18,7 @@ pub(super) struct Method {
     pub(super) history: History,
     table: Differences,
     newton: Newton,
+    origin: Vec<f64>,
     initial_rate: Vec<f64>,
     midpoint: Vec<f64>,
     midpoint_rate: Vec<f64>,
@@ -79,6 +80,7 @@ impl Method {
             history: History::new(width),
             table: Differences::new(width),
             newton: Newton::new(width, pattern)?,
+            origin: vec![0.0; width],
             initial_rate: vec![0.0; width],
             midpoint: vec![0.0; width],
             midpoint_rate: vec![0.0; width],
@@ -111,6 +113,7 @@ impl Method {
         let initial = self.settings.initial;
         let h = initial.max(step_floor(time, initial));
         self.history.restart(time, state, &self.initial_rate, h);
+        self.origin.copy_from_slice(state);
         self.startup = true;
         self.growth_safety = 1.0;
         self.next = Proposal {
@@ -267,16 +270,7 @@ impl Method {
         )?;
         let mid = self.history.time + 0.5 * step.h;
         calls.rhs(mid, &self.midpoint, &mut self.rhs)?;
-        let defect = self.settings.norm(
-            self.rhs
-                .iter()
-                .enumerate()
-                .map(|(i, &rate)| {
-                    let difference = kernels::defect([step.h, self.midpoint_rate[i], rate])[0];
-                    self.settings.square(i, self.midpoint[i], difference)
-                })
-                .sum(),
-        );
+        let defect = self.midpoint_defect(step.h);
         if !defect.is_finite() {
             return Err(Failure::NonFinite);
         }
@@ -287,6 +281,22 @@ impl Method {
             self.newton.invalidate();
         }
         Ok(error.max(defect))
+    }
+
+    fn midpoint_defect(&self, h: f64) -> f64 {
+        let squares = self.rhs.iter().enumerate().map(|(i, &rate)| {
+            kernels::defect_square([
+                h,
+                self.midpoint_rate[i],
+                rate,
+                self.midpoint[i],
+                self.origin[i],
+                self.settings.atol[i],
+                self.settings.rtol,
+                self.settings.newton_tolerance,
+            ])[0]
+        });
+        self.settings.norm(squares.sum())
     }
 
     fn set_next_step(&mut self, step: Step, error: f64, limit: Option<f64>) {
