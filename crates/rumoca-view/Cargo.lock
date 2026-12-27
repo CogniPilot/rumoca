@@ -3493,6 +3493,8 @@ version = "0.11.1"
 dependencies = [
  "indexmap",
  "miette",
+ "num-rational",
+ "num-traits",
  "rustc-hash 2.1.5",
  "serde",
 ]
