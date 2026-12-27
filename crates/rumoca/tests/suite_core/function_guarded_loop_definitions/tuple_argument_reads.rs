@@ -47,7 +47,7 @@ fn completely_omitted_tuple_results_keep_the_existing_statement_refusal() {
         &source,
         "TupleOmitted",
         "function call statement",
-        "`GuardedTuple.Omitted` calls `Pair` as a statement without reading a result, which the canonical DAE has no owner for",
+        "`GuardedTuple.Omitted` calls `GuardedTuple.Pair` as a statement without reading a result, which the canonical DAE has no owner for",
     );
 }
 fn refused(source: &str, model: &str, function: &str) {

@@ -87,7 +87,7 @@ end Busy;
         .expect_err("a call statement that loops has no owner");
     let message = format!("{error:#}");
     assert!(
-        message.contains("calls `spin` as a statement without reading a result"),
+        message.contains("calls `Busy.spin` as a statement without reading a result"),
         "{message}"
     );
 }
