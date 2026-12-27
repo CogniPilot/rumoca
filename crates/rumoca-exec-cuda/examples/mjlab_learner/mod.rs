@@ -13,6 +13,7 @@ mod linear;
 mod network;
 mod normalization;
 mod pollen;
+mod projection;
 mod rollout;
 mod sampling;
 mod train;
@@ -149,6 +150,7 @@ struct Operators<'a> {
     normalize: CUfunction,
     elu: CUfunction,
     bias: CUfunction,
+    project: Option<CUfunction>,
 }
 
 impl<'a> Operators<'a> {
@@ -164,6 +166,10 @@ impl<'a> Operators<'a> {
         }
         Ok(Self {
             driver,
+            project: match driver.optional_global_u32(module, "MlpProjectionV1")? {
+                Some(1) => Some(driver.get_function(module, "mlp_observation_projection")?),
+                _ => None,
+            },
             normalize: driver.get_function(module, "mlp_normalize")?,
             elu: driver.get_function(module, "mlp_elu")?,
             bias: driver.get_function(module, "mlp_broadcast_bias")?,
@@ -314,10 +320,18 @@ impl<'a> Pass<'a> {
             if op.outputs == 1 {
                 ops.pointwise(ops.bias, stream, &[&layer.bias], &layer.affine)?;
             }
+            let projection = match (index, ops.project, &layer.activation) {
+                (0, Some(kernel), Some(y)) => Some(projection::Projection {
+                    driver: ops.driver,
+                    kernel,
+                    activation: y.data,
+                }),
+                _ => None,
+            };
             // Each descriptor uses the extents allocated together in Pass::new.
-            // All operations on the shared library workspace use this stream.
-            unsafe {
-                blas.affine(op, stream)?;
+            // The affine, optional activation and workspace use this stream.
+            if unsafe { blas.affine(op, stream, projection)? } {
+                continue;
             }
             if let Some(y) = &layer.activation {
                 ops.pointwise(ops.elu, stream, &[&layer.affine], y)?;

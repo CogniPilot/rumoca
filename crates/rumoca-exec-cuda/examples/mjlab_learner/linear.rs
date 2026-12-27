@@ -5,7 +5,7 @@
 //! stream. Matrices are row-major, with one row of weights per output.
 //! Bind one set of handles to the current CUDA context for graph construction.
 
-use super::Result;
+use super::{Result, projection::Projection};
 use libloading::{Library, Symbol};
 use rumoca_exec_cuda::{CUdeviceptr, CUstream};
 use std::{ffi::c_void, path::Path, ptr};
@@ -208,22 +208,30 @@ impl<'a> Blas<'a> {
         })
     }
 
+    /// Returns true when the projection also wrote the activation.
+    ///
     /// # Safety
     /// The current context must own all allocations and the stream. The
     /// matrices and the shared workspace must remain live and exclusive
     /// until all graph executions using them have finished.
-    pub(super) unsafe fn affine(&self, op: Linear, stream: CUstream) -> Result<()> {
+    pub(super) unsafe fn affine(
+        &self,
+        op: Linear,
+        stream: CUstream,
+        projection: Option<Projection<'_>>,
+    ) -> Result<bool> {
         if op.outputs == 1 {
             // The value head accumulates into the prefilled bias vector.
-            return unsafe {
+            unsafe {
                 self.sgemm(
                     [op.weight, op.input, op.output],
                     [1, op.rows, op.inputs],
                     false,
                     1.0,
                     stream,
-                )
+                )?
             };
+            return Ok(false);
         }
         let lib = &self.libs.lt;
         // Y^T = W X^T + b. The stored weights are interpreted as W^T.
@@ -264,6 +272,11 @@ impl<'a> Blas<'a> {
             if returned != 1 || choice.state != 0 || choice.workspace_bytes > LT_WORKSPACE {
                 return Err("no applicable cuBLASLt algorithm within the reference budget".into());
             }
+            if let Some(p) = projection
+                && p.try_launch(lib, &choice.algorithm, op, stream)?
+            {
+                return Ok(true);
+            }
             let launch = lib.get::<Matmul>(b"cublasLtMatmul")?;
             check(
                 launch(
@@ -285,7 +298,8 @@ impl<'a> Blas<'a> {
                     stream.as_raw(),
                 ),
                 "cublasLtMatmul",
-            )
+            )?;
+            Ok(false)
         }
     }
 
