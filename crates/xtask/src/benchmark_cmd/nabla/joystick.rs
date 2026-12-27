@@ -6,6 +6,7 @@
 
 mod fit;
 mod generate;
+mod native;
 mod report;
 mod trial;
 
@@ -18,6 +19,16 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+
+#[derive(clap::Args, Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct NativeFit {
+    /// Experiment only. Directory with matching fit.cubin and libactor_update.so.
+    #[arg(long, requires = "cublas")]
+    native_fit: Option<PathBuf>,
+    /// Trusted absolute path of the device matrix library for --native-fit.
+    #[arg(long, requires = "native_fit")]
+    cublas: Option<PathBuf>,
+}
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub(super) struct Run {
@@ -47,6 +58,8 @@ pub(super) struct Run {
     tracking_guidance: bool,
     #[command(flatten)]
     trial: trial::Trial,
+    #[command(flatten)]
+    native: NativeFit,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,14 +77,23 @@ pub(super) fn compare_regression(
     dir: &Path,
     trace: &Path,
     output: &Path,
+    native: &NativeFit,
 ) -> Result<()> {
-    checked(
-        cmd.env("PYTHONPATH", dir.join("src"))
-            .env("NABLAPO_CONFIGS", dir.join("configs"))
-            .arg(generate::fixtures().join("compare_regression.py"))
-            .arg(trace.canonicalize()?)
-            .arg(output),
-    )
+    let script = if native.enabled() {
+        "nablapo_native.py"
+    } else {
+        "compare_regression.py"
+    };
+    cmd.env("PYTHONPATH", dir.join("src"))
+        .env("NABLAPO_CONFIGS", dir.join("configs"))
+        .arg(generate::fixtures().join(script))
+        .arg(trace.canonicalize()?)
+        .arg(output);
+    if native.enabled() {
+        native.configure(&mut cmd)?;
+    }
+    checked(&mut cmd)?;
+    native.seal(output)
 }
 
 impl Run {
@@ -96,6 +118,10 @@ impl Run {
             .tracking_guidance
             .then(|| generate::guidance(&self.compiler, stage.path()))
             .transpose()?;
+        ensure!(
+            !self.native.enabled() || !self.capture_targets,
+            "actor substitution cannot generate its own reference"
+        );
         if self.capture_targets {
             cmd.arg(source.join("nablapo_targets.py"))
                 .arg(out.join("targets"))
@@ -104,7 +130,7 @@ impl Run {
                 } else {
                     "projection"
                 });
-        } else if self.replay == Replay::Original && guidance.is_none() {
+        } else if self.replay == Replay::Original && guidance.is_none() && !self.native.enabled() {
             cmd.args(["-m", "nablapo.cli.train"]);
         } else {
             if self.replay != Replay::Original {
@@ -114,6 +140,7 @@ impl Run {
                 .arg(&plan)
                 .arg(mode)
                 .arg(guidance.as_deref().unwrap_or(Path::new("-")));
+            self.native.configure(&mut cmd)?;
         }
         cmd.args(["configs/demos/joystick_early.toml", "--out"])
             .arg(out)
@@ -124,6 +151,7 @@ impl Run {
             .arg(format!("learner.collector.envs={}", self.collectors));
         self.trial.configure(&mut cmd);
         checked(&mut cmd)?;
+        self.native.seal(out)?;
         if let Some(module) = guidance {
             fs::copy(module, out.join("tracking.py"))?;
         }
@@ -138,7 +166,9 @@ impl Run {
     }
 
     pub(super) fn metadata(&self, out: &Path, log: &str) -> Result<bool> {
+        self.native.verify(out, self.updates)?;
         let title = match self.replay {
+            _ if self.native.enabled() => "NablaPO with native Rumoca actor fitting",
             Replay::Original if self.trial.modified() || self.tracking_guidance => {
                 "NablaPO policy experiment"
             }

@@ -337,6 +337,7 @@ mod tests {
             capture_targets: false,
             capture_fit: false,
             tracking_guidance: false,
+            native: Default::default(),
         }
     }
 

@@ -217,3 +217,40 @@ the pinned scan or draw sequence invalidates the isolation procedure.
 The output `wall.tsv` contains 25 synchronized samples after three
 warmups. Compare these to the native wall times using the same capture
 and the same device. Neither measurement is a training throughput.
+
+### Substitute the Rust policy fit in a live reference update
+
+Use this control to measure how a faster policy fit affects the full
+learner. Build both native binaries from the same revision. As with any
+executable code, supply only trusted artifacts. The adapter borrows
+the reference runtime's CUDA context. It passes device pointers and
+shapes to the Rust runner and uses a device event to order workspace
+reuse when the upstream runtime changes streams.
+
+```bash
+cargo build --locked --profile msl-fast -p rumoca-exec-cuda --example actor_update
+cp "${CARGO_TARGET_DIR:-target}/msl-fast/examples/libactor_update.so" "$out/actor/"
+native=(--native-fit "$out/actor" --cublas "$CUBLAS")
+cargo xtask verify nabla "$NABLAPO" "$out/check-fit" --python "$NABLAPO_PY" \
+    actor-regression --capture "$out/trace" "${native[@]}"
+common=(joystick --worlds 1024 --collectors 1024 --updates 32 --seed 0)
+cargo xtask verify nabla "$NABLAPO" "$out/control" --python "$NABLAPO_PY" "${common[@]}"
+cargo xtask verify nabla "$NABLAPO" "$out/substitution" --python "$NABLAPO_PY" \
+    "${common[@]}" "${native[@]}"
+```
+
+The first check runs three updates, starting each from the *same*
+upstream optimizer state for both implementations. It checks nonzero
+moments and learning-rate progression. This isolates one-update
+numerical errors. The live trial then feeds each implementation's own
+outputs into the next step, including its own moments. The control and
+substitution both run the original NablaPO simulator, adjoint, target
+builder, random draws and critic. Timings include the handoff and all
+device copies. The substitution is a mixed-engine experiment. It
+cannot establish native Rumoca training throughput.
+
+The run records hashes of the two deployment binaries and cuBLAS plus
+the number of completed fits. Use the same flags and files for
+`--report-only`. A missing fit, changed binary or unexpected substitution
+invalidates the comparison. Use the short trials for timing only and
+assess the walking threshold separately.

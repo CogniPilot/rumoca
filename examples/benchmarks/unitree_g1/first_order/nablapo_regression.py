@@ -44,6 +44,10 @@ def record_optimizer(directory, opt):
 
 
 def sample_ids(cfg, horizon, n, key):
+    return draw_ids(cfg, horizon, n, jax.random.split(key, cfg.steps))
+
+
+def draw_ids(cfg, horizon, n, keys):
     # Recover the upstream sample order from the actual regression subkeys.
     # Only the reference uses JAX random. Device replay takes these row IDs.
     def one(step_key):
@@ -52,7 +56,7 @@ def sample_ids(cfg, horizon, n, key):
         return (jax.random.randint(time_key, shape, 0, horizon) * n
                 + jax.random.randint(env_key, shape, 0, n))
 
-    return jax.vmap(one)(jax.random.split(key, cfg.steps))
+    return jax.vmap(one)(keys)
 
 
 def record_fit(root, factory, cfg, horizon, n, cot_clip, decay_steps, action_scale, actor_apply,

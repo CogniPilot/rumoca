@@ -72,6 +72,8 @@ enum Benchmark {
         /// Directory recorded by joystick --capture-targets --capture-fit.
         #[arg(long)]
         capture: PathBuf,
+        #[command(flatten)]
+        native: joystick::NativeFit,
     },
     /// Short first-order tracking run with 64-step windows, including optimizer updates.
     Mimic {
@@ -122,18 +124,20 @@ fn verify_checkout(args: &Args) -> Result<PathBuf> {
     Ok(dir)
 }
 
+fn reference_command(python: &Path, dir: &Path) -> Command {
+    let mut cmd = Command::new(python);
+    cmd.current_dir(dir)
+        .env_remove("PYTHONPATH")
+        .env("PYTHONNOUSERSITE", "1");
+    cmd
+}
+
 fn invoke(args: &Args) -> Result<()> {
     let dir = verify_checkout(args)?;
     let output = absolute(&args.output)?;
     ensure!(!output.try_exists()?, "expected a fresh output directory");
     let python = absolute(&args.python)?;
-    let reference = || {
-        let mut cmd = Command::new(&python);
-        cmd.current_dir(&dir)
-            .env_remove("PYTHONPATH")
-            .env("PYTHONNOUSERSITE", "1");
-        cmd
-    };
+    let reference = || reference_command(&python, &dir);
     let mut cmd = reference();
     match args.benchmark {
         Benchmark::G1 {
@@ -204,8 +208,11 @@ fn invoke(args: &Args) -> Result<()> {
             return microduck::invoke(&dir, &output, worlds, reference);
         }
         Benchmark::Joystick(ref run) => return run.invoke(cmd, &dir, &output),
-        Benchmark::ActorRegression { ref capture } => {
-            return joystick::compare_regression(cmd, &dir, capture, &output);
+        Benchmark::ActorRegression {
+            ref capture,
+            ref native,
+        } => {
+            return joystick::compare_regression(cmd, &dir, capture, &output, native);
         }
         Benchmark::Mimic { worlds, updates } => {
             cmd.args([
@@ -253,7 +260,15 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             }
         }
         Benchmark::Warp => report_warp(&args.output),
-        Benchmark::ActorRegression { .. } => joystick::regression_timing(&args.output),
+        Benchmark::ActorRegression { ref native, .. } => {
+            native.verify(&args.output, 3)?;
+            if native.enabled() {
+                println!("Checked three native Adam updates against the original training scan");
+                Ok(())
+            } else {
+                joystick::regression_timing(&args.output)
+            }
+        }
         Benchmark::Microduck { worlds } => microduck::report(&args.output, worlds),
         Benchmark::Mimic { worlds, updates }
         | Benchmark::Joystick(joystick::Run {

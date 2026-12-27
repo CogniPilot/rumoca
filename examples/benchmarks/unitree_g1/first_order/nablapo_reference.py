@@ -134,7 +134,20 @@ if __name__ == "__main__":
     guidance = sys.argv[3]
     if guidance != "-":
         traced = tracking_reference.attach(guidance)
-    result = main(sys.argv[4:])
+    folder, library = sys.argv[4:6]
+    session = None
+    if folder != "-":
+        import nablapo_native
+        session = nablapo_native.Session(folder, library)
+        nablapo_native.attach(session)
+    try:
+        result = main(sys.argv[6:])
+        jax.effects_barrier()
+    finally:
+        if session is not None:
+            count = session.close()
+            out = Path(sys.argv[sys.argv.index("--out") + 1])
+            (out / "actor.checks").write_text(str(count))
     if guidance != "-" and not traced:
         raise RuntimeError("the training graph omitted the requested score")
     if witness:
