@@ -43,6 +43,7 @@ pub fn fmi_session_options(
         max_wall_seconds: None,
         records_trace: false,
     })
+    .map(MeSessionOptions::with_interval_roundoff)
 }
 
 /// The checked session options a defined experiment implies.
@@ -67,6 +68,7 @@ pub fn batch_session_options(
         max_wall_seconds,
         records_trace: true,
     })
+    .map(MeSessionOptions::with_interval_roundoff)
 }
 
 /// The checked session options an open incremental host uses.
@@ -99,6 +101,7 @@ pub fn live_session_options(
         max_wall_seconds,
         records_trace: false,
     })
+    .map(MeSessionOptions::with_interval_roundoff)
 }
 
 /// The soft output schedule a defined experiment requests.

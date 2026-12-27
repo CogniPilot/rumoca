@@ -333,7 +333,7 @@ fn build_policy(
     }
     MeRootSearchPolicy::new(
         options.root_scan_resolution(),
-        options.root_location_tolerance(),
+        options.root_location,
         options.absolute_tolerance(),
         options.relative_tolerance(),
         outcome.nominals.clone(),
