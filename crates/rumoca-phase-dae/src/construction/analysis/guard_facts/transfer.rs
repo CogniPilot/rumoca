@@ -317,6 +317,11 @@ impl GuardFacts {
         scope: FactScope<'_>,
         pass: impl Fn(&Self) -> Self,
     ) -> Self {
+        // The head includes the path before the first iteration. Joining
+        // any result with an empty entry cannot add a fact.
+        if self.is_trivial() {
+            return self.clone();
+        }
         if statements_break(body) {
             return self.loop_entry_on_path(body, binders, scope);
         }
@@ -738,6 +743,13 @@ mod tests {
             generated: &[],
         };
         entry.loop_head(&[], &[], scope, pass)
+    }
+
+    #[test]
+    fn empty_entry_never_requires_a_speculative_pass() {
+        let entry = GuardFacts::entry();
+        let head = head_after(&entry, |_| panic!("no entry fact can be invalidated"));
+        assert_eq!(entry, head);
     }
 
     #[test]
