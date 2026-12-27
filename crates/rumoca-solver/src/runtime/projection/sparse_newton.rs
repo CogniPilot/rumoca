@@ -14,11 +14,9 @@ pub(crate) struct SparseNewtonCache {
     system: Option<PreparedSparseSystem>,
     torn: torn::TornNewtonCache,
     dense: dense::DenseNewtonFactor,
-    /// The origin linearization of the last affine solve, its Jacobian zero
-    /// outside the block's structural pattern, kept so the next solve reuses
-    /// it under the same certified parameter snapshot or refills only its
-    /// pattern.
-    affine_linearization: Option<super::affine::AffineLinearization>,
+    /// Only the owning block may reuse the origin workspace and its
+    /// Jacobian, which is zero outside that block's structural pattern.
+    affine_workspace: Option<Box<super::affine::AffineWorkspace>>,
 }
 
 impl SparseNewtonCache {
@@ -54,21 +52,21 @@ impl SparseNewtonCache {
         residual: &[f64],
         scales: (&[f64], &[f64]),
         revision: Option<u64>,
-    ) -> Option<DVector<f64>> {
-        self.torn.solve_issued(source, residual, scales, revision)
+        delta: &mut DVector<f64>,
+    ) -> Option<()> {
+        self.torn
+            .solve_issued(source, residual, scales, revision, delta)
     }
 
-    pub(crate) fn take_affine_linearization(
-        &mut self,
-    ) -> Option<super::affine::AffineLinearization> {
-        self.affine_linearization.take()
+    pub(crate) fn take_affine_workspace(&mut self) -> Option<Box<super::affine::AffineWorkspace>> {
+        self.affine_workspace.take()
     }
 
-    pub(crate) fn retain_affine_linearization(
+    pub(crate) fn retain_affine_workspace(
         &mut self,
-        linearization: super::affine::AffineLinearization,
+        workspace: Box<super::affine::AffineWorkspace>,
     ) {
-        self.affine_linearization = Some(linearization);
+        self.affine_workspace = Some(workspace);
     }
 
     /// Dense scaled Newton solve reusing this block's factorization while

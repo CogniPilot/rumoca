@@ -17,20 +17,33 @@ pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     // The solve runs in `y` itself, which it changes only in the block
     // unknowns; they are restored when the block does not settle.
-    let incoming = super::block_values(y, &block.y_indices);
+    let structure = model.algebraic_projection_block_structure(block_index);
+    let cache = structure.and_then(|_| model.affine_jacobian_cache(block_index));
+    // No borrow of the cache crosses a call into the model.
+    let mut work = cache
+        .and_then(|cache| cache.borrow_mut().take_affine_workspace())
+        .unwrap_or_default();
+    work.incoming.clear();
+    for &index in &block.y_indices {
+        work.incoming.push(std::mem::take(&mut y[index]));
+    }
     let settled = settle_affine_block(
         model,
         y,
         (p, t),
         (block, owner),
-        (block_index, &incoming),
+        (block_index, structure),
         tol,
+        &mut work,
     );
     if !matches!(settled, Ok(true)) {
-        super::restore_block_values(y, &block.y_indices, &incoming);
+        super::restore_block_values(y, &block.y_indices, &work.incoming);
     }
     let settled = settled?;
-    let changed = settled && super::block_values_changed(y, &block.y_indices, &incoming);
+    let changed = settled && super::block_values_changed(y, &block.y_indices, &work.incoming);
+    if let Some(cache) = cache {
+        cache.borrow_mut().retain_affine_workspace(work);
+    }
     Ok(ProjectionBlockUpdate { changed, settled })
 }
 
@@ -49,19 +62,17 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         &solve::AlgebraicProjectionBlock,
         Option<&solve::ProjectionBlocks>,
     ),
-    (block_index, incoming): (usize, &[f64]),
+    (block_index, structure): (usize, Option<&solve::ColoredJacobianStructure>),
     tol: f64,
+    work: &mut AffineWorkspace,
 ) -> Result<bool, RuntimeSolveError> {
-    for &index in &block.y_indices {
-        candidate[index] = 0.0;
-    }
-    let structure = model.algebraic_projection_block_structure(block_index);
-    let retained = match structure {
-        Some(_) => model
-            .affine_jacobian_cache(block_index)
-            .and_then(|cache| cache.borrow_mut().take_affine_linearization()),
-        None => None,
-    };
+    let AffineWorkspace {
+        linearization,
+        incoming,
+        residual,
+        certificate,
+        delta,
+    } = work;
     let point = OriginPoint {
         candidate,
         p,
@@ -70,47 +81,33 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         owner,
         structure,
     };
-    let mut linearization = AffineLinearization::at_origin(model, point, retained)?;
-    let AffineScratch {
-        mut residual,
-        certificate: mut certificate_scales,
-    } = std::mem::take(&mut linearization.scratch);
-    linearization.certificate_scales(model, candidate, block, &mut certificate_scales);
+    let linearization = AffineLinearization::at_origin(model, point, linearization)?;
+    linearization.certificate_scales(model, candidate, block, certificate);
     let mut system = AffineBlockSystem {
         model,
         parameters: p,
         time: t,
         block,
         block_index,
-        certificate_scales,
+        certificate_scales: certificate,
         linearization,
         structure,
         tolerance: tol,
         prefer_torn: true,
         used_torn: std::cell::Cell::new(false),
     };
-    let mut settled = system.project(candidate, &mut residual)?;
+    let mut settled = system.project(candidate, residual, delta)?;
     if !settled && system.used_torn.get() {
         system.prefer_torn = false;
         for &index in &block.y_indices {
             candidate[index] = 0.0;
         }
-        settled = system.project(candidate, &mut residual)?;
+        settled = system.project(candidate, residual, delta)?;
     }
     if settled {
         system
             .linearization
             .keep_undetermined(candidate, block, structure, incoming);
-    }
-    if let (Some(_), Some(cache)) = (structure, model.affine_jacobian_cache(block_index)) {
-        let mut linearization = system.linearization;
-        linearization.scratch = AffineScratch {
-            residual,
-            certificate: system.certificate_scales,
-        };
-        cache
-            .borrow_mut()
-            .retain_affine_linearization(linearization);
     }
     Ok(settled)
 }
@@ -129,7 +126,7 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
 /// their reverse gradients and the outside fallback scales are formed again,
 /// and it is reused instead of formed.
 #[derive(Clone)]
-pub(crate) struct AffineLinearization {
+struct AffineLinearization {
     jacobian: BlockJacobian,
     row_scales: Vec<f64>,
     variable_scales: Vec<f64>,
@@ -149,13 +146,15 @@ pub(crate) struct AffineLinearization {
     /// Names `jacobian`, `row_scales`, and `variable_scales` together (see
     /// [`ScaledNewtonSystem::revision`]): issued fresh whenever one changes.
     revision: u64,
-    /// Storage a solve reuses across its passes and, retained with the
-    /// linearization, across solves of the block.
-    scratch: AffineScratch,
 }
 
+/// A single affine block owns the scratch space and its latest linearization.
+/// A coefficient change invalidates the factor while preserving the block shape.
 #[derive(Clone, Default)]
-struct AffineScratch {
+pub(crate) struct AffineWorkspace {
+    linearization: Option<AffineLinearization>,
+    incoming: Vec<f64>,
+    delta: DVector<f64>,
     residual: Vec<f64>,
     certificate: CertificateScales,
 }
@@ -321,19 +320,15 @@ impl AffineLinearization {
         }
     }
 
-    /// The block's linearization at `point`, the arithmetic origin: `retained`
-    /// refreshed when its certified parameter snapshot still holds, else
-    /// formed afresh in the retained Jacobian's storage.
-    fn at_origin<M: ImplicitProjectionModel>(
+    /// Refresh the origin in place when the key permits it. Otherwise
+    /// retain only the layout and the storage of the structural entries.
+    fn at_origin<'a, M: ImplicitProjectionModel>(
         model: &M,
         point: OriginPoint<'_>,
-        retained: Option<Self>,
-    ) -> Result<Self, RuntimeSolveError> {
-        let Some(mut retained) = retained else {
-            hotpath_stats::note_affine_formed();
-            return Self::form(model, point, None, None);
-        };
-        if let Some(key) = retained.reuse.take()
+        saved: &'a mut Option<Self>,
+    ) -> Result<&'a Self, RuntimeSolveError> {
+        if let Some(retained) = saved.as_mut()
+            && let Some(key) = retained.reuse.take()
             && key.matches(point.p, point.candidate)
             && retained.refresh(model, point, &key.layout.uncertified)?
         {
@@ -341,10 +336,15 @@ impl AffineLinearization {
             hotpath_stats::note_affine_reused();
             #[cfg(debug_assertions)]
             retained.assert_formed_again(model, point)?;
-            return Ok(retained);
+        } else {
+            hotpath_stats::note_affine_formed();
+            let (storage, layout) = match saved.take() {
+                Some(held) => (Some(held.jacobian), held.layout),
+                None => (None, None),
+            };
+            *saved = Some(Self::form(model, point, storage, layout)?);
         }
-        hotpath_stats::note_affine_formed();
-        Self::form(model, point, Some(retained.jacobian), retained.layout)
+        Ok(saved.as_ref().expect("origin was refreshed or formed"))
     }
 
     fn form<M: ImplicitProjectionModel>(
@@ -393,7 +393,6 @@ impl AffineLinearization {
             reuse,
             layout,
             revision: next_revision(),
-            scratch: AffineScratch::default(),
         })
     }
 
@@ -556,9 +555,9 @@ struct AffineBlockSystem<'a, M> {
     time: f64,
     block: &'a solve::AlgebraicProjectionBlock,
     block_index: usize,
-    linearization: AffineLinearization,
+    linearization: &'a AffineLinearization,
     /// The model scales the refinement's certificate reads.
-    certificate_scales: CertificateScales,
+    certificate_scales: &'a CertificateScales,
     structure: Option<&'a solve::ColoredJacobianStructure>,
     tolerance: f64,
     prefer_torn: bool,
@@ -568,15 +567,20 @@ struct AffineBlockSystem<'a, M> {
 impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
     /// Settle the block from the origin; `residual` is its storage for every
     /// residual pass.
-    fn project(&self, y: &mut [f64], residual: &mut Vec<f64>) -> Result<bool, RuntimeSolveError> {
+    fn project(
+        &self,
+        y: &mut [f64],
+        residual: &mut Vec<f64>,
+        delta: &mut DVector<f64>,
+    ) -> Result<bool, RuntimeSolveError> {
         self.residual(y, residual)?;
-        let Some(solution) = self.solve(residual) else {
+        if !self.solve(residual, delta) {
             return Ok(false);
-        };
-        for (&index, &value) in self.block.y_indices.iter().zip(solution.iter()) {
+        }
+        for (&index, &value) in self.block.y_indices.iter().zip(delta.iter()) {
             y[index] = value;
         }
-        self.refine(y, residual)
+        self.refine(y, residual, delta)
     }
 
     /// The block residual at `y` into `out`.
@@ -624,7 +628,7 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         )
     }
 
-    fn solve(&self, residual: &[f64]) -> Option<DVector<f64>> {
+    fn solve(&self, residual: &[f64], delta: &mut DVector<f64>) -> bool {
         // Conditioning belongs to this fixed matrix. Candidate-dependent
         // scales still certify the fresh source residual in `refine`.
         let system = ScaledNewtonSystem {
@@ -640,64 +644,73 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             v.len() == self.block.y_indices.len() && v.iter().all(|x| x.is_finite())
         };
         if self.prefer_torn
-            && let Some(delta) = self
+            && self
                 .model
-                .solve_affine_torn_delta(self.block_index, system)
-                .filter(finite)
+                .solve_affine_torn_delta(self.block_index, system, delta)
+                .is_some()
+            && finite(delta)
         {
             self.used_torn.set(true);
-            return Some(delta);
+            return true;
         }
-        let delta = self
+        let Some(full) = self
             .model
             .solve_algebraic_newton_delta(self.block_index, system)
-            .filter(finite);
-        if delta.is_none() {
+            .filter(finite)
+        else {
             super::note_block_fallback(
                 self.model.projection_site(self.block_index),
                 ProjectionFallback::JacobianDeclined,
             );
-        }
-        delta
+            return false;
+        };
+        *delta = full;
+        true
     }
 
-    fn refine(&self, y: &mut [f64], residual: &mut Vec<f64>) -> Result<bool, RuntimeSolveError> {
+    fn certified(&self, y: &[f64], residual: &[f64]) -> bool {
+        let origin = OriginRowScales {
+            jacobian: &self.linearization.jacobian,
+            structure: self.structure.map(solve::ColoredJacobianStructure::pattern),
+            scales: &self.linearization.row_scales,
+            magnitudes: &self.linearization.row_magnitudes,
+            derived: &self.linearization.row_derived,
+        };
+        origin_bounded_residual_converged(
+            y,
+            self.certificate_scales,
+            &origin,
+            residual,
+            self.tolerance,
+        )
+    }
+
+    fn refine(
+        &self,
+        y: &mut [f64],
+        residual: &mut Vec<f64>,
+        delta: &mut DVector<f64>,
+    ) -> Result<bool, RuntimeSolveError> {
         for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
             self.residual(y, residual)?;
-            // Zero was only the arithmetic origin used to extract b. The
-            // residual certificate uses this candidate's coordinate scales.
-            let origin = OriginRowScales {
-                jacobian: &self.linearization.jacobian,
-                structure: self.structure.map(solve::ColoredJacobianStructure::pattern),
-                scales: &self.linearization.row_scales,
-                magnitudes: &self.linearization.row_magnitudes,
-                derived: &self.linearization.row_derived,
-            };
-            let converged = origin_bounded_residual_converged(
-                y,
-                &self.certificate_scales,
-                &origin,
-                residual,
-                self.tolerance,
-            );
-            // One correction recovers small coordinates lost while solving
-            // beside large offsets, even when the residual already fits tol.
-            // Exact zero needs no correction; subsequent passes certify the
-            // corrected coordinate under the unchanged convergence policy.
-            if converged && (iteration > 0 || residual.iter().all(|&value| value == 0.0)) {
+            // A nonzero first residual always needs one correction. Only
+            // a point we might return needs a certificate at its own scales.
+            if (iteration > 0 || residual.iter().all(|&value| value == 0.0))
+                && self.certified(y, residual)
+            {
                 return Ok(true);
             }
             // Factorization roundoff can leave small coordinates inaccurate
             // in a block containing much larger currents or forces. Refine
             // against the original residual with the same certified matrix.
-            let Some(delta) = self.solve(residual) else {
+            if !self.solve(residual, delta) {
                 return Ok(false);
-            };
+            }
             let Some(changed) = self.apply_correction(y, delta.as_slice()) else {
                 return Ok(false);
             };
             if !changed {
-                return Ok(converged);
+                return Ok(self.certified(y, residual));
             }
         }
         Ok(false)

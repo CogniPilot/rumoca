@@ -365,12 +365,14 @@ pub(crate) fn scaled_newton_delta_with_tearing(
 pub(crate) fn scaled_newton_delta_issued_torn(
     system: ScaledNewtonSystem<'_>,
     cache: &mut SparseNewtonCache,
-) -> Option<DVector<f64>> {
+    delta: &mut DVector<f64>,
+) -> Option<()> {
     cache.solve_torn_issued(
         system.jacobian,
         system.residual,
         (system.row_scales, system.variable_scales),
         system.revision,
+        delta,
     )
 }
 

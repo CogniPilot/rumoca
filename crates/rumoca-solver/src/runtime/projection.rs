@@ -313,11 +313,14 @@ pub(crate) trait ImplicitProjectionModel {
         scaled_newton_delta(system)
     }
 
+    /// On success overwrite every entry in the block's correction vector.
+    /// The caller discards its contents when the torn solve declines.
     fn solve_affine_torn_delta(
         &self,
         _block_index: usize,
         _system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+        _: &mut DVector<f64>,
+    ) -> Option<()> {
         None
     }
 
@@ -1758,8 +1761,9 @@ impl<M: AlgebraicProjectionModel> ImplicitProjectionModel
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
-        self.model.solve_affine_torn_delta(block_index, system)
+        out: &mut DVector<f64>,
+    ) -> Option<()> {
+        self.model.solve_affine_torn_delta(block_index, system, out)
     }
 }
 

@@ -207,15 +207,18 @@ impl ImplicitProjectionModel for CyclicAffine {
         &self,
         _: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+        out: &mut DVector<f64>,
+    ) -> Option<()> {
         if self.invalid_torn_correction {
-            return Some(DVector::zeros(DIMENSION));
+            *out = DVector::zeros(DIMENSION);
+            return Some(());
         }
         scaled_newton_delta_with_tearing(
             system,
             &mut self.cache.borrow_mut(),
             self.structures.algebraic_projection()[0].affine_elimination()?,
         )
+        .map(|delta| *out = delta)
     }
 }
 

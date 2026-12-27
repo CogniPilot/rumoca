@@ -726,7 +726,8 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+        out: &mut DVector<f64>,
+    ) -> Option<()> {
         let block_index = self.block_indices.get(block_index).copied()?;
         let structure = self
             .runtime
@@ -744,13 +745,14 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         // its issued torn system was admitted under.
         let delta = if cache.has_issued_torn() {
             debug_assert!(system.structure == Some(structure.pattern()));
-            crate::runtime::projection::scaled_newton_delta_issued_torn(system, &mut cache)
+            crate::runtime::projection::scaled_newton_delta_issued_torn(system, &mut cache, out)
         } else {
             crate::runtime::projection::scaled_newton_delta_with_tearing(
                 system,
                 &mut cache,
                 structure.affine_elimination()?,
             )
+            .map(|delta| *out = delta)
         };
         if delta.is_none() {
             fallbacks::note_fallback(

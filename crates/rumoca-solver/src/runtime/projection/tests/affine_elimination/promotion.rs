@@ -422,3 +422,38 @@ fn a_held_revision_reuses_its_factor_and_a_new_one_reconditions() {
     );
     assert_ne!(renamed, factored);
 }
+
+/// An issued solve can reuse the output of a previous solve even after a
+/// changed pivot moves a coordinate into the reduced system.
+#[test]
+fn issued_delta_overwrites_every_coordinate_across_promotions() {
+    let (model, _) = cycle_with_diagonal(&[]);
+    let structure = &model.structures.algebraic_projection()[0];
+    let mut cache = SparseNewtonCache::for_block(structure);
+    assert!(cache.has_issued_torn());
+    let mut out = DVector::zeros(0);
+    for pivots in [&[][..], &[(7, 0.0)], &[(4, 3.5), (9, -0.75)], &[]] {
+        let (fresh, matrix) = cycle_with_diagonal(pivots);
+        let residual = -(&matrix * expected());
+        let prior = (out.len() == DIMENSION).then(|| out.as_ptr());
+        out.fill(f64::NAN);
+        scaled_newton_delta_issued_torn(
+            ScaledNewtonSystem {
+                revision: None,
+                jacobian: &BlockJacobian::dense(matrix.clone()),
+                residual: residual.as_slice(),
+                row_scales: &row_scales(),
+                variable_scales: &variable_scales(),
+                structure: Some(structure.pattern()),
+                tolerance: 1e-10,
+            },
+            &mut cache,
+            &mut out,
+        )
+        .expect("the cycle stays regular");
+        if let Some(prior) = prior {
+            assert_eq!(out.as_ptr(), prior);
+        }
+        assert_eq!(out, torn_delta(&fresh, &matrix).0.unwrap());
+    }
+}
