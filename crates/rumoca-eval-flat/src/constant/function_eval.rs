@@ -1579,6 +1579,23 @@ fn eval_array_index(
     env: &FunctionEnv,
     eval: &EvalState<'_>,
 ) -> Result<Value, EvalError> {
+    // `x[j]` reaches here as an index into the plain reference `x`. It is read
+    // where `x` is stored, as `eval_var_ref` reads `x` with its own subscripts:
+    // evaluating `x` first copied the whole array for every element read, so a
+    // loop over the array's elements was quadratic in its size. Only a name the
+    // function itself holds is read this way; a scalar record is completed
+    // before it is indexed, as before.
+    if let Expression::VarRef {
+        name,
+        subscripts: base_subscripts,
+        ..
+    } = base
+        && base_subscripts.is_empty()
+        && env.get(name.as_str()).is_some()
+        && !env.record_layouts.contains_key(name.as_str())
+    {
+        return eval_var_ref(name, subscripts, env, eval);
+    }
     let base_val = eval_expr_in_function(base, env, eval)?;
     if subscripts.is_empty() {
         Ok(base_val)
