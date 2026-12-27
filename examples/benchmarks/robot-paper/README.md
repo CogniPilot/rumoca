@@ -50,13 +50,19 @@ newer changes. Rerun the acquisition on the publication revision.
   4,096 worlds, D measured 464,251 transitions/s for Rumoca and 437,465
   for the NablaEngine backend (1.061×, paired 95% interval 1.047–1.080).
   With one world the corresponding rates were 1,330 and 1,251 (1.063×).
-  Table 5 reports A and B. C and D are follow-ups. Compare backends
+  Replication E kept D’s learner and used the scheduler selection
+  in `g1-jacobian-cache.toml`. It stores the leading 12 groups in shared
+  memory and reads any remaining groups from the full Jacobian.
+  At 4,096 worlds E measured 517,001 versus 472,089 transitions/s
+  (1.095×, paired 95% interval 1.071–1.114). At one world it measured
+  1,333 versus 1,242 (1.074×, 1.066–1.082).
+  Table 5 reports A and B. C through E are follow-ups. Compare backends
   within a series. Hardware load and the shared learner changed between
   acquisitions, so cross-series differences cannot isolate a layout effect.
 - `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
   captured references and compiled modules. `g1-ppo-checks.tsv` records
   matched SHA-256 digests, including a digest of the whole list of 379
-  files. The two backends in all four series gave the same list for the
+  files. The two backends in all five series gave the same list for the
   same width and seed. The summary also records the reward, falls,
   maximum parameter change and flag count checked across all 40 timed
   samples for each width and seed.
