@@ -149,7 +149,7 @@ def restore_grounded_state(folder, data, worlds):
     return read("bam_history_start", 45)
 
 
-def report_hosted_capture(args, sim):
+def report_hosted_capture(args, sim, widths):
     """Emit exact raw observations after both timing loops have finished."""
     root = args.output
     ticks = 4 * args.steps
@@ -162,6 +162,7 @@ def report_hosted_capture(args, sim):
           f"\tgpu={sim.wp_device.name}\tsm={sim.wp_device.arch}\tpower=unmeasured"
           f"\tpolicy=linear_gaussian\tfeatures=32\tmotors=15\theads=29\tupdates=1"
           f"\treset=grounded_each_sample\tforward_refreshes={args.steps - 1}"
+          f"\tgradient_threads_all={widths['ALL']}\tgradient_threads_none={widths.get('NONE', widths['ALL'])}"
           f"\treuse_warp_physics_graphs={int(args.reuse_physics_graphs)}")
     for path in (args.checkpoint, args.servo_cubin, args.policy_build / "microduck_policy.cubin",
                  args.policy_build / "policy_actor.cubin", args.policy_build / "update/policy_update.cubin",
@@ -184,6 +185,7 @@ def report_hosted_capture(args, sim):
     if args.default_warp_control:
         modes.append(("NONE", "warp_default_ns.bin", "finite_uninterrupted"))
     for mode, filename, check in modes:
+        width = widths[mode]
         raw = (root / filename).read_bytes()
         if len(raw) != 8 * args.timing_samples:
             raise ValueError(f"unexpected timing length for {mode}")
@@ -194,7 +196,7 @@ def report_hosted_capture(args, sim):
             print(f"microduck_sample_v1\tengine=mujoco_warp\tmode={mode}\tworlds={args.worlds}"
                   f"\tdecisions={args.steps}\tticks_per_decision=4\tppo_epochs={args.ppo_epochs}"
                   f"\tsample={sample}\telapsed_ns={ns}\tscope=submit_to_sync"
-                  f"\tsubmissions={submissions}\tcheck={check}\tgradient_threads=128")
+                  f"\tsubmissions={submissions}\tcheck={check}\tgradient_threads={width}")
 
 
 def record_constraint_rows(data, append):
@@ -287,8 +289,8 @@ def capture(args, env, policy):
         if args.grounded_state is not None:
             history = restore_grounded_state(args.grounded_state, data, args.worlds)
             print("Restored grounded qpos, qvel, warm acceleration and BAM history before timing")
-        compare(args, sim, motors, supply, history, servo, record)
-        report_hosted_capture(args, sim)
+        widths = compare(args, sim, motors, supply, history, servo, record)
+        report_hosted_capture(args, sim, widths)
         return
     with patch.object(sim, "step", record), servo_capture(actuator, servo):
         for _ in range(args.steps):
@@ -306,6 +308,7 @@ def main():
     parser.add_argument("--policy-build", type=Path)
     parser.add_argument("--servo-cubin", type=Path)
     parser.add_argument("--ppo-epochs", type=int)
+    parser.add_argument("--gradient-threads", type=int, nargs=2, default=(128, 128), metavar=("ALL", "NONE"))
     parser.add_argument("--timing-samples", type=int)
     parser.add_argument("--default-warp-control", action="store_true")
     parser.add_argument("--record-live", type=Path)

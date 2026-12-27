@@ -10,6 +10,7 @@ pub(crate) mod cuda_map_stages;
 pub(crate) mod cuda_radix;
 pub(crate) mod ephemeris;
 pub(crate) mod gpu_execution_time;
+mod gradient_widths;
 pub(crate) mod hobie_replay;
 pub(crate) mod manifest;
 pub(crate) mod microduck_cpu;

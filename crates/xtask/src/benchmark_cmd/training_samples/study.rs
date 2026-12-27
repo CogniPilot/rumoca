@@ -5,6 +5,7 @@
 //! In-process timings contribute to medians, never to the replicate count.
 
 use super::{Args as PairArgs, Blocks, Group, blocks, inputs::Health, median};
+use crate::benchmark_cmd::gradient_widths::GradientWidths;
 use crate::benchmark_cmd::training_drift::replays::{self, Receipt};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -24,6 +25,9 @@ pub(crate) struct Args {
     /// Warmed samples per engine and order.
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(5..))]
     samples: u32,
+    /// Compare both deterministic reductions. Requires a timed Warp ALL arm (MicroDuck).
+    #[arg(long, conflicts_with = "replay_report")]
+    deterministic: bool,
     /// Check four recordings under each SEED/WORLDS/replays and save the paired errors.
     #[arg(long)]
     replay_report: Option<PathBuf>,
@@ -110,6 +114,7 @@ pub(in crate::benchmark_cmd) fn interval(logs: &[f64]) -> [f64; 2] {
 struct Configuration {
     device: String,
     submissions: Option<u64>,
+    gradient: Option<GradientWidths>,
     assets: BTreeMap<String, String>,
 }
 
@@ -130,6 +135,7 @@ impl Configuration {
         Ok(Self {
             device,
             submissions: b.submissions,
+            gradient: b.first.gradient,
             assets,
         })
     }
@@ -148,6 +154,7 @@ fn initial_policy(b: &Blocks) -> Result<[String; 2]> {
 
 #[derive(Default)]
 struct Width {
+    deterministic: bool,
     config: Option<Configuration>,
     fingerprints: [BTreeSet<String>; 2],
     raw: BTreeSet<Vec<u64>>,
@@ -167,7 +174,7 @@ impl Width {
         let config = Configuration::from_blocks(b)?;
         ensure!(
             self.config.as_ref().is_none_or(|c| *c == config),
-            "device, graph count or assets changed"
+            "device, graph count, learner launches or assets changed"
         );
         self.config = Some(config);
         for (seen, digest) in self.fingerprints.iter_mut().zip(initial_policy(b)?) {
@@ -184,17 +191,30 @@ impl Width {
     }
 
     fn append(&mut self, a: &Group, b: &Group, transitions: f64) -> Result<()> {
-        for times in [&a.native, &a.warp, &b.native, &b.warp] {
+        let arms = if self.deterministic {
+            [&a.ordered, &a.warp_all, &b.ordered, &b.warp_all]
+        } else {
+            [&a.native, &a.warp, &b.native, &b.warp]
+        };
+        for times in arms {
+            ensure!(
+                !times.is_empty(),
+                "missing measurements for selected reduction"
+            );
             let values = times.iter().map(|x| x.to_bits()).collect();
             ensure!(self.raw.insert(values), "reused series of timing samples");
         }
+        let [native_first, warp_first, native_second, warp_second] =
+            arms.map(|times| median(times));
         self.rumoca
-            .push(transitions.ln() - midpoint(median(&a.native), median(&b.native)));
+            .push(transitions.ln() - midpoint(native_first, native_second));
         self.warp
-            .push(transitions.ln() - midpoint(median(&a.warp), median(&b.warp)));
-        self.first.push(a.ratio().ln());
-        self.second.push(b.ratio().ln());
-        self.ratios.push(midpoint(a.ratio(), b.ratio()));
+            .push(transitions.ln() - midpoint(warp_first, warp_second));
+        let first = warp_first / native_first;
+        let second = warp_second / native_second;
+        self.first.push(first.ln());
+        self.second.push(second.ln());
+        self.ratios.push(midpoint(first, second));
         Ok(())
     }
 
@@ -318,9 +338,19 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     let mut output = String::from(
         "task\tworlds\tseeds\trumoca_wins\trumoca_steps_s\twarp_steps_s\twarp_first_ratio\trumoca_first_ratio\tratio\tbootstrap_p025\tbootstrap_p975\n",
     );
+    if args.deterministic {
+        ensure!(
+            args.task == "microduck",
+            "no timed deterministic Warp arm in this task"
+        );
+        output = output.replace("_steps_s", "_deterministic_steps_s");
+    }
     let mut devices = BTreeSet::new();
     for (worlds, seeds) in widths {
-        let mut series = Width::default();
+        let mut series = Width {
+            deterministic: args.deterministic,
+            ..Width::default()
+        };
         for seed in seeds {
             add_seed(args, seed, worlds, &mut series, &mut reports)
                 .with_context(|| format!("seed {seed} with {worlds} worlds"))?;
@@ -410,6 +440,41 @@ mod tests {
         assert!(series.ratios[0].abs() < 1e-14);
         assert!((series.rumoca[0].exp() - 100.).abs() < 1e-10);
         assert!(series.append(&b, &a, 10.).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn deterministic_series_cannot_substitute_the_default_warp_arm() -> Result<()> {
+        let mut a = group(0.01, 2.);
+        let mut b = group(0.1, 2.);
+        let mut series = Width {
+            deterministic: true,
+            ..Width::default()
+        };
+        assert!(series.append(&a, &b, 10.).is_err());
+        a.ordered = vec![0.2];
+        a.warp_all = vec![0.8];
+        b.ordered = vec![0.05];
+        b.warp_all = vec![0.45];
+        series.append(&a, &b, 10.)?;
+        assert!((series.ratios[0].exp() - 6.).abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn study_does_not_pool_different_learner_widths_under_one_grid() -> Result<()> {
+        let mut b = Blocks {
+            task: "microduck",
+            first: group(0.1, 1.5),
+            second: Some(group(0.2, 1.5)),
+            inputs: BTreeMap::new(),
+            submissions: Some(60),
+        };
+        b.first.device = Some("gpu".to_owned());
+        b.first.gradient = Some(GradientWidths::recorded(Some("64"), Some("32"))?);
+        let first = Configuration::from_blocks(&b)?;
+        b.first.gradient = Some(GradientWidths::recorded(Some("64"), Some("64"))?);
+        assert!(first != Configuration::from_blocks(&b)?);
         Ok(())
     }
 

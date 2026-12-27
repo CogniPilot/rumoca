@@ -124,7 +124,7 @@ class WarpPolicy:
 class WarpUpdate:
     """Bind stock Warp's collected transitions to the same compiled Modelica update."""
 
-    def __init__(self, policy, build, epochs):
+    def __init__(self, policy, build, epochs, gradient_threads=128):
         self.policy, self.epochs = policy, epochs
         self.decisions, self.worlds = policy.noise.shape[:2]
         if self.worlds < 1 or policy.noise.shape != (self.decisions, self.worlds, 29):
@@ -138,6 +138,16 @@ class WarpUpdate:
         (self.obs, self.act, self.reward, self.done, self.pred, self.adv,
          self.slopes, self.grad, self.divisor) = (wp.empty(size, dtype=wp.float64) for size in shapes)
         self.restore = []
+        self.gradient_threads = None
+        self.select_gradient_width(gradient_threads)
+
+    def select_gradient_width(self, threads):
+        """Mirror the shared learner's independent coefficients on the comparison arm."""
+        if threads == self.gradient_threads:
+            return
+        if not 32 <= threads <= 1024 or threads % 32:
+            raise ValueError("Expected a whole-warp PPO gradient width")
+        self.gradient_threads = threads
         self.graph = self.capture_update(0, self.noise)
 
     def capture_update(self, update, normalized_noise):
@@ -181,7 +191,8 @@ class WarpUpdate:
     def launch(self, name, count, *arrays, step=None):
         args = [pointer(array) for array in arrays]
         args.append(ct.c_uint32(self.worlds if step is None else step))
-        self.kernel.launch(dimensions(ceil(count / 128), 1 if count == 1 else 128),
+        threads = self.gradient_threads if name == "gradient" else (1 if count == 1 else 128)
+        self.kernel.launch(dimensions(ceil(count / threads), threads),
                            args, self.kernel.entry("hosted_policy_" + name))
 
     def reset(self):
