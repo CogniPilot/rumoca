@@ -13,6 +13,7 @@ mod derived_predefined_start_identity;
 mod effective_type_identity;
 mod enum_literals_in_function_bodies;
 mod exposed_package_constant_scope;
+mod extends_duplicate_modifications;
 mod external_object_argument_shape;
 mod external_object_constructor_identity;
 mod foreign_library_state_initialization;

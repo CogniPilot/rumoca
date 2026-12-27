@@ -7,7 +7,7 @@
 //! that rewrites the source arguments re-derives the rest instead of keeping
 //! several copies in step.
 
-use crate::{Component, ComponentReference, Expression};
+use crate::{Component, ComponentReference, Expression, ExtendModification};
 
 /// Why a modifier argument cannot be applied to its component. It carries the
 /// data; the caller words the diagnostic.
@@ -22,6 +22,61 @@ pub enum ModificationDeriveError {
 
 /// The result of deriving a modification; the error is boxed, being large.
 pub type DeriveResult<T> = Result<T, Box<ModificationDeriveError>>;
+
+/// Check that no argument of an extends clause or a short class definition
+/// (`extends B(...)`, `model M = B(...)`) modifies an element that another
+/// argument redeclares: `extends A(redeclare Two c, c(k = 9))` modifies `c`
+/// twice, while the redeclaration may carry its own modifiers,
+/// `redeclare Two c(k = 9)` (MLS 3.7 §7.2, §7.3). Arguments that modify
+/// different attributes of one element, `x(start = 1), x(fixed = true)`, are
+/// not refused here.
+pub fn check_extend_modifications(modifications: &[ExtendModification]) -> DeriveResult<()> {
+    let mut redeclared = Vec::new();
+    for modification in modifications.iter().filter(|m| m.redeclare) {
+        if let Some((name, target)) = modified_element(&modification.expr) {
+            if redeclared.contains(&name) {
+                return Err(duplicate(name, target));
+            }
+            redeclared.push(name);
+        }
+    }
+    for modification in modifications.iter().filter(|m| !m.redeclare) {
+        if let Some((name, target)) = modified_element(&modification.expr)
+            && redeclared.contains(&name)
+        {
+            return Err(duplicate(name, target));
+        }
+    }
+    Ok(())
+}
+
+/// The element a modifier argument modifies, the first name of its target
+/// (`c` of `c(k = 9)`, `c.k = 9` and `redeclare Two c`), with that target.
+fn modified_element(arg: &Expression) -> Option<(&str, &ComponentReference)> {
+    let target = match arg {
+        Expression::Modification { target, .. } | Expression::ClassModification { target, .. } => {
+            target
+        }
+        Expression::Binary {
+            op: rumoca_core::OpBinary::Assign,
+            lhs,
+            ..
+        } => match &**lhs {
+            Expression::ClassModification { target, .. } => target,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let name = target.parts.first()?.ident.text.as_ref();
+    Some((name, target))
+}
+
+fn duplicate(name: &str, target: &ComponentReference) -> Box<ModificationDeriveError> {
+    Box::new(ModificationDeriveError::Duplicate {
+        name: name.to_string(),
+        target: target.clone(),
+    })
+}
 
 impl Component {
     /// Apply one modifier argument (`start = 1`, `field(...)`, `x = e`) to the

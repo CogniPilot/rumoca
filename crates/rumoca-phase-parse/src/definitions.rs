@@ -776,6 +776,8 @@ fn convert_type_class_specifier(
     let causality = extract_causality_from_base_prefix(&type_spec.base_prefix);
     let array_subscripts = extract_type_array_subscripts(&type_spec.type_class_specifier_opt);
     let modifications = extract_type_class_mods(&type_spec.type_class_specifier_opt0);
+    rumoca_ir_ast::check_extend_modifications(&modifications)
+        .map_err(|error| super::elements::modification_derive_error(*error))?;
 
     let extend = rumoca_ir_ast::Extend {
         base_name: base_type_name,
