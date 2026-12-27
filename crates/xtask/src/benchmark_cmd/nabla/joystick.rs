@@ -4,6 +4,7 @@
 //! A pinned upstream first-order policy optimization task, with separate
 //! experiments for replay layout, policy cost and surrogate gradients.
 
+mod fit;
 mod generate;
 mod report;
 mod trial;
@@ -37,6 +38,9 @@ pub(super) struct Run {
     /// Capture the first action-target operation for native replay. Exclude from timing.
     #[arg(long)]
     capture_targets: bool,
+    /// Also record the policy fit, including the optimizer state and all sampled rows.
+    #[arg(long, requires = "capture_targets")]
+    capture_fit: bool,
     /// Experiment only. Add Modelica tracking guidance to the actor gradient.
     #[arg(long, conflicts_with = "capture_targets")]
     tracking_guidance: bool,
@@ -78,7 +82,12 @@ impl Run {
             .transpose()?;
         if self.capture_targets {
             cmd.arg(source.join("nablapo_targets.py"))
-                .arg(out.join("targets"));
+                .arg(out.join("targets"))
+                .arg(if self.capture_fit {
+                    "fit"
+                } else {
+                    "projection"
+                });
         } else if self.replay == Replay::Original && guidance.is_none() {
             cmd.args(["-m", "nablapo.cli.train"]);
         } else {
@@ -169,6 +178,7 @@ impl Run {
         }
         report::verify(self, out, log)?;
         report::capture(self, &out.join("targets"))?;
+        fit::verify(self, &out.join("fit"))?;
         if self.capture_targets {
             generate::targets(&self.compiler, &out.join("targets"), self.worlds)?;
         }

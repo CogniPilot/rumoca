@@ -146,3 +146,20 @@ lengths. The normalized directions receive a single batch-wide gain.
 The replay checks every weight and requires absolute target error at most
 `2e-6 * (1 + abs(reference))`. Device timing covers the resident projection
 graph only. It omits the simulator, its adjoint and neural network training.
+
+### Record the actor optimizer
+
+Add `--capture-fit` alongside `--capture-targets` on a fresh run to
+record the first policy update. This flag requires the original replay
+and disables the throughput report. The observer leaves the upstream loss,
+automatic differentiation, clipping and optimizer equations in place.
+It captures both input feature arrays as BF16, the two masks, the signed
+reflection maps, sampled rows, learning rates and the FP32 parameters. It
+also records the first unclipped gradient and the final Adam moments.
+The actor and moments use encoder layers followed by decoder layers, with
+each row-major weight matrix followed by its biases.
+
+The recorded row numbers index a single horizon in time-major order.
+A replay starts from the captured policy and zero moments. The first
+learning rate is zero during warmup. Checking the first gradient and
+both moments is necessary to detect errors on that step.

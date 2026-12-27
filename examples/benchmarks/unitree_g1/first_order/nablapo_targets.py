@@ -11,14 +11,18 @@ import numpy as np
 
 from nablapo.cli.train import main
 from nablapo.core import targets
+from nablapo_regression import record_fit
 
 factory = targets.make_update
+with_fit = False
 
 
 def intercept(cfg, horizon, n, cot_clip, decay_steps, action_scale, *args, **kwargs):
     if cfg.windows != 1 or cfg.step_rms != 0.03 or cfg.clip != -1 or cot_clip != 3:
         raise ValueError("expected the pinned single-window target operation")
-    update = factory(cfg, horizon, n, cot_clip, decay_steps, action_scale, *args, **kwargs)
+    inputs = (cfg, horizon, n, cot_clip, decay_steps, action_scale, *args)
+    update = (record_fit(directory.parent, factory, *inputs, **kwargs) if with_fit
+              else factory(*inputs, **kwargs))
 
     def save(action, gradient, scale, target, weights):
         directory.mkdir()
@@ -46,6 +50,7 @@ def intercept(cfg, horizon, n, cot_clip, decay_steps, action_scale, *args, **kwa
 if __name__ == "__main__":
     targets.make_update = intercept
     directory = Path(sys.argv[1])
-    status = main(sys.argv[2:])
+    with_fit = sys.argv[2] == "fit"
+    status = main(sys.argv[3:])
     jax.effects_barrier()
     sys.exit(status)

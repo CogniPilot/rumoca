@@ -63,13 +63,8 @@ impl Trial {
             activation: String,
         }
         let Policy { network: n } = serde_json::from_str(spec)?;
-        let widths = if self.actor_hidden.is_empty() {
-            &[2048, 1024, 512, 256][..]
-        } else {
-            &self.actor_hidden
-        };
         ensure!(
-            n.hidden == widths
+            n.hidden == self.widths()
                 && n.family == "enc_dec"
                 && n.hist_dim == 930
                 && n.goal_dim == 8
@@ -80,6 +75,21 @@ impl Trial {
             "wrong deployed G1 policy"
         );
         Ok(())
+    }
+
+    pub(super) fn widths(&self) -> &[u32] {
+        if self.actor_hidden.is_empty() {
+            &[2048, 1024, 512, 256]
+        } else {
+            &self.actor_hidden
+        }
+    }
+
+    pub(super) fn fit_shape(&self) -> (u64, u64) {
+        (
+            u64::from(self.target_steps.unwrap_or(8)),
+            u64::from(self.target_batch.unwrap_or(16_384)),
+        )
     }
 
     pub(super) fn describe(&self) {
