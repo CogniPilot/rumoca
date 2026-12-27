@@ -7,6 +7,8 @@
 //! storage order (`coordinates`) and keep any scaling of their own.
 
 mod iteration;
+#[rustfmt::skip]
+mod lu2;
 pub use iteration::SparseIterationLu;
 
 use faer::{
@@ -34,16 +36,47 @@ pub struct SparseLuSystem {
 enum NumericFactor {
     #[default]
     Unfactored,
+    Small(Option<SmallLu>),
     Ready(NumericLu<usize, f64>),
     Rejected(NumericLu<usize, f64>),
 }
 
 impl NumericFactor {
+    fn usable(&self) -> bool {
+        matches!(self, Self::Ready(_) | Self::Small(Some(_)))
+    }
+
     fn into_storage(self) -> NumericLu<usize, f64> {
         match self {
-            Self::Unfactored => NumericLu::new(),
+            Self::Unfactored | Self::Small(_) => NumericLu::new(),
             Self::Ready(numeric) | Self::Rejected(numeric) => numeric,
         }
+    }
+}
+
+/// One or two rows, with an identity border for the scalar case. The
+/// generated kernel owns pivoting and substitution, including row order.
+#[derive(Clone)]
+struct SmallLu([f64; 5]);
+
+impl SmallLu {
+    fn factor(system: &SparseLuSystem) -> Option<Self> {
+        let mut block = [0.0; 4];
+        if system.matrix.nrows() == 1 {
+            block[3] = 1.0;
+        }
+        for (&(row, column), &value) in system.coordinates.iter().zip(system.matrix.val()) {
+            block[2 * row + column] = value;
+        }
+        let factors = lu2::factor(block);
+        (factors.iter().all(|v| v.is_finite()) && lu2::nonsingular(factors) == [1.0])
+            .then_some(Self(factors))
+    }
+
+    fn solve_in_place(&self, rhs: &mut [f64]) {
+        let [a, b, c, d, p] = self.0;
+        let result = lu2::solve([a, b, c, d, p, rhs[0], rhs.get(1).copied().unwrap_or(0.0)]);
+        rhs.copy_from_slice(&result[..rhs.len()]);
     }
 }
 
@@ -126,14 +159,25 @@ impl SparseLuSystem {
                 .all(|(value, cached)| value.to_bits() == *cached)
         {
             #[cfg(rumoca_qualification)]
-            crate::qualification::factor(
-                true,
-                matches!(self.factorization, NumericFactor::Ready(_)),
-            );
-            return matches!(self.factorization, NumericFactor::Ready(_));
+            crate::qualification::factor(true, self.factorization.usable());
+            return self.factorization.usable();
         }
-        let mut numeric = std::mem::take(&mut self.factorization).into_storage();
         self.factorizations = self.factorizations.saturating_add(1);
+        self.factorization = match self.matrix.nrows() {
+            1 | 2 => NumericFactor::Small(SmallLu::factor(self)),
+            _ => self.sparse_factor(parallelism),
+        };
+        let succeeded = self.factorization.usable();
+        #[cfg(rumoca_qualification)]
+        crate::qualification::factor(false, succeeded);
+        for (cached, value) in self.factor_values.iter_mut().zip(self.matrix.val()) {
+            *cached = value.to_bits();
+        }
+        succeeded
+    }
+
+    fn sparse_factor(&mut self, parallelism: Par) -> NumericFactor {
+        let mut numeric = std::mem::take(&mut self.factorization).into_storage();
         let succeeded = self
             .symbolic
             .factorize_numeric_lu(
@@ -144,17 +188,11 @@ impl SparseLuSystem {
                 Default::default(),
             )
             .is_ok();
-        self.factorization = if succeeded {
+        if succeeded {
             NumericFactor::Ready(numeric)
         } else {
             NumericFactor::Rejected(numeric)
-        };
-        #[cfg(rumoca_qualification)]
-        crate::qualification::factor(false, succeeded);
-        for (cached, value) in self.factor_values.iter_mut().zip(self.matrix.val()) {
-            *cached = value.to_bits();
         }
-        succeeded
     }
 
     /// Address of the solve workspace, so tests can tell a reused workspace
@@ -167,8 +205,16 @@ impl SparseLuSystem {
     /// Overwrite `rhs` with the solution of the last successful factorization.
     /// Returns `false`, leaving `rhs` unchanged, when none is held.
     pub fn solve_in_place(&mut self, rhs: &mut [f64]) -> bool {
-        let NumericFactor::Ready(numeric) = &self.factorization else {
+        if rhs.len() != self.matrix.nrows() {
             return false;
+        }
+        let numeric = match &self.factorization {
+            NumericFactor::Small(Some(small)) => {
+                small.solve_in_place(rhs);
+                return true;
+            }
+            NumericFactor::Ready(numeric) => numeric,
+            _ => return false,
         };
         let rows = rhs.len();
         // Only checked factorization of this owner's immutable CSC structure
@@ -245,5 +291,79 @@ mod tests {
         let mut rhs = [3.0];
         assert!(!system.solve_in_place(&mut rhs));
         assert_eq!(rhs, [3.0]);
+    }
+
+    #[test]
+    fn pivoting_and_singularity_agree_with_exact_integer_matrices() {
+        let mut system = SparseLuSystem::new(2, [(0, 0), (0, 1), (1, 0), (1, 1)]).unwrap();
+        // Exhaust all four entries in -2..=2, including zero columns and pivot ties.
+        for index in 0..625 {
+            let [a, b, c, d] = [1, 5, 25, 125].map(|place| index / place % 5 - 2);
+            system.fill(|_, row, column| f64::from([[a, b], [c, d]][row][column]));
+            let regular = a * d != b * c;
+            assert_eq!(system.refactor_if_changed(), regular);
+            let mut rhs = [f64::from(2 * a - b), f64::from(2 * c - d)];
+            let before = rhs;
+            assert_eq!(system.solve_in_place(&mut rhs), regular);
+            if regular {
+                assert!((rhs[0] - 2.0).abs() < 1e-14 && (rhs[1] + 1.0).abs() < 1e-14);
+            } else {
+                assert_eq!(rhs, before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_uniform_scale_cannot_lose_an_invertible_pair_to_determinant_overflow_or_underflow() {
+        let mut system = SparseLuSystem::new(2, [(0, 1), (1, 0), (1, 1)]).unwrap();
+        for scale in [1e-200, 1e200] {
+            system.fill(|_, _, _| scale);
+            assert!(system.refactor_if_changed());
+            for (b, expected) in [([scale, scale], [0.0, 1.0]), ([0.0, scale], [1.0, 0.0])] {
+                let mut rhs = b;
+                assert!(system.solve_in_place(&mut rhs));
+                assert_eq!(rhs, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn scalar_shift_rejection_is_cached_and_recovery_gets_fresh_factors() {
+        let mut matrix = SparseIterationLu::new(1, &[vec![0]]).unwrap();
+        let mut out = [0.0];
+        matrix.scatter_column(0, &[1.0]);
+        assert!(matrix.factor(0.5));
+        matrix.solve_into(&[4.0], &mut out);
+        assert_eq!(out, [8.0]);
+        for _ in 0..2 {
+            assert!(!matrix.factor(1.0));
+            matrix.solve_into(&[4.0], &mut out);
+            assert!(out[0].is_nan());
+        }
+        assert_eq!(matrix.factorizations(), 2);
+        assert!(matrix.factor(2.0));
+        assert!(matrix.factor(2.0));
+        assert_eq!(matrix.factorizations(), 3);
+        matrix.solve_into(&[4.0], &mut out);
+        assert_eq!(out, [-4.0]);
+    }
+
+    #[test]
+    fn replacing_one_column_invalidates_a_pivoted_shift() {
+        let mut matrix = SparseIterationLu::new(2, &[vec![1, 0], vec![0, 1]]).unwrap();
+        let mut out = [0.0; 2];
+        matrix.scatter_column(0, &[1.0, 3.0]);
+        matrix.scatter_column(1, &[2.0, 1.0]);
+        assert!(matrix.factor(1.0));
+        matrix.solve_into(&[-4.0, -3.0], &mut out);
+        assert_eq!(out, [1.0, 2.0]);
+        matrix.scatter_column(0, &[f64::NAN, 0.0]);
+        matrix.solve_into(&[1.0, 2.0], &mut out);
+        assert!(out.iter().all(|x| x.is_nan()));
+        assert!(!matrix.factor(1.0));
+        matrix.clear();
+        assert!(matrix.factor(1.0));
+        matrix.solve_into(&[1.0, 2.0], &mut out);
+        assert_eq!(out, [1.0, 2.0]);
     }
 }

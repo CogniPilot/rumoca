@@ -34,6 +34,7 @@ impl Kernel<'_> {
         let source = format!(
             "model Kernel
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
+               import L = Rumoca.LinearAlgebra.LU2;
                Real x[{width}];
              equation
                der(x) = {right};
@@ -63,10 +64,12 @@ impl Kernel<'_> {
     }
 }
 
-fn generate(root: &Path) -> String {
+fn session(root: &Path) -> Session {
     let mut compiler = Session::new(Default::default());
     for file in [
         "package.mo",
+        "LinearAlgebra/package.mo",
+        "LinearAlgebra/LU2.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
     ] {
@@ -77,9 +80,13 @@ fn generate(root: &Path) -> String {
             )
             .unwrap();
     }
-    let mut output =
-        String::from("// Generated from Rumoca.DifferentialEquations by numerics_codegen.\n");
-    for (name, inputs, outputs, expression) in [
+    compiler
+}
+
+type Entry<'a> = (&'a str, usize, usize, &'a str);
+
+fn backward_differences() -> &'static [Entry<'static>] {
+    &[
         ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
         ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
         ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
@@ -130,14 +137,37 @@ fn generate(root: &Path) -> String {
         ("order_3", 0, 3, "B.coefficients(3,true)"),
         ("order_4", 0, 3, "B.coefficients(4,true)"),
         ("order_5", 0, 3, "B.coefficients(5,true)"),
-    ] {
+    ]
+}
+
+fn lu2() -> &'static [Entry<'static>] {
+    &[
+        ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
+        (
+            "nonsingular",
+            5,
+            1,
+            "{if L.nonsingular({x[1],x[2],x[3],x[4],x[5]}) then 1 else 0}",
+        ),
+        (
+            "solve",
+            7,
+            2,
+            "L.solve({x[1],x[2],x[3],x[4],x[5]}, {x[6],x[7]})",
+        ),
+    ]
+}
+
+fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> String {
+    let mut output = format!("// Generated from Rumoca.{package} by numerics_codegen.\n");
+    for &(name, inputs, outputs, expression) in entries {
         let kernel = Kernel {
             name,
             inputs,
             outputs,
             expression,
         };
-        let printed = kernel.render(&mut compiler);
+        let printed = kernel.render(compiler);
         writeln!(output).unwrap();
         for line in printed.trim().lines().filter(|s| !s.trim().is_empty()) {
             writeln!(output, "{}", line.trim_end()).unwrap();
@@ -148,13 +178,30 @@ fn generate(root: &Path) -> String {
 
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let file = root.join("crates/rumoca-solver-bdf/src/kernels.rs");
-    let expected = generate(&root);
+    let mut compiler = session(&root);
+    for (path, package, entries) in [
+        (
+            "rumoca-solver-bdf/src/kernels.rs",
+            "DifferentialEquations",
+            backward_differences(),
+        ),
+        (
+            "rumoca-solver/src/sparse_lu/lu2.rs",
+            "LinearAlgebra.LU2",
+            lu2(),
+        ),
+    ] {
+        let expected = generate(&mut compiler, package, entries);
+        update(&root.join("crates").join(path), &expected, write);
+    }
+}
+
+fn update(file: &Path, expected: &str, write: bool) {
     if write {
-        fs::write(&file, expected).unwrap();
+        fs::write(file, expected).unwrap();
     } else {
         assert_eq!(
-            fs::read_to_string(&file).unwrap(),
+            fs::read_to_string(file).unwrap(),
             expected,
             "stale kernels in {}. Regenerate with cargo run -p rumoca-sim --example numerics_codegen -- --write",
             file.display()
