@@ -966,6 +966,7 @@ pub(crate) fn phase_error_result(
         failure_bucket: None,
         owner_category: None,
         failure_error_code: None,
+        selection_trace: Vec::new(),
     }
 }
 
@@ -1131,6 +1132,7 @@ fn summarize_dae_success_fields(
         failure_bucket: None,
         owner_category: None,
         failure_error_code: None,
+        selection_trace: Vec::new(),
     }
 }
 

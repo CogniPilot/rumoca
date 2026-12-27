@@ -553,6 +553,7 @@ fn worker_model_result_to_msl(result: WorkerModelResult) -> MslModelResult {
         failure_bucket: result.failure_bucket,
         owner_category: result.owner_category,
         failure_error_code: result.failure_error_code,
+        selection_trace: result.selection_trace,
     }
 }
 
@@ -803,6 +804,19 @@ fn run_compile_model_in_process_worker(
     )
 }
 
+/// The reducers of a worker that sent no row, the one it was killed in
+/// included, from the progress log it wrote as it went.
+fn record_killed_selection_trace(
+    result: &mut MslModelResult,
+    output_dir: &Path,
+    elapsed_secs: f64,
+) {
+    result.selection_trace = rumoca_worker::selection_trace_from_progress(
+        &output_dir.join("progress.jsonl"),
+        Some(elapsed_secs),
+    );
+}
+
 fn finish_in_process_worker_outcome(
     worker: &mut Option<ModelWorkerDaemon>,
     plan: InProcessWorkerRequest<'_>,
@@ -861,6 +875,7 @@ fn finish_in_process_worker_outcome(
                 MODEL_ATTEMPT_TIMEOUT_ERROR_CODE,
             );
             result.compile_perf_profile_file = compile_perf_profile_file;
+            record_killed_selection_trace(&mut result, output_dir, elapsed_secs);
             (result, false)
         }
         ModelWorkerRunOutcome::MemoryLimitExceeded {
@@ -894,6 +909,7 @@ fn finish_in_process_worker_outcome(
                 MODEL_WORKER_MEMORY_LIMIT_ERROR_CODE,
             );
             result.compile_perf_profile_file = compile_perf_profile_file;
+            record_killed_selection_trace(&mut result, output_dir, elapsed_secs);
             (result, false)
         }
         ModelWorkerRunOutcome::Failed(error) => {

@@ -525,6 +525,11 @@ struct MslModelResult {
     owner_category: Option<rumoca_worker::ModelFailureOwner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failure_error_code: Option<String>,
+    /// The reducers the model's state selections ran, one line each, as the
+    /// worker recorded them (`rumoca_worker::WorkerModelResult::selection_trace`).
+    /// Absent when no reducer ran or the worker sent no row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    selection_trace: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

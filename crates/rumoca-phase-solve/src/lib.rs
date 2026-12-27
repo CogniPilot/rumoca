@@ -48,6 +48,10 @@ pub use model_values::{
     lower_solve_model_with_input_policy,
 };
 pub use sensitivity_parameters::{independent_tunable_parameters, select_sensitivity_parameters};
+pub use state_selection::trace::{
+    SelectionCause, SelectionEvent, SelectionLane, SelectionObserverGuard, SelectionOutcome,
+    SelectionStep, install_selection_observer,
+};
 
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;

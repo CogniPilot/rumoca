@@ -32,7 +32,9 @@ mod loop_closures;
 use holonomic_attempt::refused_holonomic_outcome;
 use holonomic_attempt::{HolonomicAttempt, attempt_holonomic_candidate};
 mod source_analysis;
-pub use source_analysis::{SourceStructuralAnalysis, prepare_for_solve_from_source};
+pub use source_analysis::{
+    SourceStructuralAnalysis, prepare_for_solve_from_source, prepare_for_solve_from_source_tallied,
+};
 mod component_constraint;
 mod component_projection;
 mod conserved_balances;
@@ -63,6 +65,8 @@ mod lc_repair;
 mod loop_guards;
 pub use loop_guards::{UnlocalizableGuard, own_loop_guarded_relations, unlocalizable_loop_guards};
 mod observation;
+mod tally;
+pub use tally::ReductionTally;
 mod parameter_conditionals;
 mod pristine_retry;
 mod reconstruction;

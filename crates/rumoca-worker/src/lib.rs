@@ -161,6 +161,57 @@ pub struct WorkerProgressEvent {
     pub elapsed_secs: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<WorkerMemorySnapshot>,
+    /// A state selection reducer that started (`started selection=… reducer=…
+    /// cause=…`) or finished (its `selection_trace` line), written as it
+    /// happens so a killed worker still shows where it was. Carried on a
+    /// `Snapshot` event, which no phase tracking reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<String>,
+}
+
+/// The prefix of a progress `selection` line for a reducer that started.
+pub const SELECTION_STARTED_PREFIX: &str = "started ";
+
+/// The `selection_trace` of a worker that sent no row (killed by a timeout or
+/// a memory limit), from the `selection` lines of its progress log: every
+/// reducer that finished, then the one still running, if any, as
+/// `outcome=unfinished` with its seconds up to `ended_secs` (or up to the last
+/// event, when the end is not known).
+#[must_use]
+pub fn selection_trace_from_progress(
+    progress_jsonl: &Path,
+    ended_secs: Option<f64>,
+) -> Vec<String> {
+    let Ok(raw) = std::fs::read_to_string(progress_jsonl) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let mut running: Option<(String, f64)> = None;
+    let mut last_secs = 0.0_f64;
+    for event in raw
+        .lines()
+        .filter_map(|line| serde_json::from_str::<WorkerProgressEvent>(line).ok())
+    {
+        last_secs = last_secs.max(event.elapsed_secs);
+        let Some(selection) = event.selection else {
+            continue;
+        };
+        match selection.strip_prefix(SELECTION_STARTED_PREFIX) {
+            Some(started) => running = Some((started.to_owned(), event.elapsed_secs)),
+            None => {
+                running = None;
+                lines.push(selection);
+            }
+        }
+    }
+    if let Some((started, at)) = running {
+        let end = ended_secs.unwrap_or(last_secs).max(at);
+        lines.push(format!(
+            "{started} outcome=unfinished seconds={:.3}",
+            end - at
+        ));
+    }
+    lines
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -964,6 +1015,12 @@ pub struct WorkerModelResult {
     /// the stage-specific code fields so consumers have one field to read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_error_code: Option<String>,
+    /// Every reducer the state selections of this model ran, one line each in
+    /// the order they ended: which selection, its place in the chain, why it
+    /// ran, how it ended, the lane that decided it, its rounds and steps
+    /// (`rumoca_phase_solve::SelectionStep`), and its seconds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selection_trace: Vec<String>,
 }
 
 /// The integration settings and work of one simulation, recorded so a speed
@@ -1118,6 +1175,7 @@ impl WorkerModelResult {
             failure_bucket: None,
             owner_category: None,
             failure_error_code: None,
+            selection_trace: Vec::new(),
         }
     }
 
@@ -1218,6 +1276,88 @@ fn write_json_file<T: Serialize>(path: &std::path::Path, value: &T) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A progress log as a worker killed inside its second reducer leaves it.
+    fn killed_in_second_reducer(path: &Path) {
+        let event = |elapsed_secs, phase, event, selection: Option<&str>| WorkerProgressEvent {
+            model_name: "M".to_owned(),
+            phase,
+            event,
+            elapsed_secs,
+            memory: None,
+            selection: selection.map(str::to_owned),
+        };
+        let snapshot = WorkerProgressEventKind::Snapshot;
+        let events = [
+            event(
+                0.5,
+                WorkerProgressPhase::Solve,
+                WorkerProgressEventKind::Started,
+                None,
+            ),
+            event(
+                1.0,
+                WorkerProgressPhase::Solve,
+                snapshot,
+                Some("started selection=1 reducer=1 cause=source"),
+            ),
+            event(
+                3.0,
+                WorkerProgressPhase::Solve,
+                snapshot,
+                Some(
+                    "selection=1 reducer=1 cause=source outcome=singular lane=holonomic \
+                     direct_rounds=3 direct_steps=2 holonomic_rounds=1 holonomic_steps=0 \
+                     seconds=2.000",
+                ),
+            ),
+            event(
+                3.5,
+                WorkerProgressPhase::Solve,
+                snapshot,
+                Some("started selection=1 reducer=2 cause=inert_states_demoted"),
+            ),
+            event(4.0, WorkerProgressPhase::Memory, snapshot, None),
+        ];
+        let text = events
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap() + "\n")
+            .collect::<String>();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn a_killed_worker_shows_the_reducers_it_finished_and_the_one_it_was_in() {
+        let dir = std::env::temp_dir().join(format!("rumoca-worker-trace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("progress.jsonl");
+        killed_in_second_reducer(&path);
+        let finished = "selection=1 reducer=1 cause=source outcome=singular lane=holonomic \
+                        direct_rounds=3 direct_steps=2 holonomic_rounds=1 holonomic_steps=0 \
+                        seconds=2.000";
+        assert_eq!(
+            selection_trace_from_progress(&path, Some(10.0)),
+            [
+                finished.to_owned(),
+                "selection=1 reducer=2 cause=inert_states_demoted outcome=unfinished \
+                 seconds=6.500"
+                    .to_owned(),
+            ]
+        );
+        assert_eq!(
+            selection_trace_from_progress(&path, None)[1],
+            "selection=1 reducer=2 cause=inert_states_demoted outcome=unfinished seconds=0.500",
+            "without a known end, the last event ends it"
+        );
+        // The selection lines are snapshots: phase tracking still sees Solve
+        // as the phase the worker was killed in.
+        assert_eq!(
+            worker_progress_state(&path).active_phase,
+            Some(WorkerProgressPhase::Solve)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(selection_trace_from_progress(&path, Some(1.0)).is_empty());
+    }
 
     #[test]
     fn simulation_settings_preserve_recorded_engine_and_old_missing_metadata() {
