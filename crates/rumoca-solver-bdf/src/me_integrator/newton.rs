@@ -24,6 +24,8 @@ struct Linearization {
     seed: Vec<f64>,
     product: Vec<f64>,
     valid: bool,
+    /// A full chord step failed to halve the correction on this matrix.
+    weak_contraction: bool,
     factored: Option<f64>,
     expansion: Option<ExpandingMode>,
 }
@@ -43,6 +45,7 @@ impl Linearization {
             seed: vec![0.0; width],
             product: vec![0.0; width],
             valid: false,
+            weak_contraction: false,
             factored: None,
             expansion: None,
         })
@@ -72,6 +75,7 @@ impl Linearization {
             }
         }
         self.expansion = ExpandingMode::detect(&self.matrix, &mut self.seed);
+        self.weak_contraction = false;
         self.valid = true;
         Ok(())
     }
@@ -193,7 +197,28 @@ impl Newton {
     /// measured point in `rhs`. A stiff inverse can make the correction small
     /// while this residual still exceeds the nonlinear error budget.
     pub(super) fn unresolved_residual(&self, settings: &Settings) -> bool {
-        settings.scaled_norm(&self.current.state, &self.rhs) > settings.newton_tolerance
+        self.residual_norm(settings) > settings.newton_tolerance
+    }
+
+    fn residual_norm(&self, settings: &Settings) -> f64 {
+        settings.scaled_norm(&self.current.state, &self.rhs)
+    }
+
+    /// Recheck an unresolved first correction even when it rounds away.
+    /// After a recheck, keep refining a weak chord or a residual larger
+    /// than the whole local error budget while the endpoint can still move.
+    fn needs_refinement(&self, settings: &Settings, iteration: usize) -> bool {
+        if iteration == 0 {
+            return self.unresolved_residual(settings);
+        }
+        if iteration + 1 == MAX_ITERATIONS || self.current.state == self.trial.state {
+            return false;
+        }
+        if self.linear.weak_contraction {
+            self.unresolved_residual(settings)
+        } else {
+            self.residual_norm(settings) > 1.0
+        }
     }
 
     pub(super) fn initialize<M: Source>(
@@ -250,15 +275,16 @@ impl Newton {
                 continue;
             }
             std::mem::swap(&mut self.current, &mut self.trial);
+            // The first accepted direction tests the chord itself. Later
+            // corrections can already benefit from secant acceleration.
+            if iteration == 0 {
+                self.linear.weak_contraction |=
+                    self.current.norm >= kernels::chord_tail_limit([self.trial.norm])[0];
+            }
             if self.current.norm > problem.settings.newton_tolerance {
                 continue;
             }
-            // A retained inverse can hide a large equation residual behind
-            // a small correction. Use that measured secant while the point
-            // still moves, with one recheck when the first step rounds away.
-            let can_refine = iteration + 1 < MAX_ITERATIONS
-                && (iteration == 0 || self.current.state != self.trial.state);
-            if retained && can_refine && self.unresolved_residual(problem.settings) {
+            if retained && self.needs_refinement(problem.settings, iteration) {
                 self.secants.record(problem, &self.trial, &self.current);
                 continue;
             }
