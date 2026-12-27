@@ -551,7 +551,6 @@ fn a_loop_specialization_must_prove_every_reachable_local_shape() {
     let error = Compiler::new()
         .model("StaticCalls")
         .compile_str(&source, "StaticCalls.mo")
-        .err()
-        .expect("the second call has a negative local extent");
+        .expect_err("the second call has a negative local extent");
     assert!(format!("{error:?}").contains("ED019"), "{error:?}");
 }
