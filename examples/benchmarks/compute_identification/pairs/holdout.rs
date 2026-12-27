@@ -44,14 +44,32 @@ impl Order {
     }
 }
 
-fn evaluate(models: &[Model; 2], base: &Trial, candidate: &Trial, id: u32) -> Result<Point> {
+fn evaluate(
+    models: &[Model; 2],
+    base: &Trial,
+    candidate: &Trial,
+    id: u32,
+    resources: &mut impl Write,
+) -> Result<Point> {
     candidate.check(base)?;
     let mut predicted = 0.;
     let mut with_resources = 0.;
     for (stage, model) in models.iter().enumerate() {
         let knobs = columns(candidate.plan, stage);
-        predicted += model.predict(knobs)?.fraction;
-        with_resources += model.with_allocation(knobs, candidate.used[stage])?;
+        let prediction = model.predict(knobs)?;
+        let measured = candidate.used[stage];
+        let compiled = model.with_allocation(knobs, measured)?;
+        predicted += prediction.fraction;
+        with_resources += compiled;
+        write!(
+            resources,
+            "{id}\t{stage}\t{}\t{compiled}",
+            prediction.fraction
+        )?;
+        for value in prediction.allocation.into_iter().chain(measured) {
+            write!(resources, "\t{value}")?;
+        }
+        writeln!(resources)?;
     }
     let measured = candidate.ratio(base, None).0;
     if ![predicted, with_resources, measured]
@@ -128,13 +146,18 @@ pub fn run(input: &Path, prefix: &[Trial], budget: u32) -> Result<()> {
         out,
         "trial\tpredicted_ratio\tcompiled_ratio\tmeasured_ratio"
     )?;
+    let mut resources = File::create("holdout-resources.tsv")?;
+    writeln!(
+        resources,
+        "trial\tstage\tpredicted_fraction\tcompiled_fraction\tpredicted_registers\tpredicted_shared\tpredicted_local\tpredicted_resident\tregisters\tshared\tlocal\tresident"
+    )?;
     let mut rows = Vec::new();
     for id in prefix.len() as u32..budget {
         let candidate = Trial::read(input, id)?;
         if prefix.iter().any(|t| t.plan == candidate.plan) {
             return Err(format!("held-out plan {id} was in the fit set").into());
         }
-        let r = evaluate(&models, base, &candidate, id)?;
+        let r = evaluate(&models, base, &candidate, id, &mut resources)?;
         writeln!(
             out,
             "{id}\t{}\t{}\t{}",

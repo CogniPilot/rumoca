@@ -18,8 +18,9 @@ mod regression;
 mod residency;
 mod residency_contrast;
 mod search;
+mod stage_attribution;
+mod stage_contrast;
 mod stage_design;
-mod stage_duration;
 mod stage_storage;
 mod storage;
 

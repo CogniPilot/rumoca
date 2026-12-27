@@ -28,6 +28,11 @@ encodeStageDesign
 StageDesign
 fitTileStorage
 StageStorage
+encodeStageService
+encodeStageContrast
+StageContrast
+attributeGraphTime
+StageAttribution
 encodeStageDuration
 StageDuration
 encodeResidencyContrast

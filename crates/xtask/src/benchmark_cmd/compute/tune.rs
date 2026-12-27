@@ -27,7 +27,8 @@ const MODELS: &[(&str, &str)] = &[
     ("FitStep", "fit_step"),
     ("PredictStep", "predict_step"),
     ("StageDesign", "stage_design"),
-    ("StageDuration", "stage_duration"),
+    ("StageContrast", "stage_contrast"),
+    ("StageAttribution", "stage_attribution"),
     ("ResidencyContrast", "residency_contrast"),
     ("StageStorage", "stage_storage"),
     ("ExplorationRadius", "exploration_radius"),
@@ -246,7 +247,7 @@ impl Request<'_> {
                 .map(str::parse)
                 .collect::<Result<Vec<_>, _>>()?
                 .try_into()
-                .map_err(|_| anyhow::anyhow!("expected twelve schedule values"))?;
+                .map_err(|_| anyhow::anyhow!("wrong number of schedule values"))?;
         }
         let best = self.check_residency(assign(&base, knobs)?, measure)?;
         fs::write(self.output.join("deployment.toml"), toml::to_string(&best)?)?;

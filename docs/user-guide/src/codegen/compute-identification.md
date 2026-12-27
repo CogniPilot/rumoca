@@ -77,6 +77,23 @@ the stage that consumes it. This experiment fits its cost model on checked
 runs of that specific graph. The chain probe above cannot predict how often
 a contact solver will reuse a matrix.
 
+The tuner measures a reference build before predicting changes. The
+Modelica function `encodeStageContrast` compares a proposed schedule
+with that build. It tracks register use, shared and local storage,
+residency, and the waves needed to run the grid. A change from one wave
+to two can matter even when the resource counts differ only slightly.
+The model also learns how changes to tiling, pivot groups, work ordering
+and the contact cache affect elapsed time. An unchanged schedule with
+the same allocation has zero contrast, so its predicted time ratio is one
+for any fit.
+
+Timing individual stages inserts markers. `attributeGraphTime` therefore
+uses the measured duration of the uninterrupted graph to scale the stage
+observations. If only one stage changed, the fit holds the other stage's
+contribution fixed when that gives a positive duration for both. Otherwise
+it preserves the measured proportions. The two contributions are estimates
+of where time went. Always check the complete graph on new inputs.
+
 For an eligible tree deployment, `mass_product` in `[cuda_maps.pair]` selects
 how each warp reads a symmetric mass matrix.
 

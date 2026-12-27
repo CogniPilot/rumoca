@@ -6,10 +6,15 @@ pub enum SolveError { FunctionFault }
 {% set printed_body %}{{ owners(typed_pure_calls) }}{% endset %}
 {{ real_extremum_prelude("rust") }}{{ printed_body }}
 
-{# The printer also emits output-specialized functions with their own symbols. #}
+{# Output-specialized definitions share a public owner. Only a single
+   public entry reaching all other owners can represent a whole probe. #}
 {% set primary = namespace(entries=[]) %}
-{% for owner in typed_pure_calls.owners %}
-{% if owner.symbol|default(none) is none %}{% set primary.entries = primary.entries + [owner] %}{% endif %}
+{% set entries = typed_pure_calls.owners|rejectattr("symbol")|list %}
+{% for owner in entries %}
+{% if entries|length == 1 or
+      primal_closure(typed_pure_calls.owners, [owner.id])|rejectattr("symbol")|list|length == entries|length %}
+{% set primary.entries = primary.entries + [owner] %}
+{% endif %}
 {% endfor %}
 {% if primary.entries|length != 1 %}
 compile_error!("expected exactly one public compute probe function");

@@ -160,6 +160,7 @@ impl Device {
 #[derive(Debug)]
 pub struct Case {
     pub worlds: u32,
+    ticks: usize,
     pub graph: f64,
     pub stages: [f64; 2],
 }
@@ -229,31 +230,53 @@ fn sample(path: &Path, plan: Plan) -> Result<(Case, [[u32; 4]; 2])> {
         }
         *slot = ns;
     }
-    let mut sums = BTreeMap::<u32, [u64; 2]>::new();
-    let mut last = None;
-    for ((round, tick), time) in events {
-        if time.contains(&0) || (tick > 0 && last != Some((round, tick - 1))) {
-            return Err("missing stage or tick".into());
-        }
-        last = Some((round, tick));
-        for (i, ns) in time.into_iter().enumerate() {
-            sums.entry(round).or_default()[i] += u64::from(ns);
-        }
-    }
-    let intact = fs::read_to_string(path.join("graph.tsv"))?
-        .lines()
-        .skip(1)
-        .map(|line| Ok(fields::<2>(line)?[1] as u64))
-        .collect::<Result<_>>()?;
-    let stage = |i: usize| median(sums.values().map(|x| x[i]).collect());
+    let (ticks, stages) = measured_stages(events)?;
+    let graph = measured_graph(&fs::read_to_string(path.join("graph.tsv"))?)?;
     Ok((
         Case {
             worlds: n,
-            graph: median(intact)?,
-            stages: [stage(0)?, stage(1)?],
+            ticks,
+            graph,
+            stages,
         },
         allocated,
     ))
+}
+
+// Stage markers and intact replays have independent repetition counts.
+// Each round of the stage measurement must cover the same whole trajectory.
+fn measured_stages(events: StageRows) -> Result<(usize, [f64; 2])> {
+    let ticks = events.keys().take_while(|(round, _)| *round == 1).count();
+    if ticks == 0 || !events.len().is_multiple_of(ticks) {
+        return Err("incomplete stage round".into());
+    }
+    let mut sums = vec![[0u64; 2]; events.len() / ticks];
+    for (index, ((round, tick), time)) in events.into_iter().enumerate() {
+        if time.contains(&0)
+            || (round as usize, tick as usize) != (1 + index / ticks, index % ticks)
+        {
+            return Err("missing stage, round or tick".into());
+        }
+        for (i, ns) in time.into_iter().enumerate() {
+            sums[index / ticks][i] += u64::from(ns);
+        }
+    }
+    let stage = |i: usize| median(sums.iter().map(|x| x[i]).collect());
+    Ok((ticks, [stage(0)?, stage(1)?]))
+}
+
+fn measured_graph(table: &str) -> Result<f64> {
+    let mut replay = BTreeMap::new();
+    for row in table.lines().skip(1) {
+        let [round, time] = fields(row)?;
+        if replay.insert(round, u64::from(time)).is_some() {
+            return Err("duplicate graph round".into());
+        }
+    }
+    if replay.keys().copied().ne(1..=replay.len() as u32) {
+        return Err("missing graph round".into());
+    }
+    median(replay.into_values().collect())
 }
 
 impl Trial {
@@ -301,10 +324,11 @@ impl Trial {
     pub fn check(&self, base: &Self) -> Result<()> {
         if self.device != base.device
             || self.cases.len() != base.cases.len()
-            || self
-                .cases
-                .iter()
-                .any(|(key, c)| base.cases.get(key).is_none_or(|b| b.worlds != c.worlds))
+            || self.cases.iter().any(|(key, c)| {
+                base.cases
+                    .get(key)
+                    .is_none_or(|b| b.worlds != c.worlds || b.ticks != c.ticks)
+            })
         {
             return Err("tuning workload changed".into());
         }
@@ -330,5 +354,35 @@ impl Trial {
             logs += ratio.ln();
         }
         ((logs / self.cases.len() as f64).exp(), worst)
+    }
+}
+
+#[cfg(test)]
+mod measurement_tests {
+    use super::*;
+
+    #[test]
+    fn marker_pairs_cover_each_complete_round_once() {
+        let mut rows = StageRows::new();
+        for round in 1..=4 {
+            for tick in 0..4 {
+                rows.insert((round, tick), [round, 2 * round]);
+            }
+        }
+        assert_eq!(measured_stages(rows.clone()).unwrap(), (4, [10., 20.]));
+        rows.remove(&(4, 3));
+        assert!(measured_stages(rows.clone()).is_err());
+        rows.insert((4, 4), [1, 1]);
+        assert!(measured_stages(rows.clone()).is_err());
+        rows.retain(|(r, _), _| *r != 2);
+        assert!(measured_stages(rows).is_err());
+    }
+
+    #[test]
+    fn graph_replays_cannot_duplicate_or_skip_rounds() {
+        let sample = "round\tns\n1\t10\n3\t30\n2\t20\n";
+        assert_eq!(measured_graph(sample).unwrap(), 20.);
+        assert!(measured_graph(&format!("{sample}3\t15\n")).is_err());
+        assert!(measured_graph(&format!("{sample}5\t15\n")).is_err());
     }
 }

@@ -135,7 +135,11 @@ from 0 (default) through 32. More cached groups can reduce residency.
 
 Later trials combine the two stages' estimated costs and also test local
 changes around the best checked plan. The estimator learns allocation and
-duration from measured launches. The thirteen choices include pivot grouping,
+duration relative to the first measured build. Its Modelica stage model
+learns both signed differences and the magnitude of changes, including
+jumps in the number of waves on the measured GPU. The graph timer sets
+the total and the stage timers estimate the split. The estimator rejects
+duplicate rounds and missing ticks. The thirteen choices include pivot grouping,
 unrolling and requested residency for each stage, queue capacity, triangular
 tile height, two work ordering fields, the mass product, warp control and
 the contact cache size. Warp control and cache size affect only the
@@ -248,6 +252,10 @@ the prefix. Keep the same fixtures and GPU across the whole recording.
   space. The compiled column repeats the estimate using the actual register
   count, shared and local memory and occupancy to isolate resource errors.
   Only the prediction with estimated resources enters the ranking.
+- `holdout-resources.tsv` separates the prediction from the measured
+  allocation for each stage. Check the resident block count as well as
+  register error. One extra register can cross an allocation boundary.
+  The two duration columns are fractions of the reference graph time.
 - `holdout-summary.tsv` compares mean absolute percentage error with
   predicting no change. Check how often the order agrees for pairs of
   schedules and how much time the predicted winner loses to the fastest
