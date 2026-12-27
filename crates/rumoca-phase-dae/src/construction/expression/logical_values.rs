@@ -18,7 +18,7 @@ pub(super) fn lower_left_operand<'dae>(
         op,
         lhs: left,
         rhs: right,
-        ..
+        span,
     } = lhs
     else {
         return lower_expression_scoped(construction, symbols, binders, lhs, None);
@@ -31,15 +31,14 @@ pub(super) fn lower_left_operand<'dae>(
     {
         return lower_expression_scoped(construction, symbols, binders, lhs, None);
     }
-    let span = lhs.span().expect("analysis proves comparison provenance");
     let event = symbols
         .functions
         .expression_events
-        .plan(span, &[left, right]);
+        .plan(*span, &[left, right]);
     if !matches!(event, Some(ExpressionEventPlan::StateRelation)) {
         return lower_expression_scoped(construction, symbols, binders, lhs, None);
     }
-    let provenance = dae::DaeProvenance::source(span)?;
+    let provenance = dae::DaeProvenance::source(*span)?;
     let a = lower_expression_scoped(construction, symbols, binders, left, None)?;
     let b = lower_expression_scoped(construction, symbols, binders, right, None)?;
     let compare = |c: &mut dae::DaeConstruction<'dae>| {
@@ -47,7 +46,7 @@ pub(super) fn lower_left_operand<'dae>(
     };
     let value = compare(construction)?;
     if !is_scalar_boolean_operation(construction, operator, value, provenance)? {
-        lower_expression_event(construction, symbols, binders, lhs, span, value)?;
+        lower_expression_event(construction, symbols, binders, lhs, *span, value)?;
         return Ok(value);
     }
     let held = lower_expression_scoped(construction, symbols, binders, rhs, None)?;
@@ -56,7 +55,7 @@ pub(super) fn lower_left_operand<'dae>(
     let owner = construction.begin_model_conditional(held, provenance)?;
     let monitored = construction.model_conditional_arm(&owner, active, |c| {
         let relation = compare(c)?;
-        lower_expression_event(c, symbols, binders, lhs, span, relation)?;
+        lower_expression_event(c, symbols, binders, lhs, *span, relation)?;
         Ok(relation)
     })?;
     let arms = if active {
