@@ -56,42 +56,60 @@ pub(super) enum Integration {
     Gbode,
 }
 
-/// The one transformation whose diagnostic and workaround have been
-/// reproduced in isolation. Only a matching failed run can select it.
+/// A compiler change is eligible only for its recorded failure mode.
+/// A successful timed run always keeps the installed compiler's defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum PreOptimization {
-    SimplifyIfEquations,
+pub(super) enum CompilerWorkaround {
+    DisableSimplifyIfEquations,
+    LegacyInstantiation,
 }
 
-impl PreOptimization {
+impl CompilerWorkaround {
     pub(super) fn implicated(self, result: &SimModelResult) -> bool {
-        let diagnostic = match self {
-            Self::SimplifyIfEquations => {
-                "Error: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation:"
-            }
-        };
         result.status == "error"
             && result.omc_diagnostics.as_deref().is_some_and(|text| {
                 text.lines()
-                    .any(|line| line.trim_start().starts_with(diagnostic))
+                    .any(|line| self.matches_diagnostic(line.trim()))
             })
+    }
+
+    fn matches_diagnostic(self, line: &str) -> bool {
+        match self {
+            Self::DisableSimplifyIfEquations => line.starts_with(
+                "Error: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation:",
+            ),
+            Self::LegacyInstantiation => event_iteration_limit(line),
+        }
     }
 
     pub(super) fn command(self) -> &'static str {
         match self {
-            Self::SimplifyIfEquations => {
+            Self::DisableSimplifyIfEquations => {
                 r#"setCommandLineOptions("--preOptModules-=simplifyIfEquations")"#
             }
+            Self::LegacyInstantiation => r#"setCommandLineOptions("-d=-newInst")"#,
         }
     }
+}
+
+fn event_iteration_limit(line: &str) -> bool {
+    let mut fields = line.split('|').map(str::trim);
+    if fields.next() != Some("LOG_ASSERT") || !matches!(fields.next(), Some("debug" | "error")) {
+        return false;
+    }
+    fields
+        .next()
+        .and_then(|text| text.strip_prefix("Simulation terminated due to too many, i.e. "))
+        .and_then(|text| text.strip_suffix(", event iterations."))
+        .is_some_and(|limit| limit.parse::<std::num::NonZeroUsize>().is_ok())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
     Jacobian(Jacobian),
     Integration(Integration),
-    Disable(PreOptimization),
+    Compiler(CompilerWorkaround),
 }
 
 impl Control {
@@ -102,9 +120,10 @@ impl Control {
                 format!("maxStep{step:e}")
             }
             Self::Integration(Integration::Gbode) => "gbode".into(),
-            Self::Disable(PreOptimization::SimplifyIfEquations) => {
+            Self::Compiler(CompilerWorkaround::DisableSimplifyIfEquations) => {
                 "withoutSimplifyIfEquations".into()
             }
+            Self::Compiler(CompilerWorkaround::LegacyInstantiation) => "legacyInstantiation".into(),
         }
     }
 
@@ -117,7 +136,7 @@ impl Control {
                 Some(SolverOption::Flag(format!("-maxStepSize={step:e}")))
             }
             Self::Integration(Integration::Gbode) => Some(SolverOption::Method("gbode")),
-            Self::Disable(_) => None,
+            Self::Compiler(_) => None,
         }
     }
 
@@ -245,11 +264,14 @@ impl Request {
         Self::on_grid(settings, tolerance, control)
     }
 
-    pub(super) fn recompile(settings: &OmcSimSettings, module: PreOptimization) -> Option<Self> {
+    pub(super) fn recompile(
+        settings: &OmcSimSettings,
+        workaround: CompilerWorkaround,
+    ) -> Option<Self> {
         Self::on_grid(
             settings,
             settings.tolerance?,
-            Some(Control::Disable(module)),
+            Some(Control::Compiler(workaround)),
         )
     }
 
@@ -289,7 +311,7 @@ impl Request {
     }
 
     pub(super) fn with_original_solver(&self, original: &OmcSimSettings) -> Option<Self> {
-        if matches!(self.control, None | Some(Control::Disable(_))) {
+        if matches!(self.control, None | Some(Control::Compiler(_))) {
             return None;
         }
         Self::tighter(original, self.settings.tolerance?, None)
@@ -344,12 +366,12 @@ impl SessionJob for Simulation<'_> {
         };
         // OMC options persist for the lifetime of a session. Never send a
         // subsequent job to a process whose compiler flags were changed.
-        let retire = if let Some(Control::Disable(module)) = request.control {
-            match session.eval(module.command(), self.sim_timeout) {
+        let retire = if let Some(Control::Compiler(workaround)) = request.control {
+            match session.eval(workaround.command(), self.sim_timeout) {
                 Ok(response) if response.trim() == "true" => true,
                 other => {
                     return (
-                        self.unavailable(format!("cannot set OMC pre-optimization: {other:?}")),
+                        self.unavailable(format!("cannot set OMC compiler option: {other:?}")),
                         true,
                     );
                 }

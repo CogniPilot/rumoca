@@ -189,18 +189,28 @@ fn a_dassl_control_must_be_confirmed_and_cannot_overwrite_another_profile() {
 
 #[test]
 fn a_session_with_a_compiler_override_is_always_retired() {
+    for workaround in [
+        CompilerWorkaround::DisableSimplifyIfEquations,
+        CompilerWorkaround::LegacyInstantiation,
+    ] {
+        check_session_retirement(workaround);
+    }
+}
+
+fn check_session_retirement(workaround: CompilerWorkaround) {
     let temp = tempfile::tempdir().unwrap();
     let paths = paths_in(temp.path());
     let mut job = tight_job(&paths, "M", Duration::from_secs(5));
-    let module = PreOptimization::SimplifyIfEquations;
     job.purpose = Purpose::Comparison;
-    job.requests
-        .insert("M".into(), Request::recompile(&settings(), module).unwrap());
+    job.requests.insert(
+        "M".into(),
+        Request::recompile(&settings(), workaround).unwrap(),
+    );
     for accept in [false, true] {
         let finish = omc_session::finishing_omc(&paths.sim_work_dir);
         let (mut session, server) =
             omc_session::fake_session(&paths.sim_work_dir, move |request| {
-                if !accept && request == module.command() {
+                if !accept && request == workaround.command() {
                     return Some("false".into());
                 }
                 finish(request)
@@ -209,7 +219,7 @@ fn a_session_with_a_compiler_override_is_always_retired() {
         assert!(retire);
         drop(session);
         let requests = server.join().unwrap();
-        assert_eq!(requests[0], module.command());
+        assert_eq!(requests[0], workaround.command());
         if accept {
             assert!(requests[1].starts_with("simulate(M, tolerance=1e-6,"));
             let path = declared.path(&paths, 1e-6).unwrap();
@@ -218,7 +228,7 @@ fn a_session_with_a_compiler_override_is_always_retired() {
                 paths.results_dir.join(Purpose::Comparison.relative(
                     "M",
                     1e-6,
-                    Some(Control::Disable(module))
+                    Some(Control::Compiler(workaround))
                 ))
             );
         } else {

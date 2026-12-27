@@ -517,11 +517,16 @@ and applies the setting only to the independent confirmation. The OMC
 report includes same-tolerance control commands with the original solver
 settings. Keep those controls separate from MSL proposals.
 
-For an OMC internal error in `makeEquationToResidualExp`, a reviewed
-`openmodelica` row can set `"disable_pre_optimization": "simplify_if_equations"`.
-This requests a fresh compilation without the implicated transformation,
-using exactly the reported solver, tolerance, time range and interval count.
-The setting cannot be combined with solver overrides. The worker discards
+For a failed OMC attempt, a reviewed `openmodelica` row can request one
+`compiler_workaround`. The original diagnostic must match that setting.
+
+| Value | Required OMC failure | Independent compilation |
+| --- | --- | --- |
+| `disable_simplify_if_equations` | Internal error in `makeEquationToResidualExp` | Disable `simplifyIfEquations`. |
+| `legacy_instantiation` | Simulation terminated on the event iteration limit | Use `-d=-newInst`. |
+
+The new compilation uses exactly the reported solver, tolerance, time
+range and interval count. It cannot override solver settings. The worker discards
 the modified OMC session after the run. The primary error stays in the
 manifest and supplies no speed sample. Only a successful independent run
 can supply the comparison trace. A newer OMC that succeeds on the first

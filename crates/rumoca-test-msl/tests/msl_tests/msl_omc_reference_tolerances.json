@@ -3,14 +3,14 @@
   "overrides": [
     {
       "model_name": "Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse",
-      "disable_pre_optimization": "simplify_if_equations",
+      "compiler_workaround": "disable_simplify_if_equations",
       "channel": "pulse.y",
       "investigation": "openmodelica",
       "reason": "OMC a96aa1a-cmake reports an internal error converting a clocked Boolean equation to residual form. Disabling simplifyIfEquations clears the error and produces a byte-identical CSV at the original tolerance."
     },
     {
       "model_name": "Modelica.Clocked.Examples.Elementary.RealSignals.TickBasedSine",
-      "disable_pre_optimization": "simplify_if_equations",
+      "compiler_workaround": "disable_simplify_if_equations",
       "channel": "sine.y",
       "investigation": "openmodelica",
       "reason": "OMC a96aa1a-cmake reports an internal error converting a clocked Boolean equation to residual form. Disabling simplifyIfEquations clears the error and produces a byte-identical CSV at the original tolerance."
@@ -172,6 +172,13 @@
       "channel": "friction.s_rel",
       "investigation": "unresolved",
       "reason": "OMC a96aa1a-cmake. Near friction events, refining the displacement grid reduces the maximum change from 4.68e-7 m to 3.22e-9 m. The class specifies an output interval and leaves the tolerance open."
+    },
+    {
+      "model_name": "Modelica.StateGraph.Examples.ControlledTanks",
+      "compiler_workaround": "legacy_instantiation",
+      "channel": "tank2.level",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake cycles between StateGraph steps at 13 s. Legacy instantiation finishes the original 100 s experiment and its 100-fold refinement on the same grid."
     }
   ]
 }

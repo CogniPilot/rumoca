@@ -10,7 +10,7 @@ fn target() -> Target {
         tolerance: Some(1e-8),
         jacobian: None,
         integration: None,
-        disable_pre_optimization: None,
+        compiler_workaround: None,
         channel: "x".into(),
         reason: "Observe the displacement.".into(),
         investigation: Investigation::Unresolved,
@@ -301,7 +301,7 @@ fn changing_the_confirmation_method_invalidates_only_the_untimed_evidence() {
 
 fn compiler_target() -> Target {
     Target {
-        disable_pre_optimization: Some(PreOptimization::SimplifyIfEquations),
+        compiler_workaround: Some(CompilerWorkaround::DisableSimplifyIfEquations),
         investigation: Investigation::Openmodelica,
         tolerance: None,
         ..target()
@@ -324,7 +324,7 @@ fn compiler_controls_are_closed_and_orthogonal_to_solver_controls() {
         ("tolerance", json!(1e-8)),
         ("jacobian", json!("internal_numerical")),
         ("investigation", json!("msl_experiment")),
-        ("disable_pre_optimization", json!("anything --more-flags")),
+        ("compiler_workaround", json!("anything --more-flags")),
     ] {
         let mut changed = row.clone();
         changed[key] = value;
@@ -340,6 +340,35 @@ fn internal_error(paths: &MslPaths) -> SimModelResult {
         ),
         ..timed(paths)
     }
+}
+
+#[test]
+fn legacy_instantiation_is_only_for_a_reported_event_iteration_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let legacy = Target {
+        compiler_workaround: Some(CompilerWorkaround::LegacyInstantiation),
+        ..compiler_target()
+    };
+    let mut result = internal_error(&paths);
+    assert!(!legacy.applies_to(&result));
+    result.omc_diagnostics = Some(
+        "LOG_ASSERT | debug | Simulation terminated due to too many, i.e. 20, event iterations."
+            .into(),
+    );
+    assert!(!compiler_target().applies_to(&result));
+    assert!(legacy.applies_to(&result));
+    let request = legacy.comparison_request(&result).unwrap();
+    assert_eq!(
+        request.options(),
+        ", tolerance=1e-6, startTime=0, stopTime=1, numberOfIntervals=500"
+    );
+    assert_ne!(
+        Purpose::Comparison.relative("M", 1e-6, legacy.control()),
+        Purpose::Comparison.relative("M", 1e-6, compiler_target().control())
+    );
+    result.status = "success".into();
+    assert!(!legacy.applies_to(&result));
 }
 
 #[test]

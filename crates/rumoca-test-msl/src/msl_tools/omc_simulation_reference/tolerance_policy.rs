@@ -2,7 +2,7 @@
 //! run have distinct identities. Only the latter can be replaced here.
 
 use super::reference_rerun::{
-    self, Control, Integration, Jacobian, PreOptimization, Purpose, ReferenceTrace, Request,
+    self, CompilerWorkaround, Control, Integration, Jacobian, Purpose, ReferenceTrace, Request,
 };
 use super::{
     Args, MslPaths, SimModelResult, resolve_declared_omc_trace_path, resolve_optional_path,
@@ -48,7 +48,7 @@ pub(super) struct Target {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) integration: Option<Integration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) disable_pre_optimization: Option<PreOptimization>,
+    pub(super) compiler_workaround: Option<CompilerWorkaround>,
     pub(super) channel: String,
     pub(super) investigation: Investigation,
     pub(super) reason: String,
@@ -78,7 +78,7 @@ impl Target {
             "{model}: change only one OMC solver setting per investigation"
         );
         ensure!(
-            self.disable_pre_optimization.is_none()
+            self.compiler_workaround.is_none()
                 || (self.jacobian.is_none()
                     && self.integration.is_none()
                     && self.tolerance.is_none()),
@@ -92,8 +92,8 @@ impl Target {
     }
 
     fn control(&self) -> Option<Control> {
-        self.disable_pre_optimization
-            .map(Control::Disable)
+        self.compiler_workaround
+            .map(Control::Compiler)
             .or_else(|| self.jacobian.map(Control::Jacobian))
             .or_else(|| self.integration.map(Control::Integration))
     }
@@ -103,14 +103,14 @@ impl Target {
     }
 
     fn applies_to(&self, result: &SimModelResult) -> bool {
-        self.disable_pre_optimization.map_or_else(
+        self.compiler_workaround.map_or_else(
             || result.status == "success",
-            |module| module.implicated(result),
+            |workaround| workaround.implicated(result),
         )
     }
 
     fn requested_tolerance(&self, result: &SimModelResult) -> Option<f64> {
-        match self.disable_pre_optimization {
+        match self.compiler_workaround {
             Some(_) => result.omc_settings.as_ref()?.tolerance,
             None => self.tolerance,
         }
@@ -118,8 +118,8 @@ impl Target {
 
     pub(super) fn comparison_request(&self, result: &SimModelResult) -> Option<Request> {
         let settings = result.omc_settings.as_ref()?;
-        match self.disable_pre_optimization {
-            Some(module) => Request::recompile(settings, module),
+        match self.compiler_workaround {
+            Some(workaround) => Request::recompile(settings, workaround),
             None => Request::tighter(settings, self.tolerance?, self.control()),
         }
     }
@@ -277,7 +277,7 @@ impl SimModelResult {
             self.replace_reference(None);
             return None;
         };
-        if target.tolerance.is_none() && target.disable_pre_optimization.is_none() {
+        if target.tolerance.is_none() && target.compiler_workaround.is_none() {
             if !self.comparison_reference.as_ref().is_some_and(|prior| {
                 prior.target == *target && matches!(prior.outcome, ReferenceTrace::Timed)
             }) {

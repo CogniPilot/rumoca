@@ -87,8 +87,8 @@ fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
     else {
         return lines;
     };
-    if let Some(module) = selected.target.disable_pre_optimization {
-        lines.push(module.command().to_owned());
+    if let Some(workaround) = selected.target.compiler_workaround {
+        lines.push(workaround.command().to_owned());
     }
     let mut controls = Vec::new();
     for (purpose, request) in [
