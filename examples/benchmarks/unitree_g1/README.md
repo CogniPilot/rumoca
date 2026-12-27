@@ -166,6 +166,16 @@ the two proposal times by the sum of the two original times, then
 takes the median of 32 such ratios. Alternating order helps control
 for clock drift during a long search.
 
+With `--parallel-build`, the producer and consumer compile concurrently.
+Each compiler invocation optimizes one entry with `--split-compile=1`.
+On the RTX 3090 toolchain, splitting optimization within a single
+entry could change constant offsets and register assignments between
+builds of identical CUDA. Check the two instruction SHA-256 lines when
+repeating a build. They cover the resolved executable sections only.
+Line information can change full cubin digests across build directories,
+and matching instructions alone do not verify the parameter data or the
+trajectory. Arithmetic reduction order is a separate runtime choice.
+
 Inspect `graph.tsv` for the trial timings and `graph-control.tsv` for
 the matching baseline timings and order. Each capture's `images.tsv`
 identifies the compiled programs by SHA-256. The reader checks the

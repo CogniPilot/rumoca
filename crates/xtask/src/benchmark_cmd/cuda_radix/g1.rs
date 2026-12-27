@@ -3,7 +3,9 @@
 
 //! Compile a held-control Modelica interval and compare its GPU state with the reference.
 use super::{
-    CallPrecision, checked, compile_with_roots, prepare_resident_target,
+    CallPrecision, checked, compile_with_roots,
+    machine_code::instruction_hash,
+    prepare_resident_target,
     resident_sources::{modelica, subset},
 };
 use crate::benchmark_cmd::compute::tune;
@@ -67,7 +69,7 @@ pub(crate) struct Args {
     /// Schedule the full hinge tree and contact manifold by level on the warp.
     #[arg(long, requires = "tiled")]
     tree: bool,
-    /// Compile both independent CUDA entries concurrently as whole programs.
+    /// Compile two independent entries in parallel, each with one optimizer partition.
     #[arg(long,requires="tree",conflicts_with_all=["fast_check","replay"])]
     parallel_build: bool,
     /// Tune this checked deployment with N fresh builds including the baseline.
@@ -418,6 +420,15 @@ fn resolve_modules(root: &Path, args: &Args) -> Result<Modules> {
     let mut digest = hash(&cubin)?;
     if second {
         let other = hash(&consumer)?;
+        for (module, entry) in [
+            (&cubin, "G1Split_producer"),
+            (&consumer, "G1Split_consumer"),
+        ] {
+            println!(
+                "{entry} instructions SHA-256 {}",
+                instruction_hash(module, entry)?
+            );
+        }
         println!("G1 producer SHA-256 {digest} consumer SHA-256 {other}");
         digest = format!(
             "{:x}",

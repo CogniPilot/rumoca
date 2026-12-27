@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use object::elf::{EM_CUDA, ET_EXEC, SHF_EXECINSTR};
 use object::read::elf::{ElfFile64, FileHeader};
 use object::{LittleEndian, Object, ObjectSection, SectionFlags};
+use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
 struct Code<'a> {
@@ -170,6 +171,15 @@ fn code<'a>(artifact: &'a [u8], entry: Option<&str>) -> Result<Code<'a>> {
         parameters: parameters(metadata.data()?)?,
         bytes,
     })
+}
+
+/// Fingerprint the resolved instruction bytes independently of source
+/// paths, debug records and other executable metadata. A full module
+/// fingerprint is still required because the constant data can differ.
+pub(super) fn instruction_hash(path: &Path, entry: &str) -> Result<String> {
+    let artifact = fs::read(path)?;
+    let section = code(&artifact, Some(entry))?;
+    Ok(format!("{:x}", Sha256::digest(section.bytes)))
 }
 
 fn first_difference(reference: &[u8], candidate: &[u8]) -> Option<usize> {

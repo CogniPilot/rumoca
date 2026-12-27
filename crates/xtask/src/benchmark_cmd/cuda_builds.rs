@@ -77,10 +77,14 @@ pub(super) fn compile_pair(nvcc: &Path, arch: &str, source: &Path, cubin: &Path)
         let digest = &fingerprint;
         jobs.submit(move || {
             let mut command = Command::new(nvcc);
-            split_compile(&mut command);
+            // These two jobs already run concurrently. Each has only
+            // one entry. Splitting optimization inside an entry can
+            // perturb constant offsets and register assignments across
+            // builds of the same source, confounding a schedule trial.
             checked(
                 command
                     .args([
+                        "--split-compile=1",
                         "-x",
                         "cu",
                         arch,
