@@ -205,6 +205,18 @@ impl Probe {
         }
     }
 
+    /// A reference observation on the shared grid. A held channel may
+    /// represent a numerically coincident group by its last coordinate.
+    pub(super) fn observes_reference(self, omc_times: &[f64], use_step_hold: bool) -> bool {
+        match self.omc {
+            Bracket::At(_) | Bracket::LeftLimit(_) => true,
+            Bracket::Before(next) => {
+                use_step_hold && self.t - omc_times[next - 1] <= GRID_DEDUP_EPS
+            }
+            Bracket::Outside => false,
+        }
+    }
+
     /// The incoming endpoint of a continuous interval. If neither trace
     /// records both sides at this coordinate, its ordinary probe suffices.
     fn incoming(self, rumoca_times: &[f64], omc_times: &[f64]) -> Option<Self> {

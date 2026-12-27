@@ -1176,9 +1176,24 @@ impl<'a> ChannelSeries<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ChannelSample {
+    t: f64,
+    rumoca: f64,
+    omc: f64,
+    observes_reference: bool,
+}
+
+impl ChannelSample {
+    fn interval(pair: &[Option<Self>; 2]) -> Option<(Self, Self)> {
+        let (start, end) = (pair[0]?, pair[1]?);
+        (start.t < end.t).then_some((start, end))
+    }
+}
+
 /// Accumulated per-window error statistics for a single channel.
 struct ChannelErrorAccumulator {
-    /// The settled reference value at both ends of every interval.
+    /// Settled values at the ends of scored reference intervals.
     ref_samples: Vec<f64>,
     paired_samples: Vec<(f64, f64, f64)>,
     integral_abs_error: f64,
@@ -1187,7 +1202,7 @@ struct ChannelErrorAccumulator {
 }
 
 fn accumulate_channel_error(
-    samples: &[(f64, Option<f64>, Option<f64>)],
+    samples: &[Option<ChannelSample>],
     use_step_hold: bool,
 ) -> ChannelErrorAccumulator {
     let mut acc = ChannelErrorAccumulator {
@@ -1197,16 +1212,16 @@ fn accumulate_channel_error(
         integral_duration: 0.0,
         max_abs_error: 0.0,
     };
-    for (index, window) in samples.windows(2).enumerate() {
-        let (t0, r0, o0) = window[0];
-        let (t1, r1, o1) = window[1];
+    let mut intervals = samples
+        .array_windows()
+        .enumerate()
+        .filter_map(|(index, pair)| Some((index, ChannelSample::interval(pair)?)))
+        .peekable();
+    let mut previous_end = None;
+    while let Some((index, (start, end))) = intervals.next() {
+        let (t0, r0, o0) = (start.t, start.rumoca, start.omc);
+        let (t1, r1, o1) = (end.t, end.rumoca, end.omc);
         let dt = t1 - t0;
-        if dt <= 0.0 {
-            continue;
-        }
-        let (Some(r0), Some(o0), Some(r1), Some(o1)) = (r0, o0, r1, o1) else {
-            continue;
-        };
         let e0 = (r0 - o0).abs();
         let e1 = (r1 - o1).abs();
 
@@ -1221,21 +1236,66 @@ fn accumulate_channel_error(
         };
         acc.integral_duration += dt;
         acc.max_abs_error = acc.max_abs_error.max(e0).max(e1);
-        // An interval that ends at an event ends at the left limit, and the
-        // settled value follows at the same time. The error needs the limit;
-        // the scale reads the reference once settled at both ends, or an event
-        // spike would weigh half as much as any other sample and could drop
-        // out of the percentile band that sets the scale.
-        let settled = samples
-            .get(index + 2)
-            .filter(|next| next.0 == t1)
-            .and_then(|next| next.2);
-        acc.ref_samples.push(o0);
-        acc.ref_samples.push(settled.unwrap_or(o1));
+        // Candidate subdivisions refine the error integral. Only the reference
+        // intervals and clipped boundaries contribute to the scale.
+        if start.observes_reference || previous_end != Some(t0) {
+            acc.ref_samples.push(o0);
+        }
+        if end.observes_reference || intervals.peek().is_none_or(|(_, (next, _))| next.t != t1) {
+            // The integral used the incoming limit. The percentile sample at
+            // this coordinate belongs to the settled side of a jump.
+            let settled = samples
+                .get(index + 2)
+                .copied()
+                .flatten()
+                .filter(|next| next.t == t1);
+            acc.ref_samples.push(settled.map_or(o1, |next| next.omc));
+        }
+        previous_end = Some(t1);
         acc.paired_samples.push((t0, r0, o0));
         acc.paired_samples.push((t1, r1, o1));
     }
     acc
+}
+
+fn sample_channel(
+    probes: &[Probe],
+    rumoca: ChannelSeries<'_>,
+    omc: ChannelSeries<'_>,
+    rule: ChannelRule<'_>,
+    spikes: &[usize],
+) -> (Vec<Option<ChannelSample>>, usize) {
+    let use_step_hold = rule.use_step_hold;
+    let interp = rule.phasor.map_or(Interp::of(use_step_hold), |phasor| {
+        phasor.interp(use_step_hold)
+    });
+    let mut undefined_samples = 0;
+    let samples = probes
+        .iter()
+        .map(|&probe| {
+            let t = probe.t;
+            let r = eval(rumoca.times, rumoca.values, t, probe.rumoca, interp);
+            let o = eval(omc.times, omc.values, t, probe.omc, interp)
+                .filter(|_| !reference_spikes::near_spike(omc.times, spikes, t));
+            let values = match rule.phasor {
+                None => r.zip(o),
+                Some(phasor) if phasor.undefined_at(probe) => {
+                    undefined_samples += 1;
+                    None
+                }
+                Some(phasor) => r.zip(o).map(|(r, o)| (phasor.align(r, o), o)),
+            };
+            let (rumoca, reference) = values?;
+            Some(ChannelSample {
+                t,
+                rumoca,
+                omc: reference,
+                observes_reference: probe.observes_reference(omc.times, rule.use_step_hold),
+            })
+        })
+        .collect::<Vec<_>>();
+
+    (samples, undefined_samples)
 }
 
 /// One channel's metric from its `(rumoca, omc)` sample values, which are
@@ -1260,9 +1320,6 @@ fn compare_channel(
         return None;
     }
 
-    let interp = rule.phasor.map_or(Interp::of(use_step_hold), |phasor| {
-        phasor.interp(use_step_hold)
-    });
     // A reference value that reads an isolated spike is a reference defect,
     // not Rumoca error (see the `reference_spikes` module). A discrete
     // channel can genuinely hold a level for one sample, so it is exempt.
@@ -1271,25 +1328,7 @@ fn compare_channel(
     } else {
         reference_spikes::isolated_spikes(omc.times, omc.values)
     };
-    let mut undefined_samples = 0;
-    let samples = probes
-        .iter()
-        .map(|&probe| {
-            let t = probe.t;
-            let r = eval(rumoca.times, rumoca.values, t, probe.rumoca, interp);
-            let o = eval(omc.times, omc.values, t, probe.omc, interp)
-                .filter(|_| !reference_spikes::near_spike(omc.times, &spikes, t));
-            match rule.phasor {
-                None => (t, r, o),
-                Some(phasor) if phasor.undefined_at(probe) => {
-                    undefined_samples += 1;
-                    (t, None, None)
-                }
-                Some(phasor) => (t, r.map(|r| o.map_or(r, |o| phasor.align(r, o))), o),
-            }
-        })
-        .collect::<Vec<_>>();
-
+    let (samples, undefined_samples) = sample_channel(probes, rumoca, omc, rule, &spikes);
     let acc = accumulate_channel_error(&samples, use_step_hold);
     if acc.ref_samples.len() < 2 || acc.integral_duration <= 0.0 {
         return None;
@@ -1334,7 +1373,7 @@ fn compare_channel(
     Some(ChannelDeviationMetric {
         name: name.to_string(),
         shape,
-        samples: acc.ref_samples.len(),
+        samples: acc.paired_samples.len(),
         integral_duration: acc.integral_duration,
         integral_abs_error,
         mean_abs_error,

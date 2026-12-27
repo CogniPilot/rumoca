@@ -209,9 +209,9 @@ pub(super) fn range_is_degenerate(range: f64) -> bool {
 
 /// Build the normalization scale for one channel from its reference samples.
 ///
-/// `ref_samples` are the reference values the error integral was built from;
-/// their percentiles are the robust band, exactly as before. `ordered_reference`
-/// is the same reference in time order, one value per compared grid point, and
+/// `ref_samples` are the endpoints of the scored reference intervals, before
+/// subdivision at candidate samples. Their percentiles define the robust band.
+/// `ordered_reference` has one value per compared grid point in time order and
 /// is only read to find an information-free channel's excursion, which starts
 /// out unclassified and leaves the scale unchanged until
 /// [`ReferenceScale::classified`]. `array_group_floor` is the sibling-derived
