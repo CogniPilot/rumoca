@@ -99,6 +99,74 @@ fn a_hook_that_breaks_ends_singular_without_pass_b() {
     );
 }
 
+/// A stated initial value the reductions before the stop would discard.
+fn discarded(variable: &str) -> DiscardedInitialValue {
+    DiscardedInitialValue {
+        variable: variable.to_string(),
+        span: rumoca_core::Span::DUMMY,
+    }
+}
+
+/// A reducer stopped before pass B keeps today's refusal for a stated
+/// initial value pass A would discard: `DroppedStatedInitialValue`, which
+/// state selection reports as it is, never the singularity it prepares past.
+#[test]
+fn a_stop_before_pass_b_keeps_pass_a_s_discarded_initial_value() {
+    let model = pass_b_model();
+    let (singular, _) = first_round(&model);
+    let outcome = crate::dae_transform::pristine_retry::stopped_before_pass_b(
+        Some(discarded("a")),
+        None,
+        singular,
+        &mut ReductionTally::default(),
+    );
+    assert!(
+        matches!(
+            &outcome,
+            Err(StructuralError::DroppedStatedInitialValue { variable, .. }) if variable == "a"
+        ),
+        "{:?}",
+        outcome.err()
+    );
+}
+
+/// The direct rounds' finding is kept the same way, and wins over pass A's,
+/// as it does when pass B runs.
+#[test]
+fn a_stop_before_pass_b_keeps_the_direct_rounds_discarded_initial_value() {
+    let model = pass_b_model();
+    let (singular, _) = first_round(&model);
+    let outcome = crate::dae_transform::pristine_retry::stopped_before_pass_b(
+        Some(discarded("a")),
+        Some(discarded("direct")),
+        singular,
+        &mut ReductionTally::default(),
+    );
+    assert!(
+        matches!(
+            &outcome,
+            Err(StructuralError::DroppedStatedInitialValue { variable, .. }) if variable == "direct"
+        ),
+        "{:?}",
+        outcome.err()
+    );
+}
+
+/// With nothing found to discard, the stop ends in the singularity.
+#[test]
+fn a_stop_before_pass_b_with_nothing_discarded_ends_singular() {
+    let model = pass_b_model();
+    let (singular, _) = first_round(&model);
+    let expected = format!("{singular:?}");
+    let outcome = crate::dae_transform::pristine_retry::stopped_before_pass_b(
+        None,
+        None,
+        singular,
+        &mut ReductionTally::default(),
+    );
+    assert_eq!(format!("{:?}", outcome.err()), format!("Some({expected})"));
+}
+
 /// Pass B runs on the command thread's stack, not the caller's: an overflow
 /// on a small pool or blocking thread would abort the whole compile, which no
 /// panic handling can catch.

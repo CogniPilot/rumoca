@@ -21,9 +21,10 @@
 use std::ops::ControlFlow;
 
 use super::{
-    DemotionStep, HolonomicRound, Lane, PreparedDae, ReductionEvent, ReductionObserver,
-    demote_direct_state_with_observer, finalize_holonomic_outcome, observed_failure,
-    reduce_holonomic_constraint_with_observer, transformed_with_observer, unmatched_residue,
+    DemotionStep, DiscardedInitialValue, HolonomicRound, Lane, PreparedDae, ReductionEvent,
+    ReductionObserver, demote_direct_state_with_observer, finalize_holonomic_outcome,
+    observed_failure, reduce_holonomic_constraint_with_observer, transformed_with_observer,
+    unmatched_residue,
 };
 use crate::StructuralError;
 use crate::incidence::ReusableIncidence;
@@ -111,13 +112,7 @@ pub(super) fn reduce_singular<'source>(
         return finalize_holonomic_outcome(round, blocked, singular, observer);
     }
     if before_pass_b().is_break() {
-        // The caller prepares the model another way: the reducer ends as an
-        // exhausted one does, without pass B.
-        let exhausted = HolonomicRound {
-            step: None,
-            blocked: None,
-        };
-        return finalize_holonomic_outcome(exhausted, None, singular, observer);
+        return stopped_before_pass_b(round.blocked, blocked, singular, observer);
     }
     observer.discard_stalled(reduced, Vec::new(), &error);
     observer.observe(ReductionEvent::RetriedPristine {
@@ -131,6 +126,25 @@ pub(super) fn reduce_singular<'source>(
     };
     holonomic.blocked = holonomic.blocked.or(round.blocked);
     finalize_holonomic_outcome(holonomic, blocked, singular, observer)
+}
+
+/// The end of a reducer its caller stops before pass B, which prepares the
+/// model another way: the end of an exhausted reducer, with the stated initial
+/// values the direct rounds (`outer_blocked`) and pass A (`pass_a_blocked`)
+/// found they would discard. One of those makes the end today's refusal
+/// (`DroppedStatedInitialValue`), never a singularity the caller would
+/// prepare past; only a value pass B alone would have found stays unknown.
+pub(super) fn stopped_before_pass_b(
+    pass_a_blocked: Option<DiscardedInitialValue>,
+    outer_blocked: Option<DiscardedInitialValue>,
+    singular: StructuralError,
+    observer: &mut impl ReductionObserver,
+) -> Result<PreparedDae<'static>, StructuralError> {
+    let exhausted = HolonomicRound {
+        step: None,
+        blocked: pass_a_blocked,
+    };
+    finalize_holonomic_outcome(exhausted, outer_blocked, singular, observer)
 }
 
 /// `pass_b` on a thread with [`PASS_B_STACK_BYTES`] of stack, waited for at
