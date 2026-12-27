@@ -42,20 +42,6 @@
       }
     },
     {
-      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMPM_Braking",
-      "kind": "reference_failure",
-      "reason": "The default OMC reference does not resolve the four zero-sequence voltage observables: SMPM_Braking has 584 high and four deviating channels, with all 588 initial values high. The source and generated OMC equations give vzero=mean(vAC)+3*Rg*i0-mean(rs.v), Rg=1e6; current error is amplified by approximately 3e6 into voltage error. Both original traces satisfy this identity within 7e-8 V. Running the same OMC executable at 1e-9 and 1e-10 reduces the unchanged Rumoca comparison to four near channels, but those two OMC traces themselves have five deviating channels; the 1e-12 diagnostic times out after chattering. There is no converged reference or strict-high claim. An independent analytic stiff RL reproduction at unchanged 1e-6 tolerances has maximum voltage errors of 0.5054 V in OMC and 1.1509 V in Rumoca despite small current errors. This is a conditioned-observable reference limitation; bounding amplified output error remains an explicit numerical accuracy obligation, not certification credit. Source equations, failed diagnostics, and the analytic regression are recorded in docs/dev-guide/src/tooling/multibody-coverage.md at evidence commit 0de3f29c. Official reference traces and tolerances are unchanged.",
-      "evidence": {
-        "facts": [
-          "584 high and 4 deviating channels; all 588 initial values high",
-          "vzero=mean(vAC)+3*Rg*i0-mean(rs.v) with Rg=1e6 amplifies current error by about 3e6",
-          "OMC at 1e-9 and 1e-10 leaves 4 near channels, and those two OMC traces disagree on 5 channels"
-        ],
-        "commit": "0de3f29c0",
-        "artifact": "docs/dev-guide/src/tooling/multibody-coverage.md"
-      }
-    },
-    {
       "model_name": "Modelica.Fluid.Examples.HeatingSystem",
       "kind": "reference_failure",
       "reason": "OMC a96aa1a-cmake cannot initialize this model: its nonlinear initialization system 497 reaches a non-finite m_flow, global homotopy fails, and the simulation stops on an assertion at initialization, so OMC writes no result file and there is no reference to compare. Rumoca initializes and simulates the model to the experiment's StopTime of 6000 s. This is a reference-generation failure, not strict-high credit; retire the row once an OMC reference initializes.",
